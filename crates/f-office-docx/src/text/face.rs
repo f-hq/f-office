@@ -16,6 +16,10 @@ use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each boolean is one independent property of the face that layout or painting reads"
+)]
 pub struct Face {
     /// The font in the database.
     pub font: FontId,
