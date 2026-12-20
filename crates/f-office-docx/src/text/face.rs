@@ -95,6 +95,10 @@ pub struct Face {
     pub(crate) border_spec: Option<RunBorderIndex>,
     /// Which unit balanced spaces and East Asian auto-space use for this face.
     pub(crate) balance_width: BalanceWidth,
+    /// Whether the face's font gives some hiragana an advance other than its em, as the
+    /// proportional faces such as MS PGothic do, so that a character grid gives its kana half
+    /// of its pitch ([`super::Shaper::kana_grid_half`]).
+    pub(crate) proportional_kana: bool,
     /// Layout units per em of the synthetic bold face (own face if synthetic bold, else the run's
     /// East Asian face if synthetic bold) whose half font unit widens half-em balanced spaces
     /// under `w:balanceSingleByteDoubleByteWidth`, or `None` when neither is synthetic bold.
@@ -1882,6 +1886,7 @@ impl Face {
             border_spec: None,
             emphasis: None,
             balance_width: BalanceWidth::AverageWidth,
+            proportional_kana: false,
             balance_bold_upm: None,
             math_symbol: None,
             color_emoji: ColorEmojiMode::Color,

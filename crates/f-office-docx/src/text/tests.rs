@@ -74,6 +74,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         border_room: Length::ZERO,
         border_spec: None,
         balance_width: crate::text::BalanceWidth::AverageWidth,
+        proportional_kana: false,
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,

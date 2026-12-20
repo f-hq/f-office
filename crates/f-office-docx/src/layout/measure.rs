@@ -2520,11 +2520,13 @@ impl Layout<'_> {
     /// a half cell: false if East Asian punctuation kerning already shortened its advance to half
     /// an em; true for every unshortened glyph when `w:balanceSingleByteDoubleByteWidth` is off
     /// (`FullWidthSpacing::Once`), and when it is on (`FullWidthSpacing::Twice`) true for
-    /// [`CharacterClass::FullWidthCell`] and full-em glyphs on the East Asian font side.
+    /// [`CharacterClass::FullWidthCell`] and full-em glyphs on the East Asian font side, except
+    /// in a face that draws its kana at their own widths, where only the ideographs, full-width
+    /// forms and brackets keep the whole pitch ([`crate::text::Shaper::kana_grid_half`]).
     fn is_full_grid_cell(&self, glyph: &crate::text::Glyph) -> bool {
         !glyph.punctuation_half.is_shortened()
             && (self.settings.full_width_spacing != crate::styles::FullWidthSpacing::Twice
-                || self.shaper.is_full_width_cell(glyph))
+                || (self.shaper.is_full_width_cell(glyph) && !self.shaper.kana_grid_half(glyph)))
     }
 
     /// Which automatic hyphenation points the words of a paragraph with the properties `props`

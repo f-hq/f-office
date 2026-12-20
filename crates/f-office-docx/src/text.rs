@@ -2695,6 +2695,40 @@ impl<'a> Shaper<'a> {
         glyph.counted = self.bold_counted_length(glyph);
     }
 
+    /// Whether the font of `chosen`, an East Asian font, gives some hiragana (`U+3041`..=`U+3093`)
+    /// an advance other than its em: the faces that draw kana at their own widths, such as
+    /// MS PGothic, MS PMincho, BIZ UDPGothic and UD Digi Kyokasho NK-R, against the faces whose
+    /// kana all fill the em, such as MS Gothic, Yu Gothic or UD Digi Kyokasho NP-R.
+    fn draws_proportional_kana(&self, chosen: &ChosenFace) -> bool {
+        let em = chosen.metrics.units_per_em;
+        chosen.metrics.east_asian
+            && em > 0
+            && ('\u{3041}'..='\u{3093}').any(|ch| {
+                self.fonts
+                    .glyph(chosen.font, ch)
+                    .and_then(|id| self.fonts.advance(chosen.font, id))
+                    .is_some_and(|advance| advance != em)
+            })
+    }
+
+    /// Whether a character grid gives `glyph` half of its pitch in a face that draws its kana at
+    /// their own widths (`Face::proportional_kana`), whatever the glyph's own advance: true for
+    /// the kana letters (hiragana `U+3041`..=`U+3096`, katakana `U+30A1`..=`U+30FA`, the
+    /// prolonged sound mark `U+30FC`), the ideographic space, comma and full stop
+    /// (`U+3000`..=`U+3002`), and every character outside [`CharacterClass::FullWidthCell`] such
+    /// as the reference mark, geometric shapes and the horizontal bar; the ideographs, the
+    /// full-width forms (`U+FF01`..=`U+FF5E`) and the corner and lenticular brackets keep the
+    /// whole pitch.
+    pub(crate) fn kana_grid_half(&self, glyph: &Glyph) -> bool {
+        self.faces()
+            .get(glyph.face)
+            .is_some_and(|face| face.proportional_kana)
+            && (matches!(
+                glyph.ch,
+                '\u{3000}'..='\u{3002}' | '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}'
+            ) || !CharacterClass::FullWidthCell.contains(glyph.ch))
+    }
+
     /// Whether `glyph` occupies a full East Asian cell based on its character class and unscaled
     /// font-unit advance: for an ideographic space (`U+3000`), true only when its resolved face is
     /// not synthetically bolded, does not use proportional East Asian punctuation (`「` narrower
@@ -3455,6 +3489,7 @@ impl<'a> Shaper<'a> {
             border_room: Length::ZERO,
             border_spec: None,
             balance_width,
+            proportional_kana: self.draws_proportional_kana(&chosen),
             balance_bold_upm,
             math_symbol: (props.math == Some(true))
                 .then(|| self.symbol_font(props))
