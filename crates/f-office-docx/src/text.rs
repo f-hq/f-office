@@ -2697,8 +2697,8 @@ impl<'a> Shaper<'a> {
 
     /// Whether the font of `chosen`, an East Asian font, gives some hiragana (`U+3041`..=`U+3093`)
     /// an advance other than its em: the faces that draw kana at their own widths, such as
-    /// MS PGothic, MS PMincho, BIZ UDPGothic and UD Digi Kyokasho NK-R, against the faces whose
-    /// kana all fill the em, such as MS Gothic, Yu Gothic or UD Digi Kyokasho NP-R.
+    /// `MS PGothic`, `MS PMincho`, `BIZ UDPGothic` and `UD Digi Kyokasho NK-R`, against the faces
+    /// whose kana all fill the em, such as `MS Gothic`, `Yu Gothic` or `UD Digi Kyokasho NP-R`.
     fn draws_proportional_kana(&self, chosen: &ChosenFace) -> bool {
         let em = chosen.metrics.units_per_em;
         chosen.metrics.east_asian
