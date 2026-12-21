@@ -335,7 +335,11 @@ fn restore_original_fit(
         if !glyph.part
             && let Some(sp) = entry.original_spacing
         {
-            let cells = if balanced && full { 2 } else { 1 };
+            let cells = if balanced && full && !shaper.kana_grid_half(glyph) {
+                2
+            } else {
+                1
+            };
             let own_adv = glyph.advance - auto_part;
             let extra = (sp * cells).max(-own_adv);
             shaper.record_own_width(glyph);
@@ -407,7 +411,11 @@ fn span_natural_width(
         let spacing = if has_pos_spacing {
             match entry.and_then(|e| e.original_spacing) {
                 Some(sp) => {
-                    let cells = if balanced && full { 2 } else { 1 };
+                    let cells = if balanced && full && !shaper.kana_grid_half(g) {
+                        2
+                    } else {
+                        1
+                    };
                     (sp * cells).max(-scaled)
                 }
                 None => Length::ZERO,

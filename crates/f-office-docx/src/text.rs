@@ -2711,8 +2711,10 @@ impl<'a> Shaper<'a> {
             })
     }
 
-    /// Whether a character grid gives `glyph` half of its pitch in a face that draws its kana at
-    /// their own widths (`Face::proportional_kana`), whatever the glyph's own advance: true for
+    /// Whether a character grid gives `glyph` half of its pitch, and character spacing
+    /// (`w:spacing`) under `w:balanceSingleByteDoubleByteWidth` takes it once and not twice, in a
+    /// face that draws its kana at their own widths (`Face::proportional_kana`), whatever the
+    /// glyph's own advance: true for
     /// the kana letters (hiragana `U+3041`..=`U+3096`, katakana `U+30A1`..=`U+30FA`, the
     /// prolonged sound mark `U+30FC`), the ideographic space, comma and full stop
     /// (`U+3000`..=`U+3002`), and every character outside [`CharacterClass::FullWidthCell`] such
@@ -4261,7 +4263,7 @@ impl<'a> Shaper<'a> {
         self.scale_glyphs(measured, props.scale);
         self.count_fit_roundings(measured, self.uses_word97_em_fit(props));
         spread(measured, props.spacing, &self.settings, |glyph| {
-            self.is_full_width_cell(glyph)
+            self.is_full_width_cell(glyph) && !self.kana_grid_half(glyph)
         });
     }
 

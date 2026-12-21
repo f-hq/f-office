@@ -101,7 +101,8 @@ pub struct Face {
     pub(crate) balance_width: BalanceWidth,
     /// Whether the face's font gives some hiragana an advance other than its em, as the
     /// proportional faces such as `MS PGothic` do, so that a character grid gives its kana half
-    /// of its pitch ([`super::Shaper::kana_grid_half`]).
+    /// of its pitch and balanced character spacing gives them the spacing once
+    /// ([`super::Shaper::kana_grid_half`]).
     pub(crate) proportional_kana: bool,
     /// Layout units per em of the synthetic bold face (own face if synthetic bold, else the run's
     /// East Asian face if synthetic bold) whose half font unit widens half-em balanced spaces
