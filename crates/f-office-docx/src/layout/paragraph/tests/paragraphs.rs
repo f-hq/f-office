@@ -1130,16 +1130,7 @@ fn section_end_step(
         spaced(0, line_after, "L"),
         spaced(next_before, 0, "N")
     );
-    let doc = parse(&format!(
-        r#"<w:numbering xmlns:w="{W}">{numbering}</w:numbering>"#
-    ));
-    let numbering = Numbering::read(
-        &mut PartReader::new(&doc),
-        doc.root().unwrap(),
-        crate::reader::settings::ReaderSettings::with_built_in_list(
-            crate::quirks::BuiltInList::WithoutPart,
-        ),
-    );
+    let numbering = read_test_numbering(numbering);
     let target = testing::on_base_with(|p| p.with_variant(ends));
     let list = testing::pass_with(&body, (NORMAL, mode), None, numbering, target).list;
     find(&list, 'N').2 - find(&list, 'L').2
@@ -1647,24 +1638,41 @@ fn the_empty_paragraph_that_ends_a_section_takes_part_in_the_spacing_without_a_l
     assert!(step(base, 0, Some((0, bookmark)), 0) > step(base, 0, None, 0));
 }
 
+const SECTION_END_NUMBERING: &str = r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#;
+const SECTION_END_LABEL: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>"#;
+const SECTION_END_BOOKMARK: &str =
+    r#"<w:bookmarkStart w:id="1" w:name="b"/><w:bookmarkEnd w:id="1"/>"#;
+
+fn single_cell_table() -> String {
+    table(
+        "",
+        &[2000],
+        &[("", &["<w:p><w:r><w:t>T</w:t></w:r></w:p>"])],
+    )
+}
+
 #[test]
 fn a_continuous_section_end_shows_nothing_with_a_label_or_a_border() {
     // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
     use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
     let joins = (KeepsSpacesWithoutLine, Some(15));
-    let numbering = r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#;
-    let label = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>"#;
     let border =
         r#"<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr>"#;
     let none = r#"<w:pBdr><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:pBdr>"#;
     let with = |before: &str, props: &str| {
-        section_end_step(joins, (before, 0), Some((0, props, "")), (0, numbering))
+        section_end_step(
+            joins,
+            (before, 0),
+            Some((0, props, "")),
+            (0, SECTION_END_NUMBERING),
+        )
     };
-    let without = |before: &str| section_end_step(joins, (before, 0), None, (0, numbering));
+    let without =
+        |before: &str| section_end_step(joins, (before, 0), None, (0, SECTION_END_NUMBERING));
     // After a paragraph, the empty paragraph has no line, with a list label or a border too.
     assert_eq!(with("", ""), without(""));
     assert_eq!(with("", none), without(""));
-    assert_eq!(with("", label), without(""));
+    assert_eq!(with("", SECTION_END_LABEL), without(""));
     assert_eq!(with("", border), without(""));
     // It is in no group of borders: a paragraph before it with the same border draws its
     // bottom line below itself, as without the empty paragraph.
@@ -1677,17 +1685,71 @@ fn a_continuous_section_end_shows_nothing_with_a_label_or_a_border() {
 fn a_continuous_section_end_after_a_table_keeps_its_line_in_mode_15_only() {
     // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
     use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
-    let cell = table(
-        "",
-        &[2000],
-        &[("", &["<w:p><w:r><w:t>T</w:t></w:r></w:p>"])],
-    );
+    let cell = single_cell_table();
     let step =
         |mode, end| section_end_step((KeepsSpacesWithoutLine, mode), (&cell, 0), end, (0, ""));
     let end = Some((0, "", ""));
+    let bookmarked = Some((0, "", SECTION_END_BOOKMARK));
     assert!(step(Some(15), end) > step(Some(15), None));
+    assert!(step(Some(15), bookmarked) > step(Some(15), None));
     assert_eq!(step(Some(14), end), step(Some(14), None));
+    assert_eq!(step(Some(14), bookmarked), step(Some(14), None));
     assert_eq!(step(None, end), step(None, None));
+    assert_eq!(step(None, bookmarked), step(None, None));
+}
+
+#[test]
+fn continuous_section_end_skips_numbering_and_borders_after_table_and_when_alone() {
+    // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
+    use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
+    use crate::quirks::SectionEndBorders::Dropped;
+    let border =
+        r#"<w:pBdr><w:bottom w:val="single" w:sz="24" w:space="4" w:color="FF0000"/></w:pBdr>"#;
+    let cell = single_cell_table();
+    let run = |mode: u32, pre: &str, end_ppr: &str, end_inner: &str| {
+        let body = format!(
+            r#"{pre}<w:p><w:pPr>{end_ppr}<w:sectPr/></w:pPr>{end_inner}</w:p><w:p><w:pPr>{SECTION_END_LABEL}</w:pPr><w:r><w:t>N</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/></w:sectPr>"#
+        );
+        let num = read_test_numbering(SECTION_END_NUMBERING);
+        let target =
+            testing::on_base_with(|p| p.with_variant(KeepsSpacesWithoutLine).with_variant(Dropped));
+        testing::pass_with(&body, (NORMAL, Some(mode)), None, num, target).list
+    };
+    // Empty and bookmark-only after a table or alone skip list counting in both mode 11 and 15.
+    for (mode, pre, inner) in [
+        (11, cell.as_str(), ""),
+        (11, cell.as_str(), SECTION_END_BOOKMARK),
+        (15, cell.as_str(), ""),
+        (15, cell.as_str(), SECTION_END_BOOKMARK),
+        (11, "", ""),
+        (15, "", SECTION_END_BOOKMARK),
+    ] {
+        let list = run(mode, pre, SECTION_END_LABEL, inner);
+        assert_eq!(
+            (find_all(&list, '1').len(), find_all(&list, '2').len()),
+            (1, 0),
+            "mode={mode} pre_len={} inner={inner}: expected 1. only",
+            pre.len()
+        );
+    }
+    // Non-empty (single space) after a table draws 1. and counts the next item as 2.
+    for mode in [11, 15] {
+        let list = run(
+            mode,
+            &cell,
+            SECTION_END_LABEL,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+        );
+        assert_eq!(
+            (find_all(&list, '1').len(), find_all(&list, '2').len()),
+            (1, 1),
+            "mode={mode} space control: expected 1. and 2."
+        );
+    }
+    // Mode-15 kept empty section-end after a table drops its paragraph border.
+    let bordered = run(15, &cell, border, "");
+    let plain = run(15, &cell, "", "");
+    assert_eq!(find(&bordered, 'N'), find(&plain, 'N'));
 }
 
 #[test]

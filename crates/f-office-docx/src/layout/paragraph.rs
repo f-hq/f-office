@@ -213,7 +213,7 @@ impl Previous {
             list: list_of(props),
             reading: props.html_auto_spacing.unwrap_or_default(),
             kept: flags.keep_next,
-            next_space: if flags.continuous_end {
+            next_space: if flags.continuous_end || props.internal.kept_continuous_end() {
                 NewPageSpace::Stays
             } else {
                 NewPageSpace::Goes
@@ -418,7 +418,9 @@ impl Layout<'_> {
         let key = |i: usize| {
             resolved
                 .get(i)
-                .filter(|r| !r.props.flags().continuous_end)
+                .filter(|r| {
+                    !r.props.flags().continuous_end && !r.props.internal.kept_continuous_end()
+                })
                 .and_then(|r| BorderKey::of(&r.props))
         };
         let break_next = paragraphs
@@ -1993,6 +1995,10 @@ impl Layout<'_> {
         } else {
             BreakPrevious::None
         };
+        let prev_stays = self
+            .previous
+            .as_ref()
+            .is_some_and(|p| p.next_space == NewPageSpace::Stays);
         let prev_for_move = self.previous.clone();
         self.space_before(props);
         self.previous = None;
@@ -2019,7 +2025,7 @@ impl Layout<'_> {
                 }
             }
         }
-        self.new_page_space = if keep_display_space {
+        self.new_page_space = if keep_display_space || prev_stays {
             NewPageSpace::Stays
         } else {
             section_space

@@ -2059,9 +2059,10 @@ fn keep_end_before_continuous(
     (settings, columns, keeps_after_table): (ReaderSettings, usize, bool),
     (alone, after_paragraph): (bool, bool),
 ) {
+    let spaced = settings.keeps_end_spaces(1);
     let keeps_spaces = settings.keeps_end_spaces(columns);
-    let keeps_line = keeps_spaces && keeps_after_table;
-    if settings.keeps_end_spaces(1) && !keeps_after_table {
+    let keeps_line = spaced && keeps_after_table;
+    if spaced && !keeps_after_table {
         Rc::make_mut(&mut paragraph.props)
             .internal
             .set_continuous_page_break_end();
@@ -2074,7 +2075,12 @@ fn keep_end_before_continuous(
     // The only block of its section keeps its line.
     // quirk: ContinuousSectionEnd::OnlyBlockKeepsLine (src/quirks.rs)
     if !alone {
-        mark_continuous_end(paragraph, (keeps_spaces, after_paragraph), keeps_line);
+        mark_continuous_end(paragraph, (spaced, after_paragraph), keeps_line);
+    }
+    if spaced && holds_only_bookmarks(paragraph) && keeps_its_line(paragraph) {
+        Rc::make_mut(&mut paragraph.props)
+            .internal
+            .set_kept_continuous_end();
     }
     if is_empty_paragraph(paragraph) && keeps_its_line(paragraph) {
         settings.keep_end_on_page(&mut paragraph.props);
@@ -2088,23 +2094,23 @@ fn keeps_its_line(paragraph: &Paragraph) -> bool {
 }
 
 /// Marks the empty paragraph that ends a section before a continuous section and is not the
-/// only block of its section: in a section where it `keeps_spaces`, after a paragraph, it is a
-/// continuous section end when it holds nothing or only bookmarks, and after a table it keeps
-/// its line when `keeps_line` holds; else it shows nothing when it holds nothing.
+/// only block of its section: where the target keeps its spaces, after a paragraph or after a
+/// table when `!keeps_line`, it is a continuous section end when it holds nothing or only
+/// bookmarks; otherwise it shows nothing when it holds nothing.
 ///
 /// quirk: `ContinuousSectionEnd::KeepsSpacesWithoutLine` (src/quirks.rs)
 fn mark_continuous_end(
     paragraph: &mut Paragraph,
-    (keeps_spaces, after_paragraph): (bool, bool),
+    (spaced, after_paragraph): (bool, bool),
     keeps_line: bool,
 ) {
-    if keeps_spaces && after_paragraph {
-        if holds_only_bookmarks(paragraph) {
+    if spaced {
+        if (after_paragraph || !keeps_line) && holds_only_bookmarks(paragraph) {
             Rc::make_mut(&mut paragraph.props).continuous_end = Some(true);
         }
         return;
     }
-    if !keeps_line && holds_nothing(paragraph) {
+    if holds_nothing(paragraph) {
         // It shows nothing, as an empty paragraph whose mark is hidden.
         Rc::make_mut(&mut paragraph.props).mark.hidden = Some(true);
     }
