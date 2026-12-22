@@ -580,6 +580,12 @@ value = "FaceValues"
 [quirks.TableLines]
 value = "RoundsCenters"
 
+# The line that closes a table below a last row of single auto lines, without diagonal lines,
+# under a row with the same cell edges and vertical lines or none on its page, starts its width
+# rounded to the nearest dot, a half up, above its end.
+[quirks.PlainRowClosing]
+value = "NearestWidth"
+
 # A table border of two or three lines with gaps as wide as its lines (double, triple) is
 # placed as one line as wide as all its parts, each part as wide as its line on the device,
 # and its lines lie in it one after the other: each gap is as wide as the lines.

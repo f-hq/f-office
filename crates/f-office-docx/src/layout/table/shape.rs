@@ -2042,6 +2042,7 @@ impl<'t> TableGrid<'t> {
         Diagonals {
             tl2br: self.side_border(diag.tl2br),
             tr2bl: self.side_border(diag.tr2bl),
+            named: diag.tl2br.is_some() || diag.tr2bl.is_some(),
         }
     }
 

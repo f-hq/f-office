@@ -84,6 +84,7 @@ use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PercentRest;
+use crate::quirks::PlainRowClosing;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
@@ -4901,6 +4902,17 @@ pub(in crate::layout) fn joined_dashed_table_joints(quirks: &Quirks) -> bool {
 pub(in crate::layout) fn owned_junction_squares(quirks: &Quirks) -> bool {
     // quirk: TableJunctionSquares::Owned (src/quirks.rs)
     quirks.table_junction_squares == TableJunctionSquares::Owned
+}
+
+/// Whether the line that closes a table below a plain last row starts its width rounded to the
+/// nearest dot, a half up, above its end (`PlainRowClosing::NearestWidth`); else its width in
+/// whole dots, as every other closing line.
+pub(in crate::layout) fn plain_row_closing_rounds(quirks: &Quirks) -> bool {
+    match quirks.plain_row_closing {
+        PlainRowClosing::DrawnWidth => false,
+        // quirk: PlainRowClosing::NearestWidth (src/quirks.rs)
+        PlainRowClosing::NearestWidth => true,
+    }
 }
 
 /// The blocks `blocks` of a section whose hidden continuous section end keeps its spaces

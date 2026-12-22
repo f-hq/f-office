@@ -277,6 +277,10 @@ value = "SumRounded"
 [quirks.TableLines]
 value = "RoundsStarts"
 
+# The line that closes a table starts its drawn width above its end below every last row.
+[quirks.PlainRowClosing]
+value = "DrawnWidth"
+
 # Each line of a table border of two or three lines lies at its own place.
 [quirks.CompoundTableLines]
 value = "EachLine"

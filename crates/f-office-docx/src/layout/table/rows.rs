@@ -542,10 +542,11 @@ impl Layout<'_> {
 
     /// Puts back the cells' rests `outer` of the row that holds the table, and keeps the rests
     /// `end` at the row's end. A row with cell spacing has none: the spacing adds lengths that
-    /// the rests do not hold.
+    /// the rests do not hold. The row's closing line, if any, is drawn by then.
     fn end_row_twips(&mut self, outer: Option<RowRests>, end: Option<RowRests>) {
         self.table_twips.row = outer;
         self.table_twips.row_end = end;
+        self.table_twips.closing = None;
     }
 
     /// Gives the cursor, at the end of the row laid out last, the row's rests there.
@@ -1297,7 +1298,9 @@ impl Layout<'_> {
     /// Draws the borders of the cells of row `index` from `top` to `bottom`. A cell with no
     /// cell below it draws its bottom border where the next row starts, because no top border
     /// of that row lies there; so does each cell of a row without cell spacing above a row with
-    /// it, whose spacing holds that line (`TableGrid::spaced_below`).
+    /// it, whose spacing holds that line (`TableGrid::spaced_below`). Below a plain last row
+    /// (`plain_rows`) the line that closes the table, and the clips of the row's cells, start
+    /// that line's width rounded to the nearest dot above its end until the row ends.
     fn row_borders(
         &mut self,
         shape: &Shape,
@@ -1316,6 +1319,8 @@ impl Layout<'_> {
                     .map(|prev| shape.slots(prev))
             })
             .flatten();
+        self.table_twips.closing =
+            (last && self.plain_last_row(slots, above_slots)).then_some(bottom);
         self.row_cell_borders(slots, above_slots, (top, bottom), last);
         if !last {
             for slot in slots {

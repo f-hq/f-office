@@ -1402,7 +1402,9 @@ struct MovedTop {
 /// (`cell`), and the row's end, with their height rests; the rests that the cell being laid out takes at a text top
 /// that its vertical alignment moved (`moved`); and whether the cell being laid out carries
 /// its text top's rest from its row (`carried`), where a cell that starts its rest anew leaves
-/// it `false`.
+/// it `false`. While a table's plain last row draws its lines and its cells' clips, `closing`
+/// holds that row's bottom, below which the line that closes the table starts its width rounded
+/// to the nearest dot above its end (`PlainRowClosing::NearestWidth`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TableTwips {
     row: Option<RowRests>,
@@ -1410,6 +1412,7 @@ struct TableTwips {
     row_end: Option<RowRests>,
     moved: Option<MovedTop>,
     carried: bool,
+    closing: Option<Length>,
 }
 
 impl Layout<'_> {

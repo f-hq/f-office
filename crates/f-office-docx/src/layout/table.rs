@@ -74,6 +74,9 @@ struct Sides<T> {
 struct Diagonals {
     tl2br: Option<Border>,
     tr2bl: Option<Border>,
+    /// Whether the cell's borders, after the style cascade, name a diagonal side at all, also
+    /// one that draws no line, such as `nil`.
+    named: bool,
 }
 
 impl Diagonals {

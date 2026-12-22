@@ -1976,6 +1976,30 @@ pub enum TableLines {
 }
 quirk!(TableLines: RoundsStarts, RoundsCenters);
 
+/// Where the line that closes a table below a plain last row starts above its end, under
+/// `TableLines::RoundsCenters`. A plain last row is the table's last row on its page whose
+/// cells draw a single solid line of the color `auto` on each of their sides, without shadow or
+/// space, and name no diagonal line, not even `nil`; above it on the page lies no row, or a row
+/// whose cells have the same edges across and the same vertical lines at each edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlainRowClosing {
+    /// Its width in whole dots above its end, as every other closing line. This is F-Office's
+    /// layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DrawnWidth,
+    /// Its width rounded to the nearest dot, a half up, above its end, and drawn its width in
+    /// whole dots: a line of 1.5 pt, 12.5 dots, starts 13 dots above its end and is 12 dots
+    /// thick, one dot above the line of `DrawnWidth`. The vertical lines of the row end at its
+    /// top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    NearestWidth,
+}
+quirk!(PlainRowClosing: DrawnWidth, NearestWidth);
+
 /// Where a table's border of more than one line lands on the device, such as `double`, `triple`
 /// and the gap styles: its vertical lines and the lines of its rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11668,6 +11692,8 @@ pub struct Quirks {
     pub(crate) exact_spaced_bottom: ExactSpacedBottom,
     /// See [`TableLines`].
     pub(crate) table_lines: TableLines,
+    /// See [`PlainRowClosing`].
+    pub(crate) plain_row_closing: PlainRowClosing,
     /// See [`CompoundTableLines`].
     pub(crate) compound_table_lines: CompoundTableLines,
     /// See [`CenteredTableLines`].
@@ -12626,6 +12652,7 @@ pub const NAMES: &[&str] = &[
     LowMultipleBaseline::NAME,
     ExactSpacedBottom::NAME,
     TableLines::NAME,
+    PlainRowClosing::NAME,
     CompoundTableLines::NAME,
     CenteredTableLines::NAME,
     CenteredTablePlace::NAME,
@@ -13155,6 +13182,7 @@ impl Quirks {
             low_multiple_baseline: one(variant)?,
             exact_spaced_bottom: one(variant)?,
             table_lines: one(variant)?,
+            plain_row_closing: one(variant)?,
             compound_table_lines: one(variant)?,
             centered_table_lines: one(variant)?,
             centered_table_place: one(variant)?,
@@ -13652,6 +13680,7 @@ impl Quirks {
             |quirks| chosen(quirks.low_multiple_baseline),
             |quirks| chosen(quirks.exact_spaced_bottom),
             |quirks| chosen(quirks.table_lines),
+            |quirks| chosen(quirks.plain_row_closing),
             |quirks| chosen(quirks.compound_table_lines),
             |quirks| chosen(quirks.centered_table_lines),
             |quirks| chosen(quirks.centered_table_place),
