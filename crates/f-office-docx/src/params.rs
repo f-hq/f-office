@@ -4464,6 +4464,14 @@ pub const HIDDEN_MARK_BORDERS_MODE: CompatibilityMode = CompatibilityMode::Mode1
 /// - status: measured
 pub const FIRST_ROW_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which the least width of a cell over several columns
+/// of a table of automatic layout counts in its columns' least widths. Before it, it does not
+/// count.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const SPAN_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which every line of a run-on paragraph takes the
 /// indents and the alignment of its first run-on lead. Before it, only the first line does, and
 /// the other lines take those of the paragraph that the leads run on into.
@@ -5493,6 +5501,15 @@ pub const FLOATING_TABLE_LEAST_DISTANCE: Length = twips(10);
 /// - status: measured
 /// - targets: all
 pub const MIN_TABLE_CELL_CONTENT: Length = twips(6);
+
+/// The most by which the least width of a cell over several columns of a table of automatic
+/// layout may pass what its columns ask for together, and leave each column the width it asks for
+/// as its least width: 4 twips, whatever the table's border lines and whatever the columns ask
+/// for. A least width that passes them by more grows their least widths to hold it.
+///
+/// - unit: half-EMU
+/// - status: measured
+pub const SPAN_LEAST_WIDTH_ALLOWANCE: Length = twips(4);
 
 /// Word's 16-bit signed twip cap (`i16::MAX` = 32,767 twips) on unbroken paragraph width during
 /// autofit column sizing.

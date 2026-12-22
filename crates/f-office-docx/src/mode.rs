@@ -382,6 +382,13 @@ impl ModeRules {
         self.holds_from(params::FIRST_ROW_ALIGNMENT_MODE)
     }
 
+    /// Whether the least width of a cell over several columns of a table of automatic layout
+    /// counts in its columns' least widths, rather than not at all (`SPAN_LEAST_WIDTH_MODE`).
+    #[must_use]
+    pub fn counts_spanning_least_width(self) -> bool {
+        self.holds_from(params::SPAN_LEAST_WIDTH_MODE)
+    }
+
     /// Whether every line of a run-on paragraph takes the indents and the alignment of its
     /// first run-on lead, and not only its first line (`RUN_ON_LEAD_LINES_MODE`).
     #[must_use]

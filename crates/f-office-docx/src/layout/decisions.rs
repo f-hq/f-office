@@ -129,9 +129,9 @@ use crate::quirks::{
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables,
-    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
+    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
     UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
     WrapEdgeDot, ZeroRevision,
 };
@@ -1846,6 +1846,19 @@ pub(in crate::layout) enum RowAlignmentSource {
     EachRow,
 }
 
+/// How the least width of a cell over several columns counts in its columns' least widths
+/// (`TableRules::span_least`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanLeast {
+    /// It counts: where it passes what the columns ask for together, their least widths grow to
+    /// hold it.
+    Counts,
+    /// Each column takes what it asks for as its least width, and nothing passes it.
+    AskedWidths,
+    /// It does not count: the columns keep the least widths of their cells of one column.
+    NotCounted,
+}
+
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum ClipOpening {
@@ -1903,6 +1916,27 @@ impl TableRules {
                 RowAlignmentSource::FirstRow
             }
             OwnRowAlignment::ByMode => RowAlignmentSource::EachRow,
+        }
+    }
+
+    /// How the least width of a cell over several columns counts in its columns' least widths,
+    /// in a document of the rules `rules`, where it passes what the columns ask for together by
+    /// `beyond` (less than zero where it lies below): it counts in every mode
+    /// (`SpanLeastWidth::Spread`), or, where the target takes the mode's rule (`ByMode`), from
+    /// `SPAN_LEAST_WIDTH_MODE` on it counts where `beyond` is more than
+    /// `SPAN_LEAST_WIDTH_ALLOWANCE`, the columns take their asked widths where it passes them by
+    /// that or less, and before that mode it does not count.
+    pub(in crate::layout) fn span_least(self, rules: ModeRules, beyond: Length) -> SpanLeast {
+        match self.0.span_least_width {
+            SpanLeastWidth::Spread => SpanLeast::Counts,
+            // quirk: SpanLeastWidth::ByMode (src/quirks.rs)
+            SpanLeastWidth::ByMode if !rules.counts_spanning_least_width() => SpanLeast::NotCounted,
+            SpanLeastWidth::ByMode
+                if beyond > Length::ZERO && beyond <= params::SPAN_LEAST_WIDTH_ALLOWANCE =>
+            {
+                SpanLeast::AskedWidths
+            }
+            SpanLeastWidth::ByMode => SpanLeast::Counts,
         }
     }
 

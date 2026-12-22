@@ -742,6 +742,11 @@ value = "Ignored"
 [quirks.SpacedMergeBox]
 value = "EachRow"
 
+# The least width of a cell over several columns of a table of automatic layout grows its
+# columns' least widths in every mode.
+[quirks.SpanLeastWidth]
+value = "Spread"
+
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.
 [quirks.SpacedTableBreaks]

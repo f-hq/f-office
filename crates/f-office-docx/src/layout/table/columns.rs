@@ -14,7 +14,9 @@ use f_office_units::{Length, div_round, div_round_i128};
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
-use crate::layout::decisions::{AskedCell, ColumnAsk, TableRules, TwipShares, spread_from_first};
+use crate::layout::decisions::{
+    AskedCell, ColumnAsk, SpanLeast, TableRules, TwipShares, spread_from_first,
+};
 use crate::mode::ModeRules;
 use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
@@ -720,7 +722,7 @@ pub(super) fn intrinsic_table_bounds(
             max: total + outer_extra,
         };
     }
-    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
+    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, rules, cells);
     let min_sum: Length = specs.iter().map(|c| c.min).sum();
     let asked_sum: Length = specs
         .iter()
@@ -1692,12 +1694,15 @@ fn widen_span_last_column(specs: &mut [ColumnSpec], sc: SpanConstraint, deficit:
 
 /// Pass 4: propagates multi-column content `max` and `min` bounds into `ColumnSpec`, and ensures
 /// span-only columns with a positive deduced explicit width keep Word's 6-twip content floor.
+/// `span_least` says how a spanning cell's least width counts, from how far it passes what its
+/// columns ask for together (`TableRules::span_least`).
 fn propagate_span_bounds(
     specs: &mut [ColumnSpec],
     multi_spans: &[SpanConstraint],
     mut pre_pct: Option<Vec<Length>>,
     preferred: Option<Length>,
     room: Length,
+    span_least: impl Fn(Length) -> SpanLeast,
 ) {
     for sc in multi_spans {
         if sc.dxa.is_none()
@@ -1724,7 +1729,7 @@ fn propagate_span_bounds(
         Length::ZERO
     };
     for &sc in multi_spans {
-        propagate_one_span_min(specs, &raw_mins, sc, span_min_cap);
+        propagate_one_span_min(specs, &raw_mins, sc, span_min_cap, &span_least);
     }
 }
 
@@ -1768,11 +1773,16 @@ fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint) {
     }
 }
 
+/// Counts the least width of the spanning cell `sc` in the least widths of its columns. Where
+/// its columns do not all ask for a percent and one of them has a cell of its own, `span_least`
+/// first says, from how far the least width passes what they ask for together, whether it counts
+/// at all and whether the columns take their asked widths instead.
 fn propagate_one_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
     span_min_cap: Length,
+    span_least: &impl Fn(Length) -> SpanLeast,
 ) {
     let Some(slice) = specs.get(sc.first..sc.end) else {
         return;
@@ -1785,6 +1795,22 @@ fn propagate_one_span_min(
         raw_slice.len() == slice.len() && raw_slice.iter().all(|&m| m > Length::ZERO);
     let any_has_single_min = raw_slice.iter().any(|&m| m > Length::ZERO);
     let all_pct = slice.iter().all(|s| s.asked.is_pct());
+
+    if !all_pct && any_has_single_min {
+        match span_least(sc.min - cur_asked) {
+            SpanLeast::Counts => {}
+            SpanLeast::NotCounted => return,
+            SpanLeast::AskedWidths => {
+                if let Some(mut_slice) = specs.get_mut(sc.first..sc.end) {
+                    for spec in mut_slice {
+                        spec.min = spec.min.max(spec.span_asked());
+                        spec.max = spec.max.max(spec.min);
+                    }
+                }
+                return;
+            }
+        }
+    }
 
     if !all_pct && sc.min > cur_asked && any_has_single_min {
         let weights: Vec<i64> = slice
@@ -2776,7 +2802,8 @@ impl TableGrid<'_> {
             .filter(|w| *w > Length::ZERO);
 
         let spacing = self.table_rules.cell_width_spacing(self.column_spacing());
-        let (mut specs, preferred) = self.collect_autofit_columns(ncols, preferred, room, cells);
+        let (mut specs, preferred) =
+            self.collect_autofit_columns(ncols, preferred, room, rules, cells);
         let parts: Vec<Length> = (0..ncols)
             .map(|col| spacing_for_column(col, ncols, spacing))
             .collect();
@@ -2813,12 +2840,14 @@ impl TableGrid<'_> {
     /// Runs passes 1 through 4 to produce resolved per-column `ColumnSpec`s for an autofit table,
     /// with the preferred width that the table fits them to: `preferred`, or for a table without
     /// one whose cells ask for a percent, the width that its implied width gives as the target
-    /// says (`TableRules::implied_table_width`).
+    /// says (`TableRules::implied_table_width`). A spanning cell's least width counts as the
+    /// target says in a document of the rules `rules` (`TableRules::span_least`).
     fn collect_autofit_columns(
         &self,
         ncols: usize,
         preferred: Option<Length>,
         room: Length,
+        rules: ModeRules,
         cells: &[Vec<CellContent>],
     ) -> (Vec<ColumnSpec>, Option<Length>) {
         let mut scanned = scan_rows(self, ncols, cells);
@@ -2836,6 +2865,7 @@ impl TableGrid<'_> {
             pre_pct,
             preferred,
             room,
+            |beyond| self.table_rules.span_least(rules, beyond),
         );
         (scanned.specs, preferred)
     }
@@ -3233,9 +3263,10 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mode::CompatibilityMode;
     use crate::profile::Profile;
     use crate::quirks::{
-        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest,
+        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest, SpanLeastWidth,
     };
 
     fn tw(n: i64) -> Length {
@@ -3861,9 +3892,58 @@ mod tests {
                 max: tw(1396),
             },
         ];
-        propagate_span_bounds(&mut specs, &spans, None, None, tw(9000));
+        propagate_span_bounds(&mut specs, &spans, None, None, tw(9000), |_| {
+            SpanLeast::Counts
+        });
         assert_eq!(specs[0].min + specs[1].min, tw(1396));
         assert!(specs[0].min < tw(520) && specs[1].min > tw(876));
+    }
+
+    /// The least widths of two columns that ask for 1,500 twips each, with cells of their own
+    /// of 294 twips, after a cell over both whose least width passes them by `beyond`, in a
+    /// document of the mode `mode` of the target whose spanning least widths count as `variant`.
+    fn spanned_least_widths(
+        variant: SpanLeastWidth,
+        mode: CompatibilityMode,
+        beyond: i64,
+    ) -> [i64; 2] {
+        let column = ColumnSpec {
+            min: tw(294),
+            max: tw(294),
+            asked: AskedWidth::Fixed {
+                width: tw(1_500),
+                from_span: false,
+            },
+            ..ColumnSpec::default()
+        };
+        let mut specs = vec![column, column];
+        let least = tw(3_000 + beyond);
+        let spans = [SpanConstraint {
+            first: 0,
+            end: 2,
+            dxa: Some(tw(3_000)),
+            pct: None,
+            min: least,
+            max: least,
+        }];
+        let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
+        let rules = ModeRules::of(mode);
+        propagate_span_bounds(&mut specs, &spans, None, None, tw(9_000), |beyond| {
+            table_rules.span_least(rules, beyond)
+        });
+        [specs[0].min, specs[1].min].map(round_twip)
+    }
+
+    #[test]
+    fn spanning_least_width_counts_past_the_allowance_from_mode_15() {
+        use crate::mode::CompatibilityMode::{Mode14, Mode15};
+        let by_mode = SpanLeastWidth::ByMode;
+        assert_eq!(spanned_least_widths(by_mode, Mode15, 4), [1_500, 1_500]);
+        assert_eq!(spanned_least_widths(by_mode, Mode15, 5), [1_503, 1_502]);
+        assert_eq!(spanned_least_widths(by_mode, Mode14, 600), [294, 294]);
+        let spread = SpanLeastWidth::Spread;
+        assert_eq!(spanned_least_widths(spread, Mode15, 4), [1_502, 1_502]);
+        assert_eq!(spanned_least_widths(spread, Mode14, 600), [1_800, 1_800]);
     }
 
     #[test]
@@ -3972,7 +4052,9 @@ mod tests {
             min: tw(1582),
             max: tw(2300),
         }];
-        propagate_span_bounds(&mut specs, &spans, None, None, tw(9352));
+        propagate_span_bounds(&mut specs, &spans, None, None, tw(9352), |_| {
+            SpanLeast::Counts
+        });
         assert_eq!(specs[0].min + specs[1].min, tw(1582));
         // Seeding the 6-twip content floor before sequential absorption gives the narrow
         // span-only column a higher share than starting from 0.

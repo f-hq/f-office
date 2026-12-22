@@ -2124,6 +2124,12 @@ value = "EachRow"
 [quirks.SpacedMergeBox]
 value = "OneBox"
 
+# The least width of a cell over several columns of a table of automatic layout counts in its
+# columns' least widths from mode 15, there only where it passes what they ask for together by
+# more than 4 twips; before mode 15 it does not count.
+[quirks.SpanLeastWidth]
+value = "ByMode"
+
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
 # line one spacing below the last boxes at a page's foot, and a row that splits keeps its

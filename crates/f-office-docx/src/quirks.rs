@@ -7467,6 +7467,31 @@ pub enum SpacedMergeBox {
 }
 quirk!(SpacedMergeBox: EachRow, OneBox);
 
+/// How the least width of a cell over several columns of a table of automatic layout counts in
+/// its columns' least widths, where the columns do not all ask for a percent and one of them has
+/// a cell of its own (`layout/table/columns.rs`, the least widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanLeastWidth {
+    /// In every mode, where the cell's least width passes what its columns ask for together,
+    /// their least widths grow to hold it, each in proportion to what it asks for and its own
+    /// least width. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Spread,
+    /// From compatibility mode 15 (`SPAN_LEAST_WIDTH_MODE`), as `Spread` where the cell's least
+    /// width passes what its columns ask for together by more than `SPAN_LEAST_WIDTH_ALLOWANCE`,
+    /// and where it passes them by that or less, each column takes what it asks for as its least
+    /// width. Before that mode, the cell's least width does not count.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ByMode,
+}
+quirk!(SpanLeastWidth: Spread, ByMode);
+
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11924,6 +11949,8 @@ pub struct Quirks {
     pub(crate) own_row_spacing: OwnRowSpacing,
     /// See [`SpacedMergeBox`].
     pub(crate) spaced_merge_box: SpacedMergeBox,
+    /// See [`SpanLeastWidth`].
+    pub(crate) span_least_width: SpanLeastWidth,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -12715,6 +12742,7 @@ pub const NAMES: &[&str] = &[
     OwnRowAlignment::NAME,
     OwnRowSpacing::NAME,
     SpacedMergeBox::NAME,
+    SpanLeastWidth::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -13241,6 +13269,7 @@ impl Quirks {
             own_row_alignment: one(variant)?,
             own_row_spacing: one(variant)?,
             spaced_merge_box: one(variant)?,
+            span_least_width: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -13735,6 +13764,7 @@ impl Quirks {
             |quirks| chosen(quirks.own_row_alignment),
             |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_merge_box),
+            |quirks| chosen(quirks.span_least_width),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),
