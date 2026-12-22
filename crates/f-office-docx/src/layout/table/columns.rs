@@ -1729,7 +1729,9 @@ fn propagate_span_bounds(
         Length::ZERO
     };
     for &sc in multi_spans {
-        propagate_one_span_min(specs, &raw_mins, sc, span_min_cap, &span_least);
+        if !settles_span_least(specs, &raw_mins, sc, &span_least) {
+            propagate_one_span_min(specs, &raw_mins, sc, span_min_cap);
+        }
     }
 }
 
@@ -1773,16 +1775,43 @@ fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint) {
     }
 }
 
-/// Counts the least width of the spanning cell `sc` in the least widths of its columns. Where
-/// its columns do not all ask for a percent and one of them has a cell of its own, `span_least`
-/// first says, from how far the least width passes what they ask for together, whether it counts
-/// at all and whether the columns take their asked widths instead.
+/// Whether `span_least` settles the least width of the spanning cell `sc` before it counts in
+/// its columns' least widths (`raw_mins` are those of their cells of one column). Where the
+/// columns do not all ask for a percent and one of them has a cell of its own, `span_least` says,
+/// from how far the least width passes what they ask for together, that it does not count, or
+/// that each column takes its asked width as its least width, which this gives it.
+fn settles_span_least(
+    specs: &mut [ColumnSpec],
+    raw_mins: &[Length],
+    sc: SpanConstraint,
+    span_least: &impl Fn(Length) -> SpanLeast,
+) -> bool {
+    let Some(slice) = specs.get_mut(sc.first..sc.end) else {
+        return false;
+    };
+    let raw_slice = raw_mins.get(sc.first..sc.end).unwrap_or(&[]);
+    if slice.iter().all(|s| s.asked.is_pct()) || !raw_slice.iter().any(|&m| m > Length::ZERO) {
+        return false;
+    }
+    let asked: Length = slice.iter().map(ColumnSpec::span_asked).sum();
+    match span_least(sc.min - asked) {
+        SpanLeast::Counts => false,
+        SpanLeast::NotCounted => true,
+        SpanLeast::AskedWidths => {
+            for spec in slice {
+                spec.min = spec.min.max(spec.span_asked());
+                spec.max = spec.max.max(spec.min);
+            }
+            true
+        }
+    }
+}
+
 fn propagate_one_span_min(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
     sc: SpanConstraint,
     span_min_cap: Length,
-    span_least: &impl Fn(Length) -> SpanLeast,
 ) {
     let Some(slice) = specs.get(sc.first..sc.end) else {
         return;
@@ -1795,22 +1824,6 @@ fn propagate_one_span_min(
         raw_slice.len() == slice.len() && raw_slice.iter().all(|&m| m > Length::ZERO);
     let any_has_single_min = raw_slice.iter().any(|&m| m > Length::ZERO);
     let all_pct = slice.iter().all(|s| s.asked.is_pct());
-
-    if !all_pct && any_has_single_min {
-        match span_least(sc.min - cur_asked) {
-            SpanLeast::Counts => {}
-            SpanLeast::NotCounted => return,
-            SpanLeast::AskedWidths => {
-                if let Some(mut_slice) = specs.get_mut(sc.first..sc.end) {
-                    for spec in mut_slice {
-                        spec.min = spec.min.max(spec.span_asked());
-                        spec.max = spec.max.max(spec.min);
-                    }
-                }
-                return;
-            }
-        }
-    }
 
     if !all_pct && sc.min > cur_asked && any_has_single_min {
         let weights: Vec<i64> = slice

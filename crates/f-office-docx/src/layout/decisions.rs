@@ -1928,7 +1928,6 @@ impl TableRules {
     /// that or less, and before that mode it does not count.
     pub(in crate::layout) fn span_least(self, rules: ModeRules, beyond: Length) -> SpanLeast {
         match self.0.span_least_width {
-            SpanLeastWidth::Spread => SpanLeast::Counts,
             // quirk: SpanLeastWidth::ByMode (src/quirks.rs)
             SpanLeastWidth::ByMode if !rules.counts_spanning_least_width() => SpanLeast::NotCounted,
             SpanLeastWidth::ByMode
@@ -1936,7 +1935,7 @@ impl TableRules {
             {
                 SpanLeast::AskedWidths
             }
-            SpanLeastWidth::ByMode => SpanLeast::Counts,
+            SpanLeastWidth::Spread | SpanLeastWidth::ByMode => SpanLeast::Counts,
         }
     }
 
