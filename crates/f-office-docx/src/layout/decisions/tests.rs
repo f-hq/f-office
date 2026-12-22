@@ -11,8 +11,7 @@ use super::{
     property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
     shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
     top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
-    upright_along,
-    upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
+    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -36,8 +35,7 @@ use crate::quirks::{
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
     StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
     UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
-    VmlPictureRoom,
-    WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -686,58 +684,56 @@ fn an_unused_east_asian_default_justifies_as_western_text_only_under_in_document
     }
 }
 
-#[test]
-fn unnamed_east_asian_text_breaks_by_mode_document_defaults_and_east_asian_layout() {
-    let base = Profile::base();
-    let whole = base.with_variant(UnnamedEastAsianBreaks::Whole).quirks();
-    let by_mode = base
-        .with_variant(UnnamedEastAsianBreaks::ByModeAndDefaults)
-        .quirks();
-    let rules = |mode| ModeRules::of(mode);
+/// The answers of `unnamed_east_asian_breaks` under `variant`, for each mode from the oldest,
+/// then without and with an East Asian font of the document defaults, then without and with
+/// `w:useFELayout`.
+fn unnamed_breaks_of(variant: UnnamedEastAsianBreaks) -> Vec<UnnamedBreaks> {
+    let quirks = Profile::base().with_variant(variant).quirks();
     let modes = [
         CompatibilityMode::Below12,
         CompatibilityMode::Below14,
         CompatibilityMode::Mode14,
         CompatibilityMode::Mode15,
     ];
-    let layouts = [UnnamedLeastWidth::Whole, UnnamedLeastWidth::Breaks];
+    let mut answers = Vec::new();
     for mode in modes {
         for default in [false, true] {
-            for layout in layouts {
-                assert_eq!(
-                    unnamed_east_asian_breaks(&whole, rules(mode), default, layout),
-                    UnnamedBreaks::Nowhere
-                );
+            for layout in [UnnamedLeastWidth::Whole, UnnamedLeastWidth::Breaks] {
+                answers.push(unnamed_east_asian_breaks(
+                    &quirks,
+                    ModeRules::of(mode),
+                    default,
+                    layout,
+                ));
             }
         }
     }
-    // From mode 14 the text breaks in lines and least widths, whatever the defaults name.
-    for mode in [CompatibilityMode::Mode14, CompatibilityMode::Mode15] {
-        for layout in layouts {
-            assert_eq!(
-                unnamed_east_asian_breaks(&by_mode, rules(mode), false, layout),
-                UnnamedBreaks::Everywhere
-            );
-        }
-    }
-    // Before it, an East Asian font of the document defaults makes it break everywhere, and
-    // `w:useFELayout` alone in the least width only.
-    for mode in [CompatibilityMode::Below12, CompatibilityMode::Below14] {
-        for layout in layouts {
-            assert_eq!(
-                unnamed_east_asian_breaks(&by_mode, rules(mode), true, layout),
-                UnnamedBreaks::Everywhere
-            );
-        }
-        assert_eq!(
-            unnamed_east_asian_breaks(&by_mode, rules(mode), false, UnnamedLeastWidth::Breaks),
-            UnnamedBreaks::LeastWidth
-        );
-        assert_eq!(
-            unnamed_east_asian_breaks(&by_mode, rules(mode), false, UnnamedLeastWidth::Whole),
-            UnnamedBreaks::Nowhere
-        );
-    }
+    answers
+}
+
+#[test]
+fn unnamed_east_asian_text_stays_whole_under_whole() {
+    assert_eq!(
+        unnamed_breaks_of(UnnamedEastAsianBreaks::Whole),
+        vec![UnnamedBreaks::Nowhere; 16]
+    );
+}
+
+#[test]
+fn unnamed_east_asian_text_breaks_by_mode_document_defaults_and_east_asian_layout() {
+    use UnnamedBreaks::{Everywhere, LeastWidth, Nowhere};
+    // Before mode 14 an East Asian font of the document defaults makes the text break
+    // everywhere, and `w:useFELayout` alone in the least width only; from mode 14 it breaks
+    // everywhere, whatever the defaults name.
+    let before = [Nowhere, LeastWidth, Everywhere, Everywhere];
+    let mut expected = Vec::new();
+    expected.extend(before);
+    expected.extend(before);
+    expected.extend([Everywhere; 8]);
+    assert_eq!(
+        unnamed_breaks_of(UnnamedEastAsianBreaks::ByModeAndDefaults),
+        expected
+    );
 }
 
 #[test]
