@@ -1096,7 +1096,8 @@ impl Layout<'_> {
         let size = self.line_box_of(line, (mark, last), props);
         let (numbers, room) = self.new_notes(line);
         let after = self.kept_after(props, last);
-        self.foot((&numbers, room), (&size, after), index) == Foot::Leaves
+        let defer_first = self.may_defer_first_note(index, last, props.flags().widow_control);
+        self.foot((&numbers, room), (&size, after), index, defer_first) == Foot::Leaves
     }
 
     /// Whether a line at `y` of the box `size` with the space `after` below it ends below the
@@ -1131,13 +1132,13 @@ impl Layout<'_> {
         &mut self,
         line: &Line,
         (size, after): (&height::LineBox, Length),
-        (index, moves): (usize, bool),
+        (index, moves, defer_first): (usize, bool, bool),
         before: Length,
     ) -> Length {
         let (mut notes, mut room) = self.new_notes(line);
         let mut before = before;
         let mut slack = Length::ZERO;
-        match self.foot((&notes, room), (size, after), index) {
+        match self.foot((&notes, room), (size, after), index, defer_first) {
             Foot::Leaves if moves => {
                 before = self.leave_column(before);
                 (notes, room) = self.new_notes(line);
@@ -1259,20 +1260,98 @@ impl Layout<'_> {
         // stays in the first column.
         let moves = !self.page_has_no_line() && !self.first_balanced_line() && paginate && !stays;
         let after = self.kept_after(props, place.last);
+        let defer_first =
+            self.may_defer_first_note(place.index, place.last, props.flags().widow_control);
         if !paginate && self.fragment.is_some() {
             // In a row that splits, the last line of a paragraph stays on the page only with
             // the space after that the paragraph keeps, and its footnotes belong to the part
             // where the line lands.
-            self.carry_line_with_notes(line, size, after);
+            self.carry_line_with_notes(line, size, after, defer_first);
+            return (false, self.own_space_before);
+        }
+        if !paginate && self.whole_row_notes.is_some() {
+            self.whole_row_line_notes(line, size, after, defer_first);
             return (false, self.own_space_before);
         }
         let before = self.find_page(
             line,
             (size, after),
-            (place.index, moves),
+            (place.index, moves, defer_first),
             self.own_space_before,
         );
         (paginate, before)
+    }
+
+    /// Handles footnotes on a cell line during a whole-row note-split retry (`row_in_place`):
+    /// keeps fitting footnotes on the page, splits or defers the first overflowing footnote when
+    /// allowed, and invalidates the whole-row retry if another line follows the split line in the
+    /// same cell or extends below it in another cell.
+    fn whole_row_line_notes(
+        &mut self,
+        line: &Line,
+        size: &height::LineBox,
+        after: Length,
+        defer_first: bool,
+    ) {
+        let Some(state) = self.whole_row_notes else {
+            return;
+        };
+        let line_bottom = self.y + size.height + after;
+        let (notes, mut room) = self.new_notes(line);
+        let mut slack = self.note_trailing_slack(&notes);
+        let conflict = state.split_line_bottom.is_some_and(|split_bottom| {
+            self.column.left == state.split_cell_left
+                || line_bottom > split_bottom
+                || !notes.is_empty()
+        });
+        if conflict {
+            self.invalidate_whole_row_notes();
+        } else if !notes.is_empty() {
+            (room, slack) =
+                self.whole_row_note_room(state, (&notes, room, slack), (line_bottom, defer_first));
+        }
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.max_line_bottom = s.max_line_bottom.max(line_bottom);
+        }
+        self.add_notes(notes, room);
+        self.record_note_slack(self.y + size.height, slack);
+    }
+
+    /// Marks the active whole-row footnote-split retry invalid so the caller falls back to
+    /// splitting or moving the row.
+    fn invalidate_whole_row_notes(&mut self) {
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.invalid = true;
+        }
+    }
+
+    /// Resolves `(room, slack)` for a cell line's footnotes during a whole-row note-split retry,
+    /// splitting or deferring the overflowing footnote when allowed.
+    fn whole_row_note_room(
+        &mut self,
+        state: super::WholeRowNotes,
+        (notes, room, slack): (&[crate::lines::NoteNumber], Length, Length),
+        (line_bottom, defer_first): (Length, bool),
+    ) -> (Length, Length) {
+        let cur_limit = state.base_limit - self.notes_height();
+        if state.row_bottom + room - slack <= cur_limit {
+            return (room, slack);
+        }
+        let Some((with_part, part)) =
+            self.split_part_for_limit(notes, state.row_bottom, cur_limit, defer_first)
+        else {
+            self.invalidate_whole_row_notes();
+            return (room, slack);
+        };
+        self.keep_part(part);
+        if let Some(s) = self.whole_row_notes.as_mut() {
+            s.split_line_bottom = Some(line_bottom);
+            s.split_cell_left = self.column.left;
+            if state.max_line_bottom > line_bottom {
+                s.invalid = true;
+            }
+        }
+        (with_part, part.slack)
     }
 
     /// `line` with the spaces at its end that count as its written text in a paragraph of the

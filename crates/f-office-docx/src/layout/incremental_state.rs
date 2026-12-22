@@ -315,6 +315,7 @@ impl<'a> Layout<'a> {
             section_top: state.section_top,
             page_marks: state.page_marks,
             fragment: state.fragment,
+            whole_row_notes: None,
             cell_carried: state.cell_carried,
             cell_floor: state.cell_floor,
             cell_top: state.cell_top,

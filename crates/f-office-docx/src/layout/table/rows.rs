@@ -241,7 +241,17 @@ impl Layout<'_> {
         let lines_above = merges.lines.clone();
         // A row that ends a merged region whose content goes on on the next page splits, so
         // that its part there holds the rest of the content.
+        if paginate && !first && self.body_has_ended() {
+            merges.cut_turned();
+            self.row_to_next_page(shape, (index, top), merges, RowVia::Moved);
+            if self.row_starts.stopped() {
+                return;
+            }
+            return self.row_on_new_page(shape, index, paginate, merges);
+        }
         let carries = merges.ends_carried(shape.slots(index));
+        let notes_before = self.notes_height();
+        let body_end_before = self.rows_end(merges, index);
         let trial = self.output.start_trial();
         let height = self.row_at(shape, index, top, merges, false);
         // A row that ends the page needs room for the line of its outer edge below it.
@@ -250,6 +260,7 @@ impl Layout<'_> {
         let moved = self.row_move(shape, (top, height));
         let fits = moved.is_none()
             && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
+        let added_notes = self.notes_height() > notes_before;
         self.output.end_trial(trial, fits);
         if fits {
             self.move_to(top + height);
@@ -259,18 +270,27 @@ impl Layout<'_> {
         // On a target that aligns a merged cell in its part on the page, the trial leaves the
         // content of the regions that the row ended where it stood before the row. Their
         // places are the trial's, which still holds the fills that the row put under them.
-        let aligned = std::mem::take(&mut merges.aligned);
-        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
-            for (items, shift) in aligned {
-                self.shift(items, -shift);
-            }
+        self.restore_row_trial((top, rest), (&mark, merges, &open, &lines_above));
+        if moved.is_none()
+            && paginate
+            && !carries
+            && added_notes
+            && top + height + below <= body_end_before
+            && self.may_split_page()
+            && self.try_whole_row_with_note_split(
+                shape,
+                index,
+                (
+                    top,
+                    rest,
+                    top + height + below,
+                    body_end_before + notes_before,
+                ),
+                (&mark, merges, &open, &lines_above),
+            )
+        {
+            return;
         }
-        self.back_to_row_mark(&mark);
-        self.move_to(top);
-        self.set_twips(rest);
-        merges.open = open;
-        merges.lines = lines_above;
-        self.unframe_regions(&merges.open);
         if let Some(moved) = moved {
             let below_row = index > 0 && self.page_edges(index, merges).above == Above::Row;
             self.move_row(shape, (index, top, below_row), &moved);
@@ -322,6 +342,70 @@ impl Layout<'_> {
             return self.row_on_new_page(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
+    }
+
+    /// Rewinds a failed row layout trial back to `mark`, restoring cursor position, twips rest,
+    /// and open merge state.
+    fn restore_row_trial(
+        &mut self,
+        (top, rest): (Length, Option<i64>),
+        (mark, merges, open, lines_above): (
+            &crate::layout::columns::RowMark,
+            &mut Merges,
+            &[super::merges::Open],
+            &[f_office_paint::Point],
+        ),
+    ) {
+        let aligned = std::mem::take(&mut merges.aligned);
+        if let Some(aligned) = decisions::page_part_merges(&self.context.quirks, aligned) {
+            for (items, shift) in aligned {
+                self.shift(items, -shift);
+            }
+        }
+        self.back_to_row_mark(mark);
+        self.move_to(top);
+        self.set_twips(rest);
+        merges.open.clear();
+        merges.open.extend_from_slice(open);
+        merges.lines.clear();
+        merges.lines.extend_from_slice(lines_above);
+        self.unframe_regions(&merges.open);
+    }
+
+    /// Retries laying out a fitting whole row whose new footnotes overflowed the page, allowing
+    /// the overflowing footnote on its last fitting line to split or defer onto the next page
+    /// while keeping the entire row on this page.
+    fn try_whole_row_with_note_split(
+        &mut self,
+        shape: &mut Shape,
+        index: usize,
+        (top, rest, row_bottom, base_limit): (Length, Option<i64>, Length, Length),
+        (mark, merges, open, lines_above): (
+            &crate::layout::columns::RowMark,
+            &mut Merges,
+            &[super::merges::Open],
+            &[f_office_paint::Point],
+        ),
+    ) -> bool {
+        let trial = self.output.start_trial();
+        self.whole_row_notes = Some(crate::layout::WholeRowNotes::new(row_bottom, base_limit));
+        let height = self.row_at(shape, index, top, merges, false);
+        let state = self.whole_row_notes.take();
+        let below = shape.foot_border(index);
+        let moved = self.row_move(shape, (top, height));
+        let slack = self.page_notes.part.map_or(Length::ZERO, |p| p.slack);
+        let ok = moved.is_none()
+            && state.is_some_and(|s| !s.invalid)
+            && self.page_notes.part.is_some()
+            && top + height + below - slack <= base_limit - self.notes_height();
+        self.output.end_trial(trial, ok);
+        if ok {
+            self.move_to(top + height);
+            self.carry_row_twips();
+            return true;
+        }
+        self.restore_row_trial((top, rest), (mark, merges, open, lines_above));
+        false
     }
 
     /// Lays out row `index`, which did not fit at the foot of the page before and moved to the

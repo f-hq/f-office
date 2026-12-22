@@ -3459,10 +3459,15 @@ impl Layout<'_> {
                 let now = self.wrap_for(frame, (line_index, line_index == first_line), flags.bidi);
                 y = self.advance_forecast_wraps(y, &mut space_before, &size, after, now, true);
             }
+            let defer_first = self.may_defer_first_note(from + index, last, flags.widow_control);
             let over = if let Some(limit) = limit {
-                self.forecast_cell_over(line, (y, &size, after), (limit, first, had_part))
+                self.forecast_cell_over(
+                    line,
+                    (y, &size, after),
+                    (limit, first, had_part, defer_first),
+                )
             } else {
-                self.forecast_over(line, (y, &size, after), first)
+                self.forecast_over(line, (y, &size, after), first, defer_first)
             };
             if over && !first {
                 return Some(index);
@@ -3483,7 +3488,7 @@ impl Layout<'_> {
         &mut self,
         line: &Line,
         (y, size, after): (Length, &super::line::height::LineBox, Length),
-        (limit, first, had_part): (Length, bool, bool),
+        (limit, first, had_part, defer_first): (Length, bool, bool, bool),
     ) -> bool {
         let line_bottom = y + self.line_room(size, after);
         if self.fragment_defers_notes() {
@@ -3501,7 +3506,7 @@ impl Layout<'_> {
             && room > Length::ZERO
             && line_bottom <= cur_limit
             && let Some((with_part, part)) =
-                self.split_part_for_limit(&numbers, line_bottom, cur_limit)
+                self.split_part_for_limit(&numbers, line_bottom, cur_limit, defer_first)
         {
             self.add_notes(numbers, with_part);
             self.keep_part(part);
@@ -3520,6 +3525,7 @@ impl Layout<'_> {
         line: &Line,
         (y, size, after): (Length, &super::line::height::LineBox, Length),
         first: bool,
+        defer_first: bool,
     ) -> bool {
         let (numbers, room) = self.new_notes(line);
         if self.body_has_ended() {
@@ -3528,7 +3534,7 @@ impl Layout<'_> {
         let slack = self.note_trailing_slack(&numbers);
         let over = self.lacks_room_at(y, size, after, room, slack);
         let part = if over && !first {
-            self.split_part(&numbers, (y, size, after), Length::ZERO)
+            self.split_part(&numbers, (y, size, after), Length::ZERO, defer_first)
         } else {
             None
         };

@@ -174,6 +174,9 @@ pub(in crate::layout) struct Fragment {
     /// Earliest `(step, line_top)` where a line referencing a footnote overflowed with its
     /// footnote while fitting above the raw page bottom in legacy compatibility modes.
     fn_overflow: Option<(usize, Length)>,
+    /// Earliest `(step, line_bottom)` where a line split or deferred a footnote on a part,
+    /// used to cap taller sibling cells at that line's bottom.
+    fn_split_bottom: Option<(usize, Length)>,
     /// Highest line bottom per part step among lines that committed a footnote on that part.
     fn_note_floors: Vec<(usize, Length)>,
 }
@@ -192,6 +195,7 @@ impl Fragment {
             held: false,
             note_split: false,
             fn_overflow: None,
+            fn_split_bottom: None,
             fn_note_floors: Vec::new(),
         }
     }
@@ -328,6 +332,8 @@ pub(super) struct SplitCell {
     pub(super) carried_from: usize,
     /// Earliest `(step, row_y)` legacy footnote overflow in row coordinates, if any.
     fn_overflow: Option<(usize, Length)>,
+    /// Earliest `(step, row_bottom)` where a footnote split or deferred, in row coordinates.
+    fn_split_bottom: Option<(usize, Length)>,
     /// Committed-footnote floors `(step, row_bottom)` in row coordinates.
     fn_note_floors: Vec<(usize, Length)>,
 }
@@ -1284,6 +1290,9 @@ impl Layout<'_> {
         let fn_overflow = fragment
             .fn_overflow
             .map(|(s, y)| (s, y + slot.margins.bottom));
+        let fn_split_bottom = fragment
+            .fn_split_bottom
+            .map(|(s, y)| (s, y + slot.margins.bottom));
         let fn_note_floors = fragment
             .fn_note_floors
             .into_iter()
@@ -1309,6 +1318,7 @@ impl Layout<'_> {
                     later: parts.collect(),
                     carried_from: next_part.records.start,
                     fn_overflow,
+                    fn_split_bottom,
                     fn_note_floors,
                 }
             }
@@ -1322,6 +1332,7 @@ impl Layout<'_> {
                 later: Vec::new(),
                 carried_from: 0,
                 fn_overflow,
+                fn_split_bottom,
                 fn_note_floors,
             },
         }
@@ -1632,6 +1643,7 @@ impl Layout<'_> {
         line: &Line,
         size: &LineBox,
         after: Length,
+        defer_first: bool,
     ) {
         let Some((step, limits, note_split, kept)) = self
             .fragment
@@ -1662,7 +1674,12 @@ impl Layout<'_> {
         }
         if fits_cap
             && !defer
-            && self.try_split_fragment_note((step, cur_limit), (&notes, room), (line_bottom, size))
+            && self.try_split_fragment_note(
+                (step, cur_limit),
+                (&notes, room),
+                (line_bottom, size),
+                defer_first,
+            )
         {
             return;
         }
@@ -1734,11 +1751,13 @@ impl Layout<'_> {
         (step, cur_limit): (usize, Length),
         (notes, room): (&[NoteNumber], Length),
         (line_bottom, size): (Length, &LineBox),
+        defer_first: bool,
     ) -> bool {
         if room <= Length::ZERO || line_bottom > cur_limit {
             return false;
         }
-        let Some((with_part, part)) = self.split_part_for_limit(notes, line_bottom, cur_limit)
+        let Some((with_part, part)) =
+            self.split_part_for_limit(notes, line_bottom, cur_limit, defer_first)
         else {
             return false;
         };
@@ -1747,6 +1766,9 @@ impl Layout<'_> {
                 fragment.kept += 1;
             }
             fragment.note_split = true;
+            if fragment.fn_split_bottom.is_none() {
+                fragment.fn_split_bottom = Some((step, line_bottom));
+            }
             fragment.record_note_floor(step, line_bottom);
         }
         self.keep_part(part);
@@ -1775,6 +1797,7 @@ impl Layout<'_> {
                 (step + 1, new_limit),
                 (&notes, room),
                 (line_bottom, size),
+                false,
             )
         {
             return;
@@ -1836,9 +1859,12 @@ pub(super) fn keeps_lines(cells: &[SplitCell]) -> bool {
 }
 
 /// Computes the next tighter per-part line-bottom cap `(step, cap)` from legacy (`mode < 15`)
-/// footnote overflows across `cells`, clamped so it never cuts above a line that already
-/// committed a footnote on that part.
+/// footnote overflows or sibling-column footnote splits across `cells`, clamped so an overflow
+/// cap never cuts above a line that already committed a footnote on that part.
 fn next_legacy_fn_cap(cells: &[SplitCell], caps: &[(usize, Length)]) -> Option<(usize, Length)> {
+    if let Some(cap) = next_note_split_cap(cells, caps) {
+        return Some(cap);
+    }
     let step = cells
         .iter()
         .filter_map(|cell| cell.fn_overflow.map(|(step, _)| step))
@@ -1856,7 +1882,34 @@ fn next_legacy_fn_cap(cells: &[SplitCell], caps: &[(usize, Length)]) -> Option<(
         .unwrap_or(Length::ZERO);
     let new_cap = (min_top - Length::from_units(Length::UNITS_PER_TWIP)).max(max_floor);
     let existing = caps.iter().find_map(|&(s, cap)| (s == step).then_some(cap));
-    (new_cap < min_top && existing.is_none_or(|old| new_cap < old)).then_some((step, new_cap))
+    (new_cap <= min_top && existing.is_none_or(|old| new_cap < old)).then_some((step, new_cap))
+}
+
+/// Computes a tighter per-part line-bottom cap when one cell splits or defers a footnote on a
+/// part while a sibling cell extends below that line on the same part.
+fn next_note_split_cap(cells: &[SplitCell], caps: &[(usize, Length)]) -> Option<(usize, Length)> {
+    let step = cells
+        .iter()
+        .filter_map(|cell| cell.fn_split_bottom.map(|(step, _)| step))
+        .min()?;
+    let split_y = cells
+        .iter()
+        .filter_map(|cell| {
+            cell.fn_split_bottom
+                .filter(|&(s, _)| s == step)
+                .map(|(_, y)| y)
+        })
+        .min()?;
+    let extends = cells.iter().any(|cell| {
+        let end = match step {
+            0 => cell.end,
+            1 => cell.next_end,
+            n => cell.later.get(n - 2).map_or(Length::ZERO, |p| p.bottom),
+        };
+        end > split_y
+    });
+    let existing = caps.iter().find_map(|&(s, cap)| (s == step).then_some(cap));
+    (extends && existing.is_none_or(|old| split_y < old)).then_some((step, split_y))
 }
 
 /// The part of a cell of a row that splits that continues `open`, a region whose content goes
@@ -1879,6 +1932,7 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
             later: Vec::new(),
             carried_from: 0,
             fn_overflow: None,
+            fn_split_bottom: None,
             fn_note_floors: Vec::new(),
         };
     };
@@ -1915,6 +1969,7 @@ pub(super) fn carried_cell(
         later,
         carried_from: part.records.start,
         fn_overflow: None,
+        fn_split_bottom: None,
         fn_note_floors: Vec::new(),
     }
 }

@@ -1548,6 +1548,38 @@ enum TableChain {
     GoesOn,
 }
 
+/// State for retrying a whole table row whose new footnotes overflowed the page while the
+/// row itself still fits above earlier footnotes (`table::rows::Layout::try_whole_row_with_note_split`).
+#[derive(Clone, Copy, Debug)]
+struct WholeRowNotes {
+    /// Bottom of the whole row including its outer bottom border.
+    row_bottom: Length,
+    /// Available bottom before any footnotes on the page (`rows_end + notes_height` at row start).
+    base_limit: Length,
+    /// Deepest line bottom seen so far across cells of this row.
+    max_line_bottom: Length,
+    /// Line bottom of the line that split or deferred a footnote during the retry, if any.
+    split_line_bottom: Option<Length>,
+    /// Left edge of the cell that split or deferred a footnote during the retry.
+    split_cell_left: Length,
+    /// Set if another line follows the split line in the same cell, another cell extends below
+    /// it, or an overflowing footnote cannot be split/deferred.
+    invalid: bool,
+}
+
+impl WholeRowNotes {
+    const fn new(row_bottom: Length, base_limit: Length) -> Self {
+        Self {
+            row_bottom,
+            base_limit,
+            max_line_bottom: Length::ZERO,
+            split_line_bottom: None,
+            split_cell_left: Length::ZERO,
+            invalid: false,
+        }
+    }
+}
+
 /// Lays out a body into pages.
 pub struct Layout<'a> {
     /// The context of the pass, which this layout reads.
@@ -1711,6 +1743,8 @@ pub struct Layout<'a> {
     /// after it. A floating table in the cell keeps it, so that its cells' lines stop against
     /// the cell's limit; another table in the cell takes it for its rows.
     fragment: Option<table::Fragment>,
+    /// Active whole-row footnote-split retry state during `table::rows`, if any.
+    whole_row_notes: Option<WholeRowNotes>,
     /// Whether a cell that holds the cell being laid out, in a row that splits, has moved on
     /// to a later part, so that the lines of this cell are carried lines: part of the state
     /// that a table cell starts afresh, which its table passes down to the cell's content.
@@ -2194,6 +2228,7 @@ impl<'a> Layout<'a> {
             section_top: columns::SectionTop::Placed,
             page_marks: None,
             fragment: None,
+            whole_row_notes: None,
             cell_carried: false,
             cell_floor: None,
             cell_top: None,

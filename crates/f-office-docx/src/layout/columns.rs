@@ -1193,6 +1193,8 @@ impl Layout<'_> {
             east_asian_text: _,
             // Transient per-`measure_with_off_grid` scratch state, saved and restored on exit.
             last_kern_run: _,
+            // Transient whole-row footnote-split retry state, cleared on exit.
+            whole_row_notes: _,
         } = self;
         Mark {
             row: self.row_mark(),
