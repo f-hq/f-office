@@ -3386,3 +3386,50 @@ fn emits_ascii_and_hansi_font_slots_independently() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn emits_theme_font_lang_east_asia_from_fib_lid_fe() -> Result<(), String> {
+    let base_doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16("Hi\r".to_owned()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 3,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+    // WordDocument is sector 0 (offset 512) in DocBuilder's default V3 FAT layout.
+    assert_eq!(base_doc.get(512..514), Some(&0xA5ECu16.to_le_bytes()[..]));
+
+    // lidFE = 0 must omit w:themeFontLang.
+    let docx0 = to_docx(&base_doc).map_err(|e| e.to_string())?;
+    let settings0 = read_part(&docx0, "word/settings.xml")?;
+    assert!(
+        !settings0.contains("w:themeFontLang"),
+        "lidFE=0 must omit w:themeFontLang: {settings0}"
+    );
+
+    for (lcid, tag) in [
+        (0x0411u16, "ja-JP"),
+        (0x0804u16, "zh-CN"),
+        (0x0404u16, "zh-TW"),
+        (0x0412u16, "ko-KR"),
+    ] {
+        let mut doc = base_doc.clone();
+        // FibRgW97.lidFE sits at WordDocument offset 0x22 + 13 * 2 = 0x3C.
+        if let Some(slot) = doc.get_mut(512 + 0x3C..512 + 0x3E) {
+            slot.copy_from_slice(&lcid.to_le_bytes());
+        }
+        let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+        let settings = read_part(&docx, "word/settings.xml")?;
+        let expected = format!("</w:compat><w:themeFontLang w:eastAsia=\"{tag}\"/></w:settings>");
+        assert!(
+            settings.contains(&expected),
+            "expected {expected} for lidFE=0x{lcid:04X}: {settings}"
+        );
+    }
+    Ok(())
+}

@@ -45,6 +45,8 @@ pub(crate) struct DocProps {
     pub(crate) copts_ext1: u32,
     /// Word 2003 extended compatibility bitmask (`Copts` bytes 8..12, offset 516).
     pub(crate) copts_ext2: u32,
+    /// Document East Asian language ID (`FibRgW97.lidFE`, `[MS-DOC]` section 2.5.5).
+    pub(crate) lid_fe: u16,
 }
 
 impl Default for DocProps {
@@ -58,6 +60,7 @@ impl Default for DocProps {
             copts80: DEFAULT_COPTS80,
             copts_ext1: 0,
             copts_ext2: 0,
+            lid_fe: 0,
         }
     }
 }
@@ -136,8 +139,14 @@ impl DocProps {
         }
     }
 
+    /// Attaches the document East Asian language ID (`FibRgW97.lidFE`).
+    pub(crate) const fn with_lid_fe(mut self, lid_fe: u16) -> Self {
+        self.lid_fe = lid_fe;
+        self
+    }
+
     /// Emits a schema-valid `word/settings.xml` preserving `dxaTab`, `CT_Compat` flags in
-    /// ECMA-376 sequence order, and Word 2003 `compatibilityMode = 11`.
+    /// ECMA-376 sequence order, Word 2003 `compatibilityMode = 11`, and `w:themeFontLang`.
     pub(crate) fn emit_settings_xml(&self) -> String {
         let mut xml = String::with_capacity(512);
         let _ = write!(
@@ -162,8 +171,12 @@ impl DocProps {
         xml.push_str(
             "<w:compatSetting w:name=\"compatibilityMode\" \
              w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"11\"/>\
-             </w:compat></w:settings>",
+             </w:compat>",
         );
+        if let Some(tag) = crate::sprm::lcid_to_bcp47(self.lid_fe) {
+            let _ = write!(xml, "<w:themeFontLang w:eastAsia=\"{tag}\"/>");
+        }
+        xml.push_str("</w:settings>");
         xml
     }
 

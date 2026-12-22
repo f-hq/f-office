@@ -152,7 +152,7 @@ fn parse_drawings_and_dop(
     fib: &Fib,
 ) -> Result<ParsedMedia, Error> {
     let a = fib.aux;
-    let dop = DocProps::parse(a.dop.slice(table_stm, "FIB Dop range")?);
+    let dop = DocProps::parse(a.dop.slice(table_stm, "FIB Dop range")?).with_lid_fe(fib.lid_fe);
     let drawings = DrawingStore::parse(a.dgg_info.slice(table_stm, "FIB DggInfo range")?, word_doc);
     let main_anchors = parse_plc_spa(a.plc_spa_mom.slice(table_stm, "FIB PlcSpaMom range")?);
     let hdr_anchors = parse_plc_spa(a.plc_spa_hdr.slice(table_stm, "FIB PlcSpaHdr range")?);
