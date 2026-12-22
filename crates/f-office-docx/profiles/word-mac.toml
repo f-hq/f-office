@@ -2276,6 +2276,11 @@ value = "WithMarks"
 [quirks.RunLineSpan]
 value = "Advances"
 
+# A compressed mark that starts its line, and whose script splits a mark's share between its two
+# sides inside the line, gives up its whole share after it and stays at the line's start.
+[quirks.StartMarkShare]
+value = "AllAfter"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when

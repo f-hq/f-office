@@ -8,9 +8,10 @@ use super::line::height::{
 };
 use super::line::shift::{
     AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShrink, MarkSides, Shift, SpaceShares,
-    aligned_as_last, centered_end_mode15, compressed_marks, compressed_marks_and_auto_space,
-    distribute_gap_spread, east_asian_gap_spread, end_mark_blank, end_mark_share,
-    inner_mark_shrink_before, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
+    StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
+    compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
+    end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
+    inner_mark_shrink_trailing, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
     widen_end_mark_room,
 };
 use super::measure::{
@@ -3018,6 +3019,85 @@ fn a_centered_mark_gives_up_half_its_share_on_each_side_and_the_line_total_stays
     assert_eq!(
         shrinks(MarkSides::BlankHalf),
         [u(0), u(0), u(-10), u(0), u(-10), u(0)]
+    );
+}
+
+#[test]
+fn a_split_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_under_half_before() {
+    let u = Length::from_units;
+    let shrink = MarkShrink::Uniform(u(-10));
+    // The share before each piece and the share after it, for each piece of the line.
+    let shares = |line: &crate::lines::Line, sides, start| {
+        (0..line.placed.len())
+            .map(|index| {
+                (
+                    inner_mark_shrink_leading(line, index, shrink, (sides, start)),
+                    inner_mark_shrink_trailing(line, index, shrink, (sides, start)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let comma = line_of("，永永，永");
+    // A Traditional Chinese comma that starts the line gives up half its share before it, past
+    // the line's start, and the rest after it; the comma inside the line splits either way.
+    assert_eq!(
+        shares(&comma, MarkSides::Centered, StartShare::HalfBefore),
+        [
+            (u(-5), u(-5)),
+            (u(0), u(0)),
+            (u(0), u(0)),
+            (u(-5), u(-5)),
+            (u(0), u(0))
+        ]
+    );
+    assert_eq!(
+        shares(&comma, MarkSides::Centered, StartShare::AllAfter),
+        [
+            (u(0), u(-10)),
+            (u(0), u(0)),
+            (u(0), u(0)),
+            (u(-5), u(-5)),
+            (u(0), u(0))
+        ]
+    );
+    // The pieces after the mark keep their places: the shares up to each of them are the same.
+    let places = |start| {
+        shares(&comma, MarkSides::Centered, start)
+            .iter()
+            .scan(Length::ZERO, |sum, &(before, after)| {
+                *sum += before;
+                let place = *sum;
+                *sum += after;
+                Some(place)
+            })
+            .skip(1)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places(StartShare::HalfBefore), places(StartShare::AllAfter));
+    // A mark that its script does not split keeps its whole share after it at the start: a
+    // Simplified Chinese comma, and a Japanese ideographic comma; a Japanese colon splits.
+    for (text, sides) in [
+        ("，永永", MarkSides::BlankHalf),
+        ("、永永", MarkSides::Japanese),
+    ] {
+        assert_eq!(
+            shares(&line_of(text), sides, StartShare::HalfBefore)[0],
+            (u(0), u(-10)),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        shares(
+            &line_of("：永永"),
+            MarkSides::Japanese,
+            StartShare::HalfBefore
+        )[0],
+        (u(-5), u(-5))
+    );
+    // A mark that ends the line gives nothing before it even where it starts it.
+    assert_eq!(
+        shares(&line_of("，"), MarkSides::Centered, StartShare::HalfBefore),
+        [(u(0), u(0))]
     );
 }
 

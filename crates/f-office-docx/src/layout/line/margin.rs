@@ -90,6 +90,7 @@ impl Layout<'_> {
             counted_shares: None,
             mark_shrink: super::shift::MarkShrink::None,
             mark_sides: super::shift::MarkSides::BlankHalf,
+            start_share: super::shift::StartShare::AllAfter,
             end_share: super::shift::EndMarkShare::default(),
             auto_space: super::shift::AutoSpaceSpread::default(),
             gap_extra: super::shift::GapExtra::default(),

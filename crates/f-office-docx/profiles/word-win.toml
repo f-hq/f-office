@@ -2921,6 +2921,13 @@ value = "AnySpacingControl"
 [quirks.RunLineSpan]
 value = "Steps"
 
+# Before compatibility mode 15, a compressed mark that starts its line, and whose script splits a
+# mark's share between its two sides inside the line (a Traditional Chinese comma, full stop,
+# semicolon or colon, a Japanese colon), gives up half its share before it, past the line's start,
+# and the rest after it, as inside the line; the glyphs after it keep their places.
+[quirks.StartMarkShare]
+value = "HalfBefore"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

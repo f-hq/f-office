@@ -43,6 +43,7 @@ use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
+use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkReach;
@@ -50,6 +51,7 @@ use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
 use super::line::height::WholeDots;
+use super::line::shift::StartShare;
 use super::output::BodyArea;
 use crate::quirks::AlignedCheckBoxEnd;
 use crate::quirks::CellBoxLines;
@@ -718,6 +720,25 @@ pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: 
         RunLineSpan::Advances => false,
         // quirk: RunLineSpan::Steps (src/quirks.rs)
         RunLineSpan::Steps => !right_to_left,
+    }
+}
+
+/// Where a compressed punctuation mark that is the first piece of its line, and whose script
+/// gives up half of a mark's share on each side of it inside the line, gives up its share, in a
+/// document of the compatibility mode whose `rules` are given: all of it after the mark, or under
+/// `StartMarkShare::HalfBefore` before mode 15 half of it before the mark, past the line's start,
+/// as inside the line.
+pub(in crate::layout) fn start_mark_share(quirks: &Quirks, rules: ModeRules) -> StartShare {
+    match quirks.start_mark_share {
+        StartMarkShare::AllAfter => StartShare::AllAfter,
+        // quirk: StartMarkShare::HalfBefore (src/quirks.rs)
+        StartMarkShare::HalfBefore => {
+            if punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank {
+                StartShare::AllAfter
+            } else {
+                StartShare::HalfBefore
+            }
+        }
     }
 }
 

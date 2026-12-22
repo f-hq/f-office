@@ -9,9 +9,9 @@ use super::{
     kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
     property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
-    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, unhung_mark_lead, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, wraps_upward,
+    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
+    top_band_rows, translucent_paint, unhung_mark_lead, upright_across, upright_along,
+    upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -33,9 +33,9 @@ use crate::quirks::{
     GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
     MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
-    TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach,
-    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm,
-    WmfShapeEdges, WrapEdgeMove,
+    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
+    UnhungMarkReach, UprightAcross, UprightAlong, UprightForms, VmlPictureRoom,
+    WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -743,6 +743,27 @@ fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_t
     assert!(!run_marks_follow_steps(&steps, true));
     assert!(!run_marks_follow_steps(&advances, false));
     assert!(!run_marks_follow_steps(&advances, true));
+}
+
+#[test]
+fn a_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_before_mode_15() {
+    use crate::layout::line::shift::StartShare;
+    let base = Profile::base();
+    let half = base.with_variant(StartMarkShare::HalfBefore).quirks();
+    let all = base.with_variant(StartMarkShare::AllAfter).quirks();
+    let rules = ModeRules::of;
+    for mode in [CompatibilityMode::Below14, CompatibilityMode::Mode14] {
+        assert_eq!(start_mark_share(&half, rules(mode)), StartShare::HalfBefore);
+        assert_eq!(start_mark_share(&all, rules(mode)), StartShare::AllAfter);
+    }
+    assert_eq!(
+        start_mark_share(&half, rules(CompatibilityMode::Mode15)),
+        StartShare::AllAfter
+    );
+    assert_eq!(
+        start_mark_share(&all, rules(CompatibilityMode::Mode15)),
+        StartShare::AllAfter
+    );
 }
 
 /// A clustered column chart of one series of the value 2,000,000, whose value axis writes the

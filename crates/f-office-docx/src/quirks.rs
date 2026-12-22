@@ -10517,6 +10517,27 @@ pub enum RunLineSpan {
 }
 quirk!(RunLineSpan: Advances, Steps);
 
+/// Where a compressed punctuation mark that starts its line, and whose script gives up half of a
+/// mark's share on each side of it inside the line (such as a Traditional Chinese comma, which
+/// stands in the middle of its em), gives up its share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartMarkShare {
+    /// All of it after the mark, which stays at the line's start. This is F-Office's earlier
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AllAfter,
+    /// Before compatibility mode 15, half of it before the mark and the rest after it, as inside
+    /// the line: the mark stands half its share left of the line's start, and the glyphs after
+    /// it keep their places. From mode 15 all of it after the mark.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    HalfBefore,
+}
+quirk!(StartMarkShare: AllAfter, HalfBefore);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12583,6 +12604,8 @@ pub struct Quirks {
     pub(crate) auto_space_shrink: AutoSpaceShrink,
     /// See [`RunLineSpan`].
     pub(crate) run_line_span: RunLineSpan,
+    /// See [`StartMarkShare`].
+    pub(crate) start_mark_share: StartMarkShare,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -13071,6 +13094,7 @@ pub const NAMES: &[&str] = &[
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
     RunLineSpan::NAME,
+    StartMarkShare::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -13599,6 +13623,7 @@ impl Quirks {
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
             run_line_span: one(variant)?,
+            start_mark_share: one(variant)?,
         })
     }
 }
@@ -14095,6 +14120,7 @@ impl Quirks {
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),
             |quirks| chosen(quirks.run_line_span),
+            |quirks| chosen(quirks.start_mark_share),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }
