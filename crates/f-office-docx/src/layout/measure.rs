@@ -2840,21 +2840,24 @@ impl Layout<'_> {
         if !flags.overflow_punct {
             return crate::lines::OverflowPunct::Off;
         }
+        let all_alignments = self
+            .settings
+            .mode_rules
+            .hangs_punctuation_on_all_alignments();
         let active = self.column.cell.is_none()
             && !flags.bidi
-            && self.settings.alt_kinsoku == crate::styles::AltKinsoku::Standard
             && self
                 .shaper
                 .names_east_asian_default(self.styles.default_run())
-            && (self
-                .settings
-                .mode_rules
-                .hangs_punctuation_on_all_alignments()
+            && (all_alignments
                 || (props.alignment.is_some_and(Alignment::justified) && flags.kinsoku));
-        if active {
-            crate::lines::OverflowPunct::Hang
+        if !active {
+            return crate::lines::OverflowPunct::Off;
+        }
+        if all_alignments && self.settings.alt_kinsoku == crate::styles::AltKinsoku::Alternate {
+            crate::lines::OverflowPunct::HangAlt
         } else {
-            crate::lines::OverflowPunct::Off
+            crate::lines::OverflowPunct::Hang
         }
     }
 
@@ -2886,10 +2889,14 @@ impl Layout<'_> {
         let break_words =
             !flags.word_wrap && self.settings.mode_rules.breaks_words_when_word_wrap_off();
         let sets = |script: EastAsianScript| {
-            let full = Kinsoku::of(script);
+            let full = if overflow_punct == crate::lines::OverflowPunct::HangAlt {
+                Kinsoku::of(script).with_alt_hanging(script)
+            } else {
+                Kinsoku::of(script)
+            };
             let base = if flags.kinsoku {
                 full
-            } else if overflow_punct == crate::lines::OverflowPunct::Hang {
+            } else if overflow_punct.is_active() {
                 Kinsoku::FREE.with_hanging_of(full)
             } else {
                 Kinsoku::FREE

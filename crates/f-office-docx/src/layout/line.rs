@@ -644,7 +644,8 @@ impl Layout<'_> {
     /// Whether the last visible glyph of `line` is a punctuation mark that hangs past the right
     /// margin in `props` (`OverflowPunct::Hang` and matched by its script's hanging set).
     fn end_mark_hangs(&self, line: &Line, props: &ParaProps) -> bool {
-        if self.overflow_punct(props) != crate::lines::OverflowPunct::Hang {
+        let overflow = self.overflow_punct(props);
+        if !overflow.is_active() {
             return false;
         }
         let Some(Piece::Glyph(mark)) = line
@@ -657,11 +658,11 @@ impl Layout<'_> {
         match mark.east_asian_language {
             Some(crate::props::EastAsianLanguage::NonEastAsian) => false,
             Some(crate::props::EastAsianLanguage::Script(script)) => {
-                crate::kinsoku::Kinsoku::of(script).hangs(mark.ch)
+                overflow.hangs_script(script, mark.ch)
             }
             None => self
                 .east_asian_punctuation_script()
-                .is_some_and(|script| crate::kinsoku::Kinsoku::of(script).hangs(mark.ch)),
+                .is_some_and(|script| overflow.hangs_script(script, mark.ch)),
         }
     }
 

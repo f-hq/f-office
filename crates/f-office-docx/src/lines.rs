@@ -884,8 +884,29 @@ pub enum OverflowPunct {
     #[default]
     Off,
     /// Keep the word on the line with its trailing mark hanging past the right margin
-    /// ([`Line::hung`]).
+    /// ([`Line::hung`]), using each script's standard hanging punctuation set.
     Hang,
+    /// Alternate hanging punctuation set (`w:useAltKinsokuLineBreakRules` below mode 15):
+    /// narrows hanging to each script's alternate set ([`Kinsoku::alt_hanging`]).
+    HangAlt,
+}
+
+impl OverflowPunct {
+    /// Whether hanging punctuation is active (standard or alternate set).
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Whether `ch` hangs under this overflow-punctuation mode for `script`.
+    #[must_use]
+    pub fn hangs_script(self, script: crate::props::EastAsianScript, ch: char) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Hang => Kinsoku::of(script).hangs(ch),
+            Self::HangAlt => Kinsoku::alt_hanging(script).contains(ch),
+        }
+    }
 }
 
 /// Which spaces at the end of a word count in the word's fit on a line.
@@ -2327,7 +2348,9 @@ fn glyph_can_hang(piece: &Piece, frame: &Frame) -> bool {
     };
     match mark.east_asian_language {
         Some(EastAsianLanguage::NonEastAsian) => false,
-        Some(EastAsianLanguage::Script(script)) => Kinsoku::of(script).hangs(mark.ch),
+        Some(EastAsianLanguage::Script(script)) => {
+            frame.overflow_punct.hangs_script(script, mark.ch)
+        }
         None => frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
     }
 }
@@ -3581,10 +3604,7 @@ impl Breaker<'_> {
         (visible, rounding): (Length, i64),
         ends_paragraph: bool,
     ) -> bool {
-        if self.frame.overflow_punct != OverflowPunct::Hang
-            || self.line.hung
-            || self.has_trailing_tab()
-        {
+        if !self.frame.overflow_punct.is_active() || self.line.hung || self.has_trailing_tab() {
             return false;
         }
         let within = if let Some(compression) = self
@@ -3726,7 +3746,9 @@ impl Breaker<'_> {
         let hangs = match mark.east_asian_language {
             _ if ends_paragraph && self.shrinks_instead_of_hanging(mark) => false,
             Some(EastAsianLanguage::NonEastAsian) => false,
-            Some(EastAsianLanguage::Script(script)) => Kinsoku::of(script).hangs(mark.ch),
+            Some(EastAsianLanguage::Script(script)) => {
+                self.frame.overflow_punct.hangs_script(script, mark.ch)
+            }
             None => self.frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
         };
         hangs.then_some(rest)
@@ -3915,7 +3937,7 @@ impl Breaker<'_> {
             return base_end;
         }
         let word = pieces.get(i..base_end).unwrap_or(&[]);
-        if self.frame.overflow_punct == OverflowPunct::Hang
+        if self.frame.overflow_punct.is_active()
             && let Some(kinsoku) = self.frame.kinsoku
             && let Some(Piece::Glyph(last)) = word.last()
             && kinsoku.hangs(last.ch)

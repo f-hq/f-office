@@ -95,6 +95,26 @@ impl Kinsoku {
         }
     }
 
+    /// Alternate hanging punctuation set used when `w:useAltKinsokuLineBreakRules` is active
+    /// in compatibility modes below 15 (Word for Windows).
+    #[must_use]
+    pub const fn alt_hanging(script: EastAsianScript) -> &'static str {
+        match script {
+            EastAsianScript::Simplified | EastAsianScript::Traditional => "!),.:;?]}",
+            EastAsianScript::Japanese => ",.、。，．｡､",
+            EastAsianScript::Korean => ",.，．",
+        }
+    }
+
+    /// The same sets with the alternate hanging punctuation set of `script`.
+    #[must_use]
+    pub const fn with_alt_hanging(self, script: EastAsianScript) -> Self {
+        Self {
+            hanging: Self::alt_hanging(script),
+            ..self
+        }
+    }
+
     /// The same sets with no mark that hangs: a paragraph that turns `w:overflowPunct` off.
     #[must_use]
     pub const fn without_hanging(self) -> Self {
@@ -332,6 +352,21 @@ mod tests {
         assert!(Kinsoku::of(EastAsianScript::Korean).hangs('!'));
         assert!(!Kinsoku::of(EastAsianScript::Japanese).hangs('!'));
         assert!(!Kinsoku::FREE.hangs('，'));
+    }
+
+    #[test]
+    fn alt_hanging_sets_match_word_across_scripts() {
+        let cases = [
+            (EastAsianScript::Simplified, "!),.:;?]}", "%>’”，。、！"),
+            (EastAsianScript::Traditional, "!),.:;?]}", "%>’”，。、！"),
+            (EastAsianScript::Japanese, ",.、。，．｡､", "!):;」』】’”"),
+            (EastAsianScript::Korean, ",.，．", "!):;、。｡､"),
+        ];
+        for (script, expected_hang, expected_wrap) in cases {
+            let alt = Kinsoku::of(script).with_alt_hanging(script);
+            assert!(expected_hang.chars().all(|ch| alt.hangs(ch)), "{script:?}");
+            assert!(expected_wrap.chars().all(|ch| !alt.hangs(ch)), "{script:?}");
+        }
     }
 
     #[test]

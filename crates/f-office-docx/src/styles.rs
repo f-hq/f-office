@@ -1868,7 +1868,8 @@ pub struct Settings {
     /// mark on its own line at the top of the next page below `SPLIT_MARK_IGNORED_MODE`.
     pub(crate) split_page_break_mark: CompatFlag,
     /// Whether `w:compat/w:useAltKinsokuLineBreakRules` is set (ECMA-376 Part 1, 17.15.3.57),
-    /// which disables hanging punctuation (`w:overflowPunct`).
+    /// which narrows hanging punctuation (`w:overflowPunct`) to each script's alternate set below
+    /// compatibility mode 15.
     pub(crate) alt_kinsoku: AltKinsoku,
     /// Whether `w:compat/w:shapeLayoutLikeWW8` is set (ECMA-376 Part 4, 2.15.3.41), which
     /// emulates Word 97 floating shape wrapping in compatibility modes below 15.
@@ -1947,7 +1948,7 @@ pub(crate) enum AltKinsoku {
     /// Standard kinsoku rules (option absent or off).
     #[default]
     Standard,
-    /// Alternate kinsoku rules (option set; disables hanging punctuation).
+    /// Alternate kinsoku rules (option set; narrows hanging punctuation below mode 15).
     Alternate,
 }
 
