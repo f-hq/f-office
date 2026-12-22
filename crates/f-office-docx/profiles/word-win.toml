@@ -2125,9 +2125,14 @@ value = "EachRow"
 value = "OneBox"
 
 # The least width of a cell over several columns of a table of automatic layout counts in its
-# columns' least widths from mode 15, there only where it passes what they ask for together by
-# more than 4 twips; before mode 15 it does not count.
+# columns' least widths only where it passes what they ask for together by more than 4 twips.
 [quirks.SpanLeastWidth]
+value = "Allowance"
+
+# Before mode 15, a first-line indent that starts the first line right of the left indent does
+# not count in the least width of a paragraph in a cell: its first word counts from the left
+# indent. A hanging indent counts in every mode.
+[quirks.FirstLineLeastWidth]
 value = "ByMode"
 
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:

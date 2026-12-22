@@ -7472,25 +7472,45 @@ quirk!(SpacedMergeBox: EachRow, OneBox);
 /// a cell of its own (`layout/table/columns.rs`, the least widths of the columns).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpanLeastWidth {
-    /// In every mode, where the cell's least width passes what its columns ask for together,
-    /// their least widths grow to hold it, each in proportion to what it asks for and its own
-    /// least width. This keeps F-Office's existing pages rather than asserting a behavior of the
-    /// targets that choose it.
+    /// Where the cell's least width passes what its columns ask for together, their least widths
+    /// grow to hold it, each in proportion to what it asks for and its own least width. This
+    /// keeps F-Office's existing pages rather than asserting a behavior of the targets that choose
+    /// it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     Spread,
-    /// From compatibility mode 15 (`SPAN_LEAST_WIDTH_MODE`), as `Spread` where the cell's least
-    /// width passes what its columns ask for together by more than `SPAN_LEAST_WIDTH_ALLOWANCE`,
-    /// and where it passes them by that or less, each column takes what it asks for as its least
-    /// width. Before that mode, the cell's least width does not count.
+    /// As `Spread` where the cell's least width passes what its columns ask for together by more
+    /// than `SPAN_LEAST_WIDTH_ALLOWANCE`; where it passes them by that or less, each column takes
+    /// what it asks for as its least width.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Allowance,
+}
+quirk!(SpanLeastWidth: Spread, Allowance);
+
+/// Whether a first-line indent that starts the first line of a paragraph right of its left
+/// indent counts in the paragraph's least width in a cell of a table of automatic layout
+/// (`layout/measure.rs`, the least width of a paragraph). A hanging indent counts either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FirstLineLeastWidth {
+    /// It counts in every mode: the first word counts from the first line's start. This keeps
+    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Counted,
+    /// It counts from compatibility mode 15 (`FIRST_LINE_LEAST_WIDTH_MODE`); before that mode the
+    /// first word counts from the left indent.
     ///
     /// - class: undocumented
     /// - status: measured
     ByMode,
 }
-quirk!(SpanLeastWidth: Spread, ByMode);
+quirk!(FirstLineLeastWidth: Counted, ByMode);
 
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
@@ -11951,6 +11971,8 @@ pub struct Quirks {
     pub(crate) spaced_merge_box: SpacedMergeBox,
     /// See [`SpanLeastWidth`].
     pub(crate) span_least_width: SpanLeastWidth,
+    /// See [`FirstLineLeastWidth`].
+    pub(crate) first_line_least_width: FirstLineLeastWidth,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -12743,6 +12765,7 @@ pub const NAMES: &[&str] = &[
     OwnRowSpacing::NAME,
     SpacedMergeBox::NAME,
     SpanLeastWidth::NAME,
+    FirstLineLeastWidth::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -13270,6 +13293,7 @@ impl Quirks {
             own_row_spacing: one(variant)?,
             spaced_merge_box: one(variant)?,
             span_least_width: one(variant)?,
+            first_line_least_width: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -13765,6 +13789,7 @@ impl Quirks {
             |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.span_least_width),
+            |quirks| chosen(quirks.first_line_least_width),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),

@@ -722,7 +722,7 @@ pub(super) fn intrinsic_table_bounds(
             max: total + outer_extra,
         };
     }
-    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, rules, cells);
+    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
     let min_sum: Length = specs.iter().map(|c| c.min).sum();
     let asked_sum: Length = specs
         .iter()
@@ -1777,9 +1777,9 @@ fn propagate_one_span_max(specs: &mut [ColumnSpec], sc: SpanConstraint) {
 
 /// Whether `span_least` settles the least width of the spanning cell `sc` before it counts in
 /// its columns' least widths (`raw_mins` are those of their cells of one column). Where the
-/// columns do not all ask for a percent and one of them has a cell of its own, `span_least` says,
-/// from how far the least width passes what they ask for together, that it does not count, or
-/// that each column takes its asked width as its least width, which this gives it.
+/// columns do not all ask for a percent and one of them has a cell of its own, `span_least` may
+/// say, from how far the least width passes what they ask for together, that each column takes
+/// its asked width as its least width, which this gives it.
 fn settles_span_least(
     specs: &mut [ColumnSpec],
     raw_mins: &[Length],
@@ -1796,7 +1796,6 @@ fn settles_span_least(
     let asked: Length = slice.iter().map(ColumnSpec::span_asked).sum();
     match span_least(sc.min - asked) {
         SpanLeast::Counts => false,
-        SpanLeast::NotCounted => true,
         SpanLeast::AskedWidths => {
             for spec in slice {
                 spec.min = spec.min.max(spec.span_asked());
@@ -2815,8 +2814,7 @@ impl TableGrid<'_> {
             .filter(|w| *w > Length::ZERO);
 
         let spacing = self.table_rules.cell_width_spacing(self.column_spacing());
-        let (mut specs, preferred) =
-            self.collect_autofit_columns(ncols, preferred, room, rules, cells);
+        let (mut specs, preferred) = self.collect_autofit_columns(ncols, preferred, room, cells);
         let parts: Vec<Length> = (0..ncols)
             .map(|col| spacing_for_column(col, ncols, spacing))
             .collect();
@@ -2854,13 +2852,12 @@ impl TableGrid<'_> {
     /// with the preferred width that the table fits them to: `preferred`, or for a table without
     /// one whose cells ask for a percent, the width that its implied width gives as the target
     /// says (`TableRules::implied_table_width`). A spanning cell's least width counts as the
-    /// target says in a document of the rules `rules` (`TableRules::span_least`).
+    /// target says (`TableRules::span_least`).
     fn collect_autofit_columns(
         &self,
         ncols: usize,
         preferred: Option<Length>,
         room: Length,
-        rules: ModeRules,
         cells: &[Vec<CellContent>],
     ) -> (Vec<ColumnSpec>, Option<Length>) {
         let mut scanned = scan_rows(self, ncols, cells);
@@ -2878,7 +2875,7 @@ impl TableGrid<'_> {
             pre_pct,
             preferred,
             room,
-            |beyond| self.table_rules.span_least(rules, beyond),
+            |beyond| self.table_rules.span_least(beyond),
         );
         (scanned.specs, preferred)
     }
@@ -3276,7 +3273,6 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mode::CompatibilityMode;
     use crate::profile::Profile;
     use crate::quirks::{
         ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest, SpanLeastWidth,
@@ -3913,13 +3909,9 @@ mod tests {
     }
 
     /// The least widths of two columns that ask for 1,500 twips each, with cells of their own
-    /// of 294 twips, after a cell over both whose least width passes them by `beyond`, in a
-    /// document of the mode `mode` of the target whose spanning least widths count as `variant`.
-    fn spanned_least_widths(
-        variant: SpanLeastWidth,
-        mode: CompatibilityMode,
-        beyond: i64,
-    ) -> [i64; 2] {
+    /// of 294 twips, after a cell over both whose least width passes them by `beyond`, for the
+    /// target whose spanning least widths count as `variant`.
+    fn spanned_least_widths(variant: SpanLeastWidth, beyond: i64) -> [i64; 2] {
         let column = ColumnSpec {
             min: tw(294),
             max: tw(294),
@@ -3940,23 +3932,22 @@ mod tests {
             max: least,
         }];
         let table_rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
-        let rules = ModeRules::of(mode);
         propagate_span_bounds(&mut specs, &spans, None, None, tw(9_000), |beyond| {
-            table_rules.span_least(rules, beyond)
+            table_rules.span_least(beyond)
         });
         [specs[0].min, specs[1].min].map(round_twip)
     }
 
     #[test]
-    fn spanning_least_width_counts_past_the_allowance_from_mode_15() {
-        use crate::mode::CompatibilityMode::{Mode14, Mode15};
-        let by_mode = SpanLeastWidth::ByMode;
-        assert_eq!(spanned_least_widths(by_mode, Mode15, 4), [1_500, 1_500]);
-        assert_eq!(spanned_least_widths(by_mode, Mode15, 5), [1_503, 1_502]);
-        assert_eq!(spanned_least_widths(by_mode, Mode14, 600), [294, 294]);
-        let spread = SpanLeastWidth::Spread;
-        assert_eq!(spanned_least_widths(spread, Mode15, 4), [1_502, 1_502]);
-        assert_eq!(spanned_least_widths(spread, Mode14, 600), [1_800, 1_800]);
+    fn spanning_least_width_counts_past_the_allowance() {
+        let allowance = SpanLeastWidth::Allowance;
+        assert_eq!(spanned_least_widths(allowance, 4), [1_500, 1_500]);
+        assert_eq!(spanned_least_widths(allowance, 5), [1_503, 1_502]);
+        assert_eq!(spanned_least_widths(allowance, 600), [1_800, 1_800]);
+        assert_eq!(
+            spanned_least_widths(SpanLeastWidth::Spread, 4),
+            [1_502, 1_502]
+        );
     }
 
     #[test]

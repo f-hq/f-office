@@ -4464,13 +4464,13 @@ pub const HIDDEN_MARK_BORDERS_MODE: CompatibilityMode = CompatibilityMode::Mode1
 /// - status: measured
 pub const FIRST_ROW_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
-/// The compatibility mode of Word 2013, from which the least width of a cell over several columns
-/// of a table of automatic layout counts in its columns' least widths. Before it, it does not
-/// count.
+/// The compatibility mode of Word 2013, from which a first-line indent that starts the first line
+/// right of the left indent counts in the least width of a paragraph in a cell of a table of
+/// automatic layout. Before it, the first word counts from the left indent.
 ///
 /// - unit: compatibility mode
 /// - status: measured
-pub const SPAN_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+pub const FIRST_LINE_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
 /// The compatibility mode of Word 2013, from which every line of a run-on paragraph takes the
 /// indents and the alignment of its first run-on lead. Before it, only the first line does, and

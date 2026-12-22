@@ -116,24 +116,24 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
     EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
-    FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop, FloatingOffsetText,
-    FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
-    FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
-    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline,
-    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
-    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
-    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
-    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
-    PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
-    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
-    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
-    SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
-    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
-    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
-    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges,
-    WrapEdgeDot, ZeroRevision,
+    FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
+    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
+    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
+    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
+    JoinedUnderline, LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak,
+    LeftStopPastEnd, LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots,
+    MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent,
+    MixedRunNumbers, NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces,
+    NoteReferenceBreak, ObjectAscent, ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing,
+    PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround, PagePartJunctions,
+    ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace,
+    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
+    SpacedTableBreaks, SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
+    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
+    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -1855,8 +1855,6 @@ pub(in crate::layout) enum SpanLeast {
     Counts,
     /// Each column takes what it asks for as its least width, and nothing passes it.
     AskedWidths,
-    /// It does not count: the columns keep the least widths of their cells of one column.
-    NotCounted,
 }
 
 /// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
@@ -1920,22 +1918,19 @@ impl TableRules {
     }
 
     /// How the least width of a cell over several columns counts in its columns' least widths,
-    /// in a document of the rules `rules`, where it passes what the columns ask for together by
-    /// `beyond` (less than zero where it lies below): it counts in every mode
-    /// (`SpanLeastWidth::Spread`), or, where the target takes the mode's rule (`ByMode`), from
-    /// `SPAN_LEAST_WIDTH_MODE` on it counts where `beyond` is more than
-    /// `SPAN_LEAST_WIDTH_ALLOWANCE`, the columns take their asked widths where it passes them by
-    /// that or less, and before that mode it does not count.
-    pub(in crate::layout) fn span_least(self, rules: ModeRules, beyond: Length) -> SpanLeast {
+    /// where it passes what the columns ask for together by `beyond` (less than zero where it
+    /// lies below): it counts (`SpanLeastWidth::Spread`), or, where the target leaves a small
+    /// excess out (`Allowance`), the columns take their asked widths where it passes them by
+    /// `SPAN_LEAST_WIDTH_ALLOWANCE` or less and it counts where it passes them by more.
+    pub(in crate::layout) fn span_least(self, beyond: Length) -> SpanLeast {
         match self.0.span_least_width {
-            // quirk: SpanLeastWidth::ByMode (src/quirks.rs)
-            SpanLeastWidth::ByMode if !rules.counts_spanning_least_width() => SpanLeast::NotCounted,
-            SpanLeastWidth::ByMode
+            // quirk: SpanLeastWidth::Allowance (src/quirks.rs)
+            SpanLeastWidth::Allowance
                 if beyond > Length::ZERO && beyond <= params::SPAN_LEAST_WIDTH_ALLOWANCE =>
             {
                 SpanLeast::AskedWidths
             }
-            SpanLeastWidth::Spread | SpanLeastWidth::ByMode => SpanLeast::Counts,
+            SpanLeastWidth::Spread | SpanLeastWidth::Allowance => SpanLeast::Counts,
         }
     }
 
@@ -4402,6 +4397,26 @@ pub(in crate::layout) fn east_asian_auto_space(
                 extra: width,
             }
         }
+    }
+}
+
+/// Where the first word of a paragraph without a label counts from in the paragraph's least width
+/// in a cell, in a document of the rules `mode_rules`, where its first line starts at
+/// `first_start` and its later lines at `start` (the left indent): from the first line's start
+/// in every mode (`FirstLineLeastWidth::Counted`), or, before `FIRST_LINE_LEAST_WIDTH_MODE`
+/// (`ByMode`), from the left indent where the first line starts right of it.
+pub(in crate::layout) fn least_width_first_start(
+    quirks: &Quirks,
+    mode_rules: ModeRules,
+    first_start: Length,
+    start: Length,
+) -> Length {
+    match quirks.first_line_least_width {
+        // quirk: FirstLineLeastWidth::ByMode (src/quirks.rs)
+        FirstLineLeastWidth::ByMode if !mode_rules.counts_first_line_in_least_width() => {
+            first_start.min(start)
+        }
+        FirstLineLeastWidth::Counted | FirstLineLeastWidth::ByMode => first_start,
     }
 }
 

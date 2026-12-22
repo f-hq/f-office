@@ -743,9 +743,13 @@ value = "Ignored"
 value = "EachRow"
 
 # The least width of a cell over several columns of a table of automatic layout grows its
-# columns' least widths in every mode.
+# columns' least widths wherever it passes what they ask for together.
 [quirks.SpanLeastWidth]
 value = "Spread"
+
+# A first-line indent counts in the least width of a paragraph in a cell in every mode.
+[quirks.FirstLineLeastWidth]
+value = "Counted"
 
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.

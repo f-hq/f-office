@@ -14,7 +14,7 @@ use crate::layout::testing::{
 use crate::layout::{EarlierPass, Layout, SectionLayout};
 use crate::numbering::Numbering;
 use crate::props::{Border, BorderParts, Color};
-use crate::quirks::{ExactRowMargin, RightToLeftEdge};
+use crate::quirks::{ExactRowMargin, FirstLineLeastWidth, RightToLeftEdge};
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::table::{HeightRule, Region, VerticalAlign, band_region};
 use crate::tests::{HEADER_REFERENCE, package};
@@ -3550,6 +3550,43 @@ fn autofit_propagates_spanned_word_wider_than_combined_cells() {
         find(&list, 'b').1 - find(&list, 'a').1
     };
     assert!(step(140) > step(4), "{} vs {}", step(140), step(4));
+}
+
+#[test]
+fn leaves_a_first_line_indent_out_of_the_least_width_before_mode_15_under_by_mode() {
+    // Two cells ask for 1,500 twips each; the first holds the letter "a" after a first-line
+    // indent of 2,000 twips (or a hanging indent of 300 under a left indent of 2,000). Where the
+    // indent counts, the first column grows past 1,500 twips to hold it and "b" in the second
+    // column moves right; under `ByMode` before mode 15 a first-line indent does not count, and a
+    // hanging indent counts in every mode.
+    let place = |variant: FirstLineLeastWidth, mode: u32, indent: &str| {
+        let cell = |paragraph: &str| {
+            format!(r#"<w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{paragraph}"#)
+        };
+        let indented =
+            format!(r#"<w:p><w:pPr><w:ind {indent}/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#);
+        let (first, second) = (cell(&indented), cell(&p("b")));
+        let body = autofit_table("", &[1500, 1500], &[("", &[&first, &second])]);
+        let target = crate::layout::testing::target_at(600, |c| c.with_variant(variant));
+        let pass = pass_with(
+            &body,
+            (NORMAL, Some(mode)),
+            None,
+            Numbering::default(),
+            target,
+        );
+        find(&pass.list, 'b').1
+    };
+    let (by_mode, counted) = (FirstLineLeastWidth::ByMode, FirstLineLeastWidth::Counted);
+    let first_line = r#"w:firstLine="2000""#;
+    assert!(place(by_mode, 14, first_line) < place(counted, 14, first_line));
+    assert_eq!(
+        place(by_mode, 15, first_line),
+        place(counted, 15, first_line)
+    );
+    let hanging = r#"w:left="2000" w:hanging="300""#;
+    assert_eq!(place(by_mode, 14, hanging), place(counted, 14, hanging));
+    assert!(place(by_mode, 14, first_line) < place(by_mode, 14, hanging));
 }
 
 #[test]

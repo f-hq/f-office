@@ -1878,6 +1878,15 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
+        // The first word of a paragraph without a label counts from where the target says.
+        if resolved.label.is_none() {
+            frame.first_start = decisions::least_width_first_start(
+                &self.context.quirks,
+                self.settings.mode_rules,
+                frame.first_start,
+                frame.start,
+            );
+        }
         if pre_m15
             && resolved.label.is_none()
             && resolved.props.alignment == Some(Alignment::Center)
