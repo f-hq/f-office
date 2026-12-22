@@ -77,11 +77,11 @@ fn three_columns(borders: &str, upper: [&str; 3], last: [&str; 3]) -> String {
 /// The cell properties that set the sides `sides` of a cell as single lines of `eighths`
 /// eighths of a point.
 fn sides(sides: &[&str], eighths: u32) -> String {
-    let lines: String = sides
+    let lines: Vec<String> = sides
         .iter()
         .map(|side| format!(r#"<w:{side} w:val="single" w:sz="{eighths}"/>"#))
         .collect();
-    format!("<w:tcBorders>{lines}</w:tcBorders>")
+    format!("<w:tcBorders>{}</w:tcBorders>", lines.concat())
 }
 
 #[test]
