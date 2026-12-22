@@ -137,6 +137,10 @@ pub(crate) struct CharProps {
     pub(crate) spec: bool,
     /// Offset of `PICF` inside the `Data` stream (`sprmCPicLocation`, `0x6A03`).
     pub(crate) pic_location: Option<u32>,
+    /// 0-based index into the `_PictureBullets` bookmark (`sprmCPbiIBullet`, `0x6887`).
+    pub(crate) pic_bullet_idx: Option<i32>,
+    /// Picture bullet flags (`sprmCPbiGrf`, `0x4888`, `[MS-DOC]` section 2.9.177: bit 0 `fPicBullet`).
+    pub(crate) pic_bullet_flags: Option<u16>,
 }
 
 /// Paragraph line spacing (`LSPD`, `[MS-DOC]` section 2.9.131).
@@ -701,12 +705,23 @@ impl ApplySprm for CharProps {
             0x6864 => self.dttm_rmark_del = read_u32(op, 0, "sprmCDttmRMarkDel").ok(),
             0x0855 => self.spec = read_u8(op, 0, "sprmCFSpec").is_ok_and(|b| b != 0),
             0x6A03 => self.pic_location = read_u32(op, 0, "sprmCPicLocation").ok(),
+            0x6887 => self.pic_bullet_idx = read_i32(op, 0, "sprmCPbiIBullet").ok(),
+            0x4888 => self.pic_bullet_flags = read_u16(op, 0, "sprmCPbiGrf").ok(),
             _ => {}
         }
     }
 }
 
 impl CharProps {
+    /// Returns the 0-based picture bullet index when `sprmCPbiGrf` bit 0 (`fPicBullet`) is set
+    /// and `sprmCPbiIBullet` holds a non-negative index.
+    pub(crate) fn pic_bullet_id(&self) -> Option<usize> {
+        let flags = self.pic_bullet_flags?;
+        if (flags & 0x0001) == 0 {
+            return None;
+        }
+        usize::try_from(self.pic_bullet_idx?).ok()
+    }
     /// Resets visual character formatting back to inherited defaults per `[MS-DOC]` section 2.6.1
     /// (`sprmCPlain` `0x2A33` and `sprmCIstd` `0x4A30`), preserving structural flags (`fSpec`,
     /// `pic_location`, `symbol`) and revision metadata.

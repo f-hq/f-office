@@ -19,18 +19,14 @@ const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessi
 const V_NS: &str = "urn:schemas-microsoft-com:vml";
 const W10_NS: &str = "urn:schemas-microsoft-com:office:word";
 
-/// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
-pub(crate) fn emit_inline_picture(
-    xml: &mut String,
-    pic: &InlinePicture,
-    rpr: &str,
-    state: &mut EmitState,
-) {
+/// Emits a bare inline `<w:drawing><wp:inline>...</wp:inline></w:drawing>` element without a
+/// surrounding `<w:r>` wrapper (used by both body inline pictures and `<w:numPicBullet>`).
+pub(crate) fn emit_inline_drawing(xml: &mut String, pic: &InlinePicture, state: &mut EmitState) {
     let rid = state.add_media(&pic.blip);
     let doc_pr_id = state.next_doc_pr_id();
     let _ = write!(
         xml,
-        "<w:r>{rpr}<w:drawing><wp:inline xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+        "<w:drawing><wp:inline xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
          <wp:extent cx=\"{}\" cy=\"{}\"/>\
          <wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
          <wp:docPr id=\"{doc_pr_id}\" name=\"Picture {doc_pr_id}\"/>\
@@ -46,7 +42,19 @@ pub(crate) fn emit_inline_picture(
         pic.src_rect,
         (pic.rot_60k, pic.flip_flags),
     );
-    xml.push_str("</wp:inline></w:drawing></w:r>");
+    xml.push_str("</wp:inline></w:drawing>");
+}
+
+/// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
+pub(crate) fn emit_inline_picture(
+    xml: &mut String,
+    pic: &InlinePicture,
+    rpr: &str,
+    state: &mut EmitState,
+) {
+    let _ = write!(xml, "<w:r>{rpr}");
+    emit_inline_drawing(xml, pic, state);
+    xml.push_str("</w:r>");
 }
 
 /// Emits a floating (or `fPseudoInline`) picture, basic shape, group, or textbox anchored at `anchor`.

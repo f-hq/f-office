@@ -10,12 +10,15 @@ use zip::write::SimpleFileOptions;
 
 use crate::Error;
 use crate::dop::DocProps;
+use crate::emit_drawing::emit_inline_drawing;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
 use crate::emit_table::{emit_border, emit_style_tbl_pr, emit_table_at_depth};
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family, ooxml_pitch};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
-use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
+use crate::odraw::{
+    BlipData, DrawingStore, FloatAnchor, InlinePicture, TextboxStory, parse_inline_picture,
+};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
     CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, PosCoord, SectProps, TabStop,
@@ -246,10 +249,17 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
             "/word/numbering.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
         ));
-        extra_parts.push((
-            "word/numbering.xml".to_owned(),
-            build_numbering_xml(&doc.numbering, &doc.fonts, &doc.styles),
-        ));
+        state.part_rels = Some(Vec::new());
+        let num_xml = build_numbering_xml(doc, &mut state);
+        if let Some(rels) = state.part_rels.take()
+            && !rels.is_empty()
+        {
+            extra_parts.push((
+                "word/_rels/numbering.xml.rels".to_owned(),
+                build_rels_xml(&rels),
+            ));
+        }
+        extra_parts.push(("word/numbering.xml".to_owned(), num_xml));
     }
 
     emit_header_footer_parts(doc, &mut state, &mut extra_parts)?;
@@ -1230,16 +1240,87 @@ fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
     xml.push_str("/>");
 }
 
-fn build_numbering_xml(
-    numbering: &NumberingTable,
-    fonts: &FontTable,
-    styles: &StyleSheet,
-) -> String {
+fn collect_referenced_pic_bullets(numbering: &NumberingTable) -> Vec<usize> {
+    let mut ids = Vec::new();
+    for abs in &numbering.abstracts {
+        for lvl in &abs.levels {
+            if let Some(id) = lvl.char_props.pic_bullet_id() {
+                ids.push(id);
+            }
+        }
+    }
+    for ov in &numbering.overrides {
+        for lvl_ov in &ov.level_overrides {
+            if let Some(id) = lvl_ov
+                .level
+                .as_ref()
+                .and_then(|l| l.char_props.pic_bullet_id())
+            {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Extracts referenced picture bullet images from the hidden `_PictureBullets` bookmark
+/// (`[MS-DOC]` `sprmCPbiIBullet` / `sprmCPbiGrf`).
+fn extract_picture_bullets(doc: &DocModel) -> Vec<(usize, InlinePicture)> {
+    let wanted = collect_referenced_pic_bullets(&doc.numbering);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let Some(bkmk) = doc
+        .bookmarks
+        .iter()
+        .find(|b| b.name.eq_ignore_ascii_case("_PictureBullets"))
+    else {
+        return Vec::new();
+    };
+    let Ok(chars) = doc
+        .pieces
+        .extract_range(&doc.word_doc, bkmk.start_cp, bkmk.end_cp)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &idx in &wanted {
+        let Some(&pc) = chars.get(idx) else {
+            continue;
+        };
+        if pc.ch != '\x01' {
+            continue;
+        }
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        if props.spec
+            && let Some(loc) = props.pic_location
+            && let Some(pic) = parse_inline_picture(&doc.data_stream, &doc.word_doc, loc)
+        {
+            out.push((idx, pic));
+        }
+    }
+    out
+}
+
+fn build_numbering_xml(doc: &DocModel, state: &mut EmitState) -> String {
+    let numbering = &doc.numbering;
+    let fonts = &doc.fonts;
+    let styles = &doc.styles;
+    let pic_bullets = extract_picture_bullets(doc);
+    let pic_ids: Vec<usize> = pic_bullets.iter().map(|&(id, _)| id).collect();
     let mut xml = String::with_capacity(1024);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<w:numbering xmlns:w=\"{W_NS}\">");
+    let _ = write!(xml, "<w:numbering xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    for (id, pic) in &pic_bullets {
+        let _ = write!(xml, "<w:numPicBullet w:numPicBulletId=\"{id}\">");
+        emit_inline_drawing(&mut xml, pic, state);
+        xml.push_str("</w:numPicBullet>");
+    }
     for abs in &numbering.abstracts {
-        emit_abstract_num(&mut xml, abs, fonts, styles);
+        emit_abstract_num(&mut xml, abs, fonts, styles, &pic_ids);
     }
     for ov in &numbering.overrides {
         let _ = write!(
@@ -1253,7 +1334,7 @@ fn build_numbering_xml(
                 let _ = write!(xml, "<w:startOverride w:val=\"{}\"/>", start.max(0));
             }
             if let Some(ref lvl) = lvl_ov.level {
-                emit_list_level(&mut xml, lvl, fonts, styles);
+                emit_list_level(&mut xml, lvl, fonts, styles, &pic_ids);
             }
             xml.push_str("</w:lvlOverride>");
         }
@@ -1263,19 +1344,31 @@ fn build_numbering_xml(
     xml
 }
 
-fn emit_abstract_num(xml: &mut String, abs: &AbstractList, fonts: &FontTable, styles: &StyleSheet) {
+fn emit_abstract_num(
+    xml: &mut String,
+    abs: &AbstractList,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+    pic_ids: &[usize],
+) {
     let _ = write!(
         xml,
         "<w:abstractNum w:abstractNumId=\"{}\">",
         abs.abstract_num_id
     );
     for lvl in &abs.levels {
-        emit_list_level(xml, lvl, fonts, styles);
+        emit_list_level(xml, lvl, fonts, styles, pic_ids);
     }
     xml.push_str("</w:abstractNum>");
 }
 
-fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles: &StyleSheet) {
+fn emit_list_level(
+    xml: &mut String,
+    lvl: &ListLevel,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+    pic_ids: &[usize],
+) {
     let _ = write!(xml, "<w:lvl w:ilvl=\"{}\">", lvl.ilvl);
     let _ = write!(xml, "<w:start w:val=\"{}\"/>", lvl.start_at.max(0));
     let _ = write!(xml, "<w:numFmt w:val=\"{}\"/>", ooxml_num_fmt(lvl.nfc));
@@ -1292,14 +1385,19 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     }
     let _ = write!(xml, "<w:suff w:val=\"{}\"/>", ooxml_list_suff(lvl.follow));
     let _ = write!(xml, "<w:lvlText w:val=\"{}\"/>", escaped(&lvl.lvl_text));
-    let jc = ooxml_jc(lvl.jc).unwrap_or("left");
-    let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
+    if let Some(pic_id) = lvl.char_props.pic_bullet_id()
+        && pic_ids.contains(&pic_id)
+    {
+        let _ = write!(xml, "<w:lvlPicBulletId w:val=\"{pic_id}\"/>");
+    }
     if let Some((space, indent)) = lvl.legacy {
         let _ = write!(
             xml,
             "<w:legacy w:legacy=\"1\" w:legacySpace=\"{space}\" w:legacyIndent=\"{indent}\"/>"
         );
     }
+    let jc = ooxml_jc(lvl.jc).unwrap_or("left");
+    let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
     let mut ppr = String::new();
     emit_tabs(&mut ppr, &lvl.para.tabs);
     emit_indent(&mut ppr, &lvl.para, lvl.para.bidi.unwrap_or(false));

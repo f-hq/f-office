@@ -3137,3 +3137,133 @@ fn emits_wrap_tight_and_through_with_default_and_custom_odraw_wrap_polygon() -> 
     );
     Ok(())
 }
+
+fn build_picture_bullets_plf_lst() -> Vec<u8> {
+    let mut plf_lst = Vec::new();
+    plf_lst.extend_from_slice(&1u16.to_le_bytes());
+    let mut lstf = vec![0u8; 28];
+    lstf[0..4].copy_from_slice(&77u32.to_le_bytes());
+    for i in 0..9usize {
+        let off = 8 + i * 2;
+        lstf[off..off + 2].copy_from_slice(&0x0FFFu16.to_le_bytes());
+    }
+    plf_lst.extend_from_slice(&lstf);
+    for (idx, pbi) in [(0usize, Some((1i32, 1u16))), (1, Some((0, 0)))]
+        .into_iter()
+        .chain((2..9).map(|i| (i, None)))
+    {
+        let mut chpx = Vec::new();
+        if let Some((bullet_idx, flags)) = pbi {
+            chpx.extend_from_slice(&0x6887u16.to_le_bytes());
+            chpx.extend_from_slice(&bullet_idx.to_le_bytes());
+            chpx.extend_from_slice(&0x4888u16.to_le_bytes());
+            chpx.extend_from_slice(&flags.to_le_bytes());
+        }
+        let mut lvlf = vec![0u8; 28];
+        lvlf[0..4].copy_from_slice(&1u32.to_le_bytes());
+        lvlf[4] = 23; // bullet
+        lvlf[24] = u8::try_from(chpx.len()).unwrap_or(0);
+        let _ = idx;
+        plf_lst.extend_from_slice(&lvlf);
+        plf_lst.extend_from_slice(&chpx);
+        plf_lst.extend_from_slice(&1u16.to_le_bytes());
+        plf_lst.extend_from_slice(&0xF0B7u16.to_le_bytes());
+    }
+    plf_lst
+}
+
+fn build_picture_bullets_test_doc() -> Vec<u8> {
+    let png_sig: &[u8] = b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR";
+    let pic0 = build_picf(720, 600, &build_bitmap_blip(0xF01E, 0x06E0, png_sig));
+    let pic1 = build_picf(135, 210, &build_bitmap_blip(0xF01E, 0x06E0, png_sig));
+    let off1 = u32::try_from(pic0.len()).unwrap_or(0);
+    let mut data_stream = Vec::new();
+    data_stream.extend_from_slice(&pic0);
+    data_stream.extend_from_slice(&pic1);
+
+    let mut plf_lfo = Vec::new();
+    plf_lfo.extend_from_slice(&1u32.to_le_bytes());
+    let mut lfo = vec![0u8; 16];
+    lfo[0..4].copy_from_slice(&77u32.to_le_bytes());
+    plf_lfo.extend_from_slice(&lfo);
+    plf_lfo.extend_from_slice(&0u32.to_le_bytes());
+
+    let mut chpx0 = chpx_inline_pic(0);
+    chpx0.extend_from_slice(&[0x3C, 0x08, 0x01]);
+    let mut chpx1 = chpx_inline_pic(off1);
+    chpx1.extend_from_slice(&[0x3C, 0x08, 0x01]);
+
+    DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hi\x01\x01\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                grpprl: chpx0,
+            },
+            ChpxSpec {
+                rel_start: 3,
+                rel_end: 4,
+                grpprl: chpx1,
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 5,
+            grpprl: Vec::new(),
+        }],
+        extra: ExtraStories {
+            data_stream,
+            raw_tables: vec![
+                (21, build_sttbf_bkmk(&["_PictureBullets"])),
+                (22, build_plc(&[2, 5], &[vec![0, 0, 0, 0]])),
+                (23, build_plc(&[4, 5], &[])),
+                (73, build_picture_bullets_plf_lst()),
+                (74, plf_lfo),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn emits_picture_bullets_from_hidden_bookmark() -> Result<(), String> {
+    let docx = to_docx(&build_picture_bullets_test_doc()).map_err(|e| e.to_string())?;
+    let num_xml = read_part(&docx, "word/numbering.xml")?;
+    let num_rels = read_part(&docx, "word/_rels/numbering.xml.rels")?;
+    let ct_xml = read_part(&docx, "[Content_Types].xml")?;
+    assert!(
+        num_xml.contains("<w:numPicBullet w:numPicBulletId=\"1\"><w:drawing>"),
+        "expected referenced numPicBulletId=1 in {num_xml}"
+    );
+    assert!(
+        !num_xml.contains("numPicBulletId=\"0\""),
+        "unused picture bullet 0 should not be emitted in {num_xml}"
+    );
+    assert!(
+        num_xml.contains("cx=\"85725\" cy=\"133350\""),
+        "expected 135x210 twip extent (85725x133350 EMU) in {num_xml}"
+    );
+    assert_eq!(
+        num_xml.matches("<w:lvlPicBulletId w:val=\"1\"/>").count(),
+        1,
+        "expected exactly one lvlPicBulletId=1 (ilvl 0 only) in {num_xml}"
+    );
+    assert!(
+        !num_xml.contains("lvlPicBulletId w:val=\"0\""),
+        "fPicBullet=0 level must not emit lvlPicBulletId in {num_xml}"
+    );
+    assert!(
+        num_rels.contains("Target=\"media/image1.png\""),
+        "expected media/image1.png in numbering.xml.rels: {num_rels}"
+    );
+    assert!(
+        ct_xml.contains("Extension=\"png\""),
+        "expected png content type in {ct_xml}"
+    );
+    Ok(())
+}
