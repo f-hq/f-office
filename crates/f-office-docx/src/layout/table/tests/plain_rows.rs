@@ -150,6 +150,29 @@ fn starts_the_closing_line_below_a_row_like_the_row_above_its_width_rounded_up()
 }
 
 #[test]
+fn keeps_the_closing_line_below_a_last_row_with_a_top_or_bottom_margin() {
+    // The cell of the last row keeps 58 twips below or above its text, while a bottom margin of
+    // the row above alone leaves the last row plain.
+    let bottom = r#"<w:tcMar><w:bottom w:w="58" w:type="dxa"/></w:tcMar>"#;
+    let top = r#"<w:tcMar><w:top w:w="58" w:type="dxa"/></w:tcMar>"#;
+    for body in [
+        body(&borders("auto"), &["", bottom]),
+        body(&borders("auto"), &["", top]),
+    ] {
+        assert_eq!(
+            closing_top(&body, PlainRowClosing::NearestWidth),
+            closing_top(&body, PlainRowClosing::DrawnWidth),
+            "{body}"
+        );
+    }
+    let upper = body(&borders("auto"), &[bottom, ""]);
+    assert_eq!(
+        closing_top(&upper, PlainRowClosing::NearestWidth),
+        closing_top(&upper, PlainRowClosing::DrawnWidth) - 1
+    );
+}
+
+#[test]
 fn keeps_the_closing_line_of_a_color_or_below_a_row_with_a_diagonal_or_other_sides() {
     // A black closing line, a cell of the last row that names a diagonal side as `nil`, and a
     // row above whose cell sets its left side at 3 pt each keep the line at its drawn width.

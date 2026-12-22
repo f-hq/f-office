@@ -1,15 +1,17 @@
 //! Plain last rows: a table's last row on its page whose cells draw a single solid line of the
-//! color `auto` on each of their sides and name no diagonal line, whose lines between its cells
-//! have one width and the pieces of whose top line have one width, below a row of the same cell
-//! edges and vertical lines or below none on its page. On a target that rounds their width to
-//! the nearest dot (`PlainRowClosing::NearestWidth`), the line that closes the table below such
-//! a row starts that rounded width above its end, which for a width half a dot or more past its
-//! whole dots is one dot above the line's place below every other row.
+//! color `auto` on each of their sides, name no diagonal line and have no top or bottom margin,
+//! whose lines between its cells have one width and the pieces of whose top line have one width,
+//! below a row of the same cell edges and vertical lines or below none on its page. On a target
+//! that rounds their width to the nearest dot (`PlainRowClosing::NearestWidth`), the line that
+//! closes the table below such a row starts that rounded width above its end, which for a width
+//! half a dot or more past its whole dots is one dot above the line's place below every other
+//! row.
 
 use super::super::{MergeAbove, Slot};
 use super::has_shadow_or_space;
 use crate::layout::{Layout, decisions};
 use crate::props::{Border, BorderStyle, Color, LineStyle};
+use f_office_units::Length;
 
 impl Layout<'_> {
     /// Whether the table's last row of `slots` is a plain last row, below the row `above` that
@@ -49,12 +51,15 @@ fn one_width(mut lines: impl Iterator<Item = Option<Border>>) -> bool {
 
 /// Whether the cell of `slot` draws a single solid line of the color `auto` on each of its
 /// sides, the top of a cell that continues a merged region from the row above on its page
-/// aside, and names no diagonal line, not even one that draws none.
+/// aside, names no diagonal line, not even one that draws none, and keeps no room above or
+/// below its text for a top or bottom margin.
 fn plain_cell(slot: &Slot) -> bool {
     let sides = &slot.borders;
     let top = slot.merge_above == MergeAbove::Joined || sides.top.is_some_and(plain_line);
     slot.gaps.is_none()
         && !slot.diagonals.named
+        && slot.margins.top == Length::ZERO
+        && slot.margins.bottom == Length::ZERO
         && top
         && [sides.left, sides.bottom, sides.right]
             .into_iter()
