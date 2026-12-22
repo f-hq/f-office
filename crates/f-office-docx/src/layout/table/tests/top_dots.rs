@@ -1,7 +1,8 @@
 //! The dots of a row's top lines. Each line of a row's top border takes the dot of its own top
 //! as a line's top takes it there, with the twips rest of the row's top: at the body's top on
 //! its page and below it, where the rest decides a top on half a dot; without a rest, at the
-//! page's top the dot of `TopHalves` and lower the nearest dot.
+//! page's top the dot of `TopHalves` and lower the nearest dot. The line that ends a table's
+//! part on a page above a row that goes to the next page takes the rest of that row's top too.
 
 use f_office_paint::Item;
 use f_office_units::Length;
@@ -139,6 +140,66 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
             assert_eq!(tops, [expected], "{target} {margin}");
             rested |= expected != device.snap(second);
         }
+    }
+    assert!(rested);
+}
+
+/// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
+fn tops_near(body: &str, target: crate::Target, near: Length) -> Vec<Length> {
+    let profile = crate::profile::Profile::of(target).unwrap();
+    let device = profile.device();
+    let list = pass_with(
+        body,
+        (NORMAL, None),
+        None,
+        Numbering::default(),
+        (device, profile.quirks()),
+    )
+    .list;
+    let mut tops: Vec<Length> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r)
+                if r.width > r.height && (r.y - near).units().abs() <= device.dots(1).units() =>
+            {
+                Some(r.y)
+            }
+            _ => None,
+        })
+        .collect();
+    tops.dedup();
+    tops
+}
+
+#[test]
+fn ends_a_pages_part_of_a_table_at_the_dot_of_the_rest_of_the_row_that_moves_on() {
+    // Below a top margin of 1,134 twips, two rows of exactly 240 twips end at 1,614 twips,
+    // exactly half a dot past a whole dot, and so does the end of a line of 3 pt (25 dots)
+    // below them. A target that enters whole twips in whole 1/4096 pt enters the margin 0.2 of
+    // a part short and takes the dot above there. On a page of 3,154 twips the third row,
+    // which cannot split, goes to the next page, and the line that ends the table's part on
+    // the first page lies at the dot of the third row's top line on a page that holds it.
+    let row = r#"<w:cantSplit/><w:trHeight w:val="240" w:hRule="exact"/>"#;
+    let line = r#"w:val="single" w:sz="24""#;
+    let table = table(
+        &format!("<w:tblBorders><w:bottom {line}/><w:insideH {line}/></w:tblBorders>"),
+        &[2000],
+        &[(row, &[&p("a")]), (row, &[&p("b")]), (row, &[&p("c")])],
+    );
+    let page = |height: u32| {
+        format!(
+            r#"{table}<w:sectPr><w:pgSz w:w="12240" w:h="{height}"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#
+        )
+    };
+    let foot = Length::from_twips(1134 + 480).unwrap();
+    let mut rested = false;
+    for target in crate::Target::all() {
+        let device = crate::profile::Profile::of(target).unwrap().device();
+        let held = tops_near(&page(15840), target, foot);
+        assert_eq!(held.len(), 1, "{target}");
+        assert_eq!(tops_near(&page(3154), target, foot), held, "{target}");
+        rested |= held[0] != device.snap(foot);
     }
     assert!(rested);
 }

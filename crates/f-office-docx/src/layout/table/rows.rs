@@ -1392,11 +1392,9 @@ impl Layout<'_> {
         };
         let (mark, trial) = (self.row_mark(), self.output.start_trial());
         let (y, column, previous) = (self.y, self.column.clone(), self.previous.clone());
-        let table_twips = self.table_twips;
         self.table_twips.moved = aligned_top;
         let from = self.items.len();
         self.content(slot, start.top + shift, moved_on);
-        self.table_twips = table_twips;
         let laid: Vec<Option<Length>> = self
             .items
             .placed(from..self.items.len())
