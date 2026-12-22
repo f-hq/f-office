@@ -41,6 +41,7 @@ use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
 use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
+use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
@@ -703,6 +704,20 @@ pub(in crate::layout) fn shrinks_auto_space_alone(quirks: &Quirks, rules: ModeRu
         AutoSpaceShrink::AnySpacingControl => {
             punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank
         }
+    }
+}
+
+/// Whether the fills and lines of the runs of a line follow the steps of the line's glyphs, on
+/// a line that holds text that reads from the right when `right_to_left`: under
+/// `RunLineSpan::Steps`, on a line of text that reads from the left only, a run's fills and
+/// lines run on to the place of the line's next glyph where another run follows, and they start
+/// no earlier than the end of the line's lead; else they span the places and advances of the
+/// run's glyphs.
+pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: bool) -> bool {
+    match quirks.run_line_span {
+        RunLineSpan::Advances => false,
+        // quirk: RunLineSpan::Steps (src/quirks.rs)
+        RunLineSpan::Steps => !right_to_left,
     }
 }
 

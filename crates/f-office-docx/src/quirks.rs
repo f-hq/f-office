@@ -10447,6 +10447,30 @@ pub enum AutoSpaceShrink {
 }
 quirk!(AutoSpaceShrink: WithMarks, AnySpacingControl);
 
+/// Where the fills and lines of a run (its underline, strike lines, highlight and shading) start
+/// and end on its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunLineSpan {
+    /// At the places of its glyphs and their advances: what the line puts after its last glyph,
+    /// such as a share of justification's room or an automatic space, lies outside them, and they
+    /// start at its first glyph's place, also where that glyph is an opening mark that gives up
+    /// its blank half before the line's place. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Advances,
+    /// At the steps of its glyphs on a line of text that reads from the left: they run on to the
+    /// next glyph's place where another run's glyph follows its last one, so that what the line
+    /// puts after that glyph counts in, and they start no earlier than the end of the line's
+    /// lead, where an opening mark that starts the line gives up its blank half. Its border
+    /// keeps the places and advances of its glyphs.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Steps,
+}
+quirk!(RunLineSpan: Advances, Steps);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12507,6 +12531,8 @@ pub struct Quirks {
     pub(crate) mark_shrink_switch: MarkShrinkSwitch,
     /// See [`AutoSpaceShrink`].
     pub(crate) auto_space_shrink: AutoSpaceShrink,
+    /// See [`RunLineSpan`].
+    pub(crate) run_line_span: RunLineSpan,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -12992,6 +13018,7 @@ pub const NAMES: &[&str] = &[
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
+    RunLineSpan::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -13517,6 +13544,7 @@ impl Quirks {
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
+            run_line_span: one(variant)?,
         })
     }
 }
@@ -14010,6 +14038,7 @@ impl Quirks {
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),
+            |quirks| chosen(quirks.run_line_span),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

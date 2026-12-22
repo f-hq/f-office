@@ -265,6 +265,11 @@ struct Origin {
     /// The exact right edge of the line's room: its column's left edge, the line's start past it
     /// and its width, so that the right indent and a drawing's wrap on its right stay outside.
     room_right: Length,
+    /// Where the fills and lines of the line's runs start at the earliest, where they follow the
+    /// steps of the line's glyphs: on a line that starts before its place by the lead of an
+    /// opening mark ([`Line::lead`]), the line's start without the lead, where the device lands
+    /// it; `None` on every other line.
+    lead_end: Option<Length>,
 }
 
 /// The top of a line of `height` at `y` in the horizontal column span `(column_left, column_right)`
@@ -1472,6 +1477,22 @@ impl Layout<'_> {
         }
     }
 
+    /// Where the fills and lines of `line`'s runs start at the earliest, where they follow the
+    /// steps of the line's glyphs ([`decisions::run_marks_follow_steps`]) and the line has a
+    /// lead ([`Line::lead`]): its start without the lead, as the device lands it from the edge
+    /// `left` and the start `from` past it with the first line's own indent `own`, moved by the
+    /// alignment's `offset`.
+    fn lead_end(
+        &self,
+        line: &Line,
+        (left, from, own): (Length, Length, Length),
+        offset: Length,
+    ) -> Option<Length> {
+        let follows = decisions::run_marks_follow_steps(&self.context.quirks, false);
+        (follows && line.lead > Length::ZERO)
+            .then(|| left + self.device.first_line_start(from + line.lead, own) + offset)
+    }
+
     pub(super) fn line(
         &mut self,
         line: &Line,
@@ -1529,6 +1550,7 @@ impl Layout<'_> {
             rtl_far_edge: None,
             rtl_tab_anchor: None,
             room_right: self.column.left + place.start + place.width,
+            lead_end: self.lead_end(line, (left, from, own), shift.offset),
         };
         let (free_space, free_rounding_thousandths) =
             self.free_space_and_rounding(line, &shift, origin.space_extra);

@@ -3006,6 +3006,83 @@ fn places_the_text_beside_a_taller_inline_shape_by_the_box_of_a_single_line() {
     );
 }
 
+#[test]
+fn ends_a_run_s_underline_at_the_next_run_s_first_glyph_where_its_lines_follow_the_steps() {
+    use crate::quirks::RunLineSpan::{Advances, Steps};
+    // A justified paragraph of ideographs of 17.5 pt at 35 pt, under run defaults that name a
+    // font made for East Asian text, whose first line spreads its room over the gaps between
+    // its ideographs; its first ideograph is underlined, in a run of its own.
+    let styles = run_defaults(&format!(
+        r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/><w:sz w:val="70"/>"#
+    ));
+    let body = format!(
+        r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>中</w:t></w:r><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        "文".repeat(40)
+    );
+    let ends = |variant| {
+        let target = on_base_with(|p| p.with_variant(variant));
+        let list = pass_with(
+            &body,
+            (&styles, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let underlines: Vec<i64> = rects(&list, 0).iter().map(|r| r.0 + r.2).collect();
+        (underlines, find(&list, '中').1, find(&list, '文').1)
+    };
+    // Where the lines follow the steps, the underline ends on the dot of the next ideograph's
+    // step, over the gap's share of the room, within a dot of where the writer draws it; else
+    // at the end of the underlined ideograph's own advance, dots before the next.
+    let (stepped, _, next) = ends(Steps);
+    assert_eq!(stepped.len(), 1);
+    assert!((stepped[0] * DOT - next).abs() < DOT, "{stepped:?} {next}");
+    let (advanced, first, next) = ends(Advances);
+    assert_eq!(advanced.len(), 1);
+    assert!(next - first > 35 * 25_400 / 2 + DOT, "{first} {next}");
+    assert!(
+        (advanced[0] * DOT - (first + 35 * 25_400 / 2)).abs() < DOT,
+        "{advanced:?} {first}"
+    );
+}
+
+#[test]
+fn starts_a_run_s_underline_after_the_lead_of_a_line_start_mark_where_its_lines_follow_the_steps() {
+    use crate::quirks::RunLineSpan::{Advances, Steps};
+    use crate::quirks::TopLinePunct::HalfBefore;
+    // An underlined paragraph that compresses the punctuation at the start of its lines
+    // (`w:topLinePunct`) and starts with an opening mark, under run defaults that name a font
+    // made for East Asian text: the line starts half the mark's advance before its place at the
+    // left margin of 1 inch, 300 dots.
+    let styles = run_defaults(&format!(r#"<w:rFonts w:eastAsia="{EAST_ASIAN_FAKE}"/>"#));
+    let body = r#"<w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>（文</w:t></w:r></w:p>"#;
+    let starts = |variant| {
+        let target = on_base_with(|p| p.with_variant(HalfBefore).with_variant(variant));
+        let list = pass_with(
+            body,
+            (&styles, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let underlines: Vec<i64> = rects(&list, 0).iter().map(|r| r.0).collect();
+        (underlines, find(&list, '（').1)
+    };
+    // Where the lines follow the steps, the underline starts at the line's place without the
+    // lead; else at the mark's own place, before it.
+    let (stepped, mark) = starts(Steps);
+    assert!(mark < 300 * DOT, "{mark}");
+    assert_eq!(stepped, [300]);
+    let (advanced, mark) = starts(Advances);
+    assert_eq!(advanced.len(), 1);
+    assert!(
+        (advanced[0] * DOT - mark).abs() < DOT,
+        "{advanced:?} {mark}"
+    );
+}
+
 /// The left and right ends, in dots, of the rectangles on the first page of `body` laid out in
 /// mode 15 on the base target with the variant `variant`, under the document setting
 /// `w:ulTrailSpace` as `flag`.

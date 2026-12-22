@@ -338,6 +338,9 @@ impl Layout<'_> {
         // Whether the glyph before lies in right-to-left text, and whether it starts a run or
         // a piece of the text.
         let mut before: Option<(bool, bool)> = None;
+        // A run that waits for the place of the next run's first glyph ([`Self::end_run`]).
+        let to_next = decisions::run_marks_follow_steps(&self.context.quirks, rtl.contains(&true));
+        let mut ended_before: Option<RunBuilder> = None;
         for (index, (placed, &(x, stretch))) in line.placed.iter().zip(&exact).enumerate() {
             device_stretches.note_piece(&placed.piece);
             let adjusted = origin.space_extra != Length::ZERO
@@ -356,12 +359,9 @@ impl Layout<'_> {
             if parts.take(&glyph, in_rtl, run.as_mut()) {
                 continue;
             }
-            if run.as_ref().is_some_and(|r| !r.takes(&glyph)) {
-                edge_steps.finish(run.as_mut());
-                let ended = run
-                    .take()
-                    .and_then(|r| edge_steps.split.end(r, (&glyph, in_rtl)));
-                self.flush(ended, origin, Some(&mut line_marks));
+            let marks_of = (&mut edge_steps, &mut line_marks, &mut ended_before);
+            let ends = (&glyph, in_rtl, to_next && index < spanned);
+            if self.end_run(&mut run, ends, origin, marks_of) {
                 drawn = None;
             }
             let (size, em, stand_in) = self.face_numbers(&glyph);
@@ -401,6 +401,7 @@ impl Layout<'_> {
                 run.as_mut(),
                 pdf_steps.at,
             );
+            self.flush_to_step(ended_before.take(), at, origin, &mut line_marks);
             let records = edge_steps.records(stepped, from_right.take_check(index));
             drawn = Some(Drawn { at, ..pdf_steps });
             if stepped {
@@ -420,6 +421,53 @@ impl Layout<'_> {
         let closed = self.close_line(line, &exact, run, close, origin, written);
         self.east_asian_axis = None;
         closed
+    }
+
+    /// Ends `run` before `glyph`, which lies in text that reads from the right when `in_rtl`,
+    /// where the glyph is not the run's, and says whether it did. When `to_next`, where the
+    /// run's fills and lines follow the steps of the line's glyphs and the glyph is no space at
+    /// the line's end, the run goes to `waiting`, to be drawn with its fills and lines to the
+    /// glyph's place once the line has placed it ([`Self::flush_to_step`]); else it is drawn
+    /// now.
+    fn end_run(
+        &mut self,
+        run: &mut Option<RunBuilder>,
+        (glyph, in_rtl, to_next): (&crate::text::Glyph, bool, bool),
+        origin: &Origin,
+        (edge_steps, marks, waiting): (
+            &mut EdgeGlyphs,
+            &mut rules::LineMarks,
+            &mut Option<RunBuilder>,
+        ),
+    ) -> bool {
+        if run.as_ref().is_none_or(|r| r.takes(glyph)) {
+            return false;
+        }
+        edge_steps.finish(run.as_mut());
+        let ended = run
+            .take()
+            .and_then(|r| edge_steps.split.end(r, (glyph, in_rtl)));
+        if to_next {
+            *waiting = ended;
+        } else {
+            self.flush(ended, origin, Some(marks));
+        }
+        true
+    }
+
+    /// Draws `ended`, a run that waited for the place `at` of the next run's first glyph, with
+    /// its fills and lines to that place.
+    fn flush_to_step(
+        &mut self,
+        ended: Option<RunBuilder>,
+        at: Length,
+        origin: &Origin,
+        marks: &mut rules::LineMarks,
+    ) {
+        if let Some(mut ended) = ended {
+            ended.step_edges.1 = Some(at);
+            self.flush(Some(ended), origin, Some(marks));
+        }
     }
 
     /// Handles tabs, inline objects, rules, and non-glyph gaps for `placed` at `(index, x)`,
@@ -2225,6 +2273,7 @@ impl Layout<'_> {
         let Some(face) = self.shaper.faces().get(run.face).copied() else {
             return;
         };
+        run.step_edges.0 = origin.lead_end;
         // On a centered line whose pieces' middles lie on one line, each run moves to its
         // face's place, in whole dots of the device.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -2426,13 +2475,14 @@ impl Layout<'_> {
             .collect()
     }
 
-    /// The span of `run`'s fills and lines: its extent, or, where the target and the document's
+    /// The span of `run`'s fills and lines: its extent, where the steps of the line's glyphs
+    /// move its edges ([`RunBuilder::marked`]), or, where the target and the document's
     /// settings draw them under the spaces at the line's end
     /// ([`decisions::trailing_space_underline`]), on to the end of its last space, but no
     /// further than the right edge of the line's room (`origin.room_right`), in a table's cell
     /// too. A run of such spaces alone that starts at that edge or past it has none.
     fn marked_span(&self, run: &RunBuilder, origin: &Origin) -> Option<(Length, Length)> {
-        let span = run.span();
+        let span = run.marked();
         if !decisions::trailing_space_underline(&self.context.quirks, self.settings.ul_trail_space)
         {
             return span;
@@ -3389,6 +3439,10 @@ struct RunBuilder {
     /// The left and the right edge of its fill and lines where they lie inside a split
     /// cluster, in place of the edges of its extent.
     split: (Option<SplitEdge>, Option<SplitEdge>),
+    /// Where the steps of the line's glyphs move the edges of its fill and lines off its
+    /// extent: the end of the line's lead, before which they do not start, and the place of
+    /// the line's next glyph, at which they end, in place of the end of its last glyph.
+    step_edges: (Option<Length>, Option<Length>),
 }
 
 impl RunBuilder {
@@ -3409,6 +3463,7 @@ impl RunBuilder {
             pieces: Vec::new(),
             horizontal: Vec::new(),
             split: (None, None),
+            step_edges: (None, None),
         }
     }
 
@@ -3432,8 +3487,8 @@ impl RunBuilder {
             }
     }
 
-    /// The span of the run's fill and lines: its extent, with its edges inside split clusters,
-    /// when it has some width.
+    /// The span of the run's border: its extent, with its edges inside split clusters, when it
+    /// has some width.
     fn span(&self) -> Option<(Length, Length)> {
         let (start, end) = self.extent?;
         let (start, end) = (
@@ -3443,36 +3498,63 @@ impl RunBuilder {
         (end > start).then_some((start, end))
     }
 
-    /// The span of all its glyphs, those that trail the line's last visible one too, with its
-    /// edges inside split clusters where they end its extent, when it has some width.
+    /// The span of the run's fill and lines: its extent, with its edges where the steps of the
+    /// line's glyphs move them and inside split clusters, when it has some width.
+    fn marked(&self) -> Option<(Length, Length)> {
+        let (start, end) = self.extent?;
+        let (start, end) = (
+            SplitEdge::or(self.split.0, self.stepped_start(start)),
+            SplitEdge::or(self.split.1, self.stepped_end(end)),
+        );
+        (end > start).then_some((start, end))
+    }
+
+    /// The span of the fill and lines of all its glyphs, those that trail the line's last
+    /// visible one too, with its edges where the steps of the line's glyphs move them and
+    /// inside split clusters where they end its extent, when it has some width.
     fn lined_span(&self) -> Option<(Length, Length)> {
         let (start, end) = self.lined?;
-        let start = SplitEdge::or(self.split.0, start);
+        let start = SplitEdge::or(self.split.0, self.stepped_start(start));
         let end = match self.extent {
-            Some((_, last)) if last >= end => SplitEdge::or(self.split.1, end),
+            Some((_, last)) if last >= end => SplitEdge::or(self.split.1, self.stepped_end(end)),
             _ => end,
         };
         (end > start).then_some((start, end))
     }
 
     /// The span of each of its words, where the first starts and the last ends at the run's
-    /// edges inside split clusters.
+    /// edges where the steps of the line's glyphs move them and inside split clusters; the last
+    /// word of a run that ends with white space ends at its own last glyph.
     fn word_spans(&self) -> Vec<(Length, Length)> {
         let last = self.words.len().saturating_sub(1);
         let edges = |(index, &(start, end)): (usize, &(Length, Length))| {
             let start = if index == 0 {
-                SplitEdge::or(self.split.0, start)
+                SplitEdge::or(self.split.0, self.stepped_start(start))
             } else {
                 start
             };
-            let end = if index == last {
+            let end = if index != last {
+                end
+            } else if self.ends_with_space {
                 SplitEdge::or(self.split.1, end)
             } else {
-                end
+                SplitEdge::or(self.split.1, self.stepped_end(end))
             };
             (start, end)
         };
         self.words.iter().enumerate().map(edges).collect()
+    }
+
+    /// Where the run's fill and lines start that would start at `start`: no earlier than the
+    /// end of the line's lead, where the steps of the line's glyphs give one.
+    fn stepped_start(&self, start: Length) -> Length {
+        self.step_edges.0.map_or(start, |from| start.max(from))
+    }
+
+    /// Where the run's fill and lines end that would end at `end`: at the place of the line's
+    /// next glyph, where the steps of the line's glyphs give one.
+    fn stepped_end(&self, end: Length) -> Length {
+        self.step_edges.1.unwrap_or(end)
     }
 
     /// Adds the glyph `id` of the character `ch` at `x`, of the line's piece `piece` (none for a
@@ -6842,6 +6924,7 @@ mod tests {
             rtl_far_edge: None,
             rtl_tab_anchor: None,
             room_right: Length::ZERO,
+            lead_end: None,
         }
     }
 

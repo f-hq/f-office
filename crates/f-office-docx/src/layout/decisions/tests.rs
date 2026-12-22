@@ -8,10 +8,10 @@ use super::{
     grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
     kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    unhung_mark_lead, upright_across, upright_along, upright_form, vinculum_rounding,
-    vml_metafile_shift, wraps_upward,
+    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
+    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
+    translucent_paint, unhung_mark_lead, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -32,10 +32,10 @@ use crate::quirks::{
     ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
     GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
     MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UprightAcross,
-    UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
+    TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach,
+    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm,
+    WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -732,6 +732,17 @@ fn automatic_spaces_shrink_without_the_marks_from_mode_15_only_under_any_spacing
     for mode in [CompatibilityMode::Mode14, CompatibilityMode::Mode15] {
         assert!(!shrinks_auto_space_alone(&with_marks, rules(mode)));
     }
+}
+
+#[test]
+fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_text() {
+    let base = Profile::base();
+    let steps = base.with_variant(RunLineSpan::Steps).quirks();
+    let advances = base.with_variant(RunLineSpan::Advances).quirks();
+    assert!(run_marks_follow_steps(&steps, false));
+    assert!(!run_marks_follow_steps(&steps, true));
+    assert!(!run_marks_follow_steps(&advances, false));
+    assert!(!run_marks_follow_steps(&advances, true));
 }
 
 /// A clustered column chart of one series of the value 2,000,000, whose value axis writes the

@@ -2902,6 +2902,14 @@ value = "SpacingControlAlone"
 [quirks.AutoSpaceShrink]
 value = "AnySpacingControl"
 
+# The fills and lines of a run (its underline, strike lines, highlight and shading) span its
+# glyphs' steps on the line: they run on to the next glyph's place where another glyph of the line
+# follows its last one, so that a share of justification's room or an automatic space after that
+# glyph counts in, and they start no earlier than the end of the line's lead, where an opening
+# mark that starts a line of a w:topLinePunct paragraph gives up its blank half.
+[quirks.RunLineSpan]
+value = "Steps"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main
