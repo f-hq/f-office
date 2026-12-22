@@ -156,6 +156,19 @@ enum AfterStructure {
     Spaced,
 }
 
+impl AfterStructure {
+    const fn step_raw(self, ch: char) -> Self {
+        if is_typed_wrap_space(ch) {
+            match self {
+                Self::Immediate | Self::Spaced => Self::Spaced,
+                Self::None => Self::None,
+            }
+        } else {
+            Self::None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct PrevState {
     operand: OperandState,
@@ -2952,13 +2965,7 @@ fn styled(
             after_operand = ends_operand(ch);
             after_ellipsis = ELLIPSES.contains(&ch);
         }
-        if is_typed_wrap_space(ch) {
-            if after_structure == AfterStructure::Immediate {
-                after_structure = AfterStructure::Spaced;
-            }
-        } else {
-            after_structure = AfterStructure::None;
-        }
+        after_structure = after_structure.step_raw(ch);
         index += step;
     }
     (out, omit_last)
@@ -3109,7 +3116,13 @@ fn emit_math_char(
     }
 }
 
-fn leading(out: &mut String, script: MathScript, ch: char, more: bool, keep_after: OperatorBreakKeep) {
+fn leading(
+    out: &mut String,
+    script: MathScript,
+    ch: char,
+    more: bool,
+    keep_after: OperatorBreakKeep,
+) {
     out.push(ch);
     if !more {
         return;
@@ -3330,9 +3343,7 @@ fn classify_after_structure_tail(rest: &[MathItem]) -> AfterStructure {
                 }
                 return AfterStructure::None;
             }
-            MathItem::Structure(s)
-                if !matches!(&s.kind, StructureKind::MathBox(b) if b.op_emu) =>
-            {
+            MathItem::Structure(s) if !matches!(&s.kind, StructureKind::MathBox(b) if b.op_emu) => {
                 return if saw_space {
                     AfterStructure::Spaced
                 } else {

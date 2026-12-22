@@ -4,9 +4,7 @@ use f_office_paint::Rgb;
 use f_office_units::scale::PERCENT;
 use f_office_units::{Length, div_round_i128, saturated};
 
-use super::{
-    Glyph, ShaperSettings, SpaceKind, operator_break_of, slash_of_break,
-};
+use super::{Glyph, ShaperSettings, SpaceKind, operator_break_of, slash_of_break};
 use crate::FaceMetrics;
 use crate::grid::{Dot, Rounding};
 use crate::props::{

@@ -4839,90 +4839,91 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
     }));
 }
 
+fn break_keeps_in(inner: &str, script: MathScript) -> Vec<crate::text::OperatorBreakKeep> {
+    let xml = format!(r#"<m:oMath xmlns:w="{W}" xmlns:m="{M}">{inner}</m:oMath>"#);
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let settings = crate::props::MathDisplaySettings {
+        binary_break: script.binary_break(),
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    read(
+        &mut PartReader::new(&doc).with_math_display(settings),
+        doc.root().unwrap(),
+        (script, false, None),
+        &mut out,
+    );
+    out.iter()
+        .flat_map(|r| r.content.iter())
+        .filter_map(|c| match c {
+            Content::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .flat_map(str::chars)
+        .filter_map(|ch| crate::text::operator_break_of(ch).map(|(_, keep)| keep))
+        .collect()
+}
+
 #[test]
 fn operator_break_keeps_half_width_only_when_typed_space_separates_structure() {
     use crate::props::BinaryBreak;
-    use crate::text::{OperatorBreakKeep, operator_break_of};
+    use crate::text::OperatorBreakKeep;
 
-    let keeps = |inner: &str, script: MathScript| -> Vec<OperatorBreakKeep> {
-        let xml = format!(r#"<m:oMath xmlns:w="{W}" xmlns:m="{M}">{inner}</m:oMath>"#);
-        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
-        let mut out = Vec::new();
-        read(
-            &mut PartReader::new(&doc),
-            doc.root().unwrap(),
-            (script, false, None),
-            &mut out,
-        );
-        out.iter()
-            .flat_map(|r| r.content.iter())
-            .filter_map(|c| match c {
-                Content::Text(t) => Some(t.as_str()),
-                _ => None,
-            })
-            .flat_map(str::chars)
-            .filter_map(|ch| operator_break_of(ch).map(|(_, keep)| keep))
-            .collect()
-    };
-
-    let disp_before = MathScript::display();
-    let disp_after = MathScript::display().with_binary_break(BinaryBreak::After);
-    let sup = "<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>";
-
-    // Before-break: structure + typed space + operator -> HalfBefore (same run or split run).
-    assert_eq!(
-        keeps(&format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"), disp_before),
-        vec![OperatorBreakKeep::HalfBefore]
-    );
-    assert_eq!(
-        keeps(
-            &format!("{sup}<m:r><m:t> </m:t></m:r><m:r><m:t>=</m:t></m:r>{sup}"),
-            disp_before
+    let before = MathScript::display();
+    let after = MathScript::display().with_binary_break(BinaryBreak::After);
+    let inline = MathScript::default();
+    let sup =
+        "<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>";
+    let cases = [
+        (
+            format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::HalfBefore,
         ),
-        vec![OperatorBreakKeep::HalfBefore]
-    );
-    // No typed space, plain run before space, or normal text before space -> None.
-    assert_eq!(
-        keeps(&format!("{sup}<m:r><m:t>+</m:t></m:r>{sup}"), disp_before),
-        vec![OperatorBreakKeep::None]
-    );
-    assert_eq!(
-        keeps(
-            "<m:r><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r><m:r><m:t>b</m:t></m:r>",
-            disp_before
+        (
+            format!("{sup}<m:r><m:t> </m:t></m:r><m:r><m:t>=</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::HalfBefore,
         ),
-        vec![OperatorBreakKeep::None]
-    );
-    assert_eq!(
-        keeps(
-            &format!("{sup}<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r>{sup}"),
-            disp_before
+        (
+            format!("{sup}<m:r><m:t>+</m:t></m:r>{sup}"),
+            before,
+            OperatorBreakKeep::None,
         ),
-        vec![OperatorBreakKeep::None]
-    );
-
-    // After-break (display and inline): operator + typed space + structure -> HalfAfter.
-    assert_eq!(
-        keeps(&format!("{sup}<m:r><m:t>+ </m:t></m:r>{sup}"), disp_after),
-        vec![OperatorBreakKeep::HalfAfter]
-    );
-    assert_eq!(
-        keeps(
-            &format!("{sup}<m:r><m:t>=</m:t></m:r><m:r><m:t> </m:t></m:r>{sup}"),
-            MathScript::default()
+        (
+            "<m:r><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r><m:r><m:t>b</m:t></m:r>".to_owned(),
+            before,
+            OperatorBreakKeep::None,
         ),
-        vec![OperatorBreakKeep::HalfAfter]
-    );
-    // After-break without space after operator, or before plain run -> None.
-    assert_eq!(
-        keeps(&format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"), disp_after),
-        vec![OperatorBreakKeep::None]
-    );
-    assert_eq!(
-        keeps(
-            &format!("{sup}<m:r><m:t>+ </m:t></m:r><m:r><m:t>b</m:t></m:r>"),
-            disp_after
+        (
+            format!(
+                "{sup}<m:r><m:rPr><m:nor/></m:rPr><m:t>a</m:t></m:r><m:r><m:t> +</m:t></m:r>{sup}"
+            ),
+            before,
+            OperatorBreakKeep::None,
         ),
-        vec![OperatorBreakKeep::None]
-    );
+        (
+            format!("{sup}<m:r><m:t>+ </m:t></m:r>{sup}"),
+            after,
+            OperatorBreakKeep::HalfAfter,
+        ),
+        (
+            format!("{sup}<m:r><m:t>=</m:t></m:r><m:r><m:t> </m:t></m:r>{sup}"),
+            inline,
+            OperatorBreakKeep::HalfAfter,
+        ),
+        (
+            format!("{sup}<m:r><m:t> +</m:t></m:r>{sup}"),
+            after,
+            OperatorBreakKeep::None,
+        ),
+        (
+            format!("{sup}<m:r><m:t>+ </m:t></m:r><m:r><m:t>b</m:t></m:r>"),
+            after,
+            OperatorBreakKeep::None,
+        ),
+    ];
+    for (xml, script, expected) in cases {
+        assert_eq!(break_keeps_in(&xml, script), vec![expected], "{xml}");
+    }
 }

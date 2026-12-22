@@ -958,9 +958,8 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
     Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorBreakKeep,
-    OperatorRank,
-    PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind,
-    Standing, TextPlace, TextRelief,
+    OperatorRank, PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom,
+    SpaceKind, Standing, TextPlace, TextRelief,
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,

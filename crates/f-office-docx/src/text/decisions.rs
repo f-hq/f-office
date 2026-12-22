@@ -12,8 +12,8 @@ use super::{
     MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale,
-    ShadowRoom, SymbolFont, ThemeScript, charset_serif,
+    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale, ShadowRoom, SymbolFont, ThemeScript,
+    charset_serif,
 };
 use crate::FaceMetrics;
 use crate::body::{BaseBox, RowSpacing};

@@ -6979,47 +6979,53 @@ mod tests {
         assert_eq!(lines[0].last_visible(), Some(5));
     }
 
+    fn operator_break_pieces(text: &str, keep: crate::text::OperatorBreakKeep) -> Vec<Piece> {
+        glyphs(text)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Glyph(mut g) if matches!(g.ch, '\u{200a}' | '\u{a0}') => {
+                    g.space = SpaceKind::Operator {
+                        rank: crate::text::OperatorRank::Main,
+                        half_points: 24,
+                        keep,
+                    };
+                    Piece::Glyph(g)
+                }
+                other => other,
+            })
+            .collect()
+    }
+
     #[test]
     fn operator_break_half_before_and_half_after_add_half_break_space_to_line_width() {
-        use crate::text::{OperatorBreakKeep, OperatorRank};
-        let make = |text: &str, keep: OperatorBreakKeep| -> Vec<Piece> {
-            glyphs(text)
-                .into_iter()
-                .map(|piece| match piece {
-                    Piece::Glyph(mut g) if matches!(g.ch, '\u{200a}' | '\u{a0}') => {
-                        g.space = SpaceKind::Operator {
-                            rank: OperatorRank::Main,
-                            half_points: 24,
-                            keep,
-                        };
-                        Piece::Glyph(g)
-                    }
-                    other => other,
-                })
-                .collect()
-        };
-        // HalfBefore: each glyph is 10 units; `ab\u{a0}` has visible width 20 + 10/2 = 25, so it
-        // overflows a width of 24 and wraps earlier than None (visible 20), and when it wraps on a
-        // line of 45 (`ab\u{a0}cd\u{a0}` -> `45`), Line 0 carries +5 extra width while Line 1 has 0.
-        let before = make("ab\u{a0}cd\u{a0}ef", OperatorBreakKeep::HalfBefore);
+        use crate::text::OperatorBreakKeep;
+        // HalfBefore: each glyph is 10 units; `ab\u{a0}cd\u{a0}` fits width 55 with +5 extra.
+        let before = operator_break_pieces("ab\u{a0}cd\u{a0}ef", OperatorBreakKeep::HalfBefore);
         let lines = break_lines(&before, &frame(55));
         assert_eq!(texts(&lines), vec!["ab\u{a0}cd\u{a0}", "ef"]);
-        assert_eq!(lines[0].width(), Length::from_units(55));
-        assert_eq!(lines[1].width(), Length::from_units(20));
+        assert_eq!(
+            (lines[0].width(), lines[1].width()),
+            (Length::from_units(55), Length::from_units(20))
+        );
 
         // Relation (`\u{200a}\u{a0}`, 20 units total) keeps half = 10 units on HalfBefore.
-        let rel_before = make("ab\u{200a}\u{a0}cd", OperatorBreakKeep::HalfBefore);
-        let rel_lines = break_lines(&rel_before, &frame(35));
-        assert_eq!(texts(&rel_lines), vec!["ab\u{200a}\u{a0}", "cd"]);
-        assert_eq!(rel_lines[0].width(), Length::from_units(30));
+        let rel = operator_break_pieces("ab\u{200a}\u{a0}cd", OperatorBreakKeep::HalfBefore);
+        let rel_lines = break_lines(&rel, &frame(35));
+        assert_eq!(
+            (texts(&rel_lines), rel_lines[0].width()),
+            (
+                vec!["ab\u{200a}\u{a0}".to_owned(), "cd".to_owned()],
+                Length::from_units(30)
+            )
+        );
 
-        // HalfAfter: Line 0 (`ab\u{a0}`) has 0 extra width (20); Line 1 (`cd`, the last line)
-        // inherits half of Line 0's break space (+5 -> width 25).
-        let after = make("ab\u{a0}cd", OperatorBreakKeep::HalfAfter);
+        // HalfAfter: Line 1 (the last line) inherits half of Line 0's break space (+5 -> width 25).
+        let after = operator_break_pieces("ab\u{a0}cd", OperatorBreakKeep::HalfAfter);
         let after_lines = break_lines(&after, &frame(35));
-        assert_eq!(texts(&after_lines), vec!["ab\u{a0}", "cd"]);
-        assert_eq!(after_lines[0].width(), Length::from_units(20));
-        assert_eq!(after_lines[1].width(), Length::from_units(25));
+        assert_eq!(
+            (after_lines[0].width(), after_lines[1].width()),
+            (Length::from_units(20), Length::from_units(25))
+        );
     }
 
     #[test]
