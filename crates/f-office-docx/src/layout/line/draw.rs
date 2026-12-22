@@ -401,7 +401,8 @@ impl Layout<'_> {
                 run.as_mut(),
                 pdf_steps.at,
             );
-            self.flush_to_step(ended_before.take(), at, origin, &mut line_marks);
+            let next = (line, exact.as_slice(), index, at);
+            self.flush_to_step(ended_before.take(), next, origin, &mut line_marks);
             let records = edge_steps.records(stepped, from_right.take_check(index));
             drawn = Some(Drawn { at, ..pdf_steps });
             if stepped {
@@ -455,17 +456,23 @@ impl Layout<'_> {
         true
     }
 
-    /// Draws `ended`, a run that waited for the place `at` of the next run's first glyph, with
-    /// its fills and lines to that place.
+    /// Draws `ended`, a run that waited for the next run's first glyph, the piece `index` of
+    /// `line` placed at `at` on the device, with its fills and lines to the end of the cell of
+    /// its last glyph: that place, or past it by as much as that cell, the glyph's exact place in
+    /// `exact` with its advance and what the line adds after it, reaches past the next glyph's
+    /// exact place, where that glyph gives up a blank before its place.
     fn flush_to_step(
         &mut self,
         ended: Option<RunBuilder>,
-        at: Length,
+        (line, exact, index, at): (&Line, &[(Length, Length)], usize, Length),
         origin: &Origin,
         marks: &mut rules::LineMarks,
     ) {
         if let Some(mut ended) = ended {
-            ended.step_edges.1 = Some(at);
+            let past = ended
+                .last_piece()
+                .map_or(Length::ZERO, |last| cell_past(line, exact, (last, index)));
+            ended.step_edges.1 = Some(at + past);
             self.flush(Some(ended), origin, Some(marks));
         }
     }
@@ -3440,8 +3447,9 @@ struct RunBuilder {
     /// cluster, in place of the edges of its extent.
     split: (Option<SplitEdge>, Option<SplitEdge>),
     /// Where the steps of the line's glyphs move the edges of its fill and lines off its
-    /// extent: the end of the line's lead, before which they do not start, and the place of
-    /// the line's next glyph, at which they end, in place of the end of its last glyph.
+    /// extent: the end of the line's lead, before which they do not start, and the end of the
+    /// cell of its last glyph, at the line's next glyph or past it, at which they end, in place
+    /// of the end of its last glyph.
     step_edges: (Option<Length>, Option<Length>),
 }
 
@@ -3551,10 +3559,15 @@ impl RunBuilder {
         self.step_edges.0.map_or(start, |from| start.max(from))
     }
 
-    /// Where the run's fill and lines end that would end at `end`: at the place of the line's
-    /// next glyph, where the steps of the line's glyphs give one.
+    /// Where the run's fill and lines end that would end at `end`: at the end of the cell of its
+    /// last glyph, where the steps of the line's glyphs give one.
     fn stepped_end(&self, end: Length) -> Length {
         self.step_edges.1.unwrap_or(end)
+    }
+
+    /// The index of the line's piece of its last glyph that has one.
+    fn last_piece(&self) -> Option<usize> {
+        self.pieces.iter().rev().find_map(|&piece| piece)
     }
 
     /// Adds the glyph `id` of the character `ch` at `x`, of the line's piece `piece` (none for a
@@ -3826,6 +3839,22 @@ fn written_end(
         .and_then(|last| line.placed.get(last).zip(exact.get(last)))
         .map_or(start, |(placed, &(x, stretch))| {
             x + placed.advance + stretch
+        })
+}
+
+/// How far the cell of the piece `last` of `line` reaches past the exact place of the piece
+/// `next`: what the next piece gives up before its place, such as the blank half of a
+/// compressed opening mark. The cell runs from the piece's exact place in `exact` over its
+/// advance and what the line adds after it; zero where it ends at or before the next place.
+fn cell_past(line: &Line, exact: &[(Length, Length)], (last, next): (usize, usize)) -> Length {
+    let cell_end = exact
+        .get(last)
+        .zip(line.placed.get(last))
+        .map(|(&(x, after), placed)| x + placed.advance + after);
+    cell_end
+        .zip(exact.get(next))
+        .map_or(Length::ZERO, |(end, &(place, _))| {
+            (end - place).max(Length::ZERO)
         })
 }
 
@@ -6007,6 +6036,28 @@ mod tests {
             .filter(|index| index % 2 == 1)
             .map(|index| found.get(index).map_or(0, |d| d.units()))
             .collect()
+    }
+
+    #[test]
+    fn a_cell_reaches_past_the_next_place_by_what_the_next_piece_gives_up_before_it() {
+        // The letters of a line of `spaced_line`, each 50 wide, the spaces 30 wide.
+        let line = spaced_line([30; 5]);
+        let at = |x: i64, after: i64| (Length::from_units(x), Length::from_units(after));
+        // The letter b at 60 lies 20 before the end of the cell of the space before it, at 80, as
+        // a mark that gives up its blank half before its place does: the cell reaches 20 past.
+        let pulled = [at(0, 0), at(50, 0), at(60, 0)];
+        assert_eq!(
+            super::cell_past(&line, &pulled, (1, 2)),
+            Length::from_units(20)
+        );
+        // Where the line's share of its room after the space, 50, lies in the space's cell, the
+        // cell ends at the next place and reaches nothing past it.
+        let shared = [at(0, 0), at(50, 50), at(130, 0)];
+        assert_eq!(super::cell_past(&line, &shared, (1, 2)), Length::ZERO);
+        // Where something lies between the cell and the next place outside the cell, such as an
+        // automatic space that the device steps on its own, the cell reaches nothing past it.
+        let apart = [at(0, 0), at(50, 0), at(90, 0)];
+        assert_eq!(super::cell_past(&line, &apart, (1, 2)), Length::ZERO);
     }
 
     #[test]

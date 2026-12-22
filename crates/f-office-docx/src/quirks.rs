@@ -10459,9 +10459,10 @@ pub enum RunLineSpan {
     /// - class: undocumented
     /// - status: derived
     Advances,
-    /// At the steps of its glyphs on a line of text that reads from the left: they run on to the
-    /// next glyph's place where another run's glyph follows its last one, so that what the line
-    /// puts after that glyph counts in, and they start no earlier than the end of the line's
+    /// At the steps of its glyphs on a line of text that reads from the left: where another
+    /// run's glyph follows its last one, they run on to the end of that glyph's cell, which
+    /// holds what the line puts after it: the next glyph's place, or past it where the next
+    /// glyph gives up a blank before its place. They start no earlier than the end of the line's
     /// lead, where an opening mark that starts the line gives up its blank half. Its border
     /// keeps the places and advances of its glyphs.
     ///
