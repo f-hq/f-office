@@ -1365,7 +1365,9 @@ impl Layout<'_> {
     ) -> Length {
         let body = self.page.is_none() && self.column.cell.is_none() && self.story.is_none();
         let header_footer_clamp = self.legacy_header_footer_clamped(drawing);
-        if drawing.wrap.is_none() || (!header_footer_clamp && (!body || !drawing.v.from.follows_text())) {
+        if drawing.wrap.is_none()
+            || (!header_footer_clamp && (!body || !drawing.v.from.follows_text()))
+        {
             return y;
         }
         let modern = self.uses_modern_floating_layout();
