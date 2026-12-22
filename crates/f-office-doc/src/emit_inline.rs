@@ -1384,7 +1384,7 @@ fn emit_vert_align(inner: &mut String, iss: Option<u8>) {
 fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
     let ascii = props.ftc_ascii.and_then(|i| fonts.name(i));
     let east_asia = props.ftc_fe.and_then(|i| fonts.name(i));
-    let h_ansi = props.ftc_other.and_then(|i| fonts.name(i)).or(ascii);
+    let h_ansi = props.ftc_other.and_then(|i| fonts.name(i));
     let cs = props.ftc_bi.and_then(|i| fonts.name(i));
     let hint = props.font_hint.and_then(ooxml_font_hint);
     if ascii.is_none() && east_asia.is_none() && h_ansi.is_none() && cs.is_none() && hint.is_none()

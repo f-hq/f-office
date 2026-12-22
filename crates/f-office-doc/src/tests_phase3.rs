@@ -3268,3 +3268,71 @@ fn emits_picture_bullets_from_hidden_bookmark() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn emits_ascii_and_hansi_font_slots_independently() -> Result<(), String> {
+    let chpx_ascii_only = [0x4F, 0x4A, 0x01, 0x00].to_vec(); // sprmCRgFtc0 = Arial
+    let chpx_both = [
+        0x4F, 0x4A, 0x01, 0x00, // sprmCRgFtc0 = Arial
+        0x51, 0x4A, 0x02, 0x00, // sprmCRgFtc2 = Courier New
+    ]
+    .to_vec();
+    let chpx_default = [0x3D, 0x4A, 0x02, 0x00].to_vec(); // sprmCFtcDefault = Courier New
+
+    let doc = DocBuilder {
+        fonts: vec![
+            "Times New Roman".to_owned(),
+            "Arial".to_owned(),
+            "Courier New".to_owned(),
+        ],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16("a\u{0103}b\u{021B}c\r".to_owned()),
+            prc_grpprl: None,
+        }],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 4,
+                grpprl: chpx_ascii_only,
+            },
+            ChpxSpec {
+                rel_start: 4,
+                rel_end: 8,
+                grpprl: chpx_both,
+            },
+            ChpxSpec {
+                rel_start: 8,
+                rel_end: 10,
+                grpprl: chpx_default,
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 6,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Arial\"/></w:rPr><w:t xml:space=\"preserve\">a\u{0103}</w:t>"
+        ),
+        "sprmCRgFtc0 alone must not emit w:hAnsi so high-ANSI inherits: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Courier New\"/></w:rPr><w:t xml:space=\"preserve\">b\u{021B}</w:t>"
+        ),
+        "sprmCRgFtc0 + sprmCRgFtc2 must emit independent ascii and hAnsi slots: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:eastAsia=\"Courier New\"/></w:rPr><w:t xml:space=\"preserve\">c</w:t>"
+        ),
+        "sprmCFtcDefault must populate unset ascii/hAnsi/eastAsia slots: {xml}"
+    );
+    Ok(())
+}

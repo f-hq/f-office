@@ -672,8 +672,10 @@ impl ApplySprm for CharProps {
             0x2A0C => self.apply_highlight(op),
             0x4A4F => self.ftc_ascii = read_u16(op, 0, "sprmCRgFtc0").ok(),
             0x4A3D => {
-                if self.ftc_ascii.is_none() {
-                    self.ftc_ascii = read_u16(op, 0, "sprmCFtcDefault").ok();
+                if let Ok(ftc) = read_u16(op, 0, "sprmCFtcDefault") {
+                    self.ftc_ascii.get_or_insert(ftc);
+                    self.ftc_fe.get_or_insert(ftc);
+                    self.ftc_other.get_or_insert(ftc);
                 }
             }
             0x4A50 => self.ftc_fe = read_u16(op, 0, "sprmCRgFtc1").ok(),
