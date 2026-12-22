@@ -3564,7 +3564,7 @@ fn leaves_a_first_line_indent_out_of_the_least_width_before_mode_15_under_by_mod
             format!(r#"<w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr>{paragraph}"#)
         };
         let indented =
-            format!(r#"<w:p><w:pPr><w:ind {indent}/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#);
+            format!(r"<w:p><w:pPr><w:ind {indent}/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>");
         let (first, second) = (cell(&indented), cell(&p("b")));
         let body = autofit_table("", &[1500, 1500], &[("", &[&first, &second])]);
         let target = crate::layout::testing::target_at(600, |c| c.with_variant(variant));

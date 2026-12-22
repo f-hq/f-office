@@ -1903,34 +1903,14 @@ impl Layout<'_> {
         let at_implicit_stop =
             crate::lines::TabAtImplicitStop::after(self.numbering.has_earlier_tab());
         self.note_earlier_tab(&pieces, &frame);
-        let mut widest = crate::lines::widest_word_with_indents(
+        let widest = crate::lines::widest_word_with_indents(
             &pieces,
             &frame,
             right,
             pre_m15_list_tab,
             at_implicit_stop,
         );
-        for run in &paragraph.runs {
-            for content in &run.content {
-                if let Content::Floating(drawing) = content
-                    && !drawing.behind
-                    && drawing.wrap.is_some()
-                    && drawing.width > Length::ZERO
-                    && (drawing.written_in == crate::floating::DrawingMarkup::Vml
-                        || (drawing.cell_layout == crate::floating::CellLayout::InCell
-                            && matches!(
-                                drawing.h.from,
-                                crate::floating::Relative::Column
-                                    | crate::floating::Relative::Paragraph
-                                    | crate::floating::Relative::Line
-                            )))
-                {
-                    let w = drawing.width + drawing.effect.left + drawing.effect.right;
-                    widest = Some(widest.map_or(w, |cur| cur.max(w)));
-                }
-            }
-        }
-        widest
+        with_cell_drawings(paragraph, widest)
     }
 
     /// Horizontal width contribution of a paragraph in a turned (`btLr`/`tbRl`) cell: one single
@@ -4727,6 +4707,33 @@ impl Layout<'_> {
                 },
             )
     }
+}
+
+/// The least width `widest` of a paragraph in a cell with its floating drawings: each wrapped
+/// drawing in front of the text that is written in VML, or laid out in the cell and placed from
+/// its column, paragraph or line, needs its width with its effects.
+fn with_cell_drawings(paragraph: &Paragraph, mut widest: Option<Length>) -> Option<Length> {
+    for run in &paragraph.runs {
+        for content in &run.content {
+            if let Content::Floating(drawing) = content
+                && !drawing.behind
+                && drawing.wrap.is_some()
+                && drawing.width > Length::ZERO
+                && (drawing.written_in == crate::floating::DrawingMarkup::Vml
+                    || (drawing.cell_layout == crate::floating::CellLayout::InCell
+                        && matches!(
+                            drawing.h.from,
+                            crate::floating::Relative::Column
+                                | crate::floating::Relative::Paragraph
+                                | crate::floating::Relative::Line
+                        )))
+            {
+                let w = drawing.width + drawing.effect.left + drawing.effect.right;
+                widest = Some(widest.map_or(w, |cur| cur.max(w)));
+            }
+        }
+    }
+    widest
 }
 
 /// The run properties of a paragraph mark: the paragraph's, then the mark's character style
