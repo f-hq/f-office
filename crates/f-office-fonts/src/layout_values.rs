@@ -426,6 +426,7 @@ impl Reader<'_> {
             ("italic", flag(info.italic)),
             ("PANOSE weight", number(info.panose_weight)),
             ("East Asian code pages", flag(classification.east_asian)),
+            ("post fixed pitch", flag(self.db.is_fixed_pitch(self.id))),
         ];
         let panose = PANOSE_NAMES.iter().zip(classification.panose);
         fields.extend(panose.map(|(&name, value)| (name, number(value))));

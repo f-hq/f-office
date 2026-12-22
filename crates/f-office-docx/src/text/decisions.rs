@@ -151,6 +151,11 @@ pub struct ShaperSettings {
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacingWP` is active (option on and compatibility mode
+    /// below 15), emulating `WordPerfect` 5.x single-line height (`em + 2 pt` for variable-pitch
+    /// non-East-Asian faces, `em` for fixed-pitch, `+ 2 pt` above variable-pitch East Asian
+    /// faces; `+ 0 pt` when `w:noLeading` is also active).
+    pub(crate) suppress_top_spacing_wp: crate::styles::CompatFlag,
 }
 
 impl ShaperSettings {
@@ -159,13 +164,16 @@ impl ShaperSettings {
     /// takes the document's settings and the target's quirks.
     #[must_use]
     pub fn of(settings: &Settings, quirks: &crate::quirks::Quirks, dot: crate::grid::Dot) -> Self {
-        let no_leading = if settings.no_leading == crate::styles::CompatFlag::On
-            && settings.mode_rules.legacy_compat_options()
-        {
-            crate::styles::CompatFlag::On
-        } else {
-            crate::styles::CompatFlag::Off
+        let legacy = settings.mode_rules.legacy_compat_options();
+        let active_legacy = |flag| {
+            if legacy && flag == crate::styles::CompatFlag::On {
+                crate::styles::CompatFlag::On
+            } else {
+                crate::styles::CompatFlag::Off
+            }
         };
+        let no_leading = active_legacy(settings.no_leading);
+        let suppress_top_spacing_wp = active_legacy(settings.suppress_top_spacing_wp);
         Self {
             ligatures: settings.mode_rules.joins_ligatures(),
             open_type_figures: settings.open_type_figures,
@@ -183,6 +191,7 @@ impl ShaperSettings {
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
             no_leading,
+            suppress_top_spacing_wp,
         }
     }
 
@@ -1480,6 +1489,7 @@ impl ShaperSettings {
         SingleLine {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
+            wp_line: WpLine::of(self.suppress_top_spacing_wp, self.no_leading),
         }
     }
 
@@ -1504,12 +1514,38 @@ impl ShaperSettings {
     }
 }
 
+/// How active `w:compat/w:suppressTopSpacingWP` adjusts a face's single-line height below
+/// compatibility mode 15 (`WordPerfect` 5.x emulation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WpLine {
+    /// Option inactive (or mode 15+).
+    Off,
+    /// Active without 2 pt leading (fixed-pitch face or `w:noLeading` also active).
+    EmOnly,
+    /// Active with 2 pt leading (variable-pitch face and `w:noLeading` off).
+    EmPlusTwoPt,
+}
+
+impl WpLine {
+    const fn of(
+        suppress_top_spacing_wp: crate::styles::CompatFlag,
+        no_leading: crate::styles::CompatFlag,
+    ) -> Self {
+        match (suppress_top_spacing_wp, no_leading) {
+            (crate::styles::CompatFlag::Off, _) => Self::Off,
+            (crate::styles::CompatFlag::On, crate::styles::CompatFlag::On) => Self::EmOnly,
+            (crate::styles::CompatFlag::On, crate::styles::CompatFlag::Off) => Self::EmPlusTwoPt,
+        }
+    }
+}
+
 /// The target's rule for a face's single line ([`ShaperSettings::single_line`]), which a face
 /// keeps to give its line height from its metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SingleLine {
     line_height: LineHeight,
     no_leading: crate::styles::CompatFlag,
+    wp_line: WpLine,
 }
 
 impl SingleLine {
@@ -1519,7 +1555,53 @@ impl SingleLine {
         Self {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
+            wp_line: WpLine::Off,
         }
+    }
+
+    /// Specializes this single-line rule for a face whose pitch is fixed when `fixed_pitch` holds.
+    pub(crate) const fn for_pitch(mut self, fixed_pitch: bool) -> Self {
+        if fixed_pitch && matches!(self.wp_line, WpLine::EmPlusTwoPt) {
+            self.wp_line = WpLine::EmOnly;
+        }
+        self
+    }
+
+    /// The single line height of a face of `m` at `size`, including East Asian room and any
+    /// active `w:compat/w:suppressTopSpacingWP` (`WordPerfect` 5.x) emulation.
+    pub(crate) fn line_height(self, m: &FaceMetrics, size: Length) -> Length {
+        let wp_extra = match self.wp_line {
+            WpLine::EmPlusTwoPt => Length::from_units(2 * Length::UNITS_PER_POINT),
+            WpLine::Off | WpLine::EmOnly => Length::ZERO,
+        };
+        if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
+            size + wp_extra
+        } else {
+            let em = i64::from(m.units_per_em.max(1));
+            let units = self.of_metrics(m) + 2 * self.east_asian_room(m);
+            Length::from_units(f_office_units::div_round(units * size.units(), em)) + wp_extra
+        }
+    }
+
+    /// The single line of a face of `m` at `size` in whole parts of
+    /// `params::HEIGHT_PARTS_PER_POINT` of a point, or `None` if it is not an exact whole number
+    /// of parts.
+    pub(crate) fn whole_line_parts(self, m: &FaceMetrics, size: Length) -> Option<i64> {
+        let wp_parts = match self.wp_line {
+            WpLine::EmPlusTwoPt => 2 * crate::params::HEIGHT_PARTS_PER_POINT,
+            WpLine::Off | WpLine::EmOnly => 0,
+        };
+        let base = if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
+            let scaled = size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
+            (scaled % Length::UNITS_PER_POINT == 0).then_some(scaled / Length::UNITS_PER_POINT)?
+        } else {
+            let per_part = i64::from(m.units_per_em) * Length::UNITS_PER_POINT;
+            let scaled = (self.of_metrics(m) + 2 * self.east_asian_room(m))
+                * size.units()
+                * crate::params::HEIGHT_PARTS_PER_POINT;
+            (scaled % per_part == 0).then_some(scaled / per_part)?
+        };
+        Some(base + wp_parts)
     }
 
     /// The single line in font units of a face of the metrics `m`: the `hhea` ascender minus

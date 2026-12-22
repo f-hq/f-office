@@ -435,6 +435,56 @@ fn translates_word2003_dop_compatibility_flags_to_settings_xml() -> Result<(), S
 }
 
 #[test]
+fn dop_copts80_maps_top_spacing_and_exact_line_bits_correctly() -> Result<(), String> {
+    let settings_for = |bit: u32| -> Result<String, String> {
+        let mut dop = vec![0u8; 88];
+        let copts80: u32 = (0xF << 12) | (1 << 20) | (1 << bit);
+        dop[84..88].copy_from_slice(&copts80.to_le_bytes());
+        let mut b = DocBuilder::default();
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"x\r".to_vec()),
+            prc_grpprl: None,
+        });
+        b.extra = ExtraStories {
+            raw_tables: vec![(31, dop)],
+            ..Default::default()
+        };
+        let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+        read_part(&docx, "word/settings.xml")
+    };
+
+    for (bit, expected, absent_a, absent_b) in [
+        (
+            16,
+            "<w:suppressSpacingAtTopOfPage/>",
+            "<w:suppressTopSpacingWP/>",
+            "<w:noExtraLineSpacing/>",
+        ),
+        (
+            22,
+            "<w:suppressTopSpacingWP/>",
+            "<w:noExtraLineSpacing/>",
+            "<w:suppressSpacingAtTopOfPage/>",
+        ),
+        (
+            27,
+            "<w:noExtraLineSpacing/>",
+            "<w:suppressSpacingAtTopOfPage/>",
+            "<w:suppressTopSpacingWP/>",
+        ),
+    ] {
+        let xml = settings_for(bit)?;
+        assert!(
+            xml.contains(expected),
+            "bit {bit} missing {expected}: {xml}"
+        );
+        assert!(!xml.contains(absent_a), "bit {bit} unexpected {absent_a}");
+        assert!(!xml.contains(absent_b), "bit {bit} unexpected {absent_b}");
+    }
+    Ok(())
+}
+
+#[test]
 fn handles_corrupt_and_adversarial_odraw_records_without_panicking() -> Result<(), String> {
     // Deeply nested containers + truncated blip + invalid zlib stream + huge recLen.
     let mut bad_odraw = Vec::new();

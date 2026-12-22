@@ -673,10 +673,7 @@ impl Face {
     /// The single line height: the font's own line ([`Self::own_line`]), at the line size.
     #[must_use]
     pub fn line_height(&self) -> Length {
-        self.scale_to(
-            self.own_line() + 2 * self.east_asian_extra(),
-            self.line_size,
-        )
+        self.single_line.line_height(&self.metrics, self.line_size)
     }
 
     /// The single line height at the face's own size, which a script or a fraction's part
@@ -684,7 +681,7 @@ impl Face {
     /// full size.
     #[must_use]
     pub fn own_size_line_height(&self) -> Length {
-        self.scale_to(self.own_line() + 2 * self.east_asian_extra(), self.size)
+        self.single_line.line_height(&self.metrics, self.size)
     }
 
     /// The part of the line below the baseline: the face's descent, at the line size.
@@ -814,7 +811,9 @@ impl Face {
                 font_units * self.line_size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % per_part == 0).then_some(scaled / per_part)
         };
-        let line = parts(self.own_line() + 2 * self.east_asian_extra())?;
+        let line = self
+            .single_line
+            .whole_line_parts(&self.metrics, self.line_size)?;
         let descent = parts(i64::from(self.metrics.descent) + self.east_asian_extra())?;
         Some((line - descent, descent))
     }

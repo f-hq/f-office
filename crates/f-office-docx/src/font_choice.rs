@@ -422,6 +422,13 @@ impl Fonts for FontChoice<'_> {
         self.db.info(font).map(|info| info.classification)
     }
 
+    fn fixed_pitch(&self, font: FontId) -> bool {
+        self.db.is_fixed_pitch(font)
+            || self
+                .classification(font)
+                .is_some_and(|c| c.panose[3] == crate::params::PANOSE_MONOSPACED)
+    }
+
     fn target_face(&self, font: FontId) -> Option<(String, String)> {
         // A symbol stand-in face has the layout of the target's file of its font, and is the
         // target's own face where that file is.

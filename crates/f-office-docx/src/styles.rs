@@ -1900,6 +1900,11 @@ pub struct Settings {
     /// external leading from line height and line-top pixel heights in compatibility modes
     /// below 15.
     pub(crate) no_leading: CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacingWP` is set (ECMA-376 Part 4, 14.8.3.43,
+    /// "Emulate `WordPerfect` 5.x Line Spacing"), which replaces non-East-Asian single-line
+    /// height with `em_size` (+ 2 pt when variable-pitch and `w:noLeading` is off) and adds
+    /// that same 2 pt above East Asian lines in compatibility modes below 15.
+    pub(crate) suppress_top_spacing_wp: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -2334,6 +2339,7 @@ impl Default for Settings {
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
+            suppress_top_spacing_wp: CompatFlag::Off,
         }
     }
 }
@@ -2522,6 +2528,7 @@ impl Settings {
                 "allowSpaceOfSameStyleInTable",
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
+            suppress_top_spacing_wp: CompatFlag::of(compat_on("suppressTopSpacingWP")),
         }
     }
 }
@@ -4204,6 +4211,26 @@ mod tests {
         assert_eq!(read("<w:noLeading/>"), super::CompatFlag::On);
         assert_eq!(
             read(r#"<w:noLeading w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_suppress_top_spacing_wp_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).suppress_top_spacing_wp
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacingWP w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:suppressTopSpacingWP/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacingWP w:val="true"/>"#),
             super::CompatFlag::On
         );
     }

@@ -3208,6 +3208,13 @@ impl<'a> Shaper<'a> {
         Some(self.face_of_chosen(props, (ascii, small), script, found))
     }
 
+    /// Returns the single-line height rule for `font`, specialized for its pitch.
+    fn single_line_for(&self, font: FontId) -> SingleLine {
+        self.settings
+            .single_line()
+            .for_pitch(self.fonts.fixed_pitch(font))
+    }
+
     /// Returns the face of a run for text of `script` with the caller's face `chosen`, which
     /// came from `origin`, at 4/5 of its size for small capitals.
     fn face_of_chosen(
@@ -3269,7 +3276,7 @@ impl<'a> Shaper<'a> {
             metrics: chosen.metrics,
             size,
             line_size,
-            single_line: self.settings.single_line(),
+            single_line: self.single_line_for(chosen.font),
             color: f_office_paint::Rgb::BLACK,
             lines: self.settings.run_lines(
                 (props.underline, props.strike),

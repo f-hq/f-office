@@ -311,6 +311,12 @@ impl FontDb {
         self.face(id).map(|face| &face.metrics)
     }
 
+    /// Returns whether the face's `post` table marks it fixed-pitch (`isFixedPitch != 0`).
+    #[must_use]
+    pub fn is_fixed_pitch(&self, id: FontId) -> bool {
+        self.face(id).is_some_and(|face| face.is_fixed_pitch)
+    }
+
     /// Returns the bytes of the font file that holds a face, with the index of the face in it.
     ///
     /// The bytes are the ones that [`FontDb::add_font`] or [`FontDb::add_static`] took, or that a

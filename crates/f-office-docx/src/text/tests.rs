@@ -5520,6 +5520,76 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
 }
 
 #[test]
+fn suppress_top_spacing_wp_emulates_wordperfect_line_height_below_mode_15_only() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::{CompatFlag, Settings};
+
+    let tnr = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1825,
+        hhea_descender: -443,
+        hhea_line_gap: 87,
+        descent: 443,
+        line_top: 1912,
+        script_top: 1825,
+        ..crate::FaceMetrics::default()
+    };
+    let simsun = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        hhea_line_gap: 36,
+        descent: 36,
+        line_top: 256,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_points(12).unwrap();
+    let profile =
+        crate::profile::Profile::base().with_variant(LineHeight::TakesTallerLineEastAsianWin);
+    let make = |mode, wp, nl, metrics, fixed| {
+        let settings = Settings {
+            mode_rules: ModeRules::of(mode),
+            no_leading: nl,
+            suppress_top_spacing_wp: wp,
+            ..Settings::default()
+        };
+        let shaper =
+            super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size());
+        super::Face {
+            metrics,
+            single_line: shaper.single_line().for_pitch(fixed),
+            ..super::Face::for_tests(size)
+        }
+    };
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let (on, off) = (CompatFlag::On, CompatFlag::Off);
+    let (m11, m14, m15) = (
+        CompatibilityMode::Below14,
+        CompatibilityMode::Mode14,
+        CompatibilityMode::Mode15,
+    );
+
+    let m11_tnr = make(m11, on, off, tnr, false);
+    let (asc, desc) = m11_tnr.whole_line().unwrap();
+    let ea_base = make(m11, off, off, simsun, false).line_height();
+    assert_eq!(
+        [
+            m11_tnr.line_height(),
+            make(m11, on, off, tnr, true).line_height(),
+            make(m11, on, on, tnr, false).line_height(),
+            make(m14, on, off, simsun, false).line_height(),
+            make(m14, on, off, simsun, true).line_height(),
+            make(m14, on, on, simsun, false).line_height(),
+        ],
+        [pt(14), pt(12), pt(12), ea_base + pt(2), ea_base, ea_base]
+    );
+    assert_ne!(make(m15, on, off, tnr, false).line_height(), pt(14));
+    assert_eq!(asc + desc, 14 * crate::params::HEIGHT_PARTS_PER_POINT);
+}
+
+#[test]
 fn leaves_out_the_line_gap_of_a_font_made_for_east_asian_text() {
     // SimSun's metrics: a hhea line of 220 and 36 units with a gap of 36, over a win line of
     // 220 and 36. Its own line is 256 units without the gap on both lines of the profiles,

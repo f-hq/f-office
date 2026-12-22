@@ -426,6 +426,12 @@ pub trait Fonts {
         let _ = font;
         None
     }
+    /// Returns whether `font` is fixed-pitch (`post.isFixedPitch != 0` or PANOSE proportion
+    /// monospaced). Defaults to checking PANOSE proportion from [`Self::classification`].
+    fn fixed_pitch(&self, font: FontId) -> bool {
+        self.classification(font)
+            .is_some_and(|c| c.panose[3] == crate::params::PANOSE_MONOSPACED)
+    }
     /// Returns the PostScript name and the version string of a font when it is the target's
     /// own face, as the target's font environment says; else nothing. The measured device
     /// widths of a target hold for that face only.
