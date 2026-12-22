@@ -33,8 +33,8 @@ use height::{FromBottom, LineBox, REST_PARTS, SpaceBefore, twips_rest};
 
 use super::TwipsRest;
 use shift::{
-    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShrink, MarkSides, Shift,
-    StartShare, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
+    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShares, MarkShrink, MarkSides,
+    Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
     inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
 };
@@ -204,11 +204,9 @@ struct Origin {
     /// On a justified line of East Asian text with compressed punctuation, how each inner blank
     /// half of a punctuation mark shrinks.
     mark_shrink: MarkShrink,
-    /// Which sides of the compressed marks give up their share.
-    mark_sides: MarkSides,
-    /// Where a compressed mark that starts the line, and that `mark_sides` split, gives up its
-    /// share.
-    start_share: StartShare,
+    /// Which sides of the compressed marks give up their share, also where a mark starts the
+    /// line.
+    mark_shares: MarkShares,
     /// What the mark that ends the line gives where the line's marks share its overrun with it.
     end_share: EndMarkShare,
     /// On a justified East Asian line, how much of its room or overrun its `w:autoSpaceDE` /
@@ -587,6 +585,16 @@ impl Layout<'_> {
             Some(EastAsianScript::Traditional) => MarkSides::Centered,
             Some(EastAsianScript::Japanese) => MarkSides::Japanese,
             _ => MarkSides::BlankHalf,
+        }
+    }
+
+    /// Which sides of the line's compressed marks give up their share: those of
+    /// [`Self::mark_sides`], and for a mark that starts the line those of
+    /// [`decisions::start_mark_share`].
+    fn mark_shares(&self) -> MarkShares {
+        MarkShares {
+            sides: self.mark_sides(),
+            start: decisions::start_mark_share(&self.context.quirks, self.settings.mode_rules),
         }
     }
 }
@@ -1534,11 +1542,7 @@ impl Layout<'_> {
             right_edge_rounding: self.right_edge_rounding(&place, (from, own)),
             counted_shares,
             mark_shrink: ea.mark_shrink,
-            mark_sides: self.mark_sides(),
-            start_share: decisions::start_mark_share(
-                &self.context.quirks,
-                self.settings.mode_rules,
-            ),
+            mark_shares: self.mark_shares(),
             end_share: ea.end_share,
             auto_space: ea.auto_space,
             gap_extra: ea.gap_extra,

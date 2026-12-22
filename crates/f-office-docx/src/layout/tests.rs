@@ -7,8 +7,8 @@ use super::line::height::{
     text_baseline, text_below_object, text_end, twips_rest,
 };
 use super::line::shift::{
-    AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShrink, MarkSides, Shift, SpaceShares,
-    StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
+    AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShares, MarkShrink, MarkSides, Shift,
+    SpaceShares, StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
     compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
     end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
     inner_mark_shrink_trailing, inner_shrink_capacity, shift, spread_gap_in, spread_over_gaps,
@@ -3028,11 +3028,12 @@ fn a_split_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_under_
     let shrink = MarkShrink::Uniform(u(-10));
     // The share before each piece and the share after it, for each piece of the line.
     let shares = |line: &crate::lines::Line, sides, start| {
+        let marks = MarkShares { sides, start };
         (0..line.placed.len())
             .map(|index| {
                 (
-                    inner_mark_shrink_leading(line, index, shrink, (sides, start)),
-                    inner_mark_shrink_trailing(line, index, shrink, (sides, start)),
+                    inner_mark_shrink_leading(line, index, shrink, marks),
+                    inner_mark_shrink_trailing(line, index, shrink, marks),
                 )
             })
             .collect::<Vec<_>>()

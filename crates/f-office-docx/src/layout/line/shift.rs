@@ -934,39 +934,48 @@ impl StartShare {
     }
 }
 
-/// Split-mark compression share of the piece at `index` of `line` when `sides` splits it across
-/// both sides of the mark, `index + 1` lies inside the line, and `index` lies inside it too or,
-/// as `start` says, starts it.
+/// Which sides of the compressed marks of a line give up their share: the sides that the line's
+/// script gives its marks, and where a mark that starts the line and that those sides split gives
+/// up its share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) struct MarkShares {
+    pub(in crate::layout) sides: MarkSides,
+    pub(in crate::layout) start: StartShare,
+}
+
+/// Split-mark compression share of the piece at `index` of `line` when the sides of `marks` split
+/// it across both sides of the mark, `index + 1` lies inside the line, and `index` lies inside it
+/// too or, as the start share of `marks` says, starts it.
 fn split_mark_shrink(
     line: &Line,
     index: usize,
     shrink: MarkShrink,
-    (sides, start): (MarkSides, StartShare),
+    marks: MarkShares,
 ) -> Option<Length> {
-    (start.splits_at(line, index) && inner_piece(line, index + 1))
+    (marks.start.splits_at(line, index) && inner_piece(line, index + 1))
         .then(|| open_glyph_half(line, index))
         .flatten()
-        .filter(|&(ch, _)| sides.splits(ch))
+        .filter(|&(ch, _)| marks.sides.splits(ch))
         .map(|(_, half)| shrink.for_half(half))
 }
 
 /// Leading punctuation compression (`<= 0`) before the piece at `index` of `line`: the full share
 /// of an opening mark inside the line at `index`, or the leading half of a split centered mark at
-/// `index`, which `start` lets split also where it starts the line.
+/// `index`, which the start share of `marks` lets split also where it starts the line.
 pub(in crate::layout) fn inner_mark_shrink_leading(
     line: &Line,
     index: usize,
     shrink: MarkShrink,
-    sides: (MarkSides, StartShare),
+    marks: MarkShares,
 ) -> Length {
     if shrink.is_zero() {
         return Length::ZERO;
     }
-    if let Some(s) = split_mark_shrink(line, index, shrink, sides) {
+    if let Some(s) = split_mark_shrink(line, index, shrink, marks) {
         s.div_toward_zero(2)
     } else if inner_piece(line, index)
         && let Some((ch, half)) = open_glyph_half(line, index)
-        && sides.0.has_leading_half(ch)
+        && marks.sides.has_leading_half(ch)
     {
         shrink.for_half(half)
     } else {
@@ -976,21 +985,21 @@ pub(in crate::layout) fn inner_mark_shrink_leading(
 
 /// Trailing punctuation compression (`<= 0`) carried after the piece at `index` of `line` when
 /// `index + 1` lies inside the line: the full share of a closing mark at `index`, or the trailing
-/// half of a split centered mark at `index`, which `start` lets split also where it starts the
-/// line.
+/// half of a split centered mark at `index`, which the start share of `marks` lets split also
+/// where it starts the line.
 pub(in crate::layout) fn inner_mark_shrink_trailing(
     line: &Line,
     index: usize,
     shrink: MarkShrink,
-    sides: (MarkSides, StartShare),
+    marks: MarkShares,
 ) -> Length {
     if shrink.is_zero() || !inner_piece(line, index + 1) {
         return Length::ZERO;
     }
-    if let Some(s) = split_mark_shrink(line, index, shrink, sides) {
+    if let Some(s) = split_mark_shrink(line, index, shrink, marks) {
         s - s.div_toward_zero(2)
     } else if let Some((ch, half)) = open_glyph_half(line, index)
-        && sides.0.has_trailing_half(ch)
+        && marks.sides.has_trailing_half(ch)
     {
         shrink.for_half(half)
     } else {
@@ -1009,10 +1018,13 @@ pub(in crate::layout) fn inner_mark_shrink_before(
     shrink: MarkShrink,
     sides: MarkSides,
 ) -> Length {
-    let sides = (sides, StartShare::AllAfter);
-    let own = inner_mark_shrink_leading(line, index, shrink, sides);
+    let marks = MarkShares {
+        sides,
+        start: StartShare::AllAfter,
+    };
+    let own = inner_mark_shrink_leading(line, index, shrink, marks);
     let after_mark = index.checked_sub(1).map_or(Length::ZERO, |previous| {
-        inner_mark_shrink_trailing(line, previous, shrink, sides)
+        inner_mark_shrink_trailing(line, previous, shrink, marks)
     });
     own + after_mark
 }

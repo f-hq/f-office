@@ -713,7 +713,7 @@ impl Layout<'_> {
                 line,
                 index,
                 origin.mark_shrink,
-                (origin.mark_sides, origin.start_share),
+                origin.mark_shares,
             ));
     }
 
@@ -1110,7 +1110,7 @@ impl Layout<'_> {
                 line,
                 index,
                 origin.mark_shrink,
-                (origin.mark_sides, origin.start_share),
+                origin.mark_shares,
             ));
             let unstretched_x = x - cum_stretch;
             let slot = self.slot_stretch(line, order, origin, (index, stretch, slots));
@@ -3874,12 +3874,8 @@ fn exact_places(
         .iter()
         .enumerate()
         .map(|(index, placed)| {
-            extra += inner_mark_shrink_leading(
-                line,
-                index,
-                origin.mark_shrink,
-                (origin.mark_sides, origin.start_share),
-            ) + origin.end_share.before(index);
+            extra += inner_mark_shrink_leading(line, index, origin.mark_shrink, origin.mark_shares)
+                + origin.end_share.before(index);
             let x = origin.x + placed.x + extra;
             // A space that a justified line stretches or shrinks, or an East Asian / distributed
             // glyph carrying a per-gap share (`origin.gap_extra`), trailing punctuation shrink,
@@ -3896,12 +3892,8 @@ fn exact_places(
             if order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO) {
                 stretch += origin.space_extra + departures.get(index).copied().unwrap_or_default();
             }
-            stretch += inner_mark_shrink_trailing(
-                line,
-                index,
-                origin.mark_shrink,
-                (origin.mark_sides, origin.start_share),
-            );
+            stretch +=
+                inner_mark_shrink_trailing(line, index, origin.mark_shrink, origin.mark_shares);
             if index + 1 < line.placed.len() {
                 stretch += origin.gap_extra.before(line, index + 1, faces)
                     + origin.auto_space.before(line, index + 1);
@@ -6964,8 +6956,10 @@ mod tests {
             right_edge_rounding: (0, 1),
             counted_shares: None,
             mark_shrink: crate::layout::line::MarkShrink::None,
-            mark_sides: crate::layout::line::MarkSides::BlankHalf,
-            start_share: crate::layout::line::StartShare::AllAfter,
+            mark_shares: crate::layout::line::MarkShares {
+                sides: crate::layout::line::MarkSides::BlankHalf,
+                start: crate::layout::line::shift::StartShare::AllAfter,
+            },
             end_share: crate::layout::line::EndMarkShare::default(),
             auto_space: crate::layout::line::AutoSpaceSpread::default(),
             gap_extra: crate::layout::line::shift::GapExtra::default(),
