@@ -2463,6 +2463,28 @@ fn tiles_single_short_multiple_and_exact_highlight_bands_to_line_box() {
 }
 
 #[test]
+fn fills_the_exact_line_box_with_the_highlight_band_also_on_a_line_grid() {
+    // On a grid of lines, an exact line of 18 pt fills its whole box with its band, as off the
+    // grid, and a single line keeps the text band around its baseline.
+    let grid = r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#;
+    let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
+    let exact = rects(&format!(
+        "{}{grid}",
+        highlighted_para(r#"w:line="360" w:lineRule="exact""#, "exact 18pt")
+    ));
+    assert_eq!(exact[0].height, Length::from_points(18).unwrap());
+    let single = rects(&format!(
+        "{}{grid}",
+        highlighted_para(r#"w:line="240" w:lineRule="auto""#, "single")
+    ));
+    let off_grid = rects(&highlighted_para(
+        r#"w:line="240" w:lineRule="auto""#,
+        "single",
+    ));
+    assert_eq!(single[0].height, off_grid[0].height);
+}
+
+#[test]
 fn anchors_multiple_and_at_least_highlight_bands_to_box_edges() {
     let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
     let single = rects(&highlighted_para(

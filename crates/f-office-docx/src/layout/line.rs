@@ -1756,7 +1756,8 @@ impl Layout<'_> {
     ///   baseline `base` as `(base - (snap(single) - snap(descent)), base + snap(descent))`, so
     ///   extra spacing above (`atLeast`) or below (`auto > 1` / `after`) stays outside the band
     ///   while inheriting the baseline's exact box-top rounding.
-    /// - On a document line grid, keeps the text band around the drawn baseline `base`.
+    /// - On a document line grid, fills the exact line box under `Exact` spacing as above, and
+    ///   keeps the text band around the drawn baseline `base` under every other spacing.
     fn highlight_band(
         &self,
         line: &Line,
@@ -1765,10 +1766,10 @@ impl Layout<'_> {
         last: bool,
         base: Length,
     ) -> (Length, Length) {
-        if self.grid_pitch.is_some() {
+        let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
+        if self.grid_pitch.is_some() && !matches!(rule, LineSpacing::Exact(_)) {
             return self.line_text_band(line, size, base);
         }
-        let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
         let spaced =
             last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
