@@ -103,6 +103,16 @@ pub const JOINED_SPACE_MODE: CompatibilityMode = CompatibilityMode::Mode14;
 /// - status: measured
 pub const WORD_WRAP_MODE: CompatibilityMode = CompatibilityMode::Mode14;
 
+/// The compatibility mode of Word 2010, from which a paragraph that names no East Asian language,
+/// in a document whose settings name none, breaks between East Asian characters as where only
+/// the settings name one, where the target's quirk says so. Before it, and in a document that
+/// names no mode, such a paragraph breaks so only where the document defaults name an East Asian
+/// font.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const UNNAMED_EAST_ASIAN_BREAK_MODE: CompatibilityMode = CompatibilityMode::Mode14;
+
 /// The compatibility mode of Word 2013, from which the text after a tab to a right, center or
 /// decimal stop at or past the line's end ends at most at its limit where the target's quirk
 /// `AlignedTabOverrun` says so. Before it, and in a document that names no mode, such text keeps

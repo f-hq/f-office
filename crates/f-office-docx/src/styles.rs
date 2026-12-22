@@ -1835,6 +1835,9 @@ pub struct Settings {
     pub character_spacing: Punctuation,
     /// Whether justified lines without spaces spread their room over the gaps between glyphs.
     pub gap_spread: GapSpread,
+    /// Whether the compatibility option `w:useFELayout` asks the least width of a paragraph in a
+    /// cell to break between East Asian characters where nothing else does.
+    pub(crate) unnamed_least_width: UnnamedLeastWidth,
     /// How much of its run's character spacing a full-width character takes.
     pub full_width_spacing: FullWidthSpacing,
     /// How wide a space next to East Asian text is.
@@ -2231,6 +2234,30 @@ impl GapSpread {
     }
 }
 
+/// What the settings ask of the least width of a paragraph in a cell that names no East Asian
+/// language, in a document whose settings, mode and document defaults do not make it break
+/// between East Asian characters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UnnamedLeastWidth {
+    /// A run of East Asian characters stays one word, as in the paragraph's lines.
+    #[default]
+    Whole,
+    /// It breaks between East Asian characters as where only the settings name an East Asian
+    /// language: the compatibility option `w:useFELayout` is set.
+    Breaks,
+}
+
+impl UnnamedLeastWidth {
+    /// The least width of a document that sets `w:useFELayout` (`east_asian_layout`) or not.
+    const fn of(east_asian_layout: bool) -> Self {
+        if east_asian_layout {
+            Self::Breaks
+        } else {
+            Self::Whole
+        }
+    }
+}
+
 /// Whose justification the settings ask for: Word's own, or that of `WordPerfect`, which the
 /// compatibility option `w:wpJustification` asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2317,6 +2344,7 @@ impl Default for Settings {
             punctuation: Punctuation::Kept,
             character_spacing: Punctuation::Kept,
             gap_spread: GapSpread::Kept,
+            unnamed_least_width: UnnamedLeastWidth::Whole,
             full_width_spacing: FullWidthSpacing::Once,
             space_balance: SpaceBalance::Own,
             cell_grid: CellGrid::Own,
@@ -2493,6 +2521,7 @@ impl Settings {
             punctuation: Punctuation::of(use_fe_layout && compressed),
             character_spacing: Punctuation::of(compressed),
             gap_spread: GapSpread::of(use_fe_layout),
+            unnamed_least_width: UnnamedLeastWidth::of(use_fe_layout),
             full_width_spacing: if compat_on("balanceSingleByteDoubleByteWidth") {
                 FullWidthSpacing::Twice
             } else {
@@ -3636,6 +3665,25 @@ mod tests {
             read(r#"<w:characterSpacingControl w:val="compressPunctuation"/>"#),
             super::GapSpread::Kept
         );
+    }
+
+    #[test]
+    fn breaks_unnamed_least_widths_only_with_east_asian_layout() {
+        let read = |inner: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}">{inner}</w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).unnamed_least_width
+        };
+        assert_eq!(
+            read("<w:compat><w:useFELayout/></w:compat>"),
+            super::UnnamedLeastWidth::Breaks
+        );
+        assert_eq!(
+            read(r#"<w:compat><w:useFELayout w:val="0"/></w:compat>"#),
+            super::UnnamedLeastWidth::Whole
+        );
+        assert_eq!(read(""), super::UnnamedLeastWidth::Whole);
     }
 
     #[test]

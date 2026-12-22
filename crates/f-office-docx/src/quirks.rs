@@ -7536,27 +7536,31 @@ pub enum FirstLineLeastWidth {
 }
 quirk!(FirstLineLeastWidth: Counted, ByMode);
 
-/// Whether the least width of a paragraph in a cell of a table of automatic layout breaks between
-/// East Asian characters where neither the paragraph nor the settings name an East Asian language
-/// (`layout/measure.rs`, the least width of a paragraph). The paragraph's lines are not touched.
+/// Whether a paragraph breaks between East Asian characters where neither the paragraph nor the
+/// settings name an East Asian language (`layout/measure.rs`, the line-breaking rules of a
+/// paragraph), in its lines and in its least width in a cell of a table of automatic layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UnnamedEastAsianLeastWidth {
-    /// The least width breaks as the paragraph's lines do: a run of East Asian characters stays
-    /// one word. This keeps F-Office's existing pages rather than asserting a behavior of the
-    /// targets that choose it.
+pub enum UnnamedEastAsianBreaks {
+    /// Never: a run of East Asian characters stays one word, unless `w:wordWrap` is off. This
+    /// keeps F-Office's existing pages rather than asserting a behavior of the targets that
+    /// choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     Whole,
-    /// The least width breaks as where only the settings name an East Asian language: between
-    /// two characters of which one is a non-Hangul East Asian character, with no kinsoku sets.
+    /// From compatibility mode 14 (`UNNAMED_EAST_ASIAN_BREAK_MODE`), and before it where the
+    /// document's default run properties name an East Asian font in their East Asian slot, the
+    /// paragraph breaks as where only the settings name an East Asian language, in its lines and
+    /// its least width: between two characters of which one is a non-Hangul East Asian
+    /// character, with no kinsoku sets. Before that mode and without such a font, the
+    /// compatibility option `w:useFELayout` makes only its least width break so.
     ///
     /// - class: undocumented
     /// - status: measured
-    Breaks,
+    ByModeAndDefaults,
 }
-quirk!(UnnamedEastAsianLeastWidth: Whole, Breaks);
+quirk!(UnnamedEastAsianBreaks: Whole, ByModeAndDefaults);
 
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
@@ -12042,8 +12046,8 @@ pub struct Quirks {
     pub(crate) span_least_width: SpanLeastWidth,
     /// See [`FirstLineLeastWidth`].
     pub(crate) first_line_least_width: FirstLineLeastWidth,
-    /// See [`UnnamedEastAsianLeastWidth`].
-    pub(crate) unnamed_east_asian_least_width: UnnamedEastAsianLeastWidth,
+    /// See [`UnnamedEastAsianBreaks`].
+    pub(crate) unnamed_east_asian_breaks: UnnamedEastAsianBreaks,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -12840,7 +12844,7 @@ pub const NAMES: &[&str] = &[
     SpacedMergeBox::NAME,
     SpanLeastWidth::NAME,
     FirstLineLeastWidth::NAME,
-    UnnamedEastAsianLeastWidth::NAME,
+    UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -13371,7 +13375,7 @@ impl Quirks {
             spaced_merge_box: one(variant)?,
             span_least_width: one(variant)?,
             first_line_least_width: one(variant)?,
-            unnamed_east_asian_least_width: one(variant)?,
+            unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -13870,7 +13874,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.span_least_width),
             |quirks| chosen(quirks.first_line_least_width),
-            |quirks| chosen(quirks.unnamed_east_asian_least_width),
+            |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),

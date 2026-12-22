@@ -1866,22 +1866,17 @@ impl Layout<'_> {
             RuleRoom::Open,
         );
         let mut frame = self.frame_with(resolved, dropped_lead);
-        // Where neither the paragraph nor the settings name an East Asian language, the target
-        // says whether the least width breaks East Asian text as where only the settings name one.
+        // A paragraph that names no East Asian language can break East Asian text in its least
+        // width where its lines keep it whole.
         let run_script = resolved.run.east_asian_script();
-        frame.kinsoku = decisions::least_width_kinsoku(
-            &self.context.quirks,
-            run_script.is_none() && self.settings.east_asian_script.is_none(),
-            frame.kinsoku,
-            || {
-                self.kinsoku_with(
-                    &resolved.props,
-                    run_script,
-                    true,
-                    self.overflow_punct(&resolved.props),
-                )
-            },
-        );
+        if self.unnamed_east_asian_breaks(run_script) == decisions::UnnamedBreaks::LeastWidth {
+            frame.kinsoku = self.kinsoku_with(
+                &resolved.props,
+                run_script,
+                true,
+                self.overflow_punct(&resolved.props),
+            );
+        }
         let pre_m15 = !self.settings.mode_rules.aligns_table_edge();
         // Before mode 15, Word measures a list paragraph's first body word at
         // `first_start + start` (bullet indent + hanging tab stop) and wrapped lines at
@@ -2904,8 +2899,30 @@ impl Layout<'_> {
         self.kinsoku_with(
             props,
             run_script,
-            self.settings.east_asian_script.is_some(),
+            self.settings.east_asian_script.is_some()
+                || self.unnamed_east_asian_breaks(run_script)
+                    == decisions::UnnamedBreaks::Everywhere,
             overflow_punct,
+        )
+    }
+
+    /// Where a paragraph whose text gets `run_script` breaks between East Asian characters as
+    /// where only the settings name an East Asian language, where neither it nor the settings
+    /// name one: by the compatibility mode, the East Asian font of the document defaults and the
+    /// settings' `w:useFELayout`.
+    fn unnamed_east_asian_breaks(
+        &self,
+        run_script: Option<EastAsianScript>,
+    ) -> decisions::UnnamedBreaks {
+        if run_script.is_some() || self.settings.east_asian_script.is_some() {
+            return decisions::UnnamedBreaks::Nowhere;
+        }
+        decisions::unnamed_east_asian_breaks(
+            &self.context.quirks,
+            self.settings.mode_rules,
+            self.shaper
+                .names_east_asian_default(self.styles.default_run()),
+            self.settings.unnamed_least_width,
         )
     }
 

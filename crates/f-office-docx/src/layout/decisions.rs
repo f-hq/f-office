@@ -135,12 +135,14 @@ use crate::quirks::{
     SpacedTableBreaks, SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
     SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
     ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianLeastWidth, VmlObjectSize,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
     VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
-use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
+use crate::styles::{
+    Justification, OutsidePageBorder, Settings, SoftBreakLines, UnnamedLeastWidth,
+};
 use crate::text::EastAsianDefault;
 
 #[cfg(test)]
@@ -4442,20 +4444,42 @@ pub(in crate::layout) fn least_width_first_start(
     }
 }
 
-/// The line-breaking rules of a paragraph's least width in a cell, whose lines break by `lines`:
-/// those rules (`UnnamedEastAsianLeastWidth::Whole`), or, where neither the paragraph nor the
-/// settings name an East Asian language (`unnamed`), the rules of the same paragraph where only the
-/// settings name one, which `named` gives (`Breaks`).
-pub(in crate::layout) fn least_width_kinsoku(
+/// Where a paragraph that names no East Asian language, in a document whose settings name none,
+/// breaks between East Asian characters as where only the settings name one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum UnnamedBreaks {
+    /// Nowhere: a run of East Asian characters stays one word.
+    Nowhere,
+    /// In its least width in a cell, while its lines keep such a run whole.
+    LeastWidth,
+    /// In its lines and its least width in a cell.
+    Everywhere,
+}
+
+/// Where a paragraph that names no East Asian language, in a document whose settings name none,
+/// breaks between East Asian characters as where only the settings name one: nowhere
+/// (`UnnamedEastAsianBreaks::Whole`), or (`ByModeAndDefaults`) everywhere from
+/// `UNNAMED_EAST_ASIAN_BREAK_MODE` and, before it, where the document defaults name an East Asian
+/// font in their East Asian slot (`east_asian_default`), else in its least width where the
+/// settings' `w:useFELayout` asks for it (`least_width`).
+pub(in crate::layout) fn unnamed_east_asian_breaks(
     quirks: &Quirks,
-    unnamed: bool,
-    lines: Option<crate::kinsoku::Kinsoku>,
-    named: impl FnOnce() -> Option<crate::kinsoku::Kinsoku>,
-) -> Option<crate::kinsoku::Kinsoku> {
-    match quirks.unnamed_east_asian_least_width {
-        // quirk: UnnamedEastAsianLeastWidth::Breaks (src/quirks.rs)
-        UnnamedEastAsianLeastWidth::Breaks if unnamed => named(),
-        UnnamedEastAsianLeastWidth::Whole | UnnamedEastAsianLeastWidth::Breaks => lines,
+    mode_rules: ModeRules,
+    east_asian_default: bool,
+    least_width: UnnamedLeastWidth,
+) -> UnnamedBreaks {
+    match quirks.unnamed_east_asian_breaks {
+        UnnamedEastAsianBreaks::Whole => UnnamedBreaks::Nowhere,
+        // quirk: UnnamedEastAsianBreaks::ByModeAndDefaults (src/quirks.rs)
+        UnnamedEastAsianBreaks::ByModeAndDefaults
+            if mode_rules.breaks_unnamed_east_asian_text() || east_asian_default =>
+        {
+            UnnamedBreaks::Everywhere
+        }
+        UnnamedEastAsianBreaks::ByModeAndDefaults => match least_width {
+            UnnamedLeastWidth::Breaks => UnnamedBreaks::LeastWidth,
+            UnnamedLeastWidth::Whole => UnnamedBreaks::Nowhere,
+        },
     }
 }
 

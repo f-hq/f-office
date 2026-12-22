@@ -2,15 +2,16 @@
 
 use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, TwipShares, aligned_check_box_end, area_share, box_top_inset, chart_unit_label,
-    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
-    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, area_share, box_top_inset,
+    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
+    check_box_top, compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room,
+    grid_single_parts, grows_exact_page_row, inline_picture_cut, justifies_east_asian,
+    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
     property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
     shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    top_band_rows, translucent_paint, unhung_mark_lead, upright_across, upright_along,
+    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
+    upright_along,
     upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
@@ -34,9 +35,11 @@ use crate::quirks::{
     MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
     StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
-    UnhungMarkReach, UprightAcross, UprightAlong, UprightForms, VmlPictureRoom,
+    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
+    VmlPictureRoom,
     WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
+use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
@@ -680,6 +683,60 @@ fn an_unused_east_asian_default_justifies_as_western_text_only_under_in_document
             false
         ));
         assert!(!justifies_east_asian(quirks, EastAsianDefault::None, true));
+    }
+}
+
+#[test]
+fn unnamed_east_asian_text_breaks_by_mode_document_defaults_and_east_asian_layout() {
+    let base = Profile::base();
+    let whole = base.with_variant(UnnamedEastAsianBreaks::Whole).quirks();
+    let by_mode = base
+        .with_variant(UnnamedEastAsianBreaks::ByModeAndDefaults)
+        .quirks();
+    let rules = |mode| ModeRules::of(mode);
+    let modes = [
+        CompatibilityMode::Below12,
+        CompatibilityMode::Below14,
+        CompatibilityMode::Mode14,
+        CompatibilityMode::Mode15,
+    ];
+    let layouts = [UnnamedLeastWidth::Whole, UnnamedLeastWidth::Breaks];
+    for mode in modes {
+        for default in [false, true] {
+            for layout in layouts {
+                assert_eq!(
+                    unnamed_east_asian_breaks(&whole, rules(mode), default, layout),
+                    UnnamedBreaks::Nowhere
+                );
+            }
+        }
+    }
+    // From mode 14 the text breaks in lines and least widths, whatever the defaults name.
+    for mode in [CompatibilityMode::Mode14, CompatibilityMode::Mode15] {
+        for layout in layouts {
+            assert_eq!(
+                unnamed_east_asian_breaks(&by_mode, rules(mode), false, layout),
+                UnnamedBreaks::Everywhere
+            );
+        }
+    }
+    // Before it, an East Asian font of the document defaults makes it break everywhere, and
+    // `w:useFELayout` alone in the least width only.
+    for mode in [CompatibilityMode::Below12, CompatibilityMode::Below14] {
+        for layout in layouts {
+            assert_eq!(
+                unnamed_east_asian_breaks(&by_mode, rules(mode), true, layout),
+                UnnamedBreaks::Everywhere
+            );
+        }
+        assert_eq!(
+            unnamed_east_asian_breaks(&by_mode, rules(mode), false, UnnamedLeastWidth::Breaks),
+            UnnamedBreaks::LeastWidth
+        );
+        assert_eq!(
+            unnamed_east_asian_breaks(&by_mode, rules(mode), false, UnnamedLeastWidth::Whole),
+            UnnamedBreaks::Nowhere
+        );
     }
 }
 

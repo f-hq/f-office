@@ -755,9 +755,9 @@ value = "Spread"
 [quirks.FirstLineLeastWidth]
 value = "Counted"
 
-# A run of East Asian characters stays one word in the least width of a paragraph in a cell
-# where neither the paragraph nor the settings name an East Asian language.
-[quirks.UnnamedEastAsianLeastWidth]
+# A run of East Asian characters stays one word in the lines and the least width in a cell of a
+# paragraph where neither the paragraph nor the settings name an East Asian language.
+[quirks.UnnamedEastAsianBreaks]
 value = "Whole"
 
 # A table with cell spacing draws its own outline around the whole table only, also where it
