@@ -912,12 +912,14 @@ impl ParaProps {
             0x2437 => &mut self.auto_space_de,
             0x2438 => &mut self.auto_space_dn,
             0x2441 => &mut self.bidi,
-            0x2447 => &mut self.mirror_indents,
+            // [MS-DOC] section 2.6.3: `sprmPFUsePgsuSettings` (`0x2447`) -> `w:snapToGrid`,
+            // `sprmPFMirrorIndents` (`0x2470`) -> `w:mirrorIndents`.
+            0x2447 => &mut self.snap_to_grid,
             0x2448 => &mut self.adjust_right_ind,
             0x245B => &mut self.before_auto,
             0x245C => &mut self.after_auto,
             0x246D => &mut self.contextual_spacing,
-            0x246F => &mut self.snap_to_grid,
+            0x2470 => &mut self.mirror_indents,
             _ => return false,
         };
         *slot = read_u8(sprm.operand, 0, "para flag").ok().map(|b| b != 0);

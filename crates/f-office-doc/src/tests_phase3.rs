@@ -1297,7 +1297,7 @@ fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -
                 rel_start: 0,
                 rel_end: 19,
                 istd: 0,
-                grpprl: vec![0x47, 0x24, 1],
+                grpprl: vec![0x47, 0x24, 0, 0x70, 0x24, 1],
             },
             crate::builder::PapxSpec {
                 rel_start: 19,
@@ -1353,6 +1353,7 @@ fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -
     let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
     let xml = read_part(&docx, "word/document.xml")?;
     for needle in [
+        "<w:snapToGrid w:val=\"0\"/>",
         "<w:mirrorIndents/>",
         "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox><w:sizeAuto/><w:default w:val=\"1\"/><w:checked w:val=\"1\"/></w:checkBox></w:ffData></w:fldChar></w:r>",
         "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"end\"/></w:r>",
