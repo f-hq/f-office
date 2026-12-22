@@ -1866,6 +1866,22 @@ impl Layout<'_> {
             RuleRoom::Open,
         );
         let mut frame = self.frame_with(resolved, dropped_lead);
+        // Where neither the paragraph nor the settings name an East Asian language, the target
+        // says whether the least width breaks East Asian text as where only the settings name one.
+        let run_script = resolved.run.east_asian_script();
+        frame.kinsoku = decisions::least_width_kinsoku(
+            &self.context.quirks,
+            run_script.is_none() && self.settings.east_asian_script.is_none(),
+            frame.kinsoku,
+            || {
+                self.kinsoku_with(
+                    &resolved.props,
+                    run_script,
+                    true,
+                    self.overflow_punct(&resolved.props),
+                )
+            },
+        );
         let pre_m15 = !self.settings.mode_rules.aligns_table_edge();
         // Before mode 15, Word measures a list paragraph's first body word at
         // `first_start + start` (bullet indent + hanging tab stop) and wrapped lines at
@@ -2885,6 +2901,23 @@ impl Layout<'_> {
         run_script: Option<EastAsianScript>,
         overflow_punct: crate::lines::OverflowPunct,
     ) -> Option<Kinsoku> {
+        self.kinsoku_with(
+            props,
+            run_script,
+            self.settings.east_asian_script.is_some(),
+            overflow_punct,
+        )
+    }
+
+    /// The line-breaking and kinsoku rules of [`Self::paragraph_kinsoku`], where the settings
+    /// name an East Asian language when `document_language` holds.
+    fn kinsoku_with(
+        &self,
+        props: &ParaProps,
+        run_script: Option<EastAsianScript>,
+        document_language: bool,
+        overflow_punct: crate::lines::OverflowPunct,
+    ) -> Option<Kinsoku> {
         let flags = props.flags();
         let break_words =
             !flags.word_wrap && self.settings.mode_rules.breaks_words_when_word_wrap_off();
@@ -2913,16 +2946,16 @@ impl Layout<'_> {
             CharBreak::CjkNonHangul
         };
         let hyphen_no_start = self.uses_width_share_mode();
-        match (run_script, self.settings.east_asian_script) {
+        match (run_script, document_language) {
             (Some(EastAsianScript::Korean), _) => break_words
                 .then(|| sets(EastAsianScript::Korean).with_char_break(CharBreak::FullWidth)),
             (Some(script), _) => Some(sets(script).with_char_break(non_korean_mode)),
-            (None, Some(_)) => Some(
+            (None, true) => Some(
                 Kinsoku::FREE
                     .with_restricted(flags.kinsoku)
                     .with_char_break(non_korean_mode),
             ),
-            (None, None) => break_words.then(|| {
+            (None, false) => break_words.then(|| {
                 Kinsoku::FREE
                     .with_restricted(flags.kinsoku)
                     .with_char_break(CharBreak::Any)

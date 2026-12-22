@@ -2141,6 +2141,12 @@ value = "Allowance"
 [quirks.FirstLineLeastWidth]
 value = "ByMode"
 
+# Where neither a paragraph nor the settings name an East Asian language, its least width in a
+# cell breaks between East Asian characters as where only the settings name one, with no kinsoku
+# sets; its lines keep a run of them whole.
+[quirks.UnnamedEastAsianLeastWidth]
+value = "Breaks"
+
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
 # line one spacing below the last boxes at a page's foot, and a row that splits keeps its

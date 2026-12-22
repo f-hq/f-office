@@ -135,8 +135,8 @@ use crate::quirks::{
     SpacedTableBreaks, SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
     SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
     ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
-    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianLeastWidth, VmlObjectSize,
+    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -4439,6 +4439,23 @@ pub(in crate::layout) fn least_width_first_start(
             first_start.min(start)
         }
         FirstLineLeastWidth::Counted | FirstLineLeastWidth::ByMode => first_start,
+    }
+}
+
+/// The line-breaking rules of a paragraph's least width in a cell, whose lines break by `lines`:
+/// those rules (`UnnamedEastAsianLeastWidth::Whole`), or, where neither the paragraph nor the
+/// settings name an East Asian language (`unnamed`), the rules of the same paragraph where only the
+/// settings name one, which `named` gives (`Breaks`).
+pub(in crate::layout) fn least_width_kinsoku(
+    quirks: &Quirks,
+    unnamed: bool,
+    lines: Option<crate::kinsoku::Kinsoku>,
+    named: impl FnOnce() -> Option<crate::kinsoku::Kinsoku>,
+) -> Option<crate::kinsoku::Kinsoku> {
+    match quirks.unnamed_east_asian_least_width {
+        // quirk: UnnamedEastAsianLeastWidth::Breaks (src/quirks.rs)
+        UnnamedEastAsianLeastWidth::Breaks if unnamed => named(),
+        UnnamedEastAsianLeastWidth::Whole | UnnamedEastAsianLeastWidth::Breaks => lines,
     }
 }
 
