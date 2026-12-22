@@ -326,6 +326,10 @@ pub struct Line {
     /// advance of the opening mark that starts it where the frame's [`LineStartMark`] gives up
     /// the mark's blank half; zero for every other line.
     pub lead: Length,
+    /// Extra width added to a wrapped equation line when a typed math space separates a math
+    /// structure from a breaking operator: half of the breaking operator's space on the line
+    /// ending at the break (`HalfBefore`) or on the line starting after it (`HalfAfter`).
+    pub(crate) operator_break_extra: Length,
 }
 
 /// A hyphen that a line shows at its end where a word breaks, which the text does not hold.
@@ -494,7 +498,7 @@ impl Line {
     /// The width up to the end of the last glyph that is not a trailing space.
     #[must_use]
     pub fn width(&self) -> Length {
-        self.end_of(self.written())
+        self.end_of(self.written()) + self.operator_break_extra
     }
 
     /// The width that the line's alignment counts: its width ([`Self::width`]) with what the fit
@@ -502,7 +506,7 @@ impl Line {
     /// glyphs ([`aligned_counted`]).
     #[must_use]
     pub fn fit_width(&self) -> Length {
-        self.fit_end_of(self.written())
+        self.fit_end_of(self.written()) + self.operator_break_extra
     }
 
     /// The width that the fit test needs for the line: its width ([`Self::width`]) with all that
@@ -511,7 +515,7 @@ impl Line {
     /// wider than this.
     #[must_use]
     pub fn tested_width(&self) -> Length {
-        self.end_counting(self.written(), counted)
+        self.end_counting(self.written(), counted) + self.operator_break_extra
     }
 
     /// Where the first `pieces` pieces of the line end with what the line's alignment counts
@@ -2087,6 +2091,7 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         rank_mark: None,
         indent_fit: IndentFit::Fits,
         split_word: None,
+        leading_operator_extra: Length::ZERO,
     };
     let mut i = 0;
     while i < pieces.len() {
@@ -2106,6 +2111,7 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         settle_soft_hyphens(&mut breaker.line, false);
         strip_trailing_auto_space(&mut breaker.line);
         close_line_borders(&mut breaker.line);
+        breaker.line.operator_break_extra = breaker.leading_operator_extra;
         breaker.lines.push(breaker.line);
     }
     (breaker.lines, breaker.indent_fit)
@@ -2217,6 +2223,9 @@ struct Breaker<'a> {
     /// The breaker as it stood after the line's last relation of a display equation where the
     /// line may break before the relation ([`Self::mark_relation_break`]).
     relation_mark: Option<BreakerMark<'a>>,
+    /// Extra width carried onto the current line from a `HalfAfter` operator break that ended the
+    /// previous wrapped line.
+    leading_operator_extra: Length,
     /// The breaker as it stood after the line's last place of the main rank where an equation
     /// may break, when only places of the low rank follow it ([`Self::mark_operator_rank`]).
     rank_mark: Option<RankMark<'a>>,
@@ -2625,8 +2634,15 @@ impl Breaker<'_> {
         restore_trailing_punct_kerning(&mut line, self.restores_closed_punct_kern());
         close_line_borders(&mut line);
         line.end = end;
+        let (end_extra, next_extra) = if end == LineEnd::Wrap {
+            trailing_operator_break_extra(&line)
+        } else {
+            (Length::ZERO, Length::ZERO)
+        };
+        line.operator_break_extra = self.leading_operator_extra + end_extra;
         self.all_leading_page_breaks &= line.holds_only_page_break();
         self.lines.push(line);
+        self.leading_operator_extra = next_extra;
         self.x = Length::ZERO;
         self.thai = ThaiText::None;
         self.shrink = Length::ZERO;
@@ -2780,7 +2796,7 @@ impl Breaker<'_> {
         } else {
             self.frame.width - self.continuation_indent()
         };
-        width + self.line.lead
+        width + self.line.lead - self.leading_operator_extra
     }
 
     /// Where the line starts: at its frame's start, less the lead of a mark that starts it.
@@ -5181,6 +5197,7 @@ fn widths_opt_end(word: &[Piece], restore_closed: Option<bool>) -> (Length, Leng
         .take_while(|p| is_trailing_space(p) || is_operator_space(p))
         .map(|p| advance(p) + counted(p))
         .sum();
+    let kept_operator_half = trailing_operator_half_before(word);
     let last_auto_space = match word.last() {
         Some(Piece::Glyph(g)) => g.trailing_auto_space,
         _ => Length::ZERO,
@@ -5195,7 +5212,7 @@ fn widths_opt_end(word: &[Piece], restore_closed: Option<bool>) -> (Length, Leng
     };
     (
         total,
-        total - trailing - last_auto_space + last_punct_kern + hyphen,
+        total - trailing + kept_operator_half - last_auto_space + last_punct_kern + hyphen,
     )
 }
 
@@ -5958,6 +5975,53 @@ fn hanging_operator_space(word: &[Piece]) -> Length {
         .sum()
 }
 
+/// Half of the width of trailing `HalfBefore` operator break spaces at the end of `word`, which
+/// stay in the line's width during line breaking instead of hanging.
+fn trailing_operator_half_before(word: &[Piece]) -> Length {
+    let mut total = Length::ZERO;
+    let mut keep_half = false;
+    for piece in word.iter().rev() {
+        if let Piece::Glyph(g) = piece
+            && let SpaceKind::Operator { keep, .. } = g.space
+        {
+            total += advance(piece) + counted(piece);
+            keep_half |= keep == crate::text::OperatorBreakKeep::HalfBefore;
+        } else {
+            break;
+        }
+    }
+    if keep_half {
+        total.div_toward_zero(2)
+    } else {
+        Length::ZERO
+    }
+}
+
+/// The extra width added to `line` (`HalfBefore`) and to the following line (`HalfAfter`) when
+/// `line` wraps at an operator break separated by a typed math space from a math structure.
+fn trailing_operator_break_extra(line: &Line) -> (Length, Length) {
+    let mut total = Length::ZERO;
+    let mut keep = crate::text::OperatorBreakKeep::None;
+    for placed in line.placed.iter().rev() {
+        if let Piece::Glyph(g) = &placed.piece
+            && let SpaceKind::Operator { keep: k, .. } = g.space
+        {
+            total += advance(&placed.piece);
+            if k != crate::text::OperatorBreakKeep::None {
+                keep = k;
+            }
+        } else {
+            break;
+        }
+    }
+    let half = total.div_toward_zero(2);
+    match keep {
+        crate::text::OperatorBreakKeep::None => (Length::ZERO, Length::ZERO),
+        crate::text::OperatorBreakKeep::HalfBefore => (half, Length::ZERO),
+        crate::text::OperatorBreakKeep::HalfAfter => (Length::ZERO, half),
+    }
+}
+
 /// The glyph of a piece that is text of a run; none for a list label, which is not a run of
 /// the text and keeps its UAX 9 classes, and for a piece that is no glyph.
 pub(crate) const fn run_glyph(piece: &Piece) -> Option<&Glyph> {
@@ -6624,6 +6688,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }
@@ -6650,7 +6715,11 @@ mod tests {
                     } else {
                         crate::text::OperatorRank::Main
                     };
-                    g.space = SpaceKind::Operator { rank, half_points };
+                    g.space = SpaceKind::Operator {
+                        rank,
+                        half_points,
+                        keep: crate::text::OperatorBreakKeep::None,
+                    };
                 }
                 before = Some(g.ch);
             }
@@ -6857,6 +6926,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }
@@ -6894,6 +6964,7 @@ mod tests {
                     g.space = SpaceKind::Operator {
                         rank: crate::text::OperatorRank::Main,
                         half_points: 20,
+                        keep: crate::text::OperatorBreakKeep::None,
                     };
                     Piece::Glyph(g)
                 }

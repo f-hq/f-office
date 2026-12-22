@@ -12,7 +12,7 @@ use super::{
     MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale,
+    RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale,
     ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
@@ -753,7 +753,7 @@ impl ShaperSettings {
     pub(crate) fn shown_char(self, ch: char) -> char {
         match ch {
             SOFT_HYPHEN | AUTOMATIC_HYPHEN | LINE_END_HYPHEN => '-',
-            OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => '\u{00A0}',
+            ch if super::operator_break_of(ch).is_some() => '\u{00A0}',
             // quirk: NonBreakingHyphen (src/quirks.rs), whose variant the target carries.
             NON_BREAKING_HYPHEN => match self.quirks.non_breaking_hyphen {
                 NonBreakingHyphen::OwnGlyph => '\u{2011}',

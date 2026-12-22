@@ -201,6 +201,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         wrap_indent: crate::lines::WrapIndent::Kept,
         display_align: None,
         lead: Length::ZERO,
+        operator_break_extra: Length::ZERO,
     }
 }
 

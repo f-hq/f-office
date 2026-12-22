@@ -1108,9 +1108,11 @@ pub enum SpaceKind {
         /// The rank of the place.
         rank: OperatorRank,
         /// The size of the run that holds it, the size of the equation's text at the place, in
-        /// half points, at most `u16::MAX`: Word's sizes stop at 3,276 half points. Two bytes
-        /// keep the glyph as small as before.
+        /// half points, at most `u16::MAX`: Word's sizes stop at 3,276 half points.
         half_points: u16,
+        /// Whether half of this break space stays in the line's width when a typed space stands
+        /// between a math structure and the breaking operator.
+        keep: OperatorBreakKeep,
     },
     /// A no-break space that a justified line stretches or shrinks as a free space, where the
     /// target gives it a plain space's share: a line does not break at it.
@@ -1163,6 +1165,21 @@ pub enum OperatorRank {
     Main,
     /// A place at the multiplication sign `×`, the slash `/` or the backslash `\`.
     Low,
+}
+
+/// How much of an operator break space stays in a wrapped line's width when a typed math space
+/// separates a math structure from the breaking operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OperatorBreakKeep {
+    /// All of the operator break space hangs past the line's end.
+    #[default]
+    None,
+    /// Half of the operator break space stays in the width of the line ending at this break
+    /// (`m:brkBin` `before` after a math structure and a typed space).
+    HalfBefore,
+    /// Half of the operator break space adds to the width of the line starting after this break
+    /// (`m:brkBin` `after` before a typed space and a math structure).
+    HalfAfter,
 }
 
 impl SpaceKind {

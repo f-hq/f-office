@@ -3155,6 +3155,7 @@ fn an_operator_break_space_shapes_as_the_no_break_space_of_an_operator() {
         SpaceKind::Operator {
             rank: crate::text::OperatorRank::Main,
             half_points: 28,
+            keep: crate::text::OperatorBreakKeep::None,
         }
     );
     assert_eq!(operator[1].id, no_break[1].id);

@@ -5,8 +5,7 @@ use f_office_units::scale::PERCENT;
 use f_office_units::{Length, div_round_i128, saturated};
 
 use super::{
-    Glyph, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, OperatorRank, ShaperSettings, SpaceKind,
-    slash_of_break,
+    Glyph, ShaperSettings, SpaceKind, operator_break_of, slash_of_break,
 };
 use crate::FaceMetrics;
 use crate::grid::{Dot, Rounding};
@@ -503,14 +502,13 @@ pub(super) fn spread(
 pub(super) fn hold_math_spaces(glyphs: &mut [Glyph], half_points: u16) {
     let mut before: Option<&mut Glyph> = None;
     for glyph in glyphs.iter_mut() {
-        let rank = match glyph.ch {
-            OPERATOR_BREAK_SPACE => Some(OperatorRank::Main),
-            OPERATOR_LOW_BREAK_SPACE => Some(OperatorRank::Low),
-            _ => None,
-        };
-        if let Some(rank) = rank {
+        if let Some((rank, keep)) = operator_break_of(glyph.ch) {
             glyph.ch = '\u{00A0}';
-            let space = SpaceKind::Operator { rank, half_points };
+            let space = SpaceKind::Operator {
+                rank,
+                half_points,
+                keep,
+            };
             glyph.space = space;
             if let Some(before) = before
                 && before.ch == crate::math::HAIR_SPACE

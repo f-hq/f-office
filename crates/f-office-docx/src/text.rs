@@ -639,8 +639,8 @@ pub(crate) const fn public_text_char(ch: char) -> Option<char> {
     match ch {
         NON_BREAKING_HYPHEN => Some('\u{2011}'),
         SOFT_HYPHEN => Some('\u{00AD}'),
-        OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => Some('\u{00A0}'),
         AUTOMATIC_HYPHEN | LINE_END_HYPHEN => None,
+        other if operator_break_of(other).is_some() => Some('\u{00A0}'),
         other => match typed_math_space_of(other) {
             Some(space) => Some(space),
             None => match slash_of_break(other) {
@@ -791,6 +791,33 @@ pub const OPERATOR_BREAK_SPACE: char = '\u{E0A0}';
 /// space does.
 pub const OPERATOR_LOW_BREAK_SPACE: char = '\u{E0A1}';
 
+/// The private-use character for an operator break space of `rank` and `keep`
+/// ([`operator_break_of`]).
+pub(crate) const fn operator_break_char(rank: OperatorRank, keep: OperatorBreakKeep) -> char {
+    match (rank, keep) {
+        (OperatorRank::Main, OperatorBreakKeep::None) => OPERATOR_BREAK_SPACE,
+        (OperatorRank::Low, OperatorBreakKeep::None) => OPERATOR_LOW_BREAK_SPACE,
+        (OperatorRank::Main, OperatorBreakKeep::HalfBefore) => '\u{E0AB}',
+        (OperatorRank::Main, OperatorBreakKeep::HalfAfter) => '\u{E0AC}',
+        (OperatorRank::Low, OperatorBreakKeep::HalfBefore) => '\u{E0AD}',
+        (OperatorRank::Low, OperatorBreakKeep::HalfAfter) => '\u{E0AE}',
+    }
+}
+
+/// The rank and half-width retention of `ch` when it is one of the operator break characters of
+/// [`operator_break_char`].
+pub(crate) const fn operator_break_of(ch: char) -> Option<(OperatorRank, OperatorBreakKeep)> {
+    match ch {
+        OPERATOR_BREAK_SPACE => Some((OperatorRank::Main, OperatorBreakKeep::None)),
+        OPERATOR_LOW_BREAK_SPACE => Some((OperatorRank::Low, OperatorBreakKeep::None)),
+        '\u{E0AB}' => Some((OperatorRank::Main, OperatorBreakKeep::HalfBefore)),
+        '\u{E0AC}' => Some((OperatorRank::Main, OperatorBreakKeep::HalfAfter)),
+        '\u{E0AD}' => Some((OperatorRank::Low, OperatorBreakKeep::HalfBefore)),
+        '\u{E0AE}' => Some((OperatorRank::Low, OperatorBreakKeep::HalfAfter)),
+        _ => None,
+    }
+}
+
 /// The character that stands for a slash `/` or a backslash `\` of the top level of an
 /// equation where a line may break right before or right after it (`place`), and the slash
 /// itself for [`SlashBreak::None`] or another character. They are private-use characters, and
@@ -930,7 +957,8 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
 }
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
-    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorRank,
+    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorBreakKeep,
+    OperatorRank,
     PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind,
     Standing, TextPlace, TextRelief,
 };
