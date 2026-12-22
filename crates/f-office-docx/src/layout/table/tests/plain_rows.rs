@@ -48,6 +48,81 @@ fn body(borders: &str, cells: &[&str]) -> String {
     table(borders, &[2000], &rows)
 }
 
+/// The top of the lowest line across of a table, in dots: of the rectangles more than 100 dots
+/// wide and less than 40 dots high.
+fn lowest_top(body: &str, closing: PlainRowClosing) -> i64 {
+    rects(body, closing)
+        .into_iter()
+        .filter(|r| r.2 > 100 && r.3 < 40)
+        .map(|r| r.1)
+        .max()
+        .unwrap()
+}
+
+/// A table of three columns of 700, 700 and 600 twips with `borders` and two rows of the exact
+/// height 404 twips, whose cells take the cell properties of `upper` and `last` in turn.
+fn three_columns(borders: &str, upper: [&str; 3], last: [&str; 3]) -> String {
+    let height = r#"<w:trHeight w:val="404" w:hRule="exact"/>"#;
+    let cells = |props: [&str; 3]| props.map(|props| format!("<w:tcPr>{props}</w:tcPr>{}", p("a")));
+    let (upper, last) = (cells(upper), cells(last));
+    let upper: Vec<&str> = upper.iter().map(String::as_str).collect();
+    let last: Vec<&str> = last.iter().map(String::as_str).collect();
+    table(
+        borders,
+        &[700, 700, 600],
+        &[(height, &upper), (height, &last)],
+    )
+}
+
+/// The cell properties that set the sides `sides` of a cell as single lines of `eighths`
+/// eighths of a point.
+fn sides(sides: &[&str], eighths: u32) -> String {
+    let lines: String = sides
+        .iter()
+        .map(|side| format!(r#"<w:{side} w:val="single" w:sz="{eighths}"/>"#))
+        .collect();
+    format!("<w:tcBorders>{lines}</w:tcBorders>")
+}
+
+#[test]
+fn moves_the_closing_line_below_lines_of_one_width_between_the_cells() {
+    // Every line between the cells is 0.5 pt wide, thinner than the table's other lines.
+    let (first, middle, end) = (
+        sides(&["right"], 4),
+        sides(&["left", "right"], 4),
+        sides(&["left"], 4),
+    );
+    let row = [first.as_str(), middle.as_str(), end.as_str()];
+    let body = three_columns(&borders("auto"), row, row);
+    assert_eq!(
+        lowest_top(&body, PlainRowClosing::NearestWidth),
+        lowest_top(&body, PlainRowClosing::DrawnWidth) - 1
+    );
+}
+
+#[test]
+fn keeps_the_closing_line_below_lines_of_two_widths_between_the_cells_or_across() {
+    // The first two cells of each row share a side of 0.5 pt beside sides of 1.5 pt, and the
+    // first cells of the two rows share a side of 0.25 pt beside sides of 1.5 pt.
+    let (right, left) = (sides(&["right"], 4), sides(&["left"], 4));
+    let column = [right.as_str(), left.as_str(), ""];
+    let (bottom, top) = (sides(&["bottom"], 2), sides(&["top"], 2));
+    for body in [
+        three_columns(&borders("auto"), column, column),
+        three_columns(
+            &borders("auto"),
+            [bottom.as_str(), "", ""],
+            [top.as_str(), "", ""],
+        ),
+    ] {
+        assert_eq!(
+            lowest_top(&body, PlainRowClosing::NearestWidth),
+            lowest_top(&body, PlainRowClosing::DrawnWidth),
+            "{body}"
+        );
+    }
+}
+
 #[test]
 fn starts_the_closing_line_below_a_plain_row_its_width_rounded_up_above_its_end() {
     // The row's bottom lies 404 twips below its top, at 768.33 dots, and the closing line ends

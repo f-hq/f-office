@@ -1,5 +1,6 @@
 //! Plain last rows: a table's last row on its page whose cells draw a single solid line of the
-//! color `auto` on each of their sides and name no diagonal line, below a row of the same cell
+//! color `auto` on each of their sides and name no diagonal line, whose lines between its cells
+//! have one width and the pieces of whose top line have one width, below a row of the same cell
 //! edges and vertical lines or below none on its page. On a target that rounds their width to
 //! the nearest dot (`PlainRowClosing::NearestWidth`), the line that closes the table below such
 //! a row starts that rounded width above its end, which for a width half a dot or more past its
@@ -22,8 +23,28 @@ impl Layout<'_> {
         decisions::plain_row_closing_rounds(&self.context.quirks)
             && !slots.is_empty()
             && slots.iter().all(plain_cell)
+            && one_width_inside(slots)
             && above.is_none_or(|above| repeats(above, slots))
     }
+}
+
+/// Whether the lines that the row of `slots` draws between its cells have one width, and the
+/// pieces of its top line, the tops of cells that continue a merged region aside, have one width
+/// too.
+fn one_width_inside(slots: &[Slot]) -> bool {
+    let between = slots.iter().rev().skip(1).map(|slot| slot.borders.right);
+    let tops = slots
+        .iter()
+        .filter(|slot| slot.merge_above != MergeAbove::Joined)
+        .map(|slot| slot.borders.top);
+    one_width(between) && one_width(tops)
+}
+
+/// Whether every line of `lines` has the width of the first, and none is missing where the
+/// first is there or there where the first is missing.
+fn one_width(mut lines: impl Iterator<Item = Option<Border>>) -> bool {
+    let first = lines.next().map(|line| line.map(|line| line.width));
+    lines.all(|line| Some(line.map(|line| line.width)) == first)
 }
 
 /// Whether the cell of `slot` draws a single solid line of the color `auto` on each of its
