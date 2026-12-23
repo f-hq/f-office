@@ -1000,8 +1000,9 @@ value = "PartsRounded"
 
 # The band of run highlights and run shading on a line of a line grid that is not of exact
 # spacing starts at the nearest dot of the exact top of the line's single text centered in its
-# steps, and ends at its rounded descent below its baseline.
-[quirks.GridBandTop]
+# steps, or at its text band's top where that is higher, and ends at its rounded descent below
+# its baseline, one dot lower where its box rounds one dot taller than its steps.
+[quirks.GridBand]
 value = "CenteredText"
 
 # The top of a line's box on a line grid, above its paragraph's space before, takes the dot

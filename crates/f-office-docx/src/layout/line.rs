@@ -1760,10 +1760,10 @@ impl Layout<'_> {
     ///   extra spacing above (`atLeast`) or below (`auto > 1` / `after`) stays outside the band
     ///   while inheriting the baseline's exact box-top rounding.
     /// - On a document line grid, fills the exact line box under `Exact` spacing as above. Under
-    ///   every other spacing, keeps the text band's bottom, its snapped descent below the drawn
-    ///   baseline `base`, and starts at the top that the target gives
-    ///   ([`decisions::grid_band_above`]): the text band's top, or the nearest dot of the top of
-    ///   the line's single text centered in its grid steps.
+    ///   every other spacing, takes the band that the target gives ([`decisions::grid_band_edges`]):
+    ///   the text band around the drawn baseline `base`, or one from the nearest dot of the top of
+    ///   the line's single text centered in its grid steps, to below the text band's bottom by
+    ///   what the line's rounded box adds to its steps' whole dots.
     fn highlight_band(
         &self,
         line: &Line,
@@ -1775,13 +1775,16 @@ impl Layout<'_> {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         if self.grid_pitch.is_some() && !matches!(rule, LineSpacing::Exact(_)) {
             let (top, bottom) = self.line_text_band(line, size, base);
-            let object_above = base - self.device.snap(base - self.line_object_ascent(line));
-            let above = decisions::grid_band_above(
+            let rests = (self.y_rest, self.twips_here());
+            let (box_top, box_bottom) =
+                height::line_box_dots(&self.device, self.y, size, self.ties(), rests);
+            let (above, below) = decisions::grid_band_edges(
                 &self.context.quirks,
-                (base - top, object_above),
-                size.centered_above,
+                (base - top, bottom - base),
+                size.steps_band,
+                box_bottom - box_top,
             );
-            return (base - above, bottom);
+            return (base - above, base + below);
         }
         let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
         let spaced =

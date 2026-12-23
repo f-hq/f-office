@@ -4624,30 +4624,32 @@ pub enum GridMultipleLine {
 }
 quirk!(GridMultipleLine: Middle, PartsRounded);
 
-/// Where the band of run highlights (`w:highlight`) and run shading (`w:rPr/w:shd`) starts at
-/// its top on a line of a section's line grid that is not of exact spacing and that lies in its
-/// steps with its ascent and descent rounded apart (`GridSingleLine::PartsRounded`,
-/// `GridMultipleLine::PartsRounded`). The band's bottom stays the line's descent, rounded to
-/// the device, below its baseline.
+/// Where the band of run highlights (`w:highlight`) and run shading (`w:rPr/w:shd`) lies on a
+/// line of a section's line grid that is not of exact spacing and that lies in its steps with its
+/// ascent and descent rounded apart (`GridSingleLine::PartsRounded`,
+/// `GridMultipleLine::PartsRounded`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GridBandTop {
-    /// At the line's ascent rounded to the device above its drawn baseline: the top of its text
-    /// band. This is F-Office's layout before the rule of the other variant.
+pub enum GridBand {
+    /// Its text band: from the line's ascent to its descent, each rounded to the device, around
+    /// its drawn baseline. This is F-Office's layout before the rule of the other variant.
     ///
     /// - class: undocumented
     /// - status: derived
     TextBand,
-    /// At the nearest dot of the exact top of the line's single text centered in its steps: the
-    /// dot of the steps' top plus half of what their exact height adds to the text's exact
-    /// height, on the nearest dot, a half down the page. A line of at-least spacing whose minimum
-    /// is taller than its steps keeps that top with its text, below the room that the minimum
-    /// adds above the steps.
+    /// From the nearest dot of the exact top of the line's single text centered in its steps,
+    /// or the top of its text band where that is higher, down to its rounded descent below its
+    /// baseline, and one dot lower where the page rounds the line's box one dot taller than the
+    /// whole dots of its steps. The centered top is the dot of the steps' top plus half of what
+    /// their exact height adds to the text's exact height, on the nearest dot; on a line of
+    /// at-least spacing whose minimum is taller than its steps, the dot of the line's top plus
+    /// the room that the minimum adds above the steps and that half, on the nearest dot, and its
+    /// steps are the minimum's whole dots.
     ///
     /// - class: undocumented
     /// - status: derived
     CenteredText,
 }
-quirk!(GridBandTop: TextBand, CenteredText);
+quirk!(GridBand: TextBand, CenteredText);
 
 /// Which dot the top of the steps of a line on a section's line grid takes, for a line that
 /// lies in its steps with its ascent and descent rounded apart (`GridSingleLine::PartsRounded`
@@ -12040,8 +12042,8 @@ pub struct Quirks {
     pub(crate) grid_single_line: GridSingleLine,
     /// See [`GridMultipleLine`].
     pub(crate) grid_multiple_line: GridMultipleLine,
-    /// See [`GridBandTop`].
-    pub(crate) grid_band_top: GridBandTop,
+    /// See [`GridBand`].
+    pub(crate) grid_band: GridBand,
     /// See [`GridStepsTop`].
     pub(crate) grid_steps_top: GridStepsTop,
     /// See [`ObjectAscent`].
@@ -12908,7 +12910,7 @@ pub const NAMES: &[&str] = &[
     VmlShapeTop::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
-    GridBandTop::NAME,
+    GridBand::NAME,
     GridStepsTop::NAME,
     ObjectAscent::NAME,
     LoweredPictureAscent::NAME,
@@ -13444,7 +13446,7 @@ impl Quirks {
             vml_shape_top: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
-            grid_band_top: one(variant)?,
+            grid_band: one(variant)?,
             grid_steps_top: one(variant)?,
             object_ascent: one(variant)?,
             lowered_picture_ascent: one(variant)?,
@@ -13948,7 +13950,7 @@ impl Quirks {
             |quirks| chosen(quirks.vml_shape_top),
             |quirks| chosen(quirks.grid_single_line),
             |quirks| chosen(quirks.grid_multiple_line),
-            |quirks| chosen(quirks.grid_band_top),
+            |quirks| chosen(quirks.grid_band),
             |quirks| chosen(quirks.grid_steps_top),
             |quirks| chosen(quirks.object_ascent),
             |quirks| chosen(quirks.lowered_picture_ascent),

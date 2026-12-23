@@ -31,7 +31,7 @@ use crate::quirks::ClosingDashStart;
 use crate::quirks::EmDashCompound;
 use crate::quirks::EndnoteSeparatorKeep;
 use crate::quirks::EquationEndItalic;
-use crate::quirks::GridBandTop;
+use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
@@ -51,7 +51,7 @@ use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
-use super::line::height::WholeDots;
+use super::line::height::{StepsBand, WholeDots};
 use super::line::shift::StartShare;
 use super::output::BodyArea;
 use crate::quirks::AlignedCheckBoxEnd;
@@ -1711,21 +1711,27 @@ pub(in crate::layout) fn grid_multiple_parts(
     }
 }
 
-/// How far above the drawn baseline of a line of a section's line grid that is not of exact
-/// spacing, in whole dots, the band of its run highlights and run shading starts: at the top of
-/// its text band, `text_above` above it, on a target of `GridBandTop::TextBand` and for a line
-/// without a centered top; on a target of `GridBandTop::CenteredText`, at the nearest dot of the
-/// exact top of its single text centered in its steps, `centered_above` above it, and no lower
-/// than the top of its inline objects, `object_above` above it.
-pub(in crate::layout) fn grid_band_above(
+/// How far above and below the drawn baseline of a line of a section's line grid that is not of
+/// exact spacing, in whole dots, the band of its run highlights and run shading reaches: its text
+/// band, `text_above` above it and `text_below` below it, on a target of `GridBand::TextBand` and
+/// for a line without a place of its text in its steps (`band`). On a target of
+/// `GridBand::CenteredText`, the band starts at the nearest dot of the exact top of its single
+/// text centered in its steps, or at the top of its text band where that is higher, and it ends
+/// as far below the text band's bottom as the line's box at its place, `box_height` in whole
+/// dots, is taller than its steps' whole dots.
+pub(in crate::layout) fn grid_band_edges(
     quirks: &Quirks,
-    (text_above, object_above): (Length, Length),
-    centered_above: Option<Length>,
-) -> Length {
-    match (quirks.grid_band_top, centered_above) {
-        // quirk: GridBandTop::CenteredText (src/quirks.rs)
-        (GridBandTop::CenteredText, Some(above)) => above.max(object_above),
-        (GridBandTop::TextBand | GridBandTop::CenteredText, _) => text_above,
+    (text_above, text_below): (Length, Length),
+    band: Option<StepsBand>,
+    box_height: Length,
+) -> (Length, Length) {
+    match (quirks.grid_band, band) {
+        // quirk: GridBand::CenteredText (src/quirks.rs)
+        (GridBand::CenteredText, Some(band)) => (
+            band.above.max(text_above),
+            text_below + (box_height - band.height).max(Length::ZERO),
+        ),
+        (GridBand::TextBand | GridBand::CenteredText, _) => (text_above, text_below),
     }
 }
 

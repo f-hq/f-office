@@ -11,7 +11,7 @@ use crate::layout::testing::{
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    GridBandTop, GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
+    GridBand, GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
     TwipLengthUnit,
 };
 
@@ -2497,7 +2497,7 @@ fn starts_the_band_of_a_grid_line_at_its_centered_text_top_where_the_target_does
         styled_run(r#"<w:sz w:val="20"/><w:highlight w:val="yellow"/>"#, "a"),
         grid_section(317)
     );
-    for (variant, above) in [(GridBandTop::TextBand, 33), (GridBandTop::CenteredText, 34)] {
+    for (variant, above) in [(GridBand::TextBand, 33), (GridBand::CenteredText, 34)] {
         let target = on_base_with(|profile| {
             profile
                 .with_variant(TwipLengthUnit::Nearest4096ths)
