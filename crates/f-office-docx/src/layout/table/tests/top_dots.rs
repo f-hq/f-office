@@ -331,13 +331,15 @@ fn lined_table(rows: &[(&str, &[&str])], height: u32) -> String {
 
 /// A cell's paragraphs of one exact line of 240 twips each, with the texts `texts`.
 fn exact_lines(texts: &[&str]) -> String {
-    (texts.iter())
-        .map(|text| {
-            format!(
-                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
-            )
-        })
-        .collect()
+    use std::fmt::Write as _;
+    let mut lines = String::new();
+    for text in texts {
+        let _ = write!(
+            lines,
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        );
+    }
+    lines
 }
 
 #[test]
