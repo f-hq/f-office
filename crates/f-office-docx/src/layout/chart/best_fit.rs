@@ -366,10 +366,6 @@ pub(super) fn best_fit(
 }
 
 /// Unit radius on a 3-D pie's top face, in fixed-point parts (`10^6`).
-#[expect(
-    clippy::cast_lossless,
-    reason = "const widening of THOUSANDTHS to i128"
-)]
 const TOP_UNIT: i128 = (THOUSANDTHS as i128) * (THOUSANDTHS as i128);
 
 /// Projective homography mapping a 3-D pie's top-face plane `(u, v)` (in [`TOP_UNIT`] slice-radius
