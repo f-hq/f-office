@@ -1576,10 +1576,9 @@ pub(in crate::layout) fn aligned_picture_shift(
     (moved, from_vml): (Length, bool),
 ) -> Length {
     match quirks.aligned_drawing_picture {
-        AlignedDrawingPicture::WithLine => Length::ZERO,
         // quirk: AlignedDrawingPicture::ExactPlace (src/quirks.rs)
         AlignedDrawingPicture::ExactPlace if !from_vml => -moved,
-        AlignedDrawingPicture::ExactPlace => Length::ZERO,
+        AlignedDrawingPicture::WithLine | AlignedDrawingPicture::ExactPlace => Length::ZERO,
     }
 }
 

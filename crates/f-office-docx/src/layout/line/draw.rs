@@ -513,10 +513,7 @@ impl Layout<'_> {
         }
         self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
         if glyph.is_none() {
-            if matches!(placed.piece, Piece::Object { .. }) && placed.advance != Length::ZERO {
-                edge_steps.object_start =
-                    edge_steps.edge.end(&self.device, x).map(|dot| (index, dot));
-            }
+            edge_steps.note_object_start(&self.device, (index, placed, x));
             *drawn = None;
             objects.restart();
             let step = self.drawingml_object_step(placed);
@@ -5129,6 +5126,14 @@ impl EdgeGlyphs {
         Self {
             shift: shift.unwrap_or(Length::ZERO),
             ..self
+        }
+    }
+
+    /// Keeps the dot at which the text before the inline object `placed` at `(index, x)` ends,
+    /// with the object's index, for the end of a line whose written text ends with that object.
+    fn note_object_start(&mut self, device: &Device, (index, placed, x): (usize, &Placed, Length)) {
+        if matches!(placed.piece, Piece::Object { .. }) && placed.advance != Length::ZERO {
+            self.object_start = self.edge.end(device, x).map(|dot| (index, dot));
         }
     }
 

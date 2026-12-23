@@ -1616,8 +1616,7 @@ impl Layout<'_> {
             text: self.placed_text(line, (origin.x, &drawn.edges), &drawn.order, place.last),
         });
         self.line_number(props, line, base);
-        let bar_args = ((mark, place.last), (before, size.height));
-        self.line_change_bar(line, props, bar_args.0, bar_args.1, paginate);
+        self.line_change_bar(line, props, (mark, before), (&size, &place, paginate));
         self.move_past_line(line, &size, &place, paginate);
     }
 
@@ -1792,18 +1791,18 @@ impl Layout<'_> {
         }
     }
 
-    /// The change bar beside a line whose box is `height` high below the paragraph's own space
-    /// `before` on its first line, with its space after on its `last` line, whose paragraph
-    /// mark is `mark`; the bar of a paragraph's last line is kept as the last bar in a story
-    /// that the page breaks (`paginate`).
+    /// The change bar beside a line of the box `size` at `place`, below the paragraph's own space
+    /// `before` on its first line, with its space after on its last line, whose paragraph mark
+    /// is `mark`; the bar of a paragraph's last line is kept as the last bar in a story that the
+    /// page breaks (`paginate`).
     fn line_change_bar(
         &mut self,
         line: &Line,
         props: &ParaProps,
-        (mark, last): (Option<FaceIndex>, bool),
-        (before, height): (Length, Length),
-        paginate: bool,
+        (mark, before): (Option<FaceIndex>, Length),
+        (size, place, paginate): (&LineBox, &LinePlace, bool),
     ) {
+        let (last, height) = (place.last, size.height);
         let after = if last {
             props.space_after()
         } else {
