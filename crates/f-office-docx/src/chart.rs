@@ -10935,9 +10935,13 @@ fn shown_title(reader: &mut PartReader, node: NodeId, placeholder: OwnText) -> O
         .first()
         .and_then(|&p| doc.child(p, A, "pPr"))
         .and_then(|props| doc.child(props, A, "defRPr"));
+    let mut para_place = place(paragraph_default);
+    if rich.is_some() {
+        para_place.kern = Some(rich_paragraph_kern(paragraph_default.is_some(), para_place.kern));
+    }
     let places = [
         place(first_run),
-        place(paragraph_default),
+        para_place,
         place(default_run(doc, node)),
     ];
     let layout = doc
@@ -11044,6 +11048,18 @@ fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
     })
 }
 
+/// Default kerning threshold of a rich-text title paragraph: explicit `kern` on its `<a:defRPr>`
+/// when present, else [`CHART_TITLE_KERN`] when `<a:defRPr>` is present, else [`KernedSize::Never`]
+/// (Word does not fall through to `<c:txPr>` or implicit 12 pt kerning when a rich paragraph omits
+/// `<a:defRPr>`).
+fn rich_paragraph_kern(has_def_rpr: bool, def_rpr_kern: Option<KernedSize>) -> KernedSize {
+    if has_def_rpr {
+        def_rpr_kern.unwrap_or(KernedSize::From(CHART_TITLE_KERN))
+    } else {
+        KernedSize::Never
+    }
+}
+
 /// Reads the runs of title paragraph `paragraph` (inheriting `paragraph`'s `defRPr` and
 /// `own_default`), splitting embedded `\n` and `<a:br/>` elements into separate
 /// [`RawTitleLine`]s, or returns `None` when `paragraph` holds something other than runs, line
@@ -11056,11 +11072,16 @@ fn read_paragraph_runs(
 ) -> Option<()> {
     let doc = reader.doc;
     let mut warnings = Warnings::new();
-    let para_default = doc
+    let raw_def_rpr = doc
         .child(paragraph, A, "pPr")
         .and_then(|props| doc.child(props, A, "defRPr"))
-        .map_or_default(|props| TitleProps::read(reader, props, &mut warnings))
-        .or(own_default);
+        .map(|props| TitleProps::read(reader, props, &mut warnings));
+    let para_kern = rich_paragraph_kern(
+        raw_def_rpr.is_some(),
+        raw_def_rpr.as_ref().and_then(|props| props.kern),
+    );
+    let mut para_default = raw_def_rpr.unwrap_or_default().or(own_default);
+    para_default.kern = Some(para_kern);
     let default_size = para_default.size;
     let mut current = RawTitleLine {
         runs: Vec::new(),

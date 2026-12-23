@@ -773,9 +773,42 @@ fn reads_the_kern_of_a_title_from_its_places() {
     // 0 kerns no size.
     let zero = rich_title("", r#" kern="0""#, "", &["A"]);
     assert_eq!(kern(&zero), Some(0));
-    // A title that writes none is kerned from 12 pt.
+    // A title that writes none is kerned from 12 pt when its paragraph carries `<a:defRPr>`.
     let none = rich_title("", "", "", &["A"]);
     assert_eq!(kern(&none), Some(CHART_TITLE_KERN));
+    // A rich title whose paragraph omits `<a:defRPr>` does not kern, even when `<c:txPr>` writes
+    // `kern="1200"`, unless the run itself sets `kern`.
+    let no_def_rpr = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>"#,
+        r#"<a:r><a:rPr lang="en-US" sz="1400" b="1"/><a:t>A</a:t></a:r>"#,
+        r#"</a:p></c:rich></c:tx>"#,
+        r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr kern="1200"/></a:pPr></a:p></c:txPr>"#,
+        r#"</c:title>"#,
+    );
+    assert_eq!(kern(no_def_rpr), Some(0));
+    let explicit_run = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>"#,
+        r#"<a:r><a:rPr lang="en-US" sz="1400" b="1" kern="1200"/><a:t>A</a:t></a:r>"#,
+        r#"</a:p></c:rich></c:tx></c:title>"#,
+    );
+    assert_eq!(kern(explicit_run), Some(CHART_TITLE_KERN));
+    // Mixed paragraphs: `<a:defRPr/>` on paragraph 1 kerns from 12 pt; omitting `<a:defRPr>` on
+    // paragraph 2 keeps it unkerned.
+    let mixed = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>A</a:t></a:r></a:p>"#,
+        r#"<a:p><a:r><a:rPr lang="en-US" sz="1400"/><a:t>B</a:t></a:r></a:p>"#,
+        r#"</c:rich></c:tx></c:title>"#,
+    );
+    let styled = read_title(mixed, ChartTitleText::Drawn)
+        .ok()
+        .flatten()
+        .and_then(|t| t.text)
+        .and_then(|t| t.styled_lines)
+        .expect("mixed-kern paragraphs emit styled_lines");
+    assert_eq!(styled.len(), 2);
+    assert_eq!(styled[0].runs[0].kern, CHART_TITLE_KERN);
+    assert_eq!(styled[1].runs[0].kern, 0);
 }
 
 #[test]
