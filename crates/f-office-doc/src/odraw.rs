@@ -86,12 +86,64 @@ pub(crate) struct CropRect {
     pub(crate) b: i32,
 }
 
+/// Picture color adjustments decoded from `[MS-ODRAW]` `FOPT` properties (`0x0108`
+/// `pictureContrast`, `0x0109` `pictureBrightness`, `0x013F` `fPictureGray`/`fPictureBiLevel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BlipEffects {
+    /// Raw 16.16 fixed-point `pictureContrast` (`0x0108`, `[MS-ODRAW]` section 2.3.23.6).
+    pub(crate) contrast_fixed: Option<i32>,
+    /// Raw 16.16 fixed-point `pictureBrightness` (`0x0109`, `[MS-ODRAW]` section 2.3.23.7).
+    pub(crate) brightness_fixed: Option<i32>,
+    /// `[MS-ODRAW]` section 2.3.23.16 `fPictureGray` -> `<a:grayscl/>`.
+    pub(crate) grayscale: bool,
+    /// `[MS-ODRAW]` section 2.3.23.16 `fPictureBiLevel` -> `<a:biLevel thresh="50000"/>`.
+    pub(crate) bi_level: bool,
+}
+
+impl BlipEffects {
+    /// Returns `(bright, contrast)` in OOXML thousandths of a percent (`-100_000..=100_000`)
+    /// when non-zero, matching Word's VML/DrawingML luminance mapping.
+    pub(crate) fn ooxml_lum(self) -> Option<(i32, i32)> {
+        let bright = self.brightness_fixed.map_or(0, |raw| {
+            let level = div_round_i128(i128::from(raw) * 100_000, 65_536);
+            i32::try_from((level * 2).clamp(-100_000, 100_000)).unwrap_or(0)
+        });
+        let contrast = self.contrast_fixed.map_or(0, |raw| {
+            let gain = div_round_i128(i128::from(raw) * 100_000, 65_536);
+            if gain <= 0 {
+                -100_000
+            } else if gain <= 100_000 {
+                i32::try_from(gain - 100_000).unwrap_or(-100_000)
+            } else if gain >= 10_000_000 {
+                100_000
+            } else {
+                let inv = div_round_i128(100_000 * 100_000, gain);
+                i32::try_from((100_000 - inv).clamp(0, 100_000)).unwrap_or(100_000)
+            }
+        });
+        (bright != 0 || contrast != 0).then_some((bright, contrast))
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        !self.grayscale && !self.bi_level && self.ooxml_lum().is_none()
+    }
+}
+
+const fn div_round_i128(num: i128, den: i128) -> i128 {
+    if num >= 0 {
+        (num + den / 2) / den
+    } else {
+        (num - den / 2) / den
+    }
+}
+
 /// Decoded inline picture (`PICF` + `OfficeArtInlineSpContainer` in the `Data` stream).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlinePicture {
     pub(crate) cx_emu: u64,
     pub(crate) cy_emu: u64,
     pub(crate) src_rect: Option<CropRect>,
+    pub(crate) effects: BlipEffects,
     pub(crate) rot_60k: Option<i32>,
     pub(crate) flip_flags: u8,
     pub(crate) blip: BlipData,
@@ -142,6 +194,8 @@ pub(crate) struct ShapeProps {
     pub(crate) txid: Option<u32>,
     /// Image crop fractions from `OPID 0x0100..=0x0103` (fixed 16.16).
     pub(crate) src_rect: Option<CropRect>,
+    /// Picture luminance/grayscale/bi-level adjustments (`0x0108`, `0x0109`, `0x013F`).
+    pub(crate) effects: BlipEffects,
     pub(crate) fill_rgb: Option<String>,
     /// Fill opacity in 16.16 fixed-point (`0..=65_536`, from `OPID 0x0182`).
     pub(crate) fill_opacity_fixed: Option<u32>,
@@ -275,12 +329,14 @@ pub(crate) fn parse_inline_picture(
     let blip = extract_picf_blip(payload, word_doc, mm)?;
     let mut rot_60k = None;
     let mut flip_flags = 0u8;
+    let mut effects = BlipEffects::default();
     if (mm == 0x0064 || mm == 0x0066)
         && let Some((sp, _, _)) = extract_inline_sp(payload)
     {
         if src_rect.is_none() && sp.pib.is_some() {
             src_rect = sp.src_rect;
         }
+        effects = sp.effects;
         rot_60k = sp.rot_60k;
         flip_flags = sp.flip_flags;
     }
@@ -289,6 +345,7 @@ pub(crate) fn parse_inline_picture(
         cx_emu: width_emu,
         cy_emu: height_emu,
         src_rect,
+        effects,
         rot_60k,
         flip_flags,
         blip,
@@ -845,6 +902,7 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
     if apply_fopt_text_prop(&mut shape.body, pid, val)
         || apply_fopt_anchor_prop(&mut shape.anchor, pid, val)
         || apply_fopt_crop_prop(&mut shape.src_rect, pid, val)
+        || apply_fopt_blip_effect(&mut shape.effects, pid, val)
     {
         return;
     }
@@ -886,6 +944,23 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
         _ => {}
     }
+}
+
+fn apply_fopt_blip_effect(effects: &mut BlipEffects, pid: u16, val: u32) -> bool {
+    match pid {
+        0x0108 => effects.contrast_fixed = Some(i32::from_ne_bytes(val.to_ne_bytes())),
+        0x0109 => effects.brightness_fixed = Some(i32::from_ne_bytes(val.to_ne_bytes())),
+        0x013F => {
+            if (val & 0x0002_0000) != 0 {
+                effects.grayscale = (val & 0x0002) != 0;
+            }
+            if (val & 0x0001_0000) != 0 {
+                effects.bi_level = (val & 0x0001) != 0;
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn apply_fopt_text_prop(body: &mut TextboxBodyProps, pid: u16, val: u32) -> bool {

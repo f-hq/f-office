@@ -3433,3 +3433,72 @@ fn emits_theme_font_lang_east_asia_from_fib_lid_fe() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn emits_odraw_picture_luminance_grayscale_and_bilevel_effects() -> Result<(), String> {
+    let png_raw = build_tiny_png([0x20, 0x40, 0x80]);
+    let blip = build_bitmap_blip(0xF01E, 0x06E0, &png_raw);
+    let fbse = build_fbse(&blip);
+    let bstore = odraw_record(0x0F, 1, 0xF001, &fbse);
+    let dgg = odraw_record(0x0F, 0, 0xF000, &bstore);
+
+    // Shape 1025: standard Word washout watermark (pictureContrast=19661, pictureBrightness=22938)
+    let sp_washout =
+        build_sp_container(1025, 75, &[(0x0104, 1), (0x0108, 19_661), (0x0109, 22_938)]);
+    // Shape 1026: grayscale + high contrast (2.0 = 131072) + dark brightness (-0.25 = -16384) + bi-level
+    let neg_bright = u32::from_ne_bytes((-16_384i32).to_ne_bytes());
+    let sp_combo = build_sp_container(
+        1026,
+        75,
+        &[
+            (0x0104, 1),
+            (0x0108, 131_072),
+            (0x0109, neg_bright),
+            (0x013F, 0x0003_0003),
+        ],
+    );
+    let mut spgr = Vec::new();
+    spgr.extend_from_slice(&sp_washout);
+    spgr.extend_from_slice(&sp_combo);
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &spgr));
+    let mut dgg_info = dgg;
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&dg);
+
+    let fspa_1 = build_fspa(1025, (0, 0, 2000, 2000), 0x0074);
+    let fspa_2 = build_fspa(1026, (2500, 0, 4500, 2000), 0x0074);
+    let plc_spa = build_plc(&[0, 1, 3], &[fspa_1, fspa_2]);
+
+    let doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 3,
+            grpprl: Vec::new(),
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plc_spa), (50, dgg_info)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(
+        xml.contains(
+            "<a:blip r:embed=\"rId4\"><a:lum bright=\"70002\" contrast=\"-70000\"/></a:blip>"
+        ),
+        "washout picture must emit a:lum bright=70002 contrast=-70000: {xml}"
+    );
+    assert!(
+        xml.contains(
+            "<a:blip r:embed=\"rId5\"><a:grayscl/><a:lum bright=\"-50000\" contrast=\"50000\"/><a:biLevel thresh=\"50000\"/></a:blip>"
+        ),
+        "combined grayscale+lum+bilevel must emit in Word pipeline order: {xml}"
+    );
+    Ok(())
+}

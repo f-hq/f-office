@@ -7,8 +7,8 @@ use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture, ShapeGroup, ShapeProps,
-    TextboxBodyProps, TextboxStory, msospt_to_prst,
+    BlipData, BlipEffects, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture, ShapeGroup,
+    ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -39,7 +39,7 @@ pub(crate) fn emit_inline_drawing(xml: &mut String, pic: &InlinePicture, state: 
         doc_pr_id,
         pic.cx_emu,
         pic.cy_emu,
-        pic.src_rect,
+        (pic.src_rect, pic.effects),
         (pic.rot_60k, pic.flip_flags),
     );
     xml.push_str("</wp:inline></w:drawing>");
@@ -204,7 +204,7 @@ fn emit_anchor_graphic(
             doc_pr_id,
             anchor.cx_emu,
             anchor.cy_emu,
-            s.src_rect,
+            (s.src_rect, s.effects),
             (s.rot_60k, s.flip_flags),
         );
     } else {
@@ -274,7 +274,7 @@ fn emit_group_child(
                     &rid,
                     id,
                     box_rect,
-                    sp.src_rect,
+                    (sp.src_rect, sp.effects),
                     (sp.rot_60k, sp.flip_flags),
                 );
             } else {
@@ -401,14 +401,14 @@ fn emit_pic_graphic(
     id: usize,
     cx: u64,
     cy: u64,
-    src_rect: Option<CropRect>,
+    pic_props: (Option<CropRect>, BlipEffects),
     transform: (Option<i32>, u8),
 ) {
     let _ = write!(
         xml,
         "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{PIC_NS}\">"
     );
-    emit_pic_element(xml, rid, id, (0, 0, cx, cy), src_rect, transform);
+    emit_pic_element(xml, rid, id, (0, 0, cx, cy), pic_props, transform);
     xml.push_str("</a:graphicData></a:graphic>");
 }
 
@@ -417,15 +417,16 @@ fn emit_pic_element(
     rid: &str,
     id: usize,
     box_rect: (i64, i64, u64, u64),
-    src_rect: Option<CropRect>,
+    (src_rect, effects): (Option<CropRect>, BlipEffects),
     (rot_60k, flip_flags): (Option<i32>, u8),
 ) {
     let _ = write!(
         xml,
         "<pic:pic xmlns:pic=\"{PIC_NS}\">\
          <pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Image {id}\"/><pic:cNvPicPr/></pic:nvPicPr>\
-         <pic:blipFill><a:blip r:embed=\"{rid}\"/>"
+         <pic:blipFill>"
     );
+    emit_blip_tag(xml, rid, effects);
     if let Some(c) = src_rect {
         let _ = write!(
             xml,
@@ -436,6 +437,24 @@ fn emit_pic_element(
     xml.push_str("<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>");
     emit_xfrm(xml, box_rect, rot_60k, flip_flags);
     xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>");
+}
+
+fn emit_blip_tag(xml: &mut String, rid: &str, effects: BlipEffects) {
+    if effects.is_empty() {
+        let _ = write!(xml, "<a:blip r:embed=\"{rid}\"/>");
+        return;
+    }
+    let _ = write!(xml, "<a:blip r:embed=\"{rid}\">");
+    if effects.grayscale {
+        xml.push_str("<a:grayscl/>");
+    }
+    if let Some((bright, contrast)) = effects.ooxml_lum() {
+        let _ = write!(xml, "<a:lum bright=\"{bright}\" contrast=\"{contrast}\"/>");
+    }
+    if effects.bi_level {
+        xml.push_str("<a:biLevel thresh=\"50000\"/>");
+    }
+    xml.push_str("</a:blip>");
 }
 
 fn emit_xfrm_open(xml: &mut String, rot_60k: Option<i32>, flip_flags: u8) {
@@ -678,9 +697,29 @@ fn emit_floating_wmf_vml(
             }
         }
     }
+    emit_vml_imagedata_effects(xml, s.effects);
     xml.push_str("/>");
     emit_vml_wrap(xml, anchor.wrap_mode, anchor.wrap_side);
     xml.push_str("</v:shape></w:pict></w:r>");
+}
+
+fn emit_vml_imagedata_effects(xml: &mut String, effects: BlipEffects) {
+    if effects.grayscale {
+        xml.push_str(" grayscale=\"t\"");
+    }
+    if let Some(c) = effects.contrast_fixed
+        && c != 65_536
+    {
+        let _ = write!(xml, " gain=\"{c}f\"");
+    }
+    if let Some(b) = effects.brightness_fixed
+        && b != 0
+    {
+        let _ = write!(xml, " blacklevel=\"{b}f\"");
+    }
+    if effects.bi_level {
+        xml.push_str(" bilevel=\"t\"");
+    }
 }
 
 fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
