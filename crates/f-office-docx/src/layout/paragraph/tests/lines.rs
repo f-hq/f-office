@@ -582,6 +582,31 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
 }
 
 #[test]
+fn centers_at_least_grid_text_between_its_exact_top_and_bottom_dots() {
+    // At 300 dpi on pitch = 312 twips (65 dots), a line of at least `min` without space after,
+    // whose minimum is taller than its one grid step. The text's exact top lies at
+    // `min - 65 + extra` and its exact bottom at `min - extra`, each rounded to the nearest dot;
+    // the rounded ascent and descent stand centered between those dots, a half dot down the
+    // page, and the descent never ends below the dot of the bottom of the minimum.
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let make = |min: u32, size: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{min}" w:lineRule="atLeast" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    // 10.5 pt: ascent 35 dots, descent 8.75 (9), extra 10.625. min = 402 twips (83.75 dots):
+    // top round(29.375) = 29, bottom 84 - 11 = 73, free 73 - 29 - 44 = 0 -> 29 + 35 = 64. The
+    // grown line's descent below the minimum's whole dots would give 84 - 19 = 65.
+    assert_eq!(make(402, 21), 364);
+    // 15.5 pt: ascent 51.667 (52), descent 12.917 (13), extra 0.208. min = 400 twips (83.333
+    // dots): top round(18.542) = 19, bottom 83 - 0 = 83, free -1 -> 19 + 52 = 71, but the
+    // descent would end on dot 84, below the minimum's dot 83, so 83 - 13 = 70.
+    assert_eq!(make(400, 31), 370);
+}
+
+#[test]
 fn drops_cell_end_after_autospacing_in_grid_line_box() {
     let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
     // At the end of a table cell under HTML automatic spacing, `afterAutospacing="1"` is dropped
