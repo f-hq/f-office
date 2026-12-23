@@ -12716,12 +12716,45 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
     );
 }
 
-#[test]
-fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_rings() {
+fn doughnut_percent_labels() -> SeriesLabels {
     use crate::chart::{
         DataLabelParts, DataLabelPosition, DataLabelText, DataLabelTextAlign, DataLabelTurn,
-        PercentMode, Series, SeriesFill, SeriesLabels, TextCaps,
+        PercentMode, TextCaps,
     };
+    SeriesLabels::Values(Box::new(DataLabelText {
+        position: DataLabelPosition::Default,
+        turn: DataLabelTurn::None,
+        size: 18,
+        font: FontRef::MinorLatin,
+        bold: false,
+        italic: false,
+        caps: TextCaps::None,
+        fill: None,
+        insets: Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: Length::ZERO,
+            bottom: Length::ZERO,
+        },
+        format: LabelFormat::all_digits(),
+        parts: DataLabelParts {
+            show_val: false,
+            percent: PercentMode::Integer,
+            ..DataLabelParts::default()
+        },
+        show_default: true,
+        point_formats: Vec::new(),
+        point_overrides: Vec::new(),
+        leader_lines: None,
+        box_look: None,
+        text_align: DataLabelTextAlign::default(),
+        manual_size: None,
+    }))
+}
+
+#[test]
+fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_rings() {
+    use crate::chart::{Series, SeriesFill};
     use f_office_drawingml::color::DrawColor;
     let blue = Rgb {
         r: 91,
@@ -12733,37 +12766,7 @@ fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_ring
         g: 125,
         b: 49,
     };
-    let pct_labels = || {
-        SeriesLabels::Values(Box::new(DataLabelText {
-            position: DataLabelPosition::Default,
-            turn: DataLabelTurn::None,
-            size: 18,
-            font: FontRef::MinorLatin,
-            bold: false,
-            italic: false,
-            caps: TextCaps::None,
-            fill: None,
-            insets: Edges {
-                left: Length::ZERO,
-                top: Length::ZERO,
-                right: Length::ZERO,
-                bottom: Length::ZERO,
-            },
-            format: LabelFormat::all_digits(),
-            parts: DataLabelParts {
-                show_val: false,
-                percent: PercentMode::Integer,
-                ..DataLabelParts::default()
-            },
-            show_default: true,
-            point_formats: Vec::new(),
-            point_overrides: Vec::new(),
-            leader_lines: None,
-            box_look: None,
-            text_align: DataLabelTextAlign::default(),
-            manual_size: None,
-        }))
-    };
+    let ring_fill = || SeriesFill::Points(vec![DrawColor::rgb(blue), DrawColor::rgb(orange)]);
     let mut chart = three_reds(ChartGroup::Doughnut {
         first_angle: 0,
         hole_size: 50,
@@ -12774,19 +12777,19 @@ fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_ring
     chart.title = None;
     chart.series = vec![
         Series {
-            fill: SeriesFill::Points(vec![DrawColor::rgb(blue), DrawColor::rgb(orange)]),
+            fill: ring_fill(),
             values: vec![Some(decimal("50")), Some(decimal("50"))],
             name: Some("Inner".into()),
-            labels: pct_labels(),
+            labels: doughnut_percent_labels(),
         },
         Series {
-            fill: SeriesFill::Points(vec![DrawColor::rgb(blue), DrawColor::rgb(orange)]),
+            fill: ring_fill(),
             values: vec![Some(decimal("0")), Some(decimal("0"))],
             name: Some("Spacer".into()),
-            labels: pct_labels(),
+            labels: doughnut_percent_labels(),
         },
         Series {
-            fill: SeriesFill::Points(vec![DrawColor::rgb(blue), DrawColor::rgb(orange)]),
+            fill: ring_fill(),
             values: vec![Some(decimal("50")), Some(decimal("50"))],
             name: Some("Outer".into()),
             labels: SeriesLabels::Hidden,
@@ -12812,24 +12815,14 @@ fn doughnut_all_zero_spacer_ring_preserves_band_and_paints_labels_above_all_ring
                 .0;
         },
     );
-    // 2 slices on ring 0 + 0 slices on all-zero ring 1 + 2 slices on ring 2 = 4 slice paths.
-    let last_slice = items
-        .iter()
-        .rposition(|it| matches!(it, Item::Path(p) if p.color == blue || p.color == orange))
-        .expect("slice paths drawn");
+    let is_slice = |it: &Item| matches!(it, Item::Path(p) if p.color == blue || p.color == orange);
+    let last_slice = items.iter().rposition(is_slice).expect("slice paths drawn");
     let first_glyph = items
         .iter()
         .position(|it| matches!(it, Item::Glyphs(_)))
         .expect("data labels drawn");
-    assert!(
-        first_glyph > last_slice,
-        "all doughnut labels must paint after every ring's slices"
-    );
-    let slice_paths = items
-        .iter()
-        .filter(|it| matches!(it, Item::Path(p) if p.color == blue || p.color == orange))
-        .count();
-    assert_eq!(slice_paths, 4, "all-zero spacer ring emits no slice paths");
+    assert!(first_glyph > last_slice);
+    assert_eq!(items.iter().filter(|it| is_slice(it)).count(), 4);
 }
 
 fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i64>) -> Vec<Item> {

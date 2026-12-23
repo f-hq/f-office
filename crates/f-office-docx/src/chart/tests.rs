@@ -4574,21 +4574,19 @@ fn reads_unequal_doughnut_rings_with_spacer_per_ring_outlines_and_leaders() {
     );
     // Ring 0 fills & legend outlines cover all 4 legend entries; ring 2 has its own 4 style outlines.
     assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 4));
-    assert_eq!(drawn.series_outlines.len(), 4);
-    assert!(drawn.series_outlines.iter().all(Option::is_some));
-    match &drawn.group {
-        ChartGroup::Doughnut { ring_outlines, .. } => {
-            assert_eq!(ring_outlines.len(), 3);
-            assert_eq!(ring_outlines[0].len(), 2);
-            assert_eq!(ring_outlines[2].len(), 4);
-            assert!(ring_outlines[2].iter().all(Option::is_some));
-        }
-        other => panic!("expected doughnut group, got {other:?}"),
-    }
-    match &drawn.series[0].labels {
-        SeriesLabels::Values(labels) => assert!(labels.leader_lines.is_some()),
-        other => panic!("expected values labels on ring 0, got {other:?}"),
-    }
+    assert_eq!(drawn.series_outlines.iter().flatten().count(), 4);
+    let ChartGroup::Doughnut { ring_outlines, .. } = &drawn.group else {
+        panic!("expected doughnut group");
+    };
+    assert_eq!(
+        ring_outlines.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![2, 2, 4]
+    );
+    assert_eq!(ring_outlines[2].iter().flatten().count(), 4);
+    assert!(matches!(
+        &drawn.series[0].labels,
+        SeriesLabels::Values(labels) if labels.leader_lines.is_some()
+    ));
     assert!(matches!(drawn.series[1].labels, SeriesLabels::Hidden));
 }
 

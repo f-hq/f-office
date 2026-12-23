@@ -532,8 +532,7 @@ impl DoughnutGroup {
                 let label_position = labels_node.map_or(DataLabelPosition::Default, |labels| {
                     DataLabelPosition::of(reader.doc, labels)
                 });
-                let leader_lines =
-                    labels_node.and_then(|labels| leader_lines_of(reader, labels));
+                let leader_lines = labels_node.and_then(|labels| leader_lines_of(reader, labels));
                 let series =
                     ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val");
                 DoughnutSeries {
@@ -861,6 +860,39 @@ struct DoughnutRings {
     first_categories: CategoryTexts,
 }
 
+/// Validated doughnut ring with drawn values before fills, outlines, and labels are resolved.
+struct PreparedDoughnutRing {
+    ring: DoughnutSeries,
+    values: Vec<Option<super::Decimal>>,
+}
+
+/// Validates every ring of `doughnut` and draws its cached values, returning the prepared rings
+/// and the widest ring's point count (`max_categories`).
+fn prepare_doughnut_rings(
+    series: Vec<DoughnutSeries>,
+    blanks: super::BlankPoints,
+    rules: PlotRules,
+) -> Result<(Vec<PreparedDoughnutRing>, usize), ChartReason> {
+    let mut prepared = Vec::with_capacity(series.len());
+    let mut max_categories = 0_usize;
+    for ring in series {
+        if ring.points.series_explosion > 0
+            || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
+        {
+            return Err(ChartReason::PieExplosion);
+        }
+        if !matches!(ring.series.labels, LabelMarkup::Hidden)
+            && !DOUGHNUT_LABEL_POSITIONS.contains(&ring.label_position)
+        {
+            return Err(ChartReason::PieLabels);
+        }
+        let values = ring.series.values.drawn((true, false, blanks), rules)?;
+        max_categories = max_categories.max(values.len());
+        prepared.push(PreparedDoughnutRing { ring, values });
+    }
+    Ok((prepared, max_categories))
+}
+
 /// Resolves every ring series of `doughnut` into drawn [`Series`] with per-point fills, returning
 /// the legend swatch outlines (from ring 0 across all `categories` entries), per-ring slice
 /// outlines, ring shadows and bevels, auto-fill flags, and ring 0's category names.
@@ -877,35 +909,7 @@ fn doughnut_series(
 ) -> Result<DoughnutRings, ChartReason> {
     let count = doughnut.series.len();
     let uniform = doughnut.uniform_colors;
-    let mut prepared = Vec::with_capacity(count);
-    let mut max_categories = 0_usize;
-    for ring in doughnut.series {
-        if ring.points.series_explosion > 0
-            || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
-        {
-            return Err(ChartReason::PieExplosion);
-        }
-        if !matches!(ring.series.labels, LabelMarkup::Hidden)
-            && !DOUGHNUT_LABEL_POSITIONS.contains(&ring.label_position)
-        {
-            return Err(ChartReason::PieLabels);
-        }
-        let values = ring.series.values.drawn((true, false, blanks), rules)?;
-        max_categories = max_categories.max(values.len());
-        prepared.push((
-            ring.series.name,
-            ring.series.categories,
-            ring.series.fill,
-            ring.series.fill_written,
-            ring.series.no_fill,
-            ring.series.shadow,
-            ring.series.bevel,
-            ring.series.labels,
-            ring.points,
-            ring.leader_lines,
-            values,
-        ));
-    }
+    let (prepared, max_categories) = prepare_doughnut_rings(doughnut.series, blanks, rules)?;
     let mut first_categories = None;
     let mut first_outlines = Vec::new();
     let mut ring_outlines = Vec::with_capacity(count);
@@ -913,58 +917,52 @@ fn doughnut_series(
     let mut shadows = Vec::with_capacity(count);
     let mut bevels = Vec::with_capacity(count);
     let mut auto_fills = Vec::with_capacity(count);
-    for (
-        index,
-        (
-            name,
-            categories,
-            fill,
-            fill_written,
-            no_fill,
-            shadow,
-            bevel,
-            mut label_markup,
-            points,
-            leader_lines,
-            values,
-        ),
-    ) in prepared.into_iter().enumerate()
-    {
+    for (index, PreparedDoughnutRing { mut ring, values }) in prepared.into_iter().enumerate() {
         let slice_count = values.len();
         let resolved_count = if index == 0 {
             max_categories
         } else {
             slice_count
         };
-        let style = doughnut_slice_style(palette, fill_written, uniform, index, count);
+        let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
         shadows.push(SeriesEffects::from_points(
-            shadow,
-            &points.fills,
+            ring.series.shadow,
+            &ring.points.fills,
             |p| p.index,
             |p| &p.shadow,
         ));
         bevels.push(SeriesEffects::from_points(
-            bevel,
-            &points.fills,
+            ring.series.bevel,
+            &ring.points.fills,
             |p| p.index,
             |p| &p.bevel,
         ));
-        auto_fills.push(SeriesAutoFills::of(fill_written, no_fill, &points.fills));
-        let fills = slice_fills(fill, points.fills, (resolved_count, style), warnings)?;
+        auto_fills.push(SeriesAutoFills::of(
+            ring.series.fill_written,
+            ring.series.no_fill,
+            &ring.points.fills,
+        ));
+        let fills = slice_fills(
+            ring.series.fill,
+            ring.points.fills,
+            (resolved_count, style),
+            warnings,
+        )?;
         if let LabelMarkup::Values {
             leader_lines: ref mut markup_leaders,
             ..
-        } = label_markup
+        } = ring.series.labels
             && markup_leaders.is_none()
         {
-            *markup_leaders = leader_lines.map(Box::new);
+            *markup_leaders = ring.leader_lines.map(Box::new);
         }
-        let labels = label_markup.drawn(
+        let labels = ring.series.labels.drawn(
             (&DOUGHNUT_LABEL_POSITIONS, true, false, true, rules),
             text,
             warnings,
         );
-        let outlines: Vec<Option<ShapeLook>> = points
+        let outlines: Vec<Option<ShapeLook>> = ring
+            .points
             .outlines
             .slices(resolved_count, |slice_idx| {
                 let palette = palette?;
@@ -979,7 +977,7 @@ fn doughnut_series(
             .map(|o| o.map(|slice| slice.look))
             .collect();
         if index == 0 {
-            first_categories = Some(categories);
+            first_categories = Some(ring.series.categories);
             ring_outlines.push(outlines.iter().take(slice_count).cloned().collect());
             first_outlines = outlines;
         } else {
@@ -988,7 +986,7 @@ fn doughnut_series(
         drawn.push(Series {
             fill: SeriesFill::Points(fills),
             values,
-            name,
+            name: ring.series.name,
             labels,
         });
     }
