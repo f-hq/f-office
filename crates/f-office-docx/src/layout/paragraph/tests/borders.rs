@@ -726,17 +726,22 @@ fn places_an_at_least_top_line_from_the_rounded_text_edge_in_a_header() {
     assert_eq!(text, exact_text);
 }
 
-/// The tops of the border lines on the side `side` (`top` or `bottom`), 0.75 pt with 3 pt of
-/// space, of a paragraph of single spacing whose line holds the text "h" at 11 pt and an inline
-/// shape `high` twips high, under `BorderTextEdge::Rounded` and `TallObjectBaseline::SingleBox`.
-fn tall_object_lines(side: &str, high: i64) -> Vec<i64> {
+/// The tops of the border lines on the side `side` (`top` or `bottom`), `eighths` of a point
+/// wide with `space` points of space, of a paragraph of single spacing whose line holds the text
+/// "h" at `size` half points and an inline shape `high` twips high, under
+/// `BorderTextEdge::Rounded` and `TallObjectBaseline::SingleBox`.
+fn tall_object_lines(
+    side: &str,
+    (eighths, space): (u32, u32),
+    (size, high): (u32, i64),
+) -> Vec<i64> {
     let target = crate::layout::testing::target_at(300, |p| {
         p.with_variant(crate::quirks::BorderTextEdge::Rounded)
             .with_variant(crate::quirks::TallObjectBaseline::SingleBox)
     });
     let shape = super::lines::black_box_run(high);
     let body = format!(
-        r#"<w:p><w:pPr><w:pBdr><w:{side} w:val="single" w:sz="6" w:space="3"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="22"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>h</w:t></w:r>{shape}</w:p>"#
+        r#"<w:p><w:pPr><w:pBdr><w:{side} w:val="single" w:sz="{eighths}" w:space="{space}"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>h</w:t></w:r>{shape}</w:p>"#
     );
     let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
     let mut tops: Vec<i64> = rects(&list, 0)
@@ -758,10 +763,21 @@ fn counts_a_taller_inline_object_as_the_ascent_of_its_line_at_the_rounded_text_e
     // of the shape's height, it would be 79, and the edges would lie 16 dots inside.
     // Bottom: the outer edge 300 + 109.792 + 15.625 rounds to 425; the text edge lies 15 dots
     // above it, and the line 12 dots below that, at 422.
-    assert_eq!(tall_object_lines("bottom", 483), [422]);
+    assert_eq!(tall_object_lines("bottom", (6, 3), (22, 483)), [422]);
     // Top: the text edge lies 15 dots below the body's top, and the line 12 + 3 dots above it,
     // at 300.
-    assert_eq!(tall_object_lines("top", 483), [300]);
+    assert_eq!(tall_object_lines("top", (6, 3), (22, 483)), [300]);
+}
+
+#[test]
+fn keeps_the_drawn_top_line_below_the_rounded_outer_edge_at_the_rounded_text_edge() {
+    // In dots of 0.24 pt: a border of 0.75 pt without space is 3.125 dots, 3 rounded and 3
+    // drawn. The shape of 483 twips is 100.625 dots high, and the text of the fake font at 14
+    // pt descends 11.667 dots, so the line is 112.292 dots high. Its height with the border,
+    // 115.417, rounds to 115; less the shape's 101 and the descent's 12, 2 is less than the 3
+    // dots that the drawn line takes. The text edge lies those 3 dots below the body's top at
+    // 300, and the line at 300, not one dot above the outer edge.
+    assert_eq!(tall_object_lines("top", (6, 0), (28, 483)), [300]);
 }
 
 /// The top of the bottom border line of 0.75 pt with 3 pt of space of a paragraph of the text

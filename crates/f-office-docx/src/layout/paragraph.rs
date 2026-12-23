@@ -3968,7 +3968,8 @@ impl Layout<'_> {
     /// Draws a paragraph's top border line from the rounded text edge below it, under
     /// `BorderTextEdge::Rounded`, above a first line of the box `size` that holds the room
     /// `held` of the paragraph's bottom border below its text: the place before the border
-    /// rounded to the nearest dot, plus the whole dots of [`Self::text_edge_room`], less
+    /// rounded to the nearest dot, plus the whole dots of [`Self::text_edge_room`], floored at
+    /// [`Self::drawn_room`] so that the drawn line never reaches above that rounded place, less
     /// the border's space and each of its lines and gaps rounded down to whole dots, a line or a
     /// gap at least one dot. It adds the border's width and space to the paragraph and returns
     /// the top and the bottom of the line as drawn.
@@ -3979,7 +3980,9 @@ impl Layout<'_> {
         border: Border,
     ) -> (Length, Length) {
         let rule = border.total_width() + border.space;
-        let room = self.text_edge_room(size, rule, TextEdgeSide::Top(held));
+        let room = self
+            .text_edge_room(size, rule, TextEdgeSide::Top(held))
+            .max(self.drawn_room(&self.drawn_parts(border), border));
         let edge = self.device.snap(self.y) + room;
         self.top_line_above(edge, props, border)
     }
@@ -4008,8 +4011,7 @@ impl Layout<'_> {
         let rule = border.total_width() + border.space;
         let edges = self.border_edges(props);
         let parts = self.drawn_parts(border);
-        let room = parts.iter().copied().sum::<Length>() + self.device.floor(border.space);
-        let top = edge - room;
+        let top = edge - self.drawn_room(&parts, border);
         let bottom = self.stacked_lines(&parts, edges, top, border);
         self.y += rule;
         (top, bottom)
@@ -4035,7 +4037,7 @@ impl Layout<'_> {
     ) -> Length {
         let rule = border.space + border.total_width();
         let parts = self.drawn_parts(border);
-        let drawn_room = parts.iter().copied().sum::<Length>() + self.device.floor(border.space);
+        let drawn_room = self.drawn_room(&parts, border);
         let room = self
             .text_edge_room(size, rule + after, TextEdgeSide::Bottom { below, above })
             .max(drawn_room);
@@ -4075,6 +4077,12 @@ impl Layout<'_> {
     /// gaps between them ([`Border::touches`]).
     fn drawn_parts(&self, border: Border) -> Vec<Length> {
         box_corners::drawn_parts_of(&self.device, border)
+    }
+
+    /// The whole dots that the drawn lines and gaps `parts` of `border` and its space rounded
+    /// down to whole dots take together, between its outer edge and its text edge.
+    fn drawn_room(&self, parts: &[Length], border: Border) -> Length {
+        parts.iter().copied().sum::<Length>() + self.device.floor(border.space)
     }
 
     /// The thickness of a paragraph border's line as drawn: rounded down to whole device dots,
