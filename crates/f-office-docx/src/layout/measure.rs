@@ -2186,13 +2186,15 @@ impl Layout<'_> {
             self.east_asian_word_wrap_off(&resolved.props, resolved.run.east_asian_script());
         let word_wrap_off_balance = word_wrap_off
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice;
-        let mut measured = self.measure_with_off_grid(
-            paragraph,
-            (base_run, resolved.lead_bases()),
-            behind,
-            (word_wrap_off_balance, resolved.props.flags().bidi),
-            &mut features,
-        );
+        let mut measured = self.with_quotes_of(&resolved.props, |layout| {
+            layout.measure_with_off_grid(
+                paragraph,
+                (base_run, resolved.lead_bases()),
+                behind,
+                (word_wrap_off_balance, resolved.props.flags().bidi),
+                &mut features,
+            )
+        });
         pieces.extend(std::mem::take(&mut measured.pieces));
         mark_label_runs(paragraph, pieces.get_mut(offset..).unwrap_or_default());
         if word_wrap_off {
@@ -2914,6 +2916,17 @@ impl Layout<'_> {
         } else {
             crate::lines::OverflowPunct::Hang
         }
+    }
+
+    /// What `measure` gives with the curly quotation marks of a paragraph of `props`
+    /// ([`crate::text::BlankQuotes`]). A paragraph inside this one, such as one of a text box,
+    /// sets its own.
+    fn with_quotes_of<T>(&mut self, props: &ParaProps, measure: impl FnOnce(&mut Self) -> T) -> T {
+        let quotes = crate::text::BlankQuotes::of(props.flags().word_wrap);
+        let outer = self.shaper.set_blank_quotes(quotes);
+        let measured = measure(self);
+        self.shaper.set_blank_quotes(outer);
+        measured
     }
 
     /// Whether `props` and the document's defaults activate Word's East Asian `w:wordWrap w:val="0"`
@@ -5967,6 +5980,9 @@ mod tests {
             &sections,
             Shaper::new(&EastAsianWidthFonts, &theme, &table, &shaper),
         );
+        layout.shaper.set_blank_quotes(crate::text::BlankQuotes::of(
+            paragraph.props.word_wrap.unwrap_or(true),
+        ));
         layout
             .measure(
                 paragraph,
@@ -6070,6 +6086,32 @@ mod tests {
         assert_eq!(glyphs_unhinted[0].advance, em);
         assert_eq!(glyphs_unhinted[2].advance, em);
         assert_eq!(glyphs_unhinted[4].advance, em);
+    }
+
+    #[test]
+    fn curly_quotes_of_the_high_ansi_font_kern_with_word_wrap_off() {
+        let em = f_office_units::Length::from_points(12).unwrap();
+        let half = em.div_toward_zero(2);
+        let advances = |word_wrap: &str, language: &str| -> Vec<_> {
+            let xml = format!(
+                concat!(
+                    r#"<w:hdr xmlns:w="{W}"><w:p><w:pPr>{wrap}</w:pPr><w:r><w:rPr>"#,
+                    r#"<w:rFonts w:ascii="MS Mincho" w:eastAsia="MS Mincho" w:hAnsi="MS Mincho"/>"#,
+                    r#"<w:kern w:val="2"/><w:sz w:val="24"/>"#,
+                    r#"<w:lang w:val="en-US" w:eastAsia="{language}"/></w:rPr>"#,
+                    r#"<w:t>”。</w:t></w:r></w:p></w:hdr>"#,
+                ),
+                W = W,
+                wrap = word_wrap,
+                language = language
+            );
+            let glyphs = measure_char_grid_glyphs(&xml, None);
+            glyphs.iter().map(|glyph| glyph.advance).collect()
+        };
+        let off = r#"<w:wordWrap w:val="0"/>"#;
+        assert_eq!(advances(off, "ja-JP"), [half, em]);
+        assert_eq!(advances("", "ja-JP"), [em, em]);
+        assert_eq!(advances(off, "zh-TW"), [em, em]);
     }
 
     #[test]

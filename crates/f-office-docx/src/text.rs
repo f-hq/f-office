@@ -1923,6 +1923,27 @@ enum FoundFace {
 
 type FindKey = (Option<String>, FaceStyle, Script);
 
+/// Which curly quotation marks (`‘’“”`) have the blank half of an East Asian mark, which kerning
+/// closes up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlankQuotes {
+    /// Those that the run's East Asian font draws.
+    EastAsian,
+    /// Those that its High-ANSI font draws too, in a paragraph with `w:wordWrap` off.
+    HighAnsiToo,
+}
+
+impl BlankQuotes {
+    /// The marks of a paragraph whose `w:wordWrap` is on or off.
+    pub(crate) const fn of(word_wrap: bool) -> Self {
+        if word_wrap {
+            Self::EastAsian
+        } else {
+            Self::HighAnsiToo
+        }
+    }
+}
+
 pub struct Shaper<'a> {
     fonts: &'a dyn Fonts,
     theme: &'a Theme,
@@ -1964,6 +1985,9 @@ pub struct Shaper<'a> {
     /// other than the Western `00` ([`Self::set_east_asian_default_in_use`]); true until the
     /// layout of a body finds otherwise.
     east_asian_default_in_use: bool,
+    /// The curly quotation marks that have a blank half in the paragraph that the shaper
+    /// measures ([`Self::set_blank_quotes`]).
+    blank_quotes: BlankQuotes,
     /// Sticky East Asian fallback family from the immediately preceding glyph in the current
     /// paragraph (paired with the primary East Asian face it fell back from), so consecutive
     /// glyphs missing from the primary face stay in that fallback font until a non-fallback glyph
@@ -2056,6 +2080,7 @@ impl<'a> Shaper<'a> {
             measure_pass: state.measure_pass,
             east_asian_default: state.east_asian_default,
             east_asian_default_in_use: state.east_asian_default_in_use,
+            blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
@@ -2240,6 +2265,7 @@ impl<'a> Shaper<'a> {
             measure_pass: MeasurePass::Line,
             east_asian_default: false,
             east_asian_default_in_use: true,
+            blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
@@ -4112,6 +4138,12 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Sets the curly quotation marks that have a blank half in the paragraph that the shaper
+    /// measures next, and returns those that stood before.
+    pub(crate) const fn set_blank_quotes(&mut self, quotes: BlankQuotes) -> BlankQuotes {
+        std::mem::replace(&mut self.blank_quotes, quotes)
+    }
+
     /// Assigns direction, East Asian language, font side, and punctuation half status to each
     /// measured glyph of a run, and places spaces beside split complex-script text on
     /// [`FontSide::Other`].
@@ -4161,6 +4193,19 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// The font side that decides whether `glyph` carries a blank half: the East Asian side for a
+    /// curly quotation mark of the High-ANSI font under [`BlankQuotes::HighAnsiToo`].
+    fn blank_mark_side(&self, glyph: &Glyph) -> FontSide {
+        if self.blank_quotes == BlankQuotes::HighAnsiToo
+            && matches!(glyph.side, FontSide::HighAnsi | FontSide::Other)
+            && matches!(glyph.ch, '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}')
+        {
+            FontSide::EastAsian
+        } else {
+            glyph.side
+        }
+    }
+
     /// Whether `glyph` carries no compressible East Asian punctuation blank half, either because
     /// its face uses proportional East Asian punctuation (`「` narrower than `一`) or because of
     /// its character, font side, advance, and East Asian script ([`lacks_punctuation_half`]).
@@ -4170,9 +4215,10 @@ impl<'a> Shaper<'a> {
         east_asian_language: Option<crate::props::EastAsianLanguage>,
         last_punct_face: &mut Option<(FaceIndex, bool)>,
     ) -> bool {
+        let side = self.blank_mark_side(glyph);
         let Some(entry) = self.faces().get(glyph.face) else {
             return lacks_punctuation_half(
-                (glyph.ch, glyph.side, glyph.advance),
+                (glyph.ch, side, glyph.advance),
                 east_asian_language,
                 self.settings.east_asian_script,
                 Length::ZERO,
@@ -4188,7 +4234,7 @@ impl<'a> Shaper<'a> {
         };
         proportional
             || lacks_punctuation_half(
-                (glyph.ch, glyph.side, glyph.advance),
+                (glyph.ch, side, glyph.advance),
                 east_asian_language,
                 self.settings.east_asian_script,
                 entry.size,
@@ -7435,7 +7481,8 @@ fn least_height(size: Length, need: Length) -> Length {
 ///   is explicitly non-East-Asian.
 /// - Curly quotation marks (`‘`, `’`, `“`, `”`) have a compressible blank half only when shaped on
 ///   the East Asian slot (`FontSide::EastAsian`), wider than half an em (full-width rather than a
-///   narrow proportional quote), and in Simplified Chinese or Japanese.
+///   narrow proportional quote), and in Simplified Chinese or Japanese. Under `w:wordWrap` off the
+///   caller passes the High-ANSI slot as the East Asian one ([`BlankQuotes::HighAnsiToo`]).
 /// - White lenticular brackets (`〖`, `〗`) have a blank half in Simplified Chinese only.
 /// - Double prime quotation marks (`〝`, `〞`) have a blank half in Traditional Chinese only.
 fn lacks_punctuation_half(
