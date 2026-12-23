@@ -86,11 +86,21 @@ pub(in crate::layout) struct LineBox {
     /// rounds the top of its steps and their height, and its steps part ([`GridPlace`],
     /// [`steps_top`]). Its baseline lies whole dots below that top. `None` for another line.
     pub(in crate::layout) grid_place: Option<GridPlace>,
+    /// On a line grid, where it lies in its steps with its ascent and descent rounded apart: how
+    /// far above its baseline, in whole dots, the nearest dot of the exact top of its single text
+    /// centered in its steps lies ([`grid_parts_line`]), which a line of at-least spacing whose
+    /// minimum is taller than its steps keeps with its text. `None` for another line.
+    pub(in crate::layout) centered_above: Option<Length>,
     /// Its fit room: how much taller its box is when the faces that its fit measures its glyphs
     /// with ([`crate::text::Glyph::fit_face`]) size it beside its own faces, which its
     /// paragraph adds below its last line without moving a line (`Layout::add_fit_room`).
     pub(in crate::layout) fit_room: Length,
 }
+
+/// A line's height and baseline on a line grid, where it lies in its steps ([`GridPlace`]) and
+/// how far above its baseline the top of its single text centered in them lies
+/// ([`LineBox::centered_above`]).
+type GridLine = (Length, Length, Option<GridPlace>, Option<Length>);
 
 /// Where a line lies in the steps of a line grid with its ascent and descent rounded apart
 /// ([`LineBox::grid_place`]).
@@ -563,7 +573,7 @@ impl Layout<'_> {
         ) {
             return short;
         }
-        let (mut height, mut baseline, mut grid_place) = self.on_grid(
+        let (mut height, mut baseline, mut grid_place, centered_above) = self.on_grid(
             line,
             rule,
             (ascent, descent),
@@ -582,6 +592,7 @@ impl Layout<'_> {
             ),
         );
         let whole_valid = whole.is_some() && !em_changed;
+        let centered_above = centered_above.filter(|_| !em_changed);
         self.assemble_line_box(
             line,
             props,
@@ -594,7 +605,7 @@ impl Layout<'_> {
                 text_height,
                 baseline,
                 rest,
-                grid_place,
+                (grid_place, centered_above),
                 fit_room,
                 turned_descent,
             ),
@@ -617,12 +628,12 @@ impl Layout<'_> {
             Length,
             Length,
         ),
-        (height, text_height, baseline, rest, grid_place, fit_room, turned_descent): (
+        (height, text_height, baseline, rest, (grid_place, centered_above), fit_room, turned_descent): (
             Length,
             Length,
             Length,
             i64,
-            Option<GridPlace>,
+            (Option<GridPlace>, Option<Length>),
             Length,
             Length,
         ),
@@ -655,6 +666,7 @@ impl Layout<'_> {
             centered: self.centered_face(line, props, excess, grid_place.is_some(), turned_descent),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
+            centered_above,
             fit_room,
         }
     }
@@ -883,19 +895,20 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after, depth): (Length, Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         let Some(pitch) = self.grid_pitch else {
-            return (height, baseline, None);
+            return (height, baseline, None, None);
         };
         if let Some((obj_ascent, obj_descent)) =
             self.grid_object_alone_box(line, rule, descent, depth)
         {
-            return on_grid_object_alone(
+            let (height, baseline, place) = on_grid_object_alone(
                 rule,
                 pitch,
                 (obj_ascent, obj_descent),
                 (height, baseline),
             );
+            return (height, baseline, place, None);
         }
         match rule {
             LineSpacing::Auto(n) => self.on_grid_auto(
@@ -912,7 +925,7 @@ impl Layout<'_> {
                 (excess, after),
                 (height, baseline, rest),
             ),
-            LineSpacing::Exact(_) => (height, baseline, None),
+            LineSpacing::Exact(_) => (height, baseline, None, None),
         }
     }
 
@@ -949,7 +962,7 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         // The count of whole pitches that a length fills, rounded up.
         let steps = |length: Length| (length.units() + pitch.units() - 1) / pitch.units();
         let rounded = (n == LINE && excess <= Length::ZERO)
@@ -974,7 +987,12 @@ impl Layout<'_> {
             )
         } else if n == LINE || excess > Length::ZERO {
             let grown = pitch * steps(height).max(1);
-            (grown, baseline + (grown - height).div_toward_zero(2), None)
+            (
+                grown,
+                baseline + (grown - height).div_toward_zero(2),
+                None,
+                None,
+            )
         } else {
             let text = ascent + descent;
             let multiplied = times_lines(pitch, n);
@@ -995,7 +1013,7 @@ impl Layout<'_> {
             }
             let baseline = text_baseline(&self.device, (ascent, descent), n, after > Length::ZERO)
                 + (grown - text).div_toward_zero(2);
-            (grown, baseline, None)
+            (grown, baseline, None, None)
         }
     }
 
@@ -1011,7 +1029,7 @@ impl Layout<'_> {
         (ascent, descent): (Length, Length),
         (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
-    ) -> (Length, Length, Option<GridPlace>) {
+    ) -> GridLine {
         let text = ascent + descent;
         let natural = if excess <= Length::ZERO && min > text && height == min {
             (
@@ -1022,11 +1040,13 @@ impl Layout<'_> {
         } else {
             (height, baseline, rest)
         };
-        let (grown, grid_base, grid_place) =
+        let (grown, grid_base, grid_place, centered_above) =
             self.on_grid_auto(LINE, pitch, (ascent, descent), (excess, after), natural);
         if min <= grown {
-            return (grown, grid_base, grid_place);
+            return (grown, grid_base, grid_place, centered_above);
         }
+        // Below the room that the minimum adds above the steps, the text keeps the top that it
+        // has in them, `centered_above` above its baseline.
         if let Some(GridPlace { ties, .. }) = grid_place {
             if after > Length::ZERO {
                 let (_, steps, _, after_parts, extra) = grid_box_parts(
@@ -1045,14 +1065,19 @@ impl Layout<'_> {
                     nearest_dots(&self.device, min_parts + after_parts)
                         - nearest_dots(&self.device, extra + after_parts),
                 ) - below;
-                return (min, from_top.max(from_bottom), None);
+                return (min, from_top.max(from_bottom), None, centered_above);
             }
             let grown_dots = self.device.dots(self.device.count(grown, ties.pitch()));
             let grid_descent = grown_dots - grid_base;
-            (min, self.device.snap(min) - grid_descent, None)
+            (
+                min,
+                self.device.snap(min) - grid_descent,
+                None,
+                centered_above,
+            )
         } else {
             let grid_descent = grown - grid_base;
-            (min, min - grid_descent, None)
+            (min, min - grid_descent, None, None)
         }
     }
 
@@ -2546,6 +2571,7 @@ impl Layout<'_> {
             twips: height_twips(&self.device, height, 0),
             centered: self.centered_face(line, props, Length::ZERO, false, Length::ZERO),
             grid_place: None,
+            centered_above: None,
             fit_room: Length::ZERO,
         })
     }
@@ -3220,18 +3246,20 @@ fn grid_box_parts(
 /// what the steps' effective rounded height adds to the rounded `parts`, a half away from zero,
 /// below the top's dot. When `after > 0`, the effective steps height in whole dots holds `after` in
 /// the grid box: `round(steps + after) - (round(extra + after) - round(extra))`, reducing
-/// identically to `whole` when `after == 0`.
+/// identically to `whole` when `after == 0`. It also gives how far above that baseline the nearest
+/// dot of the exact top of its single text, centered in its exact steps, lies below the top's dot
+/// ([`LineBox::centered_above`]).
 fn grid_parts_line(
     device: &Device,
     (pitch, rule, grown): (Length, LineSpacing, Length),
     (height, rest, after): (Length, i64, Length),
     (above, parts): (Length, Length),
     ties: GridTies,
-) -> (Length, Length, Option<GridPlace>) {
+) -> GridLine {
     let whole = device.count(grown, ties.pitch());
+    let (_, steps, _, after_parts, centered_top) =
+        grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
     let eff_whole = if after > Length::ZERO {
-        let (_, steps, _, after_parts, centered_top) =
-            grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
         nearest_dots(device, steps + after_parts)
             - (nearest_dots(device, centered_top + after_parts)
                 - nearest_dots(device, centered_top))
@@ -3240,6 +3268,9 @@ fn grid_parts_line(
     };
     let added = device.dots(eff_whole) - parts;
     let baseline = above + device.snap_half_away(added.div_toward_zero(2));
+    // The single text centered in the steps has its exact top half of what the steps add to it
+    // below their top.
+    let centered_above = baseline - device.dots(nearest_dots(device, centered_top));
     let parts = steps_parts(
         device,
         (pitch, rule, grown, whole),
@@ -3255,6 +3286,7 @@ fn grid_parts_line(
             eff_whole,
             parts,
         }),
+        Some(centered_above),
     )
 }
 

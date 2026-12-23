@@ -1267,6 +1267,7 @@ pub(super) fn plain_line_box(
         twips: None,
         centered: None,
         grid_place: None,
+        centered_above: None,
         fit_room: Length::ZERO,
     }
 }

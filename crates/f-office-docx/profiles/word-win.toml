@@ -998,6 +998,12 @@ value = "PartsRounded"
 [quirks.GridMultipleLine]
 value = "PartsRounded"
 
+# The band of run highlights and run shading on a line of a line grid that is not of exact
+# spacing starts at the nearest dot of the exact top of the line's single text centered in its
+# steps, and ends at its rounded descent below its baseline.
+[quirks.GridBandTop]
+value = "CenteredText"
+
 # The top of a line's box on a line grid, above its paragraph's space before, takes the dot
 # nearest to the sum that the device adds down the page in whole 1/4096 pt (the top margin, each
 # length of whole twips and each line of whole steps above, in a table cell with the move of its

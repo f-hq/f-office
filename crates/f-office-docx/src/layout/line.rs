@@ -1759,8 +1759,11 @@ impl Layout<'_> {
     ///   baseline `base` as `(base - (snap(single) - snap(descent)), base + snap(descent))`, so
     ///   extra spacing above (`atLeast`) or below (`auto > 1` / `after`) stays outside the band
     ///   while inheriting the baseline's exact box-top rounding.
-    /// - On a document line grid, fills the exact line box under `Exact` spacing as above, and
-    ///   keeps the text band around the drawn baseline `base` under every other spacing.
+    /// - On a document line grid, fills the exact line box under `Exact` spacing as above. Under
+    ///   every other spacing, keeps the text band's bottom, its snapped descent below the drawn
+    ///   baseline `base`, and starts at the top that the target gives
+    ///   ([`decisions::grid_band_above`]): the text band's top, or the nearest dot of the top of
+    ///   the line's single text centered in its grid steps.
     fn highlight_band(
         &self,
         line: &Line,
@@ -1771,7 +1774,14 @@ impl Layout<'_> {
     ) -> (Length, Length) {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         if self.grid_pitch.is_some() && !matches!(rule, LineSpacing::Exact(_)) {
-            return self.line_text_band(line, size, base);
+            let (top, bottom) = self.line_text_band(line, size, base);
+            let object_above = base - self.device.snap(base - self.line_object_ascent(line));
+            let above = decisions::grid_band_above(
+                &self.context.quirks,
+                (base - top, object_above),
+                size.centered_above,
+            );
+            return (base - above, bottom);
         }
         let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
         let spaced =

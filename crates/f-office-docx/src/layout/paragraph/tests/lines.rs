@@ -11,7 +11,7 @@ use crate::layout::testing::{
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
+    GridBandTop, GridMultipleLine, GridPitchUnit, GridSingleLine, GridStepsTop, NoBreakSpaceShare,
     TwipLengthUnit,
 };
 
@@ -2482,6 +2482,39 @@ fn fills_the_exact_line_box_with_the_highlight_band_also_on_a_line_grid() {
         "single",
     ));
     assert_eq!(single[0].height, off_grid[0].height);
+}
+
+#[test]
+fn starts_the_band_of_a_grid_line_at_its_centered_text_top_where_the_target_does() {
+    // A single line of the fake font at 10 pt (33.333 dots above the baseline and 8.333 below,
+    // a text of 41.667) on a grid of 317 twips, 66.042 dots: its parts, 33 and 8, leave 25 of
+    // the steps' 66 dots, so its baseline lies 33 + 13 below the steps' top. Its text centered
+    // in the steps has its exact top 12.188 dots below that top, on dot 12: the band starts 34
+    // dots above the baseline where the target starts it at that top, and 33, the top of the
+    // text band, where it does not. Its bottom stays the 8 dots of the descent below.
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{}</w:p>{}"#,
+        styled_run(r#"<w:sz w:val="20"/><w:highlight w:val="yellow"/>"#, "a"),
+        grid_section(317)
+    );
+    for (variant, above) in [(GridBandTop::TextBand, 33), (GridBandTop::CenteredText, 34)] {
+        let target = on_base_with(|profile| {
+            profile
+                .with_variant(TwipLengthUnit::Nearest4096ths)
+                .with_variant(GridSingleLine::PartsRounded)
+                .with_variant(variant)
+        });
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        let baseline = at(&list, 'a').1 * DOT;
+        let band = page_rect_items(&list);
+        assert_eq!(band.len(), 1, "{variant:?}");
+        assert_eq!(baseline - band[0].y.units(), above * DOT, "{variant:?}");
+        assert_eq!(
+            band[0].y.units() + band[0].height.units() - baseline,
+            8 * DOT,
+            "{variant:?}"
+        );
+    }
 }
 
 #[test]

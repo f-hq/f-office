@@ -522,6 +522,11 @@ value = "Middle"
 [quirks.GridMultipleLine]
 value = "Middle"
 
+# The band of run highlights and run shading on a line of a line grid starts at the line's
+# rounded ascent above its baseline, the top of its text band.
+[quirks.GridBandTop]
+value = "TextBand"
+
 # The top of a line's steps on a line grid takes the nearest dot of its exact place, a half down
 # the page where fixed-point points hold the pitch exactly, else up.
 [quirks.GridStepsTop]
