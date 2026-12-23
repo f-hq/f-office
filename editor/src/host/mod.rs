@@ -31,9 +31,9 @@ use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
-    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, EditorShell,
-    FindStatus, FolderListing, FontChoices, PageStatus, RecentDocument, UpdateMode, UpdatePillKind,
-    WordCountStatus, bind_keys,
+    AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
+    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, RecentDocument,
+    UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -228,6 +228,22 @@ pub trait AppHost: DocHost + 'static {
     /// Desktop About, Updates & What's New dialog snapshot.
     fn about_updates_snapshot(&self, _cx: &App) -> AboutUpdatesSnapshot {
         AboutUpdatesSnapshot::default()
+    }
+
+    /// The desktop account for the header's account control, `None` on web.
+    fn account_state(&self, _cx: &App) -> Option<AccountState> {
+        None
+    }
+
+    /// Carries out an action of the desktop account control.
+    fn account_action(
+        &mut self,
+        _action: AccountAction,
+        _window: &mut Window,
+        _cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
     }
 
     /// Persists a new desktop [`UpdateMode`].
@@ -1052,6 +1068,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             auto_save: self.host.auto_save_enabled(),
             agents: self.host.live_agent_count(cx),
             update_pill: self.host.update_pill(cx),
+            account: self.host.account_state(cx),
             drawing_font: format
                 .font_family
                 .as_deref()
@@ -1242,6 +1259,16 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn take_pending_whats_new(&mut self, cx: &mut Context<Self>) -> bool {
         self.host.take_pending_whats_new(cx)
+    }
+
+    fn account_action(
+        &mut self,
+        action: AccountAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.account_action(action, window, cx);
+        cx.notify();
     }
 }
 

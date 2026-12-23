@@ -1,0 +1,1143 @@
+//! The desktop app's sign-in to an f-office.org account, and the calls that it makes with the
+//! session (RFC 7636 PKCE with `S256`, RFC 8252 loopback redirect).
+//!
+//! A sign-in starts a [`SignInAttempt`]: a random PKCE verifier, its `S256` challenge, a random
+//! `state` and the redirect that the browser hands the one-time sign-in code back by: the
+//! `f-office://auth/callback` deep link where the system knows the scheme, else a
+//! [`LoopbackCallback`] on `127.0.0.1`, else none (the user pastes the code). The app opens
+//! [`SignInAttempt::authorize_url`] in the system browser, which signs in on f-office.org and
+//! hands back the code; [`exchange_code`] trades the code and the verifier for a session token,
+//! which every later call sends as `Authorization: Bearer`.
+//!
+//! The HTTP calls run the system's `curl` with its whole request (the URL, the headers and the
+//! body) on its standard input as a `curl` config, so that no token, code or verifier is ever on
+//! a command line, which other users of the machine can read. Nothing here logs a secret: the
+//! secret types print `..` in place of their value.
+
+use std::fmt;
+use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use super::ipc::{CloudHandle, DeepLink, parse_deep_link};
+
+/// The environment variable that points the app at another f-office.org origin, such as a local
+/// or staging server for tests.
+pub const APP_ORIGIN_ENV: &str = "F_OFFICE_APP_ORIGIN";
+
+/// The origin of f-office.org.
+pub const DEFAULT_APP_ORIGIN: &str = "https://f-office.org";
+
+/// The redirect of a sign-in through the `f-office://` deep link.
+pub const SCHEME_REDIRECT_URI: &str = "f-office://auth/callback";
+
+/// The redirect of a sign-in whose code the user pastes into the app.
+pub const MANUAL_REDIRECT_URI: &str = "urn:ietf:wg:oauth:2.0:oob";
+
+/// How long a sign-in waits for its callback before it is refused.
+pub const SIGN_IN_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// How long the loopback listener of a sign-in waits for the browser.
+pub const LOOPBACK_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// The most bytes of a Drive file that the app downloads.
+pub const MAX_CLOUD_FILE_BYTES: usize = 32 * 1024 * 1024;
+
+/// The prefix of a desktop session token.
+const SESSION_TOKEN_PREFIX: &str = "fo_sess_";
+
+/// The prefix of a one-time sign-in code.
+const SIGN_IN_CODE_PREFIX: &str = "fo_dcode_";
+
+/// The fewest and most base64url characters after a token's or a code's prefix.
+const SECRET_BODY_LEN: std::ops::RangeInclusive<usize> = 22..=128;
+
+/// The most bytes of a JSON answer of the API.
+const MAX_JSON_BYTES: usize = 256 * 1024;
+
+/// The most seconds that one HTTP call may take.
+const HTTP_TIMEOUT_SECS: u32 = 30;
+
+/// The most characters of a device label, as the server keeps it.
+const MAX_DEVICE_LABEL_CHARS: usize = 80;
+
+/// The random bytes of a PKCE verifier and of a state (43 base64url characters each).
+const RANDOM_BYTES: usize = 32;
+
+/// The most bytes of the request line and headers that the loopback listener reads.
+const MAX_LOOPBACK_REQUEST_BYTES: u64 = 8 * 1024;
+
+/// How long the loopback listener waits for the browser's request on one connection.
+const LOOPBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the loopback listener sleeps between looks for a new connection.
+const LOOPBACK_POLL: Duration = Duration::from_millis(50);
+
+/// The MIME type of a Word document (`.docx`).
+const DOCX_MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/// Why a step of the sign-in or a call with the session did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuthError {
+    /// The server could not be reached, or `curl` could not run.
+    Network(String),
+    /// The system gave no random bytes.
+    Random(String),
+    /// The server refused the sign-in code: it is wrong, used, expired or of another sign-in.
+    CodeRejected,
+    /// The callback came with no sign-in waiting, with another sign-in's state, or after
+    /// [`SIGN_IN_TTL`].
+    CallbackRejected,
+    /// The session token is no longer valid: it was revoked, it expired or it is unknown.
+    SessionEnded,
+    /// The server has no such file for this user, or keeps it from them.
+    FileUnavailable,
+    /// The file is not a Word document.
+    NotWordFile,
+    /// The server refused the request for another reason, with its HTTP status.
+    Refused(u16),
+    /// The server's answer did not hold what the contract promises.
+    BadAnswer(String),
+}
+
+impl fmt::Display for AuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Network(detail) => write!(f, "cannot reach the server: {detail}"),
+            Self::Random(detail) => write!(f, "the system gave no random bytes: {detail}"),
+            Self::CodeRejected => f.write_str("the server refused the sign-in code"),
+            Self::CallbackRejected => f.write_str("the sign-in link matches no waiting sign-in"),
+            Self::SessionEnded => f.write_str("the session has ended"),
+            Self::FileUnavailable => f.write_str("the file is not available"),
+            Self::NotWordFile => f.write_str("the file is not a Word document"),
+            Self::Refused(status) => write!(f, "the server refused the request (HTTP {status})"),
+            Self::BadAnswer(detail) => write!(f, "the server's answer is not valid: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+/// Whether `value` holds only the characters of base64url without padding.
+fn is_base64url(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Whether `value` is `prefix` followed by base64url characters of an allowed length.
+fn has_secret_form(value: &str, prefix: &str) -> bool {
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|body| SECRET_BODY_LEN.contains(&body.len()) && is_base64url(body))
+}
+
+/// Compares two byte strings in a time that does not depend on where they first differ.
+#[must_use]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The base64url character of the 6-bit value `value`.
+fn base64url_char(value: u32) -> char {
+    let byte = match value & 0x3f {
+        v @ 0..=25 => b'A' + v as u8,
+        v @ 26..=51 => b'a' + (v - 26) as u8,
+        v @ 52..=61 => b'0' + (v - 52) as u8,
+        62 => b'-',
+        _ => b'_',
+    };
+    char::from(byte)
+}
+
+/// Encodes `bytes` as base64url without padding (RFC 4648, section 5).
+#[must_use]
+pub fn base64url(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let group = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+        for index in 0..=chunk.len() {
+            out.push(base64url_char(group >> (18 - 6 * index)));
+        }
+    }
+    out
+}
+
+/// `RANDOM_BYTES` random bytes of the system's random source, as base64url.
+fn random_base64url() -> Result<String, AuthError> {
+    let mut bytes = [0u8; RANDOM_BYTES];
+    getrandom::fill(&mut bytes).map_err(|err| AuthError::Random(err.to_string()))?;
+    Ok(base64url(&bytes))
+}
+
+/// The `S256` PKCE challenge of `verifier`: base64url of its SHA-256 (RFC 7636, section 4.2).
+#[must_use]
+pub fn s256_challenge(verifier: &str) -> String {
+    base64url(&Sha256::digest(verifier.as_bytes()))
+}
+
+/// Percent-encodes `value` for a URL's query: every byte other than the unreserved characters
+/// of RFC 3986.
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A secret text whose `Debug` output leaves its value out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// The secret's value, for the one place that sends or stores it.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+/// A desktop session token: `fo_sess_` and base64url characters.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionToken(Secret);
+
+impl SessionToken {
+    /// Takes `raw` as a session token when it has the token's form.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        has_secret_form(raw, SESSION_TOKEN_PREFIX).then(|| Self(Secret(raw.to_owned())))
+    }
+
+    /// The token's value, for the one place that sends or stores it.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        self.0.expose()
+    }
+}
+
+impl fmt::Debug for SessionToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SessionToken(..)")
+    }
+}
+
+/// A one-time sign-in code: `fo_dcode_` and base64url characters, as the callback brings it or
+/// the user pastes it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignInCode(Secret);
+
+impl SignInCode {
+    /// Takes `raw`, without the spaces around it, as a sign-in code when it has the code's form.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        has_secret_form(raw, SIGN_IN_CODE_PREFIX).then(|| Self(Secret(raw.to_owned())))
+    }
+
+    /// The code's value, for the one request that sends it.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        self.0.expose()
+    }
+}
+
+impl fmt::Debug for SignInCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SignInCode(..)")
+    }
+}
+
+/// The origin of the f-office.org server that the app signs in to: `https://` and a host, or
+/// `http://` and a loopback host for local tests, with no path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppOrigin(String);
+
+impl AppOrigin {
+    /// Takes `raw`, without a trailing `/`, as an origin when it has an origin's form.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim().trim_end_matches('/');
+        let (scheme, authority) = trimmed.split_once("://")?;
+        let authority_ok = !authority.is_empty()
+            && authority.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+            });
+        if !authority_ok {
+            return None;
+        }
+        let host = authority
+            .rsplit_once(':')
+            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(authority, |(host, _)| host);
+        let allowed = match scheme {
+            "https" => true,
+            "http" => matches!(host, "127.0.0.1" | "localhost" | "[::1]"),
+            _ => false,
+        };
+        allowed.then(|| Self(format!("{scheme}://{authority}")))
+    }
+
+    /// The origin that `env` names in [`APP_ORIGIN_ENV`], or f-office.org when it names none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the variable's value when it is set and is no valid origin.
+    pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        match env(APP_ORIGIN_ENV).filter(|value| !value.trim().is_empty()) {
+            Some(value) => Self::parse(&value).ok_or(value),
+            None => Ok(Self(DEFAULT_APP_ORIGIN.to_owned())),
+        }
+    }
+
+    /// The URL of `path` (which starts with `/`) at this origin.
+    #[must_use]
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.0)
+    }
+
+    /// The origin's text, such as `https://f-office.org`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Where the browser hands the sign-in code back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Redirect {
+    /// The `f-office://auth/callback` deep link, for an app whose scheme the system knows.
+    Scheme,
+    /// `http://127.0.0.1:<port>/callback`, which a [`LoopbackCallback`] listens on.
+    Loopback(u16),
+    /// No redirect: the user copies the code from the browser and pastes it into the app.
+    Manual,
+}
+
+impl Redirect {
+    /// The `redirect_uri` of the sign-in, which the start URL and the exchange both send.
+    #[must_use]
+    pub fn uri(self) -> String {
+        match self {
+            Self::Scheme => SCHEME_REDIRECT_URI.to_owned(),
+            Self::Loopback(port) => format!("http://127.0.0.1:{port}/callback"),
+            Self::Manual => MANUAL_REDIRECT_URI.to_owned(),
+        }
+    }
+}
+
+/// One sign-in that waits for its code: the PKCE verifier, the state and the redirect, and when
+/// it started.
+#[derive(Debug)]
+pub struct SignInAttempt {
+    verifier: Secret,
+    state: Secret,
+    redirect: Redirect,
+    started: Instant,
+}
+
+impl SignInAttempt {
+    /// Starts a sign-in at `now` with fresh random values and the redirect `redirect`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::Random`] when the system gives no random bytes.
+    pub fn start(redirect: Redirect, now: Instant) -> Result<Self, AuthError> {
+        Ok(Self::with_values(
+            random_base64url()?,
+            random_base64url()?,
+            redirect,
+            now,
+        ))
+    }
+
+    fn with_values(verifier: String, state: String, redirect: Redirect, now: Instant) -> Self {
+        Self {
+            verifier: Secret(verifier),
+            state: Secret(state),
+            redirect,
+            started: now,
+        }
+    }
+
+    /// The sign-in's state, which the callback must bring back unchanged.
+    #[must_use]
+    pub fn state(&self) -> &Secret {
+        &self.state
+    }
+
+    /// The sign-in's PKCE verifier.
+    #[must_use]
+    pub fn verifier(&self) -> &Secret {
+        &self.verifier
+    }
+
+    /// The `S256` challenge of the sign-in's verifier.
+    #[must_use]
+    pub fn challenge(&self) -> String {
+        s256_challenge(self.verifier.expose())
+    }
+
+    /// Where the browser hands the code back.
+    #[must_use]
+    pub fn redirect(&self) -> Redirect {
+        self.redirect
+    }
+
+    /// The same sign-in with the redirect `redirect`: a loopback sign-in knows its port only once
+    /// its listener listens for the sign-in's state.
+    #[must_use]
+    pub fn with_redirect(mut self, redirect: Redirect) -> Self {
+        self.redirect = redirect;
+        self
+    }
+
+    /// Whether the sign-in is older than [`SIGN_IN_TTL`] at `now`.
+    #[must_use]
+    pub fn is_expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started) > SIGN_IN_TTL
+    }
+
+    /// The page of `origin` that the system browser opens to sign in, with the challenge, the
+    /// state, the redirect and the device's label.
+    #[must_use]
+    pub fn authorize_url(&self, origin: &AppOrigin, device_label: &str) -> String {
+        format!(
+            "{}?code_challenge={}&code_challenge_method=S256&state={}&redirect_uri={}&device_label={}",
+            origin.url("/auth/desktop"),
+            self.challenge(),
+            self.state.expose(),
+            percent_encode(&self.redirect.uri()),
+            percent_encode(&clean_device_label(device_label)),
+        )
+    }
+
+    /// Checks a callback's `state` at `now`: it must equal the sign-in's state, compared in
+    /// constant time, and the sign-in must not be expired.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::CallbackRejected`] otherwise.
+    pub fn accept_callback(&self, state: &str, now: Instant) -> Result<(), AuthError> {
+        if self.is_expired(now)
+            || !constant_time_eq(state.as_bytes(), self.state.expose().as_bytes())
+        {
+            return Err(AuthError::CallbackRejected);
+        }
+        Ok(())
+    }
+}
+
+/// `label` with only printable characters, at most [`MAX_DEVICE_LABEL_CHARS`] of them.
+fn clean_device_label(label: &str) -> String {
+    label
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_DEVICE_LABEL_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// The label of this device in the user's list of sessions, such as `F-Office Desktop (macOS)`.
+#[must_use]
+pub fn device_label() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        other => other,
+    };
+    format!("F-Office Desktop ({os})")
+}
+
+/// The account of the signed-in user, as the API gives it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AccountUser {
+    /// The user's ID.
+    #[serde(default)]
+    pub id: String,
+    /// The user's name, which can be empty.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// The user's email address, if the account has one.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// The URL of the user's picture, if the account has one.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+/// A session that a sign-in made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    /// The session token.
+    pub token: SessionToken,
+    /// When the session ends, as the server wrote it.
+    pub expires_at: Option<String>,
+    /// The signed-in user.
+    pub user: AccountUser,
+}
+
+/// A file of the user's Drive, downloaded.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CloudFile {
+    /// The file's name, such as `Plan.docx`.
+    pub name: String,
+    /// The file's bytes.
+    pub bytes: Vec<u8>,
+}
+
+impl fmt::Debug for CloudFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloudFile")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// One HTTP request of the API.
+struct Request<'a> {
+    method: &'a str,
+    url: String,
+    bearer: Option<&'a SessionToken>,
+    json: Option<String>,
+    max_bytes: usize,
+}
+
+/// The status and the body of an HTTP answer.
+struct Reply {
+    status: u16,
+    body: Vec<u8>,
+}
+
+/// `value` as a double-quoted `curl` config string.
+fn curl_config_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The `curl` config of `request`: its URL, method, headers and body.
+fn curl_config(request: &Request<'_>) -> String {
+    let mut lines = vec![
+        format!("url = {}", curl_config_string(&request.url)),
+        format!("request = {}", curl_config_string(request.method)),
+        format!(
+            "header = {}",
+            curl_config_string("Accept: application/json")
+        ),
+    ];
+    if let Some(token) = request.bearer {
+        let header = format!("Authorization: Bearer {}", token.expose());
+        lines.push(format!("header = {}", curl_config_string(&header)));
+    }
+    if let Some(json) = &request.json {
+        let header = "Content-Type: application/json";
+        lines.push(format!("header = {}", curl_config_string(header)));
+        lines.push(format!("data-binary = {}", curl_config_string(json)));
+    }
+    let mut config = lines.join("\n");
+    config.push('\n');
+    config
+}
+
+/// Runs `request` with the system's `curl`, which reads the request from its standard input.
+/// Redirects are not followed, so the session token goes to the origin alone.
+fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
+    let max_size = request.max_bytes.to_string();
+    let timeout = HTTP_TIMEOUT_SECS.to_string();
+    let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
+    let mut child = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https,http",
+            "--max-time",
+            &timeout,
+            "--max-filesize",
+            &max_size,
+            "--user-agent",
+            &user_agent,
+            "--write-out",
+            "\n%{http_code}",
+            "--config",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| AuthError::Network(format!("could not run curl: {err}")))?;
+    let config = curl_config(request);
+    // The standard input closes when the write ends, and curl is waited for in every case.
+    let written = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(config.as_bytes()));
+    let output = child
+        .wait_with_output()
+        .map_err(|err| AuthError::Network(format!("curl did not finish: {err}")))?;
+    if let Some(Err(err)) = written {
+        return Err(AuthError::Network(format!(
+            "could not write to curl: {err}"
+        )));
+    }
+    let stdout = output.stdout;
+    let split = stdout.iter().rposition(|&b| b == b'\n');
+    let (body, status) = match split {
+        Some(at) => (
+            stdout.get(..at).unwrap_or_default(),
+            stdout.get(at + 1..).unwrap_or_default(),
+        ),
+        None => (<&[u8]>::default(), stdout.as_slice()),
+    };
+    let status = std::str::from_utf8(status)
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+    if !output.status.success() || status == 0 {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let detail = if stderr.is_empty() {
+            format!("curl exited with {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(AuthError::Network(detail));
+    }
+    if body.len() > request.max_bytes {
+        return Err(AuthError::BadAnswer(format!(
+            "the answer is larger than {} bytes",
+            request.max_bytes
+        )));
+    }
+    Ok(Reply {
+        status,
+        body: body.to_vec(),
+    })
+}
+
+/// Reads a JSON answer.
+fn parse_json<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<T, AuthError> {
+    serde_json::from_slice(&reply.body).map_err(|err| AuthError::BadAnswer(err.to_string()))
+}
+
+/// The body of the code exchange.
+#[derive(Serialize)]
+struct ExchangeBody<'a> {
+    code: &'a str,
+    code_verifier: &'a str,
+    redirect_uri: String,
+    device_label: String,
+}
+
+/// The answer of the code exchange.
+#[derive(Deserialize)]
+struct ExchangeAnswer {
+    token: String,
+    #[serde(default)]
+    expires_at: Option<String>,
+    #[serde(default)]
+    user: AccountUser,
+}
+
+/// The answer of `/api/me`.
+#[derive(Deserialize)]
+struct MeAnswer {
+    user: AccountUser,
+}
+
+/// The answer of `/api/files/<handle>`: the fields that the app reads.
+#[derive(Deserialize)]
+struct FileAnswer {
+    name: String,
+    #[serde(default)]
+    mime_type: Option<String>,
+}
+
+/// Trades the sign-in's `code` and the verifier of `attempt` for a session at `origin`
+/// (`POST /api/auth/desktop/exchange`).
+///
+/// # Errors
+///
+/// Returns [`AuthError::CodeRejected`] when the server refuses the code, and the network and
+/// answer errors of the call.
+pub fn exchange_code(
+    origin: &AppOrigin,
+    code: &SignInCode,
+    attempt: &SignInAttempt,
+    device_label: &str,
+) -> Result<Session, AuthError> {
+    let body = ExchangeBody {
+        code: code.expose(),
+        code_verifier: attempt.verifier().expose(),
+        redirect_uri: attempt.redirect().uri(),
+        device_label: clean_device_label(device_label),
+    };
+    let json = serde_json::to_string(&body).map_err(|err| AuthError::BadAnswer(err.to_string()))?;
+    let reply = send(&Request {
+        method: "POST",
+        url: origin.url("/api/auth/desktop/exchange"),
+        bearer: None,
+        json: Some(json),
+        max_bytes: MAX_JSON_BYTES,
+    })?;
+    match reply.status {
+        200 => {}
+        400 | 401 | 403 | 404 | 409 | 410 => return Err(AuthError::CodeRejected),
+        status => return Err(AuthError::Refused(status)),
+    }
+    let answer: ExchangeAnswer = parse_json(&reply)?;
+    let token = SessionToken::parse(&answer.token)
+        .ok_or_else(|| AuthError::BadAnswer("the session token has another form".to_owned()))?;
+    Ok(Session {
+        token,
+        expires_at: answer.expires_at,
+        user: answer.user,
+    })
+}
+
+/// The status of an answer to a call with the session: `Ok` for 2xx, else its error.
+fn session_status(status: u16) -> Result<(), AuthError> {
+    match status {
+        200..=299 => Ok(()),
+        401 => Err(AuthError::SessionEnded),
+        status => Err(AuthError::Refused(status)),
+    }
+}
+
+/// The signed-in user of `token` at `origin` (`GET /api/me`).
+///
+/// # Errors
+///
+/// Returns [`AuthError::SessionEnded`] when the server no longer knows the token, and the
+/// network and answer errors of the call.
+pub fn fetch_profile(origin: &AppOrigin, token: &SessionToken) -> Result<AccountUser, AuthError> {
+    let reply = send(&Request {
+        method: "GET",
+        url: origin.url("/api/me"),
+        bearer: Some(token),
+        json: None,
+        max_bytes: MAX_JSON_BYTES,
+    })?;
+    session_status(reply.status)?;
+    let answer: MeAnswer = parse_json(&reply)?;
+    Ok(answer.user)
+}
+
+/// Ends the session of `token` at `origin` (`POST /api/auth/logout`). A token that the server no
+/// longer knows counts as ended.
+///
+/// # Errors
+///
+/// Returns the network errors of the call, and [`AuthError::Refused`] for another refusal.
+pub fn revoke_session(origin: &AppOrigin, token: &SessionToken) -> Result<(), AuthError> {
+    let reply = send(&Request {
+        method: "POST",
+        url: origin.url("/api/auth/logout"),
+        bearer: Some(token),
+        json: Some("{}".to_owned()),
+        max_bytes: MAX_JSON_BYTES,
+    })?;
+    match session_status(reply.status) {
+        Ok(()) | Err(AuthError::SessionEnded) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Downloads the Word document of `handle` from the user's Drive at `origin`
+/// (`GET /api/files/<handle>` and `GET /api/files/<handle>/content`).
+///
+/// # Errors
+///
+/// Returns [`AuthError::SessionEnded`], [`AuthError::FileUnavailable`] when the server has no such
+/// file for the user, [`AuthError::NotWordFile`] for a file of another kind, and the network and
+/// answer errors of the calls.
+pub fn fetch_cloud_file(
+    origin: &AppOrigin,
+    token: &SessionToken,
+    handle: &CloudHandle,
+) -> Result<CloudFile, AuthError> {
+    let file_status = |status: u16| match status {
+        403 | 404 | 410 => Err(AuthError::FileUnavailable),
+        status => session_status(status),
+    };
+    let meta = send(&Request {
+        method: "GET",
+        url: origin.url(&format!("/api/files/{}", handle.as_str())),
+        bearer: Some(token),
+        json: None,
+        max_bytes: MAX_JSON_BYTES,
+    })?;
+    file_status(meta.status)?;
+    let answer: FileAnswer = parse_json(&meta)?;
+    let is_docx = answer.mime_type.as_deref() == Some(DOCX_MIME)
+        || (answer.mime_type.is_none() && answer.name.to_ascii_lowercase().ends_with(".docx"));
+    if !is_docx {
+        return Err(AuthError::NotWordFile);
+    }
+    let content = send(&Request {
+        method: "GET",
+        url: origin.url(&format!("/api/files/{}/content", handle.as_str())),
+        bearer: Some(token),
+        json: None,
+        max_bytes: MAX_CLOUD_FILE_BYTES,
+    })?;
+    file_status(content.status)?;
+    Ok(CloudFile {
+        name: answer.name,
+        bytes: content.body,
+    })
+}
+
+/// The page that the browser shows after it handed the code to the loopback listener.
+const LOOPBACK_DONE_PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<title>F-Office</title></head><body style=\"font-family:system-ui,sans-serif;margin:3rem;\">\
+<p>You can close this tab and go back to F-Office.</p></body></html>";
+
+/// A one-shot HTTP listener on `127.0.0.1` that takes the browser's sign-in callback
+/// (`GET /callback?code=…&state=…`), for an app whose `f-office://` scheme the system does not
+/// know. It hands on the first callback with the sign-in's state and stops; it answers other
+/// requests with an error and keeps listening, and it stops after [`LOOPBACK_TTL`] or when it is
+/// dropped.
+pub struct LoopbackCallback {
+    port: u16,
+    stop: Arc<AtomicBool>,
+}
+
+impl LoopbackCallback {
+    /// Listens on a free port of `127.0.0.1` for the callback of the sign-in whose state is
+    /// `state`, for `ttl`, and calls `on_code` with the code of the first callback that brings
+    /// that state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of binding the port.
+    pub fn start(
+        state: Secret,
+        ttl: Duration,
+        on_code: impl FnOnce(SignInCode) + Send + 'static,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        std::thread::Builder::new()
+            .name("f-office-sign-in".to_owned())
+            .spawn(move || listen(&listener, &state, ttl, &thread_stop, on_code))?;
+        Ok(Self { port, stop })
+    }
+
+    /// The port that the listener listens on.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for LoopbackCallback {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn listen(
+    listener: &TcpListener,
+    state: &Secret,
+    ttl: Duration,
+    stop: &AtomicBool,
+    on_code: impl FnOnce(SignInCode),
+) {
+    let deadline = Instant::now() + ttl;
+    while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if let Some(code) = answer_callback(stream, state) {
+                    if !stop.load(Ordering::Relaxed) {
+                        on_code(code);
+                    }
+                    return;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(LOOPBACK_POLL);
+            }
+            Err(_) => std::thread::sleep(LOOPBACK_POLL),
+        }
+    }
+}
+
+/// Reads one request of the browser and answers it: the code when it is the callback of the
+/// sign-in whose state is `state`, else `None`.
+fn answer_callback(stream: TcpStream, state: &Secret) -> Option<SignInCode> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(LOOPBACK_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(LOOPBACK_READ_TIMEOUT));
+    let mut line = String::new();
+    let read = BufReader::new((&stream).take(MAX_LOOPBACK_REQUEST_BYTES)).read_line(&mut line);
+    let code = read.ok().and_then(|_| callback_code(&line, state));
+    let (status, body) = match code {
+        Some(_) => ("200 OK", LOOPBACK_DONE_PAGE),
+        None => ("404 Not Found", "Not found"),
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = stream;
+    let _ = stream.write_all(reply.as_bytes());
+    let _ = stream.flush();
+    code
+}
+
+/// The code of the request line `line` when it is `GET /callback?…` with a code and the state
+/// `state`.
+fn callback_code(line: &str, state: &Secret) -> Option<SignInCode> {
+    let mut parts = line.split_ascii_whitespace();
+    let (method, target) = (parts.next()?, parts.next()?);
+    if method != "GET" || !parts.next()?.starts_with("HTTP/1.") {
+        return None;
+    }
+    let query = target.strip_prefix("/callback?")?;
+    let link = format!("{SCHEME_REDIRECT_URI}?{query}");
+    let Some(DeepLink::AuthCallback {
+        code,
+        state: got_state,
+    }) = parse_deep_link(&link)
+    else {
+        return None;
+    };
+    if !constant_time_eq(got_state.as_bytes(), state.expose().as_bytes()) {
+        return None;
+    }
+    SignInCode::parse(&code)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{
+        AppOrigin, Redirect, Secret, SessionToken, SignInAttempt, SignInCode, base64url,
+        callback_code, constant_time_eq, curl_config_string, percent_encode, s256_challenge,
+    };
+
+    #[test]
+    fn base64url_and_s256_follow_rfc_4648_and_rfc_7636() {
+        assert_eq!(base64url(b""), "");
+        assert_eq!(base64url(b"f"), "Zg");
+        assert_eq!(base64url(b"fo"), "Zm8");
+        assert_eq!(base64url(b"foo"), "Zm9v");
+        assert_eq!(base64url(b"foob"), "Zm9vYg");
+        assert_eq!(base64url(&[0xfb, 0xff, 0xfe]), "-__-");
+        // RFC 7636, appendix B.
+        assert_eq!(
+            s256_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_has_fresh_43_character_values_and_an_s256_challenge() {
+        let now = Instant::now();
+        let a = SignInAttempt::start(Redirect::Scheme, now).expect("random bytes");
+        let b = SignInAttempt::start(Redirect::Scheme, now).expect("random bytes");
+        for attempt in [&a, &b] {
+            let verifier = attempt.verifier().expose();
+            assert_eq!(verifier.len(), 43, "43..128 characters (RFC 7636)");
+            assert_eq!(attempt.state().expose().len(), 43);
+            assert_eq!(attempt.challenge(), s256_challenge(verifier));
+            assert_eq!(attempt.challenge().len(), 43);
+        }
+        assert_ne!(a.verifier(), b.verifier());
+        assert_ne!(a.state(), b.state());
+        assert_ne!(a.verifier(), a.state());
+        let printed = format!("{a:?}");
+        assert!(!printed.contains(a.verifier().expose()));
+        assert!(!printed.contains(a.state().expose()));
+    }
+
+    #[test]
+    fn the_start_url_carries_the_challenge_state_redirect_and_label() {
+        let origin = AppOrigin::parse("https://f-office.org/").expect("origin");
+        let attempt = SignInAttempt::with_values(
+            "v".repeat(43),
+            "s".repeat(43),
+            Redirect::Loopback(51234),
+            Instant::now(),
+        );
+        let url = attempt.authorize_url(&origin, "F-Office Desktop (Linux)\n");
+        assert_eq!(
+            url,
+            format!(
+                "https://f-office.org/auth/desktop?code_challenge={}&code_challenge_method=S256\
+                 &state={}&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2Fcallback\
+                 &device_label=F-Office%20Desktop%20%28Linux%29",
+                s256_challenge(&"v".repeat(43)),
+                "s".repeat(43)
+            )
+        );
+        assert!(
+            !url.contains(&"v".repeat(43)),
+            "the verifier never leaves the app"
+        );
+        assert_eq!(Redirect::Scheme.uri(), "f-office://auth/callback");
+        assert_eq!(Redirect::Manual.uri(), "urn:ietf:wg:oauth:2.0:oob");
+        assert_eq!(percent_encode("a b/é"), "a%20b%2F%C3%A9");
+    }
+
+    #[test]
+    fn a_callback_needs_the_same_state_within_ten_minutes() {
+        let start = Instant::now();
+        let state = "S".repeat(43);
+        let attempt =
+            SignInAttempt::with_values("v".repeat(43), state.clone(), Redirect::Scheme, start);
+        assert!(attempt.accept_callback(&state, start).is_ok());
+        assert!(
+            attempt
+                .accept_callback(&state, start + Duration::from_secs(599))
+                .is_ok()
+        );
+        assert!(attempt.accept_callback(&"T".repeat(43), start).is_err());
+        assert!(attempt.accept_callback(&"S".repeat(42), start).is_err());
+        assert!(attempt.accept_callback("", start).is_err());
+        assert!(
+            attempt
+                .accept_callback(&state, start + Duration::from_secs(601))
+                .is_err()
+        );
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn tokens_codes_and_origins_must_have_their_form() {
+        let body = "A".repeat(43);
+        assert!(SessionToken::parse(&format!("fo_sess_{body}")).is_some());
+        assert!(SessionToken::parse(&format!(" fo_sess_{body}\n")).is_some());
+        for bad in [
+            String::new(),
+            body.clone(),
+            format!("fom_{body}"),
+            format!("fo_local_{body}"),
+            format!("fo_sess_{body}'; rm -rf"),
+            format!("fo_sess_{}", "A".repeat(21)),
+            format!("fo_sess_{}", "A".repeat(129)),
+        ] {
+            assert!(SessionToken::parse(&bad).is_none(), "{bad:?}");
+        }
+        assert!(SignInCode::parse(&format!("  fo_dcode_{body} ")).is_some());
+        assert!(SignInCode::parse(&format!("fo_sess_{body}")).is_none());
+        assert!(SignInCode::parse(&format!("fo_dcode_{body} x")).is_none());
+        let token = SessionToken::parse(&format!("fo_sess_{body}")).expect("token");
+        assert_eq!(format!("{token:?}"), "SessionToken(..)");
+        assert_eq!(format!("{:?}", Secret("x".to_owned())), "Secret(..)");
+
+        assert_eq!(
+            AppOrigin::parse("https://f-office.org").map(|o| o.url("/api/me")),
+            Some("https://f-office.org/api/me".to_owned())
+        );
+        assert!(AppOrigin::parse("https://staging.f-office.org:8443/").is_some());
+        assert!(AppOrigin::parse("http://127.0.0.1:8787").is_some());
+        assert!(AppOrigin::parse("http://localhost:8787").is_some());
+        assert!(AppOrigin::parse("http://[::1]:8787").is_some());
+        for bad in [
+            "",
+            "f-office.org",
+            "http://f-office.org",
+            "http://127.0.0.1.evil.example",
+            "ftp://f-office.org",
+            "https://f-office.org/docs",
+            "https://user@f-office.org",
+            "https://f-office.org?x=1",
+            "https://",
+        ] {
+            assert!(AppOrigin::parse(bad).is_none(), "{bad:?}");
+        }
+        assert_eq!(
+            AppOrigin::from_env(|_| None).map(|o| o.as_str().to_owned()),
+            Ok("https://f-office.org".to_owned())
+        );
+        assert_eq!(
+            AppOrigin::from_env(|_| Some("http://127.0.0.1:9".to_owned()))
+                .map(|o| o.as_str().to_owned()),
+            Ok("http://127.0.0.1:9".to_owned())
+        );
+        assert!(AppOrigin::from_env(|_| Some("http://example.com".to_owned())).is_err());
+    }
+
+    #[test]
+    fn the_curl_config_quotes_every_value() {
+        assert_eq!(
+            curl_config_string("a\"b\\c\nd\te\u{7}"),
+            "\"a\\\"b\\\\c\\nd\\te\""
+        );
+    }
+
+    #[test]
+    fn the_loopback_listener_takes_only_its_own_callback() {
+        let state = Secret("S".repeat(43));
+        let code = format!("fo_dcode_{}", "c".repeat(43));
+        let line = |target: &str| format!("GET {target} HTTP/1.1\r\n");
+        let good = line(&format!("/callback?code={code}&state={}", "S".repeat(43)));
+        assert_eq!(
+            callback_code(&good, &state).map(|c| c.expose().to_owned()),
+            Some(code.clone())
+        );
+        for bad in [
+            line(&format!("/callback?code={code}&state={}", "T".repeat(43))),
+            line(&format!("/callback?code={code}")),
+            line(&format!("/other?code={code}&state={}", "S".repeat(43))),
+            line("/favicon.ico"),
+            format!(
+                "POST /callback?code={code}&state={} HTTP/1.1\r\n",
+                "S".repeat(43)
+            ),
+            format!("GET /callback?code={code}&state={}\r\n", "S".repeat(43)),
+            line(&format!(
+                "/callback?code=not-a-code&state={}",
+                "S".repeat(43)
+            )),
+        ] {
+            assert!(callback_code(&bad, &state).is_none(), "{bad:?}");
+        }
+    }
+}

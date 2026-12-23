@@ -464,6 +464,12 @@ impl EditorShell {
             right = right.child(agents_box);
         }
 
+        if self.config().in_app_account
+            && let Some(account) = &state.account
+        {
+            right = right.child(self.render_account_control(account, cx));
+        }
+
         let content = div()
             .id("unified-titlebar-content")
             .debug_selector(|| "unified-titlebar".to_owned())

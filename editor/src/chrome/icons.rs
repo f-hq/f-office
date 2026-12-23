@@ -104,6 +104,9 @@ pub enum Icon {
     WindowMaximize,
     /// Window restore: two overlapping square frames.
     WindowRestore,
+    /// A person, a head over shoulders: the Sign in button of the header, as f-office.org's
+    /// header draws it.
+    Person,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -268,6 +271,15 @@ const WINDOW_RESTORE: &[Shape] = &[stroke(&[
     L(19.0, 5.0),
     L(19.0, 15.5),
     L(15.5, 15.5),
+])];
+
+const PERSON: &[Shape] = &[round(&[
+    M(12.0, 12.0),
+    A(4.0, true, false, 12.0, 4.0),
+    A(4.0, false, false, 12.0, 12.0),
+    Z,
+    M(5.0, 20.0),
+    A(7.0, false, true, 19.0, 20.0),
 ])];
 
 const PAINT_FORMAT: &[Shape] = &[stroke(&[
@@ -705,7 +717,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 44] = [
+    pub const ALL: [Icon; 45] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -750,6 +762,7 @@ impl Icon {
         Icon::ChevronLeft,
         Icon::WindowMaximize,
         Icon::WindowRestore,
+        Icon::Person,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -798,6 +811,7 @@ impl Icon {
             Icon::ChevronLeft => CHEVRON_LEFT,
             Icon::WindowMaximize => WINDOW_MAXIMIZE,
             Icon::WindowRestore => WINDOW_RESTORE,
+            Icon::Person => PERSON,
         }
     }
 

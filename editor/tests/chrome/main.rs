@@ -112,6 +112,7 @@ fn sample_state() -> ChromeState {
         auto_save: None,
         agents: 1,
         update_pill: None,
+        account: None,
         drawing_font: Some("Intos CF".into()),
         format: sample_format(),
         has_selection: true,

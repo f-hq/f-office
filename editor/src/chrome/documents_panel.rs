@@ -109,6 +109,9 @@ impl EditorShell {
         if self.connect_agent_popover.popover().is_open() {
             self.close_connect_agent_popover(window, cx);
         }
+        if self.account_popover_open() {
+            self.close_account_popover(window, cx);
+        }
         self.documents_panel.recent = (self.target.recent_documents)(cx);
         self.documents_panel.tab = DocumentsTab::Recent;
         self.documents_panel.folder_loaded = false;

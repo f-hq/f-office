@@ -20,11 +20,14 @@
 //!   the open document against a revised `.docx` off the UI thread via `f_office::redline` and
 //!   opens the resulting tracked-changes `.docx` in a new window.
 
+pub mod account;
 pub mod agent_ipc;
 pub mod atomic;
+pub mod auth;
 pub mod config;
 pub mod dialog;
 pub mod ipc;
+pub mod keychain;
 pub mod local_socket;
 pub mod platform;
 pub mod print;
@@ -104,9 +107,9 @@ use super::{AppHost, HostedView, font_families, log_error, open_document, open_e
 use crate::channel::Channel;
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
-    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell,
-    FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, RecentDocument, UpdateMode,
-    UpdatePillKind,
+    AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig,
+    ConnectedAgentInfo, EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing,
+    RecentDocument, UpdateMode, UpdatePillKind,
 };
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
@@ -458,6 +461,7 @@ pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     config.in_app_documents_panel = true;
     config.in_app_connect_agent_popover = true;
     config.in_app_about_and_updates = true;
+    config.in_app_account = true;
     if is_mac {
         config.menu_bar = false;
     }
@@ -1107,22 +1111,34 @@ fn replace_window_with_path(
             return false;
         }
     };
-    let PreparedDocumentBytes {
-        path: effective_path,
-        title_override,
-        bytes,
-    } = match prepare_opened_bytes(Some(path), bytes) {
+    let prepared = match prepare_opened_bytes(Some(path), bytes) {
         Ok(prepared) => prepared,
         Err(error) => {
             log_error(&error);
             return false;
         }
     };
+    replace_window_with_document(window, hosted, &prepared, fonts, face_count, config, cx)
+}
+
+/// Replaces a pristine blank desktop window in place with the document `prepared`.
+fn replace_window_with_document(
+    window: AnyWindowHandle,
+    hosted: Entity<HostedView<DesktopHost>>,
+    prepared: &PreparedDocumentBytes,
+    fonts: &FontDb,
+    face_count: usize,
+    config: &DesktopConfigStore,
+    cx: &mut App,
+) -> bool {
+    let effective_path = prepared.path.clone();
+    let title_override = prepared.title_override.clone();
+    let bytes = &prepared.bytes;
     let fingerprint = effective_path
         .as_deref()
-        .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
+        .map(|file_path| FileFingerprint::from_bytes(file_path, bytes));
     let opened_at = now_ms();
-    let doc = match DocSession::open_docx_bytes(fonts.clone(), face_count, &bytes, Some(0)) {
+    let doc = match DocSession::open_docx_bytes(fonts.clone(), face_count, bytes, Some(0)) {
         Ok(doc) => doc,
         Err(error) => {
             log_error(&format!("cannot open the document: {error:#}"));
@@ -1157,6 +1173,76 @@ fn replace_window_with_path(
         window.activate_window();
     });
     updated.is_ok()
+}
+
+/// Opens a file of the user's Drive that a link named, as an untitled document titled with the
+/// file's name without its extension: in place of an untouched blank window when one is open,
+/// else in a new window. Save asks where to keep it on this computer.
+pub fn open_cloud_document(
+    fonts: &FontDb,
+    face_count: usize,
+    name: &str,
+    bytes: &[u8],
+    config: DesktopConfigStore,
+    platform: Arc<dyn DesktopPlatform>,
+    cx: &mut App,
+) {
+    let title = sanitize_title(name).unwrap_or_else(|| next_unused_document_title(cx));
+    let prepared = PreparedDocumentBytes {
+        path: None,
+        title_override: Some(title),
+        bytes: bytes.to_vec(),
+    };
+    if let Some((window, hosted)) = find_pristine_blank_window(None, cx)
+        && replace_window_with_document(window, hosted, &prepared, fonts, face_count, &config, cx)
+    {
+        return;
+    }
+    let PreparedDocumentBytes {
+        title_override,
+        bytes,
+        ..
+    } = prepared;
+    open_window_with_bytes(
+        fonts,
+        face_count,
+        OpenedWindowDocument {
+            path: None,
+            title_override,
+            is_blank_untitled: false,
+            bytes,
+        },
+        config,
+        platform,
+        cx,
+    );
+}
+
+/// Carries out a launch of the app, from its command line, the system's open events or a second
+/// launch: opens its files, hands its `f-office://` links to the account, and opens a new
+/// document when the launch names nothing, as Word does. A link that comes while no window is
+/// open opens a new document first, which holds the sign-in and which the link's file can take
+/// over.
+pub fn carry_out_launch(
+    fonts: &FontDb,
+    face_count: usize,
+    request: ipc::LaunchRequest,
+    config: DesktopConfigStore,
+    cx: &mut App,
+) {
+    let ipc::LaunchRequest { paths, links } = request;
+    let no_window = cx
+        .try_global::<DesktopWindows>()
+        .is_none_or(|windows| windows.entries.is_empty());
+    if paths.is_empty() && (links.is_empty() || no_window) {
+        open_window_with_config(fonts, face_count, None, config.clone(), cx);
+    }
+    if !paths.is_empty() {
+        open_paths_with_config(fonts, face_count, paths, config, cx);
+    }
+    if !links.is_empty() {
+        account::handle_deep_links(links, cx);
+    }
 }
 
 /// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
@@ -2591,6 +2677,19 @@ impl AppHost for DesktopHost {
         cx.try_global::<DesktopUpdateGlobal>()
             .map(DesktopUpdateGlobal::snapshot)
             .unwrap_or_default()
+    }
+
+    fn account_state(&self, cx: &App) -> Option<AccountState> {
+        account::account_state(cx)
+    }
+
+    fn account_action(
+        &mut self,
+        action: AccountAction,
+        _window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        account::run_account_action(action, cx);
     }
 
     fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<HostedView<Self>>) {

@@ -14,6 +14,7 @@
 //! and its key is not bound.
 
 mod about_dialog;
+mod account_popover;
 pub mod browser_keys;
 mod cached_bars;
 pub mod command;
@@ -41,6 +42,9 @@ pub use about_dialog::{
     ABOUT_TAGLINE, AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID,
     ReleaseHighlight, ReleaseSection, ShadowedInstallNotice, UpdateMode, UpdatePillKind,
     UpdateStatus, WHATS_NEW_ITEM_ID,
+};
+pub use account_popover::{
+    AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, pasted_code,
 };
 
 use std::collections::BTreeMap;
@@ -103,6 +107,10 @@ pub struct ChromeConfig {
     /// `About`, `Check for updates…`, and `What's New` and shows the quiet update pill when an
     /// update is available or ready to restart. Always `false` for web / embedded builds.
     pub in_app_about_and_updates: bool,
+    /// Desktop account control: the quiet Sign in button or the avatar at the end of the header,
+    /// and the account popover with the sign-in code field and Sign out. Always `false` for web /
+    /// embedded builds, whose page draws its own account control.
+    pub in_app_account: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -148,6 +156,7 @@ impl ChromeConfig {
             in_app_documents_panel: false,
             in_app_connect_agent_popover: false,
             in_app_about_and_updates: false,
+            in_app_account: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -373,6 +382,9 @@ pub struct ChromeState {
     /// Quiet desktop header update pill state (`Available` or `ReadyToRestart`), always `None` on
     /// web / embedded builds.
     pub update_pill: Option<UpdatePillKind>,
+    /// The desktop account: who is signed in, an open sign-in and the last notice; `None` on web /
+    /// embedded builds.
+    pub account: Option<AccountState>,
     /// The family whose face draws the selection's font family: the family itself, or the
     /// stand-in that draws it, such as Arimo CF for Arial; none when the selection has no one
     /// family or no face draws it.
@@ -579,6 +591,16 @@ pub trait ChromeTarget: Render + Focusable {
     /// Marks the current version's What's New release notes as presented.
     fn mark_whats_new_presented(&mut self, _cx: &mut Context<Self>) {}
 
+    /// Carries out an action of the desktop account control: sign in, end an open sign-in, sign
+    /// in with a pasted code, or sign out.
+    fn account_action(
+        &mut self,
+        _action: AccountAction,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
     /// Returns `true` once on the first window after a desktop upgrade so What's New opens
     /// automatically once per upgrade (never on a fresh install).
     fn take_pending_whats_new(&mut self, _cx: &mut Context<Self>) -> bool {
@@ -626,6 +648,8 @@ type UpdateRestartTrigger = Rc<dyn Fn(&mut Window, &mut App)>;
 type WhatsNewPresenter = Rc<dyn Fn(&mut App)>;
 /// Consumes any one-shot post-upgrade What's New trigger.
 type PendingWhatsNewTaker = Rc<dyn Fn(&mut App) -> bool>;
+/// Carries out an action of the desktop account control.
+type AccountActionRunner = Rc<dyn Fn(AccountAction, &mut Window, &mut App)>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -652,6 +676,7 @@ struct Target {
     restart_to_update: UpdateRestartTrigger,
     mark_whats_new_presented: WhatsNewPresenter,
     take_pending_whats_new: PendingWhatsNewTaker,
+    account_action: AccountActionRunner,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -801,6 +826,14 @@ impl Target {
                 entity.update(cx, |target, cx| target.take_pending_whats_new(cx))
             })
         };
+        let account_action = {
+            let entity = entity.clone();
+            Rc::new(
+                move |action: AccountAction, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |target, cx| target.account_action(action, window, cx));
+                },
+            )
+        };
         Target {
             view: entity.into(),
             focus,
@@ -824,6 +857,7 @@ impl Target {
             restart_to_update,
             mark_whats_new_presented,
             take_pending_whats_new,
+            account_action,
             config,
         }
     }
@@ -901,6 +935,7 @@ pub struct EditorShell {
     documents_panel: documents_panel::DocumentsPanelState,
     connect_agent_popover: connect_agent_popover::ConnectAgentPopoverState,
     about_dialog: about_dialog::AboutDialogState,
+    account_popover: account_popover::AccountPopoverState,
     toast: toast::ToastState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
@@ -944,6 +979,7 @@ impl EditorShell {
         let documents_panel = documents_panel::DocumentsPanelState::new(cx);
         let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
         let about_dialog = about_dialog::AboutDialogState::new(cx);
+        let account_popover = account_popover::AccountPopoverState::new(window, cx);
         let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
         let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
@@ -961,13 +997,16 @@ impl EditorShell {
             documents_panel,
             connect_agent_popover,
             about_dialog,
+            account_popover,
             toast: toast::ToastState::default(),
             bars,
             cached_state: None,
             last_state: Some(state.clone()),
         };
         shell.dialog_changed(&state, window, cx);
+        shell.toast.skip_account_notices(state.account.as_ref());
         shell.toast_changed(&state, window, cx);
+        shell.account_changed(state.account.as_ref(), window, cx);
         if shell.target.config.in_app_about_and_updates && (shell.target.take_pending_whats_new)(cx)
         {
             shell.open_about_dialog(AboutDialogView::WhatsNew, window, cx);
@@ -981,6 +1020,7 @@ impl EditorShell {
         self.find_bar.refresh_locale(window, cx);
         self.link_popover.refresh_locale(window, cx);
         self.dialogs.refresh_locale(window, cx);
+        self.account_popover.refresh_locale(window, cx);
         self.bars.notify_all(cx);
         cx.notify();
     }
@@ -1207,6 +1247,7 @@ impl EditorShell {
         let dialog_changed = state.view.active_dialog != self.dialog;
         self.dialog_changed(&state, window, cx);
         self.toast_changed(&state, window, cx);
+        self.account_changed(state.account.as_ref(), window, cx);
         self.cached_state = (!dialog_changed).then_some(state);
         cx.notify();
     }
@@ -1256,6 +1297,7 @@ impl EditorShell {
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
             || self.about_dialog.popover().is_open()
+            || self.account_popover.popover().is_open()
         {
             cx.propagate();
             return;
@@ -1300,6 +1342,7 @@ impl EditorShell {
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
             || self.about_dialog.popover().is_open()
+            || self.account_popover.popover().is_open()
         {
             return;
         }
@@ -1316,6 +1359,7 @@ impl EditorShell {
             || self.documents_panel.popover().has_focus(window, cx)
             || self.connect_agent_popover.popover().has_focus(window, cx)
             || self.about_dialog.popover().has_focus(window, cx)
+            || self.account_popover.popover().has_focus(window, cx)
     }
 }
 
@@ -1407,6 +1451,9 @@ impl Render for EditorShell {
         }
         if self.about_dialog.popover().is_open() {
             root = root.child(self.render_about_dialog(window, cx));
+        }
+        if self.account_popover.popover().is_open() {
+            root = root.child(self.render_account_popover(state.account.as_ref(), cx));
         }
         root
     }
@@ -1630,6 +1677,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         auto_save: Some(false),
         agents: 0,
         update_pill: None,
+        account: None,
         drawing_font: None,
         format: SelectionFormat::default(),
         has_selection: false,

@@ -2120,6 +2120,7 @@ dependencies = [
  "f-office-raster",
  "f-office-units",
  "futures",
+ "getrandom 0.3.4",
  "gpui",
  "gpui-base",
  "gpui-component",
