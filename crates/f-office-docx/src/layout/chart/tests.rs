@@ -6796,7 +6796,13 @@ fn label_rows_of(name: &str, wrap: crate::quirks::ChartLabelWrap) -> Vec<(String
         |layout| {
             let line_metrics = layout.lines_of(&props).unwrap();
             let lines = layout
-                .data_label_lines(&props, labels, &point, (points(432), None, line_metrics))
+                .data_label_lines(
+                    &props,
+                    labels,
+                    &point,
+                    (points(432), None, line_metrics),
+                    None,
+                )
                 .unwrap();
             for (text, _) in lines.into_iter().flatten() {
                 rows.push((text.plain_text(), text.width()));

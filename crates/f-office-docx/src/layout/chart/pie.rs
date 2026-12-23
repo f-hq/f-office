@@ -23,7 +23,10 @@ use f_office_units::scale::{DEGREE, DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_T
 use f_office_units::{Edges, Length, div_round_i128};
 
 use super::bars::{SHARE_EXPONENT, SHARE_SCALE};
-use super::best_fit::{FitText, TopPlane, best_fit, best_fit_3d, on_frame_pixels};
+use super::best_fit::{
+    BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, best_fit_classified,
+    on_frame_pixels,
+};
 use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
@@ -111,10 +114,8 @@ impl Layout<'_> {
                 ),
                 (
                     PieLabelPlace::BestFit,
-                    leaders.map(|lines| PieLeaders {
-                        lines,
-                        surface: PieLeaderSurface::Picture(&picture),
-                    }),
+                    leaders,
+                    Some(PieSurface::Picture(&picture)),
                 ),
                 |(bisector, swing), pull, room, eff| {
                     if eff == PieLabelPlace::BestFit {
@@ -146,10 +147,8 @@ impl Layout<'_> {
                 ),
                 (
                     PieLabelPlace::BestFit,
-                    leaders.map(|lines| PieLeaders {
-                        lines,
-                        surface: PieLeaderSurface::Circle(center, radius),
-                    }),
+                    leaders,
+                    Some(PieSurface::Circle(center, radius)),
                 ),
                 |(bisector, swing), pull, room, eff| {
                     let apex = slice_center(center, radius, bisector, pull)?;
@@ -347,7 +346,7 @@ impl Layout<'_> {
                     PieSlices::of(&angles, &zeros, PieLabelFills::Colors(fills)),
                     frame,
                 ),
-                (PieLabelPlace::Center, None),
+                (PieLabelPlace::Center, None, None),
                 |(bisector, _), _, _, _| Some(circle_arc(center, r_mid, [bisector, 0])?.0),
             );
             if let Some(drawn) = drawn {
@@ -490,7 +489,11 @@ impl Layout<'_> {
         chart: &Columns,
         series: &Series,
         (slices, frame): (PieSlices<'_>, Edges<Length>),
-        (default_place, leaders): (PieLabelPlace, Option<PieLeaders<'_>>),
+        (default_place, leaders, surface): (
+            PieLabelPlace,
+            Option<&LeaderLines>,
+            Option<PieSurface<'_>>,
+        ),
         box_center: impl Fn((i64, i64), u32, &LabelRoom, PieLabelPlace) -> Option<Point>,
     ) -> Option<Vec<Item>> {
         let series_labels = match &series.labels {
@@ -500,6 +503,8 @@ impl Layout<'_> {
         };
         let series_place = pie_place_of(series_labels.position).unwrap_or(default_place);
         let percents = SlicePercents::of(series, series_labels);
+        let pie_leaders =
+            surface.and_then(|surface| leaders.map(|lines| PieLeaders { lines, surface }));
         let mut items = Vec::with_capacity(series.values.len());
         for (idx, ((value, &(start, swing)), &pull)) in series
             .values
@@ -531,16 +536,21 @@ impl Layout<'_> {
                 rich_lines,
             };
             let key_fill = slices.fills.key_at(idx);
-            let label = self.shaped_label((labels, &point), (frame, key_fill))?;
+            let slice = (start + swing / 2, swing);
+            let label = self.fit_pie_label(
+                (labels, &point, layout),
+                (frame, key_fill),
+                (series_place, surface, slice, pull),
+            )?;
             let spans = label.line_spans();
             let place = place_pie_point_label(
                 (&label, &spans, labels, layout),
-                (frame, series_place, (start + swing / 2, swing), pull),
+                (frame, series_place, slice, pull),
                 &box_center,
             )?;
             let text_dy = label.vertical_text_offset()?;
             items.extend(self.label_leader(
-                leaders,
+                pie_leaders,
                 (&layout, labels.turn),
                 (start + swing / 2, pull),
                 ((place.0, place.1 + text_dy), label.width()),
@@ -554,6 +564,72 @@ impl Layout<'_> {
             label.push(&mut items, place, self.label_looks())?;
         }
         Some(items)
+    }
+
+    /// Shapes a pie data label, narrowing its automatic word-wrap width step by step for upright
+    /// automatic `BestFit` labels that overflow their slice at the default fifth-of-frame width.
+    /// Returns the widest narrower wrap that fits inside the slice, or falls back to the initial
+    /// fifth-of-frame wrap when no wrap fits inside (so outside placement uses the default wrap).
+    fn fit_pie_label<'a>(
+        &mut self,
+        (labels, point, layout): (&DataLabelText, &LabelPoint<'_>, PointLabelLayout),
+        (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
+        (series_place, surface, slice, pull): (
+            PieLabelPlace,
+            Option<PieSurface<'_>>,
+            (i64, i64),
+            u32,
+        ),
+    ) -> Option<ShapedLabel<'a>> {
+        let initial = self.shaped_label((labels, point), (frame, key_fill))?;
+        let eff = pie_place_of(labels.position).unwrap_or(series_place);
+        let Some(surface) = surface else {
+            return Some(initial);
+        };
+        let sides = labels.insets.left + labels.insets.right;
+        if eff != PieLabelPlace::BestFit
+            || layout != PointLabelLayout::Automatic
+            || labels.turn != DataLabelTurn::None
+            || labels.manual_size.is_some()
+            || decisions::chart_label_wrap(&self.context.quirks, frame.right - frame.left, sides)
+                .is_none()
+        {
+            return Some(initial);
+        }
+        let fits_inside = |candidate: &ShapedLabel<'_>| {
+            let spans = candidate.line_spans();
+            let room = LabelRoom::of(
+                (candidate.width(), &spans),
+                (labels.insets, candidate.lines),
+                (labels.turn, labels.box_look.is_some()),
+                candidate.manual_outer_size(),
+            )?;
+            Some(matches!(
+                surface.classify(slice, pull, &room.text)?,
+                BestFitPlace::Inside(_)
+            ))
+        };
+        if fits_inside(&initial).unwrap_or(true) {
+            return Some(initial);
+        }
+        let mut current_w = initial.text_width();
+        while current_w > Length::from_units(1) {
+            let limit = current_w - Length::from_units(1);
+            let Some(cand) =
+                self.shaped_label_wrapped((labels, point), (frame, key_fill), Some(limit))
+            else {
+                break;
+            };
+            let cand_w = cand.text_width();
+            if cand_w >= current_w {
+                break;
+            }
+            if fits_inside(&cand).unwrap_or(false) {
+                return Some(cand);
+            }
+            current_w = cand_w;
+        }
+        Some(initial)
     }
 
     /// The items of the leader line of a label of a pie whose labels show `leaders`, when its
@@ -648,20 +724,40 @@ fn place_pie_point_label(
     })
 }
 
-/// The geometry surface from which a pie's leader lines start.
+/// The geometry surface of a pie chart (2-D circle or 3-D projected picture), used for leader
+/// line anchor geometry and `BestFit` slice-interior classification.
 #[derive(Clone, Copy)]
-enum PieLeaderSurface<'a> {
+enum PieSurface<'a> {
     /// A 2-D pie's circle, whose center each pulled-out slice moves along its bisector.
     Circle(Point, Length),
-    /// A 3-D pie's projected picture, whose leader lines start on the outer silhouette rim.
+    /// A 3-D pie's projected picture.
     Picture(&'a PiePicture),
+}
+
+impl PieSurface<'_> {
+    /// Classifies whether `text` fits inside the slice `(bisector, swing)` pulled out by `pull`
+    /// percent or falls back outside the pie.
+    fn classify(
+        self,
+        (bisector, swing): (i64, i64),
+        pull: u32,
+        text: &FitText,
+    ) -> Option<BestFitPlace> {
+        match self {
+            Self::Circle(center, radius) => {
+                let apex = slice_center(center, radius, bisector, pull)?;
+                best_fit_classified((apex, radius), (bisector, swing), text)
+            }
+            Self::Picture(picture) => picture.best_fit_classified((bisector, swing), pull, text),
+        }
+    }
 }
 
 /// The leader lines of a pie's moved data labels: their look and the pie surface they start on.
 #[derive(Clone, Copy)]
 struct PieLeaders<'a> {
     lines: &'a LeaderLines,
-    surface: PieLeaderSurface<'a>,
+    surface: PieSurface<'a>,
 }
 
 /// The text of a moved data label that a leader line joins to its slice.
@@ -685,8 +781,8 @@ impl PieLeaders<'_> {
     /// 2-D pies and `0.50 pt` on 3-D pies.
     fn default_width(self) -> Length {
         match self.surface {
-            PieLeaderSurface::Circle(_, _) => CHART_LEADER_WIDTH,
-            PieLeaderSurface::Picture(_) => CHART_BAR_LEADER_WIDTH,
+            PieSurface::Circle(_, _) => CHART_LEADER_WIDTH,
+            PieSurface::Picture(_) => CHART_BAR_LEADER_WIDTH,
         }
     }
 
@@ -743,11 +839,11 @@ impl PieLeaders<'_> {
             line_boxes.push((line, baseline));
         }
         match self.surface {
-            PieLeaderSurface::Circle(center, radius) => {
+            PieSurface::Circle(center, radius) => {
                 let circle = (slice_center(center, radius, bisector, pull)?, radius);
                 leader_points(circle, bisector, (text, text_box), &line_boxes)
             }
-            PieLeaderSurface::Picture(picture) => {
+            PieSurface::Picture(picture) => {
                 let start = picture.leader_start(bisector, pull)?;
                 let center = picture.top_point_at(bisector, Share::ratio(0, 1)?, pull)?;
                 leader_polyline(start, center, text, &line_boxes)
@@ -1950,6 +2046,18 @@ impl PiePicture {
         explosion: u32,
         text: &FitText,
     ) -> Option<Point> {
+        self.best_fit_classified((bisector, swing), explosion, text)
+            .map(BestFitPlace::point)
+    }
+
+    /// Like [`Self::best_fit`], also reporting whether `text` fit inside the slice's top face or
+    /// fell back outside the outer silhouette rim.
+    pub(super) fn best_fit_classified(
+        &self,
+        (bisector, swing): (i64, i64),
+        explosion: u32,
+        text: &FitText,
+    ) -> Option<BestFitPlace> {
         let zero = Share::ratio(0, 1)?;
         let whole = Share::ratio(1, 1)?;
         let plane = TopPlane::from_cardinals(
@@ -1959,7 +2067,7 @@ impl PiePicture {
             self.top_point_at(-QUARTER_TURN, whole, 0)?,
         )?;
         let silhouette = self.leader_start(bisector, explosion)?;
-        best_fit_3d(plane, (bisector, swing), (explosion, silhouette), text)
+        best_fit_3d_classified(plane, (bisector, swing), (explosion, silhouette), text)
     }
 }
 

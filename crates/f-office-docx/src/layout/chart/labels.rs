@@ -272,6 +272,18 @@ impl Layout<'_> {
         (labels, point): (&DataLabelText, &LabelPoint<'_>),
         (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
     ) -> Option<ShapedLabel<'a>> {
+        self.shaped_label_wrapped((labels, point), (frame, key_fill), None)
+    }
+
+    /// Like [`Self::shaped_label`], optionally overriding the automatic line-wrap width with
+    /// `wrap_override` (used by pie `bestFit` slice-interior re-wrapping when a multi-word label
+    /// does not fit inside its slice at the default fifth-of-frame width).
+    pub(super) fn shaped_label_wrapped<'a>(
+        &mut self,
+        (labels, point): (&DataLabelText, &LabelPoint<'_>),
+        (frame, key_fill): (Edges<Length>, Option<KeyFill<'a>>),
+        wrap_override: Option<Length>,
+    ) -> Option<ShapedLabel<'a>> {
         let props = data_label_props(labels);
         let lines = self.lines_of(&props)?;
         let color = self.label_color(labels.fill.as_ref());
@@ -283,6 +295,7 @@ impl Layout<'_> {
             labels,
             point,
             (frame.right - frame.left, manual_box, lines),
+            wrap_override,
         )?;
         let max_width = shaped.iter().flatten().map(|(t, _)| t.width()).max()?;
         Some(ShapedLabel {
@@ -531,11 +544,13 @@ impl Layout<'_> {
         labels: &DataLabelText,
         point: &LabelPoint<'_>,
         (frame_width, manual_box, lines): (Length, Option<(Length, Length)>, LabelLines),
+        wrap_override: Option<Length>,
     ) -> Option<Vec<LabelLine>> {
         let sides = labels.insets.left + labels.insets.right;
-        let wrap = match manual_box {
-            Some((box_w, _)) => Some((box_w - sides).max(Length::ZERO)),
-            None => decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
+        let wrap = match (manual_box, wrap_override) {
+            (Some((box_w, _)), _) => Some((box_w - sides).max(Length::ZERO)),
+            (None, Some(limit)) => Some(limit),
+            (None, None) => decisions::chart_label_wrap(&self.context.quirks, frame_width, sides),
         };
         let overflow = manual_box.map(|(box_w, box_h)| {
             let inner_w = (box_w - sides).max(Length::ZERO);
@@ -1246,6 +1261,11 @@ impl ShapedLabel<'_> {
     /// The width of the label's slot: its key's plus its inner text-area width.
     pub(super) fn width(&self) -> Length {
         self.key.width() + self.inner_width()
+    }
+
+    /// The widest shaped text line (excluding legend key and insets).
+    pub(super) const fn text_width(&self) -> Length {
+        self.max_width
     }
 
     /// The explicit manual height of an upright resized box, if any.

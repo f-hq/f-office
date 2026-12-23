@@ -344,6 +344,23 @@ impl Slice {
     }
 }
 
+/// Whether a pie best-fit label fits inside its slice or falls back outside the pie, together
+/// with the center of its text (without insets).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BestFitPlace {
+    Inside(Point),
+    Outside(Point),
+}
+
+impl BestFitPlace {
+    /// The text center, whether inside the slice or outside the pie.
+    pub(super) const fn point(self) -> Point {
+        match self {
+            Self::Inside(point) | Self::Outside(point) => point,
+        }
+    }
+}
+
 /// The center of the text `text` (without insets) of a pie's data label at the best fit, on the
 /// slice whose bisector lies at `bisector` and whose swing is `swing` (both in 60,000ths of a
 /// degree clockwise from the right) in the circle around `center` of `radius`: inside the slice
@@ -354,15 +371,28 @@ pub(super) fn best_fit(
     (bisector, swing): (i64, i64),
     text: &FitText,
 ) -> Option<Point> {
+    best_fit_classified((center, radius), (bisector, swing), text).map(BestFitPlace::point)
+}
+
+/// Like [`best_fit`], also reporting whether `text` fit inside the slice or fell back outside.
+pub(super) fn best_fit_classified(
+    (center, radius): (Point, Length),
+    (bisector, swing): (i64, i64),
+    text: &FitText,
+) -> Option<BestFitPlace> {
     let text = Text::of(text);
     let slice = Slice::of(bisector, swing, radius);
-    let place = slice
-        .inside(&text)
-        .unwrap_or_else(|| slice.outside(text.whole));
-    Some(Point {
-        x: center.x + Length::from_units(i64::try_from(place.x).ok()?),
-        y: center.y + Length::from_units(i64::try_from(place.y).ok()?),
-    })
+    let to_point = |place: Offset| {
+        Some(Point {
+            x: center.x + Length::from_units(i64::try_from(place.x).ok()?),
+            y: center.y + Length::from_units(i64::try_from(place.y).ok()?),
+        })
+    };
+    if let Some(place) = slice.inside(&text) {
+        Some(BestFitPlace::Inside(to_point(place)?))
+    } else {
+        Some(BestFitPlace::Outside(to_point(slice.outside(text.whole))?))
+    }
 }
 
 /// Unit radius on a 3-D pie's top face, in fixed-point parts (`10^6`).
@@ -616,20 +646,25 @@ fn outside_3d(
 /// the slice whose bisector lies at `bisector`, swing is `swing`, pull-out is `explosion` percent,
 /// and outer silhouette rim point is `silhouette`: inside the slice's top face when its unprojected
 /// lines fit inside the slice edges and inner rim, else outside `silhouette` by the whole text box.
-pub(super) fn best_fit_3d(
+pub(super) fn best_fit_3d_classified(
     plane: TopPlane,
     (bisector, swing): (i64, i64),
     (explosion, silhouette): (u32, Point),
     text: &FitText,
-) -> Option<Point> {
+) -> Option<BestFitPlace> {
     let text = Text::of(text);
     let out = Direction::at(bisector);
     let exp = Offset::along(
         out,
         fixed::rounded(i128::from(explosion) * TOP_UNIT, i128::from(PERCENT)),
     );
-    inside_3d(plane, (bisector, swing), exp, text.whole)
-        .or_else(|| outside_3d(plane, bisector, exp, silhouette, text.whole))
+    if let Some(point) = inside_3d(plane, (bisector, swing), exp, text.whole) {
+        Some(BestFitPlace::Inside(point))
+    } else {
+        Some(BestFitPlace::Outside(outside_3d(
+            plane, bisector, exp, silhouette, text.whole,
+        )?))
+    }
 }
 
 /// The top left corner `corner` of a best-fit label's text box, moved onto whole pixels of
@@ -658,7 +693,7 @@ mod tests {
     use f_office_units::scale::DEGREE;
     use f_office_units::{Edges, Length};
 
-    use super::{FitText, TopPlane, best_fit, best_fit_3d, on_frame_pixels};
+    use super::{BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, on_frame_pixels};
 
     /// A length of `hundredths` of a point.
     fn points(hundredths: i64) -> Length {
@@ -972,8 +1007,12 @@ mod tests {
             x: points(28_800),
             y: points(32_900),
         };
-        let inside = best_fit_3d(plane, (90 * DEGREE, 90 * DEGREE), (0, front_sil), &small)
-            .expect("inside placement");
+        let BestFitPlace::Inside(inside) =
+            best_fit_3d_classified(plane, (90 * DEGREE, 90 * DEGREE), (0, front_sil), &small)
+                .expect("inside placement")
+        else {
+            panic!("expected inside placement");
+        };
         assert!(
             inside.y > center.y && inside.y < points(28_900),
             "{inside:?}"
@@ -984,26 +1023,32 @@ mod tests {
             size: (points(4_200), points(2_320)),
             lines: Vec::new(),
         };
-        let outside = best_fit_3d(plane, (90 * DEGREE, 10 * DEGREE), (0, front_sil), &wide)
-            .expect("outside placement");
+        let BestFitPlace::Outside(outside) =
+            best_fit_3d_classified(plane, (90 * DEGREE, 10 * DEGREE), (0, front_sil), &wide)
+                .expect("outside placement")
+        else {
+            panic!("expected outside placement");
+        };
         assert!(outside.y > front_sil.y + points(1_160), "{outside:?}");
         assert!((outside.x - center.x).units().abs() < points(50).units());
 
         // Exploded slice shifts the inside label further outward along the bisector.
-        let exploded = best_fit_3d(
+        let exploded = best_fit_3d_classified(
             plane,
             (0, 90 * DEGREE),
             (20, points_xy(45_800, 19_400)),
             &small,
         )
-        .expect("exploded placement");
-        let unexploded = best_fit_3d(
+        .expect("exploded placement")
+        .point();
+        let unexploded = best_fit_3d_classified(
             plane,
             (0, 90 * DEGREE),
             (0, points_xy(45_800, 19_400)),
             &small,
         )
-        .expect("unexploded placement");
+        .expect("unexploded placement")
+        .point();
         assert!(exploded.x > unexploded.x, "{exploded:?} vs {unexploded:?}");
     }
 

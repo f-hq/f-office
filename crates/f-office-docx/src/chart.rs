@@ -3880,8 +3880,8 @@ pub struct DataLabelParts {
     pub bubble_size: BubbleSizeMode,
     /// Whether and how to include the point's share percentage (`c:showPercent`, pies/doughnuts).
     pub percent: PercentMode,
-    /// Explicit `<c:separator>` text, or `None` when omitted (Word defaults to `"\n"` when
-    /// `percent` is shown, else `", "`).
+    /// Explicit `<c:separator>` text, or `None` when omitted (Word defaults to `"\n"` only when
+    /// `showCatName` and `percent` are the sole displayed parts, else `", "`).
     pub separator: Option<String>,
 }
 
@@ -3913,9 +3913,18 @@ impl DataLabelParts {
     /// The separator placed between consecutive displayed parts.
     #[must_use]
     pub fn effective_separator(&self) -> &str {
-        self.separator
-            .as_deref()
-            .unwrap_or(if self.percent.is_shown() { "\n" } else { ", " })
+        self.separator.as_deref().unwrap_or(
+            if self.percent.is_shown()
+                && self.show_cat_name
+                && !self.show_ser_name
+                && !self.show_val
+                && matches!(self.bubble_size, BubbleSizeMode::Hidden)
+            {
+                "\n"
+            } else {
+                ", "
+            },
+        )
     }
 }
 
