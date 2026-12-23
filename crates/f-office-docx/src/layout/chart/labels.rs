@@ -360,11 +360,7 @@ impl Layout<'_> {
                         (&spans, value),
                         ((first, last), (start, half)),
                     )
-                    .map(|(start, bar)| LabelLeader {
-                        lines,
-                        start,
-                        bar: Some(bar),
-                    })
+                    .map(|(start, bar)| LabelLeader::bar(lines, start, bar))
                 });
                 let key_fill = KeyFill::of_point(&one.fill, cat_idx);
                 let point = LabelPoint {
@@ -445,11 +441,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x, y },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x, y }));
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),
@@ -510,11 +502,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x, y },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x, y }));
                 self.push_resolved_label(
                     &mut items,
                     (labels, &point, None),

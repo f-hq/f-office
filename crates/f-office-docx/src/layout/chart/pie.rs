@@ -31,7 +31,7 @@ use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
 };
-use super::leaders::LabelLeader;
+use super::leaders::{AnnularSlice, LabelLeader};
 use super::legend::KeyFill;
 use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to};
 use crate::chart::{
@@ -341,9 +341,12 @@ impl Layout<'_> {
             shadows.extend(self.slice_shadows(chart, index, &slices, frame));
             self.apply_slice_bevels(chart, index, &mut slices);
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
-            let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
-            let drawn =
-                self.doughnut_labels(chart, series, (&angles, fills), (center, r_mid, frame));
+            let drawn = self.doughnut_labels(
+                chart,
+                series,
+                (&angles, fills),
+                (center, r_in, r_out, frame),
+            );
             if let Some(drawn) = drawn {
                 labels.extend(drawn);
             } else {
@@ -366,19 +369,20 @@ impl Layout<'_> {
     }
 
     /// Data labels of one doughnut ring centered on `(center, r_mid)` along each slice's bisector,
-    /// with frame clamping and `bar_leader_points` leader lines when moved.
+    /// with frame clamping and `bar_leader_points` leader lines when moved outside its annular slice.
     fn doughnut_labels(
         &mut self,
         chart: &Columns,
         series: &Series,
         (angles, fills): (&[(i64, i64)], &[DrawColor]),
-        (center, r_mid, frame): (Point, Length, Edges<Length>),
+        (center, r_in, r_out, frame): (Point, Length, Length, Edges<Length>),
     ) -> Option<Vec<Item>> {
         let series_labels = match &series.labels {
             SeriesLabels::Hidden => return Some(Vec::new()),
             SeriesLabels::Values(labels) => labels,
             SeriesLabels::Other => return None,
         };
+        let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
         let percents = SlicePercents::of(series, series_labels);
         let mut items = Vec::with_capacity(series.values.len());
         for (idx, (value, &(start, swing))) in series.values.iter().zip(angles).enumerate() {
@@ -405,11 +409,17 @@ impl Layout<'_> {
             };
             let anchor = circle_arc(center, r_mid, [start + swing / 2, 0])?.0;
             let key_fill = fills.get(idx).map(KeyFill::Color);
-            let leader = series_labels.leader_lines.as_ref().map(|lines| LabelLeader {
-                lines,
-                start: anchor,
-                bar: None,
-            });
+            let slice = AnnularSlice {
+                center,
+                inner: r_in,
+                outer: r_out,
+                start_angle: start,
+                swing,
+            };
+            let leader = series_labels
+                .leader_lines
+                .as_ref()
+                .map(|lines| LabelLeader::doughnut(lines, anchor, slice));
             self.push_resolved_label(
                 &mut items,
                 (labels, &point, key_fill),

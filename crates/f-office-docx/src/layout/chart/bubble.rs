@@ -303,11 +303,7 @@ impl Layout<'_> {
                 let leader = series_labels
                     .leader_lines
                     .as_ref()
-                    .map(|lines| LabelLeader {
-                        lines,
-                        start: Point { x: cx, y: cy },
-                        bar: None,
-                    });
+                    .map(|lines| LabelLeader::point(lines, Point { x: cx, y: cy }));
                 let clearance = radius + base_gap;
                 self.push_resolved_label(
                     &mut items,

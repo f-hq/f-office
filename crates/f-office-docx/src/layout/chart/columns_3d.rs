@@ -775,11 +775,7 @@ impl Layout<'_> {
                         picture,
                     )?;
                     let (x, y) = orient_pair(horizontal, (band_anchor, val_anchor_pt));
-                    Some(LabelLeader {
-                        lines,
-                        start: Point { x, y },
-                        bar: Some(bar),
-                    })
+                    Some(LabelLeader::bar(lines, Point { x, y }, bar))
                 });
             let key_fill = KeyFill::of_point(&series.fill, cat_idx);
             let point = LabelPoint {

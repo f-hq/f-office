@@ -4505,6 +4505,7 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
         ChartGroup::Doughnut {
             first_angle: 90,
             hole_size: 75,
+            ring_outlines: vec![vec![None, None]],
         }
     );
     assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 2));
@@ -4515,6 +4516,7 @@ fn reads_single_series_doughnuts_under_the_doughnuts_quirk() {
         ChartGroup::Doughnut {
             first_angle: 0,
             hole_size: 0,
+            ring_outlines: vec![vec![None, None]],
         }
     );
 }
@@ -4535,6 +4537,59 @@ fn reads_multi_series_doughnuts_and_leaves_out_exploded_ones() {
         read_doughnut(r#"<c:holeSize val="50"/>"#, &exploded, Annulus),
         Err(ChartReason::PieExplosion)
     );
+}
+
+#[test]
+fn reads_unequal_doughnut_rings_with_spacer_per_ring_outlines_and_leaders() {
+    use crate::quirks::ChartDoughnuts::Annulus;
+    let ring0 = r#"<c:ser><c:idx val="0"/><c:order val="0"/>
+        <c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln></c:spPr>
+        <c:dLbls><c:showVal val="1"/><c:showLeaderLines val="1"/></c:dLbls>
+        <c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strLit></c:cat>
+        <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>30</c:v></c:pt><c:pt idx="1"><c:v>70</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let ring1 = r#"<c:ser><c:idx val="1"/><c:order val="1"/>
+        <c:dLbls><c:delete val="1"/></c:dLbls>
+        <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>0</c:v></c:pt><c:pt idx="1"><c:v>0</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let ring2 = r#"<c:ser><c:idx val="2"/><c:order val="2"/>
+        <c:dLbls><c:showVal val="1"/></c:dLbls>
+        <c:val><c:numLit><c:ptCount val="4"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt><c:pt idx="3"><c:v>40</c:v></c:pt></c:numLit></c:val>
+    </c:ser>"#;
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="10"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:doughnutChart><c:varyColors val="1"/>{ring0}{ring1}{ring2}<c:holeSize val="50"/></c:doughnutChart></c:plotArea></c:chart></c:chartSpace>"#
+    );
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+        .with_blank_points(crate::quirks::ChartBlankPoints::AsDisplayed)
+        .with_doughnuts(Annulus);
+    let doc = parse(&xml);
+    let drawn = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns;
+    assert_eq!(drawn.categories, 4);
+    assert_eq!(
+        drawn.category_names.as_deref(),
+        Some(&["A".to_owned(), "B".to_owned(), String::new(), String::new()][..])
+    );
+    // Ring 0 fills & legend outlines cover all 4 legend entries; ring 2 has its own 4 style outlines.
+    assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 4));
+    assert_eq!(drawn.series_outlines.len(), 4);
+    assert!(drawn.series_outlines.iter().all(Option::is_some));
+    match &drawn.group {
+        ChartGroup::Doughnut { ring_outlines, .. } => {
+            assert_eq!(ring_outlines.len(), 3);
+            assert_eq!(ring_outlines[0].len(), 2);
+            assert_eq!(ring_outlines[2].len(), 4);
+            assert!(ring_outlines[2].iter().all(Option::is_some));
+        }
+        other => panic!("expected doughnut group, got {other:?}"),
+    }
+    match &drawn.series[0].labels {
+        SeriesLabels::Values(labels) => assert!(labels.leader_lines.is_some()),
+        other => panic!("expected values labels on ring 0, got {other:?}"),
+    }
+    assert!(matches!(drawn.series[1].labels, SeriesLabels::Hidden));
 }
 
 #[test]
