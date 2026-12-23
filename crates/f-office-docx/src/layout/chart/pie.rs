@@ -31,6 +31,7 @@ use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
 };
+use super::leaders::LabelLeader;
 use super::legend::KeyFill;
 use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to};
 use crate::chart::{
@@ -297,15 +298,16 @@ impl Layout<'_> {
 
     /// The items of the doughnut `chart`, whose first slice starts at `first_angle` degrees and
     /// whose inner hole is `hole_size` percent of the outer diameter (`0` draws a solid circle),
-    /// with one concentric ring per series from inside out and centered data labels at each
-    /// ring's midpoint. Automatic layouts shrink the outer circle by
+    /// with one concentric ring per series from inside out (including all-zero spacer rings, which
+    /// keep their radial band empty) and centered data labels at each ring's midpoint with frame
+    /// clamping and leader lines when moved. Automatic layouts shrink the outer circle by
     /// [`CHART_PIE_OUTSIDE_LABEL_SHARE`] whenever any series shows data labels; manual layouts
     /// keep their box size while the legend stays beside the automatic plot area. The shadows
     /// of all rings' slices come before every ring ([`Self::slice_shadows`]).
     pub(super) fn doughnut(
         &mut self,
         chart: &Columns,
-        (first_angle, hole_size): (i64, u32),
+        (first_angle, hole_size, ring_outlines): (i64, u32, &[Vec<Option<ShapeLook>>]),
         frame: Edges<Length>,
     ) -> Option<(Vec<Item>, DrawnParts)> {
         let (plot, legend_plot) = self.pie_plot(chart, frame)?;
@@ -320,41 +322,35 @@ impl Layout<'_> {
         let rings = i64::try_from(chart.series.len()).ok().filter(|&n| n > 0)?;
         let mut items = Vec::with_capacity(chart.categories * chart.series.len() * 2 + 2);
         let mut shadows = Vec::new();
+        let mut labels = Vec::new();
         let mut data_labels = true;
-        let strokes = self.doughnut_strokes(&chart.series_outlines);
         for (index, series) in chart.series.iter().enumerate() {
             let idx = i64::try_from(index).ok()?;
             let r_in = hole + band.checked_mul(idx)?.div_round(rings);
             let r_out = hole + band.checked_mul(idx + 1)?.div_round(rings);
-            let angles = slice_angles(&series.values, first_angle)?;
+            let angles = doughnut_ring_angles(&series.values, first_angle)?;
             let SeriesFill::Points(fills) = &series.fill else {
                 return None;
             };
             let paints = self.doughnut_slice_paints(chart, index, fills)?;
+            let strokes =
+                self.doughnut_strokes(ring_outlines.get(index).map_or(&[], Vec::as_slice));
             let scheme = &self.shaper.theme().shapes.colors;
             let mut slices =
                 doughnut_slices((center, r_in, r_out), &angles, (&paints, &strokes), scheme)?;
             shadows.extend(self.slice_shadows(chart, index, &slices, frame));
             self.apply_slice_bevels(chart, index, &mut slices);
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
-            let zeros = vec![0_u32; angles.len()];
             let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
-            let drawn = self.pie_labels(
-                chart,
-                series,
-                (
-                    PieSlices::of(&angles, &zeros, PieLabelFills::Colors(fills)),
-                    frame,
-                ),
-                (PieLabelPlace::Center, None, None),
-                |(bisector, _), _, _, _| Some(circle_arc(center, r_mid, [bisector, 0])?.0),
-            );
+            let drawn =
+                self.doughnut_labels(chart, series, (&angles, fills), (center, r_mid, frame));
             if let Some(drawn) = drawn {
-                items.extend(drawn);
+                labels.extend(drawn);
             } else {
                 data_labels = false;
             }
         }
+        items.extend(labels);
         let (axes_and_legend, extra) = self.radial_chrome(chart, legend_plot, frame);
         items.extend(extra);
         shadows.extend(items);
@@ -367,6 +363,77 @@ impl Layout<'_> {
                 units: UnitParts::ALL,
             },
         ))
+    }
+
+    /// Data labels of one doughnut ring centered on `(center, r_mid)` along each slice's bisector,
+    /// with frame clamping and `bar_leader_points` leader lines when moved.
+    fn doughnut_labels(
+        &mut self,
+        chart: &Columns,
+        series: &Series,
+        (angles, fills): (&[(i64, i64)], &[DrawColor]),
+        (center, r_mid, frame): (Point, Length, Edges<Length>),
+    ) -> Option<Vec<Item>> {
+        let series_labels = match &series.labels {
+            SeriesLabels::Hidden => return Some(Vec::new()),
+            SeriesLabels::Values(labels) => labels,
+            SeriesLabels::Other => return None,
+        };
+        let percents = SlicePercents::of(series, series_labels);
+        let mut items = Vec::with_capacity(series.values.len());
+        for (idx, (value, &(start, swing))) in series.values.iter().zip(angles).enumerate() {
+            let Some(value) = *value else {
+                continue;
+            };
+            let Some((labels, rich_lines, layout)) = resolve_point_label(series_labels, idx) else {
+                continue;
+            };
+            let percent = percents
+                .at(
+                    (&labels.parts.percent, &series_labels.parts.percent),
+                    (&series.values, idx),
+                )
+                .ok()?;
+            let point = LabelPoint {
+                series_name: series.name.as_deref(),
+                category_name: category_name_at(chart, idx),
+                category_index: idx,
+                value,
+                bubble_size: None,
+                percent,
+                rich_lines,
+            };
+            let anchor = circle_arc(center, r_mid, [start + swing / 2, 0])?.0;
+            let key_fill = fills.get(idx).map(KeyFill::Color);
+            let leader = series_labels.leader_lines.as_ref().map(|lines| LabelLeader {
+                lines,
+                start: anchor,
+                bar: None,
+            });
+            self.push_resolved_label(
+                &mut items,
+                (labels, &point, key_fill),
+                (layout, frame, leader),
+                |extent, lines| {
+                    let (room, auto_height) = label_box_size(
+                        (extent.width, extent.line_count),
+                        (labels.insets, lines),
+                        labels.turn,
+                    )?;
+                    let height = extent.manual_height.unwrap_or(auto_height);
+                    Some(turned_box_origin(
+                        (
+                            anchor.x - room.div_toward_zero(2),
+                            anchor.y - height.div_toward_zero(2),
+                        ),
+                        (room, height),
+                        (extent.width, labels.insets, lines),
+                        labels.turn,
+                    ))
+                },
+            )?;
+        }
+        Some(items)
     }
 
     /// Title and legend items for a radial chart (pie or doughnut), plus whether both drew.
@@ -1019,14 +1086,12 @@ fn clamp_label_to_frame(
 #[derive(Clone, Copy)]
 enum PieLabelFills<'a> {
     Slices(&'a [SliceFill]),
-    Colors(&'a [DrawColor]),
 }
 
 impl<'a> PieLabelFills<'a> {
     fn key_at(self, idx: usize) -> Option<KeyFill<'a>> {
         match self {
             Self::Slices(fills) => fills.get(idx).map(KeyFill::of_slice),
-            Self::Colors(fills) => fills.get(idx).map(KeyFill::Color),
         }
     }
 }
@@ -1287,6 +1352,18 @@ pub(super) fn slice_percents(
     values: &[Option<Decimal>],
     percent_format: Option<&LabelFormat>,
 ) -> Option<Vec<Option<String>>> {
+    if values.iter().flatten().all(|value| value.digits == 0) {
+        let zero = match percent_format {
+            Some(fmt) => written_plain_text(fmt, Decimal::ZERO)?.0,
+            None => "0%".to_owned(),
+        };
+        return Some(
+            values
+                .iter()
+                .map(|value| value.map(|_| zero.clone()))
+                .collect(),
+        );
+    }
     match percent_format {
         Some(fmt) => {
             let (scaled, total) = scaled_slice_totals(values)?;
@@ -2328,6 +2405,16 @@ impl Layout<'_> {
     fn pie_title_room(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
         Some(self.title_block_height(title, &title.font, frame)? + CHART_TITLE_TOP)
     }
+}
+
+/// Slice `(start, swing)` angles for one doughnut ring, returning zero-swing angles at
+/// `first_angle` when every value in the ring is zero (an empty spacer ring).
+fn doughnut_ring_angles(values: &[Option<Decimal>], first_angle: i64) -> Option<Vec<(i64, i64)>> {
+    if values.iter().flatten().all(|value| value.digits == 0) {
+        let first = first_angle.checked_mul(DEGREE)? - QUARTER_TURN;
+        return Some(vec![(first, 0); values.len()]);
+    }
+    slice_angles(values, first_angle)
 }
 
 /// The start and the swing of each point's slice, in 60,000ths of a degree clockwise from the

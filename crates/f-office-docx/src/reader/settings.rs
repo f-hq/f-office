@@ -1355,12 +1355,14 @@ impl PlotRules {
     }
 
     /// The drawn chart group for a doughnut (`c:doughnutChart`) starting at `first_angle` degrees
-    /// with `hole_size` percent inner hole (`0` when `c:holeSize` is omitted), or
-    /// `ChartReason::OtherGroup` when the target does not draw doughnuts.
-    pub(crate) const fn doughnut_group(
+    /// with `hole_size` percent inner hole (`0` when `c:holeSize` is omitted) and per-ring slice
+    /// outlines `ring_outlines`, or `ChartReason::OtherGroup` when the target does not draw
+    /// doughnuts.
+    pub(crate) fn doughnut_group(
         self,
         first_angle: i64,
         hole_size: u32,
+        ring_outlines: Vec<Vec<Option<f_office_drawingml::shape::ShapeLook>>>,
     ) -> Result<ChartGroup, ChartReason> {
         match self.doughnuts {
             ChartDoughnuts::Unknown => Err(ChartReason::OtherGroup),
@@ -1368,6 +1370,7 @@ impl PlotRules {
             ChartDoughnuts::Annulus => Ok(ChartGroup::Doughnut {
                 first_angle,
                 hole_size,
+                ring_outlines,
             }),
         }
     }

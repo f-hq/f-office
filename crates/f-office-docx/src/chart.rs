@@ -1095,6 +1095,9 @@ pub enum ChartGroup {
         /// The inner hole diameter as a percentage (`0..=99`) of the outer diameter (`c:holeSize`),
         /// `0` when the part omits `c:holeSize`.
         hole_size: u32,
+        /// Per-ring slice outlines, one vector per series (each entry its own ring's explicit or
+        /// style-derived outline).
+        ring_outlines: Vec<Vec<Option<ShapeLook>>>,
     },
     /// A pie-of-pie or bar-of-pie (`c:ofPieChart`, ECMA-376 Part 1, 21.2.2.126): splits a single
     /// series into a primary pie (with an aggregated "Other" slice centered at 3 o'clock) and a

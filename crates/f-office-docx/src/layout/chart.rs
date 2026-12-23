@@ -2868,9 +2868,10 @@ impl Layout<'_> {
             ChartGroup::Doughnut {
                 first_angle,
                 hole_size,
+                ring_outlines,
             } => SpecialLayout::Handled(
                 allowed
-                    .then(|| self.doughnut(chart, (*first_angle, *hole_size), frame))
+                    .then(|| self.doughnut(chart, (*first_angle, *hole_size, ring_outlines), frame))
                     .flatten(),
             ),
             ChartGroup::OfPie(of_pie) => {
