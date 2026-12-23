@@ -1622,8 +1622,9 @@ pub struct Layout<'a> {
     /// Cross-run kerning boundary key of the last measured non-part glyph in the active
     /// `measure_with_off_grid` `pieces` vector, keyed by its index.
     last_kern_run: Option<(usize, crate::text::KernRun)>,
-    /// Active inline character border inside an equation while measuring paragraph pieces.
-    math_border: Option<(crate::text::RunBorderIndex, Length)>,
+    /// Active inline character border inside an equation while measuring paragraph pieces:
+    /// `(border_index, pad, lifted_to_whole_equation)`.
+    math_border: Option<(crate::text::RunBorderIndex, Length, bool)>,
     previous: Option<Previous>,
     /// Where the body starts on a page of each kind (first, even, default), and the twips rest
     /// that the cursor takes there.

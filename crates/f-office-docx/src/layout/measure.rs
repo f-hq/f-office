@@ -3154,14 +3154,14 @@ impl Layout<'_> {
         if !decisions::grows_delimiters(&self.context.quirks) {
             if matches!(mark, GrownMark::SpaceBefore | GrownMark::SpaceAfter) {
                 self.measure_pending(pending.take(), pieces);
-                self.close_math_border(pieces);
+                self.close_inner_math_border(pieces);
                 let last = pieces.len().checked_sub(1);
                 grown_delimiters::hide(pieces, last);
             }
             return;
         }
         self.measure_pending(pending.take(), pieces);
-        self.close_math_border(pieces);
+        self.close_inner_math_border(pieces);
         grown_delimiters::mark(
             (&mut self.shaper, self.device),
             (grown, pieces),
@@ -3300,7 +3300,7 @@ impl Layout<'_> {
                     }
                     (Content::Stack(mark), _) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
-                        self.close_math_border(&mut out.pieces);
+                        self.close_inner_math_border(&mut out.pieces);
                         self.measure_stack(*mark, &props, (&mut stacks, &mut out.pieces));
                     }
                     (Content::Grown(mark), _) => {
@@ -3316,7 +3316,7 @@ impl Layout<'_> {
                     }
                     (content, _) if is_math_structure(content) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
-                        self.close_math_border(&mut out.pieces);
+                        self.close_inner_math_border(&mut out.pieces);
                         structures.mark(
                             (&mut self.shaper, self.device, &self.context.quirks),
                             &mut out.pieces,
@@ -3688,10 +3688,19 @@ impl Layout<'_> {
 
     /// Closes any active equation character border by pushing its trailing [`Piece::BorderPad`].
     fn close_math_border(&mut self, pieces: &mut Vec<Piece>) {
-        if let Some((_, pad)) = self.math_border.take()
+        if let Some((_, pad, _)) = self.math_border.take()
             && pad > Length::ZERO
         {
             pieces.push(Piece::BorderPad(pad));
+        }
+    }
+
+    /// Closes an active non-lifted equation character border before a math structure boundary
+    /// (keeping a whole-equation border opened by `EquationOuter::FirstBorder` open until the
+    /// equation ends).
+    fn close_inner_math_border(&mut self, pieces: &mut Vec<Piece>) {
+        if self.math_border.is_some_and(|(_, _, lifted)| !lifted) {
+            self.close_math_border(pieces);
         }
     }
 
@@ -3710,29 +3719,34 @@ impl Layout<'_> {
         }) else {
             return;
         };
-        let next = self
-            .shaper
-            .faces()
-            .get(first_glyph.face)
-            .and_then(|face| face.border_spec)
-            .and_then(|id| {
-                let border = self.shaper.run_border(id)?;
-                Some((
-                    id,
-                    super::paragraph::box_corners::math_run_border_pad(border),
-                ))
-            });
+        let Some(face) = self.shaper.faces().get(first_glyph.face) else {
+            return;
+        };
+        if self.math_border.is_some_and(|(_, _, lifted)| lifted)
+            && face.math.outer == crate::props::EquationOuter::Following
+        {
+            return;
+        }
+        let lifted = face.math.outer == crate::props::EquationOuter::FirstBorder;
+        let next = face.border_spec.and_then(|id| {
+            let border = self.shaper.run_border(id)?;
+            Some((
+                id,
+                super::paragraph::box_corners::math_run_border_pad(border),
+                lifted,
+            ))
+        });
         if self.math_border == next {
             return;
         }
         let mut insert_at = start;
-        if let Some((_, old_pad)) = self.math_border.take()
+        if let Some((_, old_pad, _)) = self.math_border.take()
             && old_pad > Length::ZERO
         {
             pieces.insert(insert_at, Piece::BorderPad(old_pad));
             insert_at += 1;
         }
-        if let Some((_, new_pad)) = next
+        if let Some((_, new_pad, _)) = next
             && new_pad > Length::ZERO
         {
             pieces.insert(insert_at, Piece::BorderPad(new_pad));

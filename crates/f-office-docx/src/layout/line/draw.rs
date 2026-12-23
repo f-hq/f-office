@@ -326,8 +326,8 @@ impl Layout<'_> {
         let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
-        if has_bg {
-            self.record_equation_outer_backgrounds(line, &exact, origin, &mut line_marks);
+        if has_bg || self.shaper.has_run_borders() {
+            self.record_equation_outer_marks(line, &exact, origin, &mut line_marks);
         }
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
         let trailing = self.trailing_space(line, (&exact, rtl), origin);
@@ -1931,10 +1931,10 @@ impl Layout<'_> {
         })
     }
 
-    /// Emits full-equation outer backgrounds for any `m:oMath` on `line` whose first top-level
-    /// item carries run shading or highlight. Painted before per-run backgrounds so inner run
-    /// highlights and shadings layer cleanly on top.
-    fn record_equation_outer_backgrounds(
+    /// Emits full-equation outer backgrounds or borders for any `m:oMath` on `line` whose first
+    /// top-level item carries run shading, highlight, or a character border. Painted before
+    /// per-run backgrounds so inner run highlights and shadings layer cleanly on top.
+    fn record_equation_outer_marks(
         &self,
         line: &Line,
         exact: &[(Length, Length)],
@@ -1945,62 +1945,125 @@ impl Layout<'_> {
             return;
         };
         let faces = self.shaper.faces();
-        let mut active: Option<(crate::props::ShadingFill, Length, Length, bool)> = None;
-        let mut flush = |slot: &mut Option<(crate::props::ShadingFill, Length, Length, bool)>| {
-            if let Some((fill, start, end, _)) = slot.take()
-                && end > start
-            {
-                marks.push_background(Some(fill), (start, end), band);
-                marks.break_all();
+        let mut active: Option<OuterEquationMark> = None;
+        for (placed, &(x, _)) in line.placed.iter().zip(exact) {
+            self.step_outer_equation_mark(&mut active, (placed, x), &faces, band, marks);
+        }
+        self.flush_outer_equation_mark(&mut active, band, marks);
+    }
+
+    fn step_outer_equation_mark(
+        &self,
+        active: &mut Option<OuterEquationMark>,
+        (placed, x): (&Placed, Length),
+        faces: &crate::text::Faces,
+        band: (Length, Length),
+        marks: &mut rules::LineMarks,
+    ) {
+        let piece_face_span = match placed.piece {
+            Piece::Glyph(glyph) => Some((glyph.face, x, x + placed.advance)),
+            Piece::Bar { face, width } | Piece::Vinculum { face, width, .. } => {
+                Some((face, x, x + width))
+            }
+            Piece::BorderPad(pad) => {
+                if let Some(cur) = active.as_mut()
+                    && matches!(cur.kind, OuterMarkKind::Bg(_))
+                {
+                    cur.extend(x, x + pad);
+                }
+                return;
+            }
+            Piece::Shift(_) | Piece::Diagonal { .. } | Piece::Strut(_) => return,
+            _ => {
+                self.flush_outer_equation_mark(active, band, marks);
+                return;
             }
         };
-        for (placed, &(x, _)) in line.placed.iter().zip(exact) {
-            match placed.piece {
-                Piece::Glyph(glyph) => {
-                    let Some(face) = faces.get(glyph.face) else {
-                        flush(&mut active);
-                        continue;
-                    };
-                    let end = x + placed.advance;
-                    match face.math.outer {
-                        crate::props::EquationOuter::FirstItem => {
-                            if active.is_some_and(|(_, _, _, seen_following)| seen_following) {
-                                flush(&mut active);
-                            }
-                            if let Some((_, start, max_end, _)) = active.as_mut() {
-                                *start = (*start).min(x);
-                                *max_end = (*max_end).max(end);
-                            } else if let Some(fill) = face.background_fill() {
-                                active = Some((fill, x, end, false));
-                            }
-                        }
-                        crate::props::EquationOuter::Following => {
-                            if let Some((_, start, max_end, seen_following)) = active.as_mut() {
-                                *start = (*start).min(x);
-                                *max_end = (*max_end).max(end);
-                                *seen_following = true;
-                            }
-                        }
-                        crate::props::EquationOuter::None => flush(&mut active),
-                    }
+        let Some((face_id, start, end)) = piece_face_span else {
+            return;
+        };
+        let Some(face) = faces.get(face_id) else {
+            self.flush_outer_equation_mark(active, band, marks);
+            return;
+        };
+        match face.math.outer {
+            crate::props::EquationOuter::FirstBg | crate::props::EquationOuter::FirstBorder => {
+                if active.as_ref().is_some_and(|cur| cur.seen_following) {
+                    self.flush_outer_equation_mark(active, band, marks);
                 }
-                Piece::BorderPad(pad) => {
-                    if let Some((_, start, max_end, _)) = active.as_mut() {
-                        *start = (*start).min(x);
-                        *max_end = (*max_end).max(x + pad);
-                    }
+                if let Some(cur) = active.as_mut() {
+                    cur.extend(start, end);
+                } else if let Some(kind) = self.outer_mark_kind(face) {
+                    *active = Some(OuterEquationMark {
+                        kind,
+                        start,
+                        end,
+                        seen_following: false,
+                    });
                 }
-                Piece::Bar { width, .. } | Piece::Vinculum { width, .. } => {
-                    if let Some((_, start, max_end, _)) = active.as_mut() {
-                        *start = (*start).min(x);
-                        *max_end = (*max_end).max(x + width);
-                    }
+            }
+            crate::props::EquationOuter::Following => {
+                if let Some(cur) = active.as_mut() {
+                    cur.extend(start, end);
+                    cur.seen_following = true;
                 }
-                Piece::Shift(_) | Piece::Diagonal { .. } | Piece::Strut(_) => {}
-                _ => flush(&mut active),
+            }
+            crate::props::EquationOuter::None => {
+                self.flush_outer_equation_mark(active, band, marks);
             }
         }
-        flush(&mut active);
+    }
+
+    fn outer_mark_kind(&self, face: &Face) -> Option<OuterMarkKind> {
+        match face.math.outer {
+            crate::props::EquationOuter::FirstBg => face.background_fill().map(OuterMarkKind::Bg),
+            crate::props::EquationOuter::FirstBorder => {
+                let id = face.border_spec?;
+                let border = self.shaper.run_border(id)?;
+                Some(OuterMarkKind::Border(id, border, face.background_fill()))
+            }
+            _ => None,
+        }
+    }
+
+    fn flush_outer_equation_mark(
+        &self,
+        slot: &mut Option<OuterEquationMark>,
+        band: (Length, Length),
+        marks: &mut rules::LineMarks,
+    ) {
+        let Some(mark) = slot.take() else {
+            return;
+        };
+        if mark.end <= mark.start {
+            return;
+        }
+        match mark.kind {
+            OuterMarkKind::Bg(fill) => {
+                marks.push_background(Some(fill), (mark.start, mark.end), band);
+                marks.break_all();
+            }
+            OuterMarkKind::Border(id, border, bg) => {
+                if let Some(fill) = bg {
+                    marks.push_background(Some(fill), (mark.start, mark.end), band);
+                    marks.break_all();
+                }
+                let horiz_pad = self.device.snap(
+                    crate::layout::paragraph::box_corners::math_run_border_pad(border),
+                );
+                marks.push_run_border(rules::RunBorderSeg {
+                    id,
+                    border,
+                    span: (mark.start, mark.end),
+                    top: band.0,
+                    bottom: band.1,
+                    horiz_pad,
+                    vert_pad: Length::ZERO,
+                    clamp: None,
+                });
+                marks.break_run_border();
+            }
+        }
     }
 
     /// Tight glyph-ink vertical `(top, bottom)` band of a math run, snapped to whole device dots
@@ -2649,6 +2712,7 @@ impl Layout<'_> {
         let band = self.run_background_band(Some(run), origin, baseline, face);
         marks.push_background(face.background_fill(), marked, band);
         if let Some(span) = run.span()
+            && face.math.outer != crate::props::EquationOuter::FirstBorder
             && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
@@ -2656,15 +2720,9 @@ impl Layout<'_> {
                 let horiz_pad = self.device.snap(
                     crate::layout::paragraph::box_corners::math_run_border_pad(border),
                 );
-                let (top, bottom) =
-                    if face.math.outer == crate::props::EquationOuter::FirstItem
-                        && let Some(line_band) = origin.highlight_band
-                    {
-                        line_band
-                    } else {
-                        self.math_run_ink_band(run, face, baseline)
-                            .unwrap_or((baseline - face.ascent(), baseline + face.descent()))
-                    };
+                let (top, bottom) = self
+                    .math_run_ink_band(run, face, baseline)
+                    .unwrap_or((baseline - face.ascent(), baseline + face.descent()));
                 rules::RunBorderSeg {
                     id,
                     border,
@@ -3413,6 +3471,30 @@ enum MarkRole {
 
 /// Assigns `first_role` to the first of `count` glyphs ending at `end`, and `rest_role` to any
 /// remaining glyphs in that span.
+#[derive(Clone, Copy)]
+enum OuterMarkKind {
+    Bg(crate::props::ShadingFill),
+    Border(
+        crate::text::RunBorderIndex,
+        crate::props::Border,
+        Option<crate::props::ShadingFill>,
+    ),
+}
+
+struct OuterEquationMark {
+    kind: OuterMarkKind,
+    start: Length,
+    end: Length,
+    seen_following: bool,
+}
+
+impl OuterEquationMark {
+    fn extend(&mut self, start: Length, end: Length) {
+        self.start = self.start.min(start);
+        self.end = self.end.max(end);
+    }
+}
+
 fn assign_mark_roles(
     line: &Line,
     roles: &mut [MarkRole],

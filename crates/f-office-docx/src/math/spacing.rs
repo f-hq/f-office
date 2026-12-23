@@ -606,8 +606,9 @@ fn emit_part(
     runs: &mut Vec<Run>,
 ) {
     let track_changes = !part.changes.is_empty();
-    let has_outer_first = ctx.part_end == PartEnd::EquationEnd
-        && part.items.first().is_some_and(first_item_lifts_box);
+    let outer_first = (ctx.part_end == PartEnd::EquationEnd)
+        .then(|| part.items.first().and_then(first_item_outer_kind))
+        .flatten();
     let mut item_ranges = if track_changes {
         Vec::with_capacity(part.items.len())
     } else {
@@ -630,13 +631,13 @@ fn emit_part(
             align.as_deref_mut(),
             runs,
         );
-        if has_outer_first {
+        if let Some(first_role) = outer_first {
             let role = if index == 0 {
-                crate::props::EquationOuter::FirstItem
+                first_role
             } else {
                 crate::props::EquationOuter::Following
             };
-            tag_equation_outer(runs.get_mut(run_start..).unwrap_or_default(), role);
+            tag_equation_outer(runs.get_mut(run_start..).unwrap_or_default(), ctx.script, role);
         }
         if track_changes {
             item_ranges.push((run_start, runs.len()));
@@ -647,25 +648,35 @@ fn emit_part(
     }
 }
 
-/// Whether the first top-level item of an `m:oMath` equation carries run shading, highlight, or a
-/// character border that Word lifts to the equation's outer full-line band.
-fn first_item_lifts_box(item: &MathItem) -> bool {
+/// Whether the first top-level item of an `m:oMath` equation carries a character border or run
+/// shading/highlight that Word lifts to the equation's outer full-line band.
+fn first_item_outer_kind(item: &MathItem) -> Option<crate::props::EquationOuter> {
     let props = match item {
         MathItem::MathRun(run) => &run.props,
         MathItem::NormalRun(run) => &run.props,
-        _ => return false,
+        MathItem::Structure(structure) => &structure.control.props,
+        _ => return None,
     };
-    props.highlight.is_some()
+    if props
+        .border
+        .as_deref()
+        .is_some_and(|spec| spec.border.is_some())
+    {
+        Some(crate::props::EquationOuter::FirstBorder)
+    } else if props.highlight.is_some()
         || props.shading.is_some()
         || props.shading_pattern.is_some()
-        || props.border.as_deref().is_some_and(|spec| spec.border.is_some())
+    {
+        Some(crate::props::EquationOuter::FirstBg)
+    } else {
+        None
+    }
 }
 
-fn tag_equation_outer(runs: &mut [Run], role: crate::props::EquationOuter) {
+fn tag_equation_outer(runs: &mut [Run], base: MathScript, role: crate::props::EquationOuter) {
     for run in runs {
-        if let Some(script) = run.props.math_script.as_mut() {
-            *script = script.with_outer(role);
-        }
+        let script = run.props.math_script.get_or_insert(base);
+        *script = script.with_outer(role);
     }
 }
 

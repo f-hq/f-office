@@ -5112,10 +5112,12 @@ impl<'a> Shaper<'a> {
         } else {
             r.size
         };
+        let same_lifted_border = l.math.outer == crate::props::EquationOuter::FirstBorder
+            && r.math.outer == crate::props::EquationOuter::Following;
         if (l.font == r.font && l.size != right_size)
             || right.part
             || r.math_symbol.is_some()
-            || l.border_spec != r.border_spec
+            || (l.border_spec != r.border_spec && !same_lifted_border)
         {
             return;
         }

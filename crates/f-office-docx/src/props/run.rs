@@ -992,9 +992,14 @@ pub(crate) enum EquationOuter {
     /// Not part of an equation whose first top-level item carries a background or border.
     #[default]
     None,
-    /// Part of the first top-level item of an `m:oMath` carrying a background or border.
-    FirstItem,
-    /// A subsequent run in an `m:oMath` whose first top-level item carries a background or border.
+    /// Part of the first top-level item of an `m:oMath` carrying shading or highlight (without a
+    /// character border): Word lifts that background across the whole equation at the line band.
+    FirstBg,
+    /// Part of the first top-level item of an `m:oMath` carrying a character border: Word lifts
+    /// that border across the whole equation (padding at equation ends, full line band).
+    FirstBorder,
+    /// A subsequent run in an `m:oMath` whose first top-level item carries a lifted background
+    /// or border.
     Following,
 }
 
