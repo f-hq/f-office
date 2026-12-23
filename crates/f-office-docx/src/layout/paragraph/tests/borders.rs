@@ -727,12 +727,12 @@ fn places_an_at_least_top_line_from_the_rounded_text_edge_in_a_header() {
 }
 
 /// The tops of the border lines on the side `side` (`top` or `bottom`), `eighths` of a point
-/// wide with `space` points of space, of a paragraph of single spacing whose line holds the text
+/// wide with `distance` points of space, of a paragraph of single spacing whose line holds the text
 /// "h" at `size` half points and an inline shape `high` twips high, under
 /// `BorderTextEdge::Rounded` and `TallObjectBaseline::SingleBox`.
 fn tall_object_lines(
     side: &str,
-    (eighths, space): (u32, u32),
+    (eighths, distance): (u32, u32),
     (size, high): (u32, i64),
 ) -> Vec<i64> {
     let target = crate::layout::testing::target_at(300, |p| {
@@ -741,7 +741,7 @@ fn tall_object_lines(
     });
     let shape = super::lines::black_box_run(high);
     let body = format!(
-        r#"<w:p><w:pPr><w:pBdr><w:{side} w:val="single" w:sz="{eighths}" w:space="{space}"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>h</w:t></w:r>{shape}</w:p>"#
+        r#"<w:p><w:pPr><w:pBdr><w:{side} w:val="single" w:sz="{eighths}" w:space="{distance}"/></w:pBdr><w:spacing w:before="0" w:after="0"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>h</w:t></w:r>{shape}</w:p>"#
     );
     let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
     let mut tops: Vec<i64> = rects(&list, 0)
