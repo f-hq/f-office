@@ -2133,7 +2133,9 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         strip_trailing_auto_space(&mut breaker.line);
         close_line_borders(&mut breaker.line);
         breaker.line.operator_break_extra = breaker.leading_operator_extra;
-        breaker.lines.push(breaker.line);
+        let mut last = std::mem::take(&mut breaker.line);
+        breaker.shrink_wp_tab(&mut last, false);
+        breaker.lines.push(last);
     }
     (breaker.lines, breaker.indent_fit)
 }
@@ -2657,6 +2659,7 @@ impl Breaker<'_> {
         restore_trailing_punct_kerning(&mut line, self.restores_closed_punct_kern());
         close_line_borders(&mut line);
         line.end = end;
+        self.shrink_wp_tab(&mut line, end == LineEnd::Wrap);
         let (end_extra, next_extra) = if end == LineEnd::Wrap {
             trailing_operator_break_extra(&line)
         } else {
@@ -3032,6 +3035,73 @@ impl Breaker<'_> {
     /// where the frame's [`LineBreaking::left_stops_to_line_end`] says so. Such a tab starts the next line, and so does a tab after
     /// spaces that have run past the end. A line that already runs past its end, after a custom
     /// stop there, keeps its tabs.
+    /// How far past the line's end a tab stop at `position` may reach under `WordPerfect`
+    /// justification (`w:wpJustification`, [`Shrink::of_natural`]), or zero when inactive.
+    fn tab_shrink_room(&self, position: Length) -> Length {
+        self.frame
+            .shrink
+            .of_natural(self.first_line_indent() + position - self.start())
+            .unwrap_or(Length::ZERO)
+    }
+
+    /// Shrinks a `WordPerfect`-justified left tab whose stop lies inside the `Shrink::of_natural`
+    /// window `(width, width + wp_room]`: on a non-wrapped line clamps the tab to `width`; on a
+    /// wrapped line takes the line's overrun beyond what stretched spaces after the tab can give
+    /// up, down to a zero tab advance, shifting following pieces left by the same amount.
+    fn shrink_wp_tab(&self, line: &mut Line, wrapped: bool) {
+        if self.frame.shrink.natural.1 <= 0 {
+            return;
+        }
+        let width = self.width();
+        let Some(tab_idx) = line
+            .placed
+            .iter()
+            .rposition(|p| matches!(p.piece, Piece::Tab(_)) && p.tab == Some(TabKind::Left))
+        else {
+            return;
+        };
+        let Some(tab) = line.placed.get(tab_idx) else {
+            return;
+        };
+        let tab_end = tab.x + tab.advance;
+        if tab_end <= width || tab_end > width + self.tab_shrink_room(self.start() + tab_end) {
+            return;
+        }
+        let over = if wrapped {
+            let last_vis = line.last_visible().filter(|&l| l > tab_idx);
+            let vis_end = last_vis
+                .and_then(|l| line.placed.get(l))
+                .map_or(tab_end, |p| p.x + p.advance);
+            let space_shrink: Length = last_vis.map_or(Length::ZERO, |l| {
+                line.placed
+                    .get(tab_idx + 1..=l)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|p| stretches(&p.piece))
+                    .map(|p| {
+                        (p.advance * crate::params::JUSTIFIED_SPACE_SHRINK)
+                            .div_toward_zero(THOUSANDTHS)
+                    })
+                    .sum()
+            });
+            (vis_end - width - space_shrink).max(Length::ZERO)
+        } else {
+            tab_end - width
+        };
+        let take = over.min(tab.advance);
+        if take <= Length::ZERO {
+            return;
+        }
+        if let Some(tab) = line.placed.get_mut(tab_idx) {
+            tab.advance -= take;
+        }
+        if let Some(after) = line.placed.get_mut(tab_idx + 1..) {
+            for placed in after {
+                placed.x -= take;
+            }
+        }
+    }
+
     fn stop_past_end(&self) -> bool {
         let absolute = self.start() + self.x;
         let end = self.start() + self.width();
@@ -3040,8 +3110,9 @@ impl Breaker<'_> {
             .frame
             .tabs
             .next_stop_for_tab(absolute, false, at_implicit);
-        let past = if absolute <= end {
-            stop.position > end
+        let wp_room = self.tab_shrink_room(stop.position);
+        let past = if absolute <= end + wp_room {
+            stop.position > end + wp_room
         } else {
             self.room == Length::ZERO
         };
@@ -3133,11 +3204,18 @@ impl Breaker<'_> {
         after: &[Piece],
     ) -> (Length, Length) {
         let gap = stop.position - absolute;
+        let wp_room = self.tab_shrink_room(stop.position);
+        let past_end = stop.position > end + wp_room;
         // The line may run on up to a stop that lies past its end, which lets the text after a
         // right, center or decimal stop line up there, or, where the line runs on after such a
-        // tab, up to its limit from the column edge.
-        let mut room = self.room.max(stop.position - end);
-        if stop.position > end && self.frame.breaking.past_end_tabs == PastEndTabs::RunOn {
+        // tab, up to its limit from the column edge. Under `WordPerfect` justification, stops
+        // within `end + wp_room` stay inside the line's limit instead of entering past-end run-on.
+        let mut room = if past_end {
+            self.room.max(stop.position - end)
+        } else {
+            self.room
+        };
+        if past_end && self.frame.breaking.past_end_tabs == PastEndTabs::RunOn {
             // quirk: TabPastEndBefore15::RunsOn (src/quirks.rs)
             room = room.max(crate::params::PAST_END_LINE_LIMIT - end);
         }
@@ -3153,7 +3231,12 @@ impl Breaker<'_> {
                 // a right indent leaves between the two, and the line's end otherwise; the
                 // line runs on to where the text ends, and never past the limit.
                 let width = following_width(after, None);
-                if stop.position >= end && !self.frame.limits_past_end {
+                let runs_past = if wp_room > Length::ZERO {
+                    past_end
+                } else {
+                    stop.position >= end
+                };
+                if runs_past && !self.frame.limits_past_end {
                     let advance = at_stop.max(Length::ZERO);
                     room = room.max(absolute + advance + width - end);
                     advance
@@ -10055,6 +10138,77 @@ mod tests {
         };
         assert_eq!(break_lines(&pieces, &first_indented).len(), 1);
         assert_eq!(break_lines(&pieces, &left_indented).len(), 2);
+    }
+
+    #[test]
+    fn wp_justification_keeps_and_shrinks_tabs_within_natural_shrink_limit() {
+        let wp = Shrink {
+            natural: (3, 80),
+            ..Shrink::default()
+        };
+        let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+        let wp_frame = |width_twips: i64, dtab: i64, stops: &[(i64, TabKind)]| Frame {
+            first_width: twips(width_twips),
+            width: twips(width_twips),
+            area_width: twips(width_twips),
+            tabs: Tabs::new(
+                stops.iter().map(|&(p, kind)| TabStop {
+                    position: twips(p),
+                    kind,
+                    leader: None,
+                }),
+                twips(dtab),
+                None,
+            ),
+            shrink: wp,
+            breaking: LineBreaking {
+                past_end_tabs: PastEndTabs::RunOn,
+                ends_aligned_text: true,
+                ..LineBreaking::default()
+            },
+            limits_past_end: false,
+            ..frame(width_twips * Length::UNITS_PER_TWIP)
+        };
+
+        // Single-twip threshold on width = 8000 twips: 8312 * 77 / 80 rounds to 8000 (stays),
+        // 8313 * 77 / 80 rounds to 8001 (wraps).
+        let trail = tab_text(&format!("{}\t", "a".repeat(38)), 200);
+        let one_x = tab_text(&format!("{}\tX", "a".repeat(44)), 200);
+        let two_x = tab_text(&format!("{}\tXX", "a".repeat(44)), 200);
+        let wrapped = tab_text(&format!("{}\tX {}", "a".repeat(44), "w".repeat(12)), 200);
+        let lines_one = break_lines(&one_x, &wp_frame(9240, 720, &[]));
+        let lines_wrap = break_lines(&wrapped, &wp_frame(9240, 720, &[]));
+        let x_end = lines_wrap[0]
+            .placed
+            .iter()
+            .find(|p| matches!(p.piece, Piece::Glyph(g) if g.ch == 'X'))
+            .map(|p| p.x + p.advance);
+        let at_9600 = break_lines(&one_x, &wp_frame(9240, 720, &[(9600, TabKind::Right)]));
+        let at_10080 = break_lines(&one_x, &wp_frame(9240, 720, &[(10080, TabKind::Right)]));
+        assert_eq!(
+            (
+                break_lines(&trail, &wp_frame(8000, 8312, &[])).len(),
+                break_lines(&trail, &wp_frame(8000, 8313, &[])).len(),
+                lines_one.len(),
+                lines_one[0].placed.last().unwrap().x,
+                break_lines(&two_x, &wp_frame(9240, 720, &[])).len(),
+                lines_wrap.len(),
+                x_end,
+                at_9600[0].placed.last().unwrap().x + twips(200),
+                at_10080[0].placed.last().unwrap().x + twips(200),
+            ),
+            (
+                1,
+                2,
+                1,
+                twips(9240),
+                2,
+                2,
+                Some(twips(9240)),
+                twips(9240),
+                twips(10080),
+            )
+        );
     }
 
     /// The pieces of `text` in glyphs `glyph` twips wide, with `\t` for a tab.
