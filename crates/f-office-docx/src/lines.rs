@@ -4009,6 +4009,21 @@ impl Breaker<'_> {
         self.compression_over(compression, word, place, ea_space_cap)
     }
 
+    /// Whether the line leaves room and has text after its last tab but no gap to stretch, such
+    /// as one character: no stretch can fill it, so the ratio rule of [`ShrinkCap::EachHalf`]
+    /// sets no limit and the blank halves may give up their whole width.
+    fn stands_without_gaps(&self, compression: Compression, stretch: LineStretch) -> bool {
+        compression.cap == ShrinkCap::EachHalf
+            && compression.ratio > 0
+            && stretch.gaps <= 0
+            && stretch.room > Length::ZERO
+            && self
+                .line
+                .placed
+                .get(self.line.first_stretched()..)
+                .is_some_and(|placed| placed.iter().any(|p| !is_trailing_space(&p.piece)))
+    }
+
     /// Computes compression budget for `word` under active `compression`, adding `ea_space_cap`
     /// and applying the pre-mode-15 reach limit under [`ShrinkCap::Line`].
     fn compression_over(
@@ -4050,18 +4065,23 @@ impl Breaker<'_> {
         } else {
             Length::ZERO
         };
-        let compressed = compression.over_with_auto(
-            halves,
-            (
-                auto_long,
-                auto_long_count,
-                auto_short,
-                auto_short_count,
-                line_em,
-            ),
-            self.stretch(),
-        );
         let cap = halves.total_em.div_toward_zero(2) + auto_long.div_toward_zero(2);
+        let stretch = self.stretch();
+        let compressed = if self.stands_without_gaps(compression, stretch) {
+            cap
+        } else {
+            compression.over_with_auto(
+                halves,
+                (
+                    auto_long,
+                    auto_long_count,
+                    auto_short,
+                    auto_short_count,
+                    line_em,
+                ),
+                stretch,
+            )
+        };
         let mut over = trimmed + compressed.min(cap);
         if compression.cap == ShrinkCap::Line {
             over += ea_space_cap;
@@ -9606,6 +9626,32 @@ mod tests {
             texts(&break_lines(&pieces, &frame(71, false))),
             ["永、永、永、永", "永永"]
         );
+    }
+
+    #[test]
+    fn a_justified_line_without_a_gap_takes_a_word_by_the_whole_blank_halves() {
+        let frame = |width, ratio| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio,
+                marks: super::BlankMarks::All,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::EachHalf,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // One character and a word of 20 with a blank half of 5 at its end: the character alone
+        // has no gap to stretch, so the word may run 5 past the width, and no further.
+        let pieces = glyphs("永永」");
+        assert_eq!(texts(&break_lines(&pieces, &frame(25, 32))), ["永永」"]);
+        assert_eq!(texts(&break_lines(&pieces, &frame(24, 32))), ["永", "永」"]);
+        // A line that is not justified has no ratio and shrinks nothing.
+        assert_eq!(texts(&break_lines(&pieces, &frame(25, 0))), ["永", "永」"]);
     }
 
     #[test]
