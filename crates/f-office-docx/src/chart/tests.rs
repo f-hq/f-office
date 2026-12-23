@@ -776,6 +776,19 @@ fn reads_the_kern_of_a_title_from_its_places() {
     // A title that writes none is kerned from 12 pt when its paragraph carries `<a:defRPr>`.
     let none = rich_title("", "", "", &["A"]);
     assert_eq!(kern(&none), Some(CHART_TITLE_KERN));
+}
+
+#[test]
+fn requires_def_rpr_for_implicit_rich_title_kerning() {
+    use crate::params::CHART_TITLE_KERN;
+    use crate::quirks::ChartTitleText;
+    let kern = |xml: &str| {
+        read_title(xml, ChartTitleText::Drawn)
+            .ok()
+            .flatten()
+            .and_then(|title| title.text)
+            .map(|text| text.kern)
+    };
     // A rich title whose paragraph omits `<a:defRPr>` does not kern, even when `<c:txPr>` writes
     // `kern="1200"`, unless the run itself sets `kern`.
     let no_def_rpr = concat!(
