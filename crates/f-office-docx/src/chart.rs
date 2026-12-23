@@ -10937,7 +10937,11 @@ fn shown_title(reader: &mut PartReader, node: NodeId, placeholder: OwnText) -> O
         .and_then(|props| doc.child(props, A, "defRPr"));
     let mut para_place = place(paragraph_default);
     if rich.is_some() {
-        para_place.kern = Some(rich_paragraph_kern(paragraph_default.is_some(), para_place.kern));
+        para_place.kern = Some(rich_paragraph_kern(
+            paragraph_default.is_some(),
+            para_place.kern,
+            KernedSize::Never,
+        ));
     }
     let places = [
         place(first_run),
@@ -10964,7 +10968,8 @@ fn shown_title(reader: &mut PartReader, node: NodeId, placeholder: OwnText) -> O
     } else if doc.child(node, C, "tx").is_none() {
         placeholder
     } else {
-        title_lines(reader, node, &paragraphs, &places[2]).unwrap_or(OwnText::Undrawn)
+        title_lines(reader, node, &paragraphs, &places[2], places[1].kern)
+            .unwrap_or(OwnText::Undrawn)
     };
     let line_count = match &text {
         OwnText::Lines(lines) => lines.len().max(1),
@@ -10994,6 +10999,7 @@ fn title_lines(
     node: NodeId,
     paragraphs: &[NodeId],
     own_default: &TitleProps,
+    first_para_kern: Option<KernedSize>,
 ) -> Option<OwnText> {
     let doc = reader.doc;
     let tx = doc.child(node, C, "tx")?;
@@ -11009,7 +11015,13 @@ fn title_lines(
     doc.child(tx, C, "rich")?;
     let mut raw_lines = Vec::with_capacity(paragraphs.len());
     for &paragraph in paragraphs {
-        read_paragraph_runs(reader, paragraph, own_default, &mut raw_lines)?;
+        read_paragraph_runs(
+            reader,
+            paragraph,
+            own_default,
+            first_para_kern,
+            &mut raw_lines,
+        )?;
     }
     if lines_are_uniform(&raw_lines) {
         let plain = raw_lines
@@ -11049,14 +11061,18 @@ fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
 }
 
 /// Default kerning threshold of a rich-text title paragraph: explicit `kern` on its `<a:defRPr>`
-/// when present, else [`CHART_TITLE_KERN`] when `<a:defRPr>` is present, else [`KernedSize::Never`]
-/// (Word does not fall through to `<c:txPr>` or implicit 12 pt kerning when a rich paragraph omits
-/// `<a:defRPr>`).
-fn rich_paragraph_kern(has_def_rpr: bool, def_rpr_kern: Option<KernedSize>) -> KernedSize {
+/// when present, else [`CHART_TITLE_KERN`] when `<a:defRPr>` is present, else `fallback` (the
+/// first paragraph's default when a later paragraph omits `<a:defRPr>`, or [`KernedSize::Never`]
+/// when the title has no paragraph `<a:defRPr>` — Word does not fall through to `<c:txPr>`).
+fn rich_paragraph_kern(
+    has_def_rpr: bool,
+    def_rpr_kern: Option<KernedSize>,
+    fallback: KernedSize,
+) -> KernedSize {
     if has_def_rpr {
         def_rpr_kern.unwrap_or(KernedSize::From(CHART_TITLE_KERN))
     } else {
-        KernedSize::Never
+        fallback
     }
 }
 
@@ -11068,6 +11084,7 @@ fn read_paragraph_runs(
     reader: &mut PartReader,
     paragraph: NodeId,
     own_default: &TitleProps,
+    first_para_kern: Option<KernedSize>,
     out: &mut Vec<RawTitleLine>,
 ) -> Option<()> {
     let doc = reader.doc;
@@ -11079,6 +11096,7 @@ fn read_paragraph_runs(
     let para_kern = rich_paragraph_kern(
         raw_def_rpr.is_some(),
         raw_def_rpr.as_ref().and_then(|props| props.kern),
+        first_para_kern.unwrap_or(KernedSize::Never),
     );
     let mut para_default = raw_def_rpr.unwrap_or_default().or(own_default);
     para_default.kern = Some(para_kern);

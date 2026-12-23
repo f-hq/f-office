@@ -792,12 +792,20 @@ fn reads_the_kern_of_a_title_from_its_places() {
         r#"</a:p></c:rich></c:tx></c:title>"#,
     );
     assert_eq!(kern(explicit_run), Some(CHART_TITLE_KERN));
-    // Mixed paragraphs: `<a:defRPr/>` on paragraph 1 kerns from 12 pt; omitting `<a:defRPr>` on
-    // paragraph 2 keeps it unkerned.
-    let mixed = concat!(
+    // Mixed paragraphs: paragraph 2 without `<a:defRPr>` inherits paragraph 1's `<a:defRPr/>`
+    // default (both kern from 12 pt); an explicit `<a:defRPr kern="0"/>` on paragraph 2 disables
+    // kerning on paragraph 2 alone.
+    let inherited = concat!(
         r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>"#,
         r#"<a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>A</a:t></a:r></a:p>"#,
         r#"<a:p><a:r><a:rPr lang="en-US" sz="1400"/><a:t>B</a:t></a:r></a:p>"#,
+        r#"</c:rich></c:tx></c:title>"#,
+    );
+    assert_eq!(kern(inherited), Some(CHART_TITLE_KERN));
+    let mixed = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>A</a:t></a:r></a:p>"#,
+        r#"<a:p><a:pPr><a:defRPr kern="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="1400"/><a:t>B</a:t></a:r></a:p>"#,
         r#"</c:rich></c:tx></c:title>"#,
     );
     let styled = read_title(mixed, ChartTitleText::Drawn)
