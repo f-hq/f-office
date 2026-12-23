@@ -2586,6 +2586,19 @@ impl Layout<'_> {
         }
     }
 
+    /// Returns `(do_not_use_indent_as_numbering_tab_stop, no_tab_hang_ind)` as active in this
+    /// document's compatibility mode (`NUMBERING_INDENT_SETTING_MODE`).
+    fn numbering_indent_compat(&self) -> (bool, bool) {
+        if self.settings.mode_rules.reads_numbering_indent_setting() {
+            (
+                !self.settings.indent_is_numbering_tab_stop,
+                self.settings.no_tab_hang_ind == crate::styles::CompatFlag::On,
+            )
+        } else {
+            (false, false)
+        }
+    }
+
     /// As [`Self::frame`], omitting the first-line/hanging indent and list-label shift when
     /// `dropped_lead` is true (an ignored leading page or column break in a table cell in mode
     /// 15+).
@@ -2595,13 +2608,8 @@ impl Layout<'_> {
         // The left indent of a hanging indent is one more tab stop. In a list paragraph of a
         // document that turns that off, in a compatibility mode that still reads the
         // setting, the indent comes after the custom stops.
-        let reads_indent_compat = self.settings.mode_rules.reads_numbering_indent_setting();
-        let indent_last = !dropped_lead
-            && resolved.label.is_some()
-            && !self.settings.indent_is_numbering_tab_stop
-            && reads_indent_compat;
-        let no_hanging_stop =
-            self.settings.no_tab_hang_ind == crate::styles::CompatFlag::On && reads_indent_compat;
+        let (indent_after_custom, no_hanging_stop) = self.numbering_indent_compat();
+        let indent_last = !dropped_lead && resolved.label.is_some() && indent_after_custom;
         let (math_left, math_right) = self.display_math_margins(props);
         let left = props.indent_left.unwrap_or(Length::ZERO) + math_left;
         let right =
@@ -3055,9 +3063,16 @@ impl Layout<'_> {
         };
         match label.suffix {
             // The tab after a label has no underline. An empty label with no first-line/hanging
-            // indent emits no tab stop jump.
+            // indent emits no tab stop jump unless `w:doNotUseIndentAsNumberingTabStop` or
+            // `w:noTabHangInd` is active (compatibility modes below 15).
             Suffix::Tab => {
-                if label.picture || !label.text.is_empty() || has_first_indent {
+                let (indent_after_custom, no_hanging_stop) = self.numbering_indent_compat();
+                if label.picture
+                    || !label.text.is_empty()
+                    || has_first_indent
+                    || indent_after_custom
+                    || no_hanging_stop
+                {
                     let plain = RunProps {
                         underline: Some(Underline::None),
                         ..props.clone()

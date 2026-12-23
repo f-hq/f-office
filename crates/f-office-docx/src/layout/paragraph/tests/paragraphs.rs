@@ -862,11 +862,22 @@ fn lay_out_labeled(
     body: &str,
     (text, level, label_run): (&str, &str, &str),
     settings: &Settings,
+    styled: (&str, ListLevelReading),
+) -> DisplayList {
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{text}"/>{level}<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr>{label_run}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+    );
+    lay_out_with_numbering_settings(body, &numbering, settings, styled)
+}
+
+/// Lays out `body` with explicit `numbering` XML, `settings`, and `(styles, reading)`.
+fn lay_out_with_numbering_settings(
+    body: &str,
+    numbering_xml: &str,
+    settings: &Settings,
     (styles, reading): (&str, ListLevelReading),
 ) -> DisplayList {
-    let numbering = parse(&format!(
-        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{text}"/>{level}<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr>{label_run}</w:rPr></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
-    ));
+    let numbering = parse(numbering_xml);
     let body_doc = parse(&format!(r#"<w:body xmlns:w="{W}">{body}</w:body>"#));
     let body = Body::read(
         &mut PartReader::new(&body_doc)
@@ -3490,21 +3501,40 @@ fn draws_a_list_label_without_pair_kerning() {
     assert!(kerned_body < plain_body, "{kerned_body} < {plain_body}");
 }
 
+fn empty_label_numbering(num_fmt: &str, level_pprs: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let mut xml = format!(r#"<w:numbering xmlns:w="{W}">"#);
+    for (idx, ppr) in level_pprs.iter().enumerate() {
+        let ppr_xml = if ppr.is_empty() {
+            String::new()
+        } else {
+            format!("<w:pPr>{ppr}</w:pPr>")
+        };
+        let _ = write!(
+            xml,
+            r#"<w:abstractNum w:abstractNumId="{idx}"><w:lvl w:ilvl="0"><w:numFmt w:val="{num_fmt}"/><w:lvlText w:val=""/><w:suff w:val="tab"/>{ppr_xml}</w:lvl></w:abstractNum>"#
+        );
+    }
+    for idx in 0..level_pprs.len() {
+        let id = idx + 1;
+        let _ = write!(
+            xml,
+            r#"<w:num w:numId="{id}"><w:abstractNumId w:val="{idx}"/></w:num>"#
+        );
+    }
+    xml.push_str("</w:numbering>");
+    xml
+}
+
 #[test]
 fn empty_list_label_tab_requires_first_line_indent() {
-    use crate::ns::W;
-    let numbering = format!(
-        concat!(
-            r#"<w:numbering xmlns:w="{W}">"#,
-            r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/></w:lvl></w:abstractNum>"#,
-            r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>"#,
-            r#"<w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val=""/><w:suff w:val="tab"/><w:pPr><w:ind w:left="720"/></w:pPr></w:lvl></w:abstractNum>"#,
-            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
-            r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>"#,
-            r#"<w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>"#,
-            r#"</w:numbering>"#
-        ),
-        W = W,
+    let numbering = empty_label_numbering(
+        "decimal",
+        &[
+            "",
+            r#"<w:ind w:left="720" w:hanging="360"/>"#,
+            r#"<w:ind w:left="720"/>"#,
+        ],
     );
     let body = concat!(
         r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
@@ -3519,6 +3549,67 @@ fn empty_list_label_tab_requires_first_line_indent() {
     // C (left=720 hanging=0) stays at left=720 without jumping another 36 pt.
     assert_eq!(bx - ax, 720 * Length::UNITS_PER_TWIP);
     assert_eq!(cx, bx);
+}
+
+#[test]
+fn empty_list_label_tab_emits_below_mode_15_when_indent_numbering_tab_is_disabled() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::CompatFlag;
+    use std::fmt::Write as _;
+
+    let numbering = empty_label_numbering(
+        "none",
+        &[
+            r#"<w:tabs><w:tab w:val="num" w:pos="360"/></w:tabs>"#,
+            "",
+            r#"<w:tabs><w:tab w:val="num" w:pos="0"/></w:tabs>"#,
+        ],
+    );
+    let body = [(1, 'A'), (2, 'B'), (3, 'C')].into_iter().fold(
+        String::from(r"<w:p><w:r><w:t>O</w:t></w:r></w:p>"),
+        |mut acc, (id, ch)| {
+            let _ = write!(
+                acc,
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{id}"/></w:numPr></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+            );
+            acc
+        },
+    );
+    let offsets = |mode: CompatibilityMode, indent_tab: bool, no_hang: CompatFlag| {
+        let settings = Settings {
+            default_tab_stop: Length::from_twips(720).unwrap(),
+            mode_rules: ModeRules::of(mode),
+            indent_is_numbering_tab_stop: indent_tab,
+            no_tab_hang_ind: no_hang,
+            ..Settings::default()
+        };
+        let list = lay_out_with_numbering_settings(
+            &body,
+            &numbering,
+            &settings,
+            ("", ListLevelReading::AsWritten),
+        );
+        let origin = find(&list, 'O').1;
+        (
+            find(&list, 'A').1 - origin,
+            find(&list, 'B').1 - origin,
+            find(&list, 'C').1 - origin,
+        )
+    };
+    let u = Length::UNITS_PER_TWIP;
+    for mode in [CompatibilityMode::read(Some(11)), CompatibilityMode::Mode14] {
+        assert_eq!(offsets(mode, false, CompatFlag::Off), (360 * u, 720 * u, 0));
+        assert_eq!(offsets(mode, true, CompatFlag::On), (360 * u, 720 * u, 0));
+        assert_eq!(offsets(mode, true, CompatFlag::Off), (0, 0, 0));
+    }
+    assert_eq!(
+        offsets(CompatibilityMode::Mode15, false, CompatFlag::Off),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        offsets(CompatibilityMode::Mode15, true, CompatFlag::On),
+        (0, 0, 0)
+    );
 }
 
 #[test]
