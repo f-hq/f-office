@@ -1359,6 +1359,7 @@ impl Layout<'_> {
                 }
             }
         }
+        self.note_body_page_first_para(paragraph.id, true);
         let previous = Previous::of(&resolved_paragraph.props);
         if let Some(next) = state.resolved.get(index + 1) {
             self.following_after = Some(if drops_after(&previous, &next.props) {
@@ -2339,6 +2340,7 @@ impl Layout<'_> {
             let piece = narrow.get(index).copied().flatten();
             beside_drop_cap = self.lines_under_drop_cap(line, piece.is_some(), beside_drop_cap);
             let first_empty_anchor = first_on_empty_page && anchors && index == 0;
+            self.note_body_page_first_para(paragraph.id, false);
             let (top, page, held) = self.draw_paragraph_line(
                 (paragraph, resolved, line_props),
                 (&lines, &frame, piece, now.normal),
@@ -2365,6 +2367,24 @@ impl Layout<'_> {
             (from, above),
         );
         pages
+    }
+
+    /// Records `paragraph` as the first body paragraph of the current page when in the main body
+    /// (optionally requiring the page to have no line yet).
+    fn note_body_page_first_para(
+        &mut self,
+        paragraph: crate::body::ParagraphId,
+        require_empty: bool,
+    ) {
+        if self.column.cell.is_none()
+            && self.story.is_none()
+            && self.page.is_none()
+            && (!require_empty || self.page_has_no_line())
+        {
+            self.output
+                .found
+                .note_page_first_para(self.output.pages.len(), paragraph);
+        }
     }
 
     /// Applies any pending widow break before line `index`, advances past column/page overflow,

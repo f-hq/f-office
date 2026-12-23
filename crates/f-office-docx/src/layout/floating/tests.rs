@@ -3865,3 +3865,275 @@ fn legacy_non_last_column_keep_next_preplaces_wrapped_but_not_wrap_none_drawings
         (true, true)
     );
 }
+
+#[test]
+fn pinned_upward_wrap_does_not_falsely_overflow_page_on_reflow_pass() {
+    use crate::layout::testing::{TIGHT_WRAP, passes_mode};
+
+    let make_body = |cy_pt: i64| {
+        let emu = 12_700i64;
+        let tight = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("paragraph", -59 * emu),
+            size: (504 * emu, cy_pt * emu),
+            wrap: TIGHT_WRAP,
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>W</w:t></w:r></w:p>",
+                body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+            }),
+        }
+        .drawing();
+        let unwrapped = AnchoredShape {
+            across: ("column", 300 * emu),
+            down: ("paragraph", -52 * emu),
+            size: (100 * emu, 40 * emu),
+            wrap: "<wp:wrapNone/>",
+            outline: None,
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>N</w:t></w:r></w:p>",
+                body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+            }),
+        }
+        .drawing();
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="1160" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{unwrapped}</w:r><w:r>{tight}</w:r><w:r><w:t>P</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            unwrapped = unwrapped,
+            tight = tight,
+        )
+    };
+
+    // 400 pt upward wrap pushes A (58 pt) to ~477 pt and P to ~535 pt (fits on page 1); unpinned
+    // W would overflow page height (535 - 59 + 400 = 876 > 842), so W must stay pinned on page 1.
+    let fits = make_body(400);
+    for mode in [11, 14, 15] {
+        let pass = passes_mode(&fits, Some(mode));
+        let (ap, _, ay) = find(&pass.list, 'A');
+        let (wp, _, wy) = find(&pass.list, 'W');
+        let (np, _, ny) = find(&pass.list, 'N');
+        let (pp, _, _) = find(&pass.list, 'P');
+        assert_eq!(
+            (
+                ap,
+                wp,
+                np,
+                pp,
+                ay > du(460 * 20),
+                wy < du(90 * 20),
+                ny > du(460 * 20),
+            ),
+            (0, 0, 0, 0, true, true, true),
+            "mode {mode}: ay={ay} wy={wy} ny={ny}"
+        );
+    }
+
+    // 780 pt upward wrap genuinely overflows page height on pass 1 (70 + 780 = 850 > 842), so A
+    // stays at page 1 top and W/P move to page 2.
+    let over = passes_mode(&make_body(780), Some(11));
+    assert_eq!(
+        (
+            find(&over.list, 'A').0,
+            find(&over.list, 'A').2 < du(150 * 20),
+            find(&over.list, 'W').0,
+            find(&over.list, 'P').0,
+        ),
+        (0, true, 1, 1)
+    );
+}
+
+#[test]
+fn non_upward_legacy_candidate_still_overflows_page_on_external_reflow() {
+    use crate::layout::testing::passes_mode;
+    let emu = 12_700i64;
+    let make_doc = |d2_v_pt: i64| {
+        let d2 = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("paragraph", d2_v_pt * emu),
+            size: (504 * emu, 260 * emu),
+            wrap: SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing();
+        let wp = AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("page", 70 * emu),
+            size: (504 * emu, 510 * emu),
+            wrap: SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing();
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="960" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{d2}</w:r><w:r><w:t>B</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{wp}</w:r><w:r><w:t>C</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            d2 = d2,
+            wp = wp,
+        )
+    };
+    // Downward D2 (+20 pt) is only a legacy candidate, so WP pushing B down causes D2 to overflow
+    // and breaks C/WP to page 2; upward D2 (-10 pt) stays pinned on page 1 so C stays on page 1.
+    let down = passes_mode(&make_doc(20), Some(14));
+    let up = passes_mode(&make_doc(-10), Some(14));
+    assert_eq!(
+        (
+            find(&down.list, 'B').0,
+            find(&down.list, 'C').0,
+            find(&up.list, 'B').0,
+            find(&up.list, 'C').0,
+        ),
+        (0, 1, 0, 0)
+    );
+}
+
+#[test]
+fn earlier_reflow_does_not_trap_later_upward_wrap_on_same_or_next_page() {
+    use crate::layout::testing::passes_mode;
+    let emu = 12_700i64;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#;
+    let narrow_up = AnchoredShape {
+        across: ("column", 350 * emu),
+        down: ("paragraph", -10 * emu),
+        size: (100 * emu, 260 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+
+    // Same-page causality: W1 (upward in P11) pushes P1..P10 down ~160 pt on reflow so P12 lands
+    // near the bottom of page 1; narrow_up must evaluate from P12's reflowed position and move
+    // P12 to page 2 rather than staying pinned at pass 1's pre-reflow height.
+    let w1 = AnchoredShape {
+        across: ("column", -24 * emu),
+        down: ("paragraph", -200 * emu),
+        size: (504 * emu, 160 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let p_line = |txt: &str, tw: u32, extra: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{tw}" w:lineRule="exact"/></w:pPr>{extra}<w:r><w:t>{txt}</w:t></w:r></w:p>"#
+        )
+    };
+    let same_page_body = format!(
+        "{}{}{}{}{sect}",
+        (1..=10).map(|_| p_line("a", 480, "")).collect::<String>(),
+        p_line("b", 240, &format!("<w:r>{w1}</w:r>")),
+        (1..=7).map(|_| p_line("m", 480, "")).collect::<String>(),
+        p_line("Z", 240, &format!("<w:r>{narrow_up}</w:r>")),
+    );
+    assert_eq!(find(&passes_mode(&same_page_body, Some(15)).list, 'Z').0, 1);
+
+    // Cross-page causality: page-1 WP1 pushes extra 48 pt lines onto page 2, changing page 2's
+    // first body paragraph and pushing Q down near the bottom of page 2; narrow_up must break Q
+    // to page 3 rather than trapping it on page 2 with pass 1's stale page-2 pin.
+    let wp1 = AnchoredShape {
+        across: ("column", -24 * emu),
+        down: ("page", 70 * emu),
+        size: (504 * emu, 240 * emu),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let cross_page_body = format!(
+        "{}{}{}{}{}{sect}",
+        (1..=2).map(|_| p_line("a", 960, "")).collect::<String>(),
+        p_line("c", 960, &format!("<w:r>{wp1}</w:r>")),
+        (4..=14).map(|_| p_line("a", 960, "")).collect::<String>(),
+        (1..=10).map(|_| p_line("b", 480, "")).collect::<String>(),
+        p_line("Q", 240, &format!("<w:r>{narrow_up}</w:r>")),
+    );
+    assert_eq!(
+        find(&passes_mode(&cross_page_body, Some(15)).list, 'Q').0,
+        2
+    );
+}
+
+#[test]
+fn legacy_tight_step_snaps_to_intervening_wrap_tops_and_bands_below_mode_15() {
+    use crate::layout::testing::{TIGHT_WRAP, on_base_with, passes_mode_on};
+    use crate::quirks::BlockedLines;
+
+    let run = |body: &str, mode: u32| {
+        passes_mode_on(body, Some(mode), || {
+            on_base_with(|p| p.with_variant(BlockedLines::LineSteps))
+        })
+    };
+    let page_box = |h_pt: i64, y_pt: i64, w_pt: i64, wrap: &str| {
+        let emu = 12_700i64;
+        AnchoredShape {
+            across: ("column", -24 * emu),
+            down: ("page", y_pt * emu),
+            size: (w_pt * emu, h_pt * emu),
+            wrap,
+            outline: None,
+            text: None,
+        }
+        .drawing()
+    };
+    let doc = |drawings: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="1160" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr>{drawings}<w:r><w:t>P</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+            ),
+            drawings = drawings,
+        )
+    };
+
+    let w_tight = page_box(400, 70, 504, TIGHT_WRAP);
+    let w_mid_tight = page_box(24, 113, 132, TIGHT_WRAP);
+    let w_mid_tb = page_box(24, 200, 132, "<wp:wrapTopAndBottom/>");
+    let w_full_sq = page_box(180, 70, 504, SQUARE_WRAP);
+    let w_long_tight = page_box(357, 113, 504, TIGHT_WRAP);
+
+    // Below mode 15, stepping across w_tight (70..470) snaps to w_mid_tight.top (113) and steps
+    // 7*58=406 -> 519 pt; mode 15 ignores w_mid_tight.top and lands at 70.9 + 7*58 = 476.9 pt.
+    let snap_doc = doc(&format!("<w:r>{w_tight}</w:r><w:r>{w_mid_tight}</w:r>"));
+    let y_m11 = find(&run(&snap_doc, 11).list, 'A').2;
+    let y_m14 = find(&run(&snap_doc, 14).list, 'A').2;
+    let y_m15 = find(&run(&snap_doc, 15).list, 'A').2;
+
+    // Mid-walk wrapTopAndBottom (200..224) resets cursor to 224 -> 224 + 5*58 = 514 pt below m15.
+    let tb_doc = doc(&format!("<w:r>{w_tight}</w:r><w:r>{w_mid_tb}</w:r>"));
+    let y_tb_m11 = find(&run(&tb_doc, 11).list, 'A').2;
+    let y_tb_m15 = find(&run(&tb_doc, 15).list, 'A').2;
+
+    // Full-column wrapSquare (70..250) clears straight to 250 first -> 250 + 4*58 = 482 pt.
+    let sq_doc = doc(&format!("<w:r>{w_full_sq}</w:r><w:r>{w_long_tight}</w:r>"));
+    let y_sq_m11 = find(&run(&sq_doc, 11).list, 'A').2;
+
+    // A wrap starting strictly below the line top with no active full-column blocker at `y` does
+    // NOT snap to `s.top`, stepping from the original line top instead (matches mode 15).
+    let below_only = doc(&format!(
+        "<w:r>{}</w:r>",
+        page_box(370, 100, 504, TIGHT_WRAP)
+    ));
+    let y_below_m14 = find(&run(&below_only, 14).list, 'A').2;
+
+    assert_eq!(
+        (
+            y_m11 - y_m15 > du(40 * 20),
+            y_m14 == y_m11,
+            y_tb_m11 - y_tb_m15 > du(35 * 20),
+            y_sq_m11 > y_m15,
+            y_sq_m11 < y_m11 - du(30 * 20),
+            y_below_m14 == y_m15,
+        ),
+        (true, true, true, true, true, true),
+        "m11={y_m11} m14={y_m14} m15={y_m15} tb11={y_tb_m11} tb15={y_tb_m15} sq11={y_sq_m11} below14={y_below_m14}"
+    );
+}

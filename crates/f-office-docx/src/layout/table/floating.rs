@@ -469,8 +469,11 @@ impl Layout<'_> {
             let entry = crate::layout::UpwardWrap {
                 page: start_page,
                 ordinal,
+                anchor: None,
+                page_start: None,
                 x: span.0,
                 y: top,
+                reaches_above: true,
                 wrap: crate::layout::UpwardShape::Square(end_square),
             };
             if in_cell {

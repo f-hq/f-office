@@ -399,15 +399,20 @@ enum UpwardShape {
     Square(floating::Square),
 }
 
-/// A paragraph- or line-anchored wrapped drawing whose wrap top reached above its anchor on an
-/// earlier pass: its page, its floating-drawing ordinal, its pinned position `(x, y)`, and its
-/// wrap shape.
+/// A paragraph- or line-anchored wrapped drawing pinned from an earlier pass: its page, its
+/// floating-drawing ordinal, its optional `(paragraph_id, drawing_index)` anchor identity for
+/// body/cell paragraph drawings, its pinned position `(x, y)`, whether its wrap top itself reached
+/// above its anchor (`reaches_above`, false for non-upward pre-mode-15 candidates pinned by
+/// another wrap's reflow), and its wrap shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UpwardWrap {
     page: usize,
     ordinal: usize,
+    anchor: Option<(ParagraphId, usize)>,
+    page_start: Option<ParagraphId>,
     x: Length,
     y: Length,
+    reaches_above: bool,
     wrap: UpwardShape,
 }
 
@@ -419,6 +424,8 @@ pub(super) struct WrapCounts {
     upward: usize,
     legacy_candidates: usize,
     legacy_reflow_para: usize,
+    page_reflow_para: usize,
+    page_first_para: usize,
     legacy_para_seq: usize,
 }
 
@@ -439,6 +446,12 @@ pub struct PageWraps {
     /// Pages and paragraph orders that triggered a page reflow in the current pass in
     /// compatibility modes below 15. Cleared between passes.
     legacy_reflow_para: Vec<(usize, usize)>,
+    /// Pages and paragraph orders where a new (not-yet-pinned) early or upward wrap triggered a
+    /// page reflow in the current pass (all compatibility modes). Cleared between passes.
+    page_reflow_para: Vec<(usize, usize)>,
+    /// First body paragraph laid out on an empty page `(page, paragraph_id)` in the current pass.
+    /// Cleared between passes.
+    page_first_para: Vec<(usize, ParagraphId)>,
     /// Monotonic paragraph order counter within the current pass. Cleared between passes.
     legacy_para_seq: usize,
     /// The pages that the anchor paragraphs of the drawings of the bands and the squares do
@@ -466,6 +479,8 @@ impl PageWraps {
             upward: self.upward.len(),
             legacy_candidates: self.legacy_candidates.len(),
             legacy_reflow_para: self.legacy_reflow_para.len(),
+            page_reflow_para: self.page_reflow_para.len(),
+            page_first_para: self.page_first_para.len(),
             legacy_para_seq: self.legacy_para_seq,
         }
     }
@@ -477,7 +492,45 @@ impl PageWraps {
         self.upward.truncate(counts.upward);
         self.legacy_candidates.truncate(counts.legacy_candidates);
         self.legacy_reflow_para.truncate(counts.legacy_reflow_para);
+        self.page_reflow_para.truncate(counts.page_reflow_para);
+        self.page_first_para.truncate(counts.page_first_para);
         self.legacy_para_seq = counts.legacy_para_seq;
+    }
+
+    /// Records the first body paragraph laid out on an empty `page` in this pass.
+    pub(super) fn note_page_first_para(&mut self, page: usize, paragraph: ParagraphId) {
+        if !self.page_first_para.iter().any(|&(p, _)| p == page) {
+            self.page_first_para.push((page, paragraph));
+        }
+    }
+
+    /// Returns the first body paragraph recorded on `page` in this pass, if any.
+    pub(super) fn page_first_para(&self, page: usize) -> Option<ParagraphId> {
+        self.page_first_para
+            .iter()
+            .find_map(|&(p, id)| (p == page).then_some(id))
+    }
+
+    /// Records that a new (not-yet-pinned) wrap on `page` at `para_order` triggers a page reflow.
+    pub(super) fn note_page_reflow(&mut self, page: usize, para_order: usize) {
+        self.page_reflow_para.push((page, para_order));
+    }
+
+    /// Records a new early-wrap page reflow on `page` at `para_order`, also promoting pre-mode-15
+    /// legacy candidates when `legacy_body` is true.
+    pub(super) fn note_early_reflow(&mut self, page: usize, para_order: usize, legacy_body: bool) {
+        self.note_page_reflow(page, para_order);
+        if legacy_body {
+            self.note_legacy_reflow(page, para_order);
+        }
+    }
+
+    /// Whether an earlier paragraph (`< para_order`) on `page` already triggered a new page reflow
+    /// during the current pass.
+    pub(super) fn has_earlier_page_reflow(&self, page: usize, para_order: usize) -> bool {
+        self.page_reflow_para
+            .iter()
+            .any(|&(p, o)| p == page && o < para_order)
     }
 
     /// Allocates the next body paragraph order for tracking same-pass reflow pinning in
@@ -559,6 +612,8 @@ impl PageWraps {
         let mut next = found.clone();
         next.legacy_candidates.clear();
         next.legacy_reflow_para.clear();
+        next.page_reflow_para.clear();
+        next.page_first_para.clear();
         next.legacy_para_seq = 0;
         if early_moved {
             let (bands, squares) = pages.split_at(self.bands.len());
