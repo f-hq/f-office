@@ -3930,7 +3930,8 @@ impl Layout<'_> {
     /// `rule`. Below a top border: `rule` with the line's extra room from an at-least minimum
     /// above the text, rounded to the nearest dot, but no more than the line's height with
     /// `rule` and the bottom border's room that the side names, rounded to the nearest dot, less
-    /// the line's ascent and descent, each rounded to the nearest dot. Above a bottom border,
+    /// the line's ascent and descent, each rounded to the nearest dot, where the ascent of a line
+    /// whose height a taller inline object sets is the object's height. Above a bottom border,
     /// with the part `below` of the line below its text and the room `above` above its text that
     /// the side names: `rule` with `below`, rounded to the nearest dot, less `below` rounded to
     /// the nearest dot, but no more than the line's height with `rule` and `above`, rounded to
@@ -3944,7 +3945,10 @@ impl Layout<'_> {
     ) -> Length {
         let device = self.device;
         let extra = line_box.least_extra();
-        let glyphs = device.snap(line_box.ascent) + device.snap(line_box.descent);
+        // On a line whose height a taller inline object sets, the object's height stands in
+        // place of the text's ascent.
+        let ascent = line_box.single.map_or(line_box.ascent, |(top, _)| top);
+        let glyphs = device.snap(ascent) + device.snap(line_box.descent);
         let (outer, line) = match side {
             TextEdgeSide::Top(held) => (
                 device.snap(rule + extra),
