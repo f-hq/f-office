@@ -1633,7 +1633,9 @@ fn a_short_inline_object_alone_on_a_grid_ends_at_its_baseline_without_font_desce
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            testing::base(),
+            testing::on_base_with(|p| {
+                p.with_variant(crate::quirks::UnderlinedObjectRoom::FontDescent)
+            }),
         )
         .list;
         find(&list, 'M')
