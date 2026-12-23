@@ -1031,7 +1031,10 @@ impl Layout<'_> {
     /// line's natural single height to whole grid steps `grown` (centering the single line inside
     /// `grown`), then enforces `min`, putting any extra `min - grown` above the grid-padded line.
     /// The line's natural single height is its `height`, with its `baseline` and height rest
-    /// `rest`, or, where its minimum sets that height, its text's ascent and descent.
+    /// `rest`, or, where its minimum sets that height, its text's ascent and descent. Where the
+    /// target rounds the ascent and the descent apart and the minimum is taller than the steps,
+    /// the text's rounded ascent and descent stand centered between the dots of its exact top
+    /// and bottom.
     fn on_grid_at_least(
         &self,
         min: Length,
@@ -1055,10 +1058,10 @@ impl Layout<'_> {
         if min <= grown {
             return (grown, grid_base, grid_place, steps_band);
         }
-        let Some(GridPlace { ties, .. }) = grid_place else {
+        if grid_place.is_none() {
             let grid_descent = grown - grid_base;
             return (min, min - grid_descent, None, None);
-        };
+        }
         let (_, steps, _, after_parts, extra) = grid_box_parts(
             &self.device,
             (pitch, LineSpacing::Auto(LINE), grown),
@@ -1066,21 +1069,24 @@ impl Layout<'_> {
         );
         let min_parts = in_steps_parts(min, twips_rest(&self.device, min).unwrap_or(0));
         // The text's exact top lies the room that the minimum adds above the steps, plus where
-        // it lies in them, below the line's top.
+        // it lies in them, below the line's top; its exact bottom lies where it lies in the
+        // steps, with the space after, above the bottom of the minimum and the space after.
         let text_top = self
             .device
             .dots(nearest_dots(&self.device, min_parts - steps + extra));
-        let baseline = if after > Length::ZERO {
-            let from_top = text_top + self.device.snap(ascent);
-            let from_bottom = self.device.dots(
-                nearest_dots(&self.device, min_parts + after_parts)
-                    - nearest_dots(&self.device, extra + after_parts),
-            ) - self.device.snap(descent);
-            from_top.max(from_bottom)
-        } else {
-            let grown_dots = self.device.dots(self.device.count(grown, ties.pitch()));
-            self.device.snap(min) - (grown_dots - grid_base)
-        };
+        let text_bottom = self.device.dots(
+            nearest_dots(&self.device, min_parts + after_parts)
+                - nearest_dots(&self.device, extra + after_parts),
+        );
+        // The rounded ascent and descent stand centered between the dots of the text's exact
+        // top and bottom: half of the dots that they leave free goes above them, a half dot
+        // down the page.
+        let above = self.device.snap(ascent);
+        let free = self.device.count(
+            text_bottom - text_top - above - self.device.snap(descent),
+            Rounding::HalfUp,
+        );
+        let baseline = text_top + above + self.device.dots((free + 1).div_euclid(2));
         let steps_band = steps_band.map(|_| StepsBand {
             above: baseline - text_top,
             height: self.device.dots(nearest_dots(&self.device, min_parts)),
