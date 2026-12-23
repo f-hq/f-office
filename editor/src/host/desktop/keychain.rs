@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use super::DesktopOs;
-use super::atomic::write_atomic_private;
+use super::atomic::{create_private_dir, write_atomic_private};
 use super::auth::SessionToken;
 use crate::channel::Channel;
 
@@ -368,21 +368,6 @@ impl SessionStore {
             _ => Ok(()),
         }
     }
-}
-
-/// Creates `dir` and its parents, a new folder readable by its owner alone (`0700` on Unix).
-fn create_private_dir(dir: &std::path::Path) -> io::Result<()> {
-    if dir.is_dir() {
-        return Ok(());
-    }
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder.create(dir)
 }
 
 /// A keyring in memory for the tests, which can say that no keyring answers.

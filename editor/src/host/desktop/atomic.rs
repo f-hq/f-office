@@ -48,6 +48,25 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_to_target(path, bytes, Access::OwnerOnly)
 }
 
+/// Creates `dir` and its parents, a new folder readable by its owner alone (`0700` on Unix).
+///
+/// # Errors
+///
+/// Returns the `io::Error` of the folder's creation.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
 /// Who may read the file that an atomic write leaves.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Access {

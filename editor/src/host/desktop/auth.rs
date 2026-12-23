@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::ipc::{CloudHandle, DeepLink, is_base64url, parse_deep_link};
+use super::ipc::{DeepLink, is_base64url, parse_deep_link};
 
 /// The environment variable that points the app at another f-office.org origin, such as a local
 /// or staging server for tests.
@@ -45,9 +45,6 @@ pub const SIGN_IN_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// How long the loopback listener of a sign-in waits for the browser.
 pub const LOOPBACK_TTL: Duration = Duration::from_secs(5 * 60);
-
-/// The most bytes of a Drive file that the app downloads.
-pub const MAX_CLOUD_FILE_BYTES: usize = 32 * 1024 * 1024;
 
 /// The prefix of a desktop session token.
 const SESSION_TOKEN_PREFIX: &str = "fo_sess_";
@@ -80,7 +77,8 @@ const LOOPBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const LOOPBACK_POLL: Duration = Duration::from_millis(50);
 
 /// The MIME type of a Word document (`.docx`).
-const DOCX_MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+pub(super) const DOCX_MIME: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 /// Why a step of the sign-in or a call with the session did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +98,8 @@ pub enum AuthError {
     FileUnavailable,
     /// The file is not a Word document.
     NotWordFile,
+    /// A save named a version of the file that a newer change replaced.
+    Conflict,
     /// The server refused the request for another reason, with its HTTP status.
     Refused(u16),
     /// The server's answer did not hold what the contract promises.
@@ -116,6 +116,7 @@ impl fmt::Display for AuthError {
             Self::SessionEnded => f.write_str("the session has ended"),
             Self::FileUnavailable => f.write_str("the file is not available"),
             Self::NotWordFile => f.write_str("the file is not a Word document"),
+            Self::Conflict => f.write_str("a newer change of the file came first"),
             Self::Refused(status) => write!(f, "the server refused the request (HTTP {status})"),
             Self::BadAnswer(detail) => write!(f, "the server's answer is not valid: {detail}"),
         }
@@ -181,7 +182,7 @@ pub fn s256_challenge(verifier: &str) -> String {
 
 /// Percent-encodes `value` for a URL's query: every byte other than the unreserved characters
 /// of RFC 3986.
-fn percent_encode(value: &str) -> String {
+pub(super) fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -501,37 +502,94 @@ pub struct Session {
     pub user: AccountUser,
 }
 
-/// A file of the user's Drive, downloaded.
-#[derive(Clone, PartialEq, Eq)]
-pub struct CloudFile {
-    /// The file's name, such as `Plan.docx`.
-    pub name: String,
-    /// The file's bytes.
-    pub bytes: Vec<u8>,
-}
-
-impl fmt::Debug for CloudFile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CloudFile")
-            .field("name", &self.name)
-            .field("bytes", &self.bytes.len())
-            .finish()
-    }
+/// The body of a request of the API.
+pub(super) enum Body<'a> {
+    /// No body.
+    Empty,
+    /// A JSON text.
+    Json(String),
+    /// The bytes of a Word document.
+    Docx(&'a [u8]),
 }
 
 /// One HTTP request of the API.
-struct Request<'a> {
-    method: &'a str,
+pub(super) struct Request<'a> {
+    method: &'static str,
     url: String,
     bearer: Option<&'a SessionToken>,
-    json: Option<String>,
+    /// The headers beyond the bearer token and the type of the body.
+    headers: Vec<(&'static str, String)>,
+    body: Body<'a>,
     max_bytes: usize,
 }
 
-/// The status and the body of an HTTP answer.
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
+impl<'a> Request<'a> {
+    /// A request of `method` to `url` with the session `bearer`, whose answer may be at most
+    /// `max_bytes` long.
+    pub(super) fn new(
+        method: &'static str,
+        url: String,
+        bearer: Option<&'a SessionToken>,
+        max_bytes: usize,
+    ) -> Self {
+        Self {
+            method,
+            url,
+            bearer,
+            headers: Vec::new(),
+            body: Body::Empty,
+            max_bytes,
+        }
+    }
+
+    /// The request with the header `name: value`.
+    pub(super) fn header(mut self, name: &'static str, value: String) -> Self {
+        self.headers.push((name, value));
+        self
+    }
+
+    /// The request with `body`.
+    pub(super) fn body(mut self, body: Body<'a>) -> Self {
+        self.body = body;
+        self
+    }
+}
+
+/// The status, the body and the version header of an HTTP answer.
+pub(super) struct Reply {
+    pub(super) status: u16,
+    pub(super) body: Vec<u8>,
+    /// The version of a Word file that the answer names in its `X-Seq` header.
+    pub(super) seq: Option<u64>,
+}
+
+/// A private file that holds the body of one request for `curl` to read, in a new folder that
+/// only the user can open; both go when it is dropped.
+struct BodyFile {
+    folder: std::path::PathBuf,
+    path: std::path::PathBuf,
+}
+
+impl BodyFile {
+    /// Writes `bytes` to a new body file.
+    fn write(bytes: &[u8]) -> Result<Self, AuthError> {
+        let failed = |err: io::Error| AuthError::Network(format!("cannot keep the upload: {err}"));
+        let folder = std::env::temp_dir().join(format!("f-office-body-{}", random_base64url()?));
+        super::atomic::create_private_dir(&folder).map_err(failed)?;
+        let file = Self {
+            path: folder.join("body"),
+            folder,
+        };
+        super::atomic::write_atomic_private(&file.path, bytes).map_err(failed)?;
+        Ok(file)
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.folder);
+    }
 }
 
 /// `value` as a double-quoted `curl` config string.
@@ -553,8 +611,9 @@ fn curl_config_string(value: &str) -> String {
     out
 }
 
-/// The `curl` config of `request`: its URL, method, headers and body.
-fn curl_config(request: &Request<'_>) -> String {
+/// The `curl` config of `request`: its URL, method, headers and body, whose bytes are in the file
+/// `body_file` for a Word document.
+fn curl_config(request: &Request<'_>, body_file: Option<&std::path::Path>) -> String {
     let mut lines = vec![
         format!("url = {}", curl_config_string(&request.url)),
         format!("request = {}", curl_config_string(request.method)),
@@ -567,19 +626,33 @@ fn curl_config(request: &Request<'_>) -> String {
         let header = format!("Authorization: Bearer {}", token.expose());
         lines.push(format!("header = {}", curl_config_string(&header)));
     }
-    if let Some(json) = &request.json {
-        let header = "Content-Type: application/json";
-        lines.push(format!("header = {}", curl_config_string(header)));
-        lines.push(format!("data-binary = {}", curl_config_string(json)));
+    for (name, value) in &request.headers {
+        let header = format!("{name}: {value}");
+        lines.push(format!("header = {}", curl_config_string(&header)));
+    }
+    let (content_type, data) = match (&request.body, body_file) {
+        (Body::Json(json), _) => ("application/json", json.clone()),
+        (Body::Docx(_), Some(path)) => (DOCX_MIME, format!("@{}", path.display())),
+        (Body::Empty | Body::Docx(_), _) => ("", String::new()),
+    };
+    if !content_type.is_empty() {
+        let header = format!("Content-Type: {content_type}");
+        lines.push(format!("header = {}", curl_config_string(&header)));
+        lines.push(format!("data-binary = {}", curl_config_string(&data)));
     }
     let mut config = lines.join("\n");
     config.push('\n');
     config
 }
 
-/// Runs `request` with the system's `curl`, which reads the request from its standard input.
-/// Redirects are not followed, so the session token goes to the origin alone.
-fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
+/// Runs `request` with the system's `curl`, which reads the request from its standard input and
+/// a Word document's bytes from a private file. Redirects are not followed, so the session token
+/// goes to the origin alone.
+pub(super) fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
+    let body_file = match request.body {
+        Body::Docx(bytes) => Some(BodyFile::write(bytes)?),
+        Body::Empty | Body::Json(_) => None,
+    };
     let max_size = request.max_bytes.to_string();
     let timeout = HTTP_TIMEOUT_SECS.to_string();
     let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
@@ -596,7 +669,7 @@ fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
             "--user-agent",
             &user_agent,
             "--write-out",
-            "\n%{http_code}",
+            "\n%header{x-seq}\n%{http_code}",
             "--config",
             "-",
         ])
@@ -605,7 +678,7 @@ fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| AuthError::Network(format!("could not run curl: {err}")))?;
-    let config = curl_config(request);
+    let config = curl_config(request, body_file.as_ref().map(|file| file.path.as_path()));
     // The standard input closes when the write ends, and curl is waited for in every case.
     let written = child
         .stdin
@@ -619,18 +692,12 @@ fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
             "could not write to curl: {err}"
         )));
     }
-    let stdout = output.stdout;
-    let split = stdout.iter().rposition(|&b| b == b'\n');
-    let (body, status) = match split {
-        Some(at) => (
-            stdout.get(..at).unwrap_or_default(),
-            stdout.get(at + 1..).unwrap_or_default(),
-        ),
-        None => (<&[u8]>::default(), stdout.as_slice()),
-    };
-    let status = std::str::from_utf8(status)
-        .ok()
-        .and_then(|text| text.trim().parse::<u16>().ok())
+    // The answer's body, then the version header and the status, each after a line break.
+    let (rest, status) = last_line(&output.stdout);
+    let (body, seq) = last_line(rest);
+    let number = |text: &[u8]| std::str::from_utf8(text).ok()?.trim().parse::<u64>().ok();
+    let status = number(status)
+        .and_then(|status| u16::try_from(status).ok())
         .unwrap_or(0);
     if !output.status.success() || status == 0 {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -650,11 +717,23 @@ fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
     Ok(Reply {
         status,
         body: body.to_vec(),
+        seq: number(seq),
     })
 }
 
+/// `bytes` before its last line break, and the line after it.
+fn last_line(bytes: &[u8]) -> (&[u8], &[u8]) {
+    match bytes.iter().rposition(|&b| b == b'\n') {
+        Some(at) => (
+            bytes.get(..at).unwrap_or_default(),
+            bytes.get(at + 1..).unwrap_or_default(),
+        ),
+        None => (<&[u8]>::default(), bytes),
+    }
+}
+
 /// Reads a JSON answer.
-fn parse_json<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<T, AuthError> {
+pub(super) fn parse_json<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<T, AuthError> {
     serde_json::from_slice(&reply.body).map_err(|err| AuthError::BadAnswer(err.to_string()))
 }
 
@@ -683,14 +762,6 @@ struct MeAnswer {
     user: AccountUser,
 }
 
-/// The answer of `/api/files/<handle>`: the fields that the app reads.
-#[derive(Deserialize)]
-struct FileAnswer {
-    name: String,
-    #[serde(default)]
-    mime_type: Option<String>,
-}
-
 /// Trades the sign-in's `code` and the verifier of `attempt` for a session at `origin`
 /// (`POST /api/auth/desktop/exchange`).
 ///
@@ -711,13 +782,15 @@ pub fn exchange_code(
         device_label: clean_device_label(device_label),
     };
     let json = serde_json::to_string(&body).map_err(|err| AuthError::BadAnswer(err.to_string()))?;
-    let reply = send(&Request {
-        method: "POST",
-        url: origin.url("/api/auth/desktop/exchange"),
-        bearer: None,
-        json: Some(json),
-        max_bytes: MAX_JSON_BYTES,
-    })?;
+    let reply = send(
+        &Request::new(
+            "POST",
+            origin.url("/api/auth/desktop/exchange"),
+            None,
+            MAX_JSON_BYTES,
+        )
+        .body(Body::Json(json)),
+    )?;
     match reply.status {
         200 => {}
         400 | 401 | 403 | 404 | 409 | 410 => return Err(AuthError::CodeRejected),
@@ -734,7 +807,7 @@ pub fn exchange_code(
 }
 
 /// The status of an answer to a call with the session: `Ok` for 2xx, else its error.
-fn session_status(status: u16) -> Result<(), AuthError> {
+pub(super) fn session_status(status: u16) -> Result<(), AuthError> {
     match status {
         200..=299 => Ok(()),
         401 => Err(AuthError::SessionEnded),
@@ -749,13 +822,12 @@ fn session_status(status: u16) -> Result<(), AuthError> {
 /// Returns [`AuthError::SessionEnded`] when the server no longer knows the token, and the
 /// network and answer errors of the call.
 pub fn fetch_profile(origin: &AppOrigin, token: &SessionToken) -> Result<AccountUser, AuthError> {
-    let reply = send(&Request {
-        method: "GET",
-        url: origin.url("/api/me"),
-        bearer: Some(token),
-        json: None,
-        max_bytes: MAX_JSON_BYTES,
-    })?;
+    let reply = send(&Request::new(
+        "GET",
+        origin.url("/api/me"),
+        Some(token),
+        MAX_JSON_BYTES,
+    ))?;
     session_status(reply.status)?;
     let answer: MeAnswer = parse_json(&reply)?;
     Ok(answer.user)
@@ -768,62 +840,19 @@ pub fn fetch_profile(origin: &AppOrigin, token: &SessionToken) -> Result<Account
 ///
 /// Returns the network errors of the call, and [`AuthError::Refused`] for another refusal.
 pub fn revoke_session(origin: &AppOrigin, token: &SessionToken) -> Result<(), AuthError> {
-    let reply = send(&Request {
-        method: "POST",
-        url: origin.url("/api/auth/logout"),
-        bearer: Some(token),
-        json: Some("{}".to_owned()),
-        max_bytes: MAX_JSON_BYTES,
-    })?;
+    let reply = send(
+        &Request::new(
+            "POST",
+            origin.url("/api/auth/logout"),
+            Some(token),
+            MAX_JSON_BYTES,
+        )
+        .body(Body::Json("{}".to_owned())),
+    )?;
     match session_status(reply.status) {
         Ok(()) | Err(AuthError::SessionEnded) => Ok(()),
         Err(err) => Err(err),
     }
-}
-
-/// Downloads the Word document of `handle` from the user's Drive at `origin`
-/// (`GET /api/files/<handle>` and `GET /api/files/<handle>/content`).
-///
-/// # Errors
-///
-/// Returns [`AuthError::SessionEnded`], [`AuthError::FileUnavailable`] when the server has no such
-/// file for the user, [`AuthError::NotWordFile`] for a file of another kind, and the network and
-/// answer errors of the calls.
-pub fn fetch_cloud_file(
-    origin: &AppOrigin,
-    token: &SessionToken,
-    handle: &CloudHandle,
-) -> Result<CloudFile, AuthError> {
-    let file_status = |status: u16| match status {
-        403 | 404 | 410 => Err(AuthError::FileUnavailable),
-        status => session_status(status),
-    };
-    let meta = send(&Request {
-        method: "GET",
-        url: origin.url(&format!("/api/files/{}", handle.as_str())),
-        bearer: Some(token),
-        json: None,
-        max_bytes: MAX_JSON_BYTES,
-    })?;
-    file_status(meta.status)?;
-    let answer: FileAnswer = parse_json(&meta)?;
-    let is_docx = answer.mime_type.as_deref() == Some(DOCX_MIME)
-        || (answer.mime_type.is_none() && answer.name.to_ascii_lowercase().ends_with(".docx"));
-    if !is_docx {
-        return Err(AuthError::NotWordFile);
-    }
-    let content = send(&Request {
-        method: "GET",
-        url: origin.url(&format!("/api/files/{}/content", handle.as_str())),
-        bearer: Some(token),
-        json: None,
-        max_bytes: MAX_CLOUD_FILE_BYTES,
-    })?;
-    file_status(content.status)?;
-    Ok(CloudFile {
-        name: answer.name,
-        bytes: content.body,
-    })
 }
 
 /// The page that the browser shows after it handed the code to the loopback listener.
@@ -964,9 +993,9 @@ mod tests {
     use super::{
         AppOrigin, AuthError, DOCX_MIME, LoopbackCallback, Redirect, Secret, SessionToken,
         SignInAttempt, SignInCode, base64url, callback_code, constant_time_eq, curl_config_string,
-        exchange_code, fetch_cloud_file, fetch_profile, percent_encode, revoke_session,
-        s256_challenge,
+        exchange_code, fetch_profile, percent_encode, revoke_session, s256_challenge,
     };
+    use crate::host::desktop::drive::fetch_cloud_file;
     use crate::host::desktop::ipc::CloudHandle;
 
     /// The label that the tests send.
@@ -1056,7 +1085,7 @@ mod tests {
         site.add_file(plan.as_str(), "Plan.docx", DOCX_MIME, &bytes);
         site.add_file(scan.as_str(), "Scan.pdf", "application/pdf", b"%PDF-1.7");
         let file = fetch_cloud_file(&origin, &token, &plan).expect("file");
-        assert_eq!(file.name, "Plan.docx");
+        assert_eq!(file.item.name, "Plan.docx");
         assert_eq!(file.bytes, bytes);
         assert_eq!(
             fetch_cloud_file(&origin, &token, &scan),

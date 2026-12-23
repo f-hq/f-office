@@ -44,7 +44,8 @@ pub use about_dialog::{
     UpdateStatus, WHATS_NEW_ITEM_ID,
 };
 pub use account_popover::{
-    AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, pasted_code,
+    AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, DriveFolder,
+    pasted_code,
 };
 
 use std::collections::BTreeMap;

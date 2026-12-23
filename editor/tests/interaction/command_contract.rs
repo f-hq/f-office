@@ -29,6 +29,7 @@ use f_office_editor::contract::{
     SyncStatus, ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
 use f_office_editor::host::desktop::platform::TempUpdateBehavior;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
 use f_office_editor::host::desktop::update_controller::DesktopUpdateGlobal;
@@ -1377,6 +1378,25 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
         "Escape must close the What's New dialog"
     );
     reached_custom_ids.insert(WHATS_NEW_ITEM_ID.to_owned());
+
+    // Save to Drive on an app without the account keeps the document a file of this computer
+    // and opens no window.
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Custom(SharedString::from(SAVE_TO_DRIVE_ITEM_ID)),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert!(matches!(
+        rig.hosted.read_with(cx, |h, _| h.host().sync_status()),
+        SyncStatus::Local { .. }
+    ));
+    assert_eq!(rig.close_extra_windows(cx), 0);
+    reached_custom_ids.insert(SAVE_TO_DRIVE_ITEM_ID.to_owned());
 
     // 6. `HostAction::OpenUrl` via hyperlink PageMenuItem::OpenLink.
     rig.reset_document(cx, &linked("click here", 0..5, "https://example.com"));

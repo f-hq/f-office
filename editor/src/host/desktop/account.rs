@@ -7,29 +7,36 @@
 //! challenge; the code comes back through the `f-office://auth/callback` link where the system
 //! knows the app as the scheme's handler, through a listener on `127.0.0.1` otherwise, or as a
 //! code that the person pastes. A link `f-office://open/<handle>` opens that Drive file in a
-//! window, after a sign-in when nobody is signed in. Every call to the site runs off the UI
-//! thread, and no token, code or verifier reaches a log.
+//! window, after a sign-in when nobody is signed in. The account also lists the folders of the
+//! Drive for the Files panel, and gives the Drive windows the session of the moment. Every call
+//! to the site runs off the UI thread, and no token, code or verifier reaches a log.
 
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use f_office_fonts::FontDb;
-use gpui::{App, Global, SharedString};
+use gpui::{App, Global, SharedString, WeakEntity};
 
 use super::auth::{
-    self, AccountUser, AppOrigin, AuthError, CloudFile, LOOPBACK_TTL, LoopbackCallback, Redirect,
-    SIGN_IN_TTL, Session, SessionToken, SignInAttempt, SignInCode,
+    self, AccountUser, AppOrigin, AuthError, LOOPBACK_TTL, LoopbackCallback, Redirect, SIGN_IN_TTL,
+    Session, SessionToken, SignInAttempt, SignInCode,
 };
-use super::config::DesktopConfigStore;
+use super::config::{DesktopConfigStore, format_modified_time, parse_utc_time};
+use super::drive::{self, CloudFile, DriveItem, DriveItemKind};
+use super::drive_window::{activate_drive_window, detach_drive_windows, upload_queued};
 use super::ipc::{CloudHandle, DeepLink};
 use super::keychain::{SessionStore, StoredIn};
 use super::platform::DesktopPlatform;
 use super::update_controller::notify_desktop_windows;
-use super::{DesktopOs, DesktopWindows, open_cloud_document};
+use super::{DesktopHost, DesktopOs, DesktopWindows, open_cloud_document, sort_folder_entries};
 use crate::channel::Channel;
-use crate::chrome::{AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus};
-use crate::host::log_error;
+use crate::chrome::{
+    AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, DriveFolder,
+    FolderCrumb, FolderEntry, FolderEntryKind, FolderListing,
+};
+use crate::host::{HostedView, log_error};
+use crate::i18n::{MessageKey, t};
 
 /// What the account needs to open the file of a link in a window.
 #[derive(Clone)]
@@ -125,6 +132,23 @@ enum Phase {
     },
 }
 
+/// The Drive folder that the Files panel shows, as far as the site has listed it.
+#[derive(Default)]
+struct DriveBrowser {
+    /// The folders from the Drive's top folder down to the shown one, by handle and name; empty
+    /// for the top folder.
+    path: Vec<(CloudHandle, String)>,
+    /// The shown folder's items, as the site ordered them.
+    items: Vec<DriveItem>,
+    /// Whether the app asks the site for the folder now.
+    loading: bool,
+    /// Whether the site did not list the folder at the last try.
+    failed: bool,
+    /// The number of the last listing that the app asked for: the answer of an earlier one is
+    /// late and dropped.
+    asked: u64,
+}
+
 /// The account of the desktop app.
 pub struct DesktopAccountGlobal {
     origin: AppOrigin,
@@ -135,6 +159,11 @@ pub struct DesktopAccountGlobal {
     /// The Drive files whose links came while nobody was signed in, which open after the
     /// sign-in.
     queued: Vec<CloudHandle>,
+    /// The windows whose File > Save to Drive came while nobody was signed in, which save to
+    /// Drive after the sign-in.
+    queued_uploads: Vec<WeakEntity<HostedView<DesktopHost>>>,
+    /// The Drive folder of the Files panel.
+    drive: DriveBrowser,
     notice: Option<(u64, AccountNotice)>,
     /// The last number given to a sign-in or a notice.
     serial: u64,
@@ -160,10 +189,13 @@ impl DesktopAccountGlobal {
         }
     }
 
-    /// Ends the session here: nobody is signed in, and the queued links are dropped.
+    /// Ends the session here: nobody is signed in, the queued links and saves are dropped, and
+    /// the Files panel forgets the Drive.
     fn sign_out_here(&mut self) {
         self.phase = Phase::SignedOut;
         self.queued.clear();
+        self.queued_uploads.clear();
+        self.drive = DriveBrowser::default();
     }
 }
 
@@ -190,7 +222,209 @@ pub fn account_state(cx: &App) -> Option<AccountState> {
     Some(AccountState {
         status,
         notice: global.notice,
+        drive: if matches!(global.phase, Phase::SignedIn { .. }) {
+            drive_folder(&global.drive, cx)
+        } else {
+            DriveFolder::default()
+        },
     })
+}
+
+/// The Drive folder of `browser` as the Files panel shows it: its Word files and folders, with
+/// the breadcrumbs from the Drive's top folder, whose locator is empty.
+fn drive_folder(browser: &DriveBrowser, cx: &App) -> DriveFolder {
+    let locator = |handle: &CloudHandle| SharedString::from(handle.as_str().to_owned());
+    let top = FolderCrumb {
+        label: t(cx, MessageKey::EditorDocumentsDriveTab),
+        path: SharedString::default(),
+    };
+    let crumbs = std::iter::once(top)
+        .chain(browser.path.iter().map(|(handle, name)| FolderCrumb {
+            label: SharedString::from(name.clone()),
+            path: locator(handle),
+        }))
+        .collect();
+    let current = browser
+        .path
+        .last()
+        .map(|(handle, _)| locator(handle))
+        .unwrap_or_default();
+    let parent = match browser.path.len() {
+        0 => None,
+        depth => Some(
+            depth
+                .checked_sub(2)
+                .and_then(|at| browser.path.get(at))
+                .map(|(handle, _)| locator(handle))
+                .unwrap_or_default(),
+        ),
+    };
+    let now = SystemTime::now();
+    let mut entries: Vec<FolderEntry> = browser
+        .items
+        .iter()
+        .filter_map(|item| {
+            let kind = match item.kind {
+                DriveItemKind::Folder => FolderEntryKind::Folder,
+                DriveItemKind::WordFile => FolderEntryKind::Document,
+                DriveItemKind::OtherFile => return None,
+            };
+            let modified = item
+                .updated_at
+                .as_deref()
+                .filter(|_| kind == FolderEntryKind::Document)
+                .and_then(parse_utc_time)
+                .map(|time| format_modified_time(time, now))
+                .unwrap_or_default();
+            Some(FolderEntry {
+                path: locator(&item.handle),
+                name: SharedString::from(item.name.clone()),
+                kind,
+                modified_label: SharedString::from(modified),
+                is_current: false,
+            })
+        })
+        .collect();
+    sort_folder_entries(&mut entries);
+    DriveFolder {
+        listing: FolderListing {
+            current,
+            parent,
+            crumbs,
+            entries,
+            error: browser
+                .failed
+                .then(|| t(cx, MessageKey::EditorDocumentsDriveFailed)),
+        },
+        loading: browser.loading,
+    }
+}
+
+/// The site and the session of the moment, for a call of a Drive window; none while nobody is
+/// signed in.
+pub(super) fn drive_session(cx: &App) -> Option<(AppOrigin, SessionToken)> {
+    let global = cx.try_global::<DesktopAccountGlobal>()?;
+    Some((global.origin.clone(), global.token()?))
+}
+
+/// Hears that the site refused the session `token`: when it is still the session of the moment,
+/// nobody is signed in any more.
+pub(super) fn end_session_of(token: &SessionToken, cx: &mut App) {
+    let current = cx
+        .try_global::<DesktopAccountGlobal>()
+        .and_then(DesktopAccountGlobal::token);
+    if current.as_ref() == Some(token) {
+        session_ended(cx);
+        notify_desktop_windows(cx);
+    }
+}
+
+/// Shows `notice` in the windows.
+pub(super) fn show_notice(notice: AccountNotice, cx: &mut App) {
+    if let Some(global) = account_mut(cx) {
+        global.notice(notice);
+    }
+    notify_desktop_windows(cx);
+}
+
+/// Keeps the window of `hosted` to save to Drive after the sign-in that it starts.
+pub(super) fn queue_upload(hosted: WeakEntity<HostedView<DesktopHost>>, cx: &mut App) {
+    let Some(global) = account_mut(cx) else {
+        log_error("Save to Drive needs the desktop sign-in, which is off");
+        return;
+    };
+    if !global
+        .queued_uploads
+        .iter()
+        .any(|queued| queued.entity_id() == hosted.entity_id())
+    {
+        global.queued_uploads.push(hosted);
+    }
+    if matches!(global.phase, Phase::SignedOut) {
+        begin_sign_in(cx);
+    }
+    notify_desktop_windows(cx);
+}
+
+/// Shows the Drive folder `target` in the Files panel: an empty target is the top folder, a
+/// breadcrumb's folder goes back up, and a folder of the shown one goes down into it.
+fn browse_drive(target: &str, cx: &mut App) {
+    let Some(global) = account_mut(cx) else {
+        return;
+    };
+    let browser = &mut global.drive;
+    if target.is_empty() {
+        browser.path.clear();
+    } else if let Some(at) = browser
+        .path
+        .iter()
+        .position(|(handle, _)| handle.as_str() == target)
+    {
+        browser.path.truncate(at + 1);
+    } else if let Some(folder) = browser
+        .items
+        .iter()
+        .find(|item| item.kind == DriveItemKind::Folder && item.handle.as_str() == target)
+    {
+        let step = (folder.handle.clone(), folder.name.clone());
+        browser.path.push(step);
+    } else {
+        return;
+    }
+    browser.items.clear();
+    list_drive(cx);
+}
+
+/// Asks the site for the items of the Drive folder that the Files panel shows, off the UI thread.
+fn list_drive(cx: &mut App) {
+    let Some(global) = account_mut(cx) else {
+        return;
+    };
+    let Some(token) = global.token() else {
+        return;
+    };
+    let browser = &mut global.drive;
+    browser.asked += 1;
+    browser.loading = true;
+    browser.failed = false;
+    let asked = browser.asked;
+    let folder = browser.path.last().map(|(handle, _)| handle.clone());
+    let origin = global.origin.clone();
+    let session = token.clone();
+    let task = cx
+        .background_executor()
+        .spawn(async move { drive::list_folder(&origin, &session, folder.as_ref()) });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| listed(asked, &token, result, cx));
+    })
+    .detach();
+}
+
+/// Takes the site's answer to the listing `asked`, unless a newer listing or another session
+/// came since.
+fn listed(
+    asked: u64,
+    token: &SessionToken,
+    result: Result<Vec<DriveItem>, AuthError>,
+    cx: &mut App,
+) {
+    let Some(global) = account_mut(cx) else {
+        return;
+    };
+    if global.drive.asked != asked || global.token().as_ref() != Some(token) {
+        return;
+    }
+    global.drive.loading = false;
+    match result {
+        Ok(items) => global.drive.items = items,
+        Err(AuthError::SessionEnded) => session_ended(cx),
+        Err(error) => {
+            log_error(&format!("cannot list the Drive folder: {error}"));
+            global.drive.failed = true;
+        }
+    }
+    notify_desktop_windows(cx);
 }
 
 /// Sets up the account of the app: the site from `F_OFFICE_APP_ORIGIN` or f-office.org, the
@@ -227,6 +461,8 @@ pub fn start_account(
         route,
         phase: Phase::Loading,
         queued: Vec::new(),
+        queued_uploads: Vec::new(),
+        drive: DriveBrowser::default(),
         notice: None,
         serial: 0,
     });
@@ -254,6 +490,7 @@ fn loaded(token: Option<SessionToken>, cx: &mut App) {
             };
             refresh_profile(token, cx);
             open_queued(cx);
+            list_drive(cx);
         }
         None => {
             global.phase = Phase::SignedOut;
@@ -311,13 +548,15 @@ fn profile_of(user: &AccountUser) -> AccountProfile {
     }
 }
 
-/// The site ended the session: signs out here, wipes the key store and says so.
+/// The site ended the session: signs out here, ends the Drive windows, wipes the key store and
+/// says so.
 fn session_ended(cx: &mut App) {
     let Some(global) = account_mut(cx) else {
         return;
     };
     global.sign_out_here();
     global.notice(AccountNotice::SessionEnded);
+    detach_drive_windows(cx);
     wipe_store(cx);
 }
 
@@ -345,6 +584,12 @@ pub fn run_account_action(action: AccountAction, cx: &mut App) {
         AccountAction::CancelSignIn => cancel_sign_in(cx),
         AccountAction::SubmitCode(text) => submit_code(&text, cx),
         AccountAction::SignOut => sign_out(cx),
+        AccountAction::BrowseDrive(target) => browse_drive(&target, cx),
+        AccountAction::RefreshDrive => list_drive(cx),
+        AccountAction::OpenDriveFile(handle) => match CloudHandle::parse(&handle) {
+            Some(handle) => open_link(handle, cx),
+            None => log_error("the Files panel named a Drive file of another form"),
+        },
     }
     notify_desktop_windows(cx);
 }
@@ -550,6 +795,7 @@ fn exchanged(id: u64, result: Result<Session, AuthError>, cx: &mut App) {
             };
             keep_session(session.token, cx);
             open_queued(cx);
+            list_drive(cx);
             raise_app(cx);
         }
         Err(AuthError::Network(detail)) => {
@@ -600,8 +846,8 @@ fn keep_session(token: SessionToken, cx: &mut App) {
     .detach();
 }
 
-/// Signs out: nobody is signed in here at once, and the site ends the session and the key store
-/// forgets it off the UI thread.
+/// Signs out: nobody is signed in here at once and the Drive windows end, and the site ends the
+/// session and the key store forgets it off the UI thread.
 fn sign_out(cx: &mut App) {
     let Some(global) = account_mut(cx) else {
         return;
@@ -610,6 +856,7 @@ fn sign_out(cx: &mut App) {
     global.sign_out_here();
     let origin = global.origin.clone();
     let store = Arc::clone(&global.store);
+    detach_drive_windows(cx);
     cx.background_executor()
         .spawn(async move {
             if let Some(token) = token
@@ -643,8 +890,12 @@ pub fn handle_deep_links(links: Vec<DeepLink>, cx: &mut App) {
     notify_desktop_windows(cx);
 }
 
-/// Opens the Drive file of a link, or keeps it for after the sign-in that it starts.
+/// Opens the Drive file of a link in a Drive window, or brings the window that shows it to the
+/// front, or keeps the link for after the sign-in that it starts.
 fn open_link(handle: CloudHandle, cx: &mut App) {
+    if activate_drive_window(&handle, cx) {
+        return;
+    }
     let Some(global) = account_mut(cx) else {
         return;
     };
@@ -660,7 +911,8 @@ fn open_link(handle: CloudHandle, cx: &mut App) {
     }
 }
 
-/// Opens the files whose links waited for the sign-in.
+/// Opens the files whose links waited for the sign-in, and saves to Drive the windows whose
+/// Save to Drive waited for it.
 fn open_queued(cx: &mut App) {
     let Some(global) = account_mut(cx) else {
         return;
@@ -668,8 +920,12 @@ fn open_queued(cx: &mut App) {
     let Some(token) = global.token() else {
         return;
     };
+    let uploads = std::mem::take(&mut global.queued_uploads);
     for handle in std::mem::take(&mut global.queued) {
         fetch(handle, token.clone(), cx);
+    }
+    for hosted in uploads {
+        upload_queued(&hosted, cx);
     }
 }
 
@@ -683,7 +939,7 @@ fn fetch(handle: CloudHandle, token: SessionToken, cx: &mut App) {
     let wanted = handle.clone();
     let task = cx
         .background_executor()
-        .spawn(async move { auth::fetch_cloud_file(&origin, &asked, &wanted) });
+        .spawn(async move { drive::fetch_cloud_file(&origin, &asked, &wanted) });
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| fetched(handle, &token, result, cx));
@@ -705,15 +961,16 @@ fn fetched(
     let notice = match result {
         Ok(file) => {
             let opener = global.opener.clone();
-            open_cloud_document(
-                &opener.fonts,
-                opener.face_count,
-                &file.name,
-                &file.bytes,
-                opener.config,
-                opener.platform,
-                cx,
-            );
+            if !activate_drive_window(&handle, cx) {
+                open_cloud_document(
+                    &opener.fonts,
+                    opener.face_count,
+                    &file,
+                    opener.config,
+                    opener.platform,
+                    cx,
+                );
+            }
             None
         }
         Err(AuthError::SessionEnded) => {
@@ -766,7 +1023,7 @@ fn raise_app(cx: &mut App) {
 mod site_e2e;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashMap;
     use std::io::{Read as _, Write as _};
     use std::net::TcpStream;
@@ -793,12 +1050,12 @@ mod tests {
     use crate::host::desktop::platform::TempDesktopPlatform;
 
     /// The account's status.
-    pub(super) fn status(cx: &TestAppContext) -> Option<AccountStatus> {
+    pub(in crate::host::desktop) fn status(cx: &TestAppContext) -> Option<AccountStatus> {
         cx.read(|cx| account_state(cx).map(|account| account.status))
     }
 
     /// The account's last notice.
-    pub(super) fn notice(cx: &TestAppContext) -> Option<AccountNotice> {
+    pub(in crate::host::desktop) fn notice(cx: &TestAppContext) -> Option<AccountNotice> {
         cx.read(|cx| {
             account_state(cx)
                 .and_then(|account| account.notice)
@@ -808,7 +1065,11 @@ mod tests {
 
     /// Runs the app until `done` holds, while the threads of the listener and the site answer,
     /// for at most `limit` of real time.
-    pub(super) fn wait_for(cx: &mut TestAppContext, limit: Duration, done: impl Fn(&App) -> bool) {
+    pub(in crate::host::desktop) fn wait_for(
+        cx: &mut TestAppContext,
+        limit: Duration,
+        done: impl Fn(&App) -> bool,
+    ) {
         let deadline = Instant::now() + limit;
         loop {
             cx.run_until_parked();
@@ -826,7 +1087,7 @@ mod tests {
         wait_for(cx, Duration::from_secs(5), done);
     }
 
-    pub(super) fn signed_in(cx: &App) -> bool {
+    pub(in crate::host::desktop) fn signed_in(cx: &App) -> bool {
         matches!(
             account_state(cx).map(|account| account.status),
             Some(AccountStatus::SignedIn(_))
@@ -835,7 +1096,7 @@ mod tests {
 
     /// The account of a test app on the site of `origin`, with the key store `store`, the fonts
     /// `fonts` for the documents that it opens and a browser that only records.
-    pub(super) fn start(
+    pub(in crate::host::desktop) fn start(
         cx: &mut TestAppContext,
         origin: AppOrigin,
         store: &Arc<SessionStore>,
@@ -891,7 +1152,21 @@ mod tests {
         (FontDb::default(), 0)
     }
 
-    fn memory_store() -> Arc<SessionStore> {
+    /// Signs in to `site` with a code that the person pastes from the site's page.
+    pub(in crate::host::desktop) fn sign_in_by_paste(
+        cx: &mut TestAppContext,
+        site: &MockSite,
+        platform: &TempDesktopPlatform,
+    ) {
+        cx.update(|cx| run_account_action(AccountAction::SignIn, cx));
+        let page = sign_in_page(platform);
+        let code = site.issue_code(&page["code_challenge"], &page["redirect_uri"]);
+        cx.update(|cx| run_account_action(AccountAction::SubmitCode(code), cx));
+        wait_until(cx, signed_in);
+    }
+
+    /// A key store in memory.
+    pub(in crate::host::desktop) fn memory_store() -> Arc<SessionStore> {
         Arc::new(SessionStore::new(
             Some(Box::new(MemoryKeyring::new(true))),
             None,

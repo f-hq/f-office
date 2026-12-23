@@ -28,7 +28,7 @@ use gpui_component::{
 
 use super::dialogs;
 use super::icons::Icon;
-use super::{EditorShell, PopoverFocus, surface, tagged};
+use super::{EditorShell, FolderListing, PopoverFocus, surface, tagged};
 use crate::i18n::{Catalog, MessageKey, t};
 use crate::theme::{ChromeTheme, size};
 
@@ -119,6 +119,8 @@ pub enum AccountNotice {
     NotWordFile,
     /// The sign-in worked, but F-Office could not keep it for the next start.
     NotKept,
+    /// F-Office could not save a document to Drive as a new file.
+    NotUploaded,
 }
 
 impl AccountNotice {
@@ -133,6 +135,7 @@ impl AccountNotice {
             AccountNotice::SessionEnded => MessageKey::EditorAccountNoticeSessionEnded,
             AccountNotice::FileUnavailable => MessageKey::EditorAccountNoticeFileUnavailable,
             AccountNotice::NotWordFile => MessageKey::EditorAccountNoticeNotWordFile,
+            AccountNotice::NotUploaded => MessageKey::EditorAccountNoticeNotUploaded,
             AccountNotice::NotKept => MessageKey::EditorAccountNoticeNotKept,
         }
     }
@@ -146,6 +149,19 @@ pub struct AccountState {
     pub status: AccountStatus,
     /// The last notice and its serial number.
     pub notice: Option<(u64, AccountNotice)>,
+    /// The folder of the user's Drive that the Files panel shows, empty while nobody is signed
+    /// in.
+    pub drive: DriveFolder,
+}
+
+/// A folder of the user's Drive, as the Drive tab of the Files panel shows it: its items and
+/// breadcrumbs, by the handles of the site, with an empty locator for the Drive's top folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DriveFolder {
+    /// The folder's items and breadcrumbs, and the reason when the site did not list them.
+    pub listing: FolderListing,
+    /// Whether the app is asking the site for the folder's items.
+    pub loading: bool,
 }
 
 /// What the person asks of the account control.
@@ -159,6 +175,12 @@ pub enum AccountAction {
     SubmitCode(String),
     /// Signs out and ends the session on the site.
     SignOut,
+    /// Lists the Drive folder of this handle, or the Drive's top folder for an empty one.
+    BrowseDrive(SharedString),
+    /// Lists the shown Drive folder again.
+    RefreshDrive,
+    /// Opens the Drive file of this handle in a window that saves to Drive.
+    OpenDriveFile(SharedString),
 }
 
 impl fmt::Debug for AccountAction {
@@ -169,6 +191,9 @@ impl fmt::Debug for AccountAction {
             AccountAction::CancelSignIn => "CancelSignIn",
             AccountAction::SubmitCode(_) => "SubmitCode(..)",
             AccountAction::SignOut => "SignOut",
+            AccountAction::BrowseDrive(_) => "BrowseDrive(..)",
+            AccountAction::RefreshDrive => "RefreshDrive",
+            AccountAction::OpenDriveFile(_) => "OpenDriveFile(..)",
         })
     }
 }
