@@ -14599,7 +14599,8 @@ fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
     plain.x_format = None;
 
     let mut percent = plain.clone();
-    percent.x_format = Some(LabelFormat::code("0.00%", Default::default()).unwrap());
+    percent.x_format =
+        Some(LabelFormat::code("0.00%", crate::NumberSeparators::default()).unwrap());
 
     let frame = Edges {
         left: Length::ZERO,
