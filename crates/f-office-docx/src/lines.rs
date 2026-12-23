@@ -1298,6 +1298,17 @@ impl BlankMarks {
 }
 
 impl TrailingTrim {
+    /// Which trailing closing marks trim their blank right half in `script`.
+    #[must_use]
+    pub const fn of(script: crate::props::EastAsianScript) -> Self {
+        match script {
+            crate::props::EastAsianScript::Japanese => Self::NonJapaneseCentered,
+            crate::props::EastAsianScript::Traditional => Self::NonTraditionalCentered,
+            crate::props::EastAsianScript::Korean => Self::None,
+            crate::props::EastAsianScript::Simplified => Self::Closing,
+        }
+    }
+
     /// Whether `ch` carries an unsplit trailing blank right half that trims at line end.
     #[must_use]
     pub fn trims(self, ch: char) -> bool {
@@ -3815,9 +3826,10 @@ impl Breaker<'_> {
     /// The pieces of `word` before a trailing mark matched by `Kinsoku::hangs`, or `None`.
     /// Checks the mark glyph's own run `w:lang w:eastAsia` when present (so an explicit
     /// non-East-Asian run language disables hanging, and an explicit East Asian run language
-    /// activates its script's hanging set under `OverflowPunct::Hang`). A word that ends its
-    /// paragraph (`ends_paragraph`) with a mark that the line shrinks instead
-    /// ([`Self::shrinks_instead_of_hanging`]) has none.
+    /// activates its script's hanging set under `OverflowPunct::Hang`). Under pre-mode-15
+    /// compressed punctuation, a word that ends its paragraph (`ends_paragraph`) hangs only a
+    /// mark that carries an open, unsplit trailing blank right half for its script
+    /// ([`Self::hangs_at_paragraph_end`]).
     fn hanging_prefix<'w>(&self, word: &'w [Piece], ends_paragraph: bool) -> Option<&'w [Piece]> {
         if self.frame.overflow_punct == OverflowPunct::Off {
             return None;
@@ -3827,7 +3839,7 @@ impl Breaker<'_> {
             return None;
         };
         let hangs = match mark.east_asian_language {
-            _ if ends_paragraph && self.shrinks_instead_of_hanging(mark) => false,
+            _ if ends_paragraph && !self.hangs_at_paragraph_end(mark) => false,
             Some(EastAsianLanguage::NonEastAsian) => false,
             Some(EastAsianLanguage::Script(script)) => {
                 self.frame.overflow_punct.hangs_script(script, mark.ch)
@@ -3835,6 +3847,40 @@ impl Breaker<'_> {
             None => self.frame.kinsoku.is_some_and(|k| k.hangs(mark.ch)),
         };
         hangs.then_some(rest)
+    }
+
+    /// Whether `mark` may hang past the line's right margin at the end of its paragraph.
+    ///
+    /// Under pre-mode-15 compressed punctuation (`ShrinkCap::Line` or
+    /// `EastAsianSpaceShrink::QuarterFace`), Word hangs a trailing mark at the end of a paragraph
+    /// only when the mark carries an open, unsplit trailing blank right half for its script
+    /// ([`TrailingTrim::trims`] and open [`crate::text::PunctuationHalf`]). Every other hanging mark — narrow
+    /// ASCII and half-width marks, non-closing full-width marks (such as `？`, `％`, `℃`, `〃`),
+    /// Traditional Chinese centered marks and `！`, Korean marks, and marks whose script or font
+    /// gives them no blank half (such as `’`/`”` in Latin fonts or Traditional Chinese, and `〞`
+    /// in Simplified Chinese) — wraps instead of hanging at the end of a paragraph, while still
+    /// hanging inside the paragraph.
+    fn hangs_at_paragraph_end(&self, mark: &Glyph) -> bool {
+        let line_cap_active = self
+            .frame
+            .punctuation
+            .is_some_and(|c| c.cap == ShrinkCap::Line)
+            || self.frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace;
+        if !line_cap_active {
+            return true;
+        }
+        let Some(compression) = self.frame.punctuation else {
+            return false;
+        };
+        if !mark.punctuation_half.unshorten_at_line_end(false).is_open() {
+            return false;
+        }
+        let trim = match mark.east_asian_language {
+            Some(EastAsianLanguage::Script(script)) => TrailingTrim::of(script),
+            Some(EastAsianLanguage::NonEastAsian) => TrailingTrim::None,
+            None => compression.trailing_trim,
+        };
+        trim.trims(mark.ch)
     }
 
     /// Whether the line's marks shrink under [`ShrinkCap::Line`] and `mark` is a Traditional
@@ -5828,12 +5874,13 @@ pub fn closing_mark(ch: char) -> bool {
 
 /// Whether a character is a full-width punctuation mark that Traditional Chinese places in the
 /// middle of its em, with a blank quarter on each side: the comma, the enumeration comma, the
-/// full stop, the semicolon and the colon. Other scripts place them at the left of the em.
+/// full stop, the full-width period, the semicolon and the colon. Other scripts place them at the
+/// left of the em.
 #[must_use]
 pub const fn centered_mark(ch: char) -> bool {
     matches!(
         ch,
-        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF1B}' | '\u{FF1A}'
+        '\u{FF0C}' | '\u{3001}' | '\u{3002}' | '\u{FF0E}' | '\u{FF1B}' | '\u{FF1A}'
     )
 }
 
@@ -8826,6 +8873,151 @@ mod tests {
         let lines = break_lines(&last, &hanging_traditional_frame(109));
         assert_eq!(texts(&lines), ["永永、永永永、永永永", "永。"]);
         assert!(lines.iter().all(|line| !line.hung));
+    }
+
+    fn line_cap_hang_frame(
+        script: crate::props::EastAsianScript,
+        cap: super::ShrinkCap,
+        trailing_trim: super::TrailingTrim,
+    ) -> Frame {
+        Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(script)),
+            overflow_punct: super::OverflowPunct::Hang,
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::of(Some(script)),
+                trailing_trim,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+                cap,
+            }),
+            ..frame(100)
+        }
+    }
+
+    fn marked_para_word(
+        mark: char,
+        punctuation_half: crate::text::PunctuationHalf,
+        east_asian_language: Option<crate::props::EastAsianLanguage>,
+        tail: bool,
+    ) -> Vec<Piece> {
+        let mut pieces = glyphs("永永永永永永永永永永");
+        pieces.push(Piece::Glyph(Glyph {
+            advance: Length::from_units(5),
+            punctuation_half,
+            east_asian_language,
+            ..Glyph::plain(FaceIndex::nth(0), mark)
+        }));
+        if tail {
+            pieces.extend(glyphs("乙"));
+        }
+        pieces
+    }
+
+    #[test]
+    fn under_the_line_cap_only_trimmable_open_closing_marks_hang_at_paragraph_end() {
+        use crate::props::EastAsianScript::{Japanese, Simplified, Traditional};
+        use crate::text::PunctuationHalf::{Absent, Open};
+
+        let hung = |ch, half, tail, f: &Frame| {
+            break_lines(&marked_para_word(ch, half, None, tail), f)[0].hung
+        };
+        let zh_cn = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::Closing,
+        );
+        let zh_tw = line_cap_hang_frame(
+            Traditional,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonTraditionalCentered,
+        );
+        let ja_jp = line_cap_hang_frame(
+            Japanese,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonJapaneseCentered,
+        );
+        let cases = [
+            (&zh_cn, '.', Open, false),
+            (&zh_cn, '？', Open, false),
+            (&zh_cn, '％', Open, false),
+            (&zh_cn, '’', Absent, false),
+            (&zh_cn, '〞', Absent, false),
+            (&zh_cn, '。', Open, true),
+            (&zh_cn, '！', Open, true),
+            (&zh_cn, '）', Open, true),
+            (&zh_cn, '’', Open, true),
+            (&zh_tw, '。', Open, false),
+            (&zh_tw, '．', Open, false),
+            (&zh_tw, '！', Open, false),
+            (&zh_tw, '.', Open, false),
+            (&zh_tw, '）', Open, true),
+            (&ja_jp, '.', Open, false),
+            (&ja_jp, '｡', Open, false),
+            (&ja_jp, '､', Open, false),
+            (&ja_jp, '。', Open, true),
+            (&ja_jp, '．', Open, true),
+            (&ja_jp, '）', Open, true),
+        ];
+        for (f, ch, half, hangs_at_end) in cases {
+            assert_eq!(hung(ch, half, false, f), hangs_at_end, "end {ch}");
+            assert!(hung(ch, half, true, f), "mid {ch}");
+        }
+    }
+
+    #[test]
+    fn under_the_line_cap_paragraph_end_hang_follows_run_script_and_korean_and_mode15() {
+        use crate::props::EastAsianLanguage::Script;
+        use crate::props::EastAsianScript::{Korean, Simplified, Traditional};
+        use crate::text::PunctuationHalf::Open;
+
+        let hung = |ch, lang, tail, f: &Frame| {
+            break_lines(&marked_para_word(ch, Open, lang, tail), f)[0].hung
+        };
+        let zh_cn = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::Closing,
+        );
+        let zh_tw = line_cap_hang_frame(
+            Traditional,
+            super::ShrinkCap::Line,
+            super::TrailingTrim::NonTraditionalCentered,
+        );
+        let ko_kr = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(Korean)),
+            overflow_punct: super::OverflowPunct::Hang,
+            punctuation: None,
+            ea_space_shrink: super::EastAsianSpaceShrink::QuarterFace,
+            ..frame(100)
+        };
+        let mode15 = line_cap_hang_frame(
+            Simplified,
+            super::ShrinkCap::EachHalf,
+            super::TrailingTrim::None,
+        );
+        let no_comp = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(Simplified)),
+            overflow_punct: super::OverflowPunct::Hang,
+            ..frame(100)
+        };
+        let cases = [
+            (&zh_cn, '。', Some(Script(Traditional)), false, false),
+            (&zh_cn, '！', Some(Script(Traditional)), false, false),
+            (&zh_cn, '）', Some(Script(Traditional)), false, true),
+            (&zh_tw, '。', Some(Script(Simplified)), false, true),
+            (&zh_tw, '！', Some(Script(Simplified)), false, true),
+            (&ko_kr, '.', None, false, false),
+            (&ko_kr, '.', None, true, true),
+            (&ko_kr, '）', None, false, false),
+            (&ko_kr, '）', None, true, true),
+            (&mode15, '.', None, false, true),
+            (&no_comp, '.', None, false, true),
+        ];
+        for (f, ch, lang, tail, want) in cases {
+            assert_eq!(hung(ch, lang, tail, f), want, "{ch} tail={tail}");
+        }
     }
 
     fn hanging_traditional_frame(width: i64) -> Frame {

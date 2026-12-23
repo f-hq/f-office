@@ -2809,13 +2809,10 @@ impl Layout<'_> {
             .mode_rules
             .trims_trailing_closing_punctuation()
         {
-            match script {
-                Some(EastAsianScript::Japanese) => crate::lines::TrailingTrim::NonJapaneseCentered,
-                Some(EastAsianScript::Traditional) => {
-                    crate::lines::TrailingTrim::NonTraditionalCentered
-                }
-                _ => crate::lines::TrailingTrim::Closing,
-            }
+            script.map_or(
+                crate::lines::TrailingTrim::Closing,
+                crate::lines::TrailingTrim::of,
+            )
         } else {
             crate::lines::TrailingTrim::None
         };

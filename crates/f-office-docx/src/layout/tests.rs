@@ -3104,7 +3104,7 @@ fn a_split_mark_that_starts_a_line_gives_up_half_its_share_before_it_only_under_
 
 #[test]
 fn tells_the_marks_that_stand_in_the_middle_of_their_em() {
-    for ch in ['，', '、', '。', '；', '：'] {
+    for ch in ['，', '、', '。', '．', '；', '：'] {
         assert!(crate::lines::centered_mark(ch), "{ch}");
     }
     for ch in ['）', '「', '」', '永', ','] {
