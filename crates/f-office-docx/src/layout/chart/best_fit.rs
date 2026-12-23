@@ -504,12 +504,13 @@ fn max_reach_in_circle(
 }
 
 /// Solves inside-slice best-fit placement on the 3-D pie's top face by iterating the unprojected
-/// screen-space line corners against the slice edges and the inner rim `1 - CHART_PIE_INNER_END_GAP`.
+/// screen-space whole-box corners against the slice edges and the inner rim
+/// `1 - CHART_PIE_INNER_END_GAP`.
 fn inside_3d(
     plane: TopPlane,
     (bisector, swing): (i64, i64),
     exp: Offset,
-    text: &Text,
+    whole: HalfBox,
 ) -> Option<Point> {
     let half_swing = swing / 2;
     let out = Direction::at(bisector);
@@ -522,29 +523,27 @@ fn inside_3d(
     let (gap_num, gap_den) = CHART_PIE_INNER_END_GAP;
     let r_eff = TOP_UNIT - fixed::rounded(i128::from(gap_num) * TOP_UNIT, i128::from(gap_den));
     let mut qc = Offset::along(out, fixed::rounded(TOP_UNIT * 4, 5));
-    let mut dqs = Vec::with_capacity(text.lines.len() * 4);
+    let corners = [
+        (-whole.across, -whole.down),
+        (whole.across, -whole.down),
+        (-whole.across, whole.down),
+        (whole.across, whole.down),
+    ];
     for _ in 0..BEST_FIT_3D_STEPS {
         let screen = plane.project(qc.x + exp.x, qc.y + exp.y)?;
-        dqs.clear();
-        for &(l_ctr, l_half) in &text.lines {
-            for sx in [-1_i128, 1] {
-                for sy in [-1_i128, 1] {
-                    let pt = plane.unproject(
-                        screen.x + l_ctr.x + sx * l_half.across,
-                        screen.y + l_ctr.y + sy * l_half.down,
-                    )?;
-                    dqs.push(Offset {
-                        x: pt.x - exp.x - qc.x,
-                        y: pt.y - exp.y - qc.y,
-                    });
-                }
-            }
+        let mut dqs = [Offset { x: 0, y: 0 }; 4];
+        for (slot, (dx, dy)) in dqs.iter_mut().zip(corners) {
+            let pt = plane.unproject(screen.x + dx, screen.y + dy)?;
+            *slot = Offset {
+                x: pt.x - exp.x - qc.x,
+                y: pt.y - exp.y - qc.y,
+            };
         }
         let anchor = anchor_3d(
             plane,
             (screen, exp, qc),
             (out, side, edges, half),
-            (text.whole, &dqs),
+            (whole, &dqs),
         )?;
         let reach = max_reach_in_circle(out, anchor, &dqs, r_eff)?;
         qc = Offset::along(out, reach).moved(-anchor.x, -anchor.y);
@@ -631,7 +630,7 @@ pub(super) fn best_fit_3d(
         out,
         fixed::rounded(i128::from(explosion) * TOP_UNIT, i128::from(PERCENT)),
     );
-    inside_3d(plane, (bisector, swing), exp, &text)
+    inside_3d(plane, (bisector, swing), exp, text.whole)
         .or_else(|| outside_3d(plane, bisector, exp, silhouette, text.whole))
 }
 
