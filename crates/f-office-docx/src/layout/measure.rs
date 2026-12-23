@@ -2908,8 +2908,9 @@ impl Layout<'_> {
 
     /// Where a paragraph whose text gets `run_script` breaks between East Asian characters as
     /// where only the settings name an East Asian language, where neither it nor the settings
-    /// name one: by the compatibility mode, the East Asian font of the document defaults and the
-    /// settings' `w:useFELayout`.
+    /// name one: by the East Asian font of the document's run defaults and the settings'
+    /// `w:useFELayout`. A document without default run properties takes those of Word's
+    /// template, which name the theme's East Asian font in the East Asian slot.
     fn unnamed_east_asian_breaks(
         &self,
         run_script: Option<EastAsianScript>,
@@ -2919,9 +2920,10 @@ impl Layout<'_> {
         }
         decisions::unnamed_east_asian_breaks(
             &self.context.quirks,
-            self.settings.mode_rules,
-            self.shaper
-                .names_east_asian_default(self.styles.default_run()),
+            self.styles.template_run_defaults()
+                || self
+                    .shaper
+                    .names_east_asian_default(self.styles.default_run()),
             self.settings.unnamed_least_width,
         )
     }

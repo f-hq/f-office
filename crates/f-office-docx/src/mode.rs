@@ -152,14 +152,6 @@ impl ModeRules {
         self.holds_from(params::WORD_WRAP_MODE)
     }
 
-    /// Whether a paragraph that names no East Asian language, in a document whose settings name
-    /// none, breaks between East Asian characters where the target's quirk says so
-    /// (`UNNAMED_EAST_ASIAN_BREAK_MODE`).
-    #[must_use]
-    pub fn breaks_unnamed_east_asian_text(self) -> bool {
-        self.holds_from(params::UNNAMED_EAST_ASIAN_BREAK_MODE)
-    }
-
     /// Whether the text after a tab to a right, center or decimal stop at or past the line's end
     /// ends at most at its limit where the target's quirk says so (`ALIGNED_TAB_PAST_END_MODE`).
     #[must_use]

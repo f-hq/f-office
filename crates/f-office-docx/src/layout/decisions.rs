@@ -4458,25 +4458,19 @@ pub(in crate::layout) enum UnnamedBreaks {
 
 /// Where a paragraph that names no East Asian language, in a document whose settings name none,
 /// breaks between East Asian characters as where only the settings name one: nowhere
-/// (`UnnamedEastAsianBreaks::Whole`), or (`ByModeAndDefaults`) everywhere from
-/// `UNNAMED_EAST_ASIAN_BREAK_MODE` and, before it, where the document defaults name an East Asian
-/// font in their East Asian slot (`east_asian_default`), else in its least width where the
-/// settings' `w:useFELayout` asks for it (`least_width`).
+/// (`UnnamedEastAsianBreaks::Whole`), or (`ByDefaults`) everywhere where the document's run
+/// defaults name an East Asian font in their East Asian slot (`east_asian_default`), else in its
+/// least width where the settings' `w:useFELayout` asks for it (`least_width`).
 pub(in crate::layout) fn unnamed_east_asian_breaks(
     quirks: &Quirks,
-    mode_rules: ModeRules,
     east_asian_default: bool,
     least_width: UnnamedLeastWidth,
 ) -> UnnamedBreaks {
     match quirks.unnamed_east_asian_breaks {
         UnnamedEastAsianBreaks::Whole => UnnamedBreaks::Nowhere,
-        // quirk: UnnamedEastAsianBreaks::ByModeAndDefaults (src/quirks.rs)
-        UnnamedEastAsianBreaks::ByModeAndDefaults
-            if mode_rules.breaks_unnamed_east_asian_text() || east_asian_default =>
-        {
-            UnnamedBreaks::Everywhere
-        }
-        UnnamedEastAsianBreaks::ByModeAndDefaults => match least_width {
+        // quirk: UnnamedEastAsianBreaks::ByDefaults (src/quirks.rs)
+        UnnamedEastAsianBreaks::ByDefaults if east_asian_default => UnnamedBreaks::Everywhere,
+        UnnamedEastAsianBreaks::ByDefaults => match least_width {
             UnnamedLeastWidth::Breaks => UnnamedBreaks::LeastWidth,
             UnnamedLeastWidth::Whole => UnnamedBreaks::Nowhere,
         },

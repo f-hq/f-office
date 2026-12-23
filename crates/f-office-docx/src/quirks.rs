@@ -7549,18 +7549,18 @@ pub enum UnnamedEastAsianBreaks {
     /// - status: derived
     #[default]
     Whole,
-    /// From compatibility mode 14 (`UNNAMED_EAST_ASIAN_BREAK_MODE`), and before it where the
-    /// document's default run properties name an East Asian font in their East Asian slot, the
-    /// paragraph breaks as where only the settings name an East Asian language, in its lines and
-    /// its least width: between two characters of which one is a non-Hangul East Asian
-    /// character, with no kinsoku sets. Before that mode and without such a font, the
+    /// Where the document's default run properties name an East Asian font in their East Asian
+    /// slot, or the document has none and takes those of Word's template, which name the theme's
+    /// East Asian font there, the paragraph breaks as where only the settings name an East Asian
+    /// language, in its lines and its least width: between two characters of which one is a
+    /// non-Hangul East Asian character, with no kinsoku sets. Without such a font, the
     /// compatibility option `w:useFELayout` makes only its least width break so.
     ///
     /// - class: undocumented
     /// - status: measured
-    ByModeAndDefaults,
+    ByDefaults,
 }
-quirk!(UnnamedEastAsianBreaks: Whole, ByModeAndDefaults);
+quirk!(UnnamedEastAsianBreaks: Whole, ByDefaults);
 
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
