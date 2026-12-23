@@ -4017,6 +4017,20 @@ fn places_3d_pie_labels_at_inner_end_and_outer_end() {
     let outer_back = at(PieLabelPlace::OuterEnd, 270).unwrap();
     assert!(outer_front.y > inner_front.y && outer_back.y < inner_back.y);
     assert_eq!(at(PieLabelPlace::BestFit, 0), None);
+    let small = super::best_fit::FitText {
+        size: size,
+        lines: Vec::new(),
+    };
+    let bf_right = picture.best_fit((0, 90 * 60_000), 0, &small).unwrap();
+    assert!(bf_right.x > center_right.x && bf_right.x < outer_right.x);
+    let wide = super::best_fit::FitText {
+        size: (points(60), points(24)),
+        lines: Vec::new(),
+    };
+    let bf_front_out = picture
+        .best_fit((90 * 60_000, 8 * 60_000), 0, &wide)
+        .unwrap();
+    assert!(bf_front_out.y > inner_front.y);
 }
 
 #[test]

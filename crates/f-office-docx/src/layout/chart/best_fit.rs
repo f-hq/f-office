@@ -18,12 +18,12 @@
 //! chart's frame.
 use f_office_paint::Point;
 use f_office_units::fixed::{self, ONE, UNIT};
-use f_office_units::scale::QUARTER_TURN;
+use f_office_units::scale::{PERCENT, QUARTER_TURN, THOUSANDTHS};
 use f_office_units::{Edges, Length};
 
 use crate::params::{
     CHART_PIE_BEST_FIT_CORNER_GAP, CHART_PIE_BEST_FIT_OUTSIDE_GAP,
-    CHART_PIE_BEST_FIT_PIXELS_PER_INCH,
+    CHART_PIE_BEST_FIT_PIXELS_PER_INCH, CHART_PIE_INNER_END_GAP,
 };
 
 /// A direction on the page: its cosine and sine, in units of 2^-62, of an angle clockwise from
@@ -43,7 +43,7 @@ impl Direction {
 }
 
 /// A place relative to the circle's center, in units of [`Length`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Offset {
     x: i128,
     y: i128,
@@ -365,6 +365,276 @@ pub(super) fn best_fit(
     })
 }
 
+/// Unit radius on a 3-D pie's top face, in fixed-point parts (`10^6`).
+#[expect(
+    clippy::cast_lossless,
+    reason = "const widening of THOUSANDTHS to i128"
+)]
+const TOP_UNIT: i128 = (THOUSANDTHS as i128) * (THOUSANDTHS as i128);
+
+/// Fixed-point iteration count for solving the perspective 3-D top-face best-fit placement.
+const BEST_FIT_3D_STEPS: usize = 12;
+
+/// Projective homography mapping a 3-D pie's top-face plane `(u, v)` (in [`TOP_UNIT`] slice-radius
+/// parts, `u` right, `v` toward the viewer) onto page EMU coordinates `(px, py)`:
+/// `px = cx + fx * u / (1 - k * v)`, `py = cy + fy * v / (1 - k * v)`.
+#[derive(Clone, Copy)]
+pub(super) struct TopPlane {
+    cx: i128,
+    cy: i128,
+    fx: i128,
+    fy: i128,
+    k: i128,
+}
+
+impl TopPlane {
+    /// Recovers the top-face homography from four projected unexploded top-face points: center
+    /// `(0, 0)`, right `(1, 0)`, front `(0, 1)`, and back `(0, -1)`. Returns `None` when the
+    /// projected top face has zero horizontal or vertical span.
+    pub(super) fn from_cardinals(
+        center: Point,
+        right: Point,
+        front: Point,
+        back: Point,
+    ) -> Option<Self> {
+        let cx = i128::from(center.x.units());
+        let cy = i128::from(center.y.units());
+        let fx = i128::from(right.x.units()) - cx;
+        let df = i128::from(front.y.units()) - cy;
+        let db = cy - i128::from(back.y.units());
+        if fx <= 0 || df <= 0 || db <= 0 {
+            return None;
+        }
+        let sum = df + db;
+        let k = fixed::rounded((df - db) * TOP_UNIT, sum);
+        let fy = fixed::rounded(2 * df * db, sum);
+        (fy > 0).then_some(Self { cx, cy, fx, fy, k })
+    }
+
+    /// Projects top-face `(u, v)` (in [`TOP_UNIT`] parts) into page EMU `(px, py)`.
+    fn project(self, u: i128, v: i128) -> Option<Offset> {
+        let denom = TOP_UNIT - fixed::rounded(self.k * v, TOP_UNIT);
+        if denom <= 0 {
+            return None;
+        }
+        Some(Offset {
+            x: self.cx + fixed::rounded(self.fx * u, denom),
+            y: self.cy + fixed::rounded(self.fy * v, denom),
+        })
+    }
+
+    /// Projects top-face `(u, v)` into a page [`Point`].
+    fn project_point(self, u: i128, v: i128) -> Option<Point> {
+        let pt = self.project(u, v)?;
+        Some(Point {
+            x: Length::from_units(i64::try_from(pt.x).ok()?),
+            y: Length::from_units(i64::try_from(pt.y).ok()?),
+        })
+    }
+
+    /// Unprojects page EMU `(px, py)` onto top-face `(u, v)` in [`TOP_UNIT`] parts.
+    fn unproject(self, px: i128, py: i128) -> Option<Offset> {
+        let dy = py - self.cy;
+        let v_denom = self.fy * TOP_UNIT + self.k * dy;
+        if v_denom <= 0 {
+            return None;
+        }
+        let v = fixed::rounded(dy * TOP_UNIT * TOP_UNIT, v_denom);
+        let numer = (px - self.cx) * (TOP_UNIT - fixed::rounded(self.k * v, TOP_UNIT));
+        let u = fixed::rounded(numer, self.fx);
+        Some(Offset { x: u, y: v })
+    }
+}
+
+/// Computes the 3-D top-face anchor offset from the label center for a slice with bisector
+/// direction `out`, perpendicular `side`, inward edge normals `edges`, and half-swing `half`.
+fn anchor_3d(
+    plane: TopPlane,
+    (screen, exp, qc): (Offset, Offset, Offset),
+    (out, side, edges, half): (Direction, Direction, [Direction; 2], Direction),
+    (whole, dqs): (HalfBox, &[Offset]),
+) -> Option<Offset> {
+    if half.x <= 0 {
+        let near_x = screen.x - out.x.signum() * whole.across;
+        let near_y = screen.y - out.y.signum() * whole.down;
+        let pt = plane.unproject(near_x, near_y)?;
+        return Some(Offset {
+            x: pt.x - exp.x - qc.x,
+            y: pt.y - exp.y - qc.y,
+        });
+    }
+    let reach = |normal: Direction| {
+        dqs.iter()
+            .map(|dq| -dq.along_direction(normal))
+            .max()
+            .unwrap_or(0)
+    };
+    let (r1, r2) = (reach(edges[0]), reach(edges[1]));
+    let across = fixed::rounded((r1 - r2) * UNIT, 2 * half.x);
+    let back = fixed::rounded((r1 - fixed::product(across, half.x)) * UNIT, half.y);
+    Some(Offset::along(out, -back).moved(
+        -fixed::product(across, side.x),
+        -fixed::product(across, side.y),
+    ))
+}
+
+/// Solves for the maximum reach along `out` so that every corner `dq` (shifted by `-anchor`) stays
+/// inside the circle of radius `r_eff`, or `None` when no positive reach exists.
+fn max_reach_in_circle(
+    out: Direction,
+    anchor: Offset,
+    dqs: &[Offset],
+    r_eff: i128,
+) -> Option<i128> {
+    let r2 = r_eff * r_eff;
+    let mut reach = i128::MAX;
+    for &dq in dqs {
+        let wx = dq.x - anchor.x;
+        let wy = dq.y - anchor.y;
+        let proj = fixed::product(wx, out.x) + fixed::product(wy, out.y);
+        let perp2 = wx * wx + wy * wy - proj * proj;
+        if perp2 >= r2 {
+            return None;
+        }
+        let rem = u128::try_from(r2 - perp2).ok()?;
+        let root = fixed::root(rem);
+        reach = reach.min(-proj + root);
+    }
+    (reach > 0 && reach < i128::MAX).then_some(reach)
+}
+
+/// Solves inside-slice best-fit placement on the 3-D pie's top face by iterating the unprojected
+/// screen-space line corners against the slice edges and the inner rim `1 - CHART_PIE_INNER_END_GAP`.
+fn inside_3d(
+    plane: TopPlane,
+    (bisector, swing): (i64, i64),
+    exp: Offset,
+    text: &Text,
+) -> Option<Point> {
+    let half_swing = swing / 2;
+    let out = Direction::at(bisector);
+    let side = Direction::at(bisector + QUARTER_TURN);
+    let edges = [
+        Direction::at(bisector - half_swing + QUARTER_TURN),
+        Direction::at(bisector + half_swing - QUARTER_TURN),
+    ];
+    let half = Direction::at(half_swing);
+    let (gap_num, gap_den) = CHART_PIE_INNER_END_GAP;
+    let r_eff = TOP_UNIT - fixed::rounded(i128::from(gap_num) * TOP_UNIT, i128::from(gap_den));
+    let mut qc = Offset::along(out, fixed::rounded(TOP_UNIT * 4, 5));
+    let mut dqs = Vec::with_capacity(text.lines.len() * 4);
+    for _ in 0..BEST_FIT_3D_STEPS {
+        let screen = plane.project(qc.x + exp.x, qc.y + exp.y)?;
+        dqs.clear();
+        for &(l_ctr, l_half) in &text.lines {
+            for sx in [-1_i128, 1] {
+                for sy in [-1_i128, 1] {
+                    let pt = plane.unproject(
+                        screen.x + l_ctr.x + sx * l_half.across,
+                        screen.y + l_ctr.y + sy * l_half.down,
+                    )?;
+                    dqs.push(Offset {
+                        x: pt.x - exp.x - qc.x,
+                        y: pt.y - exp.y - qc.y,
+                    });
+                }
+            }
+        }
+        let anchor = anchor_3d(
+            plane,
+            (screen, exp, qc),
+            (out, side, edges, half),
+            (text.whole, &dqs),
+        )?;
+        let reach = max_reach_in_circle(out, anchor, &dqs, r_eff)?;
+        qc = Offset::along(out, reach).moved(-anchor.x, -anchor.y);
+    }
+    plane.project_point(qc.x + exp.x, qc.y + exp.y)
+}
+
+/// Places a 3-D pie best-fit label outside the outer silhouette rim `silhouette`, stepping
+/// [`CHART_PIE_BEST_FIT_OUTSIDE_GAP`] outward along the projected bisector ray and choosing
+/// centered above/below, centered beside, or corner placement by testing clearance against the
+/// top-face circle.
+fn outside_3d(
+    plane: TopPlane,
+    bisector: i64,
+    exp: Offset,
+    silhouette: Point,
+    whole: HalfBox,
+) -> Option<Point> {
+    let out = Direction::at(bisector);
+    let center = plane.project(exp.x, exp.y)?;
+    let rim = plane.project(
+        fixed::product(TOP_UNIT, out.x) + exp.x,
+        fixed::product(TOP_UNIT, out.y) + exp.y,
+    )?;
+    let (dx, dy) = (rim.x - center.x, rim.y - center.y);
+    let len = fixed::root(u128::try_from(dx * dx + dy * dy).ok()?);
+    if len <= 0 {
+        return None;
+    }
+    let gap = i128::from(CHART_PIE_BEST_FIT_OUTSIDE_GAP.units());
+    let (gx, gy) = (fixed::rounded(gap * dx, len), fixed::rounded(gap * dy, len));
+    let pt_x = i128::from(silhouette.x.units()) + gx;
+    let pt_y = i128::from(silhouette.y.units()) + gy;
+    let (sx, sy) = (dx.signum(), dy.signum());
+    let hx3 = fixed::rounded(whole.across * TOP_UNIT, plane.fx);
+    let hy3 = fixed::rounded(whole.down * TOP_UNIT, plane.fy);
+    let px3 = fixed::product(TOP_UNIT, out.x) + fixed::rounded(gx * TOP_UNIT, plane.fx);
+    let py3 = fixed::product(TOP_UNIT, out.y) + fixed::rounded(gy * TOP_UNIT, plane.fy);
+    let box3 = HalfBox {
+        across: hx3,
+        down: hy3,
+    };
+    let (cx, cy) = if sy != 0
+        && box3.beyond(
+            Offset {
+                x: px3,
+                y: py3 + sy * hy3,
+            },
+            TOP_UNIT,
+        ) {
+        (pt_x, pt_y + sy * whole.down)
+    } else if sx != 0
+        && box3.beyond(
+            Offset {
+                x: px3 + sx * hx3,
+                y: py3,
+            },
+            TOP_UNIT,
+        )
+    {
+        (pt_x + sx * whole.across, pt_y)
+    } else {
+        (pt_x + sx * whole.across, pt_y + sy * whole.down)
+    };
+    Some(Point {
+        x: Length::from_units(i64::try_from(cx).ok()?),
+        y: Length::from_units(i64::try_from(cy).ok()?),
+    })
+}
+
+/// The center of the text `text` (without insets) of a 3-D pie's data label at the best fit, on
+/// the slice whose bisector lies at `bisector`, swing is `swing`, pull-out is `explosion` percent,
+/// and outer silhouette rim point is `silhouette`: inside the slice's top face when its unprojected
+/// lines fit inside the slice edges and inner rim, else outside `silhouette` by the whole text box.
+pub(super) fn best_fit_3d(
+    plane: TopPlane,
+    (bisector, swing): (i64, i64),
+    (explosion, silhouette): (u32, Point),
+    text: &FitText,
+) -> Option<Point> {
+    let text = Text::of(text);
+    let out = Direction::at(bisector);
+    let exp = Offset::along(
+        out,
+        fixed::rounded(i128::from(explosion) * TOP_UNIT, i128::from(PERCENT)),
+    );
+    inside_3d(plane, (bisector, swing), exp, &text)
+        .or_else(|| outside_3d(plane, bisector, exp, silhouette, text.whole))
+}
+
 /// The top left corner `corner` of a best-fit label's text box, moved onto whole pixels of
 /// [`CHART_PIE_BEST_FIT_PIXELS_PER_INCH`] counted from the top left corner of the chart's `frame`.
 /// Across, it goes to the pixel at or to the left of it. Down, its height above the frame's
@@ -391,7 +661,7 @@ mod tests {
     use f_office_units::scale::DEGREE;
     use f_office_units::{Edges, Length};
 
-    use super::{FitText, best_fit, on_frame_pixels};
+    use super::{FitText, TopPlane, best_fit, best_fit_3d, on_frame_pixels};
 
     /// A length of `hundredths` of a point.
     fn points(hundredths: i64) -> Length {
@@ -620,5 +890,130 @@ mod tests {
         let side = place(0, 6, wide);
         assert!(near(top, (0, -13_985 - 608)), "{top:?}");
         assert!(near(side, (13_985 + 1_765, 0)), "{side:?}");
+    }
+
+    #[test]
+    fn top_plane_round_trips_perspective_and_orthographic_points() {
+        let center = Point {
+            x: points(28_800),
+            y: points(19_400),
+        };
+        let persp = TopPlane::from_cardinals(
+            center,
+            Point {
+                x: points(45_800),
+                y: points(19_400),
+            },
+            Point {
+                x: points(28_800),
+                y: points(28_900),
+            },
+            Point {
+                x: points(28_800),
+                y: points(12_600),
+            },
+        )
+        .expect("valid perspective top plane");
+        for (u, v) in [(500_000, 400_000), (-750_000, -600_000), (0, 900_000)] {
+            let projected = persp.project(u, v).expect("in front of horizon");
+            let recovered = persp
+                .unproject(projected.x, projected.y)
+                .expect("invertible");
+            assert!((recovered.x - u).abs() <= 20, "{recovered:?} vs ({u}, {v})");
+            assert!((recovered.y - v).abs() <= 20, "{recovered:?} vs ({u}, {v})");
+        }
+        let ortho = TopPlane::from_cardinals(
+            center,
+            Point {
+                x: points(45_800),
+                y: points(19_400),
+            },
+            Point {
+                x: points(28_800),
+                y: points(27_900),
+            },
+            Point {
+                x: points(28_800),
+                y: points(10_900),
+            },
+        )
+        .expect("valid orthographic top plane");
+        assert_eq!(ortho.k, 0);
+        let p = ortho.project(600_000, -500_000).expect("projected");
+        let r = ortho.unproject(p.x, p.y).expect("unprojected");
+        assert!((r.x - 600_000).abs() <= 10 && (r.y + 500_000).abs() <= 10);
+    }
+
+    #[test]
+    fn best_fit_3d_places_inside_on_top_face_and_outside_beyond_silhouette() {
+        let center = Point {
+            x: points(28_800),
+            y: points(19_400),
+        };
+        let plane = TopPlane::from_cardinals(
+            center,
+            Point {
+                x: points(45_800),
+                y: points(19_400),
+            },
+            Point {
+                x: points(28_800),
+                y: points(28_900),
+            },
+            Point {
+                x: points(28_800),
+                y: points(12_600),
+            },
+        )
+        .expect("valid plane");
+        let small = FitText {
+            size: (points(1_000), points(1_100)),
+            lines: Vec::new(),
+        };
+        // Wide 90-degree front slice fits inside the top face (above the 289 pt top rim).
+        let front_sil = Point {
+            x: points(28_800),
+            y: points(32_900),
+        };
+        let inside = best_fit_3d(plane, (90 * DEGREE, 90 * DEGREE), (0, front_sil), &small)
+            .expect("inside placement");
+        assert!(
+            inside.y > center.y && inside.y < points(28_900),
+            "{inside:?}"
+        );
+
+        // Narrow 10-degree front slice with wide 2-line label falls outside below front_sil (329 pt).
+        let wide = FitText {
+            size: (points(4_200), points(2_320)),
+            lines: Vec::new(),
+        };
+        let outside = best_fit_3d(plane, (90 * DEGREE, 10 * DEGREE), (0, front_sil), &wide)
+            .expect("outside placement");
+        assert!(outside.y > front_sil.y + points(1_160), "{outside:?}");
+        assert!((outside.x - center.x).units().abs() < points(50).units());
+
+        // Exploded slice shifts the inside label further outward along the bisector.
+        let exploded = best_fit_3d(
+            plane,
+            (0, 90 * DEGREE),
+            (20, points_xy(45_800, 19_400)),
+            &small,
+        )
+        .expect("exploded placement");
+        let unexploded = best_fit_3d(
+            plane,
+            (0, 90 * DEGREE),
+            (0, points_xy(45_800, 19_400)),
+            &small,
+        )
+        .expect("unexploded placement");
+        assert!(exploded.x > unexploded.x, "{exploded:?} vs {unexploded:?}");
+    }
+
+    fn points_xy(x: i64, y: i64) -> Point {
+        Point {
+            x: points(x),
+            y: points(y),
+        }
     }
 }

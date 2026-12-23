@@ -23,7 +23,7 @@ use f_office_units::scale::{DEGREE, DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_T
 use f_office_units::{Edges, Length, div_round_i128};
 
 use super::bars::{SHARE_EXPONENT, SHARE_SCALE};
-use super::best_fit::{FitText, best_fit, on_frame_pixels};
+use super::best_fit::{FitText, TopPlane, best_fit, best_fit_3d, on_frame_pixels};
 use super::labels::{
     LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
@@ -116,7 +116,11 @@ impl Layout<'_> {
                         surface: PieLeaderSurface::Picture(&picture),
                     }),
                 ),
-                |(bisector, _), pull, room, eff| {
+                |(bisector, swing), pull, room, eff| {
+                    if eff == PieLabelPlace::BestFit {
+                        let text = picture.best_fit((bisector, swing), pull, &room.text)?;
+                        return room.best_fit_center(text, frame);
+                    }
                     picture.label_box_center(eff, bisector, pull, room.size)
                 },
             )
@@ -1908,7 +1912,8 @@ impl PiePicture {
     ///   [`CHART_PIE_INNER_END_GAP`] plus half the box's reach along that ray.
     /// - `OuterEnd`: outside the slice's outer silhouette rim (bottom rim on the front half, top
     ///   rim on the back half) using the 2-D `outer_end` offsets along the projected bisector ray.
-    /// - `BestFit`: `None`, whose place on a 3-D pie these rules do not know.
+    /// - `BestFit`: `None`, which needs the slice's swing and text lines and is placed by
+    ///   [`Self::best_fit`] instead.
     pub(super) fn label_box_center(
         &self,
         place: PieLabelPlace,
@@ -1934,6 +1939,27 @@ impl PiePicture {
             }
             PieLabelPlace::BestFit => None,
         }
+    }
+
+    /// The center of the text `text` (without insets) of a 3-D pie's data label at the best fit
+    /// on the slice whose bisector lies at `bisector`, swing is `swing`, and pull-out is
+    /// `explosion` percent.
+    pub(super) fn best_fit(
+        &self,
+        (bisector, swing): (i64, i64),
+        explosion: u32,
+        text: &FitText,
+    ) -> Option<Point> {
+        let zero = Share::ratio(0, 1)?;
+        let whole = Share::ratio(1, 1)?;
+        let plane = TopPlane::from_cardinals(
+            self.top_point_at(0, zero, 0)?,
+            self.top_point_at(0, whole, 0)?,
+            self.top_point_at(QUARTER_TURN, whole, 0)?,
+            self.top_point_at(-QUARTER_TURN, whole, 0)?,
+        )?;
+        let silhouette = self.leader_start(bisector, explosion)?;
+        best_fit_3d(plane, (bisector, swing), (explosion, silhouette), text)
     }
 }
 
