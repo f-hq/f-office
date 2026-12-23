@@ -4855,6 +4855,108 @@ fn reads_data_label_parts_percent_cat_ser_and_separator() {
     assert_eq!(int_labels.parts.percent, PercentMode::Integer);
 }
 
+#[test]
+fn omitted_separator_uses_newline_only_for_category_and_percent_alone() {
+    use crate::chart::{BubbleSizeMode, DataLabelParts, LabelKeyMode, PercentMode};
+
+    let make = |ser, cat, val, pct, bubble, sep: Option<&str>| DataLabelParts {
+        legend_key: LabelKeyMode::Hidden,
+        show_ser_name: ser,
+        show_cat_name: cat,
+        show_val: val,
+        bubble_size: bubble,
+        percent: pct,
+        separator: sep.map(str::to_owned),
+    };
+    let cases = [
+        (
+            false,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            "\n",
+        ),
+        (
+            false,
+            false,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            false,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            false,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            true,
+            true,
+            true,
+            PercentMode::Integer,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            false,
+            PercentMode::Hidden,
+            BubbleSizeMode::Hidden,
+            ", ",
+        ),
+        (
+            false,
+            true,
+            false,
+            PercentMode::Integer,
+            BubbleSizeMode::Shown,
+            ", ",
+        ),
+    ];
+    for (ser, cat, val, pct, bubble, expected) in cases {
+        let parts = make(ser, cat, val, pct, bubble, None);
+        assert_eq!(parts.effective_separator(), expected);
+    }
+    let explicit = make(
+        false,
+        true,
+        false,
+        PercentMode::Integer,
+        BubbleSizeMode::Hidden,
+        Some(" | "),
+    );
+    assert_eq!(explicit.effective_separator(), " | ");
+}
+
 fn pie_with_point_labels(dlbls: &str) -> super::Part {
     pie_with_point_labels_and_keys(dlbls, crate::quirks::ChartLabelKeys::Unknown)
 }

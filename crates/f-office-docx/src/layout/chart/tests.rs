@@ -5586,6 +5586,85 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
     assert!(y_46 > y_a);
 }
 
+#[test]
+fn best_fit_pie_narrows_multi_word_labels_inside_and_reverts_outside() {
+    use crate::chart::{DataLabelPosition, PieExplosion, PieLabelPlace};
+    use crate::quirks::{ChartLabelWrap, ChartPies};
+
+    let render_texts = |pos: DataLabelPosition, pie_pos: PieLabelPlace| {
+        let mut chart = drawn_text_columns();
+        chart.group = ChartGroup::Pie {
+            first_angle: 0,
+            view: None,
+            fills: vec![crate::chart::SliceFill::Color(DrawColor::rgb(Rgb::default())); 5],
+            outlines: vec![None; 5],
+            labels: pie_pos,
+            explosion: PieExplosion {
+                series: 0,
+                slices: vec![0; 5],
+            },
+            leaders: None,
+        };
+        chart.legend = None;
+        chart.title = None;
+        chart.category_names = Some(vec![
+            "Alpha Beta Gamma".into(),
+            "One Two Three".into(),
+            "Red Blue Green".into(),
+            "Cat Dog Fox".into(),
+            "Sun Sky Sea".into(),
+        ]);
+        let mut label_text = outside_end_values_text();
+        label_text.position = pos;
+        label_text.parts.show_cat_name = true;
+        label_text.parts.show_val = false;
+        chart.series = vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::default())),
+            values: [49, 24, 18, 8, 1]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Values(Box::new(label_text)),
+        }];
+        let frame = Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: points(432),
+            bottom: points(288),
+        };
+        let mut texts = Vec::new();
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(ChartPies::Inscribed)
+                    .with_variant(ChartLabelWrap::FifthOfFrame)
+            },
+            |layout| {
+                let (items, _) = layout.columns(&chart, frame).unwrap();
+                texts = runs_of(&items)
+                    .into_iter()
+                    .map(|(t, _, _)| t.to_owned())
+                    .collect();
+            },
+        );
+        texts
+    };
+
+    let bf_texts = render_texts(DataLabelPosition::BestFit, PieLabelPlace::BestFit);
+    // 8% slice ("Cat Dog Fox") wraps narrower to fit inside ("Cat Dog" / "Fox"), while the tiny
+    // 1% slice ("Sun Sky Sea") cannot fit inside even wrapped and falls back to its single line.
+    assert!(bf_texts.iter().any(|t| t == "Cat Dog"), "{bf_texts:?}");
+    assert!(bf_texts.iter().any(|t| t == "Fox"), "{bf_texts:?}");
+    assert!(bf_texts.iter().any(|t| t == "Sun Sky Sea"), "{bf_texts:?}");
+
+    // outEnd never wraps narrower than fifth-of-frame.
+    let out_texts = render_texts(DataLabelPosition::OutsideEnd, PieLabelPlace::OuterEnd);
+    assert!(
+        out_texts.iter().any(|t| t == "Cat Dog Fox"),
+        "{out_texts:?}"
+    );
+}
+
 /// The text of value labels at the outer end, 9 pt in the minor face, without overrides.
 fn outside_end_values_text() -> DataLabelText {
     use crate::chart::{DataLabelParts, DataLabelPosition, PercentMode};

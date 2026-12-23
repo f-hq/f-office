@@ -479,10 +479,7 @@ fn anchor_3d(
 ) -> Option<Offset> {
     if half.x <= 0 {
         let near_pt = |center: Offset, line: HalfBox| {
-            center.moved(
-                -out.x.signum() * line.across,
-                -out.y.signum() * line.down,
-            )
+            center.moved(-out.x.signum() * line.across, -out.y.signum() * line.down)
         };
         let least = text
             .lines
@@ -568,12 +565,14 @@ fn inside_3d(
     let (gap_num, gap_den) = CHART_PIE_INNER_END_GAP;
     let r_eff = TOP_UNIT - fixed::rounded(i128::from(gap_num) * TOP_UNIT, i128::from(gap_den));
     let mut qc = Offset::along(out, fixed::rounded(r_eff, 2));
-    let mut corners = Vec::with_capacity(text.lines.len() * 4);
+    let mut corners = Vec::new();
     for &(center, line) in &text.lines {
-        corners.push((center.x - line.across, center.y - line.down));
-        corners.push((center.x + line.across, center.y - line.down));
-        corners.push((center.x - line.across, center.y + line.down));
-        corners.push((center.x + line.across, center.y + line.down));
+        corners.extend([
+            (center.x - line.across, center.y - line.down),
+            (center.x + line.across, center.y - line.down),
+            (center.x - line.across, center.y + line.down),
+            (center.x + line.across, center.y + line.down),
+        ]);
     }
     let mut dqs = Vec::with_capacity(corners.len());
     for _ in 0..CHART_PIE_3D_BEST_FIT_STEPS {
@@ -717,7 +716,9 @@ mod tests {
     use f_office_units::scale::DEGREE;
     use f_office_units::{Edges, Length};
 
-    use super::{BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, on_frame_pixels};
+    use super::{
+        BestFitPlace, FitText, TopPlane, best_fit, best_fit_3d_classified, on_frame_pixels,
+    };
 
     /// A length of `hundredths` of a point.
     fn points(hundredths: i64) -> Length {
@@ -1074,6 +1075,62 @@ mod tests {
         .expect("unexploded placement")
         .point();
         assert!(exploded.x > unexploded.x, "{exploded:?} vs {unexploded:?}");
+    }
+
+    #[test]
+    fn best_fit_3d_uses_per_line_boxes() {
+        let center = points_xy(28_800, 19_400);
+        let plane = TopPlane::from_cardinals(
+            center,
+            points_xy(45_800, 19_400),
+            points_xy(28_800, 28_900),
+            points_xy(28_800, 11_700),
+        )
+        .expect("valid plane");
+        let front_sil = points_xy(28_800, 32_900);
+        // Per-line boxes allow a 2-line label with a wide top line and narrow bottom line to
+        // sit closer to the front bottom rim than its whole bounding rectangle would allow.
+        let line_h = points(1_100);
+        let top_w = points(7_500);
+        let bot_w = points(1_700);
+        let pad = (top_w - bot_w).div_toward_zero(2);
+        let per_line = FitText {
+            size: (top_w, line_h * 2),
+            lines: vec![
+                Edges {
+                    left: Length::ZERO,
+                    top: Length::ZERO,
+                    right: top_w,
+                    bottom: line_h,
+                },
+                Edges {
+                    left: pad,
+                    top: line_h,
+                    right: pad + bot_w,
+                    bottom: line_h * 2,
+                },
+            ],
+        };
+        let whole_only = FitText {
+            size: (top_w, line_h * 2),
+            lines: Vec::new(),
+        };
+        let BestFitPlace::Inside(by_lines) =
+            best_fit_3d_classified(plane, (90 * DEGREE, 90 * DEGREE), (0, front_sil), &per_line)
+                .expect("per-line inside placement")
+        else {
+            panic!("expected per-line inside placement");
+        };
+        let BestFitPlace::Inside(by_whole) = best_fit_3d_classified(
+            plane,
+            (90 * DEGREE, 90 * DEGREE),
+            (0, front_sil),
+            &whole_only,
+        )
+        .expect("whole-box inside placement") else {
+            panic!("expected whole-box inside placement");
+        };
+        assert!(by_lines.y > by_whole.y, "{by_lines:?} vs {by_whole:?}");
     }
 
     fn points_xy(x: i64, y: i64) -> Point {
