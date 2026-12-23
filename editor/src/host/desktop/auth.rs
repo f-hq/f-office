@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::ipc::{CloudHandle, DeepLink, parse_deep_link};
+use super::ipc::{CloudHandle, DeepLink, is_base64url, parse_deep_link};
 
 /// The environment variable that points the app at another f-office.org origin, such as a local
 /// or staging server for tests.
@@ -123,13 +123,6 @@ impl fmt::Display for AuthError {
 }
 
 impl std::error::Error for AuthError {}
-
-/// Whether `value` holds only the characters of base64url without padding.
-fn is_base64url(value: &str) -> bool {
-    value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
 
 /// Whether `value` is `prefix` followed by base64url characters of an allowed length.
 fn has_secret_form(value: &str, prefix: &str) -> bool {
@@ -269,6 +262,18 @@ impl fmt::Debug for SignInCode {
     }
 }
 
+/// Whether the host of `authority` (a URL's host with an optional port of digits) is a loopback
+/// host of this machine (`127.0.0.1`, `[::1]` or `localhost`), which the app may reach over plain
+/// `http` for local tests.
+#[must_use]
+pub fn is_loopback_authority(authority: &str) -> bool {
+    let host = authority
+        .rsplit_once(':')
+        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(authority, |(host, _)| host);
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
 /// The origin of the f-office.org server that the app signs in to: `https://` and a host, or
 /// `http://` and a loopback host for local tests, with no path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,13 +292,9 @@ impl AppOrigin {
         if !authority_ok {
             return None;
         }
-        let host = authority
-            .rsplit_once(':')
-            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
-            .map_or(authority, |(host, _)| host);
         let allowed = match scheme {
             "https" => true,
-            "http" => matches!(host, "127.0.0.1" | "localhost" | "[::1]"),
+            "http" => is_loopback_authority(authority),
             _ => false,
         };
         allowed.then(|| Self(format!("{scheme}://{authority}")))

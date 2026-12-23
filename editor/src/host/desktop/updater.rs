@@ -593,13 +593,7 @@ pub fn validate_update_url(url: &str) -> Result<(), UpdateError> {
     }
     if let Some(rest) = trimmed.strip_prefix("http://") {
         let authority = rest.split('/').next().unwrap_or("");
-        let is_loopback = authority == "127.0.0.1"
-            || authority.starts_with("127.0.0.1:")
-            || authority == "localhost"
-            || authority.starts_with("localhost:")
-            || authority == "[::1]"
-            || authority.starts_with("[::1]:");
-        if is_loopback {
+        if super::auth::is_loopback_authority(authority) {
             return Ok(());
         }
     }
@@ -2296,7 +2290,10 @@ mod tests {
         assert!(validate_update_url("https://f-office.org/downloads/releases.json").is_ok());
         assert!(validate_update_url("http://127.0.0.1:9999/releases.json").is_ok());
         assert!(validate_update_url("http://localhost:8080/releases.json").is_ok());
+        assert!(validate_update_url("http://[::1]:8080/releases.json").is_ok());
         assert!(validate_update_url("http://example.com/releases.json").is_err());
+        assert!(validate_update_url("http://127.0.0.1.example.com/releases.json").is_err());
+        assert!(validate_update_url("http://localhost:80ab/releases.json").is_err());
         assert!(validate_update_url("file:///etc/passwd").is_err());
 
         let cfg = resolve_update_config_with(|key| match key {

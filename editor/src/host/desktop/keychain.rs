@@ -11,6 +11,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use super::DesktopOs;
 use super::atomic::write_atomic_private;
 use super::auth::SessionToken;
 use crate::channel::Channel;
@@ -101,23 +102,38 @@ fn run_tool(program: &str, args: &[&str], input: Option<&str>) -> Result<ToolOut
     })
 }
 
-/// The macOS Keychain, through `security`.
-pub struct MacKeychain {
+/// The keyring tool of a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyringTool {
+    /// The macOS Keychain, through `security`.
+    Security,
+    /// The Secret Service of a Linux desktop (GNOME Keyring, KWallet), through `secret-tool`.
+    SecretTool,
+}
+
+/// The token's item in the system keyring that a [`KeyringTool`] reaches, under the app's
+/// `service` (its bundle ID) and the token's account.
+pub struct SystemKeyring {
+    tool: KeyringTool,
     service: String,
 }
 
-impl MacKeychain {
-    /// The Keychain item of `service` (the app's bundle ID).
+impl SystemKeyring {
+    /// The item of `service` in the keyring of `tool`.
     #[must_use]
-    pub fn new(service: &str) -> Self {
+    pub fn new(tool: KeyringTool, service: &str) -> Self {
         Self {
+            tool,
             service: service.to_owned(),
         }
     }
-}
 
-impl SecretBackend for MacKeychain {
-    fn store(&self, secret: &str) -> Result<(), KeyringError> {
+    /// The attributes of the item in the Secret Service.
+    fn attributes(&self) -> [&str; 4] {
+        ["service", &self.service, "account", KEYCHAIN_ACCOUNT]
+    }
+
+    fn security_store(&self, secret: &str) -> Result<(), KeyringError> {
         // `security -i` reads the command from its standard input, so the secret is on no
         // command line. The secret and the names hold no spaces or quotes.
         let command = format!(
@@ -127,14 +143,28 @@ impl SecretBackend for MacKeychain {
         let output = run_tool("security", &["-i"], Some(&command))?;
         // Its interactive mode can end with status 0 after a command failed, so the item is read
         // back to know that it holds the secret.
-        if output.code == Some(0) && self.load()?.as_deref() == Some(secret) {
+        if output.code == Some(0) && self.security_load()?.as_deref() == Some(secret) {
             Ok(())
         } else {
             Err(KeyringError::Failed(output.stderr))
         }
     }
 
-    fn load(&self) -> Result<Option<String>, KeyringError> {
+    fn secret_tool_store(&self, secret: &str) -> Result<(), KeyringError> {
+        let [a, b, c, d] = self.attributes();
+        let output = run_tool(
+            "secret-tool",
+            &["store", "--label=F-Office sign-in", a, b, c, d],
+            Some(secret),
+        )?;
+        if output.code == Some(0) {
+            Ok(())
+        } else {
+            Err(KeyringError::Unavailable(output.stderr))
+        }
+    }
+
+    fn security_load(&self) -> Result<Option<String>, KeyringError> {
         let output = run_tool(
             "security",
             &[
@@ -154,7 +184,18 @@ impl SecretBackend for MacKeychain {
         }
     }
 
-    fn clear(&self) -> Result<(), KeyringError> {
+    fn secret_tool_load(&self) -> Result<Option<String>, KeyringError> {
+        let [a, b, c, d] = self.attributes();
+        let output = run_tool("secret-tool", &["lookup", a, b, c, d], None)?;
+        match output.code {
+            Some(0) => Ok(Some(output.stdout.trim().to_owned())),
+            // `secret-tool` says nothing when it finds no item, and why when no keyring answers.
+            Some(1) if output.stderr.is_empty() => Ok(None),
+            _ => Err(KeyringError::Unavailable(output.stderr)),
+        }
+    }
+
+    fn security_clear(&self) -> Result<(), KeyringError> {
         let output = run_tool(
             "security",
             &[
@@ -171,54 +212,8 @@ impl SecretBackend for MacKeychain {
             _ => Err(KeyringError::Failed(output.stderr)),
         }
     }
-}
 
-/// The Secret Service of a Linux desktop (GNOME Keyring, KWallet), through `secret-tool`.
-pub struct SecretService {
-    service: String,
-}
-
-impl SecretService {
-    /// The item with the attributes `service` (the app's bundle ID) and the token's account.
-    #[must_use]
-    pub fn new(service: &str) -> Self {
-        Self {
-            service: service.to_owned(),
-        }
-    }
-
-    fn attributes(&self) -> [&str; 4] {
-        ["service", &self.service, "account", KEYCHAIN_ACCOUNT]
-    }
-}
-
-impl SecretBackend for SecretService {
-    fn store(&self, secret: &str) -> Result<(), KeyringError> {
-        let [a, b, c, d] = self.attributes();
-        let output = run_tool(
-            "secret-tool",
-            &["store", "--label=F-Office sign-in", a, b, c, d],
-            Some(secret),
-        )?;
-        if output.code == Some(0) {
-            Ok(())
-        } else {
-            Err(KeyringError::Unavailable(output.stderr))
-        }
-    }
-
-    fn load(&self) -> Result<Option<String>, KeyringError> {
-        let [a, b, c, d] = self.attributes();
-        let output = run_tool("secret-tool", &["lookup", a, b, c, d], None)?;
-        match output.code {
-            Some(0) => Ok(Some(output.stdout.trim().to_owned())),
-            // `secret-tool` says nothing when it finds no item, and why when no keyring answers.
-            Some(1) if output.stderr.is_empty() => Ok(None),
-            _ => Err(KeyringError::Unavailable(output.stderr)),
-        }
-    }
-
-    fn clear(&self) -> Result<(), KeyringError> {
+    fn secret_tool_clear(&self) -> Result<(), KeyringError> {
         let [a, b, c, d] = self.attributes();
         let output = run_tool("secret-tool", &["clear", a, b, c, d], None)?;
         match output.code {
@@ -229,24 +224,26 @@ impl SecretBackend for SecretService {
     }
 }
 
-/// No keyring: every call says that none answers, so the token goes to the fallback file.
-pub struct NoKeyring;
-
-impl SecretBackend for NoKeyring {
-    fn store(&self, _secret: &str) -> Result<(), KeyringError> {
-        Err(KeyringError::Unavailable(
-            "no keyring on this system".to_owned(),
-        ))
+impl SecretBackend for SystemKeyring {
+    fn store(&self, secret: &str) -> Result<(), KeyringError> {
+        match self.tool {
+            KeyringTool::Security => self.security_store(secret),
+            KeyringTool::SecretTool => self.secret_tool_store(secret),
+        }
     }
 
     fn load(&self) -> Result<Option<String>, KeyringError> {
-        Err(KeyringError::Unavailable(
-            "no keyring on this system".to_owned(),
-        ))
+        match self.tool {
+            KeyringTool::Security => self.security_load(),
+            KeyringTool::SecretTool => self.secret_tool_load(),
+        }
     }
 
     fn clear(&self) -> Result<(), KeyringError> {
-        Ok(())
+        match self.tool {
+            KeyringTool::Security => self.security_clear(),
+            KeyringTool::SecretTool => self.secret_tool_clear(),
+        }
     }
 }
 
@@ -262,28 +259,30 @@ pub enum StoredIn {
 /// The store of the app's session token: the keychain first, the fallback file where no keyring
 /// answers.
 pub struct SessionStore {
-    backend: Box<dyn SecretBackend>,
+    backend: Option<Box<dyn SecretBackend>>,
     fallback: Option<PathBuf>,
 }
 
 impl SessionStore {
-    /// A store of `backend` with the fallback file `fallback` (none keeps the token in the
-    /// keyring alone).
+    /// A store of the keyring `backend` (none on a system without one) with the fallback file
+    /// `fallback` (none keeps the token in the keyring alone).
     #[must_use]
-    pub fn new(backend: Box<dyn SecretBackend>, fallback: Option<PathBuf>) -> Self {
+    pub fn new(backend: Option<Box<dyn SecretBackend>>, fallback: Option<PathBuf>) -> Self {
         Self { backend, fallback }
     }
 
-    /// The store of this system: the macOS Keychain, the Secret Service elsewhere on Unix, and
-    /// the fallback file in the config folder of `channel`.
+    /// The store of this system: the macOS Keychain, the Secret Service elsewhere on Unix, no
+    /// keyring on Windows, and the fallback file in the config folder of `channel`.
     #[must_use]
     pub fn system(channel: Channel) -> Self {
         let service = channel.meta().bundle_id;
-        let backend: Box<dyn SecretBackend> = match std::env::consts::OS {
-            "macos" => Box::new(MacKeychain::new(service)),
-            "windows" => Box::new(NoKeyring),
-            _ => Box::new(SecretService::new(service)),
+        let tool = match DesktopOs::current() {
+            DesktopOs::MacOs => Some(KeyringTool::Security),
+            DesktopOs::Unix => Some(KeyringTool::SecretTool),
+            DesktopOs::Windows => None,
         };
+        let backend = tool
+            .map(|tool| -> Box<dyn SecretBackend> { Box::new(SystemKeyring::new(tool, service)) });
         let fallback =
             super::config::config_dir_for_channel(channel, std::env::consts::OS, |key| {
                 std::env::var(key).ok()
@@ -299,7 +298,9 @@ impl SessionStore {
     ///
     /// Returns the error of writing the fallback file when no keyring took the token.
     pub fn save(&self, token: &SessionToken) -> io::Result<StoredIn> {
-        if self.backend.store(token.expose()).is_ok() {
+        if let Some(backend) = &self.backend
+            && backend.store(token.expose()).is_ok()
+        {
             self.remove_fallback()?;
             return Ok(StoredIn::Keyring);
         }
@@ -320,7 +321,8 @@ impl SessionStore {
     /// token counts as none.
     #[must_use]
     pub fn load(&self) -> Option<SessionToken> {
-        if let Ok(Some(secret)) = self.backend.load()
+        if let Some(backend) = &self.backend
+            && let Ok(Some(secret)) = backend.load()
             && let Some(token) = SessionToken::parse(&secret)
         {
             return Some(token);
@@ -346,7 +348,10 @@ impl SessionStore {
     /// Returns the error of removing the fallback file, or the keyring's error of a keyring that
     /// answered.
     pub fn clear(&self) -> io::Result<()> {
-        let keyring = self.backend.clear();
+        let keyring = self
+            .backend
+            .as_ref()
+            .map_or(Ok(()), |backend| backend.clear());
         self.remove_fallback()?;
         match keyring {
             Ok(()) | Err(KeyringError::Unavailable(_)) => Ok(()),
@@ -427,7 +432,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{MemoryKeyring, NoKeyring, SessionStore, StoredIn};
+    use super::{MemoryKeyring, SessionStore, StoredIn};
     use crate::host::desktop::auth::SessionToken;
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -453,7 +458,7 @@ mod tests {
         // A file left from a time without a keyring goes away once the keyring has the token.
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(&file, token('o').expose()).expect("old file");
-        let store = SessionStore::new(Box::new(keyring), Some(file.clone()));
+        let store = SessionStore::new(Some(Box::new(keyring)), Some(file.clone()));
         assert_eq!(store.save(&token('a')).expect("save"), StoredIn::Keyring);
         assert!(!file.exists());
         assert_eq!(store.load(), Some(token('a')));
@@ -470,7 +475,7 @@ mod tests {
         let dir = temp_dir("file");
         let config = dir.join("f-office");
         let file = config.join("session-token");
-        let store = SessionStore::new(Box::new(NoKeyring), Some(file.clone()));
+        let store = SessionStore::new(None, Some(file.clone()));
         assert_eq!(store.load(), None);
         assert_eq!(store.save(&token('b')).expect("save"), StoredIn::File);
         let mode =
@@ -514,7 +519,7 @@ mod tests {
         fs::write(&target, token('e').expose()).expect("write target");
         let file = dir.join("session-token");
         symlink(&target, &file).expect("symlink");
-        let store = SessionStore::new(Box::new(NoKeyring), Some(file.clone()));
+        let store = SessionStore::new(None, Some(file.clone()));
         assert_eq!(store.load(), None, "a symlink is not read");
         assert!(
             store.save(&token('f')).is_err(),

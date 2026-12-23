@@ -108,7 +108,7 @@ const STATE_LEN: std::ops::RangeInclusive<usize> = 22..=128;
 const MAX_CODE_LEN: usize = 256;
 
 /// Whether `value` holds only the characters of base64url without padding.
-fn is_base64url(value: &str) -> bool {
+pub(crate) fn is_base64url(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')

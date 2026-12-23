@@ -872,7 +872,10 @@ mod tests {
     }
 
     fn memory_store() -> Arc<SessionStore> {
-        Arc::new(SessionStore::new(Box::new(MemoryKeyring::new(true)), None))
+        Arc::new(SessionStore::new(
+            Some(Box::new(MemoryKeyring::new(true))),
+            None,
+        ))
     }
 
     #[gpui::test]
