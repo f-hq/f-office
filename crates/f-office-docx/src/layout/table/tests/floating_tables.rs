@@ -1349,3 +1349,141 @@ fn keeps_a_table_whose_rows_fit_in_the_flow_below_the_line_before_it() {
     assert_eq!((a.0, c.0, t.0), (0, 0, 0));
     assert!(t.2 > c.2);
 }
+
+fn multi_col_floating_table(
+    lead_paras: usize,
+    tblp_attrs: &str,
+    width: i64,
+    row_count: usize,
+    mode: u32,
+) -> crate::layout::Pass {
+    let lead: String = (0..lead_paras).map(|_| p("p")).collect();
+    let mut row_cells = Vec::with_capacity(row_count);
+    for i in 0..row_count {
+        let ch = if i == 0 {
+            "a"
+        } else if i + 1 == row_count {
+            "z"
+        } else {
+            "m"
+        };
+        row_cells.push(p(ch));
+    }
+    let rows: Vec<(&str, [&str; 1])> = row_cells
+        .iter()
+        .map(|c| {
+            (
+                r#"<w:trHeight w:val="600" w:hRule="atLeast"/>"#,
+                [c.as_str()],
+            )
+        })
+        .collect();
+    let slices: Vec<(&str, &[&str])> = rows.iter().map(|(pr, c)| (*pr, c.as_slice())).collect();
+    let tbl = table(
+        &format!(r#"<w:tblpPr {tblp_attrs}/><w:tblW w:w="{width}" w:type="dxa"/>"#),
+        &[width],
+        &slices,
+    );
+    let sect = r#"<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+    let body = format!("{lead}{tbl}{}{sect}", p("k"));
+    let target = on_base_with(|p| {
+        p.with_variant(FloatingTableBreaks::AcrossPages)
+            .with_variant(FloatingBreakTop::FlowPartOnPage)
+    });
+    pass_with(
+        &body,
+        (NORMAL, Some(mode)),
+        None,
+        Numbering::default(),
+        target,
+    )
+}
+
+#[test]
+fn multi_column_page_anchored_floating_table_stays_whole_and_clamps_to_page() {
+    // Page-anchored table in Col 2 anchored below its top in Col 1 stays whole on page 0 in
+    // modes 11, 14, and 15 without splitting across columns or pages.
+    let attrs = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="2000""#;
+    for mode in [11, 14, 15] {
+        let list = multi_col_floating_table(20, attrs, 6000, 12, mode).list;
+        assert_eq!(list.pages().len(), 1, "mode {mode}");
+        let (a, z, k) = (find(&list, 'a'), find(&list, 'z'), find(&list, 'k'));
+        assert_eq!((a.0, z.0, k.0), (0, 0, 0), "mode {mode}");
+        assert!(a.1 > k.1 && z.2 > a.2, "mode {mode}");
+    }
+    // Negative tblpY clamps up to 0, and a table taller than the page pulls up to 0 and stays on
+    // page 0 without splitting.
+    let neg = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="-200""#;
+    let zero = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="8280" w:tblpY="0""#;
+    let neg_list = multi_col_floating_table(2, neg, 4000, 8, 14).list;
+    let zero_list = multi_col_floating_table(2, zero, 4000, 8, 14).list;
+    assert_eq!(find(&neg_list, 'a').2, find(&zero_list, 'a').2);
+    let tall = r#"w:vertAnchor="page" w:horzAnchor="page" w:tblpX="720" w:tblpY="2000""#;
+    let tall_list = multi_col_floating_table(2, tall, 6000, 22, 15).list;
+    assert_eq!(tall_list.pages().len(), 1);
+    assert_eq!(find(&tall_list, 'a').2, find(&zero_list, 'a').2);
+}
+
+#[test]
+fn multi_column_text_anchored_floating_table_moves_whole_to_next_column_or_page() {
+    let narrow = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="text" w:horzAnchor="text" w:tblpX="0" w:tblpY="0""#;
+    // Fits in a column (12 * 30 pt = 360 pt < 540 pt) but not below 18 lines in Col 1: moves whole
+    // to Col 2 on page 0.
+    let col2 = multi_col_floating_table(18, narrow, 4000, 12, 11).list;
+    let (a, z, k) = (find(&col2, 'a'), find(&col2, 'z'), find(&col2, 'k'));
+    assert_eq!(
+        (
+            col2.pages().len(),
+            a.0,
+            z.0,
+            k.0,
+            a.1 > 400 * Length::UNITS_PER_POINT / crate::grid::DOT,
+            z.2 > a.2 && k.1 > a.1,
+        ),
+        (1, 0, 0, 0, true, true)
+    );
+    // Taller than a column (22 * 30 pt = 660 pt > 540 pt): moves whole to page 1 Col 1 (both
+    // narrow and full-column-width in-flow).
+    for width in [4000, 6800] {
+        let p2 = multi_col_floating_table(2, narrow, width, 22, 11).list;
+        let (a, z) = (find(&p2, 'a'), find(&p2, 'z'));
+        assert_eq!((p2.pages().len(), a.0, z.0, z.2 > a.2), (2, 1, 1, true));
+    }
+}
+
+#[test]
+fn balanced_multi_column_text_anchored_floating_table_terminates() {
+    let narrow = r#"w:leftFromText="140" w:rightFromText="140" w:vertAnchor="text" w:horzAnchor="text" w:tblpX="0" w:tblpY="0""#;
+    let rows: Vec<(&str, [&str; 1])> = (0..6)
+        .map(|_| {
+            (
+                r#"<w:trHeight w:val="600" w:hRule="atLeast"/>"#,
+                ["<w:p><w:r><w:t>r</w:t></w:r></w:p>"],
+            )
+        })
+        .collect();
+    let slices: Vec<(&str, &[&str])> = rows.iter().map(|(pr, c)| (*pr, c.as_slice())).collect();
+    let tbl = table(
+        &format!(r#"<w:tblpPr {narrow}/><w:tblW w:w="4000" w:type="dxa"/>"#),
+        &[4000],
+        &slices,
+    );
+    let cols = r#"<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+    let cont = r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:space="720"/></w:sectPr>"#;
+    let lead: String = (0..10).map(|_| p("x")).collect();
+    let body = format!(
+        "{lead}{tbl}<w:p><w:pPr>{cols}</w:pPr><w:r><w:t>e</w:t></w:r></w:p><w:p><w:r><w:t>n</w:t></w:r></w:p>{cont}"
+    );
+    let target = on_base_with(|p| {
+        p.with_variant(FloatingTableBreaks::AcrossPages)
+            .with_variant(FloatingBreakTop::FlowPartOnPage)
+    });
+    let pass = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    assert_ne!(pass.list.pages().len(), 0);
+}

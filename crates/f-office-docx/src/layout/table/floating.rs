@@ -16,8 +16,8 @@ enum Start {
     /// On the current page at this top, with how far the end of the room of its first part lies
     /// below the body's end, where its first part holds the rows of its part in the flow.
     Here(Length, Option<Length>),
-    /// On the next page, where its rows break in the flow below a line of the current page.
-    NextPage,
+    /// On the next page (`next_column = false`) or in the next column (`next_column = true`).
+    Move { next_column: bool },
 }
 
 /// The style of the paragraph before a floating table, which the table took with that
@@ -103,7 +103,7 @@ impl Layout<'_> {
         };
         let upward_table = reaches_up && place.vertical == Anchor::Text && self.fragment.is_none();
         if no_side_room && !floats_above && !upward_table {
-            self.table_in_flow(&mut shape, (column, outer), (place.y, below));
+            self.flow_floating_table(table, &mut shape, (column, outer), (place, below), moved);
             return;
         }
         let (upward_slot, pinned) = self.table_upward_slot(upward_table, outer.cell.is_some());
@@ -131,12 +131,20 @@ impl Layout<'_> {
             (x - before, x + total + after),
             (no_side_room, pinned.as_ref().map(|u| u.y), body),
         );
-        let Start::Here(top, start_shift) =
-            self.kept_on_page(&mut shape, (top, flow), place, outer.cell.is_some())
-        else {
-            let next = (shape.grid.style.clone(), place);
-            return self.floating_table_on_next_page(table, next, outer, (held, table_prev));
-        };
+        let (top, start_shift) =
+            match self.kept_on_page(&mut shape, (top, flow), place, outer.cell.is_some()) {
+                Start::Here(top, start_shift) => (top, start_shift),
+                Start::Move { next_column } => {
+                    let next = (shape.grid.style.clone(), place);
+                    return self.floating_table_on_next_page(
+                        table,
+                        next,
+                        outer,
+                        (held, table_prev),
+                        next_column,
+                    );
+                }
+            };
         let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
         let (start_page, end_top, bottom, broke, start_part_bottom) =
             self.placed_rows(&mut shape, (top, flow, start_shift), outer, place);
@@ -156,20 +164,25 @@ impl Layout<'_> {
         self.release_parts(held);
     }
 
-    /// Lays out a floating table of the body on the next page, where its rows break in the flow
-    /// below a line of the current page: `outer` is the column that the table started from,
-    /// `held` the parts that it held and `taken` the style of the paragraph before it, whose
-    /// space after the table took.
+    /// Lays out a floating table of the body on the next page (or next column when
+    /// `next_column` is set): `outer` is the column that the table started from, `held` the parts
+    /// that it held and `taken` the style of the paragraph before it, whose space after the table
+    /// took.
     fn floating_table_on_next_page(
         &mut self,
         table: &Table,
         (style, place): (TableStyle, TablePlacement),
         outer: Column,
         (held, taken): (Option<Length>, Option<String>),
+        next_column: bool,
     ) {
         self.column = outer;
         self.release_parts(held);
-        self.new_page();
+        if next_column {
+            self.next_column();
+        } else {
+            self.new_page();
+        }
         self.previous = None;
         self.floating_table_from(table, style, place, Some(TakenPrevStyle(taken)));
     }
@@ -294,16 +307,70 @@ impl Layout<'_> {
         place: TablePlacement,
         in_cell: bool,
     ) -> Start {
-        let placed = matches!(place.vertical, Anchor::Page | Anchor::Margin);
-        let in_body = !in_cell && self.story.is_none() && self.fragment.is_none();
+        let in_body =
+            !in_cell && self.story.is_none() && self.fragment.is_none() && self.page.is_none();
         let quirks = self.context.quirks;
-        if !placed || !in_body || decisions::floating_breaks(&quirks, || ()).is_none() {
+        if !in_body || decisions::floating_breaks(&quirks, || ()).is_none() {
+            return Start::Here(top, None);
+        }
+        if self.columns.len() > 1 {
+            return self.multi_column_start(shape, top, place);
+        }
+        if !matches!(place.vertical, Anchor::Page | Anchor::Margin) {
             return Start::Here(top, None);
         }
         decisions::floating_flow_part(&quirks, || {
             self.flow_part_start(shape, (top, flow), place.y_align.is_some())
         })
         .unwrap_or(Start::Here(top, None))
+    }
+
+    /// Where a floating table of a multi-column body section starts. In multi-column sections,
+    /// Word keeps floating tables whole rather than splitting them across columns or pages:
+    /// page/margin-anchored tables placed by offset pull up so they end at or above the page's
+    /// bottom edge (clamped at 0), and text-anchored tables move whole to the next column or page
+    /// when they do not fit below their anchor.
+    fn multi_column_start(
+        &mut self,
+        shape: &mut Shape,
+        top: Length,
+        place: TablePlacement,
+    ) -> Start {
+        match place.vertical {
+            Anchor::Page | Anchor::Margin => {
+                if place.y_align.is_some() {
+                    return Start::Here(top, None);
+                }
+                let height = self.whole_height(shape);
+                let (page_height, _, _) = self.vertical_page_margins();
+                Start::Here(top.min(page_height - height).max(Length::ZERO), None)
+            }
+            Anchor::Text => {
+                let height = self.whole_height(shape);
+                let limit = self.page_bottom() - self.notes_height();
+                if top + height > limit && self.can_advance_multi_column_table() {
+                    Start::Move { next_column: true }
+                } else {
+                    Start::Here(top, None)
+                }
+            }
+        }
+    }
+
+    /// Whether a multi-column text-anchored floating table that overflows its column can advance
+    /// to a fresh column or page. In the last column of a balanced-column trial, marks the trial
+    /// overflowed and stays put so the trial unwinds without recursing in place.
+    fn can_advance_multi_column_table(&mut self) -> bool {
+        if self.y <= self.column_top && self.column_index == 0 {
+            return false;
+        }
+        if let Some(balance) = self.balance.as_mut()
+            && self.column_index + 1 >= self.columns.len()
+        {
+            balance.overflowed = true;
+            return false;
+        }
+        true
     }
 
     /// Where a floating table placed from the page or the margin at `top`, aligned down when
@@ -326,7 +393,7 @@ impl Layout<'_> {
         let (bottom, breaks) = self.flow_part(shape);
         if in_body && breaks && top < flow && !self.page_has_no_line() && !self.placed_here_before()
         {
-            return Start::NextPage;
+            return Start::Move { next_column: false };
         }
         let (page_height, _, _) = self.vertical_page_margins();
         let top = top.min(page_height - (bottom - flow));
@@ -603,6 +670,57 @@ impl Layout<'_> {
         }
     }
 
+    /// Lays out a text-anchored floating table with no side room in the flow. In a multi-column
+    /// body section where floating tables do not break across columns or pages, advances to the
+    /// next column or page if the whole table does not fit below its flow position.
+    fn flow_floating_table(
+        &mut self,
+        table: &Table,
+        shape: &mut Shape,
+        (column, outer): (Column, Column),
+        (place, below): (TablePlacement, Length),
+        moved: Option<TakenPrevStyle>,
+    ) {
+        let multi_col = outer.cell.is_none()
+            && self.story.is_none()
+            && self.fragment.is_none()
+            && self.page.is_none()
+            && self.columns.len() > 1
+            && decisions::floating_breaks(&self.context.quirks, || ()).is_some();
+        if !multi_col {
+            let paging = if outer.cell.is_none() {
+                Paging::ByBottom
+            } else {
+                Paging::Whole
+            };
+            self.table_in_flow(shape, (column, outer), (place.y, below), moved, paging);
+            return;
+        }
+        let table_prev = match moved {
+            Some(TakenPrevStyle(p)) => p,
+            None => self.advance_before_table(table),
+        };
+        self.after_break = false;
+        self.place_column_top();
+        self.column = column.clone();
+        let height = self.whole_height(shape);
+        self.column = outer.clone();
+        if self.y + place.y + height > self.page_bottom() - self.notes_height()
+            && self.can_advance_multi_column_table()
+        {
+            let next = (shape.grid.style.clone(), place);
+            self.floating_table_on_next_page(table, next, outer, (None, table_prev), true);
+            return;
+        }
+        self.table_in_flow(
+            shape,
+            (column, outer),
+            (place.y, below),
+            Some(TakenPrevStyle(table_prev)),
+            Paging::Whole,
+        );
+    }
+
     /// Lays out a table that hangs on the text and leaves no room beside it in the flow, `y`
     /// below the space after the paragraph before it, in `column`, and goes back to `outer`
     /// `below` under the table's bottom. It breaks as a table in the flow does: across pages in
@@ -612,17 +730,17 @@ impl Layout<'_> {
         shape: &mut Shape,
         (column, outer): (Column, Column),
         (y, below): (Length, Length),
+        moved: Option<TakenPrevStyle>,
+        paging: Paging,
     ) {
         self.after_break = false;
-        let table_prev = self.advance_before_table(shape.grid.table);
+        let table_prev = match moved {
+            Some(TakenPrevStyle(p)) => p,
+            None => self.advance_before_table(shape.grid.table),
+        };
         self.place_column_top();
         let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
         self.y += y;
-        let paging = if outer.cell.is_none() {
-            Paging::ByBottom
-        } else {
-            Paging::Whole
-        };
         self.column = column;
         self.rows(shape, (paging, None));
         self.table_prev_style = outer_table_prev;
@@ -649,7 +767,7 @@ impl Layout<'_> {
         place: TablePlacement,
     ) -> (usize, Length, Length, bool, Option<Length>) {
         let breaks = decisions::floating_breaks(&self.context.quirks, || {
-            self.story.is_none() && outer.cell.is_none()
+            self.story.is_none() && outer.cell.is_none() && self.columns.len() <= 1
         })
         .unwrap_or(false);
         let paging = if breaks {
