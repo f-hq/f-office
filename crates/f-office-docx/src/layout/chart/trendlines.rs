@@ -394,7 +394,9 @@ fn map_category_x(
     };
     let shifted = x.add(Fixed::from_usize(backward_cats)?)?;
     let frac = if mid_cat && total_cats > 1 {
-        shifted.sub(Fixed::ONE)?.div(Fixed::from_usize(total_cats - 1)?)?
+        shifted
+            .sub(Fixed::ONE)?
+            .div(Fixed::from_usize(total_cats - 1)?)?
     } else {
         shifted
             .sub(Fixed::HALF)?

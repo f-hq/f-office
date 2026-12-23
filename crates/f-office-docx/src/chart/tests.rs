@@ -8964,14 +8964,16 @@ fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
     let shifted = read_cols("1.5", "1.5", dashed);
     assert_eq!(
         shifted.category_names.as_deref(),
-        Some(&[
-            String::new(),
-            "C1".into(),
-            "C2".into(),
-            "C3".into(),
-            "C4".into(),
-            String::new(),
-        ][..])
+        Some(
+            &[
+                String::new(),
+                "C1".into(),
+                "C2".into(),
+                "C3".into(),
+                "C4".into(),
+                String::new(),
+            ][..]
+        )
     );
     assert_eq!(shifted.series[0].values[0], None);
     assert_eq!(shifted.series[0].values[1], Decimal::parse("12"));

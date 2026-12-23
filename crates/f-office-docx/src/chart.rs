@@ -8269,8 +8269,7 @@ fn resolve_series_table(
         (rules, plot_place, group, text, style),
         warnings,
     )?;
-    let (extra_bwd, extra_fwd) =
-        trendlines::extra_forecast_categories(group, &series_trendlines);
+    let (extra_bwd, extra_fwd) = trendlines::extra_forecast_categories(group, &series_trendlines);
     let forward_categories = categories.saturating_add(extra_fwd);
     categories = forward_categories.saturating_add(extra_bwd);
     let raw_date_labels = date_expanded
