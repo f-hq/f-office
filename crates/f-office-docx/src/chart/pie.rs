@@ -1090,6 +1090,7 @@ pub(super) fn radial_part(
             style_effect_index: style_row.effect_style_index(),
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
+            backward_categories: 0,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
             vary_points: None,

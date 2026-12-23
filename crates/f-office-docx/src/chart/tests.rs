@@ -8860,7 +8860,7 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
             lbl.manual_layout.unwrap().x,
         ),
         (
-            5,
+            4,
             2,
             TrendlineType::Poly { order: 4 },
             "Poly. (S1)",
@@ -8874,12 +8874,116 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
     assert_eq!(
         (
             hidden.look.is_none(),
+            hidden.dash.is_none(),
             hidden.disp_eq,
             hidden.disp_rsqr,
             hidden.label.is_none(),
         ),
-        (true, false, false, true)
+        (true, true, false, false, true)
     );
+}
+
+#[test]
+fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
+    use super::LineDash;
+    use crate::quirks::{ChartBlankPoints, ChartPlotArea, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let read_cols = |fwd: &str, bwd: &str, ln_inner: &str| {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <c:style val="2"/>
+              <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+                <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+                  <c:ser><c:idx val="0"/><c:order val="0"/>
+                    <c:tx><c:v>S1</c:v></c:tx>
+                    <c:spPr><a:solidFill><a:srgbClr val="5B9BD5"/></a:solidFill></c:spPr>
+                    <c:trendline>
+                      <c:spPr><a:ln w="19050">{ln_inner}</a:ln></c:spPr>
+                      <c:trendlineType val="linear"/>
+                      <c:forward val="{fwd}"/><c:backward val="{bwd}"/>
+                      <c:dispRSqr val="0"/><c:dispEq val="0"/>
+                      <c:trendlineLbl><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
+                        <a:pPr><a:defRPr sz="1400"><a:latin typeface="Arial"/></a:defRPr></a:pPr>
+                      </a:p></c:txPr></c:trendlineLbl>
+                    </c:trendline>
+                    <c:cat><c:strLit><c:ptCount val="4"/>
+                      <c:pt idx="0"><c:v>C1</c:v></c:pt>
+                      <c:pt idx="1"><c:v>C2</c:v></c:pt>
+                      <c:pt idx="2"><c:v>C3</c:v></c:pt>
+                      <c:pt idx="3"><c:v>C4</c:v></c:pt>
+                    </c:strLit></c:cat>
+                    <c:val><c:numLit><c:ptCount val="4"/>
+                      <c:pt idx="0"><c:v>12</c:v></c:pt>
+                      <c:pt idx="1"><c:v>20</c:v></c:pt>
+                      <c:pt idx="2"><c:v>28</c:v></c:pt>
+                      <c:pt idx="3"><c:v>36</c:v></c:pt>
+                    </c:numLit></c:val>
+                  </c:ser>
+                  <c:axId val="10"/><c:axId val="20"/>
+                </c:barChart>
+                <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
+                <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+              </c:plotArea></c:chart>
+            </c:chartSpace>"#
+        );
+        let doc = parse(&xml);
+        super::read(
+            &mut PartReader::new(&doc),
+            doc.root().unwrap(),
+            PlotRules::with_area(ChartPlotArea::FontLines)
+                .with_style_look(ChartStyleLook::StyleTwo)
+                .with_blank_points(ChartBlankPoints::AsDisplayed),
+        )
+        .unwrap()
+        .columns
+    };
+
+    let solid = r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="solid"/>"#;
+    let dashed = r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="dash"/>"#;
+    let hidden = r#"<a:noFill/><a:prstDash val="dash"/>"#;
+
+    // Forward adds ceil(max(0, forward - 0.5)); backward adds floor(backward).
+    for (fwd, bwd, want_cats, want_bwd) in [
+        ("0.5", "0.5", 4, 0),
+        ("0.6", "0.6", 5, 0),
+        ("1.5", "0.5", 5, 0),
+        ("1.6", "0", 6, 0),
+        ("0", "1.0", 5, 1),
+        ("1.5", "1.5", 6, 1),
+    ] {
+        let cols = read_cols(fwd, bwd, solid);
+        assert_eq!(
+            (cols.categories, cols.backward_categories),
+            (want_cats, want_bwd),
+            "fwd={fwd} bwd={bwd}"
+        );
+    }
+
+    let shifted = read_cols("1.5", "1.5", dashed);
+    assert_eq!(
+        shifted.category_names.as_deref(),
+        Some(&[
+            String::new(),
+            "C1".into(),
+            "C2".into(),
+            "C3".into(),
+            "C4".into(),
+            String::new(),
+        ][..])
+    );
+    assert_eq!(shifted.series[0].values[0], None);
+    assert_eq!(shifted.series[0].values[1], Decimal::parse("12"));
+    assert_eq!(shifted.series[0].values[5], None);
+    assert_eq!(shifted.series_trendlines[0][0].dash, Some(LineDash::Dash));
+    let lbl = shifted.series_trendlines[0][0].label.as_ref().unwrap();
+    assert_eq!(lbl.size, 28);
+    assert_eq!(lbl.font, crate::props::FontRef::of_typeface("Arial"));
+
+    let no_fill = read_cols("0", "0", hidden);
+    assert_eq!(no_fill.series_trendlines[0][0].look, None);
+    assert_eq!(no_fill.series_trendlines[0][0].dash, None);
 }
 
 #[test]

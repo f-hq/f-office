@@ -12113,6 +12113,7 @@ fn scales_auto_axis_for_polynomial_trendline_and_places_auto_and_manual_labels()
             None,
             Some((Rgb::BLACK, points(1))),
         )),
+        dash: None,
         forward: decimal("0"),
         backward: decimal("0"),
         intercept: None,
@@ -13071,6 +13072,7 @@ fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
         kind: TrendlineType::Linear,
         display_name: "Linear (Series 1)".into(),
         look: None,
+        dash: None,
         forward: decimal("0"),
         backward: decimal("0"),
         intercept: None,
@@ -13081,6 +13083,115 @@ fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
     let tl_entries = super::legend::legend_entries(&bar_tl);
     let tl_names: Vec<_> = tl_entries.iter().map(|e| e.name.as_deref()).collect();
     assert_eq!(tl_names, vec![Some("Series 1"), Some("Linear (Series 1)")]);
+}
+
+#[test]
+fn trendline_dash_widens_legend_keys_and_auto_label_clamps_to_plot() {
+    use crate::chart::{LineDash, Trendline, TrendlineLabel, TrendlineType};
+    use crate::params::{CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA};
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+
+    let make_tl = |look, dash| Trendline {
+        kind: TrendlineType::Linear,
+        display_name: "Linear (S1)".into(),
+        look,
+        dash,
+        forward: decimal("0"),
+        backward: decimal("0"),
+        intercept: None,
+        disp_eq: true,
+        disp_rsqr: true,
+        label: Some(TrendlineLabel {
+            rich_lines: None,
+            size: 20,
+            font: FontRef::MinorLatin,
+            bold: false,
+            italic: false,
+            fill: None,
+            box_look: None,
+            manual_layout: None,
+        }),
+    };
+    let solid_look = || {
+        Some(ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((Rgb::BLACK, points(1))),
+        ))
+    };
+
+    let mut chart = Columns::plain(
+        vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::BLACK)),
+            values: [29, 39, 49, 59]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Hidden,
+        }],
+        4,
+        ChartGroup::Columns {
+            gap: 150,
+            overlap: 0,
+            stacking: crate::chart::BarStacking::Clustered,
+        },
+        None,
+    );
+    chart.category_names = Some((1..=4).map(|i| format!("C{i}")).collect());
+    chart.legend = Some(LegendPlace::Bottom);
+    chart.scale.min = Some(decimal("0"));
+    chart.scale.max = Some(decimal("60"));
+
+    // Hidden trendline keeps square keys; solid uses CHART_LINE_KEY_AREA; dashed uses DASHED_AREA.
+    chart.series_trendlines = vec![vec![make_tl(None, None)]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Squares
+    );
+
+    chart.series_trendlines = vec![vec![make_tl(solid_look(), None)]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Lines(CHART_LINE_KEY_AREA)
+    );
+
+    chart.series_trendlines = vec![vec![make_tl(solid_look(), Some(LineDash::Dash))]];
+    assert_eq!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Lines(CHART_LINE_KEY_DASHED_AREA)
+    );
+
+    // Near-top endpoint (y=59 of 60) clamps the auto trendline label inside plot.top + 6 pt.
+    let (items_top, _) = font_line_items(&chart);
+    let eq_top_y = runs_of(&items_top)
+        .into_iter()
+        .find(|(t, _, _)| t.contains("10x"))
+        .map(|(_, _, y)| y)
+        .expect("near-top equation label");
+
+    // Constant series formats "y = 30" and "R² = #N/A" without "0x +".
+    chart.series[0].values = [30, 30, 30, 30]
+        .map(|v| Some(decimal(&v.to_string())))
+        .to_vec();
+    let (items_flat, _) = font_line_items(&chart);
+    let flat_runs = runs_of(&items_flat);
+    assert!(
+        flat_runs.iter().any(|(t, _, _)| *t == "y = 30"),
+        "{flat_runs:?}"
+    );
+    assert!(
+        flat_runs.iter().any(|(t, _, _)| *t == "R\u{00B2} = #N/A"),
+        "{flat_runs:?}"
+    );
+    let eq_mid_y = flat_runs
+        .into_iter()
+        .find(|(t, _, _)| *t == "y = 30")
+        .map(|(_, _, y)| y)
+        .expect("mid-plot flat equation");
+    assert!(
+        eq_top_y < eq_mid_y && eq_top_y > points(15),
+        "clamped top label y={eq_top_y:?} should sit inside plot above mid y={eq_mid_y:?}"
+    );
 }
 
 #[test]

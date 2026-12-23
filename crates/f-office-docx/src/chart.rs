@@ -335,6 +335,10 @@ pub struct Columns {
     /// Per-series resolved trendlines (`<c:ser><c:trendline>`), in series order, drawn under
     /// `ChartStyleLook::StyleTwo`.
     pub(crate) series_trendlines: Vec<Vec<Trendline>>,
+    /// Empty category slots prepended on the left of a category chart by `<c:backward>`
+    /// (`floor(backward)`). Series values and category labels are shifted right by this count,
+    /// while category tick marks start at slot `backward_categories`.
+    pub(crate) backward_categories: usize,
     /// Per-series mask of unpopulated calendar slots expanded from a serial numeric `<c:dateAx>`,
     /// used so line series connect across calendar gaps while still breaking on explicit blank
     /// values. Empty for non-date axes.
@@ -8058,6 +8062,7 @@ impl Part {
                 style_effect_index: resolved.style_effect_index,
                 series_error_bars: resolved.series_error_bars,
                 series_trendlines: resolved.series_trendlines,
+                backward_categories: resolved.backward_categories,
                 empty_date_slots: resolved.empty_date_slots,
                 date_major_ticks: resolved.date_major_ticks,
                 vary_points: resolved.vary_points,
@@ -8140,6 +8145,7 @@ struct ResolvedSeries {
     style_effect_index: Option<usize>,
     series_error_bars: Vec<Option<ErrorBars>>,
     series_trendlines: Vec<Vec<Trendline>>,
+    backward_categories: usize,
     categories: usize,
     data_table: Option<Box<DataTable>>,
     category_names: Option<Vec<String>>,
@@ -8225,7 +8231,8 @@ fn resolve_series_table(
         &mut drawn_series,
         (style_row, style_palette, rules),
     );
-    let (series_shadows, series_bevels, series_auto_fills) = series_effects_of(&drawn_series);
+    let (mut series_shadows, mut series_bevels, mut series_auto_fills) =
+        series_effects_of(&drawn_series);
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
     let dark_text = style
@@ -8262,20 +8269,35 @@ fn resolve_series_table(
         (rules, plot_place, group, text, style),
         warnings,
     )?;
-    let extra_fwd = trendlines::extra_forward_categories(group, &series_trendlines);
-    if extra_fwd > 0 {
-        categories = categories.saturating_add(extra_fwd);
+    let (extra_bwd, extra_fwd) =
+        trendlines::extra_forecast_categories(group, &series_trendlines);
+    let forward_categories = categories.saturating_add(extra_fwd);
+    categories = forward_categories.saturating_add(extra_bwd);
+    let raw_date_labels = date_expanded
+        .as_ref()
+        .map_or_else(Vec::new, |d| d.raw_point_labels.clone());
+    let mut cat_labels = resolve_category_labels(
+        date_expanded,
+        (first_categories, category_axis, forward_categories, rules),
+    );
+    if extra_bwd > 0 {
+        prepend_backward_slots(
+            extra_bwd,
+            &mut series,
+            &mut cat_labels,
+            (
+                &mut series_shadows,
+                &mut series_bevels,
+                &mut series_auto_fills,
+                &mut series_error_bars,
+            ),
+        );
+    }
+    if extra_fwd > 0 || extra_bwd > 0 {
         for ser in &mut series {
             ser.values.resize(categories, None);
         }
     }
-    let raw_date_labels = date_expanded
-        .as_ref()
-        .map_or_else(Vec::new, |d| d.raw_point_labels.clone());
-    let cat_labels = resolve_category_labels(
-        date_expanded,
-        (first_categories, category_axis, categories, rules),
-    );
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
     let varied = vary_by_category && series.len() == 1;
     let vary_points = resolve_vary_points(
@@ -8295,6 +8317,7 @@ fn resolve_series_table(
         style_effect_index: style_row.effect_style_index(),
         series_error_bars,
         series_trendlines,
+        backward_categories: extra_bwd,
         categories,
         data_table,
         category_names: cat_labels.names,
@@ -8313,6 +8336,73 @@ struct ResolvedCategoryLabels {
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
     date_major_ticks: Vec<usize>,
+}
+
+/// Prepends `extra_bwd` empty leading slots on a category chart for `<c:backward>` forecast.
+fn prepend_backward_slots(
+    extra_bwd: usize,
+    series: &mut [Series],
+    cat_labels: &mut ResolvedCategoryLabels,
+    (shadows, bevels, auto_fills, error_bars): (
+        &mut [SeriesShadows],
+        &mut [SeriesBevels],
+        &mut [SeriesAutoFills],
+        &mut [Option<ErrorBars>],
+    ),
+) {
+    for ser in series {
+        ser.values
+            .splice(0..0, std::iter::repeat_n(None, extra_bwd));
+        match &mut ser.fill {
+            SeriesFill::Points(pts) => {
+                if let Some(first) = pts.first().cloned() {
+                    pts.splice(0..0, std::iter::repeat_n(first, extra_bwd));
+                }
+            }
+            SeriesFill::BarPoints { points, .. } => {
+                points.splice(0..0, std::iter::repeat_n(BarPointFill::None, extra_bwd));
+            }
+            SeriesFill::Color(_)
+            | SeriesFill::Gradient(_)
+            | SeriesFill::Pattern(_)
+            | SeriesFill::None => {}
+        }
+    }
+    for s in shadows {
+        for (idx, _) in &mut s.points {
+            *idx = idx.saturating_add(extra_bwd);
+        }
+    }
+    for b in bevels {
+        for (idx, _) in &mut b.points {
+            *idx = idx.saturating_add(extra_bwd);
+        }
+    }
+    for a in auto_fills {
+        for idx in &mut a.overridden {
+            *idx = idx.saturating_add(extra_bwd);
+        }
+    }
+    for err in error_bars.iter_mut().flatten() {
+        if let error_bars::ErrorBarValue::Custom { plus, minus } = &mut err.value {
+            plus.splice(0..0, std::iter::repeat_n(None, extra_bwd));
+            minus.splice(0..0, std::iter::repeat_n(None, extra_bwd));
+        }
+    }
+    if let Some(names) = &mut cat_labels.names {
+        names.splice(0..0, std::iter::repeat_n(String::new(), extra_bwd));
+    }
+    if let Some(levels) = &mut cat_labels.levels {
+        for level in &mut levels.levels {
+            level.splice(0..0, std::iter::repeat_n(None, extra_bwd));
+        }
+    }
+    for mask in &mut cat_labels.empty_date_slots {
+        mask.splice(0..0, std::iter::repeat_n(false, extra_bwd));
+    }
+    for tick in &mut cat_labels.date_major_ticks {
+        *tick = tick.saturating_add(extra_bwd);
+    }
 }
 
 /// Resolves category labels, multi-level hierarchy, date skip step, and empty date-slot masks.
@@ -11246,6 +11336,7 @@ impl Columns {
             style_effect_index: None,
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
+            backward_categories: 0,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
             vary_points: None,

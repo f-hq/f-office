@@ -99,7 +99,16 @@ impl Keys {
     /// a dash; for a markers-alone scatter chart (all series without lines), square-sized areas
     /// holding each series' marker.
     pub(super) fn of(chart: &Columns) -> Self {
-        let has_trendlines = chart.series_trendlines.iter().any(|v| !v.is_empty());
+        let has_trendlines = chart
+            .series_trendlines
+            .iter()
+            .flatten()
+            .any(|tl| tl.look.is_some());
+        let has_dashed_trendline = chart
+            .series_trendlines
+            .iter()
+            .flatten()
+            .any(|tl| tl.look.is_some() && tl.dash.is_some());
         match &chart.group {
             ChartGroup::Lines { looks, .. }
             | ChartGroup::Combo {
@@ -110,14 +119,14 @@ impl Keys {
                 if looks.iter().all(|look| look.width.is_none()) && !has_trendlines {
                     Self::Squares
                 } else {
-                    Self::line_keys(looks)
+                    Self::line_keys(looks, has_dashed_trendline)
                 }
             }
             ChartGroup::Radar(radar) => {
                 if radar.style == crate::chart::RadarStyle::Filled {
                     Self::Squares
                 } else {
-                    Self::line_keys(&radar.looks)
+                    Self::line_keys(&radar.looks, has_dashed_trendline)
                 }
             }
             ChartGroup::Columns { .. }
@@ -134,7 +143,11 @@ impl Keys {
             | ChartGroup::Doughnut { .. }
             | ChartGroup::OfPie(_) => {
                 if has_trendlines {
-                    Self::Lines(CHART_LINE_KEY_AREA)
+                    Self::Lines(if has_dashed_trendline {
+                        CHART_LINE_KEY_DASHED_AREA
+                    } else {
+                        CHART_LINE_KEY_AREA
+                    })
                 } else {
                     Self::Squares
                 }
@@ -142,14 +155,16 @@ impl Keys {
         }
     }
 
-    /// Line-key area width for `looks`: [`CHART_LINE_KEY_DASHED_AREA`] when any series is dashed,
-    /// else [`CHART_LINE_KEY_AREA`].
-    fn line_keys(looks: &[LineLook]) -> Self {
-        Self::Lines(if looks.iter().any(|look| look.dash.is_some()) {
-            CHART_LINE_KEY_DASHED_AREA
-        } else {
-            CHART_LINE_KEY_AREA
-        })
+    /// Line-key area width for `looks`: [`CHART_LINE_KEY_DASHED_AREA`] when any series or
+    /// drawn trendline is dashed, else [`CHART_LINE_KEY_AREA`].
+    fn line_keys(looks: &[LineLook], has_dashed_trendline: bool) -> Self {
+        Self::Lines(
+            if has_dashed_trendline || looks.iter().any(|look| look.dash.is_some()) {
+                CHART_LINE_KEY_DASHED_AREA
+            } else {
+                CHART_LINE_KEY_AREA
+            },
+        )
     }
 
     /// How far an entry's name starts after the left edge that a square key of side `side`
@@ -816,9 +831,9 @@ impl Layout<'_> {
                 },
                 items,
             ),
-            KeyEntry::Trendline(look) => {
-                if let Some(look) = look {
-                    self.push_trendline_key(look, (center, middle), area, items);
+            KeyEntry::Trendline(trendline) => {
+                if let Some(trendline) = trendline {
+                    self.push_trendline_key(trendline, (center, middle), area, items);
                 }
                 Some(())
             }
@@ -856,7 +871,7 @@ impl Layout<'_> {
     /// Appends a horizontal trendline stroke key centered at `(center, middle)`.
     fn push_trendline_key(
         &self,
-        look: &ShapeLook,
+        (look, dash): (&ShapeLook, Option<crate::chart::LineDash>),
         (center, middle): (Length, Length),
         area: Length,
         items: &mut Vec<Item>,
@@ -885,7 +900,9 @@ impl Layout<'_> {
                 y: middle,
             },
         ];
-        let commands = f_office_paint::stroke::round_line(&pts, width.div_toward_zero(2));
+        let Some(commands) = super::trendlines::trendline_stroke_commands(&pts, width, dash) else {
+            return;
+        };
         items.push(paint.layered_item(path(commands, paint.color)));
     }
 
@@ -1138,7 +1155,7 @@ enum KeyEntry<'a> {
     /// A bar series key in a combination or trendlined bar chart.
     WideBar,
     /// A trendline key (`None` when `<a:ln><a:noFill/></a:ln>` hides the stroke).
-    Trendline(Option<&'a ShapeLook>),
+    Trendline(Option<(&'a ShapeLook, Option<crate::chart::LineDash>)>),
 }
 
 fn varied_legend_point(
@@ -1180,7 +1197,9 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             .iter()
             .flatten()
             .nth(index - series_count)?;
-        return Some(KeyEntry::Trendline(tl.look.as_ref()));
+        return Some(KeyEntry::Trendline(
+            tl.look.as_ref().map(|look| (look, tl.dash)),
+        ));
     }
     match &chart.group {
         ChartGroup::Lines { looks, .. } => {

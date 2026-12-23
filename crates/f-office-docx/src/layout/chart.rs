@@ -287,6 +287,7 @@ impl ValueAxis {
         all.extend(trendlines::trendline_axis_values(
             &chart.series,
             scatter_xs,
+            chart.backward_categories,
             &chart.series_trendlines,
         ));
         match &chart.group {
@@ -1710,6 +1711,7 @@ fn axis_bar_values(chart: &Columns, stacked: bool) -> Option<Vec<Decimal>> {
     vals.extend(trendlines::trendline_axis_values(
         chart.bar_series(),
         None,
+        chart.backward_categories,
         &chart.series_trendlines,
     ));
     Some(vals)
@@ -1787,6 +1789,7 @@ fn axis_line_values(chart: &Columns, stacked: bool) -> Option<Vec<Decimal>> {
     vals.extend(trendlines::trendline_axis_values(
         chart.line_series(),
         None,
+        chart.backward_categories,
         tl_slice,
     ));
     Some(vals)
@@ -6018,7 +6021,10 @@ pub(super) fn category_tick_offsets(
         count
     };
     if chart.date_major_ticks.is_empty() {
-        return (0..=steps)
+        let start = i64::try_from(chart.backward_categories)
+            .unwrap_or(0)
+            .min(steps);
+        return (start..=steps)
             .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
             .collect();
     }
