@@ -14586,6 +14586,7 @@ fn casts_multiple_sharp_line_shadows_in_series_order_before_strokes() {
 #[test]
 fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
     use crate::chart::{Decimal, LabelFormat};
+    use crate::quirks::ChartScatter;
     let mut plain = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
         x_values: vec![vec![
@@ -14598,7 +14599,7 @@ fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
     plain.x_format = None;
 
     let mut percent = plain.clone();
-    percent.x_format = Some(LabelFormat::parse("0.00%").unwrap());
+    percent.x_format = Some(LabelFormat::code("0.00%", Default::default()).unwrap());
 
     let frame = Edges {
         left: Length::ZERO,
@@ -14631,24 +14632,9 @@ fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
 
 #[test]
 fn reserves_inset_only_room_for_axis_title_without_value_labels() {
-    use crate::chart::{AxisTitle, AxisTitles, TitleAlong, TitleText, ValueLabels};
+    use crate::chart::ValueLabels;
     use crate::params::{CHART_AXIS_TITLE_GAP, CHART_TITLE_CORNER_TOP};
-    let title = Box::new(AxisTitle {
-        text: TitleText::plain(vec!["Amount".to_owned()], None),
-        size: 20,
-        font: FontRef::Named("Calibri".to_owned()),
-        bold: false,
-        italic: false,
-        fill: None,
-        along: TitleAlong::Centered,
-        corner: None,
-        overlay: false,
-    });
-    let mut shown = drawn_text_columns();
-    shown.axis_titles = AxisTitles::Drawn {
-        value: Some(title),
-        category: None,
-    };
+    let (_, shown, _) = axis_title_charts();
     let mut hidden = shown.clone();
     hidden.axis_forms.value_labels = ValueLabels::Hidden;
     let mut deleted = shown.clone();
