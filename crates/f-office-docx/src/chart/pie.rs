@@ -875,7 +875,7 @@ fn prepare_doughnut_rings(
 ) -> Result<(Vec<PreparedDoughnutRing>, usize), ChartReason> {
     let mut prepared = Vec::with_capacity(series.len());
     let mut max_categories = 0_usize;
-    for ring in series {
+    for mut ring in series {
         if ring.points.series_explosion > 0
             || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
         {
@@ -886,7 +886,8 @@ fn prepare_doughnut_rings(
         {
             return Err(ChartReason::PieLabels);
         }
-        let values = ring.series.values.drawn((true, false, blanks), rules)?;
+        let values = std::mem::replace(&mut ring.series.values, super::CachedValues::Unread)
+            .drawn((true, false, blanks), rules)?;
         max_categories = max_categories.max(values.len());
         prepared.push(PreparedDoughnutRing { ring, values });
     }
