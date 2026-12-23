@@ -8789,24 +8789,63 @@ fn reads_c15_point_manual_size_and_text_alignment() {
     ));
 }
 
+fn read_trendline_bar_chart(
+    style: u32,
+    trendlines_xml: &str,
+    cats: &[&str],
+    vals: &[&str],
+) -> super::Columns {
+    use crate::quirks::{ChartBlankPoints, ChartPlotArea, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let pts = |items: &[&str]| -> String {
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+            .collect()
+    };
+    let n = cats.len();
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:style val="{style}"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+            <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+              <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>S1</c:v></c:tx>
+                <c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>
+                {trendlines_xml}
+                <c:cat><c:strLit><c:ptCount val="{n}"/>{}</c:strLit></c:cat>
+                <c:val><c:numLit><c:ptCount val="{n}"/>{}</c:numLit></c:val>
+              </c:ser><c:axId val="10"/><c:axId val="20"/>
+            </c:barChart>
+            <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
+            <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+          </c:plotArea></c:chart></c:chartSpace>"#,
+        pts(cats),
+        pts(vals),
+    );
+    let doc = parse(&xml);
+    super::read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_style_look(ChartStyleLook::StyleTwo)
+            .with_blank_points(ChartBlankPoints::AsDisplayed),
+    )
+    .unwrap()
+    .columns
+}
+
 #[test]
 fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
     use super::TrendlineType;
-    use crate::quirks::{ChartPlotArea, ChartStyleLook};
-    use crate::reader::settings::PlotRules;
     use f_office_drawingml::color::{DrawColor, SchemeSlot};
 
     // Omitted dispEq and dispRSqr default to true (`1`); forward adds empty category slots;
     // style 47 resolves Row 5 dark-chart defaults (black area, white text).
-    let bar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
-        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-      <c:style val="47"/>
-      <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
-        <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
-          <c:ser><c:idx val="0"/><c:order val="0"/>
-            <c:tx><c:v>S1</c:v></c:tx>
-            <c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>
-            <c:trendline>
+    let cols = read_trendline_bar_chart(
+        47,
+        r#"<c:trendline>
               <c:trendlineType val="poly"/><c:order val="4"/>
               <c:forward val="1.5"/><c:backward val="0.5"/>
               <c:trendlineLbl><c:layout><c:manualLayout>
@@ -8818,32 +8857,10 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
               <c:trendlineType val="linear"/>
               <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
               <c:dispRSqr val="0"/><c:dispEq val="0"/>
-            </c:trendline>
-            <c:cat><c:strLit><c:ptCount val="3"/>
-              <c:pt idx="0"><c:v>A</c:v></c:pt>
-              <c:pt idx="1"><c:v>B</c:v></c:pt>
-              <c:pt idx="2"><c:v>C</c:v></c:pt>
-            </c:strLit></c:cat>
-            <c:val><c:numLit><c:ptCount val="3"/>
-              <c:pt idx="0"><c:v>10</c:v></c:pt>
-              <c:pt idx="1"><c:v>20</c:v></c:pt>
-              <c:pt idx="2"><c:v>15</c:v></c:pt>
-            </c:numLit></c:val>
-          </c:ser>
-          <c:axId val="10"/><c:axId val="20"/>
-        </c:barChart>
-        <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
-        <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
-      </c:plotArea></c:chart>
-    </c:chartSpace>"#;
-    let bar_doc = parse(bar_xml);
-    let cols = super::read(
-        &mut PartReader::new(&bar_doc),
-        bar_doc.root().unwrap(),
-        PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo),
-    )
-    .unwrap()
-    .columns;
+            </c:trendline>"#,
+        &["A", "B", "C"],
+        &["10", "20", "15"],
+    );
     let poly = &cols.series_trendlines[0][0];
     let lbl = poly.label.as_ref().unwrap();
     let hidden = &cols.series_trendlines[0][1];
@@ -8886,20 +8903,10 @@ fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
 #[test]
 fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
     use super::LineDash;
-    use crate::quirks::{ChartBlankPoints, ChartPlotArea, ChartStyleLook};
-    use crate::reader::settings::PlotRules;
 
-    let pts_xml = |items: &[&str]| -> String {
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
-            .collect()
-    };
     let read_cols = |fwd: &str, bwd: &str, ln_inner: &str| {
-        let ser_body = format!(
-            r#"<c:spPr><a:solidFill><a:srgbClr val="5B9BD5"/></a:solidFill></c:spPr>
-            <c:trendline>
+        let tl_xml = format!(
+            r#"<c:trendline>
               <c:spPr><a:ln w="19050">{ln_inner}</a:ln></c:spPr>
               <c:trendlineType val="linear"/>
               <c:forward val="{fwd}"/><c:backward val="{bwd}"/>
@@ -8909,32 +8916,12 @@ fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
               </a:p></c:txPr></c:trendlineLbl>
             </c:trendline>"#
         );
-        let cats = pts_xml(&["C1", "C2", "C3", "C4"]);
-        let vals = pts_xml(&["12", "20", "28", "36"]);
-        let xml = format!(
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
-                xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-              <c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
-                <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
-                  <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>S1</c:v></c:tx>{ser_body}
-                    <c:cat><c:strLit><c:ptCount val="4"/>{cats}</c:strLit></c:cat>
-                    <c:val><c:numLit><c:ptCount val="4"/>{vals}</c:numLit></c:val>
-                  </c:ser><c:axId val="10"/><c:axId val="20"/>
-                </c:barChart>
-                <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
-                <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
-              </c:plotArea></c:chart></c:chartSpace>"#
-        );
-        let doc = parse(&xml);
-        super::read(
-            &mut PartReader::new(&doc),
-            doc.root().unwrap(),
-            PlotRules::with_area(ChartPlotArea::FontLines)
-                .with_style_look(ChartStyleLook::StyleTwo)
-                .with_blank_points(ChartBlankPoints::AsDisplayed),
+        read_trendline_bar_chart(
+            2,
+            &tl_xml,
+            &["C1", "C2", "C3", "C4"],
+            &["12", "20", "28", "36"],
         )
-        .unwrap()
-        .columns
     };
 
     let solid = r#"<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:prstDash val="solid"/>"#;
