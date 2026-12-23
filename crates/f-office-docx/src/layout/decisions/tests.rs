@@ -2,16 +2,17 @@
 
 use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, area_share, box_top_inset,
-    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
-    check_box_top, compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room,
-    grid_single_parts, grows_exact_page_row, inline_picture_cut, justifies_east_asian,
-    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
-    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone,
-    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    top_band_rows, translucent_paint, unhung_mark_lead, unnamed_east_asian_breaks, upright_across,
-    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
+    TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end, aligned_object_end,
+    aligned_picture_shift, area_share, box_top_inset, chart_unit_label, chart_units,
+    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
+    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark,
+    lone_mark_start, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
+    own_size_share, play_emf, play_wmf, property_date, run_marks_follow_steps, screen_form_share,
+    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
+    unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -26,16 +27,17 @@ use crate::lines::{
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AlignedCheckBoxEnd, AreaShare, AutoSpaceShrink, BoxTextTop, CellTopBand, ChartDisplayUnits,
-    ChartSliceOutline, ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan,
-    ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
-    GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
-    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
-    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
-    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
-    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
+    BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianDefaultUse, EastAsianUnderline,
+    EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
+    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
+    RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct, TranslucentPaint,
+    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UnnamedEastAsianBreaks,
+    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm,
+    WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -392,6 +394,50 @@ fn ends_a_line_of_check_boxes_at_the_whole_dot_step_of_its_last_box_where_the_ta
     );
     // A target that keeps the line's exact start gives it no end.
     assert_eq!(aligned_check_box_end(&unended, &device, (x, width)), None);
+}
+
+#[test]
+fn ends_a_line_of_text_at_the_whole_dot_width_of_its_last_object_where_the_target_does() {
+    let base = Profile::base();
+    let stepped = base.with_variant(AlignedObjectEnd::ObjectStep).quirks();
+    let unended = base.with_variant(AlignedObjectEnd::Unended).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // The text before the object ends on dot 800. A VML picture of 393 twips, 163.75 dots,
+    // counts 164 dots, its width on the nearest dot.
+    let before = dot * 800;
+    let width = Length::from_units(Length::UNITS_PER_TWIP * 393);
+    assert_eq!(
+        aligned_object_end(&stepped, &device, (before, width, None)),
+        Some(dot * 964)
+    );
+    // A DrawingML picture counts the step that the device's steps take across it.
+    assert_eq!(
+        aligned_object_end(&stepped, &device, (before, width, Some(dot * 163))),
+        Some(dot * 963)
+    );
+    // A target that keeps the line's exact start gives it no end.
+    assert_eq!(
+        aligned_object_end(&unended, &device, (before, width, None)),
+        None
+    );
+}
+
+#[test]
+fn keeps_a_drawing_picture_of_a_moved_aligned_line_at_its_exact_place_where_the_target_does() {
+    let base = Profile::base();
+    let exact = base
+        .with_variant(AlignedDrawingPicture::ExactPlace)
+        .quirks();
+    let with_line = base.with_variant(AlignedDrawingPicture::WithLine).quirks();
+    let moved = Length::from_units(Length::UNITS_PER_POINT * 7 / 100);
+    // A DrawingML picture goes back by the line's move; a VML picture moves with the line.
+    assert_eq!(aligned_picture_shift(&exact, (moved, false)), -moved);
+    assert_eq!(aligned_picture_shift(&exact, (moved, true)), Length::ZERO);
+    assert_eq!(
+        aligned_picture_shift(&with_line, (moved, false)),
+        Length::ZERO
+    );
 }
 
 #[test]
