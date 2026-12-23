@@ -1027,6 +1027,8 @@ fn emit_sect_pr(
 ) {
     xml.push_str("<w:sectPr>");
     emit_sect_hf_refs(xml, section_idx, state);
+    crate::dop::emit_note_pr(xml, "footnotePr", sect.footnote_pr, false);
+    crate::dop::emit_note_pr(xml, "endnotePr", sect.endnote_pr, true);
     if include_break_type {
         let _ = write!(
             xml,
@@ -1041,6 +1043,9 @@ fn emit_sect_pr(
     emit_sect_cols(xml, sect);
     if let Some(va) = sect.vjc.and_then(ooxml_sect_vjc) {
         let _ = write!(xml, "<w:vAlign w:val=\"{va}\"/>");
+    }
+    if sect.no_endnote() {
+        xml.push_str("<w:noEndnote/>");
     }
     if sect.title_page() {
         xml.push_str("<w:titlePg/>");

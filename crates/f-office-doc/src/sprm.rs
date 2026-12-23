@@ -440,6 +440,7 @@ const SECT_FLAG_UNEVEN_COLS: u8 = 1 << 2;
 const SECT_FLAG_BIDI: u8 = 1 << 3;
 const SECT_FLAG_RTL_GUTTER: u8 = 1 << 4;
 const SECT_FLAG_LINE_BETWEEN: u8 = 1 << 5;
+const SECT_FLAG_NO_ENDNOTE: u8 = 1 << 6;
 
 /// Decoded section properties (`SEPX`, `[MS-DOC]` section 2.6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -485,6 +486,10 @@ pub(crate) struct SectProps {
     pub(crate) lnn_min: Option<u16>,
     /// Section text flow (`sprmSTextFlow`, `0x5033`: 0=lrTb, 1=tbRl, 3=btLr, 4=lrTbV, 5=tbRlV).
     pub(crate) text_flow: Option<u16>,
+    /// Section-level footnote numbering overrides (`sprmSRncFtn`/`sprmSNFtn`/`sprmSNfcFtnRef`).
+    pub(crate) footnote_pr: crate::dop::NoteNumProps,
+    /// Section-level endnote numbering overrides (`sprmSRncEdn`/`sprmSNEdn`/`sprmSNfcEdnRef`).
+    pub(crate) endnote_pr: crate::dop::NoteNumProps,
 }
 
 impl Default for SectProps {
@@ -519,6 +524,8 @@ impl Default for SectProps {
             lnc: None,
             lnn_min: None,
             text_flow: None,
+            footnote_pr: crate::dop::NoteNumProps::default(),
+            endnote_pr: crate::dop::NoteNumProps::default(),
         }
     }
 }
@@ -546,6 +553,10 @@ impl SectProps {
 
     pub(crate) const fn line_between(&self) -> bool {
         (self.flags & SECT_FLAG_LINE_BETWEEN) != 0
+    }
+
+    pub(crate) const fn no_endnote(&self) -> bool {
+        (self.flags & SECT_FLAG_NO_ENDNOTE) != 0
     }
 }
 
@@ -1011,7 +1022,10 @@ impl ParaProps {
 
 impl ApplySprm for SectProps {
     fn apply_sprm(&mut self, sprm: Sprm<'_>) {
-        if self.apply_u16_sprm(sprm) || self.apply_col_border_sprm(sprm) {
+        if self.apply_u16_sprm(sprm)
+            || self.apply_col_border_sprm(sprm)
+            || self.apply_note_sprm(sprm)
+        {
             return;
         }
         let op = sprm.operand;
@@ -1066,6 +1080,29 @@ impl ApplySprm for SectProps {
 }
 
 impl SectProps {
+    fn apply_note_sprm(&mut self, sprm: Sprm<'_>) -> bool {
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x3012 => set_bit_flag(
+                &mut self.flags,
+                SECT_FLAG_NO_ENDNOTE,
+                read_u8(op, 0, "sprmSFEndnote").is_ok_and(|b| b == 0),
+            ),
+            0x303C => self.footnote_pr.restart = read_u8(op, 0, "sprmSRncFtn").ok(),
+            0x303E => self.endnote_pr.restart = read_u8(op, 0, "sprmSRncEdn").ok(),
+            0x503F => {
+                self.footnote_pr.start = read_u16(op, 0, "sprmSNFtn").ok().filter(|&n| n > 0);
+            }
+            0x5040 => self.footnote_pr.nfc = read_u16(op, 0, "sprmSNfcFtnRef").ok(),
+            0x5041 => {
+                self.endnote_pr.start = read_u16(op, 0, "sprmSNEdn").ok().filter(|&n| n > 0);
+            }
+            0x5042 => self.endnote_pr.nfc = read_u16(op, 0, "sprmSNfcEdnRef").ok(),
+            _ => return false,
+        }
+        true
+    }
+
     fn apply_col_border_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let op = sprm.operand;
         match sprm.opcode {

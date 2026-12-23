@@ -3502,3 +3502,82 @@ fn emits_odraw_picture_luminance_grayscale_and_bilevel_effects() -> Result<(), S
     );
     Ok(())
 }
+
+#[test]
+fn emits_dop_and_section_footnote_endnote_properties() -> Result<(), String> {
+    use crate::builder::{DocBuilder, PieceEncoding, PieceSpec, SectionSpec};
+
+    // DOP: fpc=2 (beneathText), rncFtn=2 (eachPage), nFtn=5, rncEdn=1 (eachSect),
+    // nEdn=3, epc=0 (sectEnd), Dop97 nfcFtnRef=4 (lowerLetter), nfcEdnRef=1 (upperRoman).
+    let mut dop = vec![0u8; 500];
+    dop[0..2].copy_from_slice(&(2u16 << 5).to_le_bytes());
+    dop[2..4].copy_from_slice(&((5u16 << 2) | 2).to_le_bytes());
+    dop[52..54].copy_from_slice(&((3u16 << 2) | 1).to_le_bytes());
+    dop[54..56].copy_from_slice(&0u16.to_le_bytes());
+    dop[492..494].copy_from_slice(&4u16.to_le_bytes());
+    dop[494..496].copy_from_slice(&1u16.to_le_bytes());
+
+    let parsed = crate::dop::DocProps::parse(&dop);
+    let settings = parsed.emit_settings_xml();
+    assert_eq!(
+        (
+            settings.contains(
+                "<w:footnotePr><w:pos w:val=\"beneathText\"/><w:numFmt w:val=\"lowerLetter\"/>\
+                 <w:numStart w:val=\"5\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+            ),
+            settings.contains(
+                "<w:endnotePr><w:pos w:val=\"sectEnd\"/><w:numFmt w:val=\"upperRoman\"/>\
+                 <w:numStart w:val=\"3\"/><w:numRestart w:val=\"eachSect\"/></w:endnotePr><w:compat>"
+            ),
+        ),
+        (true, true),
+        "unexpected settings.xml note props: {settings}"
+    );
+
+    // Section SPRMs: sprmSFEndnote=0 (noEndnote), sprmSRncFtn=2 (eachPage), sprmSNFtn=7,
+    // sprmSNfcFtnRef=2 (lowerRoman), sprmSRncEdn=1 (eachSect), sprmSNEdn=4, sprmSNfcEdnRef=3.
+    let mut sepx = Vec::new();
+    sepx.extend_from_slice(&[0x12, 0x30, 0]);
+    sepx.extend_from_slice(&[0x3C, 0x30, 2]);
+    sepx.extend_from_slice(&[0x3E, 0x30, 1]);
+    sepx.extend_from_slice(&0x503Fu16.to_le_bytes());
+    sepx.extend_from_slice(&7u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5040u16.to_le_bytes());
+    sepx.extend_from_slice(&2u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5041u16.to_le_bytes());
+    sepx.extend_from_slice(&4u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5042u16.to_le_bytes());
+    sepx.extend_from_slice(&3u16.to_le_bytes());
+
+    let doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hello\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: 6,
+            grpprl: sepx,
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    assert_eq!(
+        (
+            doc_xml.contains(
+                "<w:sectPr><w:footnotePr><w:numFmt w:val=\"lowerRoman\"/>\
+                 <w:numStart w:val=\"7\"/><w:numRestart w:val=\"eachPage\"/></w:footnotePr>"
+            ),
+            doc_xml.contains(
+                "<w:endnotePr><w:numFmt w:val=\"upperLetter\"/>\
+                 <w:numStart w:val=\"4\"/><w:numRestart w:val=\"eachSect\"/></w:endnotePr>"
+            ),
+            doc_xml.contains("<w:noEndnote/>"),
+        ),
+        (true, true, true),
+        "unexpected sectPr note props: {doc_xml}"
+    );
+    Ok(())
+}
