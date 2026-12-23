@@ -170,15 +170,15 @@ fn label_meets_annulus(label: Edges<Length>, start: Point, slice: AnnularSlice) 
     if rect_meets_disc(label, start, half_band) {
         return true;
     }
-    let unit = Length::from_units(1_000_000);
     let origin = Point {
         x: Length::ZERO,
         y: Length::ZERO,
     };
-    let Some((ray0, _)) = circle_arc(origin, unit, [slice.start_angle, 0]) else {
+    let Some((ray0, _)) = circle_arc(origin, slice.outer, [slice.start_angle, 0]) else {
         return false;
     };
-    let Some((ray1, _)) = circle_arc(origin, unit, [slice.start_angle + slice.swing, 0]) else {
+    let Some((ray1, _)) = circle_arc(origin, slice.outer, [slice.start_angle + slice.swing, 0])
+    else {
         return false;
     };
     let r_in = i128::from(slice.inner.units());
