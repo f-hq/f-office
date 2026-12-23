@@ -996,6 +996,13 @@ pub const CHART_PIE_BEST_FIT_CORNER_GAP: Length = point_parts(375, 100);
 /// - status: measured
 pub const CHART_PIE_BEST_FIT_PIXELS_PER_INCH: i64 = 96;
 
+/// Maximum fixed-point iterations for solving a 3-D pie `bestFit` label's perspective top-face
+/// placement before terminating (converges within 1 micro-radius in 4–6 steps).
+///
+/// - unit: iterations
+/// - status: limit
+pub const CHART_PIE_3D_BEST_FIT_STEPS: usize = 12;
+
 /// The gap across between the text of a pie's moved data label and the end of its leader line,
 /// when the line ends beside the text on its first baseline.
 ///

@@ -22,7 +22,7 @@ use f_office_units::scale::{PERCENT, QUARTER_TURN, THOUSANDTHS};
 use f_office_units::{Edges, Length};
 
 use crate::params::{
-    CHART_PIE_BEST_FIT_CORNER_GAP, CHART_PIE_BEST_FIT_OUTSIDE_GAP,
+    CHART_PIE_3D_BEST_FIT_STEPS, CHART_PIE_BEST_FIT_CORNER_GAP, CHART_PIE_BEST_FIT_OUTSIDE_GAP,
     CHART_PIE_BEST_FIT_PIXELS_PER_INCH, CHART_PIE_INNER_END_GAP,
 };
 
@@ -372,9 +372,6 @@ pub(super) fn best_fit(
 )]
 const TOP_UNIT: i128 = (THOUSANDTHS as i128) * (THOUSANDTHS as i128);
 
-/// Fixed-point iteration count for solving the perspective 3-D top-face best-fit placement.
-const BEST_FIT_3D_STEPS: usize = 12;
-
 /// Projective homography mapping a 3-D pie's top-face plane `(u, v)` (in [`TOP_UNIT`] slice-radius
 /// parts, `u` right, `v` toward the viewer) onto page EMU coordinates `(px, py)`:
 /// `px = cx + fx * u / (1 - k * v)`, `py = cy + fy * v / (1 - k * v)`.
@@ -522,14 +519,14 @@ fn inside_3d(
     let half = Direction::at(half_swing);
     let (gap_num, gap_den) = CHART_PIE_INNER_END_GAP;
     let r_eff = TOP_UNIT - fixed::rounded(i128::from(gap_num) * TOP_UNIT, i128::from(gap_den));
-    let mut qc = Offset::along(out, fixed::rounded(TOP_UNIT * 4, 5));
+    let mut qc = Offset::along(out, fixed::rounded(r_eff, 2));
     let corners = [
         (-whole.across, -whole.down),
         (whole.across, -whole.down),
         (-whole.across, whole.down),
         (whole.across, whole.down),
     ];
-    for _ in 0..BEST_FIT_3D_STEPS {
+    for _ in 0..CHART_PIE_3D_BEST_FIT_STEPS {
         let screen = plane.project(qc.x + exp.x, qc.y + exp.y)?;
         let mut dqs = [Offset { x: 0, y: 0 }; 4];
         for (slot, (dx, dy)) in dqs.iter_mut().zip(corners) {
@@ -546,7 +543,12 @@ fn inside_3d(
             (whole, &dqs),
         )?;
         let reach = max_reach_in_circle(out, anchor, &dqs, r_eff)?;
-        qc = Offset::along(out, reach).moved(-anchor.x, -anchor.y);
+        let next = Offset::along(out, reach).moved(-anchor.x, -anchor.y);
+        let converged = (next.x - qc.x).abs() <= 1 && (next.y - qc.y).abs() <= 1;
+        qc = next;
+        if converged {
+            break;
+        }
     }
     plane.project_point(qc.x + exp.x, qc.y + exp.y)
 }
