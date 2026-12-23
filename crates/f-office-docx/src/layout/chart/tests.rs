@@ -14425,3 +14425,154 @@ fn lays_out_rotated_and_bottom_axis_title_baseline_shifts() {
         },
     );
 }
+
+#[test]
+fn casts_explicit_line_series_shadows_before_strokes_without_markers_or_style_inheritance() {
+    use crate::chart::{Marker, MarkerSymbol, PointEffect, SeriesShadows};
+    use crate::quirks::ChartShadows;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let make_line = |marker: Option<Marker>| {
+        let mut chart = five_points(ChartGroup::Lines {
+            looks: vec![LineLook {
+                marker,
+                ..plain_look()
+            }],
+            stacking: crate::chart::BarStacking::Clustered,
+            extras: None,
+            secondary: None,
+        });
+        chart.series_shadows = vec![SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(WORD_2007_SHADOW))),
+            points: Vec::new(),
+        }];
+        chart
+    };
+    let render_shadow_images = |chart: &Columns, shadows: ChartShadows| -> Vec<(Length, Length)> {
+        let mut painted = None;
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(shadows)
+            },
+            |layout| painted = layout.columns(chart, frame),
+        );
+        let (items, _) = painted.unwrap();
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Group(group)
+                    if group.clip.is_some()
+                        && group.places == f_office_paint::GroupPlaces::Own
+                        && !group.items.is_empty()
+                        && group.items.iter().all(is_picture) =>
+                {
+                    Some(
+                        group
+                            .items
+                            .iter()
+                            .filter_map(|i| match i {
+                                Item::Image(img) => Some((img.width, img.height)),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+
+    // Explicit shadow casts one clipped picture on ChartShadows::Picture and none on Unknown.
+    let bare = make_line(None);
+    let bare_imgs = render_shadow_images(&bare, ChartShadows::Picture);
+    assert_eq!(bare_imgs.len(), 1);
+    assert!(render_shadow_images(&bare, ChartShadows::Unknown).is_empty());
+
+    // Series-level shadow casts from the line stroke only: adding markers keeps the exact same
+    // shadow bitmap dimensions.
+    let with_marker = make_line(Some(Marker {
+        symbol: MarkerSymbol::Square,
+        size: Some(points(9)),
+        fill: None,
+        gradient: None,
+        outline: None,
+        style_color: None,
+    }));
+    assert_eq!(
+        render_shadow_images(&with_marker, ChartShadows::Picture),
+        bare_imgs
+    );
+
+    // Unstyled line series under style row 2 (style_effect_index = Some(1)) do not inherit theme
+    // effectStyleLst shadows, while explicit outerShdw on the same row still casts.
+    let mut style_unstyled = make_line(None);
+    style_unstyled.series_shadows.clear();
+    style_unstyled.style_effect_index = Some(1);
+    assert!(render_shadow_images(&style_unstyled, ChartShadows::Picture).is_empty());
+
+    let mut style_explicit = make_line(None);
+    style_explicit.style_effect_index = Some(1);
+    assert_eq!(
+        render_shadow_images(&style_explicit, ChartShadows::Picture),
+        bare_imgs
+    );
+}
+
+#[test]
+fn casts_multiple_sharp_line_shadows_in_series_order_before_strokes() {
+    use crate::chart::{PointEffect, SeriesShadows};
+    use crate::quirks::ChartShadows;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut chart = five_points(ChartGroup::Lines {
+        looks: vec![plain_look(), plain_look()],
+        stacking: crate::chart::BarStacking::Clustered,
+        extras: None,
+        secondary: None,
+    });
+    chart.series.push(chart.series[0].clone());
+    chart.series_shadows = vec![
+        SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(SHARP_RED_SHADOW))),
+            points: Vec::new(),
+        },
+        SeriesShadows {
+            series: PointEffect::Own(Some(outer_shadow(SHARP_RED_SHADOW))),
+            points: Vec::new(),
+        },
+    ];
+    let mut painted = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartShadows::Picture)
+        },
+        |layout| painted = layout.columns(&chart, frame),
+    );
+    let (items, _) = painted.unwrap();
+    let red = Rgb::from_hex("FF0000").unwrap();
+    let shadow_group = items.iter().position(|item| {
+        matches!(
+            item,
+            Item::Group(g)
+                if g.clip.is_some()
+                    && g.places == f_office_paint::GroupPlaces::Own
+                    && g.items.len() == 2
+                    && g.items.iter().all(|i| matches!(i, Item::Path(p) if p.color == red))
+        )
+    });
+    assert!(
+        shadow_group.is_some(),
+        "expected one clipped shadow group holding both sharp red line shadow paths"
+    );
+}
