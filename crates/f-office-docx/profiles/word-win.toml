@@ -2334,6 +2334,12 @@ value = "ObjectStep"
 [quirks.AlignedDrawingPicture]
 value = "ExactPlace"
 
+# After an inline VML picture or OLE object that the line's text continues after, the device's
+# whole-dot steps of the glyphs go on across it as across a DrawingML picture, by its width on
+# the nearest dot.
+[quirks.VmlObjectSteps]
+value = "NearestDotStep"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

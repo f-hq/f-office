@@ -12,7 +12,7 @@ use super::{
     share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
     single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
     unhung_mark_lead, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, wraps_upward,
+    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -36,8 +36,8 @@ use crate::quirks::{
     MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
     RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TopLinePunct, TranslucentPaint,
     TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UnnamedEastAsianBreaks,
-    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm,
-    WmfShapeEdges, WrapEdgeMove,
+    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -421,6 +421,40 @@ fn ends_a_line_of_text_at_the_whole_dot_width_of_its_last_object_where_the_targe
         aligned_object_end(&unended, &device, (before, width, None)),
         None
     );
+}
+
+#[test]
+fn steps_across_a_vml_object_by_its_width_on_the_nearest_dot_where_the_target_does() {
+    use crate::grid::Advances;
+    use crate::quirks::GlyphSegments;
+    let stepping = |steps: VmlObjectSteps, segments: GlyphSegments| {
+        let profile = Profile::base().with_variant(steps).with_variant(segments);
+        let device =
+            Device::of(600, &profile.quirks())
+                .unwrap()
+                .with_advances(Advances::RightEdge {
+                    bias: Length::from_units(127),
+                    limit: Length::from_units(4_572),
+                    segment: Length::from_units(3_121_152),
+                    point_steps: std::num::NonZeroU32::new(1_024),
+                    start: f_office_paint::WriterOffset::NONE,
+                });
+        (profile.quirks(), device)
+    };
+    // A VML picture of 391 twips, 162.92 dots, takes 163 dots, its width on the nearest dot; the
+    // step across a DrawingML picture of that width would take 162.
+    let width = Length::from_units(Length::UNITS_PER_TWIP * 391);
+    let (nearest, device) = stepping(VmlObjectSteps::NearestDotStep, GlyphSegments::FromRestart);
+    assert_eq!(
+        vml_object_step(&nearest, &device, width),
+        Some(device.dots(163))
+    );
+    // A target whose steps start again after the object takes no step across it.
+    let (restarted, device) = stepping(VmlObjectSteps::Restarted, GlyphSegments::FromRestart);
+    assert_eq!(vml_object_step(&restarted, &device, width), None);
+    // So does a device whose steps start again after every inline object.
+    let (nearest, device) = stepping(VmlObjectSteps::NearestDotStep, GlyphSegments::FromLineStart);
+    assert_eq!(vml_object_step(&nearest, &device, width), None);
 }
 
 #[test]

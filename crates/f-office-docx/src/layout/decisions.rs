@@ -95,6 +95,7 @@ use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
 use crate::quirks::TwipsAskRows;
+use crate::quirks::VmlObjectSteps;
 use crate::quirks::WidenedPercentTwips;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
@@ -1563,6 +1564,25 @@ pub(in crate::layout) fn aligned_object_end(
         AlignedObjectEnd::Unended => None,
         // quirk: AlignedObjectEnd::ObjectStep (src/quirks.rs)
         AlignedObjectEnd::ObjectStep => Some(before + step.unwrap_or_else(|| device.snap(width))),
+    }
+}
+
+/// The whole-dot step that the device's steps of a line's glyphs take across an inline VML
+/// picture or OLE object `width` wide, where they go on across inline objects
+/// (`GridAdvances::RightEdgeSteps` with segments that continue across them): none on a target
+/// of `VmlObjectSteps::Restarted`, where they start again after it; on a target of
+/// `VmlObjectSteps::NearestDotStep`, the width on the nearest dot.
+pub(in crate::layout) fn vml_object_step(
+    quirks: &Quirks,
+    device: &Device,
+    width: Length,
+) -> Option<Length> {
+    match quirks.vml_object_steps {
+        VmlObjectSteps::Restarted => None,
+        // quirk: VmlObjectSteps::NearestDotStep (src/quirks.rs)
+        VmlObjectSteps::NearestDotStep => {
+            crate::grid::EdgeSteps::inline_object_step(device, width).map(|_| device.snap(width))
+        }
     }
 }
 

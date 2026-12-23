@@ -10190,6 +10190,28 @@ pub enum AlignedDrawingPicture {
 }
 quirk!(AlignedDrawingPicture: WithLine, ExactPlace);
 
+/// How the device's whole-dot steps of a line's glyphs (`GridAdvances::RightEdgeSteps`) go on
+/// after an inline VML picture or OLE object (`v:imagedata` in a `w:pict` or `w:object`) that
+/// the line's text continues after (`grid::EdgeSteps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmlObjectSteps {
+    /// They start again: the next glyph goes to the nearest dot of its exact place and counts in
+    /// the segment that the device's segment rule gives after a gap. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Restarted,
+    /// They go on across the object as across an inline DrawingML picture, by the object's
+    /// width on the nearest dot: the glyphs after it take the dots that they would take after
+    /// a stretch of that many whole dots without glyphs.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NearestDotStep,
+}
+quirk!(VmlObjectSteps: Restarted, NearestDotStep);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12425,6 +12447,8 @@ pub struct Quirks {
     pub(crate) aligned_object_end: AlignedObjectEnd,
     /// See [`AlignedDrawingPicture`].
     pub(crate) aligned_drawing_picture: AlignedDrawingPicture,
+    /// See [`VmlObjectSteps`].
+    pub(crate) vml_object_steps: VmlObjectSteps,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -13073,6 +13097,7 @@ pub const NAMES: &[&str] = &[
     AlignedCheckBoxEnd::NAME,
     AlignedObjectEnd::NAME,
     AlignedDrawingPicture::NAME,
+    VmlObjectSteps::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -13607,6 +13632,7 @@ impl Quirks {
             aligned_check_box_end: one(variant)?,
             aligned_object_end: one(variant)?,
             aligned_drawing_picture: one(variant)?,
+            vml_object_steps: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -14109,6 +14135,7 @@ impl Quirks {
             |quirks| chosen(quirks.aligned_check_box_end),
             |quirks| chosen(quirks.aligned_object_end),
             |quirks| chosen(quirks.aligned_drawing_picture),
+            |quirks| chosen(quirks.vml_object_steps),
             |quirks| chosen(quirks.right_to_left_check_box_place),
             |quirks| chosen(quirks.list_level_reading),
             |quirks| chosen(quirks.repeated_note_id),

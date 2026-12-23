@@ -1922,6 +1922,11 @@ value = "Unended"
 [quirks.AlignedDrawingPicture]
 value = "WithLine"
 
+# After an inline VML picture or OLE object, the device's steps of the glyphs start again, as
+# F-Office laid them out before the rule.
+[quirks.VmlObjectSteps]
+value = "Restarted"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"

@@ -515,7 +515,7 @@ impl Layout<'_> {
             edge_steps.note_object_start(&self.device, (index, placed, x));
             *drawn = None;
             objects.restart();
-            let step = self.drawingml_object_step(placed);
+            let step = self.object_step(placed);
             edge_steps.gap(&self.device, (index, placed, origin), step, run.as_mut());
         }
         glyph
@@ -553,7 +553,7 @@ impl Layout<'_> {
                 .object_start
                 .filter(|&(index, _)| index == last)
                 .and_then(|(_, before)| {
-                    let step = self.drawingml_object_step(placed);
+                    let step = self.object_step(placed);
                     decisions::aligned_object_end(
                         &self.context.quirks,
                         &self.device,
@@ -1191,7 +1191,7 @@ impl Layout<'_> {
             edge.with_stop_nudge(
                 stop_nudge(&self.device, (origin.start, origin.own), placed) + origin.segment_rest,
             );
-        } else if let Some(step) = self.drawingml_object_step(placed) {
+        } else if let Some(step) = self.object_step(placed) {
             edge.after_inline_object(&self.device, step);
         } else {
             edge.gap(&self.device);
@@ -2141,10 +2141,10 @@ impl Layout<'_> {
         (baseline - face.ascent(), baseline + face.descent())
     }
 
-    /// Exact piece places for `line`, advancing text pieces after each DrawingML inline object by
-    /// its whole-dot device step where the device continues right-edge steps across inline
-    /// objects. Tabs reset the accumulated shift to their absolute stop, and inline objects keep
-    /// their unshifted line positions for drawing.
+    /// Exact piece places for `line`, advancing text pieces after each inline object that the
+    /// device's right-edge steps go across by its whole-dot device step ([`Self::object_step`]).
+    /// Tabs reset the accumulated shift to their absolute stop, and inline objects keep their
+    /// unshifted line positions for drawing.
     fn line_exact_places(
         &self,
         line: &Line,
@@ -2170,17 +2170,19 @@ impl Layout<'_> {
             } else if !matches!(placed.piece, Piece::Object { .. }) {
                 *x += shift;
             }
-            if let Some(step) = self.drawingml_object_step(placed) {
+            if let Some(step) = self.object_step(placed) {
                 shift += step - placed.advance;
             }
         }
         exact
     }
 
-    /// The whole-dot device step across a DrawingML inline object (`wp:inline`, excluding VML) or
-    /// a `FORMCHECKBOX` form field, when the device continues right-edge steps across inline
-    /// objects; `None` for VML objects and other pieces.
-    fn drawingml_object_step(&self, placed: &Placed) -> Option<Length> {
+    /// The whole-dot device step across an inline object or a `FORMCHECKBOX` form field, when
+    /// the device continues right-edge steps across inline objects: across a DrawingML inline
+    /// object (`wp:inline`) its width in whole twips and then whole dots, across a check box its
+    /// width on the nearest dot, and across a VML picture or OLE object the step of
+    /// `decisions::vml_object_step`; `None` for other pieces, and where the steps start again.
+    fn object_step(&self, placed: &Placed) -> Option<Length> {
         match placed.piece {
             Piece::BorderPad(pad) => Some(pad),
             Piece::CheckBox { width, .. } => {
@@ -2191,9 +2193,16 @@ impl Layout<'_> {
                 picture, drawing, ..
             } => {
                 let drawingml = match (picture, drawing) {
-                    (Some(index), _) => {
-                        self.output.pictures.get(index).is_some_and(|p| !p.from_vml)
+                    (Some(index), _)
+                        if self.output.pictures.get(index).is_some_and(|p| p.from_vml) =>
+                    {
+                        return decisions::vml_object_step(
+                            &self.context.quirks,
+                            &self.device,
+                            placed.advance,
+                        );
                     }
+                    (Some(index), _) => self.output.pictures.get(index).is_some(),
                     (_, Some(index)) => self
                         .output
                         .drawing(index)
