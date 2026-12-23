@@ -4,7 +4,8 @@
 //! page's top the dot of `TopHalves` and lower the nearest dot. The line that ends a table's
 //! part on a page above a row that goes to the next page takes the rest of that row's top too.
 //! The line below each part of a row that splits takes the rest at the part's end, and the
-//! rows below the row's last part carry the rest there.
+//! rows below the row's last part carry the rest there. The cells of a row that splits carry
+//! the rests of the row's top, as the cells of a row that does not split do.
 
 use f_office_paint::Item;
 use f_office_units::Length;
@@ -319,13 +320,18 @@ fn stacks_the_parts_of_a_table_line_of_several_lines_in_whole_dots() {
 /// its rows are 3 pt (25 dots) wide, on pages `height` twips high below a top margin of 1,134
 /// twips and above a bottom margin of 1,000 twips.
 fn lined_table(rows: &[(&str, &[&str])], height: u32) -> String {
+    lined_table_below(rows, height, 1134)
+}
+
+/// The table of [`lined_table`] below a top margin of `top` twips.
+fn lined_table_below(rows: &[(&str, &[&str])], height: u32, top: u32) -> String {
     let line = r#"w:val="single" w:sz="24""#;
     table(
         &format!("<w:tblBorders><w:bottom {line}/><w:insideH {line}/></w:tblBorders>"),
         &[2000],
         rows,
     ) + &format!(
-        r#"<w:sectPr><w:pgSz w:w="12240" w:h="{height}"/><w:pgMar w:top="1134" w:right="1440" w:bottom="1000" w:left="1440"/></w:sectPr>"#
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="{height}"/><w:pgMar w:top="{top}" w:right="1440" w:bottom="1000" w:left="1440"/></w:sectPr>"#
     )
 }
 
@@ -397,4 +403,41 @@ fn carries_the_rest_of_a_split_rows_last_part_to_the_rows_below_it() {
         }
     }
     assert!(rested);
+}
+
+#[test]
+fn carries_the_rests_of_a_split_rows_top_into_its_cells() {
+    // Below a top margin of 892 twips, a rest of 0.4 of a part, a row of exactly 242 twips,
+    // another 0.4, and the line of 3 pt (60 twips) below it start a row of exact lines at
+    // 1,194 twips, a length from the page's top whose own rest is -0.2 of a part. The row's
+    // cells carry the sum of the rests, 0.8, as the cells of a row that does not split carry
+    // it. So the line below the part that ends after two lines, at 1,674 twips on half a dot,
+    // lies at the dot of the line below the same two lines in a row that stays whole, which
+    // on a target that enters whole twips in whole 1/4096 pt is not the dot of the line of a
+    // table at a top margin of 1,194 twips.
+    let first = r#"<w:cantSplit/><w:trHeight w:val="242" w:hRule="exact"/>"#;
+    let split = lined_table_below(
+        &[
+            (first, &[&p("c")]),
+            ("", &[&exact_lines(&["a", "a", "a", "b"])]),
+        ],
+        2800,
+        892,
+    );
+    let (c, upper, lower) = (p("c"), exact_lines(&["a", "a"]), exact_lines(&["a", "b"]));
+    let held = lined_table_below(
+        &[(first, &[&c]), ("", &[&upper]), ("", &[&lower])],
+        15840,
+        892,
+    );
+    let alone = lined_table_below(&[("", &[&upper]), ("", &[&lower])], 15840, 1194);
+    let foot = Length::from_twips(1194 + 480).unwrap();
+    let mut apart = false;
+    for target in crate::Target::all() {
+        let lines = tops_near(&held, target, foot);
+        assert_eq!(lines.len(), 1, "{target}");
+        assert_eq!(tops_near(&split, target, foot), lines, "{target}");
+        apart |= tops_near(&alone, target, foot) != lines;
+    }
+    assert!(apart);
 }

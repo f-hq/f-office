@@ -565,7 +565,7 @@ impl Layout<'_> {
                 let here = shape.part_slots(index, above);
                 let slots = &*here;
                 let border = Shape::top_part(slots);
-                self.split_cells(slots, merges, (top + border, row_limits))
+                self.split_row_cells(slots, merges, (top, border, row_limits))
             };
             if let Some((step, cap)) = next_legacy_fn_cap(&cells, &row_limits.fn_caps) {
                 self.output.end_trial(trial, false);
@@ -970,17 +970,33 @@ impl Layout<'_> {
         // The test asks only about the first break, so the later pages have no limit.
         let mut limits = PartLimits::fixed(limit, next, NO_LIMIT, self.notes_height());
         let mut cells = self
-            .split_cells(slots, merges, (top + border, &limits))
+            .split_row_cells(slots, merges, (top, border, &limits))
             .cells;
         if let Some((0, cap)) = next_legacy_fn_cap(&cells, &limits.fn_caps) {
             self.rewind(&mark);
             limits.set_cap(0, cap);
             cells = self
-                .split_cells(slots, merges, (top + border, &limits))
+                .split_row_cells(slots, merges, (top, border, &limits))
                 .cells;
         }
         self.rewind(&mark);
         keeps_lines(&cells)
+    }
+
+    /// Lays out the cells of a row at `top` with the top border `border` that splits, as
+    /// [`Self::split_cells`] does, with their text tops carrying the rests of the row's top
+    /// down its top border, as the cells of a row that does not split carry them.
+    fn split_row_cells(
+        &mut self,
+        slots: &[Slot],
+        merges: &Merges,
+        (top, border, limits): (Length, Length, &PartLimits),
+    ) -> SplitParts {
+        // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
+        let (_, outer) = self.start_row_twips(top, border);
+        let parts = self.split_cells(slots, merges, (top + border, limits));
+        self.table_twips.row = outer;
+        parts
     }
 
     /// `(page_index, same_page_column)` after advancing `step` columns/pages from the current

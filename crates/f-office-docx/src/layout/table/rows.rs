@@ -515,7 +515,7 @@ impl Layout<'_> {
     /// the row that holds the table, which [`Self::end_row_twips`] puts back. The rows of a
     /// table carry the cursor's twips rest down from the table's top, and its height rest with
     /// it.
-    fn start_row_twips(
+    pub(super) fn start_row_twips(
         &mut self,
         top: Length,
         border: Length,
