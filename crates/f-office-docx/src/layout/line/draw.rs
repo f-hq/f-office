@@ -326,6 +326,9 @@ impl Layout<'_> {
         let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
+        if has_bg {
+            self.record_equation_outer_backgrounds(line, &exact, origin, &mut line_marks);
+        }
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
         let trailing = self.trailing_space(line, (&exact, rtl), origin);
         let stretches = self.right_to_left_stretches(line, &exact, order, origin.mark);
@@ -1895,7 +1898,7 @@ impl Layout<'_> {
             return;
         };
         let span = (x, x + width);
-        let band = self.run_background_band(origin, origin.baseline, &face);
+        let band = self.run_background_band(None, origin, origin.baseline, &face);
         marks.push_background(face.background_fill(), span, band);
         if face.lines.under == crate::props::Underline::None {
             marks.break_underline();
@@ -1928,17 +1931,121 @@ impl Layout<'_> {
         })
     }
 
-    /// The `(top, bottom)` vertical band for a run's highlight or shading: the line's unified
-    /// band unless the run is vertically shifted by `centered_middle` or has no line band.
+    /// Emits full-equation outer backgrounds for any `m:oMath` on `line` whose first top-level
+    /// item carries run shading or highlight. Painted before per-run backgrounds so inner run
+    /// highlights and shadings layer cleanly on top.
+    fn record_equation_outer_backgrounds(
+        &self,
+        line: &Line,
+        exact: &[(Length, Length)],
+        origin: &Origin,
+        marks: &mut rules::LineMarks,
+    ) {
+        let Some(band) = origin.highlight_band else {
+            return;
+        };
+        let faces = self.shaper.faces();
+        let mut active: Option<(crate::props::ShadingFill, Length, Length, bool)> = None;
+        let mut flush = |slot: &mut Option<(crate::props::ShadingFill, Length, Length, bool)>| {
+            if let Some((fill, start, end, _)) = slot.take()
+                && end > start
+            {
+                marks.push_background(Some(fill), (start, end), band);
+                marks.break_all();
+            }
+        };
+        for (placed, &(x, _)) in line.placed.iter().zip(exact) {
+            match placed.piece {
+                Piece::Glyph(glyph) => {
+                    let Some(face) = faces.get(glyph.face) else {
+                        flush(&mut active);
+                        continue;
+                    };
+                    let end = x + placed.advance;
+                    match face.math.outer {
+                        crate::props::EquationOuter::FirstItem => {
+                            if active.is_some_and(|(_, _, _, seen_following)| seen_following) {
+                                flush(&mut active);
+                            }
+                            if let Some((_, start, max_end, _)) = active.as_mut() {
+                                *start = (*start).min(x);
+                                *max_end = (*max_end).max(end);
+                            } else if let Some(fill) = face.background_fill() {
+                                active = Some((fill, x, end, false));
+                            }
+                        }
+                        crate::props::EquationOuter::Following => {
+                            if let Some((_, start, max_end, seen_following)) = active.as_mut() {
+                                *start = (*start).min(x);
+                                *max_end = (*max_end).max(end);
+                                *seen_following = true;
+                            }
+                        }
+                        crate::props::EquationOuter::None => flush(&mut active),
+                    }
+                }
+                Piece::BorderPad(pad) => {
+                    if let Some((_, start, max_end, _)) = active.as_mut() {
+                        *start = (*start).min(x);
+                        *max_end = (*max_end).max(x + pad);
+                    }
+                }
+                Piece::Bar { width, .. } | Piece::Vinculum { width, .. } => {
+                    if let Some((_, start, max_end, _)) = active.as_mut() {
+                        *start = (*start).min(x);
+                        *max_end = (*max_end).max(x + width);
+                    }
+                }
+                Piece::Shift(_) | Piece::Diagonal { .. } | Piece::Strut(_) => {}
+                _ => flush(&mut active),
+            }
+        }
+        flush(&mut active);
+    }
+
+    /// Tight glyph-ink vertical `(top, bottom)` band of a math run, snapped to whole device dots
+    /// around the run's drawn baseline and always including the baseline itself.
+    fn math_run_ink_band(
+        &self,
+        run: &RunBuilder,
+        face: &Face,
+        baseline: Length,
+    ) -> Option<(Length, Length)> {
+        let mut low = Length::ZERO;
+        let mut high = Length::ZERO;
+        let mut any = false;
+        for glyph in &run.glyphs {
+            if let Some((g_low, g_high)) = self.shaper.glyph_ink_dots(run.face, glyph.id) {
+                low = low.min(g_low);
+                high = high.max(g_high);
+                any = true;
+            }
+        }
+        if !any {
+            return None;
+        }
+        let glyph_baseline = baseline - self.device.face_rise(face);
+        Some((glyph_baseline - high, glyph_baseline - low))
+    }
+
+    /// The `(top, bottom)` vertical band for a run's highlight or shading: tight glyph-ink band
+    /// for runs inside an `m:oMath` equation, or the line's unified band unless the run is
+    /// vertically shifted by `centered_middle` or has no line band.
     fn run_background_band(
         &self,
+        run: Option<&RunBuilder>,
         origin: &Origin,
         baseline: Length,
         face: &Face,
     ) -> (Length, Length) {
-        if self.centered_middle.is_none()
-            && let Some((mut top, mut bottom)) = origin.highlight_band
-        {
+        let base_band = if face.math.in_equation {
+            run.and_then(|run| self.math_run_ink_band(run, face, baseline))
+        } else if self.centered_middle.is_none() {
+            origin.highlight_band
+        } else {
+            None
+        };
+        if let Some((mut top, mut bottom)) = base_band {
             if face.background_source != crate::text::BackgroundSource::Highlight
                 && let Some(id) = face.border_spec
                 && let Some(border) = self.shaper.run_border(id)
@@ -2539,36 +2646,64 @@ impl Layout<'_> {
         let Some(marked) = marked else {
             return;
         };
-        let band = self.run_background_band(origin, baseline, face);
+        let band = self.run_background_band(Some(run), origin, baseline, face);
         marks.push_background(face.background_fill(), marked, band);
         if let Some(span) = run.span()
             && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
-            let descent = self.device.ceil(face.descent());
-            let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-            let raised = if face.ruby_guide.is_guide() {
-                self.device.dots(
-                    self.device
-                        .count(face.raised, crate::grid::Rounding::TowardZero),
-                )
+            let seg = if face.math.in_equation {
+                let horiz_pad = self.device.snap(
+                    crate::layout::paragraph::box_corners::math_run_border_pad(border),
+                );
+                let (top, bottom) =
+                    if face.math.outer == crate::props::EquationOuter::FirstItem
+                        && let Some(line_band) = origin.highlight_band
+                    {
+                        line_band
+                    } else {
+                        self.math_run_ink_band(run, face, baseline)
+                            .unwrap_or((baseline - face.ascent(), baseline + face.descent()))
+                    };
+                rules::RunBorderSeg {
+                    id,
+                    border,
+                    span,
+                    top,
+                    bottom,
+                    horiz_pad,
+                    vert_pad: Length::ZERO,
+                    clamp: None,
+                }
             } else {
-                self.device.shift_dots(face.raised)
+                let descent = self.device.ceil(face.descent());
+                let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
+                let raised = if face.ruby_guide.is_guide() {
+                    self.device.dots(
+                        self.device
+                            .count(face.raised, crate::grid::Rounding::TowardZero),
+                    )
+                } else {
+                    self.device.shift_dots(face.raised)
+                };
+                let above =
+                    (ascent + raised + self.device.snap(face.shadow_room.above)).max(Length::ZERO);
+                let below =
+                    (descent - raised + self.device.snap(face.shadow_room.below)).max(Length::ZERO);
+                let pad =
+                    crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
+                rules::RunBorderSeg {
+                    id,
+                    border,
+                    span,
+                    top: baseline - above,
+                    bottom: baseline + below,
+                    horiz_pad: pad,
+                    vert_pad: pad,
+                    clamp: origin.highlight_band,
+                }
             };
-            let above =
-                (ascent + raised + self.device.snap(face.shadow_room.above)).max(Length::ZERO);
-            let below =
-                (descent - raised + self.device.snap(face.shadow_room.below)).max(Length::ZERO);
-            let top = baseline - above;
-            let bottom = baseline + below;
-            marks.push_run_border(rules::RunBorderSeg {
-                id,
-                border,
-                span,
-                top,
-                bottom,
-                clamp: origin.highlight_band,
-            });
+            marks.push_run_border(seg);
         } else {
             marks.break_run_border();
         }

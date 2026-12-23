@@ -3154,12 +3154,14 @@ impl Layout<'_> {
         if !decisions::grows_delimiters(&self.context.quirks) {
             if matches!(mark, GrownMark::SpaceBefore | GrownMark::SpaceAfter) {
                 self.measure_pending(pending.take(), pieces);
+                self.close_math_border(pieces);
                 let last = pieces.len().checked_sub(1);
                 grown_delimiters::hide(pieces, last);
             }
             return;
         }
         self.measure_pending(pending.take(), pieces);
+        self.close_math_border(pieces);
         grown_delimiters::mark(
             (&mut self.shaper, self.device),
             (grown, pieces),
@@ -3214,6 +3216,7 @@ impl Layout<'_> {
         mark: crate::body::RubyMark,
     ) {
         self.measure_pending(pending, &mut out.pieces);
+        self.close_math_border(&mut out.pieces);
         rubies::mark(&mut out.open_ruby, (&mut out.pieces, &mut out.rubies), mark);
     }
 
@@ -3224,6 +3227,7 @@ impl Layout<'_> {
         mark: crate::body::OverstrikeMark,
     ) {
         self.measure_pending(pending, &mut out.pieces);
+        self.close_math_border(&mut out.pieces);
         overstrike::mark(
             &mut out.open_overstrike,
             (&mut out.pieces, &mut out.overstrikes),
@@ -3239,7 +3243,11 @@ impl Layout<'_> {
         (word_wrap_off_balance, para_bidi): (bool, bool),
         features: &mut RunFeatures,
     ) -> MeasuredRuns {
-        let (mut out, saved_kern_run) = (MeasuredRuns::default(), self.last_kern_run.take());
+        let (mut out, saved_kern_run, saved_math_border) = (
+            MeasuredRuns::default(),
+            self.last_kern_run.take(),
+            self.math_border.take(),
+        );
         let (mut pending, mut equation_edges) = (None::<Pending>, EquationEdges::default());
         let (mut stacks, mut grown, mut structures) =
             (Vec::new(), Grown::default(), OpenStructures::default());
@@ -3292,6 +3300,7 @@ impl Layout<'_> {
                     }
                     (Content::Stack(mark), _) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
+                        self.close_math_border(&mut out.pieces);
                         self.measure_stack(*mark, &props, (&mut stacks, &mut out.pieces));
                     }
                     (Content::Grown(mark), _) => {
@@ -3307,6 +3316,7 @@ impl Layout<'_> {
                     }
                     (content, _) if is_math_structure(content) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
+                        self.close_math_border(&mut out.pieces);
                         structures.mark(
                             (&mut self.shaper, self.device, &self.context.quirks),
                             &mut out.pieces,
@@ -3339,6 +3349,7 @@ impl Layout<'_> {
             &mut equation_edges,
         );
         self.last_kern_run = saved_kern_run;
+        self.math_border = saved_math_border;
         out
     }
 
@@ -3429,6 +3440,9 @@ impl Layout<'_> {
         }
         *tab_prefix = None;
         self.measure_pending(pending.take(), pieces);
+        if !entering {
+            self.close_math_border(pieces);
+        }
         if entering {
             edges.start = pieces.len();
             if edges.slots.last() == Some(&pieces.len()) {
@@ -3454,6 +3468,7 @@ impl Layout<'_> {
         (pending, pieces): (&mut Option<Pending>, &mut Vec<Piece>),
     ) {
         self.measure_pending(pending.take(), pieces);
+        self.close_math_border(pieces);
         if !pieces.is_empty() && self.marks_anchor(drawing) {
             pieces.push(Piece::Anchor(*drawings));
         }
@@ -3471,6 +3486,7 @@ impl Layout<'_> {
         equation_edges: &mut EquationEdges,
     ) {
         self.measure_pending(pending, &mut out.pieces);
+        self.close_math_border(&mut out.pieces);
         let shaper = &self.shaper;
         decisions::correct_equation_end(&self.context.quirks, || {
             close_equation_end(shaper, &mut out.pieces);
@@ -3648,8 +3664,10 @@ impl Layout<'_> {
         }
     }
 
-    /// Attaches `(RunBorderIndex, horizontal_pad)` to every glyph whose face carries a character
-    /// border (`Face::border_spec`). Fast-paths out with zero work when no run border is interned.
+    /// Attaches `(RunBorderIndex, horizontal_pad)` to every non-equation glyph whose face carries
+    /// a character border (`Face::border_spec`). Equation glyphs already have their
+    /// `Piece::BorderPad` pieces emitted during measurement before structure sizing. Fast-paths
+    /// out with zero work when no run border is interned.
     fn attach_run_borders(&self, pieces: &mut [Piece]) {
         if !self.shaper.has_run_borders() {
             return;
@@ -3657,13 +3675,69 @@ impl Layout<'_> {
         let faces = self.shaper.faces();
         for piece in pieces {
             if let Piece::Glyph(g) = piece
-                && let Some(id) = faces.get(g.face).and_then(|f| f.border_spec)
+                && let Some(face) = faces.get(g.face)
+                && !face.math.in_equation
+                && let Some(id) = face.border_spec
                 && let Some(border) = self.shaper.run_border(id)
             {
                 let pad = super::paragraph::box_corners::run_border_pad(&self.device, border);
                 g.run_border = Some((id, pad));
             }
         }
+    }
+
+    /// Closes any active equation character border by pushing its trailing [`Piece::BorderPad`].
+    fn close_math_border(&mut self, pieces: &mut Vec<Piece>) {
+        if let Some((_, pad)) = self.math_border.take()
+            && pad > Length::ZERO
+        {
+            pieces.push(Piece::BorderPad(pad));
+        }
+    }
+
+    /// Transitions the active equation character border around newly measured math glyphs
+    /// starting at `start`, inserting opening and closing [`Piece::BorderPad`] pieces at `start`
+    /// so enclosing math structures include border widths when sizing their parts.
+    fn step_math_border(&mut self, pieces: &mut Vec<Piece>, start: usize) {
+        if self.math_border.is_none() && !self.shaper.has_run_borders() {
+            return;
+        }
+        let Some(first_glyph) = pieces.get(start..).and_then(|slice| {
+            slice.iter().find_map(|piece| match piece {
+                Piece::Glyph(glyph) => Some(glyph),
+                _ => None,
+            })
+        }) else {
+            return;
+        };
+        let next = self
+            .shaper
+            .faces()
+            .get(first_glyph.face)
+            .and_then(|face| face.border_spec)
+            .and_then(|id| {
+                let border = self.shaper.run_border(id)?;
+                Some((
+                    id,
+                    super::paragraph::box_corners::math_run_border_pad(border),
+                ))
+            });
+        if self.math_border == next {
+            return;
+        }
+        let mut insert_at = start;
+        if let Some((_, old_pad)) = self.math_border.take()
+            && old_pad > Length::ZERO
+        {
+            pieces.insert(insert_at, Piece::BorderPad(old_pad));
+            insert_at += 1;
+        }
+        if let Some((_, new_pad)) = next
+            && new_pad > Length::ZERO
+        {
+            pieces.insert(insert_at, Piece::BorderPad(new_pad));
+        }
+        self.math_border = next;
     }
 
     /// Flushes any pending text at a `FORMDROPDOWN` entry boundary, recording where its glyphs
@@ -3729,6 +3803,7 @@ impl Layout<'_> {
     ) {
         if decisions::ends_text(&self.context.quirks, content) {
             self.measure_pending(pending.take(), pieces);
+            self.close_math_border(pieces);
             self.shaper.reset_sticky_ea_fallback();
         }
         let in_header_or_footer = self.story.as_ref().is_some_and(|story| {
@@ -3897,6 +3972,9 @@ impl Layout<'_> {
             return;
         };
         let context = ShapeContext::new(&before, &after);
+        if props.math.is_none() {
+            self.close_math_border(pieces);
+        }
         let start = pieces.len();
         let is_fit_text = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
         if is_fit_text {
@@ -3969,6 +4047,9 @@ impl Layout<'_> {
             props.uses_complex_formatting(),
         );
         self.mark_horizontal(&props, pieces.get_mut(start..).unwrap_or_default());
+        if props.math.is_some() {
+            self.step_math_border(pieces, start);
+        }
     }
 
     /// Marks `pieces`, the text of a run with the properties `props`, as a horizontal run that

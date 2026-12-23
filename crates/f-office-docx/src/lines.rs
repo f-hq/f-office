@@ -5430,15 +5430,25 @@ fn close_line_borders(line: &mut Line) {
         Some(Piece::Glyph(g)) => g.run_border.filter(|(_, pad)| *pad > Length::ZERO),
         _ => None,
     };
-    let mut removed_width = Length::ZERO;
-    let mut idx = after;
-    while let Some(placed) = line.placed.get_mut(idx) {
-        if let Piece::BorderPad(w) = placed.piece {
-            removed_width += w;
-            line.placed.remove(idx);
-        } else {
-            placed.x -= removed_width;
-            idx += 1;
+    let strip_after_pads = trailing_border.is_some()
+        || line
+            .placed
+            .get(after..)
+            .is_some_and(|rest| {
+                rest.iter()
+                    .any(|p| matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some()))
+            });
+    if strip_after_pads {
+        let mut removed_width = Length::ZERO;
+        let mut idx = after;
+        while let Some(placed) = line.placed.get_mut(idx) {
+            if let Piece::BorderPad(w) = placed.piece {
+                removed_width += w;
+                line.placed.remove(idx);
+            } else {
+                placed.x -= removed_width;
+                idx += 1;
+            }
         }
     }
     if let Some((_, pad)) = trailing_border

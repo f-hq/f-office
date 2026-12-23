@@ -980,6 +980,22 @@ pub struct MathScript {
     outermost: OutermostStructure,
     /// Additional script-level reductions from `<m:argPr><m:argSz m:val="-1"|"-2"/>`.
     arg_sz_drop: u8,
+    /// Role of this run in an equation whose first top-level item carries shading, highlight,
+    /// or a character border.
+    outer: EquationOuter,
+}
+
+/// Role of a run inside an `m:oMath` equation whose first top-level item carries shading,
+/// highlight, or a character border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum EquationOuter {
+    /// Not part of an equation whose first top-level item carries a background or border.
+    #[default]
+    None,
+    /// Part of the first top-level item of an `m:oMath` carrying a background or border.
+    FirstItem,
+    /// A subsequent run in an `m:oMath` whose first top-level item carries a background or border.
+    Following,
 }
 
 /// Role of a base-height delimiter character (`m:d` begin, end, or separator character).
@@ -1048,6 +1064,18 @@ impl MathScript {
     #[must_use]
     pub fn is_nary(self) -> bool {
         self.nary
+    }
+
+    /// Sets this run's equation outer-box role (`EquationOuter`).
+    #[must_use]
+    pub(crate) const fn with_outer(self, outer: EquationOuter) -> Self {
+        Self { outer, ..self }
+    }
+
+    /// This run's equation outer-box role (`EquationOuter`).
+    #[must_use]
+    pub(crate) const fn outer(self) -> EquationOuter {
+        self.outer
     }
 
     /// The same part, for a run that draws `ch` with the middle of its glyph's ink on the math

@@ -2733,16 +2733,24 @@ impl<'a> Shaper<'a> {
     /// whole dots from the ink of its element.
     #[must_use]
     pub fn ink_dots(&self, glyph: &Glyph) -> Option<(Length, Length)> {
-        self.measured_ink(glyph, |face, (low, high)| {
-            let em = i128::from(face.metrics.units_per_em.max(1));
-            let size = i128::from(face.size.units());
-            let dot = self.settings.dot;
-            let at = |units: i64| {
-                dot.count_exact(size * i128::from(units), em)
-                    .map_or_else(|| face.scale(units), |dots| dot.dots(dots))
-            };
-            (at(low), at(high))
-        })
+        self.glyph_ink_dots(glyph.face, glyph.id)
+    }
+
+    /// As [`Self::ink_dots`], looked up directly by resolved [`FaceIndex`] and glyph ID.
+    #[must_use]
+    pub(crate) fn glyph_ink_dots(&self, face_index: FaceIndex, id: u32) -> Option<(Length, Length)> {
+        let face = self.faces().get(face_index)?;
+        let (low, high) = self.font_ink(face.font, id)?;
+        let em = i128::from(face.metrics.units_per_em.max(1));
+        let size = i128::from(face.size.units());
+        let dot = self.settings.dot;
+        let at = |units: i64| {
+            dot.count_exact(size * i128::from(units), em)
+                .map_or_else(|| face.scale(units), |dots| dot.dots(dots))
+        };
+        face.math
+            .room_limit
+            .of((at(i64::from(low)), at(i64::from(high))))
     }
 
     /// The ink of `glyph` as `measure` takes it from its face and the ink's lowest and highest
@@ -3416,7 +3424,12 @@ impl<'a> Shaper<'a> {
         face.background_pattern = (!has_highlight).then_some(props.shading_pattern).flatten();
         let (border, border_room, border_spec) = self.face_run_border(props);
         face.border = border;
-        face.border_room = border_room;
+        // Character borders inside an equation (`m:oMath`) do not expand line ascent/descent.
+        face.border_room = if props.math.is_some() {
+            Length::ZERO
+        } else {
+            border_room
+        };
         face.border_spec = border_spec;
         face.lines.under_color = props.underline_color.and_then(crate::props::Color::rgb);
         face.text_fill = text_fill;
@@ -5099,7 +5112,11 @@ impl<'a> Shaper<'a> {
         } else {
             r.size
         };
-        if (l.font == r.font && l.size != right_size) || right.part || r.math_symbol.is_some() {
+        if (l.font == r.font && l.size != right_size)
+            || right.part
+            || r.math_symbol.is_some()
+            || l.border_spec != r.border_spec
+        {
             return;
         }
         let Some(correction) = self.trailing_italic_correction(left) else {
@@ -5956,6 +5973,10 @@ impl<'a> Shaper<'a> {
             } else {
                 face::MathRole::Plain
             },
+            in_equation: props.math.is_some(),
+            outer: props
+                .math_script
+                .map_or(crate::props::EquationOuter::None, crate::props::MathScript::outer),
             in_fraction,
             large: props
                 .math_script
