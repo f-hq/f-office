@@ -8889,44 +8889,41 @@ fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
     use crate::quirks::{ChartBlankPoints, ChartPlotArea, ChartStyleLook};
     use crate::reader::settings::PlotRules;
 
+    let pts_xml = |items: &[&str]| -> String {
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+            .collect()
+    };
     let read_cols = |fwd: &str, bwd: &str, ln_inner: &str| {
+        let ser_body = format!(
+            r#"<c:spPr><a:solidFill><a:srgbClr val="5B9BD5"/></a:solidFill></c:spPr>
+            <c:trendline>
+              <c:spPr><a:ln w="19050">{ln_inner}</a:ln></c:spPr>
+              <c:trendlineType val="linear"/>
+              <c:forward val="{fwd}"/><c:backward val="{bwd}"/>
+              <c:dispRSqr val="0"/><c:dispEq val="0"/>
+              <c:trendlineLbl><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
+                <a:pPr><a:defRPr sz="1400"><a:latin typeface="Arial"/></a:defRPr></a:pPr>
+              </a:p></c:txPr></c:trendlineLbl>
+            </c:trendline>"#
+        );
+        let cats = pts_xml(&["C1", "C2", "C3", "C4"]);
+        let vals = pts_xml(&["12", "20", "28", "36"]);
         let xml = format!(
             r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-              <c:style val="2"/>
-              <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+              <c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
                 <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
-                  <c:ser><c:idx val="0"/><c:order val="0"/>
-                    <c:tx><c:v>S1</c:v></c:tx>
-                    <c:spPr><a:solidFill><a:srgbClr val="5B9BD5"/></a:solidFill></c:spPr>
-                    <c:trendline>
-                      <c:spPr><a:ln w="19050">{ln_inner}</a:ln></c:spPr>
-                      <c:trendlineType val="linear"/>
-                      <c:forward val="{fwd}"/><c:backward val="{bwd}"/>
-                      <c:dispRSqr val="0"/><c:dispEq val="0"/>
-                      <c:trendlineLbl><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
-                        <a:pPr><a:defRPr sz="1400"><a:latin typeface="Arial"/></a:defRPr></a:pPr>
-                      </a:p></c:txPr></c:trendlineLbl>
-                    </c:trendline>
-                    <c:cat><c:strLit><c:ptCount val="4"/>
-                      <c:pt idx="0"><c:v>C1</c:v></c:pt>
-                      <c:pt idx="1"><c:v>C2</c:v></c:pt>
-                      <c:pt idx="2"><c:v>C3</c:v></c:pt>
-                      <c:pt idx="3"><c:v>C4</c:v></c:pt>
-                    </c:strLit></c:cat>
-                    <c:val><c:numLit><c:ptCount val="4"/>
-                      <c:pt idx="0"><c:v>12</c:v></c:pt>
-                      <c:pt idx="1"><c:v>20</c:v></c:pt>
-                      <c:pt idx="2"><c:v>28</c:v></c:pt>
-                      <c:pt idx="3"><c:v>36</c:v></c:pt>
-                    </c:numLit></c:val>
-                  </c:ser>
-                  <c:axId val="10"/><c:axId val="20"/>
+                  <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>S1</c:v></c:tx>{ser_body}
+                    <c:cat><c:strLit><c:ptCount val="4"/>{cats}</c:strLit></c:cat>
+                    <c:val><c:numLit><c:ptCount val="4"/>{vals}</c:numLit></c:val>
+                  </c:ser><c:axId val="10"/><c:axId val="20"/>
                 </c:barChart>
                 <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
                 <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
-              </c:plotArea></c:chart>
-            </c:chartSpace>"#
+              </c:plotArea></c:chart></c:chartSpace>"#
         );
         let doc = parse(&xml);
         super::read(

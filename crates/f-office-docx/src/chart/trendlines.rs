@@ -539,19 +539,22 @@ pub(super) fn extra_forecast_categories(
     let bwd = trendlines
         .iter()
         .flatten()
-        .map(|tl| decimal_floor_usize(tl.backward))
+        .map(|tl| decimal_forecast_slots(tl.backward, false))
         .max()
         .unwrap_or(0);
     let fwd = trendlines
         .iter()
         .flatten()
-        .map(|tl| decimal_round_half_down_usize(tl.forward))
+        .map(|tl| decimal_forecast_slots(tl.forward, true))
         .max()
         .unwrap_or(0);
     (bwd, fwd)
 }
 
-fn decimal_floor_usize(d: Decimal) -> usize {
+/// Converts a non-negative forecast decimal to extra category slots: `floor(d)` when
+/// `round_half_down` is `false` (`<c:backward>`), or `ceil(max(0, d - 0.5))` when `true`
+/// (`<c:forward>`).
+fn decimal_forecast_slots(d: Decimal, round_half_down: bool) -> usize {
     if d.digits <= 0 {
         return 0;
     }
@@ -572,37 +575,15 @@ fn decimal_floor_usize(d: Decimal) -> usize {
         else {
             return 0;
         };
-        digits / pow
-    };
-    usize::try_from(whole).unwrap_or(0)
-}
-
-fn decimal_round_half_down_usize(d: Decimal) -> usize {
-    if d.digits <= 0 {
-        return 0;
-    }
-    let digits = i128::from(d.digits);
-    let ten = i128::from(TENTHS);
-    let whole = if d.exponent >= 0 {
-        let Some(pow) = u32::try_from(d.exponent)
-            .ok()
-            .and_then(|e| ten.checked_pow(e))
-        else {
-            return 0;
-        };
-        digits.saturating_mul(pow)
-    } else {
-        let Some(pow) = u32::try_from(-d.exponent)
-            .ok()
-            .and_then(|e| ten.checked_pow(e))
-        else {
-            return 0;
-        };
-        let half = pow / 2;
-        if digits <= half {
-            0
+        if round_half_down {
+            let half = pow / 2;
+            if digits <= half {
+                0
+            } else {
+                (digits - half + pow - 1) / pow
+            }
         } else {
-            (digits - half + pow - 1) / pow
+            digits / pow
         }
     };
     usize::try_from(whole).unwrap_or(0)
