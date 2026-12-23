@@ -1034,7 +1034,7 @@ impl Layout<'_> {
     /// `rest`, or, where its minimum sets that height, its text's ascent and descent. Where the
     /// target rounds the ascent and the descent apart and the minimum is taller than the steps,
     /// the text's rounded ascent and descent stand centered between the dots of its exact top
-    /// and bottom.
+    /// and bottom, and never end below the dot of the bottom of the minimum and the space after.
     fn on_grid_at_least(
         &self,
         min: Length,
@@ -1074,19 +1074,21 @@ impl Layout<'_> {
         let text_top = self
             .device
             .dots(nearest_dots(&self.device, min_parts - steps + extra));
-        let text_bottom = self.device.dots(
-            nearest_dots(&self.device, min_parts + after_parts)
-                - nearest_dots(&self.device, extra + after_parts),
-        );
+        let box_bottom = nearest_dots(&self.device, min_parts + after_parts);
+        let text_bottom = self
+            .device
+            .dots(box_bottom - nearest_dots(&self.device, extra + after_parts));
         // The rounded ascent and descent stand centered between the dots of the text's exact
         // top and bottom: half of the dots that they leave free goes above them, a half dot
-        // down the page.
+        // down the page, but the rounded descent never ends below the dot of the bottom of the
+        // minimum and the space after.
         let above = self.device.snap(ascent);
-        let free = self.device.count(
-            text_bottom - text_top - above - self.device.snap(descent),
-            Rounding::HalfUp,
-        );
-        let baseline = text_top + above + self.device.dots((free + 1).div_euclid(2));
+        let below = self.device.snap(descent);
+        let free = self
+            .device
+            .count(text_bottom - text_top - above - below, Rounding::HalfUp);
+        let baseline = (text_top + above + self.device.dots((free + 1).div_euclid(2)))
+            .min(self.device.dots(box_bottom) - below);
         let steps_band = steps_band.map(|_| StepsBand {
             above: baseline - text_top,
             height: self.device.dots(nearest_dots(&self.device, min_parts)),
