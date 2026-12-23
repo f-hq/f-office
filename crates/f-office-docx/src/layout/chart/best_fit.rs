@@ -475,11 +475,33 @@ fn anchor_3d(
     plane: TopPlane,
     (screen, exp, qc): (Offset, Offset, Offset),
     (out, side, edges, half): (Direction, Direction, [Direction; 2], Direction),
-    (whole, dqs): (HalfBox, &[Offset]),
+    (text, dqs): (&Text, &[Offset]),
 ) -> Option<Offset> {
     if half.x <= 0 {
-        let near_x = screen.x - out.x.signum() * whole.across;
-        let near_y = screen.y - out.y.signum() * whole.down;
+        let near_pt = |center: Offset, line: HalfBox| {
+            center.moved(
+                -out.x.signum() * line.across,
+                -out.y.signum() * line.down,
+            )
+        };
+        let least = text
+            .lines
+            .iter()
+            .map(|&(center, line)| near_pt(center, line).along_direction(out))
+            .min()
+            .unwrap_or(0);
+        let (mut sum_x, mut sum_y, mut count) = (0_i128, 0_i128, 0_i128);
+        for &(center, line) in &text.lines {
+            let pt = near_pt(center, line);
+            if pt.along_direction(out) == least {
+                sum_x += pt.x;
+                sum_y += pt.y;
+                count += 1;
+            }
+        }
+        let count = count.max(1);
+        let near_x = screen.x + fixed::rounded(sum_x, count);
+        let near_y = screen.y + fixed::rounded(sum_y, count);
         let pt = plane.unproject(near_x, near_y)?;
         return Some(Offset {
             x: pt.x - exp.x - qc.x,
@@ -527,13 +549,13 @@ fn max_reach_in_circle(
 }
 
 /// Solves inside-slice best-fit placement on the 3-D pie's top face by iterating the unprojected
-/// screen-space whole-box corners against the slice edges and the inner rim
+/// screen-space per-line box corners against the slice edges and the inner rim
 /// `1 - CHART_PIE_INNER_END_GAP`.
 fn inside_3d(
     plane: TopPlane,
     (bisector, swing): (i64, i64),
     exp: Offset,
-    whole: HalfBox,
+    text: &Text,
 ) -> Option<Point> {
     let half_swing = swing / 2;
     let out = Direction::at(bisector);
@@ -546,27 +568,29 @@ fn inside_3d(
     let (gap_num, gap_den) = CHART_PIE_INNER_END_GAP;
     let r_eff = TOP_UNIT - fixed::rounded(i128::from(gap_num) * TOP_UNIT, i128::from(gap_den));
     let mut qc = Offset::along(out, fixed::rounded(r_eff, 2));
-    let corners = [
-        (-whole.across, -whole.down),
-        (whole.across, -whole.down),
-        (-whole.across, whole.down),
-        (whole.across, whole.down),
-    ];
+    let mut corners = Vec::with_capacity(text.lines.len() * 4);
+    for &(center, line) in &text.lines {
+        corners.push((center.x - line.across, center.y - line.down));
+        corners.push((center.x + line.across, center.y - line.down));
+        corners.push((center.x - line.across, center.y + line.down));
+        corners.push((center.x + line.across, center.y + line.down));
+    }
+    let mut dqs = Vec::with_capacity(corners.len());
     for _ in 0..CHART_PIE_3D_BEST_FIT_STEPS {
         let screen = plane.project(qc.x + exp.x, qc.y + exp.y)?;
-        let mut dqs = [Offset { x: 0, y: 0 }; 4];
-        for (slot, (dx, dy)) in dqs.iter_mut().zip(corners) {
+        dqs.clear();
+        for &(dx, dy) in &corners {
             let pt = plane.unproject(screen.x + dx, screen.y + dy)?;
-            *slot = Offset {
+            dqs.push(Offset {
                 x: pt.x - exp.x - qc.x,
                 y: pt.y - exp.y - qc.y,
-            };
+            });
         }
         let anchor = anchor_3d(
             plane,
             (screen, exp, qc),
             (out, side, edges, half),
-            (whole, &dqs),
+            (text, &dqs),
         )?;
         let reach = max_reach_in_circle(out, anchor, &dqs, r_eff)?;
         let next = Offset::along(out, reach).moved(-anchor.x, -anchor.y);
@@ -658,7 +682,7 @@ pub(super) fn best_fit_3d_classified(
         out,
         fixed::rounded(i128::from(explosion) * TOP_UNIT, i128::from(PERCENT)),
     );
-    if let Some(point) = inside_3d(plane, (bisector, swing), exp, text.whole) {
+    if let Some(point) = inside_3d(plane, (bisector, swing), exp, &text) {
         Some(BestFitPlace::Inside(point))
     } else {
         Some(BestFitPlace::Outside(outside_3d(
