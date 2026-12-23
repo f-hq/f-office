@@ -99,6 +99,10 @@ pub(in crate::layout) struct LineBox {
 /// where its text lies in them for its band ([`StepsBand`]).
 type GridLine = (Length, Length, Option<GridPlace>, Option<StepsBand>);
 
+/// Where a line lies in the steps of a line grid ([`GridPlace`]) and where its text lies in them
+/// for its band ([`StepsBand`]).
+type StepsPlaces = (Option<GridPlace>, Option<StepsBand>);
+
 /// Where the single text of a line of a line grid lies in its steps, for the band of its run
 /// highlights and run shading ([`LineBox::steps_band`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -603,7 +607,6 @@ impl Layout<'_> {
             ),
         );
         let whole_valid = whole.is_some() && !em_changed;
-        let steps_band = steps_band.filter(|_| !em_changed);
         self.assemble_line_box(
             line,
             props,
@@ -616,7 +619,7 @@ impl Layout<'_> {
                 text_height,
                 baseline,
                 rest,
-                (grid_place, steps_band),
+                (grid_place, steps_band.filter(|_| !em_changed)),
                 fit_room,
                 turned_descent,
             ),
@@ -644,7 +647,7 @@ impl Layout<'_> {
             Length,
             Length,
             i64,
-            (Option<GridPlace>, Option<StepsBand>),
+            StepsPlaces,
             Length,
             Length,
         ),

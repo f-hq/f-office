@@ -2820,7 +2820,7 @@ impl Layout<'_> {
             .map(|line| self.line_box_of(line, (mark_face, true), props));
         let bottom_inner = bottom.map(|border| {
             let entry = self.open_box_line();
-            let inner = self.bottom_border(props, border, last, last_above);
+            let inner = self.bottom_border(props, border, last.as_ref(), last_above);
             let drawn = entry.map(|(entry, first)| DrawnLine {
                 entry,
                 places: (first, self.items.len()),
@@ -3913,7 +3913,7 @@ impl Layout<'_> {
         &mut self,
         props: &ParaProps,
         border: Border,
-        last: Option<super::line::height::LineBox>,
+        last: Option<&super::line::height::LineBox>,
         last_above: Length,
     ) -> Length {
         let above = self.y;
@@ -3929,12 +3929,12 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
-            self.bottom_line_from_text_edge(&size, props, border, (Length::ZERO, after, last_above))
+            self.bottom_line_from_text_edge(size, props, border, (Length::ZERO, after, last_above))
         } else if let Some(size) = multiple {
             // The space after that follows the line joins the border's width and space.
             let after = self.kept_after(props, true);
             self.bottom_line_from_text_edge(
-                &size,
+                size,
                 props,
                 border,
                 (size.multiple_extra(), after, last_above),
