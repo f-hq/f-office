@@ -171,6 +171,16 @@ impl SpanConstraint {
         }
         Some(span_w)
     }
+
+    /// What the spanning cell asks for: twips where it asks for them, else a percent, else
+    /// nothing.
+    fn ask(&self) -> SpanAsk {
+        match (self.dxa, self.pct) {
+            (Some(_), _) => SpanAsk::Twips,
+            (None, Some(_)) => SpanAsk::Percent,
+            (None, None) => SpanAsk::Nothing,
+        }
+    }
 }
 
 /// Raw single-column observations and multi-column span constraints scanned from table rows.
@@ -1706,26 +1716,7 @@ fn propagate_span_bounds(
     span_least: impl Fn(Length) -> SpanLeast,
     span_text: impl Fn(SpanAsk) -> SpanText,
 ) {
-    for sc in multi_spans {
-        if sc.dxa.is_none()
-            && sc.pct.is_none()
-            && let Some(pre) = pre_pct.as_deref_mut()
-            && scale_mixed_pct_span(specs, pre, *sc, sc.max)
-        {
-            continue;
-        }
-        let ask = match (sc.dxa, sc.pct) {
-            (Some(_), _) => SpanAsk::Twips,
-            (None, Some(_)) => SpanAsk::Percent,
-            (None, None) => SpanAsk::Nothing,
-        };
-        match span_text(ask) {
-            SpanText::Nowhere => {}
-            text @ (SpanText::Grows | SpanText::GrowsAsked) => {
-                propagate_one_span_max(specs, *sc, text);
-            }
-        }
-    }
+    propagate_span_maxes(specs, multi_spans, pre_pct.as_deref_mut(), span_text);
     let raw_mins: Vec<Length> = specs.iter().map(|s| s.min).collect();
     for spec in specs.iter_mut() {
         if spec.min == Length::ZERO
@@ -1743,6 +1734,32 @@ fn propagate_span_bounds(
     for &sc in multi_spans {
         if !settles_span_least(specs, &raw_mins, sc, &span_least) {
             propagate_one_span_min(specs, &raw_mins, sc, span_min_cap);
+        }
+    }
+}
+
+/// Grows the widest widths of the columns of each spanning cell of `multi_spans` by the widest
+/// line of its text where `span_text` says that it counts, from what the cell asks for. A cell
+/// that asks for nothing over columns in percents and others shares its text by
+/// `scale_mixed_pct_span` instead, with the widths before the percents (`pre_pct`).
+fn propagate_span_maxes(
+    specs: &mut [ColumnSpec],
+    multi_spans: &[SpanConstraint],
+    mut pre_pct: Option<&mut [Length]>,
+    span_text: impl Fn(SpanAsk) -> SpanText,
+) {
+    for sc in multi_spans {
+        if sc.ask() == SpanAsk::Nothing
+            && let Some(pre) = pre_pct.as_deref_mut()
+            && scale_mixed_pct_span(specs, pre, *sc, sc.max)
+        {
+            continue;
+        }
+        match span_text(sc.ask()) {
+            SpanText::Nowhere => {}
+            text @ (SpanText::Grows | SpanText::GrowsAsked) => {
+                propagate_one_span_max(specs, *sc, text);
+            }
         }
     }
 }
