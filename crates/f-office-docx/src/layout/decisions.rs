@@ -134,11 +134,11 @@ use crate::quirks::{
     ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace,
     PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
     RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
-    SpacedTableBreaks, SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
-    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
-    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
-    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    SpacedTableBreaks, SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders,
+    SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent,
+    TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks,
+    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;

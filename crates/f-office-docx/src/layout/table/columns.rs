@@ -3296,8 +3296,8 @@ mod tests {
     use super::*;
     use crate::profile::Profile;
     use crate::quirks::{
-        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest, SpanLeastWidth,
-        SpanWidest,
+        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest,
+        SpanLeastWidth, SpanWidest,
     };
 
     fn tw(n: i64) -> Length {
