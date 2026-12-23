@@ -14492,7 +14492,10 @@ fn casts_explicit_line_series_shadows_before_strokes_without_markers_or_style_in
     let bare = make_line(None);
     let bare_imgs = render_shadow_images(&bare, ChartShadows::Picture);
     assert_eq!(bare_imgs.len(), 1);
-    assert!(render_shadow_images(&bare, ChartShadows::Unknown).is_empty());
+    assert_eq!(
+        render_shadow_images(&bare, ChartShadows::Unknown),
+        Vec::new()
+    );
 
     // Series-level shadow casts from the line stroke only: adding markers keeps the exact same
     // shadow bitmap dimensions.
@@ -14514,7 +14517,10 @@ fn casts_explicit_line_series_shadows_before_strokes_without_markers_or_style_in
     let mut style_unstyled = make_line(None);
     style_unstyled.series_shadows.clear();
     style_unstyled.style_effect_index = Some(1);
-    assert!(render_shadow_images(&style_unstyled, ChartShadows::Picture).is_empty());
+    assert_eq!(
+        render_shadow_images(&style_unstyled, ChartShadows::Picture),
+        Vec::new()
+    );
 
     let mut style_explicit = make_line(None);
     style_explicit.style_effect_index = Some(1);
