@@ -142,7 +142,7 @@ impl Layout<'_> {
         (paragraph, column_shift): (Length, Length),
         upward_offset: &mut usize,
     ) -> Option<super::UpwardShape> {
-        let pinned = if drawing.v.from.follows_text() {
+        let pinned = if self.column.cell.is_none() && drawing.v.from.follows_text() {
             let ordinal = self.body_floatings + *upward_offset;
             *upward_offset += 1;
             let page = self.output.pages.len();
@@ -167,54 +167,49 @@ impl Layout<'_> {
             .map(|(_, shape)| shape)
     }
 
-    /// Legacy horizontal shift for unwrapped (`wrapNone`) column-relative drawings anchored in
-    /// `paragraph`: in compatibility modes below 15, unwrapped drawings also see same-paragraph
-    /// left-side wrapped squares regardless of XML order, while wrapped drawings only see wraps
-    /// from earlier paragraphs.
+    /// Legacy horizontal shift for unwrapped (`wrapNone`) column-relative drawings placed
+    /// together on `line`: in compatibility modes below 15, unwrapped drawings also see
+    /// same-paragraph and same-line left-side wrapped squares (`wrapSquare`, `wrapTight`,
+    /// `wrapThrough`) regardless of XML order, while wrapped drawings only see wraps from
+    /// earlier paragraphs.
     fn unwrapped_column_shift(
         &mut self,
-        paragraph: &Paragraph,
-        (top, lines, props, mark): (
-            Length,
-            &[Line],
+        (line, last, props, mark): (
+            Option<&Line>,
+            bool,
             &crate::props::ParaProps,
             Option<crate::text::FaceIndex>,
         ),
-        (drawings, para_order, column_shift): (&[usize], usize, Length),
+        (para_order, column_shift): (usize, Length),
+        placed: &[(&Floating, Length)],
     ) -> Length {
         if self.uses_modern_floating_layout()
             || (self.story.is_some() && self.column.cell.is_none())
         {
             return Length::ZERO;
         }
-        let has_unwrapped_col = floatings(paragraph).enumerate().any(|(index, d)| {
-            !drawings.contains(&index) && d.wrap.is_none() && d.h.from == Relative::Column
-        });
+        let has_unwrapped_col = placed
+            .iter()
+            .any(|(d, _)| d.wrap.is_none() && d.h.from == Relative::Column);
         if !has_unwrapped_col {
             return column_shift;
         }
         let saved_squares = self.squares.len();
         let saved_notes = self.output.margin_notes.len();
         let mut upward_offset = 0usize;
-        for (index, drawing) in floatings(paragraph).enumerate() {
-            if drawings.contains(&index) || drawing.wrap.is_none() {
+        for &(drawing, origin) in placed {
+            if drawing.wrap.is_none() {
                 continue;
             }
             if let Some(super::UpwardShape::Square(mut square)) =
-                self.forecast_one_wrap(drawing, (top, column_shift), &mut upward_offset)
+                self.forecast_one_wrap(drawing, (origin, column_shift), &mut upward_offset)
             {
                 square.anchor_order = Some(para_order);
                 self.squares.push(square);
             }
         }
         self.output.margin_notes.truncate(saved_notes);
-        let shift = self.legacy_column_wrap_edge(
-            lines.first(),
-            lines.len() == 1,
-            props,
-            mark,
-            para_order + 1,
-        );
+        let shift = self.legacy_column_wrap_edge(line, last, props, mark, para_order + 1);
         self.squares.truncate(saved_squares);
         shift
     }
@@ -240,22 +235,23 @@ impl Layout<'_> {
         let column_shift =
             self.legacy_column_wrap_edge(lines.first(), lines.len() == 1, props, mark, para_order);
         let drawings = self.waiting_drawings(paragraph, (top, lines), later);
+        let placed: Vec<(&Floating, Length)> = floatings(paragraph)
+            .enumerate()
+            .filter_map(|(index, drawing)| (!drawings.contains(&index)).then_some((drawing, top)))
+            .collect();
         let unwrapped_shift = self.unwrapped_column_shift(
-            paragraph,
-            (top, lines, props, mark),
-            (&drawings, para_order, column_shift),
+            (lines.first(), lines.len() == 1, props, mark),
+            (para_order, column_shift),
+            &placed,
         );
-        let mut placed_any = false;
-        for (index, drawing) in floatings(paragraph).enumerate() {
-            if !drawings.contains(&index) {
-                let shift = if drawing.wrap.is_none() {
-                    unwrapped_shift
-                } else {
-                    column_shift
-                };
-                self.place_floating(drawing, top, para_order, shift);
-                placed_any = true;
-            }
+        let placed_any = !placed.is_empty();
+        for (drawing, origin) in placed {
+            let shift = if drawing.wrap.is_none() {
+                unwrapped_shift
+            } else {
+                column_shift
+            };
+            self.place_floating(drawing, origin, para_order, shift);
         }
         Waiting {
             top,
@@ -293,35 +289,36 @@ impl Layout<'_> {
             self.own_space_before = self.leave_column(self.own_space_before);
             waiting.part = ((self.output.pages.len(), self.column_index), self.y);
         }
-        let column_shift = self.legacy_column_wrap_edge(
-            Some(line),
-            index + 1 == lines.len(),
-            props,
-            mark,
-            waiting.para_order,
-        );
-        let unwrapped_shift = self.legacy_column_wrap_edge(
-            Some(line),
-            index + 1 == lines.len(),
-            props,
-            mark,
-            waiting.para_order + 1,
-        );
         let top = if index == 0 { waiting.top } else { self.y };
-        for mark in anchor_marks(line) {
-            let Some(at) = waiting.drawings.iter().position(|&wait| wait == mark) else {
+        let mut placed = Vec::new();
+        for mark_index in anchor_marks(line) {
+            let Some(at) = waiting.drawings.iter().position(|&wait| wait == mark_index) else {
                 continue;
             };
             waiting.drawings.swap_remove(at);
-            if let Some(drawing) = floatings(paragraph).nth(mark) {
+            if let Some(drawing) = floatings(paragraph).nth(mark_index) {
                 let from = self.anchor_origin(drawing, (waiting.part.1, top));
-                let shift = if drawing.wrap.is_none() {
-                    unwrapped_shift
-                } else {
-                    column_shift
-                };
-                self.place_floating(drawing, from, waiting.para_order, shift);
+                placed.push((drawing, from));
             }
+        }
+        if placed.is_empty() {
+            return broke;
+        }
+        let last = index + 1 == lines.len();
+        let column_shift =
+            self.legacy_column_wrap_edge(Some(line), last, props, mark, waiting.para_order);
+        let unwrapped_shift = self.unwrapped_column_shift(
+            (Some(line), last, props, mark),
+            (waiting.para_order, column_shift),
+            &placed,
+        );
+        for (drawing, from) in placed {
+            let shift = if drawing.wrap.is_none() {
+                unwrapped_shift
+            } else {
+                column_shift
+            };
+            self.place_floating(drawing, from, waiting.para_order, shift);
         }
         broke
     }

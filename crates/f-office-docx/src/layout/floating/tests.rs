@@ -2233,6 +2233,57 @@ fn shifts_legacy_column_anchor_in_body_and_header_table_cells_only() {
 }
 
 #[test]
+fn shifts_legacy_column_wrap_none_on_deferred_line() {
+    const TIGHT_WRAP: &str = concat!(
+        r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0">"#,
+        r#"<wp:start x="0" y="0"/><wp:lineTo x="21600" y="0"/>"#,
+        r#"<wp:lineTo x="21600" y="21600"/><wp:lineTo x="0" y="21600"/>"#,
+        r#"<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#,
+    );
+    let obs_sq = column_shift_box("O", ("column", 10), (60, 28), SQUARE_WRAP);
+    let obs_tight = column_shift_box("O", ("column", 0), (70, 28), TIGHT_WRAP).replace(
+        r#"<a:prstGeom prst="rect"/>"#,
+        r#"<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="0066CC"/></a:solidFill>"#,
+    );
+    let probe_none = column_shift_box("X", ("column", 20), (40, 14), "<wp:wrapNone/>");
+    let probe_margin = column_shift_box("X", ("margin", 20), (40, 14), "<wp:wrapNone/>");
+    let probe_sq = column_shift_box("X", ("column", 20), (40, 14), SQUARE_WRAP);
+    let x_pb = |mode: u32, runs: &str| {
+        let body = format!(
+            r#"<w:p><w:r><w:t>P</w:t></w:r><w:r><w:br w:type="page"/></w:r>{runs}<w:r><w:t>A</w:t></w:r></w:p>"#
+        );
+        find(
+            &crate::layout::testing::passes_mode(&body, Some(mode)).list,
+            'X',
+        )
+        .1
+    };
+    let sq_runs = format!("<w:r>{probe_none}</w:r><w:r>{obs_sq}</w:r>");
+    let tight_runs = format!("<w:r>{probe_none}</w:r><w:r>{obs_tight}</w:r>");
+    let margin_runs = format!("<w:r>{probe_margin}</w:r><w:r>{obs_sq}</w:r>");
+    let wrapped_runs = format!("<w:r>{probe_sq}</w:r><w:r>{obs_sq}</w:r>");
+    let unshifted = x_pb(15, &sq_runs);
+    let shifted = x_pb(
+        14,
+        &format!(
+            "<w:r>{}</w:r>",
+            column_shift_box("X", ("column", 90), (40, 14), "<wp:wrapNone/>")
+        ),
+    );
+    assert_eq!(
+        (
+            x_pb(11, &sq_runs),
+            x_pb(14, &sq_runs),
+            x_pb(11, &tight_runs),
+            x_pb(11, &margin_runs),
+            x_pb(11, &wrapped_runs),
+        ),
+        (shifted, shifted, shifted, unshifted, unshifted),
+    );
+    assert_ne!(unshifted, shifted);
+}
+
+#[test]
 fn sizes_wrap_none_empty_space_only_and_custom_geom_shapes() {
     let shape_width = |geom: &str, blocks: &str| {
         let cx = 120 * 12_700;
