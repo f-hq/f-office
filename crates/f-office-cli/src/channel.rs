@@ -18,6 +18,24 @@ impl Channel {
         _ => Self::Stable,
     };
 
+    /// Canonical lowercase channel identifier (`"stable"` or `"preview"`).
+    #[must_use]
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+        }
+    }
+
+    /// Human-readable companion desktop application name for this channel.
+    #[must_use]
+    pub(crate) const fn app_name(self) -> &'static str {
+        match self {
+            Self::Stable => "F-Office",
+            Self::Preview => "F-Office Preview",
+        }
+    }
+
     /// Companion desktop GUI executable filename for `PATH` / sibling lookup.
     #[must_use]
     pub(crate) const fn desktop_binary_name(self) -> &'static str {
@@ -69,16 +87,6 @@ impl Channel {
         match self {
             Self::Stable => "Applications/F-Office.app/Contents/MacOS/f-office-desktop",
             Self::Preview => "Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop",
-        }
-    }
-
-    /// Directory name under `~/Library/Application Support/` holding `agent.sock` on macOS.
-    #[cfg(unix)]
-    #[must_use]
-    pub(crate) const fn socket_dir_macos(self) -> &'static str {
-        match self {
-            Self::Stable => "F-Office",
-            Self::Preview => "F-Office Preview",
         }
     }
 

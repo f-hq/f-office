@@ -475,7 +475,6 @@ jobs:
 
       - name: Build native f-office-editor and foffice CLI binaries (aarch64-apple-darwin)
         env:
-          FOFFICE_RELEASE_BUILD: "1"
           F_OFFICE_CHANNEL: stable
         run: |
           cargo build \
@@ -678,7 +677,6 @@ jobs:
 
       - name: Build native f-office-editor and foffice CLI release binaries (${{ matrix.arch }})
         env:
-          FOFFICE_RELEASE_BUILD: "1"
           F_OFFICE_CHANNEL: stable
         run: |
           set -euo pipefail

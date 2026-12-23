@@ -120,7 +120,7 @@ pub(crate) fn socket_path_for_channel(
             return PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join(channel.socket_dir_macos())
+                .join(channel.app_name())
                 .join("agent.sock");
         }
     } else if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {

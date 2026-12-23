@@ -84,8 +84,6 @@ jobs:
             editor -> target
 
       - name: Build native f-office-editor and foffice CLI release binaries (x86_64)
-        env:
-          FOFFICE_RELEASE_BUILD: "1"
         run: |
           set -euo pipefail
           (cd editor && cargo build --release --bin f-office-editor)
