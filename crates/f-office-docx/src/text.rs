@@ -6345,15 +6345,16 @@ impl<'a> Shaper<'a> {
     }
 
     /// Sizes and places `glyph`, the fraction slash (`U+2044`) of a linear or skewed fraction,
-    /// about the math axis `axis` (above the line's baseline), where the fraction's ink reaches
-    /// `above` above `axis` and `below` below `axis`.
+    /// about the math axis `axis` (above the line's baseline), where `(above, below)` carries the
+    /// fraction's vertical span (`above + below`, from the numerator's ink top down to the
+    /// denominator's ink bottom).
     ///
-    /// Chooses the first vertical variant of the slash whose height reaches `(above + below)`
-    /// less `params::MATH_FRACTION_SLASH_SHORTFALL` (and at least one em when `skewed`), or else the
-    /// tallest variant. For a linear fraction, centers the variant's ink vertically on `axis`
-    /// and keeps the base glyph's line room when the base glyph is drawn. For a skewed fraction,
-    /// splits the variant's ink height about `axis` in the ratio of `above` to `below` and takes
-    /// the room of its ink with `leading` above it.
+    /// Chooses the largest vertical variant of the slash whose advance measurement does not exceed
+    /// `above + below` (falling back to the first/base variant when every variant is taller). For
+    /// a linear fraction, centers the variant's ink vertically on `axis` and keeps the base
+    /// glyph's line room when the base glyph is drawn. For a skewed fraction, splits the variant's
+    /// ink height about `axis` in the ratio of `above` to `below` and takes the room of its ink
+    /// with `leading` above it.
     pub fn place_fraction_slash(
         &mut self,
         glyph: &mut Glyph,
@@ -6370,22 +6371,21 @@ impl<'a> Shaper<'a> {
             return;
         };
         let span = above + below;
-        let (shortfall, shortfall_em) = crate::params::MATH_FRACTION_SLASH_SHORTFALL;
-        let least = (span - (f.size * shortfall).div_round(shortfall_em)).max(Length::ZERO);
-        let mut least_units = f_office_units::div_round(least.units() * em, f.size.units().max(1));
-        if skewed {
-            least_units = least_units.max(em);
-        }
-        let least_units = i32::try_from(least_units.max(0)).unwrap_or(i32::MAX);
+        let span_units = (span.units() * em).div_euclid(f.size.units().max(1));
+        let span_units = i32::try_from(span_units.max(0)).unwrap_or(i32::MAX);
         let id = self
             .fonts
-            .vertical_variant(f.font, base, least_units)
-            .map_or(
-                glyph.id,
-                |(variant, _)| {
-                    if variant == base { glyph.id } else { variant }
-                },
-            );
+            .glyph_construction(f.font, base, f_office_fonts::StretchDirection::Vertical)
+            .and_then(|construction| {
+                construction
+                    .variants
+                    .iter()
+                    .rev()
+                    .find(|&&(_, height)| height <= span_units)
+                    .or_else(|| construction.variants.first())
+                    .map(|&(variant, _)| if variant == base { glyph.id } else { variant })
+            })
+            .unwrap_or(glyph.id);
         let Some((low, high)) = self.font_ink(f.font, id) else {
             return;
         };

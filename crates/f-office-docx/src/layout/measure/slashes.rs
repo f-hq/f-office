@@ -122,16 +122,12 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut [Piece], fraction: 
     } else {
         let num_ink = gap_minimums::ink(shaper, &device, pieces.get(num_range).unwrap_or(&[]));
         let den_ink = gap_minimums::ink(shaper, &device, pieces.get(den_range).unwrap_or(&[]));
-        let combined = match (num_ink, den_ink) {
-            (Some((l1, h1)), Some((l2, h2))) => Some((l1.min(l2), h1.max(h2))),
-            (one, None) | (None, one) => one,
+        let span = match (num_ink, den_ink) {
+            (Some((_, num_high)), Some((den_low, _))) => (num_high - den_low).max(Length::ZERO),
+            (Some((low, high)), None) | (None, Some((low, high))) => (high - low).max(Length::ZERO),
+            (None, None) => Length::ZERO,
         };
-        combined.map_or((Length::ZERO, Length::ZERO), |(low, high)| {
-            (
-                (high - axis).max(Length::ZERO),
-                (axis - low).max(Length::ZERO),
-            )
-        })
+        (span, Length::ZERO)
     };
     let slash_adv = if let Some(Piece::Glyph(glyph)) = pieces.get_mut(slash_at) {
         shaper.place_fraction_slash(
