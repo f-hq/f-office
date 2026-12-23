@@ -46,7 +46,7 @@ pub(crate) fn emit_inline_body(
         if in_main_story {
             emit_annotation_boundaries(xml, doc, pc.cp);
         }
-        if state.field_stack.is_empty()
+        if state.field_stack.last().is_none_or(|&(in_res, _)| in_res)
             && pc.ch == CHAR_FIELD_BEGIN
             && let Some(end_idx) = find_matching_field_end(body, i)
         {

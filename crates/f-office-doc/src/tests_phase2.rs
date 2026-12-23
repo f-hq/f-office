@@ -462,6 +462,38 @@ fn converts_fields_and_hyperlinks() -> Result<(), String> {
 }
 
 #[test]
+fn converts_nested_hyperlinks_inside_cross_paragraph_toc_results() -> Result<(), String> {
+    let text = concat!(
+        "\x13 TOC \\o \"1-3\" \\h \x14",
+        "\x13 HYPERLINK \\l \"_Toc1\" \x14Heading One\t\x13 PAGEREF _Toc1 \\h \x144\x15\x15\r",
+        "\x13 HYPERLINK \\l \"_Toc2\" \x14Heading Two\t\x13 PAGEREF _Toc2 \\h \x147\x15\x15\x15\r"
+    );
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.as_bytes().to_vec()),
+        prc_grpprl: None,
+    });
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+
+    for needle in [
+        "<w:instrText xml:space=\"preserve\"> TOC \\o &quot;1-3&quot; \\h </w:instrText>",
+        "<w:hyperlink w:anchor=\"_Toc1\"><w:r><w:t xml:space=\"preserve\">Heading One</w:t><w:tab/></w:r>",
+        "<w:hyperlink w:anchor=\"_Toc2\"><w:r><w:t xml:space=\"preserve\">Heading Two</w:t><w:tab/></w:r>",
+        "<w:instrText xml:space=\"preserve\"> PAGEREF _Toc1 \\h </w:instrText>",
+        "<w:instrText xml:space=\"preserve\"> PAGEREF _Toc2 \\h </w:instrText>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("HYPERLINK"),
+        "nested TOC hyperlinks should emit w:hyperlink, not raw fldChar: {doc_xml}"
+    );
+    Ok(())
+}
+
+#[test]
 fn converts_tracked_changes_and_comments() -> Result<(), String> {
     // Main (23 bytes): "Keep old new note\x05 end\r"
     //   0..5 "Keep "

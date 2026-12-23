@@ -84,10 +84,10 @@ pub(crate) fn emit_floating_anchor(
 
     if group.is_none()
         && blip.is_none()
-        && s.shape_type == 136
+        && (136..=175).contains(&s.shape_type)
         && let Some(ref text) = s.gtext_unicode
     {
-        emit_plain_wordart_vml(xml, anchor, s, text, rpr);
+        emit_wordart_vml(xml, anchor, s, text, rpr);
         return;
     }
 
@@ -741,21 +741,16 @@ fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
     }
 }
 
-fn emit_plain_wordart_vml(
-    xml: &mut String,
-    anchor: &FloatAnchor,
-    s: &ShapeProps,
-    text: &str,
-    rpr: &str,
-) {
+fn emit_wordart_vml(xml: &mut String, anchor: &FloatAnchor, s: &ShapeProps, text: &str, rpr: &str) {
+    let spt = s.shape_type;
     let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
     let font = s.gtext_font.as_deref().unwrap_or("Calibri");
     let style = vml_floating_style(anchor, s);
 
     let _ = write!(
         xml,
-        "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" type=\"#_x0000_t136\" \
-         style=\"{style}\" fillcolor=\"#{fill_hex}\" stroked=\"f\">"
+        "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" xmlns:w10=\"{W10_NS}\" \
+         type=\"#_x0000_t{spt}\" style=\"{style}\" fillcolor=\"#{fill_hex}\" stroked=\"f\">"
     );
     if let Some(op) = s.fill_opacity_fixed
         && op < 65_536
@@ -765,11 +760,32 @@ fn emit_plain_wordart_vml(
     }
     let _ = write!(
         xml,
-        "<v:textpath style=\"font-family:&quot;{}&quot;;font-size:1pt\" string=\"{}\"/>\
-         </v:shape></w:pict></w:r>",
+        "<v:textpath style=\"font-family:&quot;{}&quot;;font-size:1pt\" string=\"{}\"/>",
         escaped(font),
-        escaped(text)
+        escape_vml_textpath_string(text)
     );
+    emit_vml_wrap(xml, anchor.wrap_mode, anchor.wrap_side);
+    xml.push_str("</v:shape></w:pict></w:r>");
+}
+
+fn escape_vml_textpath_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\r' => {
+                let _ = chars.next_if_eq(&'\n');
+                out.push_str("&#xA;");
+            }
+            '\n' => out.push_str("&#xA;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {

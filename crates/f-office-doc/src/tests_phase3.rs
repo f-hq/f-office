@@ -2650,6 +2650,75 @@ fn decodes_shading_patterns_inline_fopt_crop_ww8_dop_zero_tab_and_odraw_style_wo
     Ok(())
 }
 
+#[test]
+fn emits_non_136_wordart_msospt_as_vml_textpath_with_escaped_newlines() -> Result<(), String> {
+    let mut fsp = [0u8; 8];
+    fsp[0..4].copy_from_slice(&1026u32.to_le_bytes());
+    fsp[4..8].copy_from_slice(&0x0000_0A00u32.to_le_bytes());
+    let mut sp_body = odraw_record(2, 172, 0xF00A, &fsp);
+    let text_utf16: Vec<u8> = "Line 1\r\nLine 2\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let font_utf16: Vec<u8> = "Arial Black\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    sp_body.extend_from_slice(&build_fopt_with_complex(
+        &[(0x0181, 0x0000_0000)],
+        &[(0x00C0, &text_utf16), (0x00C5, &font_utf16)],
+    ));
+    let sp = odraw_record(0x0F, 0, 0xF004, &sp_body);
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &sp));
+
+    let mut plcf_spa = Vec::new();
+    for cp in [0u32, 2] {
+        plcf_spa.extend_from_slice(&cp.to_le_bytes());
+    }
+    let mut fspa = [0u8; 26];
+    fspa[0..4].copy_from_slice(&1026u32.to_le_bytes());
+    fspa[4..8].copy_from_slice(&100i32.to_le_bytes());
+    fspa[8..12].copy_from_slice(&200i32.to_le_bytes());
+    fspa[12..16].copy_from_slice(&2100i32.to_le_bytes());
+    fspa[16..20].copy_from_slice(&1200i32.to_le_bytes());
+    fspa[20..22].copy_from_slice(&((2u16 << 1) | (2u16 << 3) | (3u16 << 5)).to_le_bytes());
+    plcf_spa.extend_from_slice(&fspa);
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plcf_spa), (50, dg)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+
+    for (needle, msg) in [
+        (
+            "type=\"#_x0000_t172\"",
+            "msospt=172 must emit VML t172 shape",
+        ),
+        ("font-family:&quot;Arial Black&quot;", "must emit gtextFont"),
+        (
+            "string=\"Line 1&#xA;Line 2\"",
+            "must escape newlines in string attr",
+        ),
+    ] {
+        assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("prst=\"rect\""),
+        "WordArt must not fall back to a DrawingML rect: {doc_xml}"
+    );
+    Ok(())
+}
+
 fn build_list_with_num_tab(pos: i16) -> (Vec<u8>, Vec<u8>) {
     let mut plf_lst = Vec::new();
     plf_lst.extend_from_slice(&1u16.to_le_bytes()); // cLst = 1
