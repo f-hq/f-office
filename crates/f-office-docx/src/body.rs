@@ -2096,7 +2096,8 @@ fn keeps_its_line(paragraph: &Paragraph) -> bool {
 /// Marks the empty paragraph that ends a section before a continuous section and is not the
 /// only block of its section: where the target keeps its spaces, after a paragraph or after a
 /// table when `!keeps_line`, it is a continuous section end when it holds nothing or only
-/// bookmarks; otherwise it shows nothing when it holds nothing.
+/// bookmarks (and, before mode 15 where `!keeps_line`, when it holds only floating drawings
+/// alongside optional bookmarks); otherwise it shows nothing when it holds nothing.
 ///
 /// quirk: `ContinuousSectionEnd::KeepsSpacesWithoutLine` (src/quirks.rs)
 fn mark_continuous_end(
@@ -2105,7 +2106,12 @@ fn mark_continuous_end(
     keeps_line: bool,
 ) {
     if spaced {
-        if (after_paragraph || !keeps_line) && holds_only_bookmarks(paragraph) {
+        let only_non_inline = if keeps_line {
+            holds_only_bookmarks(paragraph)
+        } else {
+            holds_only_bookmarks_or_floating(paragraph)
+        };
+        if (after_paragraph || !keeps_line) && only_non_inline {
             Rc::make_mut(&mut paragraph.props).continuous_end = Some(true);
         }
         return;
@@ -2196,6 +2202,20 @@ fn holds_only_bookmarks(paragraph: &Paragraph) -> bool {
         .all(|c| match c {
             Content::Text(text) => text.is_empty(),
             Content::Bookmark(_) => true,
+            _ => false,
+        })
+}
+
+/// Whether a paragraph holds no inline content: only empty text, bookmarks, and floating
+/// drawings (`wp:anchor` or floating VML shapes).
+fn holds_only_bookmarks_or_floating(paragraph: &Paragraph) -> bool {
+    paragraph
+        .runs
+        .iter()
+        .flat_map(|r| &r.content)
+        .all(|c| match c {
+            Content::Text(text) => text.is_empty(),
+            Content::Bookmark(_) | Content::Floating(_) => true,
             _ => false,
         })
 }

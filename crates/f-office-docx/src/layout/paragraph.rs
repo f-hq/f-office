@@ -329,13 +329,23 @@ impl Layout<'_> {
             .unwrap_or(false)
     }
 
-    /// Whether a paragraph shows nothing: its mark is hidden, and every run is empty or
-    /// hidden, from the paragraph's style, the run's character style or its own properties.
+    /// Whether a paragraph shows nothing: its mark is hidden and every run is empty or hidden,
+    /// or it is a continuous section end holding no inline content (allowing floating drawings
+    /// before mode 15, which are anchored at the section-end flow position without a line).
     pub(super) fn shows_nothing(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
         // A continuous section end shows nothing, with a list label or a paragraph border too.
         // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
-        (self.mark_hidden(resolved) || resolved.props.flags().continuous_end)
-            && self.runs_show_nothing(paragraph, resolved, false)
+        if resolved.props.flags().continuous_end {
+            paragraph.runs.iter().all(|run| {
+                self.run_hidden(run, resolved)
+                    || run
+                        .content
+                        .iter()
+                        .all(|c| shows_nothing(c, false) || matches!(c, Content::Floating(_)))
+            })
+        } else {
+            self.mark_hidden(resolved) && self.runs_show_nothing(paragraph, resolved, false)
+        }
     }
 
     /// Whether every run of a paragraph is empty or hidden, from the paragraph's style, the
@@ -1262,6 +1272,17 @@ impl Layout<'_> {
         );
         let group = self.group_of(paragraphs, &state.resolved, index);
         if self.takes_no_room(paragraphs, &state.resolved, index, rest) {
+            if let Some(resolved) = state.resolved.get(index)
+                && resolved.props.flags().continuous_end
+                && paragraph.runs.iter().any(|run| {
+                    run.content
+                        .iter()
+                        .any(|c| matches!(c, Content::Floating(_)))
+                })
+            {
+                let top = self.y + gap_parts(self.previous.as_ref(), &resolved.props).after;
+                let _ = self.floating(paragraph, (top, &[], &resolved.props, None), &[]);
+            }
             self.clear_active_paragraph_mark();
             return false;
         }

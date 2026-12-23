@@ -1698,6 +1698,62 @@ fn a_continuous_section_end_after_a_table_keeps_its_line_in_mode_15_only() {
     assert_eq!(step(None, bookmarked), step(None, None));
 }
 
+fn items_contain_color(items: &[f_office_paint::Item], color: f_office_paint::Rgb) -> bool {
+    items.iter().any(|item| match item {
+        f_office_paint::Item::Rect(r) => r.color == color,
+        f_office_paint::Item::Path(p) => p.color == color,
+        f_office_paint::Item::Group(g) => items_contain_color(&g.items, color),
+        _ => false,
+    })
+}
+
+#[test]
+fn floating_only_continuous_section_end_drops_line_below_mode_15_and_keeps_drawing() {
+    // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
+    use crate::quirks::ContinuousSectionEnd::KeepsSpacesWithoutLine;
+    let float_run = r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="228600"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="S1"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="228600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+    let border =
+        r#"<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="FF0000"/></w:pBdr>"#;
+    let run = |mode: Option<u32>, pre: &str, p2_after: i64, p2_ppr: &str, p2_inner: &str| {
+        let body = format!(
+            r#"{pre}<w:p><w:pPr><w:spacing w:after="{p2_after}"/>{p2_ppr}<w:sectPr/></w:pPr>{p2_inner}</w:p><w:p><w:pPr><w:spacing w:before="360"/></w:pPr><w:r><w:t>C</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/></w:sectPr>"#
+        );
+        let target = testing::on_base_with(|p| p.with_variant(KeepsSpacesWithoutLine));
+        testing::pass_with(&body, (NORMAL, mode), None, Numbering::default(), target).list
+    };
+    let c_y = |list: &DisplayList| find(list, 'C').2;
+    let blue = f_office_paint::Rgb::from_hex("1F4E79").unwrap();
+    let has_blue_rect = |list: &DisplayList| items_contain_color(list.pages()[0].items(), blue);
+    let p1 = r#"<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#;
+    let empty_m14 = run(Some(14), p1, 200, "", "");
+    let float_m14 = run(Some(14), p1, 200, border, float_run);
+    let float_m11 = run(Some(11), p1, 200, "", float_run);
+    let float_m15 = run(Some(15), p1, 200, "", float_run);
+    let space_m11 = run(
+        Some(11),
+        p1,
+        200,
+        "",
+        &format!(r#"{float_run}<w:r><w:t xml:space="preserve"> </w:t></w:r>"#),
+    );
+    // Below mode 15, floating-only continuous end drops its line & border and matches empty
+    // continuous-end spacing while still drawing the anchored shape.
+    assert_eq!(
+        (c_y(&float_m14), c_y(&float_m11)),
+        (c_y(&empty_m14), c_y(&empty_m14))
+    );
+    assert!(has_blue_rect(&float_m14) && has_blue_rect(&float_m11));
+    // Mode 15 and space + floating both keep the paragraph's line height.
+    assert!(c_y(&float_m15) > c_y(&empty_m14) && c_y(&space_m11) > c_y(&empty_m14));
+    // Alone in its section keeps its line even in mode 11.
+    let alone_m11 = run(Some(11), "", 0, "", float_run);
+    let alone_empty_m11 = run(Some(11), "", 0, "", "");
+    assert_eq!(
+        (c_y(&alone_m11), has_blue_rect(&alone_m11)),
+        (c_y(&alone_empty_m11), true)
+    );
+}
+
 #[test]
 fn continuous_section_end_skips_numbering_and_borders_after_table_and_when_alone() {
     // quirk: ContinuousSectionEnd::KeepsSpacesWithoutLine (src/quirks.rs)
