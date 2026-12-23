@@ -2333,8 +2333,13 @@ impl Layout<'_> {
             baseline,
             (depth, Length::ZERO),
         ) + self.foot_border_room(last);
-        let text_bottom =
-            self.grid_text_bottom(text_bottom, (rule, excess), (baseline, descent), last);
+        let text_bottom = self.grid_text_bottom(
+            line,
+            text_bottom,
+            (rule, excess, depth),
+            (baseline, descent),
+            last,
+        );
         let dots = self.whole_dots_baseline(line, rule, (excess, spaced, depth), baseline);
         // The box of a line beside a taller object that holds its spaces holds its space after.
         let hold_after = !smartart_tall
@@ -2346,19 +2351,25 @@ impl Layout<'_> {
 
     /// Where the text of a line ends below its top, from `text_bottom` without a grid: on a
     /// document grid, the grid places the baseline of a line of text of automatic spacing below
-    /// the text's ascent, and the text ends its descent below that baseline. A taller object's
-    /// line (`excess` above zero) ends where the object does.
+    /// the text's ascent, and the text ends its descent below that baseline. A line of inline
+    /// objects alone placed by [`Self::grid_object_alone_box`] ends `obj_descent` below its
+    /// grid-placed baseline without the paragraph mark's font descent; a taller object beside
+    /// text (`excess` above zero) ends where the object does.
     fn grid_text_bottom(
         &self,
+        line: &Line,
         text_bottom: Length,
-        (rule, excess): (LineSpacing, Length),
+        (rule, excess, depth): (LineSpacing, Length, Length),
         (baseline, descent): (Length, Length),
         last: bool,
     ) -> Length {
-        if self.grid_pitch.is_some()
-            && excess <= Length::ZERO
-            && matches!(rule, LineSpacing::Auto(_))
-        {
+        if self.grid_pitch.is_none() || matches!(rule, LineSpacing::Exact(_)) {
+            return text_bottom;
+        }
+        if let Some((_, obj_descent)) = self.grid_object_alone_box(line, rule, descent, depth) {
+            return baseline + obj_descent + self.foot_border_room(last);
+        }
+        if excess <= Length::ZERO && matches!(rule, LineSpacing::Auto(_)) {
             text_bottom.max(baseline + descent + self.foot_border_room(last))
         } else {
             text_bottom

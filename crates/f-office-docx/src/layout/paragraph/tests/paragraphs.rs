@@ -1614,6 +1614,52 @@ fn a_line_below_single_spacing_stays_at_the_foot_when_its_box_fits_where_the_tar
 }
 
 #[test]
+fn a_short_inline_object_alone_on_a_grid_ends_at_its_baseline_without_font_descent() {
+    // A 10 pt (127,000 EMU) inline object alone in a 16 pt paragraph on a 15.6 pt (312 twip)
+    // grid centers at baseline = 10 + (15.6 - 10) / 2 = 12.8 pt (256 twips). With 13 pt (260
+    // twips) of room left on page 1, the object stays on page 1 (so the following marker "M" sits
+    // at the top of page 2), whereas with 12.5 pt (250 twips) it moves to page 2 and pushes "M"
+    // down by one grid step (65 dots at 300 dpi). Holds for both automatic and at-least spacing,
+    // while an underlined object keeps the paragraph mark's font descent.
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:docGrid w:type="lines" w:linePitch="312"/>"#;
+    let inline = r#"<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="457200" cy="127000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="R1"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="457200" cy="127000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"#;
+    let marker_y = |spacing: &str, extra_rpr: &str, room: u32| {
+        let spacer = 12_960 - room;
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{spacer}" w:lineRule="exact"/></w:pPr><w:r><w:t>S</w:t></w:r></w:p><w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" {spacing}/><w:rPr><w:sz w:val="32"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="32"/>{extra_rpr}</w:rPr>{inline}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="700" w:lineRule="exact"/></w:pPr><w:r><w:t>M</w:t></w:r></w:p><w:sectPr>{page}</w:sectPr>"#
+        );
+        let list = testing::pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            testing::base(),
+        )
+        .list;
+        find(&list, 'M')
+    };
+    for spacing in [
+        r#"w:line="100" w:lineRule="atLeast""#,
+        r#"w:line="240" w:lineRule="auto""#,
+    ] {
+        let (p_fits, _, y_fits) = marker_y(spacing, "", 260);
+        let (p_moves, _, y_moves) = marker_y(spacing, "", 250);
+        assert_eq!((p_fits, p_moves), (1, 1), "{spacing}");
+        assert!(
+            y_moves > y_fits + 60,
+            "{spacing}: y_fits={y_fits} y_moves={y_moves}"
+        );
+        // With a single underline, the font descent pushes the same 260-twip room onto page 2.
+        let (p_ul, _, y_ul) = marker_y(spacing, r#"<w:u w:val="single"/>"#, 260);
+        assert_eq!(p_ul, 1, "{spacing} underlined");
+        assert!(
+            y_ul > y_fits + 60,
+            "{spacing} underlined: y_fits={y_fits} y_ul={y_ul}"
+        );
+    }
+}
+
+#[test]
 fn the_empty_paragraph_that_ends_a_section_takes_part_in_the_spacing_without_a_line() {
     use crate::quirks::ContinuousSectionEnd::{KeepsSpacesWithoutLine, OnlyBlockKeepsLine};
     let step = |ends, line_after, end: Option<(u32, &str)>, next_before| {
