@@ -1965,6 +1965,24 @@ fn gradient_line_runs_items(
     }])
 }
 
+/// Unwraps top-level clipped `GroupPlaces::Page` wrappers around line stroke runs so
+/// `shadow::chart_items` can inspect their underlying `Path`/`Gradient` items while clipping
+/// the emitted shadow group to the plot clip box.
+fn unwrap_clipped_line_items(items: &[Item]) -> Vec<Item> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Item::Group(group)
+                if group.clip.is_some() && group.places == f_office_paint::GroupPlaces::Page =>
+            {
+                out.extend(group.items.iter().cloned());
+            }
+            item => out.push(item.clone()),
+        }
+    }
+    out
+}
+
 fn line_runs_items(
     look: &LineLook,
     points: &[Option<(Point, Point)>],
@@ -4388,6 +4406,7 @@ impl Layout<'_> {
         let stacked = bars::stacked_line_values(chart)?;
         let offset = chart.bar_series().len();
         let mut items = Vec::new();
+        let mut casts = Vec::new();
         for (index, (one, look)) in chart.line_series().iter().zip(looks).enumerate() {
             let width = look
                 .width
@@ -4411,7 +4430,8 @@ impl Layout<'_> {
                 .empty_date_slots
                 .get(offset + index)
                 .map(Vec::as_slice);
-            match &one.fill {
+            let first = items.len();
+            let stroke_end = match &one.fill {
                 SeriesFill::Gradient(gradient) => {
                     items.extend(gradient_line_runs_items(
                         look,
@@ -4420,6 +4440,7 @@ impl Layout<'_> {
                         width.flatten(),
                         (gradient, theme, clip.as_ref()),
                     )?);
+                    items.len()
                 }
                 SeriesFill::Color(fill) => {
                     let vary = (offset + index == 0)
@@ -4431,15 +4452,65 @@ impl Layout<'_> {
                         (empty_slots, chart.span_blanks.is_span()),
                         (width.flatten(), plot, clip.as_ref()),
                         &mut items,
-                    )?;
+                    )?
                 }
-                _ => {}
+                _ => first,
+            };
+            if stroke_end > first {
+                casts.push((offset + index, first..stroke_end));
             }
+        }
+        if let Some(shadows) = self.line_shadow_group(chart, plot, &casts, &items) {
+            let mut drawn = Vec::with_capacity(items.len() + 1);
+            drawn.push(shadows);
+            drawn.extend(items);
+            return Some(drawn);
         }
         Some(items)
     }
 
-    /// Appends the solid-colored line runs and optional markers of one line or scatter series.
+    /// Emits clipped outer shadows for line and scatter series that explicitly write
+    /// `<a:outerShdw>` on `<c:ser><c:spPr><a:effectLst>`. Theme `effectStyleLst` shadows from
+    /// chart style rows do not apply to line strokes, and markers do not cast the series'
+    /// line-level shadow.
+    fn line_shadow_group(
+        &self,
+        chart: &Columns,
+        plot: Edges<Length>,
+        casts: &[(usize, std::ops::Range<usize>)],
+        items: &[Item],
+    ) -> Option<Item> {
+        if !decisions::chart_shadows(&self.context.quirks) || chart.series_shadows.is_empty() {
+            return None;
+        }
+        let clip = self.lines_clip_edges(plot);
+        let mut shadows = Vec::new();
+        for (slot, range) in casts {
+            let Some(shadow) =
+                crate::chart::SeriesEffects::resolve_series(&chart.series_shadows, *slot, None)
+            else {
+                continue;
+            };
+            let Some(slice) = items.get(range.clone()) else {
+                continue;
+            };
+            let unwrapped = unwrap_clipped_line_items(slice);
+            if let Some(cast) = self.chart_shadow(shadow, clip, &unwrapped) {
+                shadows.extend(cast.into_items());
+            }
+        }
+        (!shadows.is_empty()).then(|| {
+            Item::Group(Group {
+                clip: Some(self.lines_clip(plot)),
+                items: shadows,
+                places: f_office_paint::GroupPlaces::Own,
+                opacity: f_office_paint::Opacity::FULL,
+            })
+        })
+    }
+
+    /// Appends the solid-colored line runs and optional markers of one line or scatter series,
+    /// returning the `items` index immediately after the line stroke runs (before markers).
     fn append_solid_line_series(
         &self,
         (fill, look, vary): (&DrawColor, &LineLook, Option<&crate::chart::VaryPoints>),
@@ -4447,10 +4518,10 @@ impl Layout<'_> {
         (empty_slots, span_blanks): (Option<&[bool]>, bool),
         (width, plot, clip): (Option<Length>, Edges<Length>, Option<&GroupClip>),
         items: &mut Vec<Item>,
-    ) -> Option<()> {
+    ) -> Option<usize> {
         let theme = &self.shaper.theme().shapes;
         let Some((rgb, alpha)) = fill.resolve(&theme.colors) else {
-            return Some(());
+            return Some(items.len());
         };
         let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
         if let Some(vary) = vary.filter(|v| v.vary_line && !v.colors.is_empty()) {
@@ -4469,8 +4540,9 @@ impl Layout<'_> {
                 (paint, clip),
             )?);
         }
+        let stroke_end = items.len();
         let Some(marker) = &look.marker else {
-            return Some(());
+            return Some(stroke_end);
         };
         let mut raw_idx = 0_usize;
         for (point_index, item) in points.iter().copied().enumerate() {
@@ -4516,7 +4588,7 @@ impl Layout<'_> {
                 }
             }
         }
-        Some(())
+        Some(stroke_end)
     }
 
     /// Strokes each consecutive segment `(prev -> idx)` of a bare single-series varied line or
