@@ -4539,8 +4539,7 @@ fn reads_multi_series_doughnuts_and_leaves_out_exploded_ones() {
     );
 }
 
-#[test]
-fn reads_unequal_doughnut_rings_with_spacer_per_ring_outlines_and_leaders() {
+fn read_unequal_doughnut_fixture() -> super::Columns {
     use crate::quirks::ChartDoughnuts::Annulus;
     let ring0 = r#"<c:ser><c:idx val="0"/><c:order val="0"/>
         <c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln></c:spPr>
@@ -4564,30 +4563,39 @@ fn reads_unequal_doughnut_rings_with_spacer_per_ring_outlines_and_leaders() {
         .with_blank_points(crate::quirks::ChartBlankPoints::AsDisplayed)
         .with_doughnuts(Annulus);
     let doc = parse(&xml);
-    let drawn = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
         .unwrap()
-        .columns;
-    assert_eq!(drawn.categories, 4);
+        .columns
+}
+
+#[test]
+fn reads_unequal_doughnut_rings_with_spacer_and_legend_categories() {
+    let drawn = read_unequal_doughnut_fixture();
+    let expected_cats = ["A".to_owned(), "B".to_owned(), String::new(), String::new()];
     assert_eq!(
-        drawn.category_names.as_deref(),
-        Some(&["A".to_owned(), "B".to_owned(), String::new(), String::new()][..])
+        (drawn.categories, drawn.category_names.as_deref()),
+        (4, Some(expected_cats.as_slice()))
     );
-    // Ring 0 fills & legend outlines cover all 4 legend entries; ring 2 has its own 4 style outlines.
     assert!(matches!(drawn.series[0].fill, SeriesFill::Points(ref f) if f.len() == 4));
     assert_eq!(drawn.series_outlines.iter().flatten().count(), 4);
+}
+
+#[test]
+fn reads_doughnut_per_ring_outlines_and_leader_lines() {
+    let drawn = read_unequal_doughnut_fixture();
     let ChartGroup::Doughnut { ring_outlines, .. } = &drawn.group else {
         panic!("expected doughnut group");
     };
+    let lens: Vec<_> = ring_outlines.iter().map(Vec::len).collect();
     assert_eq!(
-        ring_outlines.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![2, 2, 4]
+        (lens, ring_outlines[2].iter().flatten().count()),
+        (vec![2, 2, 4], 4)
     );
-    assert_eq!(ring_outlines[2].iter().flatten().count(), 4);
-    assert!(matches!(
+    let has_leaders = matches!(
         &drawn.series[0].labels,
         SeriesLabels::Values(labels) if labels.leader_lines.is_some()
-    ));
-    assert!(matches!(drawn.series[1].labels, SeriesLabels::Hidden));
+    );
+    assert!(has_leaders && matches!(drawn.series[1].labels, SeriesLabels::Hidden));
 }
 
 #[test]
