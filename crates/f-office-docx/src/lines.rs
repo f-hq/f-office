@@ -3556,7 +3556,7 @@ impl Breaker<'_> {
         {
             return restart;
         }
-        let wider = self.wider_than_its_line(word, (visible, rounding));
+        let wider = self.wider_than_its_line(word, (visible, rounding), place);
         if wider
             && !Self::holds_unsplit_span(word)
             && self.frame.word_overflow == WordOverflow::Split
@@ -3569,12 +3569,26 @@ impl Breaker<'_> {
 
     /// Whether `word`, with the width and rounding that its fit tests, is wider than the line
     /// that it starts, after any wrap before it.
-    fn wider_than_its_line(&self, word: &[Piece], (visible, rounding): (Length, i64)) -> bool {
-        self.line.placed.is_empty()
-            && !ends_within(
-                self.x + visible - self.width() - self.trailing_trim_over(word),
-                self.split_rounding(rounding),
-            )
+    fn wider_than_its_line(
+        &self,
+        word: &[Piece],
+        (visible, rounding): (Length, i64),
+        place: WordPlace,
+    ) -> bool {
+        if !self.line.placed.is_empty() {
+            return false;
+        }
+        // Justified text whose blank halves shrink it into the line is not wider than it.
+        let over = match self.frame.punctuation {
+            Some(compression) if self.stands_without_gaps(compression, self.stretch()) => {
+                self.punctuation_over(word, place)
+            }
+            _ => Length::ZERO,
+        };
+        !ends_within(
+            self.x + visible - self.width() - over.max(self.trailing_trim_over(word)),
+            self.split_rounding(rounding),
+        )
     }
 
     /// Places `word`, which ends at `end` before `next`, whole on the line, with the width and
@@ -4009,19 +4023,32 @@ impl Breaker<'_> {
         self.compression_over(compression, word, place, ea_space_cap)
     }
 
-    /// Whether the line leaves room and has text after its last tab but no gap to stretch, such
-    /// as one character: no stretch can fill it, so the ratio rule of [`ShrinkCap::EachHalf`]
-    /// sets no limit and the blank halves may give up their whole width.
+    /// Whether the line leaves room but has no gap to stretch: it holds nothing yet, or its text
+    /// after its last tab is, for example, one character. No stretch can fill it, so the ratio
+    /// rule of [`ShrinkCap::EachHalf`] sets no limit and the blank halves may give up their whole
+    /// width.
     fn stands_without_gaps(&self, compression: Compression, stretch: LineStretch) -> bool {
         compression.cap == ShrinkCap::EachHalf
             && compression.ratio > 0
             && stretch.gaps <= 0
             && stretch.room > Length::ZERO
-            && self
-                .line
-                .placed
-                .get(self.line.first_stretched()..)
-                .is_some_and(|placed| placed.iter().any(|p| !is_trailing_space(&p.piece)))
+            && (self.line.placed.is_empty()
+                || self
+                    .line
+                    .placed
+                    .get(self.line.first_stretched()..)
+                    .is_some_and(|placed| placed.iter().any(|p| !is_trailing_space(&p.piece))))
+    }
+
+    /// The part of `word` whose blank halves may shrink on this line: an opening mark that would
+    /// start the line keeps its own ([`Self::blank_counts`]).
+    fn after_line_start<'p>(&self, word: &'p [Piece]) -> &'p [Piece] {
+        match word.split_first() {
+            Some((Piece::Glyph(g), after)) if self.line.placed.is_empty() && opening_mark(g.ch) => {
+                after
+            }
+            _ => word,
+        }
     }
 
     /// Computes compression budget for `word` under active `compression`, adding `ea_space_cap`
@@ -4043,9 +4070,11 @@ impl Breaker<'_> {
         let restore_closed = compression.trailing_trim == TrailingTrim::None;
         let unshorten_end =
             (ends_at_word_end && place != WordPlace::BeforeHang).then_some(restore_closed);
-        let halves = self
-            .blank
-            .and(Halves::of_with_end(rest, compression.marks, unshorten_end));
+        let halves = self.blank.and(Halves::of_with_end(
+            self.after_line_start(rest),
+            compression.marks,
+            unshorten_end,
+        ));
         let end_gap = match self.line.placed.last().map(|p| &p.piece) {
             Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
             _ => Length::ZERO,
@@ -9652,6 +9681,36 @@ mod tests {
         assert_eq!(texts(&break_lines(&pieces, &frame(24, 32))), ["永", "永」"]);
         // A line that is not justified has no ratio and shrinks nothing.
         assert_eq!(texts(&break_lines(&pieces, &frame(25, 0))), ["永", "永」"]);
+    }
+
+    #[test]
+    fn a_justified_word_that_starts_its_line_stays_whole_by_its_blank_halves() {
+        let frame = |width, ratio| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio,
+                marks: super::BlankMarks::Japanese,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::EachHalf,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // A word that starts the line has no gap before it: five middle marks that no line
+        // may start with, of 50 with blank halves of 25, stand on a line of 25, and split on a
+        // line of 24.
+        let marks = glyphs("・・・・・");
+        assert_eq!(texts(&break_lines(&marks, &frame(25, 32))), ["・・・・・"]);
+        assert!(break_lines(&marks, &frame(24, 32)).len() > 1);
+        assert_eq!(texts(&break_lines(&marks, &frame(25, 0)))[0], "・・");
+        // An opening mark at the start of the line keeps its blank half.
+        let marks = glyphs("（（（（（");
+        assert_eq!(texts(&break_lines(&marks, &frame(30, 32))), ["（（（（（"]);
+        assert!(break_lines(&marks, &frame(29, 32)).len() > 1);
     }
 
     #[test]
