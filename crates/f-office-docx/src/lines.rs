@@ -4687,16 +4687,7 @@ impl Breaker<'_> {
 
     /// Emits border-edge padding when transitioning between inline character borders before `piece`.
     fn transition_border(&mut self, piece: &Piece) {
-        let next = match piece {
-            Piece::Glyph(g) => g.run_border,
-            Piece::Tab(_)
-            | Piece::LabelTab(_)
-            | Piece::PositionTab(..)
-            | Piece::Object { .. }
-            | Piece::CheckBox { .. }
-            | Piece::Rule { .. } => None,
-            _ => return,
-        };
+        let next = border_at(piece, self.active_border);
         if self.active_border == next {
             return;
         }
@@ -5525,25 +5516,36 @@ fn border_extra(active: Option<(crate::text::RunBorderIndex, Length)>, word: &[P
     let mut cur = active;
     let mut extra = Length::ZERO;
     for piece in word.get(..visible_len).unwrap_or(&[]) {
-        let next = match piece {
-            Piece::Glyph(g) => g.run_border,
-            Piece::Object { .. } | Piece::CheckBox { .. } | Piece::Rule { .. } => None,
-            _ => continue,
-        };
+        let next = border_at(piece, cur);
         if next != cur {
-            if let Some((_, old_pad)) = cur {
-                extra += old_pad;
-            }
-            if let Some((_, new_pad)) = next {
-                extra += new_pad;
-            }
+            extra += border_pad(cur) + border_pad(next);
             cur = next;
         }
     }
-    if let Some((_, close_pad)) = cur {
-        extra += close_pad;
+    extra + border_pad(cur)
+}
+
+/// The inline character border that stands at `piece`, where `before` stands before it: a piece
+/// without a place in the text keeps that one.
+const fn border_at(
+    piece: &Piece,
+    before: Option<(crate::text::RunBorderIndex, Length)>,
+) -> Option<(crate::text::RunBorderIndex, Length)> {
+    match piece {
+        Piece::Glyph(g) => g.run_border,
+        Piece::Tab(_)
+        | Piece::LabelTab(_)
+        | Piece::PositionTab(..)
+        | Piece::Object { .. }
+        | Piece::CheckBox { .. }
+        | Piece::Rule { .. } => None,
+        _ => before,
     }
-    extra
+}
+
+/// The room that an inline character border takes at each end of its text.
+fn border_pad(border: Option<(crate::text::RunBorderIndex, Length)>) -> Length {
+    border.map_or(Length::ZERO, |(_, pad)| pad)
 }
 
 /// Finalizes inline character border padding at the end of a completed line: strips any orphan
@@ -5735,7 +5737,17 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
     let mut total = (Length::ZERO, 0);
     let mut visible = total;
     let mut seen_digit = false;
+    let (mut border, mut pads_placed) = (None, false);
     for piece in after {
+        // The line places the pads of an inline character border around its text
+        // ([`Breaker::transition_border`]), and they count in the width of that text. In a line
+        // that is placed already they stand as pieces of their own.
+        pads_placed |= matches!(piece, Piece::BorderPad(_));
+        let next = border_at(piece, border);
+        if !pads_placed && next != border {
+            total.0 += border_pad(border) + border_pad(next);
+            border = next;
+        }
         match piece {
             Piece::Glyph(glyph) => {
                 if decimal.is_some() && decimal_stops_before(glyph.ch, &mut seen_digit) {
@@ -5746,7 +5758,7 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
                     total.1 + fit_rounding(piece),
                 );
                 if !is_trailing_space(piece) {
-                    visible = total;
+                    visible = (total.0 + border_pad(border), total.1);
                 }
             }
             Piece::Object { width, .. }
@@ -10212,6 +10224,37 @@ mod tests {
         noted.push(Piece::Note(NoteNumber::of_index(0), 1));
         noted.extend(glyphs("cd"));
         assert_eq!(following_width(&noted, None), Length::from_units(40));
+
+        // The pads of an inline character border count around its text, before the line places
+        // them and after, and not around the trailing space.
+        let border = Some((
+            crate::text::RunBorderIndex::from_slot(0).unwrap(),
+            Length::from_units(3),
+        ));
+        let bordered = |text: &str| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(g) => Piece::Glyph(crate::text::Glyph {
+                        run_border: border,
+                        ..g
+                    }),
+                    other => other,
+                })
+                .collect()
+        };
+        assert_eq!(
+            following_width(&bordered("ab "), None),
+            Length::from_units(26)
+        );
+        let mut placed = vec![Piece::BorderPad(Length::from_units(3))];
+        placed.extend(bordered("ab"));
+        placed.push(Piece::BorderPad(Length::from_units(3)));
+        assert_eq!(following_width(&placed, None), Length::from_units(26));
+        let mut mixed = glyphs("c");
+        mixed.extend(bordered("ab"));
+        mixed.extend(glyphs("d"));
+        assert_eq!(following_width(&mixed, None), Length::from_units(46));
 
         // Border box shift + diagonal + trailing shift includes both pads.
         let mut boxed = vec![
