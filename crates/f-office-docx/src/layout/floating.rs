@@ -26,6 +26,33 @@ use super::output::BodyArea;
 use super::table::{DOWN, TurnedImages, UP, turn_item};
 use super::{Layout, PlacedLine, TurnedGlyphs, decisions, text_path};
 
+/// Which non-waiting floating drawings of a paragraph [`Layout::floating`] places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FloatingFilter {
+    /// Every non-waiting floating drawing of the paragraph.
+    All,
+    /// Only wrapped drawings (placed before a legacy non-last column `keepNext` break).
+    WrappedOnly,
+    /// Only unwrapped (`wrapNone`) drawings (after wrapped drawings were already placed in the
+    /// preceding column on the same page).
+    UnwrappedOnly,
+}
+
+impl FloatingFilter {
+    fn includes(self, drawing: &Floating) -> bool {
+        match self {
+            Self::All => true,
+            Self::WrappedOnly => drawing.wrap.is_some(),
+            Self::UnwrappedOnly => drawing.wrap.is_none(),
+        }
+    }
+}
+
+/// Whether `paragraph` anchors at least one wrapped floating drawing.
+pub(super) fn has_wrapped_floating(paragraph: &Paragraph) -> bool {
+    floatings(paragraph).any(|drawing| drawing.wrap.is_some())
+}
+
 impl Layout<'_> {
     /// In compatibility modes below 15, the horizontal shift of `positionH relativeFrom="column"`
     /// when the anchor line lies beside a left-side wrapped object in the body or a table cell
@@ -230,6 +257,7 @@ impl Layout<'_> {
             Option<crate::text::FaceIndex>,
         ),
         later: &[usize],
+        filter: FloatingFilter,
     ) -> Waiting {
         let para_order = self.output.found.next_legacy_para();
         let column_shift =
@@ -237,7 +265,9 @@ impl Layout<'_> {
         let drawings = self.waiting_drawings(paragraph, (top, lines), later);
         let placed: Vec<(&Floating, Length)> = floatings(paragraph)
             .enumerate()
-            .filter_map(|(index, drawing)| (!drawings.contains(&index)).then_some((drawing, top)))
+            .filter_map(|(index, drawing)| {
+                (!drawings.contains(&index) && filter.includes(drawing)).then_some((drawing, top))
+            })
             .collect();
         let unwrapped_shift = self.unwrapped_column_shift(
             (lines.first(), lines.len() == 1, props, mark),
@@ -613,7 +643,7 @@ impl Layout<'_> {
         let (size, x, y, page_height, from_cell) =
             self.floating_geometry(drawing, paragraph, column_shift);
         let (upward, pinned) = self.upward_wrap_slot(drawing);
-        let y = pinned.as_ref().map_or(y, |p| p.y);
+        let (x, y) = pinned.as_ref().map_or((x, y), |p| (p.x, p.y));
         // A text box that fits its text keeps the text out of its side and extends its cell down
         // to the bottom of the fitted box.
         let height = self.drawn_height(drawing, size, (x, y));
@@ -870,7 +900,7 @@ impl Layout<'_> {
             self.note_upward_wrap(
                 in_cell,
                 ordinal,
-                (y, wrap_top, paragraph),
+                ((x, y), wrap_top, paragraph),
                 wrap,
                 (legacy_body, para_order),
             );
@@ -906,7 +936,7 @@ impl Layout<'_> {
         &mut self,
         in_cell: bool,
         ordinal: usize,
-        (y, wrap_top, paragraph): (Length, Length, Length),
+        ((x, y), wrap_top, paragraph): ((Length, Length), Length, Length),
         wrap: super::UpwardShape,
         (legacy_body, para_order): (bool, usize),
     ) {
@@ -915,6 +945,7 @@ impl Layout<'_> {
                 let entry = super::UpwardWrap {
                     page: self.output.pages.len(),
                     ordinal,
+                    x,
                     y,
                     wrap,
                 };
@@ -927,6 +958,7 @@ impl Layout<'_> {
                 self.cell_upward_found.push(super::UpwardWrap {
                     page: 0,
                     ordinal,
+                    x,
                     y,
                     wrap,
                 });
@@ -936,6 +968,7 @@ impl Layout<'_> {
             self.output.found.upward.push(super::UpwardWrap {
                 page,
                 ordinal,
+                x,
                 y,
                 wrap,
             });
@@ -1297,6 +1330,13 @@ impl Layout<'_> {
         }
         if modern {
             return true;
+        }
+        // Below compatibility mode 15, pushing the anchor out of a non-last column moves it to the
+        // next column on the same page, so Word keeps the clamped drawing in the current column
+        // and reflows the overlapping text and anchor into the next column rather than moving the
+        // drawing ahead of time.
+        if self.column_index + 1 < self.columns.len() {
+            return false;
         }
         let x = place(
             quirks,
@@ -2547,7 +2587,7 @@ pub(super) struct Waiting {
     /// The indexes of the drawings, in the order of the paragraph's content.
     drawings: Vec<usize>,
     /// Whether at least one drawing of the paragraph was placed before its line loop started.
-    placed_any: bool,
+    pub(super) placed_any: bool,
     /// The `(page, column)` that the paragraph's part being laid out stands on, and its top there.
     part: ((usize, usize), Length),
     /// The paragraph order allocated for legacy reflow pinning.

@@ -3708,3 +3708,160 @@ fn footer_wraps_reserve_footer_height_only_below_mode_12() {
     assert_eq!(find(&m11, 'F').2, find(&m12, 'F').2);
     assert_eq!(find(&m12, 'F').2, find(&m14, 'F').2);
 }
+
+fn multi_col_float_body(
+    cols: usize,
+    target_col: usize,
+    n_fillers: usize,
+    (cy_pt, pos_v_pt, wrap): (i64, i64, &str),
+    anc_keep_next: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let col_w_pt = if cols == 3 { 156 } else { 240 };
+    let emu = 12_700i64;
+    let drawing = AnchoredShape {
+        across: ("column", 0),
+        down: ("paragraph", pos_v_pt * emu),
+        size: (col_w_pt * emu, cy_pt * emu),
+        wrap,
+        outline: None,
+        text: Some(ShapeText {
+            blocks: "<w:p><w:r><w:t>X</w:t></w:r></w:p>",
+            body: r#"<wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>"#,
+        }),
+    }
+    .drawing();
+    let mut body = String::new();
+    for _ in 1..target_col {
+        body.push_str(
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>c</w:t><w:br w:type="column"/></w:r></w:p>"#,
+        );
+    }
+    for _ in 0..n_fillers {
+        body.push_str(&exact_para("", "f"));
+    }
+    body.push_str(
+        r#"<w:p><w:pPr><w:keepNext/><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>H</w:t></w:r></w:p>"#,
+    );
+    body.push_str(&exact_para("", "B"));
+    body.push_str(&exact_para("", "C"));
+    let akn = if anc_keep_next { "<w:keepNext/>" } else { "" };
+    let _ = write!(
+        body,
+        r#"<w:p><w:pPr>{akn}<w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>E</w:t></w:r></w:p>"#
+    );
+    body.push_str(&exact_para("", "Z"));
+    let space = if cols == 3 { 360 } else { 480 };
+    let _ = write!(
+        body,
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1440" w:left="1080"/><w:cols w:num="{cols}" w:space="{space}"/></w:sectPr>"#
+    );
+    body
+}
+
+#[test]
+fn non_last_column_clamped_wrap_stays_in_column_and_pins_x_below_mode_15() {
+    use crate::layout::testing::passes_mode;
+    let pt = Length::UNITS_PER_POINT;
+
+    // 2-col column 1 (non-last), mode 11 & 14: clamped 144 pt wrapSquare stays pinned in column 1
+    // at y = 648 pt and pushes H/B/C/E/Z into column 2; mode 15 moves E + box to column 2.
+    let col1 = multi_col_float_body(2, 1, 48, (144, 14, SQUARE_WRAP), false);
+    for mode in [11, 14] {
+        let pass = passes_mode(&col1, Some(mode));
+        let (xp, xx, xy) = find(&pass.list, 'X');
+        let (hp, hx, _) = find(&pass.list, 'H');
+        let (ep, ex, _) = find(&pass.list, 'E');
+        assert_eq!(
+            (
+                xp,
+                hp,
+                ep,
+                xx < 100 * pt,
+                xy > du(640 * 20),
+                hx > 300 * pt,
+                ex > 300 * pt
+            ),
+            (0, 0, 0, true, true, true, true),
+            "mode {mode}: x={xx} y={xy} hx={hx} ex={ex}"
+        );
+    }
+    let m15 = passes_mode(&col1, Some(15));
+    assert_eq!(
+        (
+            find(&m15.list, 'H').1 < 100 * pt,
+            find(&m15.list, 'X').1 > 300 * pt
+        ),
+        (true, true)
+    );
+
+    // 3-col column 2 (non-last), mode 11: box stays pinned horizontally in column 2 (~228 pt)
+    // while H/B/C/E move to column 3 (~402 pt); column 3 (last) moves box + E to page 2.
+    let col2 = multi_col_float_body(3, 2, 48, (144, 14, SQUARE_WRAP), false);
+    let p2 = passes_mode(&col2, Some(11));
+    let (xp, xx, _) = find(&p2.list, 'X');
+    assert_eq!(
+        (
+            xp,
+            (200 * pt..300 * pt).contains(&xx),
+            find(&p2.list, 'E').1 > 380 * pt
+        ),
+        (0, true, true),
+        "3-col col 2 x={xx}"
+    );
+
+    let col3 = multi_col_float_body(3, 3, 48, (144, 14, SQUARE_WRAP), false);
+    let p3 = passes_mode(&col3, Some(11));
+    assert_eq!(
+        (
+            find(&p3.list, 'H').0,
+            find(&p3.list, 'X').0,
+            find(&p3.list, 'E').0
+        ),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn legacy_non_last_column_keep_next_preplaces_wrapped_but_not_wrap_none_drawings() {
+    use crate::layout::testing::passes_mode;
+    let pt = Length::UNITS_PER_POINT;
+
+    // 51 fillers -> H=666, B=678, C=690, E(keepNext)=702..714, Z=714..726 > 720.
+    // Below mode 15, E's own first line fits in column 1 so its wrapped drawing stays in column 1
+    // (clamped or small) while E + Z move to column 2; wrapNone and mode 15 move the box to col 2.
+    let clamped = multi_col_float_body(2, 1, 51, (144, 14, SQUARE_WRAP), true);
+    let p_clamped = passes_mode(&clamped, Some(11));
+    assert_eq!(
+        (
+            find(&p_clamped.list, 'X').1 < 100 * pt,
+            find(&p_clamped.list, 'H').1 > 300 * pt,
+            find(&p_clamped.list, 'E').1 > 300 * pt,
+        ),
+        (true, true, true)
+    );
+
+    let small_sq = multi_col_float_body(2, 1, 51, (36, 0, SQUARE_WRAP), true);
+    let p_small = passes_mode(&small_sq, Some(14));
+    let p_small_m15 = passes_mode(&small_sq, Some(15));
+    assert_eq!(
+        (
+            find(&p_small.list, 'X').1 < 100 * pt,
+            find(&p_small.list, 'E').1 > 300 * pt,
+            find(&p_small.list, 'E').2 < du(70 * 20),
+            find(&p_small_m15.list, 'X').1 > 300 * pt,
+            find(&p_small_m15.list, 'E').2 > du(85 * 20),
+        ),
+        (true, true, true, true, true)
+    );
+
+    let wrap_none = multi_col_float_body(2, 1, 51, (144, 14, "<wp:wrapNone/>"), true);
+    let anc_over = multi_col_float_body(2, 1, 52, (144, 14, SQUARE_WRAP), false);
+    assert_eq!(
+        (
+            find(&passes_mode(&wrap_none, Some(11)).list, 'X').1 > 300 * pt,
+            find(&passes_mode(&anc_over, Some(11)).list, 'X').1 > 300 * pt,
+        ),
+        (true, true)
+    );
+}

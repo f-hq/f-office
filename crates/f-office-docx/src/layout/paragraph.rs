@@ -1281,7 +1281,12 @@ impl Layout<'_> {
                 })
             {
                 let top = self.y + gap_parts(self.previous.as_ref(), &resolved.props).after;
-                let _ = self.floating(paragraph, (top, &[], &resolved.props, None), &[]);
+                let _ = self.floating(
+                    paragraph,
+                    (top, &[], &resolved.props, None),
+                    &[],
+                    super::floating::FloatingFilter::All,
+                );
             }
             self.clear_active_paragraph_mark();
             return false;
@@ -1321,11 +1326,19 @@ impl Layout<'_> {
             self.y + gap_parts(self.previous.as_ref(), &resolved_paragraph.props).after;
         let floating_pushes = !self.page_has_no_line()
             && self.floating_overflows_page(paragraph, resolved_paragraph, None, drawings_top);
+        let mut filter = super::floating::FloatingFilter::All;
         if self.column.cell.is_none() {
             let section_note_pushes =
                 self.paragraph_footnote_lands_on_page(paragraph, resolved_paragraph);
             let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
             if keep_breaks || floating_pushes || section_note_pushes {
+                let keep_only = keep_breaks && !floating_pushes && !section_note_pushes;
+                filter = self.preplace_legacy_column_keep_wraps(
+                    keep_only,
+                    paragraph,
+                    resolved_paragraph,
+                    drawings_top,
+                );
                 if section_note_pushes
                     || (keep_breaks
                         && self.blocks_section_footnotes_on_page()
@@ -1362,7 +1375,7 @@ impl Layout<'_> {
         self.kept_tail = self.kept_tail(paragraphs, &state.resolved, index, rest);
         self.begin_align_block();
         self.before_frame_band((paragraphs, &state.resolved), index, |layout| {
-            layout.paragraph(paragraph, resolved_paragraph, group);
+            layout.paragraph(paragraph, resolved_paragraph, group, filter);
         });
         self.finish_align_block(true);
         self.following_after = None;
@@ -1708,6 +1721,51 @@ impl Layout<'_> {
         Some((y, page_break.is_some() || splits))
     }
 
+    /// Places wrapped floating drawings of `paragraph` in the current non-last column before a
+    /// pre-mode-15 `keepNext` column break when `keep_only` holds and the paragraph's own first
+    /// line fits in the column, returning the [`super::floating::FloatingFilter`] for laying out
+    /// the paragraph in the next column on the same page.
+    fn preplace_legacy_column_keep_wraps(
+        &mut self,
+        keep_only: bool,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        drawings_top: Length,
+    ) -> super::floating::FloatingFilter {
+        use super::floating::FloatingFilter;
+        if !keep_only
+            || self.uses_modern_floating_layout()
+            || self.column_index + 1 >= self.columns.len()
+            || !super::floating::has_wrapped_floating(paragraph)
+        {
+            return FloatingFilter::All;
+        }
+        let (lines, mark, _) = self.prepare(paragraph, resolved);
+        let Some(first_line) = lines.first() else {
+            return FloatingFilter::All;
+        };
+        let gap = gap_parts(self.previous.as_ref(), &resolved.props);
+        let last = lines.len() == 1;
+        let size = self.line_box_of(first_line, (mark, last), &resolved.props);
+        let after = self.kept_after(&resolved.props, last);
+        let bottom = self.body_bottom_of(self.output.pages.len());
+        if self.y + gap.after + gap.before + needed_room(&size, after, self.body_notes()) > bottom {
+            return FloatingFilter::All;
+        }
+        let later = self.context.earlier.later_anchors.of(paragraph.id);
+        let waiting = self.floating(
+            paragraph,
+            (drawings_top, &lines, &resolved.props, mark),
+            &later,
+            FloatingFilter::WrappedOnly,
+        );
+        if waiting.placed_any {
+            FloatingFilter::UnwrappedOnly
+        } else {
+            FloatingFilter::All
+        }
+    }
+
     fn push_link_wraps(
         &mut self,
         paragraph: &Paragraph,
@@ -1716,6 +1774,7 @@ impl Layout<'_> {
     ) -> bool {
         if self.column.cell.is_some()
             || self.story.is_some()
+            || (!self.uses_modern_floating_layout() && self.column_index + 1 < self.columns.len())
             || self.skips_continuous_end_wrap(paragraph.id, lines, 0)
         {
             return false;
@@ -2119,7 +2178,13 @@ impl Layout<'_> {
         }
     }
 
-    fn paragraph(&mut self, paragraph: &Paragraph, resolved: &Resolved, group: &Group) {
+    fn paragraph(
+        &mut self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        group: &Group,
+        filter: super::floating::FloatingFilter,
+    ) {
         crate::work::count(crate::work::Counter::ParagraphsVisited, 1);
         self.note_format_changes(paragraph, resolved);
         self.note_comment_ranges(paragraph);
@@ -2159,7 +2224,7 @@ impl Layout<'_> {
                 paragraph,
                 (resolved, props, group, dropped_lead),
                 (lines, mark_face, features),
-                &[],
+                (&[], filter),
             );
             return;
         }
@@ -2169,7 +2234,7 @@ impl Layout<'_> {
             paragraph,
             (resolved, props, group, dropped_lead),
             lines,
-            &later,
+            (&later, filter),
         );
         for drawing in pages.later() {
             self.output.found_later.push((paragraph.id, drawing));
@@ -2187,7 +2252,7 @@ impl Layout<'_> {
         paragraph: &Paragraph,
         (resolved, props, group, dropped_lead): (&Resolved, ParaProps, &Group, bool),
         (lines, mark_face, features): (Vec<Line>, Option<FaceIndex>, RunFeatures),
-        later: &[usize],
+        (later, filter): (&[usize], super::floating::FloatingFilter),
     ) -> AnchorPages {
         let dropped_end = self.start_trailing_break_end(&props, &lines);
         let mut frame = self.frame_with(resolved, dropped_lead);
@@ -2217,8 +2282,12 @@ impl Layout<'_> {
         // The paragraph's drawings count from its top, above its top border.
         let drawings_top = self.y - self.own_space_before;
         let first_on_empty_page = self.page_has_no_line();
-        let mut waiting =
-            self.floating(paragraph, (drawings_top, &lines, &props, mark_face), later);
+        let mut waiting = self.floating(
+            paragraph,
+            (drawings_top, &lines, &props, mark_face),
+            later,
+            filter,
+        );
         let mut from = self.open_paragraph_box(
             (top, between),
             (&props, opening, group),
@@ -2269,17 +2338,11 @@ impl Layout<'_> {
             };
             let piece = narrow.get(index).copied().flatten();
             beside_drop_cap = self.lines_under_drop_cap(line, piece.is_some(), beside_drop_cap);
+            let first_empty_anchor = first_on_empty_page && anchors && index == 0;
             let (top, page, held) = self.draw_paragraph_line(
                 (paragraph, resolved, line_props),
                 (&lines, &frame, piece, now.normal),
-                (
-                    index,
-                    first,
-                    bidi,
-                    mark_face,
-                    anchors,
-                    first_on_empty_page && anchors && index == 0,
-                ),
+                (index, first, bidi, mark_face, anchors, first_empty_anchor),
                 (&mut pages, &mut widows, &mut overflow_previous, &mut from),
             );
             self.space_after_leading_breaks((index, widows.first_line), page, own_before);

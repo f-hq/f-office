@@ -469,6 +469,7 @@ impl Layout<'_> {
             let entry = crate::layout::UpwardWrap {
                 page: start_page,
                 ordinal,
+                x: span.0,
                 y: top,
                 wrap: crate::layout::UpwardShape::Square(end_square),
             };

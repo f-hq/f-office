@@ -400,12 +400,13 @@ enum UpwardShape {
 }
 
 /// A paragraph- or line-anchored wrapped drawing whose wrap top reached above its anchor on an
-/// earlier pass: its page, its floating-drawing ordinal, its pinned vertical position `y`, and
-/// its wrap shape.
+/// earlier pass: its page, its floating-drawing ordinal, its pinned position `(x, y)`, and its
+/// wrap shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UpwardWrap {
     page: usize,
     ordinal: usize,
+    x: Length,
     y: Length,
     wrap: UpwardShape,
 }
