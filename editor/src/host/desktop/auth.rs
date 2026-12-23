@@ -951,13 +951,191 @@ fn callback_code(line: &str, state: &Secret) -> Option<SignInCode> {
 }
 
 #[cfg(test)]
+pub(crate) mod mock_site;
+
+#[cfg(test)]
 mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
+    use super::mock_site::{MockSite, USER_EMAIL, USER_NAME};
     use super::{
-        AppOrigin, Redirect, Secret, SessionToken, SignInAttempt, SignInCode, base64url,
-        callback_code, constant_time_eq, curl_config_string, percent_encode, s256_challenge,
+        AppOrigin, AuthError, DOCX_MIME, LoopbackCallback, Redirect, Secret, SessionToken,
+        SignInAttempt, SignInCode, base64url, callback_code, constant_time_eq, curl_config_string,
+        exchange_code, fetch_cloud_file, fetch_profile, percent_encode, revoke_session,
+        s256_challenge,
     };
+    use crate::host::desktop::ipc::CloudHandle;
+
+    /// The label that the tests send.
+    const LABEL: &str = "F-Office Desktop (Linux)";
+
+    /// A sign-in whose code the site issued, traded for a session.
+    fn signed_in(site: &MockSite) -> SessionToken {
+        let attempt = SignInAttempt::start(Redirect::Scheme, Instant::now()).expect("attempt");
+        let code = site.issue_code(&attempt.challenge(), &attempt.redirect().uri());
+        let code = SignInCode::parse(&code).expect("code");
+        exchange_code(&site.origin(), &code, &attempt, LABEL)
+            .expect("session")
+            .token
+    }
+
+    /// The answer of the server on `port` of `127.0.0.1` to `GET target`.
+    fn get(port: u16, target: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").expect("send");
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn the_site_trades_a_code_once_and_only_with_its_verifier_and_redirect() {
+        let site = MockSite::start();
+        let origin = site.origin();
+        let attempt = SignInAttempt::start(Redirect::Scheme, Instant::now()).expect("attempt");
+        let other = SignInAttempt::start(Redirect::Scheme, Instant::now()).expect("other");
+        let refused = [
+            // A code of another sign-in, which this sign-in's verifier does not match.
+            site.issue_code(&other.challenge(), &other.redirect().uri()),
+            // A code that the site issued for another redirect.
+            site.issue_code(&attempt.challenge(), &Redirect::Manual.uri()),
+        ];
+        for code in refused {
+            let code = SignInCode::parse(&code).expect("code");
+            assert_eq!(
+                exchange_code(&origin, &code, &attempt, LABEL),
+                Err(AuthError::CodeRejected)
+            );
+        }
+        let code = site.issue_code(&attempt.challenge(), &attempt.redirect().uri());
+        let code = SignInCode::parse(&code).expect("code");
+        let session = exchange_code(&origin, &code, &attempt, LABEL).expect("session");
+        assert_eq!(session.user.display_name.as_deref(), Some(USER_NAME));
+        assert_eq!(session.user.email.as_deref(), Some(USER_EMAIL));
+        assert!(session.expires_at.is_some());
+        assert_eq!(site.sessions(), 1);
+        // The code is single-use.
+        assert_eq!(
+            exchange_code(&origin, &code, &attempt, LABEL),
+            Err(AuthError::CodeRejected)
+        );
+        assert_eq!(site.sessions(), 1);
+        // The verifier and the label travel in the body, and no secret in a request line.
+        let body = site.bodies().pop().expect("body");
+        assert!(body.contains(attempt.verifier().expose()), "{body}");
+        assert!(body.contains(LABEL), "{body}");
+        for head in site.heads() {
+            let line = head.lines().next().unwrap_or_default();
+            assert!(!line.contains("fo_"), "{line}");
+            assert!(!line.contains(attempt.verifier().expose()), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_profile_the_files_and_the_sign_out_go_with_the_bearer_token() {
+        let site = MockSite::start();
+        let origin = site.origin();
+        let token = signed_in(&site);
+        let user = fetch_profile(&origin, &token).expect("profile");
+        assert_eq!(user.display_name.as_deref(), Some(USER_NAME));
+        assert!(site.heads().iter().any(|head| {
+            head.starts_with("GET /api/me ")
+                && head.contains(&format!("Authorization: Bearer {}", token.expose()))
+        }));
+
+        let plan = CloudHandle::parse("PlanPlanPlanPlanPlan01").expect("handle");
+        let scan = CloudHandle::parse("ScanScanScanScanScan01").expect("handle");
+        let gone = CloudHandle::parse("GoneGoneGoneGoneGone01").expect("handle");
+        let bytes = b"PK\x03\x04 a docx package".to_vec();
+        site.add_file(plan.as_str(), "Plan.docx", DOCX_MIME, &bytes);
+        site.add_file(scan.as_str(), "Scan.pdf", "application/pdf", b"%PDF-1.7");
+        let file = fetch_cloud_file(&origin, &token, &plan).expect("file");
+        assert_eq!(file.name, "Plan.docx");
+        assert_eq!(file.bytes, bytes);
+        assert_eq!(
+            fetch_cloud_file(&origin, &token, &scan),
+            Err(AuthError::NotWordFile)
+        );
+        assert_eq!(
+            fetch_cloud_file(&origin, &token, &gone),
+            Err(AuthError::FileUnavailable)
+        );
+
+        revoke_session(&origin, &token).expect("sign out");
+        assert_eq!(site.sessions(), 0);
+        assert_eq!(fetch_profile(&origin, &token), Err(AuthError::SessionEnded));
+        assert_eq!(
+            fetch_cloud_file(&origin, &token, &plan),
+            Err(AuthError::SessionEnded)
+        );
+        // A session that the site already ended counts as signed out.
+        revoke_session(&origin, &token).expect("sign out again");
+        for head in site.heads() {
+            let line = head.lines().next().unwrap_or_default();
+            assert!(!line.contains(token.expose()), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_site_out_of_reach_is_a_network_error() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port();
+        let origin = AppOrigin::parse(&format!("http://127.0.0.1:{port}")).expect("origin");
+        let token = SessionToken::parse(&format!("fo_sess_{}", "a".repeat(43))).expect("token");
+        assert!(matches!(
+            fetch_profile(&origin, &token),
+            Err(AuthError::Network(_))
+        ));
+    }
+
+    #[test]
+    fn the_loopback_listener_hands_on_the_browser_callback_and_stops() {
+        let attempt = SignInAttempt::start(Redirect::Manual, Instant::now()).expect("attempt");
+        let (sender, codes) = std::sync::mpsc::channel();
+        let listener = LoopbackCallback::start(
+            attempt.state().clone(),
+            Duration::from_secs(30),
+            move |code| {
+                let _ = sender.send(code);
+            },
+        )
+        .expect("listen");
+        let port = listener.port();
+        let code = format!("fo_dcode_{}", "c".repeat(43));
+        // Another state and another path get an error, and the listener stays.
+        let wrong = get(
+            port,
+            &format!("/callback?code={code}&state={}", "T".repeat(43)),
+        );
+        assert!(wrong.starts_with("HTTP/1.1 404"), "{wrong}");
+        assert!(get(port, "/favicon.ico").starts_with("HTTP/1.1 404"));
+        assert!(codes.try_recv().is_err());
+        let right = get(
+            port,
+            &format!("/callback?code={code}&state={}", attempt.state().expose()),
+        );
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        assert!(right.contains("go back to F-Office"), "{right}");
+        let taken = codes.recv_timeout(Duration::from_secs(5)).expect("code");
+        assert_eq!(taken.expose(), code);
+        // After its callback the listener no longer takes connections.
+        let mut closed = false;
+        for _ in 0..100 {
+            if TcpStream::connect(("127.0.0.1", port)).is_err() {
+                closed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(closed, "the listener still listens");
+    }
 
     #[test]
     fn base64url_and_s256_follow_rfc_4648_and_rfc_7636() {

@@ -11,12 +11,10 @@
 //! thread, and no token, code or verifier reaches a log.
 
 use std::path::{Component, Path};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use f_office_fonts::FontDb;
-use futures::StreamExt as _;
-use futures::channel::mpsc;
 use gpui::{App, Global, SharedString};
 
 use super::auth::{
@@ -94,6 +92,13 @@ fn current_route() -> CallbackRoute {
     })
 }
 
+/// How often the app looks for the code that a loopback listener took.
+const LOOPBACK_CHECK: Duration = Duration::from_millis(100);
+
+/// Where a loopback listener's thread puts the code that it took, for the app to fetch: the
+/// listener's thread never wakes a task of the UI thread.
+type CodeSlot = Arc<Mutex<Option<SignInCode>>>;
+
 /// A sign-in that waits for its code.
 struct Pending {
     /// The sign-in's number, which a late answer of an earlier sign-in does not match.
@@ -133,8 +138,6 @@ pub struct DesktopAccountGlobal {
     notice: Option<(u64, AccountNotice)>,
     /// The last number given to a sign-in or a notice.
     serial: u64,
-    /// Where a loopback listener sends the code that it took.
-    codes: mpsc::UnboundedSender<(u64, SignInCode)>,
 }
 
 impl Global for DesktopAccountGlobal {}
@@ -217,7 +220,6 @@ pub fn start_account(
     opener: CloudOpener,
     cx: &mut App,
 ) {
-    let (codes, mut code_rx) = mpsc::unbounded::<(u64, SignInCode)>();
     cx.set_global(DesktopAccountGlobal {
         origin,
         store: Arc::clone(&store),
@@ -227,14 +229,7 @@ pub fn start_account(
         queued: Vec::new(),
         notice: None,
         serial: 0,
-        codes,
     });
-    cx.spawn(async move |cx| {
-        while let Some((id, code)) = code_rx.next().await {
-            cx.update(|cx| exchange(id, &code, cx));
-        }
-    })
-    .detach();
     let load = cx.background_executor().spawn(async move { store.load() });
     cx.spawn(async move |cx| {
         let token = load.await;
@@ -378,10 +373,13 @@ fn begin_sign_in(cx: &mut App) {
     };
     let id = global.next_serial();
     let mut loopback = None;
+    let slot = CodeSlot::default();
     let attempt = if global.route == CallbackRoute::Loopback {
-        let codes = global.codes.clone();
+        let taken = Arc::clone(&slot);
         match LoopbackCallback::start(attempt.state().clone(), LOOPBACK_TTL, move |code| {
-            let _ = codes.unbounded_send((id, code));
+            if let Ok(mut taken) = taken.lock() {
+                *taken = Some(code);
+            }
         }) {
             Ok(listener) => {
                 let port = listener.port();
@@ -397,6 +395,7 @@ fn begin_sign_in(cx: &mut App) {
         attempt
     };
     let url = attempt.authorize_url(&global.origin, &auth::device_label());
+    let listens = loopback.is_some();
     global.phase = Phase::SigningIn(Pending {
         id,
         attempt: Arc::new(attempt),
@@ -405,9 +404,35 @@ fn begin_sign_in(cx: &mut App) {
     });
     let platform = Arc::clone(&global.opener.platform);
     platform.open_url(&url, cx);
+    if listens {
+        fetch_loopback_code(id, slot, cx);
+    }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SIGN_IN_TTL).await;
         cx.update(|cx| expire(id, cx));
+    })
+    .detach();
+}
+
+/// Looks every [`LOOPBACK_CHECK`] for the code that the listener of the sign-in `id` took, and
+/// trades it once it is there, while the sign-in waits.
+fn fetch_loopback_code(id: u64, slot: CodeSlot, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LOOPBACK_CHECK).await;
+            let code = slot.lock().ok().and_then(|mut taken| taken.take());
+            let waits = cx.update(|cx| {
+                if let Some(code) = &code {
+                    exchange(id, code, cx);
+                }
+                account_mut(cx).is_some_and(
+                    |global| matches!(&global.phase, Phase::SigningIn(pending) if pending.id == id),
+                )
+            });
+            if code.is_some() || !waits {
+                break;
+            }
+        }
     })
     .detach();
 }
@@ -738,11 +763,259 @@ fn raise_app(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpStream;
     use std::path::Path;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    use super::{CallbackRoute, route_for};
+    use f_office_fonts::FontDb;
+    use gpui::{App, TestAppContext};
+
+    use super::{
+        CallbackRoute, CloudOpener, account_state, handle_deep_links, route_for,
+        run_account_action, start_account,
+    };
     use crate::channel::Channel;
+    use crate::chrome::{AccountAction, AccountNotice, AccountStatus};
     use crate::host::desktop::DesktopOs;
+    use crate::host::desktop::auth;
+    use crate::host::desktop::auth::mock_site::{MockSite, USER_NAME};
+    use crate::host::desktop::config::DesktopConfigStore;
+    use crate::host::desktop::ipc::{CloudHandle, DeepLink};
+    use crate::host::desktop::keychain::{MemoryKeyring, SessionStore};
+    use crate::host::desktop::platform::TempDesktopPlatform;
+
+    /// The account's status.
+    fn status(cx: &TestAppContext) -> Option<AccountStatus> {
+        cx.read(|cx| account_state(cx).map(|account| account.status))
+    }
+
+    /// The account's last notice.
+    fn notice(cx: &TestAppContext) -> Option<AccountNotice> {
+        cx.read(|cx| {
+            account_state(cx)
+                .and_then(|account| account.notice)
+                .map(|(_, n)| n)
+        })
+    }
+
+    /// Runs the app until `done` holds, while the threads of the listener and the site answer.
+    fn wait_until(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.read(|cx| done(cx)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            cx.executor().advance_clock(super::LOOPBACK_CHECK);
+        }
+        assert!(cx.read(|cx| done(cx)), "the account did not get there");
+    }
+
+    fn signed_in(cx: &App) -> bool {
+        matches!(
+            account_state(cx).map(|account| account.status),
+            Some(AccountStatus::SignedIn(_))
+        )
+    }
+
+    /// The account of a test app, with a key store in memory and a browser that only records.
+    fn start(
+        cx: &mut TestAppContext,
+        site: &MockSite,
+        store: &Arc<SessionStore>,
+        route: CallbackRoute,
+    ) -> Arc<TempDesktopPlatform> {
+        let root = std::env::temp_dir().join(format!(
+            "f-office-account-{}-{:?}",
+            std::process::id(),
+            Instant::now()
+        ));
+        let platform = Arc::new(TempDesktopPlatform::new(root));
+        let opener = CloudOpener {
+            fonts: FontDb::default(),
+            face_count: 0,
+            config: DesktopConfigStore::ephemeral(),
+            platform: Arc::clone(&platform)
+                as Arc<dyn crate::host::desktop::platform::DesktopPlatform>,
+        };
+        let (origin, store) = (site.origin(), Arc::clone(store));
+        cx.update(|cx| start_account(origin, store, route, opener, cx));
+        cx.run_until_parked();
+        platform
+    }
+
+    /// The query of the sign-in page that the browser opened last, decoded.
+    fn sign_in_page(platform: &TempDesktopPlatform) -> HashMap<String, String> {
+        let url = platform
+            .snapshot()
+            .opened_urls
+            .last()
+            .cloned()
+            .expect("the browser opened the sign-in page");
+        let (_, query) = url.split_once('?').expect("query");
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(name, value)| {
+                let value = value
+                    .replace("%3A", ":")
+                    .replace("%2F", "/")
+                    .replace("%20", " ")
+                    .replace("%28", "(")
+                    .replace("%29", ")");
+                (name.to_owned(), value)
+            })
+            .collect()
+    }
+
+    fn memory_store() -> Arc<SessionStore> {
+        Arc::new(SessionStore::new(Box::new(MemoryKeyring::new(true)), None))
+    }
+
+    #[gpui::test]
+    fn a_loopback_sign_in_keeps_the_session_and_sign_out_ends_it(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let store = memory_store();
+        let platform = start(cx, &site, &store, CallbackRoute::Loopback);
+        assert_eq!(status(cx), Some(AccountStatus::SignedOut));
+
+        cx.update(|cx| run_account_action(AccountAction::SignIn, cx));
+        assert_eq!(status(cx), Some(AccountStatus::SigningIn { busy: false }));
+        let page = sign_in_page(&platform);
+        assert!(
+            platform.snapshot().opened_urls[0].starts_with(&site.origin().url("/auth/desktop?"))
+        );
+        assert_eq!(page["code_challenge_method"], "S256");
+        assert_eq!(page["device_label"], auth::device_label());
+        let redirect = page["redirect_uri"].clone();
+        let port: u16 = redirect
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.strip_suffix("/callback"))
+            .and_then(|port| port.parse().ok())
+            .expect("a loopback redirect");
+
+        // The site issues the code, and the browser follows the redirect to the listener.
+        let code = site.issue_code(&page["code_challenge"], &redirect);
+        let mut browser = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        write!(
+            browser,
+            "GET /callback?code={code}&state={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            page["state"]
+        )
+        .expect("send");
+        let mut answer = String::new();
+        let _ = browser.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        wait_until(cx, signed_in);
+        let name = status(cx).and_then(|status| match status {
+            AccountStatus::SignedIn(profile) => profile.display_name,
+            _ => None,
+        });
+        assert_eq!(name.as_deref(), Some(USER_NAME));
+        assert_eq!(site.sessions(), 1);
+        assert!(store.load().is_some(), "the session is kept");
+
+        cx.update(|cx| run_account_action(AccountAction::SignOut, cx));
+        assert_eq!(status(cx), Some(AccountStatus::SignedOut));
+        cx.run_until_parked();
+        assert_eq!(store.load(), None);
+        assert_eq!(site.sessions(), 0);
+    }
+
+    #[gpui::test]
+    fn a_link_waits_for_the_sign_in_that_only_its_own_callback_ends(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let store = memory_store();
+        let platform = start(cx, &site, &store, CallbackRoute::Scheme);
+        let gone = CloudHandle::parse("GoneGoneGoneGoneGone01").expect("handle");
+
+        // A link to a Drive file while nobody is signed in starts the sign-in.
+        cx.update(|cx| handle_deep_links(vec![DeepLink::OpenCloudFile(gone.clone())], cx));
+        assert_eq!(status(cx), Some(AccountStatus::SigningIn { busy: false }));
+        let page = sign_in_page(&platform);
+        assert_eq!(page["redirect_uri"], auth::SCHEME_REDIRECT_URI);
+
+        // A callback with another state, and a pasted text that is no code, end nothing.
+        let code = site.issue_code(&page["code_challenge"], &page["redirect_uri"]);
+        cx.update(|cx| {
+            handle_deep_links(
+                vec![DeepLink::AuthCallback {
+                    code: code.clone(),
+                    state: "W".repeat(43),
+                }],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(status(cx), Some(AccountStatus::SigningIn { busy: false }));
+        assert_eq!(site.sessions(), 0);
+        cx.update(|cx| run_account_action(AccountAction::SubmitCode("not a code".into()), cx));
+        assert_eq!(notice(cx), Some(AccountNotice::CodeRejected));
+        assert_eq!(status(cx), Some(AccountStatus::SigningIn { busy: false }));
+
+        // The sign-in's own callback signs in, and the waiting link's file, which is gone, says so.
+        cx.update(|cx| {
+            handle_deep_links(
+                vec![DeepLink::AuthCallback {
+                    code: code.clone(),
+                    state: page["state"].clone(),
+                }],
+                cx,
+            );
+        });
+        wait_until(cx, signed_in);
+        cx.run_until_parked();
+        assert_eq!(notice(cx), Some(AccountNotice::FileUnavailable));
+        assert_eq!(site.sessions(), 1);
+        assert_eq!(platform.snapshot().opened_urls.len(), 1);
+
+        // The same callback again finds no sign-in open and changes nothing.
+        cx.update(|cx| {
+            handle_deep_links(
+                vec![DeepLink::AuthCallback {
+                    code,
+                    state: page["state"].clone(),
+                }],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(cx.read(signed_in));
+        assert_eq!(site.sessions(), 1);
+    }
+
+    #[gpui::test]
+    fn a_pasted_code_signs_in_and_a_session_that_the_site_ended_signs_out_at_start(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        let store = memory_store();
+        let platform = start(cx, &site, &store, CallbackRoute::Scheme);
+        cx.update(|cx| run_account_action(AccountAction::SignIn, cx));
+        let page = sign_in_page(&platform);
+        let code = site.issue_code(&page["code_challenge"], &page["redirect_uri"]);
+        cx.update(|cx| {
+            run_account_action(AccountAction::SubmitCode(format!("  {code}\n")), cx);
+        });
+        wait_until(cx, signed_in);
+        cx.run_until_parked();
+        let kept = store.load().expect("the session is kept");
+
+        // A new start finds the session and asks the site whose it is.
+        start(cx, &site, &store, CallbackRoute::Scheme);
+        assert!(cx.read(signed_in));
+        assert_eq!(store.load(), Some(kept));
+
+        // A start after the site ended the session signs out and forgets it.
+        site.end_sessions();
+        start(cx, &site, &store, CallbackRoute::Scheme);
+        assert_eq!(status(cx), Some(AccountStatus::SignedOut));
+        assert_eq!(notice(cx), Some(AccountNotice::SessionEnded));
+        assert_eq!(store.load(), None);
+    }
 
     #[test]
     fn only_a_build_that_the_system_knows_takes_the_link_back() {

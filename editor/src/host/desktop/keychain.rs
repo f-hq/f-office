@@ -380,43 +380,55 @@ fn create_private_dir(dir: &std::path::Path) -> io::Result<()> {
     builder.create(dir)
 }
 
+/// A keyring in memory for the tests, which can say that no keyring answers.
+#[cfg(test)]
+pub(crate) struct MemoryKeyring {
+    secret: std::sync::Mutex<Option<String>>,
+    available: bool,
+}
+
+#[cfg(test)]
+impl MemoryKeyring {
+    /// An empty keyring that answers when `available`.
+    pub(crate) fn new(available: bool) -> Self {
+        Self {
+            secret: std::sync::Mutex::new(None),
+            available,
+        }
+    }
+}
+
+#[cfg(test)]
+impl SecretBackend for MemoryKeyring {
+    fn store(&self, secret: &str) -> Result<(), KeyringError> {
+        if !self.available {
+            return Err(KeyringError::Unavailable("no daemon".to_owned()));
+        }
+        *self.secret.lock().expect("lock") = Some(secret.to_owned());
+        Ok(())
+    }
+
+    fn load(&self) -> Result<Option<String>, KeyringError> {
+        if !self.available {
+            return Err(KeyringError::Unavailable("no daemon".to_owned()));
+        }
+        Ok(self.secret.lock().expect("lock").clone())
+    }
+
+    fn clear(&self) -> Result<(), KeyringError> {
+        *self.secret.lock().expect("lock") = None;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{KeyringError, NoKeyring, SecretBackend, SessionStore, StoredIn};
+    use super::{MemoryKeyring, NoKeyring, SessionStore, StoredIn};
     use crate::host::desktop::auth::SessionToken;
-
-    /// A keyring in memory that can say that no keyring answers.
-    struct FakeKeyring {
-        secret: Mutex<Option<String>>,
-        available: bool,
-    }
-
-    impl SecretBackend for FakeKeyring {
-        fn store(&self, secret: &str) -> Result<(), KeyringError> {
-            if !self.available {
-                return Err(KeyringError::Unavailable("no daemon".to_owned()));
-            }
-            *self.secret.lock().expect("lock") = Some(secret.to_owned());
-            Ok(())
-        }
-
-        fn load(&self) -> Result<Option<String>, KeyringError> {
-            if !self.available {
-                return Err(KeyringError::Unavailable("no daemon".to_owned()));
-            }
-            Ok(self.secret.lock().expect("lock").clone())
-        }
-
-        fn clear(&self) -> Result<(), KeyringError> {
-            *self.secret.lock().expect("lock") = None;
-            Ok(())
-        }
-    }
 
     fn temp_dir(label: &str) -> PathBuf {
         static IDS: AtomicU64 = AtomicU64::new(0);
@@ -437,10 +449,7 @@ mod tests {
     fn a_keyring_keeps_the_token_and_no_file_stays_on_disk() {
         let dir = temp_dir("keyring");
         let file = dir.join("config").join("session-token");
-        let keyring = FakeKeyring {
-            secret: Mutex::new(None),
-            available: true,
-        };
+        let keyring = MemoryKeyring::new(true);
         // A file left from a time without a keyring goes away once the keyring has the token.
         fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         fs::write(&file, token('o').expose()).expect("old file");
