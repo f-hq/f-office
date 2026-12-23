@@ -1813,9 +1813,14 @@ impl Layout<'_> {
                 .placed
                 .iter()
                 .filter_map(|p| match p.piece {
-                    Piece::Object { height, raised, .. }
-                        if text
-                            || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
+                    Piece::Object {
+                        height,
+                        raised,
+                        label,
+                        ..
+                    } if text
+                        || label
+                        || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
                     {
                         Some(height + raised)
                     }
@@ -1823,8 +1828,17 @@ impl Layout<'_> {
                 })
                 .max()
                 .unwrap_or(Length::ZERO);
-            (above > ascent && above <= ascent + descent)
-                .then(|| (above, rise + (above - ascent), None, above - ascent))
+            (above > ascent && above <= ascent + descent).then(|| {
+                let extra = above - ascent;
+                // Only rise above text or a lowered body inline object stays unscaled under
+                // multiple spacing; an empty picture-bullet paragraph scales its full single line.
+                let new_rise = if text || Self::holds_body_object(line) {
+                    rise + extra
+                } else {
+                    rise
+                };
+                (above, new_rise, None, extra)
+            })
         })
         .unwrap_or(kept)
     }
@@ -2037,7 +2051,7 @@ impl Layout<'_> {
         (descent, excess): (Length, Length),
         (height, baseline): (Length, Length),
     ) -> Length {
-        if excess <= Length::ZERO || holds_glyph_besides_white_space(line) {
+        if excess <= Length::ZERO || Self::keeps_text_below_object(line) {
             return height;
         }
         let mut height = height;
@@ -2150,32 +2164,56 @@ impl Layout<'_> {
         })
     }
 
-    /// Whether `line` holds only inline objects and optional ASCII spaces/tabs (no text glyphs —
-    /// including non-breaking spaces `\u{00A0}`, which Word treats as text — and no struts,
-    /// rules, check boxes, notes, or equation pieces).
-    fn holds_only_objects_and_space(line: &Line) -> bool {
-        !line.placed.iter().any(|p| {
+    /// Whether `line` holds any non-label inline object (`picture` or `drawing`, excluding
+    /// picture bullets and zero-height legacy list spacers).
+    fn holds_body_object(line: &Line) -> bool {
+        line.placed.iter().any(|p| {
             matches!(
                 p.piece,
-                Piece::Glyph(g) if g.ch != ' '
-            ) || matches!(
-                p.piece,
-                Piece::Strut(_)
-                    | Piece::Rule { .. }
-                    | Piece::CheckBox { .. }
-                    | Piece::Note(_, _)
-                    | Piece::Endnote(_)
-                    | Piece::NoteMarkEnd(_)
-                    | Piece::EndnoteMarkEnd(_)
-                    | Piece::DropDownEnd(_)
-                    | Piece::BorderPad(_)
-                    | Piece::Shift(_)
-                    | Piece::Advance(_)
-                    | Piece::Bar { .. }
-                    | Piece::Vinculum { .. }
-                    | Piece::Diagonal { .. }
+                Piece::Object {
+                    label: false,
+                    picture,
+                    drawing,
+                    ..
+                } if picture.is_some() || drawing.is_some()
             )
         })
+    }
+
+    /// Whether a line with an inline object keeps text descent and text-line rules below the
+    /// object: lines holding non-whitespace glyphs, or empty picture-bullet paragraphs with no
+    /// body inline object (a picture bullet is a list label, not a body object standing alone).
+    fn keeps_text_below_object(line: &Line) -> bool {
+        holds_glyph_besides_white_space(line) || !Self::holds_body_object(line)
+    }
+
+    /// Whether `line` holds only body inline objects (at least one) and optional picture bullets /
+    /// ASCII spaces / tabs (no text glyphs — including non-breaking spaces `\u{00A0}`, which Word
+    /// treats as text — and no struts, rules, check boxes, notes, or equation pieces).
+    fn holds_only_objects_and_space(line: &Line) -> bool {
+        Self::holds_body_object(line)
+            && !line.placed.iter().any(|p| {
+                matches!(
+                    p.piece,
+                    Piece::Glyph(g) if g.ch != ' '
+                ) || matches!(
+                    p.piece,
+                    Piece::Strut(_)
+                        | Piece::Rule { .. }
+                        | Piece::CheckBox { .. }
+                        | Piece::Note(_, _)
+                        | Piece::Endnote(_)
+                        | Piece::NoteMarkEnd(_)
+                        | Piece::EndnoteMarkEnd(_)
+                        | Piece::DropDownEnd(_)
+                        | Piece::BorderPad(_)
+                        | Piece::Shift(_)
+                        | Piece::Advance(_)
+                        | Piece::Bar { .. }
+                        | Piece::Vinculum { .. }
+                        | Piece::Diagonal { .. }
+                )
+            })
     }
 
     /// The ascent and the descent of the box of a line of single automatic spacing whose height
@@ -2199,7 +2237,7 @@ impl Layout<'_> {
                 && depth <= Length::ZERO
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
-                && holds_glyph_besides_white_space(line))
+                && Self::keeps_text_below_object(line))
             .then_some((baseline, height - baseline))
         })
     }
@@ -2367,7 +2405,7 @@ impl Layout<'_> {
                 *height = h;
                 *baseline = h - descent - drop;
             }
-        } else if holds_glyph_besides_white_space(line) {
+        } else if Self::keeps_text_below_object(line) {
             *height = h.max(text + excess + descent + drop);
             *baseline = *height - descent - drop;
         }
@@ -2425,7 +2463,7 @@ impl Layout<'_> {
         // line (with multiple spacing above single spacing below it for `Auto`, or at least the
         // configured minimum for `AtLeast`). A line with no text but spaces keeps the object's
         // height.
-        if excess > Length::ZERO && holds_glyph_besides_white_space(line) {
+        if excess > Length::ZERO && Self::keeps_text_below_object(line) {
             match rule {
                 LineSpacing::Auto(n) => {
                     height = height.max(text_below_object(n, (ascent, descent), baseline));
@@ -2587,7 +2625,7 @@ impl Layout<'_> {
                 && depth <= Length::ZERO
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
-                && holds_glyph_besides_white_space(line)
+                && Self::keeps_text_below_object(line)
         })
     }
 
@@ -2670,7 +2708,7 @@ impl Layout<'_> {
     fn object_alone_no_descent(&self, line: &Line, rule: LineSpacing) -> bool {
         let underlined = decisions::underlined_object_room(&self.context.quirks)
             && self.tallest_object_underlined(line, rule);
-        !holds_glyph_besides_white_space(line) && !underlined
+        !Self::keeps_text_below_object(line) && !underlined
     }
 }
 

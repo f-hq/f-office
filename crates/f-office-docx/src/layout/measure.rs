@@ -1692,7 +1692,7 @@ impl Layout<'_> {
             label
                 .bullet_image
                 .as_ref()
-                .and_then(|image| self.picture_bullet_size(image, label.bullet_size, &label_props))
+                .and_then(|image| Self::picture_bullet_size(image, label.bullet_size, &label_props))
                 .map_or(Length::ZERO, |(width, _)| width)
         } else {
             let mut glyphs = Vec::new();
@@ -1709,9 +1709,10 @@ impl Layout<'_> {
     /// Size `(width, height)` of a picture bullet for `image` (with optional declared
     /// `shape_size` from `v:shape/@style` or `wp:extent`) at the label's run properties `props`:
     /// `base = max(2 pt, font_size - 2 pt)`, scaled by `shape_size / natural_height` (or
-    /// `natural_size / natural_height` when `shape_size` is absent) and snapped to device dots.
+    /// `natural_size / natural_height` when `shape_size` is absent) without snapping to device
+    /// dots (drawing snaps via `Picture::on_device_dots`, while line-height accumulation uses the
+    /// exact scaled height).
     fn picture_bullet_size(
-        &self,
         image: &Image,
         shape_size: Option<(Length, Length)>,
         props: &RunProps,
@@ -1734,8 +1735,8 @@ impl Layout<'_> {
             ))
         };
         let dot = Length::from_units(Length::UNITS_PER_DOT);
-        let width = self.device.snap(scale(box_w)?).max(dot);
-        let height = self.device.snap(scale(box_h)?).max(dot);
+        let width = scale(box_w)?.max(dot);
+        let height = scale(box_h)?.max(dot);
         Some((width, height))
     }
 
@@ -3004,7 +3005,7 @@ impl Layout<'_> {
         let width = if label.picture {
             if let Some(image) = label.bullet_image.as_ref()
                 && let Some((width, height)) =
-                    self.picture_bullet_size(image, label.bullet_size, &props)
+                    Self::picture_bullet_size(image, label.bullet_size, &props)
             {
                 let frame = Edges {
                     left: Length::ZERO,

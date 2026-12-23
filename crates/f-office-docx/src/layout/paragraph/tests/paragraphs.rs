@@ -1983,6 +1983,159 @@ fn draws_a_picture_bullet_scaled_from_label_font_size_without_warning() {
     );
 }
 
+fn picture_bullet_numbering(label_sz: u32, shape_pt: &str) -> Numbering {
+    // 14x14 GIF at 96 dpi -> natural height 10.50 pt (87.50 dots at 600 dpi).
+    let gif_14x14: Vec<u8> = b"GIF89a\x0e\x00\x0e\x00\x00\x00\x00;".to_vec();
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:{shape_pt};height:{shape_pt}"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="360" w:hanging="240"/></w:pPr><w:rPr><w:sz w:val="{label_sz}"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#
+    );
+    let doc = parse(&numbering);
+    let mut num = Numbering::read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        crate::reader::settings::ReaderSettings::with_built_in_list(
+            crate::quirks::BuiltInList::WithoutPart,
+        ),
+    );
+    num.attach_images(&mut |_| Some(f_office_paint::Image::new(gif_14x14.clone())));
+    num
+}
+
+fn pass_text_baselines(pass: &crate::layout::Pass) -> Vec<i64> {
+    pass.list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(g) => g.glyphs.first().map(|glyph| glyph.y.units()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pass_image_bottoms(pass: &crate::layout::Pass) -> Vec<i64> {
+    pass.list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Image(img) => Some((img.y + img.height).units()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn empty_picture_bullet_keeps_text_descent_and_scales_multiple_spacing() {
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let bullet_p = |text: &str, spacing: &str| {
+        let run = if text.is_empty() {
+            String::new()
+        } else {
+            format!("<w:r><w:t>{text}</w:t></w:r>")
+        };
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{spacing}</w:pPr>{run}</w:p>"#
+        )
+    };
+    let plain_p = |text: &str, spacing: &str| {
+        format!("<w:p><w:pPr>{spacing}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+    };
+    let sp0 = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let sp_mult = r#"<w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/>"#;
+    let on_win = || testing::on_base_with(|p| p.with_variant(crate::quirks::ObjectAscent::Ascent));
+    let run_pair = |label_sz: u32, spacing: &str| {
+        let body_empty = format!(
+            "{}{}{}{}<w:sectPr/>",
+            plain_p("A", spacing),
+            bullet_p("B", spacing),
+            bullet_p("", spacing),
+            plain_p("C", spacing),
+        );
+        let body_full = format!(
+            "{}{}{}{}<w:sectPr/>",
+            plain_p("A", spacing),
+            bullet_p("B", spacing),
+            bullet_p("D", spacing),
+            plain_p("C", spacing),
+        );
+        let p_empty = testing::pass_with(
+            &body_empty,
+            (styles, None),
+            None,
+            picture_bullet_numbering(label_sz, "10.5pt"),
+            on_win(),
+        );
+        let p_full = testing::pass_with(
+            &body_full,
+            (styles, None),
+            None,
+            picture_bullet_numbering(label_sz, "10.5pt"),
+            on_win(),
+        );
+        (p_empty, p_full)
+    };
+
+    // Mid-height (9.50 pt, between Fake 10 pt ascent 8 pt and single line 10 pt), tall
+    // (16 pt > single), and short (6 pt < ascent) empty picture-bullet paragraphs match non-empty
+    // bulleted paragraphs in both bullet baseline and subsequent paragraph position.
+    for (sz, label) in [(23, "mid-9.5pt"), (36, "tall-16pt"), (16, "short-6pt")] {
+        let (p_empty, p_full) = run_pair(sz, sp0);
+        assert_eq!(
+            pass_image_bottoms(&p_empty),
+            pass_image_bottoms(&p_full),
+            "bullet baseline mismatch for {label}"
+        );
+        assert_eq!(
+            pass_text_baselines(&p_empty)[2],
+            pass_text_baselines(&p_full)[3],
+            "following paragraph y mismatch for {label}"
+        );
+    }
+
+    // Under 1.5x multiple spacing, an empty mid-height (9.50 pt) picture-bullet paragraph scales
+    // the full (bullet + descent) single line, so C sits +0.72 pt lower than after a non-empty
+    // bulleted line (which keeps the 1.50 pt bullet rise above text unscaled).
+    let (p_empty_mult, p_full_mult) = run_pair(23, sp_mult);
+    assert!(
+        pass_text_baselines(&p_empty_mult)[2] - pass_text_baselines(&p_full_mult)[3]
+            >= Length::from_points(7).unwrap().units() / 10,
+        "empty 1.5x picture bullet should scale full bullet+descent line"
+    );
+}
+
+#[test]
+fn picture_bullet_accumulates_unsnapped_height_across_paragraphs() {
+    use std::fmt::Write as _;
+    let styles = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="20"/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let sp0 = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#;
+    let mut body = format!("<w:p><w:pPr>{sp0}</w:pPr><w:r><w:t>S</w:t></w:r></w:p>");
+    for i in 0..20 {
+        let _ = write!(
+            body,
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>{sp0}</w:pPr><w:r><w:t>L{i}</w:t></w:r></w:p>"#
+        );
+    }
+    body.push_str("<w:sectPr/>");
+    let on_win = testing::on_base_with(|p| p.with_variant(crate::quirks::ObjectAscent::Ascent));
+    let pass = testing::pass_with(
+        &body,
+        (styles, None),
+        None,
+        picture_bullet_numbering(25, "10.5pt"),
+        on_win,
+    );
+    let ys = pass_text_baselines(&pass);
+    assert_eq!(ys.len(), 21);
+    let span_19 = ys[20] - ys[1];
+    // Fake 10 pt descent is 2 pt (200/1000 em), so exact step is 10.50 + 2.00 = 12.50 pt
+    // (19 * 12.50 = 237.50 pt), whereas dot-snapping 10.50 -> 10.56 would give 238.64 pt.
+    let expected = 19
+        * (Length::from_points(12).unwrap().units() + Length::from_points(1).unwrap().units() / 2);
+    assert!(
+        (span_19 - expected).abs() <= Length::from_points(1).unwrap().units() / 4,
+        "19-step span ({span_19}) should match unsnapped 237.50 pt ({expected})"
+    );
+}
+
 #[test]
 fn a_numbered_paragraph_that_ends_a_section_counts_once_in_its_list() {
     let numbered = |text: &str, section: &str| {

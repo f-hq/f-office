@@ -4472,6 +4472,62 @@ fn places_inline_vml_picture_at_object_alone_baseline_without_shape_drop() {
 }
 
 #[test]
+fn keeps_object_alone_baseline_when_picture_bullet_pairs_with_inline_picture() {
+    use f_office_paint::Item;
+    let gif_14x14: Vec<u8> = b"GIF89a\x0e\x00\x0e\x00\x00\x00\x00;".to_vec();
+    let numbering = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:numPicBullet w:numPicBulletId="0"><w:pict><v:shape style="width:6pt;height:6pt"><v:imagedata r:id="rId1"/></v:shape></w:pict></w:numPicBullet><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlPicBulletId w:val="0"/><w:pPr><w:ind w:left="360" w:hanging="240"/></w:pPr><w:rPr><w:sz w:val="16"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#;
+    let body = r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape style="width:11pt;height:11pt"><v:imagedata xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="p1" o:title=""/></v:shape></w:pict></w:r></w:p><w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:t>After</w:t></w:r></w:p>"#;
+    let bytes = crate::testing::docx(body)
+        .relationship(crate::testing::DOCUMENT, "p1", "image", "media/p.gif")
+        .relationship(
+            crate::testing::DOCUMENT,
+            "rIdNum",
+            "numbering",
+            "numbering.xml",
+        )
+        .relationship("word/numbering.xml", "rId1", "image", "media/p.gif")
+        .part("word/numbering.xml", numbering.as_bytes().to_vec())
+        .part("word/media/p.gif", gif_14x14)
+        .zip()
+        .unwrap();
+    let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &pkg,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let images: Vec<(i64, i64)> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Image(img) => Some((img.y.units(), (img.y + img.height).units())),
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<i64> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Glyphs(g) => g.glyphs.first().map(|glyph| glyph.y.units()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 2);
+    assert_eq!(texts.len(), 2);
+    // Both images share the object-alone baseline at the bottom of the single line (so P2 keeps
+    // normal single-line height rather than growing via object_rise for the 11 pt inline picture).
+    assert_eq!(images[0].1, images[1].1);
+    let single_step = texts[1] - texts[0];
+    // Two single lines between Before and After; Fake 10 pt single line is 12 pt -> ~24 pt total.
+    assert!(
+        single_step < Length::from_points(25).unwrap().units(),
+        "body inline picture paired with picture bullet must not trigger object_rise"
+    );
+}
+
+#[test]
 fn shifts_inline_vml_picture_on_vert_align_without_moving_next_line() {
     use f_office_paint::Item;
     let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x14\x00\x00\x00\x0f\x08\x02\x00\x00\x00\x00\x00\x00\x00".to_vec();
