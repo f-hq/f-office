@@ -22,10 +22,11 @@ use super::merges::{Carried, Merges, Open, RegionCut};
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{Shape, Slot, align, move_items, move_items_by};
-use crate::layout::line::height::LineBox;
+use crate::grid::Device;
+use crate::layout::line::height::{LineBox, twips_rest};
 use crate::layout::notes::PageNotes;
 use crate::layout::page_items::{FillsEntry, PageItems};
-use crate::layout::{FirstItem, Layout, PlacedLine, decisions};
+use crate::layout::{CellRests, FirstItem, Layout, PlacedLine, RowRests, decisions};
 use crate::lines::{Line, NoteNumber};
 
 /// The limit of a part that has none, as on the pages after a row with merged cells splits.
@@ -133,6 +134,8 @@ impl PartLimits {
 struct Stop {
     /// The bottom of the cell's content on this page.
     y: Length,
+    /// The cursor's rests there: its twips rest where it is known, and its height rest.
+    rests: (Option<i64>, i64),
     /// The number of items on this page then.
     items: usize,
 }
@@ -254,13 +257,20 @@ impl Fragment {
         }
     }
 
-    /// Stops the cell on this page at `y`, where its content ends there: the page's items,
-    /// which `items` hold with their border lines and cell clips, and its `notes` go aside,
-    /// and `items`, empty again, fill the part for the next page, whose lines start at line
-    /// record `records`.
-    fn stop_here(&mut self, y: Length, items: &mut PageItems, notes: PageNotes, records: usize) {
+    /// Stops the cell on this page at `y`, where its content ends there with the cursor's
+    /// `rests`: the page's items, which `items` hold with their border lines and cell clips,
+    /// and its `notes` go aside, and `items`, empty again, fill the part for the next page,
+    /// whose lines start at line record `records`.
+    fn stop_here(
+        &mut self,
+        (y, rests): (Length, (Option<i64>, i64)),
+        items: &mut PageItems,
+        notes: PageNotes,
+        records: usize,
+    ) {
         self.stop = Some(Stop {
             y,
+            rests,
             items: items.count(),
         });
         std::mem::swap(items, &mut self.page_items);
@@ -269,12 +279,12 @@ impl Fragment {
         self.note_split = false;
     }
 
-    /// Ends the part for a later page that `items` and `notes` hold, at its bottom `y` and
-    /// before line record `records`, and starts the next part there, with `items` afresh: the
-    /// parts on later pages show uncut.
+    /// Ends the part for a later page that `items` and `notes` hold, at its bottom `y` with the
+    /// cursor's `rests` there and before line record `records`, and starts the next part
+    /// there, with `items` afresh: the parts on later pages show uncut.
     fn end_later_part(
         &mut self,
-        y: Length,
+        (y, (twips, height)): (Length, (Option<i64>, i64)),
         items: &mut PageItems,
         notes: PageNotes,
         records: usize,
@@ -284,6 +294,11 @@ impl Fragment {
             records: self.part_start..records,
             bottom: y,
             notes,
+            rests: twips.map(|twips| RowRests {
+                at: y,
+                twips,
+                height,
+            }),
         });
         self.part_start = records;
         self.note_split = false;
@@ -299,22 +314,27 @@ enum PartEnd {
     RowEnd,
 }
 
-/// A part of a cell on a later page: its items, the records of its lines, its bottom, and
-/// the footnotes referenced in it.
+/// A part of a cell on a later page: its items, the records of its lines, its bottom, the
+/// footnotes referenced in it, and the rests at its bottom where they are known.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Part {
     pub(super) items: Vec<Item>,
     pub(super) records: Range<usize>,
     pub(super) bottom: Length,
     pub(super) notes: PageNotes,
+    pub(super) rests: Option<RowRests>,
 }
 
 /// One cell of a row that splits.
 pub(super) struct SplitCell {
     /// The bottom of the cell's part on this page.
     pub(super) end: Length,
+    /// The rests at `end`, where they are known.
+    pub(super) rests: Option<RowRests>,
     /// The bottom of the cell's part on the next page.
     pub(super) next_end: Length,
+    /// The rests at `next_end`, where they are known.
+    pub(super) next_rests: Option<RowRests>,
     /// Whether the cell keeps a line on this page.
     pub(super) keeps: bool,
     /// Whether lines of the cell go on on the next page, also lines that draw nothing.
@@ -346,6 +366,10 @@ struct SplitParts {
     ranges: Vec<Range<usize>>,
     carried: Vec<Item>,
 }
+
+/// A part of a row that splits on a page after the first: its top, its end, the fills entry
+/// before each cell's part, and the rests at its end where they are known.
+type RowPart = (Length, Length, Vec<Option<FillsEntry>>, Option<RowRests>);
 
 /// Output of a single `split_cells_with_fn_caps` pass before committing its trial.
 struct SplitPass {
@@ -422,6 +446,11 @@ impl Layout<'_> {
                 .unwrap_or(top)
                 .max(min_end);
             self.align_first_part(slots, &cells, merges, end);
+            // The line below the part rounds a half dot by the rests at its end, as below a
+            // row. A row with cell spacing has none.
+            let ends = cells.iter().map(|cell| (cell.end, cell.rests));
+            self.table_twips.row_end =
+                part_end_rests(ends, end).filter(|_| slots.iter().all(|s| s.gaps.is_none()));
             // The row above's vertical lines run on into the part on this page.
             let part = &shape.grid.table.part;
             let foot = (above, PartEnd::PageFoot);
@@ -450,7 +479,7 @@ impl Layout<'_> {
         ) else {
             return true;
         };
-        let (top, end, fills) = {
+        let (top, end, fills, rests) = {
             let here = shape.part_slots(index, above);
             let slots = &*here;
             self.carry_region_records(merges, slots, next, dx);
@@ -460,28 +489,27 @@ impl Layout<'_> {
             let (fills, placed) = self.place_carried_cells(slots, merges, (&ranges, carried));
             // The part of the row on the next page is as tall as its cells that do not go on in
             // the next row; a region's content there makes only its last row taller.
-            let end = cells
-                .iter()
-                .zip(slots)
+            let ends = (cells.iter().zip(slots))
                 .filter(|(_, slot)| !(slot.merged_below && flows(slot, merges)))
-                .map(|(cell, _)| cell.next_end)
-                .max()
-                .unwrap_or(top);
+                .map(|(cell, _)| (cell.next_end, cell.next_rests));
+            let end = ends.clone().map(|(end, _)| end).max().unwrap_or(top);
+            let rests =
+                part_end_rests(ends, end).filter(|_| slots.iter().all(|s| s.gaps.is_none()));
             merges.open = next_regions(merges, (slots, &cells, &placed), next);
-            (top, end, fills)
+            (top, end, fills, rests)
         };
         // The part of the row on the next page has the row's minimum height again.
-        let (top, end, fills) = self.later_parts(
+        let last = self.later_parts(
             shape,
             (index, later_above, next_above),
             (start_left, mark.lines),
             (&mut cells, merges),
-            (top, end, fills),
+            (top, end, fills, rests),
         );
         self.finish_split_row(
             shape,
             (index, later_above, next_above),
-            (top, end, fills),
+            last,
             (mark.lines, merges),
         );
         true
@@ -647,15 +675,18 @@ impl Layout<'_> {
         })
     }
 
-    /// Closes the last part of a split row on its final page: borders, fills, outline, and cursor.
+    /// Closes the last part of a split row on its final page: borders, fills, outline, and
+    /// cursor, which takes the rests at the part's end, as at the end of a row.
     fn finish_split_row(
         &mut self,
         shape: &Shape,
         (index, later_above, next_above): (usize, Option<Above>, Above),
-        (top, end, fills): (Length, Length, Vec<Option<FillsEntry>>),
+        (top, end, fills, rests): RowPart,
         (from, merges): (usize, &mut Merges),
     ) {
         let end = end.max(top + Self::minimum(shape, index));
+        // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
+        self.table_twips.row_end = rests.filter(|rests| rests.at == end);
         let last = index + 1 == shape.grid.table.rows.len();
         let next_slots = Self::next_page_slots(shape, index, later_above);
         // The row's last part starts a page: no vertical line runs on into it, and the row
@@ -677,6 +708,7 @@ impl Layout<'_> {
         );
         let end = self.part_outline(shape, (index, &next_slots), (top, end), part, rest);
         self.move_to(end);
+        self.carry_row_twips();
     }
 
     /// Computes the per-page limits and continuation edge style for splitting row `index`.
@@ -1102,8 +1134,8 @@ impl Layout<'_> {
         (index, later_above, above): (usize, Option<Above>, Above),
         (start_left, from): (Length, usize),
         (cells, merges): (&mut [SplitCell], &mut Merges),
-        (mut top, mut end, mut fills): (Length, Length, Vec<Option<FillsEntry>>),
-    ) -> (Length, Length, Vec<Option<FillsEntry>>) {
+        (mut top, mut end, mut fills, mut rests): RowPart,
+    ) -> RowPart {
         let parts = cells.iter().map(|c| c.later.len()).max().unwrap_or(0);
         for part in 0..parts {
             {
@@ -1116,6 +1148,7 @@ impl Layout<'_> {
                 }
                 let foot_slots =
                     shape.foot_part_slots(index, later_above.unwrap_or_default(), slots.clone());
+                self.table_twips.row_end = rests;
                 self.part_borders(&foot_slots, span, &[], &shape.grid.table.part);
                 // The records of the parts not yet placed keep the page of the part before.
                 let placed = |record: usize, _: &PlacedLine| {
@@ -1132,10 +1165,10 @@ impl Layout<'_> {
             let dx = self.device.snap(shape.grid.left_edge() - start_left);
             self.headers(shape, index);
             top = self.y;
-            end = top;
             fills.clear();
             let slots = Self::next_page_slots(shape, index, later_above);
             let next = top + Shape::top_part(&slots);
+            let mut ends = Vec::with_capacity(slots.len());
             for (slot, cell) in slots.iter().zip(cells.iter_mut()) {
                 fills.push(self.part_fills());
                 // A region that goes on below the row takes its part on this page: a fills
@@ -1144,8 +1177,8 @@ impl Layout<'_> {
                 let entry = region.map(|_| self.items.open_fills());
                 let start = self.items.len();
                 let holds = cell.later.get(part).is_some();
-                let bottom = self.later_part(cell, part, top, dx);
-                end = end.max(bottom);
+                let (bottom, own) = self.later_part(cell, part, top, dx);
+                ends.push((bottom, own));
                 if let Some(open) = region.and_then(|at| merges.open.get_mut(at)) {
                     let bottom = if holds { bottom } else { next };
                     open.items = start..self.items.len();
@@ -1154,8 +1187,11 @@ impl Layout<'_> {
                     open.align_bottom = bottom;
                 }
             }
+            end = ends.iter().map(|(bottom, _)| *bottom).max().unwrap_or(top);
+            rests = part_end_rests(ends.into_iter(), end)
+                .filter(|_| slots.iter().all(|s| s.gaps.is_none()));
         }
-        (top, end, fills)
+        (top, end, fills, rests)
     }
 
     /// Merges the carried next-page footnotes of `cells` into the current page's notes.
@@ -1167,17 +1203,26 @@ impl Layout<'_> {
     }
 
     /// Puts the part `part` of a cell on this page, shifted right by `dx`, with the records of
-    /// its lines, and gives its bottom, or the row's `top` when the cell ended on a page before.
-    fn later_part(&mut self, cell: &mut SplitCell, part: usize, top: Length, dx: Length) -> Length {
+    /// its lines, and gives its bottom with the rests there, or the row's `top` when the cell
+    /// ended on a page before.
+    fn later_part(
+        &mut self,
+        cell: &mut SplitCell,
+        part: usize,
+        top: Length,
+        dx: Length,
+    ) -> (Length, Option<RowRests>) {
         let Some(Part {
             items,
             records,
             bottom,
             notes,
+            rests,
         }) = cell.later.get_mut(part)
         else {
-            return top;
+            return (top, None);
         };
+        let rests = *rests;
         let notes = std::mem::take(notes);
         move_items_by(items, dx, Length::ZERO);
         self.items.append(items);
@@ -1196,7 +1241,7 @@ impl Layout<'_> {
         }
         let bottom = *bottom;
         self.merge_page_notes(notes);
-        bottom
+        (bottom, rests)
     }
 
     /// Lays out the cells of a row that splits, as [`Self::split_cell`] does, and gives the
@@ -1308,9 +1353,20 @@ impl Layout<'_> {
             // cell on to the next page.
             Some(stop) => {
                 let end = stop.y + slot.margins.bottom;
+                // The cell's part on this page ends with the rests of its last line there and
+                // its bottom margin.
+                // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
+                let (twips, height) = stop.rests;
+                let rests = twips.and_then(|twips| {
+                    let at = stop.y;
+                    let above = RowRests { at, twips, height };
+                    below_margin(&self.device, above, slot.margins.bottom)
+                });
                 SplitCell {
                     end,
+                    rests,
                     next_end: next_part.bottom,
+                    next_rests: next_part.rests,
                     keeps: fragment.kept > 0 || stop.items.saturating_sub(fragment.drawn) > drawn,
                     continues: true,
                     page_part: Some((first..self.items.len(), end)),
@@ -1324,7 +1380,9 @@ impl Layout<'_> {
             }
             None => SplitCell {
                 end: bottom,
+                rests: self.cell_end_rests(bottom),
                 next_end: row_limits.next_top + slot.margins.top + slot.margins.bottom,
+                next_rests: None,
                 keeps: true,
                 continues: false,
                 page_part: Some((first..self.items.len(), bottom)),
@@ -1429,6 +1487,8 @@ impl Layout<'_> {
         moved_on: bool,
     ) -> (super::rows::CellBottom, Fragment) {
         self.fragment = Some(Fragment::new(limits));
+        // A cell that shows nothing leaves no rests of its own.
+        self.table_twips.cell = CellRests::default();
         let bottom = self.content(slot, top, moved_on);
         let Some(mut fragment) = self.fragment.take() else {
             return (
@@ -1444,6 +1504,8 @@ impl Layout<'_> {
         if fragment.stop.is_some() {
             for part in &mut fragment.parts {
                 part.bottom += slot.margins.bottom;
+                part.rests = (part.rests)
+                    .and_then(|rests| below_margin(&self.device, rests, slot.margins.bottom));
             }
             let items =
                 std::mem::replace(&mut self.items, std::mem::take(&mut fragment.page_items));
@@ -1456,9 +1518,22 @@ impl Layout<'_> {
                 records: fragment.part_start..self.output.placed.len(),
                 bottom: bottom.row,
                 notes,
+                rests: self.cell_end_rests(bottom.row),
             });
         }
         (bottom, fragment)
+    }
+
+    /// The rests at `bottom`, the bottom of the cell laid out last with its bottom margin, where
+    /// its content sets that bottom and the rests there are known.
+    fn cell_end_rests(&self, bottom: Length) -> Option<RowRests> {
+        let cell = self.table_twips.cell;
+        let end = cell.end.filter(|end| end.at == bottom)?;
+        Some(RowRests {
+            at: bottom,
+            twips: end.rest,
+            height: cell.end_height.unwrap_or(0),
+        })
     }
 
     /// Lays out the content of a cell below `top`, as [`Self::content`] does, as a cell of a
@@ -1587,17 +1662,18 @@ impl Layout<'_> {
     /// rest when one split on the ended part, or carrying part 0's deferred footnotes onto
     /// part 1 when `defer_first_notes` is set).
     fn finish_fragment_part(&mut self, fragment: &mut Fragment, records: usize) {
+        let here = (self.y, (self.twips_here(), self.y_rest));
         if fragment.stop.is_none() && fragment.limits.defer_first_notes {
-            fragment.stop_here(self.y, &mut self.items, PageNotes::default(), records);
+            fragment.stop_here(here, &mut self.items, PageNotes::default(), records);
             return;
         }
         let ended_notes = std::mem::take(&mut self.page_notes);
         let split_part = ended_notes.part;
         let carried = ended_notes.carried();
         if fragment.stop.is_none() {
-            fragment.stop_here(self.y, &mut self.items, ended_notes, records);
+            fragment.stop_here(here, &mut self.items, ended_notes, records);
         } else {
-            fragment.end_later_part(self.y, &mut self.items, ended_notes, records);
+            fragment.end_later_part(here, &mut self.items, ended_notes, records);
         }
         if let Some(part) = split_part {
             self.carry_note_rest(part, &carried);
@@ -1844,6 +1920,31 @@ impl Layout<'_> {
     }
 }
 
+/// The rests `rests` at the bottom of a cell's content, carried down its bottom margin
+/// `margin`; none where the margin is not whole twips.
+fn below_margin(device: &Device, rests: RowRests, margin: Length) -> Option<RowRests> {
+    Some(RowRests {
+        at: rests.at + margin,
+        twips: rests.twips + twips_rest(device, margin)?,
+        height: rests.height,
+    })
+}
+
+/// The rests at `end`, the end of a part of a row that splits, from the bottoms of its cells'
+/// parts there, each with its rests where they are known (`ends`), as a row whose content sets
+/// its end takes them: the twips rest of a cell whose part ends there, and the largest height
+/// rest of those. None where no such cell's rests are known.
+fn part_end_rests(
+    ends: impl Iterator<Item = (Length, Option<RowRests>)> + Clone,
+    end: Length,
+) -> Option<RowRests> {
+    let known = ends
+        .filter_map(|(_, rests)| rests)
+        .filter(|rests| rests.at == end);
+    let height = known.clone().map(|rests| rests.height).max()?;
+    known.map(|rests| RowRests { height, ..rests }).next()
+}
+
 /// The placed part of `limits` for part `step`, the first placed part being that of step 1.
 fn placed_part(limits: &PartLimits, step: usize) -> Option<&PlacedPart> {
     step.checked_sub(1)
@@ -1924,7 +2025,9 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
     let Some(part) = &open.carried else {
         return SplitCell {
             end: open.bottom + close_margin,
+            rests: None,
             next_end: next + slot.margins.top + slot.margins.bottom,
+            next_rests: None,
             keeps: true,
             continues: false,
             page_part: None,
@@ -1956,12 +2059,15 @@ pub(super) fn carried_cell(
     let later = (part.later.iter())
         .map(|later| Part {
             bottom: later.bottom + close_margin,
+            rests: None,
             ..later.clone()
         })
         .collect();
     SplitCell {
         end,
+        rests: None,
         next_end: part.bottom + dy + close_margin,
+        next_rests: None,
         keeps: true,
         continues: true,
         page_part: None,

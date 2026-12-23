@@ -3,6 +3,8 @@
 //! its page and below it, where the rest decides a top on half a dot; without a rest, at the
 //! page's top the dot of `TopHalves` and lower the nearest dot. The line that ends a table's
 //! part on a page above a row that goes to the next page takes the rest of that row's top too.
+//! The line below each part of a row that splits takes the rest at the part's end, and the
+//! rows below the row's last part carry the rest there.
 
 use f_office_paint::Item;
 use f_office_units::Length;
@@ -146,6 +148,11 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
 fn tops_near(body: &str, target: crate::Target, near: Length) -> Vec<Length> {
+    tops_near_on(body, target, 0, near)
+}
+
+/// The tops of the lines across of page `page` of `body` that lie within a dot of `near`.
+fn tops_near_on(body: &str, target: crate::Target, page: usize, near: Length) -> Vec<Length> {
     let profile = crate::profile::Profile::of(target).unwrap();
     let device = profile.device();
     let list = pass_with(
@@ -156,7 +163,7 @@ fn tops_near(body: &str, target: crate::Target, near: Length) -> Vec<Length> {
         (device, profile.quirks()),
     )
     .list;
-    let mut tops: Vec<Length> = list.pages()[0]
+    let mut tops: Vec<Length> = list.pages()[page]
         .items()
         .iter()
         .filter_map(|item| match item {
@@ -306,4 +313,86 @@ fn stacks_the_parts_of_a_table_line_of_several_lines_in_whole_dots() {
         checked = true;
     }
     assert!(checked);
+}
+
+/// A table of one column of 2,000 twips with the rows `rows`, whose lines below and between
+/// its rows are 3 pt (25 dots) wide, on pages `height` twips high below a top margin of 1,134
+/// twips and above a bottom margin of 1,000 twips.
+fn lined_table(rows: &[(&str, &[&str])], height: u32) -> String {
+    let line = r#"w:val="single" w:sz="24""#;
+    table(
+        &format!("<w:tblBorders><w:bottom {line}/><w:insideH {line}/></w:tblBorders>"),
+        &[2000],
+        rows,
+    ) + &format!(
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="{height}"/><w:pgMar w:top="1134" w:right="1440" w:bottom="1000" w:left="1440"/></w:sectPr>"#
+    )
+}
+
+/// A cell's paragraphs of one exact line of 240 twips each, with the texts `texts`.
+fn exact_lines(texts: &[&str]) -> String {
+    (texts.iter())
+        .map(|text| {
+            format!(
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn ends_the_first_part_of_a_split_row_at_the_dot_of_the_rest_of_its_last_line() {
+    // On a page of 2,800 twips a cell of four exact lines of 240 twips splits after its
+    // second line, which ends at 1,614 twips, exactly half a dot past a whole dot, and so
+    // does the end of the line of 3 pt (25 dots) below the part. That line lies at the dot of
+    // the line between two rows of two such lines each on a page that holds them, which a
+    // target that enters whole twips in whole 1/4096 pt rounds by the rest of the margin.
+    let split = lined_table(&[("", &[&exact_lines(&["a", "a", "a", "b"])])], 2800);
+    let held = lined_table(
+        &[
+            ("", &[&exact_lines(&["a", "a"])]),
+            ("", &[&exact_lines(&["a", "b"])]),
+        ],
+        15840,
+    );
+    let foot = Length::from_twips(1134 + 480).unwrap();
+    let mut rested = false;
+    for target in crate::Target::all() {
+        let device = crate::profile::Profile::of(target).unwrap().device();
+        let lines = tops_near(&held, target, foot);
+        assert_eq!(lines.len(), 1, "{target}");
+        assert_eq!(tops_near(&split, target, foot), lines, "{target}");
+        rested |= lines[0] != device.snap(foot);
+    }
+    assert!(rested);
+}
+
+#[test]
+fn carries_the_rest_of_a_split_rows_last_part_to_the_rows_below_it() {
+    // The cell's last line goes on at the next page's top margin, below which a row of
+    // exactly 240 twips follows. The lines below the part, at 1,374 twips, and below that
+    // row, at 1,614 twips, lie at the dots of the lines of a table of the same two rows at the
+    // top margin of a page, where the rows carry the rest of the margin.
+    let row = r#"<w:cantSplit/><w:trHeight w:val="240" w:hRule="exact"/>"#;
+    let split = lined_table(
+        &[("", &[&exact_lines(&["a", "a", "b"])]), (row, &[&p("c")])],
+        2800,
+    );
+    let held = lined_table(&[("", &[&exact_lines(&["b"])]), (row, &[&p("c")])], 15840);
+    let mut rested = false;
+    for target in crate::Target::all() {
+        let device = crate::profile::Profile::of(target).unwrap().device();
+        for end in [1134 + 240, 1134 + 480] {
+            let near = Length::from_twips(end).unwrap();
+            let lines = tops_near(&held, target, near);
+            assert_eq!(lines.len(), 1, "{target} {end}");
+            assert_eq!(
+                tops_near_on(&split, target, 1, near),
+                lines,
+                "{target} {end}"
+            );
+            rested |= lines[0] != device.snap(near);
+        }
+    }
+    assert!(rested);
 }

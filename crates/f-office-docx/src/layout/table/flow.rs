@@ -190,6 +190,7 @@ impl Layout<'_> {
                     records: from - length..from,
                     bottom,
                     notes: PageNotes::default(),
+                    rests: None,
                 }
             })
             .collect();

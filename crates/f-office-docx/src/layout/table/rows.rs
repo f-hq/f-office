@@ -550,7 +550,7 @@ impl Layout<'_> {
     }
 
     /// Gives the cursor, at the end of the row laid out last, the row's rests there.
-    fn carry_row_twips(&mut self) {
+    pub(super) fn carry_row_twips(&mut self) {
         if let Some(end) = self.table_twips.row_end.filter(|end| end.at == self.y) {
             self.set_twips(Some(end.twips));
             self.y_rest = end.height;
