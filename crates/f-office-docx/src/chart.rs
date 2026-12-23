@@ -8231,8 +8231,7 @@ fn resolve_series_table(
         &mut drawn_series,
         (style_row, style_palette, rules),
     );
-    let (mut series_shadows, mut series_bevels, mut series_auto_fills) =
-        series_effects_of(&drawn_series);
+    let (series_shadows, series_bevels, series_auto_fills) = series_effects_of(&drawn_series);
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
     let dark_text = style
@@ -8262,50 +8261,33 @@ fn resolve_series_table(
     } else {
         None
     };
-    let (mut categories, data_table) = resolve_categories_and_data_table(
+    let (categories, data_table) = resolve_categories_and_data_table(
         doc,
         &series,
         data_table_markup,
         (rules, plot_place, group, text, style),
         warnings,
     )?;
-    let (extra_bwd, extra_fwd) = trendlines::extra_forecast_categories(group, &series_trendlines);
-    let forward_categories = categories.saturating_add(extra_fwd);
-    categories = forward_categories.saturating_add(extra_bwd);
+    let (leading_slots, trailing_slots) =
+        trendlines::extra_forecast_categories(group, &series_trendlines);
+    let forward_categories = categories.saturating_add(trailing_slots);
     let raw_date_labels = date_expanded
         .as_ref()
         .map_or_else(Vec::new, |d| d.raw_point_labels.clone());
-    let mut cat_labels = resolve_category_labels(
+    let cat_labels = resolve_category_labels(
         date_expanded,
         (first_categories, category_axis, forward_categories, rules),
     );
-    if extra_bwd > 0 {
-        prepend_backward_slots(
-            extra_bwd,
-            &mut series,
-            &mut cat_labels,
-            (
-                &mut series_shadows,
-                &mut series_bevels,
-                &mut series_auto_fills,
-                &mut series_error_bars,
-            ),
-        );
-    }
-    if extra_fwd > 0 || extra_bwd > 0 {
-        for ser in &mut series {
-            ser.values.resize(categories, None);
-        }
-    }
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
     let varied = vary_by_category && series.len() == 1;
+    let total_categories = forward_categories.saturating_add(leading_slots);
     let vary_points = resolve_vary_points(
         group,
         (varied, vary_line),
-        (categories, style_palette),
+        (total_categories, style_palette),
         raw_date_labels,
     );
-    Ok(ResolvedSeries {
+    let mut resolved = ResolvedSeries {
         series,
         other_labels,
         series_outlines,
@@ -8316,8 +8298,8 @@ fn resolve_series_table(
         style_effect_index: style_row.effect_style_index(),
         series_error_bars,
         series_trendlines,
-        backward_categories: extra_bwd,
-        categories,
+        backward_categories: leading_slots,
+        categories: total_categories,
         data_table,
         category_names: cat_labels.names,
         category_levels: cat_labels.levels,
@@ -8325,7 +8307,9 @@ fn resolve_series_table(
         empty_date_slots: cat_labels.empty_date_slots,
         date_major_ticks: cat_labels.date_major_ticks,
         vary_points,
-    })
+    };
+    resolved.apply_forecast_slots(leading_slots, trailing_slots);
+    Ok(resolved)
 }
 
 /// Resolved category label fields returned by [`resolve_category_labels`].
@@ -8337,29 +8321,57 @@ struct ResolvedCategoryLabels {
     date_major_ticks: Vec<usize>,
 }
 
-/// Prepends `extra_bwd` empty leading slots on a category chart for `<c:backward>` forecast.
-fn prepend_backward_slots(
-    extra_bwd: usize,
-    series: &mut [Series],
-    cat_labels: &mut ResolvedCategoryLabels,
-    (shadows, bevels, auto_fills, error_bars): (
-        &mut [SeriesShadows],
-        &mut [SeriesBevels],
-        &mut [SeriesAutoFills],
-        &mut [Option<ErrorBars>],
-    ),
-) {
+impl ResolvedSeries {
+    /// Prepends `leading` empty backward-forecast slots and pads series values for `trailing`
+    /// forward-forecast slots.
+    fn apply_forecast_slots(&mut self, leading: usize, trailing: usize) {
+        if leading > 0 {
+            shift_series_values(&mut self.series, leading);
+            shift_series_metadata(
+                leading,
+                &mut self.series_shadows,
+                &mut self.series_bevels,
+                &mut self.series_auto_fills,
+                &mut self.series_error_bars,
+            );
+            self.shift_category_metadata(leading);
+        }
+        if leading > 0 || trailing > 0 {
+            for ser in &mut self.series {
+                ser.values.resize(self.categories, None);
+            }
+        }
+    }
+
+    fn shift_category_metadata(&mut self, leading: usize) {
+        if let Some(names) = &mut self.category_names {
+            names.splice(0..0, std::iter::repeat_n(String::new(), leading));
+        }
+        if let Some(levels) = &mut self.category_levels {
+            for level in &mut levels.levels {
+                level.splice(0..0, std::iter::repeat_n(None, leading));
+            }
+        }
+        for mask in &mut self.empty_date_slots {
+            mask.splice(0..0, std::iter::repeat_n(false, leading));
+        }
+        for tick in &mut self.date_major_ticks {
+            *tick = tick.saturating_add(leading);
+        }
+    }
+}
+
+fn shift_series_values(series: &mut [Series], leading: usize) {
     for ser in series {
-        ser.values
-            .splice(0..0, std::iter::repeat_n(None, extra_bwd));
+        ser.values.splice(0..0, std::iter::repeat_n(None, leading));
         match &mut ser.fill {
             SeriesFill::Points(pts) => {
                 if let Some(first) = pts.first().cloned() {
-                    pts.splice(0..0, std::iter::repeat_n(first, extra_bwd));
+                    pts.splice(0..0, std::iter::repeat_n(first, leading));
                 }
             }
             SeriesFill::BarPoints { points, .. } => {
-                points.splice(0..0, std::iter::repeat_n(BarPointFill::None, extra_bwd));
+                points.splice(0..0, std::iter::repeat_n(BarPointFill::None, leading));
             }
             SeriesFill::Color(_)
             | SeriesFill::Gradient(_)
@@ -8367,40 +8379,35 @@ fn prepend_backward_slots(
             | SeriesFill::None => {}
         }
     }
-    for s in shadows {
-        for (idx, _) in &mut s.points {
-            *idx = idx.saturating_add(extra_bwd);
+}
+
+fn shift_effect_indices<T>(effects: &mut [SeriesEffects<T>], leading: usize) {
+    for effect in effects {
+        for (idx, _) in &mut effect.points {
+            *idx = idx.saturating_add(leading);
         }
     }
-    for b in bevels {
-        for (idx, _) in &mut b.points {
-            *idx = idx.saturating_add(extra_bwd);
-        }
-    }
-    for a in auto_fills {
-        for idx in &mut a.overridden {
-            *idx = idx.saturating_add(extra_bwd);
+}
+
+fn shift_series_metadata(
+    leading: usize,
+    shadows: &mut [SeriesShadows],
+    bevels: &mut [SeriesBevels],
+    auto_fills: &mut [SeriesAutoFills],
+    error_bars: &mut [Option<ErrorBars>],
+) {
+    shift_effect_indices(shadows, leading);
+    shift_effect_indices(bevels, leading);
+    for fill in auto_fills {
+        for idx in &mut fill.overridden {
+            *idx = idx.saturating_add(leading);
         }
     }
     for err in error_bars.iter_mut().flatten() {
         if let error_bars::ErrorBarValue::Custom { plus, minus } = &mut err.value {
-            plus.splice(0..0, std::iter::repeat_n(None, extra_bwd));
-            minus.splice(0..0, std::iter::repeat_n(None, extra_bwd));
+            plus.splice(0..0, std::iter::repeat_n(None, leading));
+            minus.splice(0..0, std::iter::repeat_n(None, leading));
         }
-    }
-    if let Some(names) = &mut cat_labels.names {
-        names.splice(0..0, std::iter::repeat_n(String::new(), extra_bwd));
-    }
-    if let Some(levels) = &mut cat_labels.levels {
-        for level in &mut levels.levels {
-            level.splice(0..0, std::iter::repeat_n(None, extra_bwd));
-        }
-    }
-    for mask in &mut cat_labels.empty_date_slots {
-        mask.splice(0..0, std::iter::repeat_n(false, extra_bwd));
-    }
-    for tick in &mut cat_labels.date_major_ticks {
-        *tick = tick.saturating_add(extra_bwd);
     }
 }
 

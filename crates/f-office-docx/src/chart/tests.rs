@@ -8799,11 +8799,12 @@ fn read_trendline_bar_chart(
     use crate::reader::settings::PlotRules;
 
     let pts = |items: &[&str]| -> String {
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
-            .collect()
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        for (i, v) in items.iter().enumerate() {
+            let _ = write!(out, r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#);
+        }
+        out
     };
     let n = cats.len();
     let xml = format!(
@@ -8929,47 +8930,58 @@ fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
     let hidden = r#"<a:noFill/><a:prstDash val="dash"/>"#;
 
     // Forward adds ceil(max(0, forward - 0.5)); backward adds floor(backward).
-    for (fwd, bwd, want_cats, want_bwd) in [
-        ("0.5", "0.5", 4, 0),
-        ("0.6", "0.6", 5, 0),
-        ("1.5", "0.5", 5, 0),
-        ("1.6", "0", 6, 0),
-        ("0", "1.0", 5, 1),
-        ("1.5", "1.5", 6, 1),
-    ] {
+    let got: Vec<(usize, usize)> = [
+        ("0.5", "0.5"),
+        ("0.6", "0.6"),
+        ("1.5", "0.5"),
+        ("1.6", "0"),
+        ("0", "1.0"),
+        ("1.5", "1.5"),
+    ]
+    .into_iter()
+    .map(|(fwd, bwd)| {
         let cols = read_cols(fwd, bwd, solid);
-        assert_eq!(
-            (cols.categories, cols.backward_categories),
-            (want_cats, want_bwd),
-            "fwd={fwd} bwd={bwd}"
-        );
-    }
+        (cols.categories, cols.backward_categories)
+    })
+    .collect();
+    assert_eq!(got, vec![(4, 0), (5, 0), (5, 0), (6, 0), (5, 1), (6, 1)]);
 
     let shifted = read_cols("1.5", "1.5", dashed);
+    let lbl = shifted.series_trendlines[0][0].label.as_ref().unwrap();
+    let no_fill = read_cols("0", "0", hidden);
     assert_eq!(
-        shifted.category_names.as_deref(),
-        Some(
-            &[
-                String::new(),
-                "C1".into(),
-                "C2".into(),
-                "C3".into(),
-                "C4".into(),
-                String::new(),
-            ][..]
+        (
+            shifted.category_names.as_deref(),
+            shifted.series[0].values[0],
+            shifted.series[0].values[1],
+            shifted.series[0].values[5],
+            shifted.series_trendlines[0][0].dash,
+            lbl.size,
+            lbl.font.clone(),
+            no_fill.series_trendlines[0][0].look.is_none(),
+            no_fill.series_trendlines[0][0].dash,
+        ),
+        (
+            Some(
+                &[
+                    String::new(),
+                    "C1".into(),
+                    "C2".into(),
+                    "C3".into(),
+                    "C4".into(),
+                    String::new(),
+                ][..]
+            ),
+            None,
+            Decimal::parse("12"),
+            None,
+            Some(LineDash::Dash),
+            28,
+            crate::props::FontRef::of_typeface("Arial"),
+            true,
+            None,
         )
     );
-    assert_eq!(shifted.series[0].values[0], None);
-    assert_eq!(shifted.series[0].values[1], Decimal::parse("12"));
-    assert_eq!(shifted.series[0].values[5], None);
-    assert_eq!(shifted.series_trendlines[0][0].dash, Some(LineDash::Dash));
-    let lbl = shifted.series_trendlines[0][0].label.as_ref().unwrap();
-    assert_eq!(lbl.size, 28);
-    assert_eq!(lbl.font, crate::props::FontRef::of_typeface("Arial"));
-
-    let no_fill = read_cols("0", "0", hidden);
-    assert_eq!(no_fill.series_trendlines[0][0].look, None);
-    assert_eq!(no_fill.series_trendlines[0][0].dash, None);
 }
 
 #[test]
