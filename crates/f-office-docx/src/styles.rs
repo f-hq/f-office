@@ -1908,6 +1908,11 @@ pub struct Settings {
     /// height with `em_size` (+ 2 pt when variable-pitch and `w:noLeading` is off) and adds
     /// that same 2 pt above East Asian lines in compatibility modes below 15.
     pub(crate) suppress_top_spacing_wp: CompatFlag,
+    /// Whether `w:compat/w:useWord97LineBreakRules` is set (ECMA-376 Part 4, 14.8.3.50),
+    /// which rounds each glyph's own advance to whole thousandths of an em (half up) before
+    /// line-fit counting under `LineFitUnit::Whole4096ths` in compatibility modes below 15
+    /// for runs whose resolved East Asian font is not `Times New Roman`.
+    pub(crate) use_word97_line_break_rules: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -2368,6 +2373,7 @@ impl Default for Settings {
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
             suppress_top_spacing_wp: CompatFlag::Off,
+            use_word97_line_break_rules: CompatFlag::Off,
         }
     }
 }
@@ -2558,6 +2564,7 @@ impl Settings {
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
             suppress_top_spacing_wp: CompatFlag::of(compat_on("suppressTopSpacingWP")),
+            use_word97_line_break_rules: CompatFlag::of(compat_on("useWord97LineBreakRules")),
         }
     }
 }
@@ -4279,6 +4286,27 @@ mod tests {
         assert_eq!(read("<w:suppressTopSpacingWP/>"), super::CompatFlag::On);
         assert_eq!(
             read(r#"<w:suppressTopSpacingWP w:val="true"/>"#),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_use_word97_line_break_rules_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap())
+                .use_word97_line_break_rules
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:useWord97LineBreakRules w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:useWord97LineBreakRules/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:useWord97LineBreakRules w:val="true"/>"#),
             super::CompatFlag::On
         );
     }

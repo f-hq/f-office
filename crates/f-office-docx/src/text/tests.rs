@@ -8624,6 +8624,175 @@ fn the_line_fit_in_whole_parts_counts_each_own_advance_cut_down() {
     assert_eq!(half_emus.fit_rounding(|| Some((own, 155_346))), 0);
 }
 
+struct Em2048;
+
+impl crate::Fonts for Em2048 {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        let mut face = Joining.face(family, bold, italic)?;
+        face.metrics.units_per_em = 2048;
+        Some(face)
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(match char::from_u32(glyph) {
+            Some('a') => 1229, // 1229 * 1000 / 2048 = 600.0977 -> 600
+            Some(':') => 640,  // 640 * 1000 / 2048 = 312.5 exact -> half-up 313
+            _ => 1024,
+        })
+    }
+}
+
+fn measure_word97_em2048(
+    mode: crate::mode::CompatibilityMode,
+    flag: crate::styles::CompatFlag,
+    ea_script: Option<crate::props::EastAsianScript>,
+    theme_ea: Option<&str>,
+    font_ea: Option<crate::props::FontRef>,
+) -> (Length, i64, Length, i64) {
+    use crate::mode::ModeRules;
+    use crate::props::{FontRef, RunProps};
+    use crate::styles::{FontTable, MinorMajor, Settings, Theme};
+
+    let settings = Settings {
+        mode_rules: ModeRules::of(mode),
+        use_word97_line_break_rules: flag,
+        east_asian_script: ea_script,
+        ..Settings::default()
+    };
+    let profile =
+        crate::profile::Profile::base().with_variant(crate::quirks::LineFitUnit::Whole4096ths);
+    let shaper_settings =
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size());
+    let mut theme = Theme::default();
+    if let Some(name) = theme_ea {
+        theme.scripts = MinorMajor {
+            minor: vec![("Hans".into(), name.into())],
+            major: Vec::new(),
+        };
+    }
+    let table = FontTable::default();
+    let mut shaper = super::Shaper::new(&Em2048, &theme, &table, &shaper_settings);
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Courier New".into())),
+        font_hansi: Some(FontRef::Name("Courier New".into())),
+        font_east_asia: font_ea.map(Box::new),
+        size: Some(24),
+        ..RunProps::default()
+    };
+    let mut out = Vec::new();
+    shaper.measure(&props, "a:", &mut out);
+    (
+        out[0].advance,
+        out[0].fit_rounding,
+        out[1].advance,
+        out[1].fit_rounding,
+    )
+}
+
+#[test]
+fn word97_line_break_rules_rounds_own_advance_to_thousandths_of_em() {
+    use crate::mode::CompatibilityMode;
+    use crate::props::{EastAsianScript, FontRef};
+    use crate::styles::CompatFlag;
+
+    let size = Length::from_points(12).unwrap().units();
+    let point = Length::UNITS_PER_POINT;
+    let kept_a = f_office_units::div_round(1229 * size, 2048);
+    let kept_colon = f_office_units::div_round(640 * size, 2048);
+    let exact = (
+        (1229 * 12 * 4096 / 2048) * point - kept_a * 4096,
+        (640 * 12 * 4096 / 2048) * point - kept_colon * 4096,
+    );
+    let em1000 = (
+        (600 * 12 * 4096 / 1000) * point - kept_a * 4096,
+        (313 * 12 * 4096 / 1000) * point - kept_colon * 4096,
+    );
+
+    let m11 = measure_word97_em2048(
+        CompatibilityMode::Below14,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Times".into())),
+    );
+    let m14 = measure_word97_em2048(
+        CompatibilityMode::Mode14,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Arial".into())),
+    );
+    let m15 = measure_word97_em2048(
+        CompatibilityMode::Mode15,
+        CompatFlag::On,
+        None,
+        None,
+        Some(FontRef::Name("Times".into())),
+    );
+    assert_eq!(
+        m11,
+        (
+            Length::from_units(kept_a),
+            em1000.0,
+            Length::from_units(kept_colon),
+            em1000.1
+        )
+    );
+    assert_eq!(m14, m11);
+    assert_eq!(
+        m15,
+        (
+            Length::from_units(kept_a),
+            exact.0,
+            Length::from_units(kept_colon),
+            exact.1
+        )
+    );
+
+    let cases = [
+        (None, None, None, false),
+        (
+            None,
+            None,
+            Some(FontRef::Name("Times New Roman".into())),
+            false,
+        ),
+        (
+            None,
+            None,
+            Some(FontRef::Name("times new roman".into())),
+            false,
+        ),
+        (None, Some("SimSun"), Some(FontRef::MinorEastAsia), false),
+        (
+            Some(EastAsianScript::Simplified),
+            Some("SimSun"),
+            Some(FontRef::MinorEastAsia),
+            true,
+        ),
+        (
+            Some(EastAsianScript::Simplified),
+            Some("Times New Roman"),
+            Some(FontRef::MinorEastAsia),
+            false,
+        ),
+    ];
+    for (ea_script, theme_ea, slot, expect_em1000) in cases {
+        let (_, fr_a, _, fr_c) = measure_word97_em2048(
+            CompatibilityMode::Below14,
+            CompatFlag::On,
+            ea_script,
+            theme_ea,
+            slot,
+        );
+        assert_eq!((fr_a, fr_c), if expect_em1000 { em1000 } else { exact });
+    }
+}
+
 /// The fonts of [`Joining`] whose en space is 500 units wide and its en dash 498, whose em space
 /// is 1,000 and its em dash 900, and whose no-break space is 480 and its plain space 440; every
 /// other glyph is 100.

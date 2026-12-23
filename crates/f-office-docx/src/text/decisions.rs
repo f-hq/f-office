@@ -156,6 +156,11 @@ pub struct ShaperSettings {
     /// non-East-Asian faces, `em` for fixed-pitch, `+ 2 pt` above variable-pitch East Asian
     /// faces; `+ 0 pt` when `w:noLeading` is also active).
     pub(crate) suppress_top_spacing_wp: crate::styles::CompatFlag,
+    /// Whether `w:compat/w:useWord97LineBreakRules` is active (option on and compatibility mode
+    /// below 15), rounding each glyph's own advance to whole thousandths of an em (half up)
+    /// before line-fit counting under `LineFitUnit::Whole4096ths` for runs whose resolved East
+    /// Asian font is not `Times New Roman`.
+    pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
 }
 
 impl ShaperSettings {
@@ -174,6 +179,7 @@ impl ShaperSettings {
         };
         let no_leading = active_legacy(settings.no_leading);
         let suppress_top_spacing_wp = active_legacy(settings.suppress_top_spacing_wp);
+        let use_word97_line_break_rules = active_legacy(settings.use_word97_line_break_rules);
         Self {
             ligatures: settings.mode_rules.joins_ligatures(),
             open_type_figures: settings.open_type_figures,
@@ -192,6 +198,7 @@ impl ShaperSettings {
             template_run_defaults: false,
             no_leading,
             suppress_top_spacing_wp,
+            use_word97_line_break_rules,
         }
     }
 

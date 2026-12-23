@@ -2391,9 +2391,13 @@ impl<'a> Shaper<'a> {
 
     /// What line breaking counts beside the advance of `glyph` for its own advance
     /// ([`Glyph::fit_rounding`]), as the target's line fit counts it
-    /// ([`ShaperSettings::fit_rounding`]).
-    fn fit_rounding(&self, glyph: &Glyph) -> i64 {
-        self.settings.fit_rounding(|| self.exact_own_advance(glyph))
+    /// ([`ShaperSettings::fit_rounding`]). When `em_1000` is true (under
+    /// `w:useWord97LineBreakRules` below compatibility mode 15 with a non-default East Asian
+    /// font), the glyph's advance rounds to whole thousandths of an em, half up, before
+    /// cutting to whole 4,096ths of a point.
+    fn fit_rounding(&self, glyph: &Glyph, em_1000: bool) -> i64 {
+        self.settings
+            .fit_rounding(|| self.fit_own_advance(glyph, em_1000))
     }
 
     /// The own advance of `glyph` at its face's size, the font's advance in font units at the
@@ -2401,12 +2405,50 @@ impl<'a> Shaper<'a> {
     /// to whole half-EMUs, which the glyph keeps. Nothing for a later part of a ligature, which
     /// has no advance, or for a glyph whose font gives none.
     fn exact_own_advance(&self, glyph: &Glyph) -> Option<((i64, i64), i64)> {
+        self.fit_own_advance(glyph, false)
+    }
+
+    /// The own advance of `glyph` for line-fit counting (with `em_1000` rounding font units to
+    /// whole thousandths of an em, half up) alongside the exact advance rounded to whole
+    /// half-EMUs that the glyph keeps.
+    fn fit_own_advance(&self, glyph: &Glyph, em_1000: bool) -> Option<((i64, i64), i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
         let units = i64::from(self.fonts.advance(face.font, self.width_glyph(glyph))?);
         let units = self.design_scaled_units(face, units).unwrap_or(units);
         let em = i64::from(face.metrics.units_per_em.max(1));
-        let scaled = units * face.size.units();
-        Some(((scaled, em), f_office_units::div_round(scaled, em)))
+        let size = face.size.units();
+        let kept = f_office_units::div_round(units * size, em);
+        let counted = if em_1000 {
+            let thousandths_per_em = f_office_units::scale::THOUSANDTHS;
+            let thousandths = f_office_units::div_round(units * thousandths_per_em, em);
+            (thousandths * size, thousandths_per_em)
+        } else {
+            (units * size, em)
+        };
+        Some((counted, kept))
+    }
+
+    /// Whether `props` uses Word 97's 1,000-unit em advance rounding for line fitting under
+    /// `<w:useWord97LineBreakRules/>` below compatibility mode 15: the option is active and
+    /// the run's East Asian font resolves to a family other than Word's default
+    /// `Times New Roman` (for `minorEastAsia`/`majorEastAsia` theme slots, only when resolved
+    /// through an East Asian script rather than the unnamed theme fallback).
+    fn uses_word97_em_fit(&self, props: &RunProps) -> bool {
+        if self.settings.use_word97_line_break_rules != crate::styles::CompatFlag::On {
+            return false;
+        }
+        let Some(slot) = props.font_east_asia.as_deref() else {
+            return false;
+        };
+        let family = match slot {
+            FontRef::MinorEastAsia | FontRef::MajorEastAsia => self
+                .settings
+                .east_asian_script
+                .or_else(|| props.east_asian_script())
+                .and_then(|script| self.theme().family_for(slot, Some(script))),
+            _ => self.asked_family(Some(slot), props),
+        };
+        family.is_some_and(|name| !LAST_RESORT.is(name))
     }
 
     /// The pair kerning in the advance of `glyph` that the device steps in whole dots on its
@@ -4067,7 +4109,7 @@ impl<'a> Shaper<'a> {
             }
         }
         self.scale_glyphs(measured, props.scale);
-        self.count_fit_roundings(measured);
+        self.count_fit_roundings(measured, self.uses_word97_em_fit(props));
         spread(measured, props.spacing, &self.settings, |glyph| {
             self.is_full_width_cell(glyph)
         });
@@ -4075,9 +4117,9 @@ impl<'a> Shaper<'a> {
 
     /// Records for each of `glyphs` what the line fit counts beside its kept advance for its
     /// own advance ([`Glyph::fit_rounding`]), to which its character spacing adds (`spread`).
-    fn count_fit_roundings(&self, glyphs: &mut [Glyph]) {
+    fn count_fit_roundings(&self, glyphs: &mut [Glyph], em_1000: bool) {
         for glyph in glyphs.iter_mut() {
-            glyph.fit_rounding = self.fit_rounding(glyph);
+            glyph.fit_rounding = self.fit_rounding(glyph, em_1000);
         }
     }
 
@@ -5857,7 +5899,7 @@ impl<'a> Shaper<'a> {
             (Length::ZERO, Length::ZERO),
             written,
         );
-        glyph.fit_rounding = self.fit_rounding(&glyph);
+        glyph.fit_rounding = self.fit_rounding(&glyph, false);
         Some(glyph)
     }
 
