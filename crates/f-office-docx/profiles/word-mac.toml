@@ -1906,6 +1906,16 @@ value = "Side"
 [quirks.AlignedCheckBoxEnd]
 value = "Unended"
 
+# A centered or right-aligned line whose written text ends with an inline object keeps its exact
+# start, as F-Office laid it out before the rule.
+[quirks.AlignedObjectEnd]
+value = "Unended"
+
+# A DrawingML picture moves with its centered or right-aligned line, as F-Office drew it before
+# the rule.
+[quirks.AlignedDrawingPicture]
+value = "WithLine"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"

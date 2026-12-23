@@ -2315,6 +2315,18 @@ value = "PixelLineTop"
 [quirks.AlignedCheckBoxEnd]
 value = "BoxStep"
 
+# A centered or right-aligned line whose written text ends with an inline picture or OLE object
+# after a glyph ends its written text at the dot where the text before the object ends, plus the
+# object's whole-dot width: the step of the device's steps across a DrawingML picture, else the
+# width on the nearest dot. It moves from there as other such lines.
+[quirks.AlignedObjectEnd]
+value = "ObjectStep"
+
+# On a centered or right-aligned line that the device moved from its exact start, a DrawingML
+# picture keeps its place in the line laid out from that start; the glyphs and VML pictures move.
+[quirks.AlignedDrawingPicture]
+value = "ExactPlace"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

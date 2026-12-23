@@ -54,6 +54,8 @@ use super::line::height::WholeDots;
 use super::line::shift::StartShare;
 use super::output::BodyArea;
 use crate::quirks::AlignedCheckBoxEnd;
+use crate::quirks::AlignedDrawingPicture;
+use crate::quirks::AlignedObjectEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
@@ -1543,6 +1545,41 @@ pub(in crate::layout) fn aligned_check_box_end(
         AlignedCheckBoxEnd::Unended => None,
         // quirk: AlignedCheckBoxEnd::BoxStep (src/quirks.rs)
         AlignedCheckBoxEnd::BoxStep => Some(device.snap(x) + device.snap(width)),
+    }
+}
+
+/// The end of the written text of a centered or right-aligned line whose last written piece is
+/// an inline object `width` wide that follows a glyph, where the written text before the object
+/// ends on the dot `before`: none on a target of `AlignedObjectEnd::Unended`, where the line
+/// keeps its exact start; on a target of `AlignedObjectEnd::ObjectStep`, `before` plus the
+/// object's whole-dot width: `step`, the step that the device's steps take across a DrawingML
+/// picture, where they take one, else the width on the nearest dot.
+pub(in crate::layout) fn aligned_object_end(
+    quirks: &Quirks,
+    device: &Device,
+    (before, width, step): (Length, Length, Option<Length>),
+) -> Option<Length> {
+    match quirks.aligned_object_end {
+        AlignedObjectEnd::Unended => None,
+        // quirk: AlignedObjectEnd::ObjectStep (src/quirks.rs)
+        AlignedObjectEnd::ObjectStep => Some(before + step.unwrap_or_else(|| device.snap(width))),
+    }
+}
+
+/// How far an inline picture of a centered or right-aligned line that the device moved by
+/// `moved` from its exact start stands from its place in the moved line: back by `moved` for a
+/// DrawingML picture (not `from_vml`) on a target of `AlignedDrawingPicture::ExactPlace`, so that
+/// it keeps its place in the line laid out from the exact start, and zero for every other
+/// picture and target.
+pub(in crate::layout) fn aligned_picture_shift(
+    quirks: &Quirks,
+    (moved, from_vml): (Length, bool),
+) -> Length {
+    match quirks.aligned_drawing_picture {
+        AlignedDrawingPicture::WithLine => Length::ZERO,
+        // quirk: AlignedDrawingPicture::ExactPlace (src/quirks.rs)
+        AlignedDrawingPicture::ExactPlace if !from_vml => -moved,
+        AlignedDrawingPicture::ExactPlace => Length::ZERO,
     }
 }
 

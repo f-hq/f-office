@@ -10123,6 +10123,49 @@ pub enum AlignedCheckBoxEnd {
 }
 quirk!(AlignedCheckBoxEnd: Unended, BoxStep);
 
+/// Where the written text of a centered or right-aligned line ends under `AlignedEnds::OnDots`
+/// when its last written piece is an inline object, a picture or an OLE object, that follows a
+/// glyph, which decides how far the line moves (`layout::line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedObjectEnd {
+    /// Nowhere: such a line has no written end and keeps its exact start. This is F-Office's
+    /// layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Unended,
+    /// At the dot where the written text before the object ends, plus the object's width in
+    /// whole dots: the step that the device's steps take across a DrawingML picture (its width
+    /// in whole twips toward zero, then in whole dots down), and for a VML picture or an OLE
+    /// object its width on the nearest dot. The line then moves by the free whole dots between
+    /// that end and the dot of its space's right edge, or by half of them, as other such lines
+    /// do. A line with the object alone keeps its exact start.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ObjectStep,
+}
+quirk!(AlignedObjectEnd: Unended, ObjectStep);
+
+/// Where an inline DrawingML picture (`wp:inline`) of a centered or right-aligned line stands
+/// when `AlignedEnds::OnDots` moves the line from its exact start (`layout::line::draw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedDrawingPicture {
+    /// It moves with the line, as its glyphs and a VML picture do. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WithLine,
+    /// It keeps its place in the line laid out from its exact start, while the line's glyphs
+    /// and its VML pictures move.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ExactPlace,
+}
+quirk!(AlignedDrawingPicture: WithLine, ExactPlace);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12352,6 +12395,10 @@ pub struct Quirks {
     pub(crate) check_box_height: CheckBoxHeight,
     /// See [`AlignedCheckBoxEnd`].
     pub(crate) aligned_check_box_end: AlignedCheckBoxEnd,
+    /// See [`AlignedObjectEnd`].
+    pub(crate) aligned_object_end: AlignedObjectEnd,
+    /// See [`AlignedDrawingPicture`].
+    pub(crate) aligned_drawing_picture: AlignedDrawingPicture,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -12997,6 +13044,8 @@ pub const NAMES: &[&str] = &[
     CheckBoxStrokes::NAME,
     CheckBoxHeight::NAME,
     AlignedCheckBoxEnd::NAME,
+    AlignedObjectEnd::NAME,
+    AlignedDrawingPicture::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -13528,6 +13577,8 @@ impl Quirks {
             check_box_strokes: one(variant)?,
             check_box_height: one(variant)?,
             aligned_check_box_end: one(variant)?,
+            aligned_object_end: one(variant)?,
+            aligned_drawing_picture: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -14027,6 +14078,8 @@ impl Quirks {
             |quirks| chosen(quirks.check_box_strokes),
             |quirks| chosen(quirks.check_box_height),
             |quirks| chosen(quirks.aligned_check_box_end),
+            |quirks| chosen(quirks.aligned_object_end),
+            |quirks| chosen(quirks.aligned_drawing_picture),
             |quirks| chosen(quirks.right_to_left_check_box_place),
             |quirks| chosen(quirks.list_level_reading),
             |quirks| chosen(quirks.repeated_note_id),

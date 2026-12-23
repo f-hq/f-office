@@ -513,6 +513,10 @@ impl Layout<'_> {
         }
         self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
         if glyph.is_none() {
+            if matches!(placed.piece, Piece::Object { .. }) && placed.advance != Length::ZERO {
+                edge_steps.object_start =
+                    edge_steps.edge.end(&self.device, x).map(|dot| (index, dot));
+            }
             *drawn = None;
             objects.restart();
             let step = self.drawingml_object_step(placed);
@@ -541,14 +545,28 @@ impl Layout<'_> {
             self.draw_run_border_box(run_border.border, run_border.bounds);
         }
         edge_steps.tabs.close(&self.device, &edge_steps.edge);
-        let ends_with_object = written
+        let last_object = written
             .checked_sub(1)
-            .and_then(|last| line.placed.get(last))
-            .is_some_and(|placed| matches!(placed.piece, Piece::Object { .. }));
-        let end = (!ends_with_object)
-            .then(|| edge_steps.end(&self.device, written_end(line, exact, (origin.x, written))))
-            .flatten()
-            .or_else(|| self.check_box_end(line, exact, written));
+            .and_then(|last| line.placed.get(last).map(|placed| (last, placed)))
+            .filter(|(_, placed)| matches!(placed.piece, Piece::Object { .. }));
+        // A line whose written text ends with an inline object ends where the target ends it
+        // after the object (`decisions::aligned_object_end`); with the object alone, the line
+        // has no glyph before it and no end.
+        let end = match last_object {
+            Some((last, placed)) => edge_steps
+                .object_start
+                .filter(|&(index, _)| index == last)
+                .and_then(|(_, before)| {
+                    let step = self.drawingml_object_step(placed);
+                    decisions::aligned_object_end(
+                        &self.context.quirks,
+                        &self.device,
+                        (before, placed.advance, step),
+                    )
+                }),
+            None => edge_steps.end(&self.device, written_end(line, exact, (origin.x, written))),
+        }
+        .or_else(|| self.check_box_end(line, exact, written));
         steps.drawn.edges = piece_edges(line, exact, std::mem::take(&mut self.glyph_places));
         (steps.drawn, end, edge_steps.tabs)
     }
@@ -1664,7 +1682,13 @@ impl Layout<'_> {
         // A picture stands on the exact baseline and starts at the exact place of its line,
         // neither of which lands on the device grid, unless its image lies on the device's dots.
         let top = origin.unrounded_baseline + align_shift - height - shift;
-        let exact_x = x + origin.grid_shift;
+        // On a centered or right-aligned line that the device moved, the target may keep a
+        // DrawingML picture at its place in the line laid out from the exact start.
+        let moved = decisions::aligned_picture_shift(
+            &self.context.quirks,
+            (origin.aligned_move, picture.from_vml),
+        );
+        let exact_x = x + origin.grid_shift + moved;
         let upright = match self.column.within {
             Within::TurnedFrame(_, turn, _) => {
                 decisions::upright_picture(&self.context.quirks, turn)
@@ -4715,6 +4739,9 @@ struct EdgeGlyphs {
     equation: Option<EquationSteps>,
     /// The line's split clusters and the runs that wait for their ends.
     split: SplitRuns,
+    /// The last inline object with a width that the line drew after a glyph: its piece's index
+    /// and the dot where the written text before it ends on the device's steps.
+    object_start: Option<(usize, Length)>,
 }
 
 /// Candidate for a leading space glyph at the visual-left start of a right-to-left text object.
@@ -6951,6 +6978,7 @@ mod tests {
             baseline: Length::ZERO,
             unrounded_baseline: Length::ZERO,
             grid_shift: Length::ZERO,
+            aligned_move: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
             right_edge_rounding: (0, 1),

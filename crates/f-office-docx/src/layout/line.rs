@@ -186,6 +186,9 @@ struct Origin {
     /// How far right of `x` the line starts before its left edge lands on the device grid,
     /// which inline pictures and inline drawings keep.
     grid_shift: Length,
+    /// How far right of its exact start the device moved a centered or right-aligned line
+    /// ([`Layout::aligned_start`]); zero for every other line.
+    aligned_move: Length,
     /// On a justified line, what each space that it stretches or shrinks adds to its width.
     space_extra: Length,
     /// On a justified line, the part of the free space that those equal shares leave: how far
@@ -1538,6 +1541,7 @@ impl Layout<'_> {
             baseline: base,
             unrounded_baseline: self.y + unrounded_offset,
             grid_shift: self.column.left + place.start - from - left,
+            aligned_move: Length::ZERO,
             space_extra: shares.per_space,
             space_rest: shares.rest,
             right_edge_rounding: self.right_edge_rounding(&place, (from, own)),

@@ -84,6 +84,7 @@ impl Layout<'_> {
             baseline,
             unrounded_baseline: baseline,
             grid_shift: Length::ZERO,
+            aligned_move: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
             right_edge_rounding: (0, 1),
