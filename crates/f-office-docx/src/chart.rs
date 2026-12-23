@@ -10943,11 +10943,7 @@ fn shown_title(reader: &mut PartReader, node: NodeId, placeholder: OwnText) -> O
             KernedSize::Never,
         ));
     }
-    let places = [
-        place(first_run),
-        para_place,
-        place(default_run(doc, node)),
-    ];
+    let places = [place(first_run), para_place, place(default_run(doc, node))];
     let layout = doc
         .child(node, C, "layout")
         .and_then(|layout| doc.child(layout, C, "manualLayout"))
