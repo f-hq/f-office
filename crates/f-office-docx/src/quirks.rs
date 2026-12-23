@@ -7515,6 +7515,30 @@ pub enum SpanLeastWidth {
 }
 quirk!(SpanLeastWidth: Spread, Allowance);
 
+/// How the text of a cell over several columns of a table of automatic layout counts toward the
+/// widest widths of its columns (`layout/table/columns.rs`, the widest widths of the columns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanWidest {
+    /// Where the widest line of the cell's text passes what its columns ask for together, it
+    /// grows their widest widths, and the widths that columns filled only by cells over several
+    /// columns ask for; a column that a cell of one column asks a width for leaves its widest
+    /// width out. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Text,
+    /// As a cell of one column: a cell that asks for a width counts that width, and its text
+    /// grows none of its columns; a cell that asks for none counts the widest line of its text,
+    /// spread over its columns as `Text` spreads it, also in the columns that ask for a width.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AsCells,
+}
+quirk!(SpanWidest: Text, AsCells);
+
 /// Whether a first-line indent that starts the first line of a paragraph right of its left
 /// indent counts in the paragraph's least width in a cell of a table of automatic layout
 /// (`layout/measure.rs`, the least width of a paragraph). A hanging indent counts either way.
@@ -12087,6 +12111,8 @@ pub struct Quirks {
     pub(crate) spaced_merge_box: SpacedMergeBox,
     /// See [`SpanLeastWidth`].
     pub(crate) span_least_width: SpanLeastWidth,
+    /// See [`SpanWidest`].
+    pub(crate) span_widest: SpanWidest,
     /// See [`FirstLineLeastWidth`].
     pub(crate) first_line_least_width: FirstLineLeastWidth,
     /// See [`UnnamedEastAsianBreaks`].
@@ -12890,6 +12916,7 @@ pub const NAMES: &[&str] = &[
     OwnRowSpacing::NAME,
     SpacedMergeBox::NAME,
     SpanLeastWidth::NAME,
+    SpanWidest::NAME,
     FirstLineLeastWidth::NAME,
     UnnamedEastAsianBreaks::NAME,
     SpacedTableBreaks::NAME,
@@ -13423,6 +13450,7 @@ impl Quirks {
             own_row_spacing: one(variant)?,
             spaced_merge_box: one(variant)?,
             span_least_width: one(variant)?,
+            span_widest: one(variant)?,
             first_line_least_width: one(variant)?,
             unnamed_east_asian_breaks: one(variant)?,
             spaced_table_breaks: one(variant)?,
@@ -13924,6 +13952,7 @@ impl Quirks {
             |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_merge_box),
             |quirks| chosen(quirks.span_least_width),
+            |quirks| chosen(quirks.span_widest),
             |quirks| chosen(quirks.first_line_least_width),
             |quirks| chosen(quirks.unnamed_east_asian_breaks),
             |quirks| chosen(quirks.spaced_table_breaks),

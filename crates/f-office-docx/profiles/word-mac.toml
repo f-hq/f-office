@@ -751,6 +751,12 @@ value = "EachRow"
 [quirks.SpanLeastWidth]
 value = "Spread"
 
+# The widest line of the text of a cell over several columns of a table of automatic layout grows
+# its columns where it passes what they ask for together, the columns that only such cells fill
+# in what they ask for.
+[quirks.SpanWidest]
+value = "Text"
+
 # A first-line indent counts in the least width of a paragraph in a cell in every mode.
 [quirks.FirstLineLeastWidth]
 value = "Counted"

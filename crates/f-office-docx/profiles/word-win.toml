@@ -2135,6 +2135,13 @@ value = "OneBox"
 [quirks.SpanLeastWidth]
 value = "Allowance"
 
+# A cell over several columns of a table of automatic layout counts toward its columns' widest
+# widths as a cell of one column does: a cell that asks for a width in twips counts that width,
+# and the widest line of its text grows none of its columns; a cell that asks for none counts the
+# widest line of its text, also in the columns that ask for a width.
+[quirks.SpanWidest]
+value = "AsCells"
+
 # Before mode 15, a first-line indent that starts the first line right of the left indent does
 # not count in the least width of a paragraph in a cell: its first word counts from the left
 # indent. A hanging indent counts in every mode.

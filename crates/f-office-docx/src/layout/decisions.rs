@@ -134,7 +134,7 @@ use crate::quirks::{
     ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace,
     PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
     RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
-    SpacedTableBreaks, SpanLeastWidth, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SpacedTableBreaks, SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
     SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
     ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
     UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
@@ -1906,6 +1906,31 @@ pub(in crate::layout) enum RowAlignmentSource {
     EachRow,
 }
 
+/// What a cell over several columns asks for (`TableRules::span_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanAsk {
+    /// A width in twips (`w:tcW w:type="dxa"`).
+    Twips,
+    /// A percent of the table's width (`w:tcW w:type="pct"`).
+    Percent,
+    /// No width.
+    Nothing,
+}
+
+/// How the widest line of the text of a cell over several columns counts toward its columns'
+/// widest widths (`TableRules::span_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum SpanText {
+    /// Where it passes what the columns ask for together, it grows their widest widths and what
+    /// the columns that only cells over several columns fill ask for.
+    Grows,
+    /// As `Grows`, and it also counts in the columns that ask for a width, as the text of a cell
+    /// of one column that asks for none does.
+    GrowsAsked,
+    /// It counts nowhere: the width that the cell asks for counts in its place.
+    Nowhere,
+}
+
 /// How the least width of a cell over several columns counts in its columns' least widths
 /// (`TableRules::span_least`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1991,6 +2016,20 @@ impl TableRules {
                 SpanLeast::AskedWidths
             }
             SpanLeastWidth::Spread | SpanLeastWidth::Allowance => SpanLeast::Counts,
+        }
+    }
+
+    /// How the widest line of the text of a cell over several columns that asks for `ask`
+    /// counts toward its columns' widest widths: it grows them (`SpanWidest::Text`), or, where
+    /// the target counts the cell as a cell of one column (`AsCells`), it counts nowhere in a
+    /// cell that asks for twips, and also in the columns that ask for a width in a cell that
+    /// asks for nothing; a cell that asks for a percent keeps `Text`'s rule.
+    pub(in crate::layout) fn span_text(self, ask: SpanAsk) -> SpanText {
+        match (self.0.span_widest, ask) {
+            (SpanWidest::Text, _) | (SpanWidest::AsCells, SpanAsk::Percent) => SpanText::Grows,
+            // quirk: SpanWidest::AsCells (src/quirks.rs)
+            (SpanWidest::AsCells, SpanAsk::Twips) => SpanText::Nowhere,
+            (SpanWidest::AsCells, SpanAsk::Nothing) => SpanText::GrowsAsked,
         }
     }
 
