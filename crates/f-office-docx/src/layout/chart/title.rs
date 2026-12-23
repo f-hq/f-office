@@ -136,6 +136,22 @@ impl Layout<'_> {
         ))
     }
 
+    /// Room reserved by the left axis title (and any enabled primary left display unit label)
+    /// when no tick labels stand along the plot area's left edge.
+    pub(super) fn left_axis_title_room_without_labels(
+        &mut self,
+        chart: &Columns,
+    ) -> Option<Length> {
+        let (left, _) = chart.axis_titles.sides(&chart.group)?;
+        let mut left_room = self.single_axis_title_room(left, false)?;
+        if chart.draw_unit_labels
+            && let Some(unit) = chart.unit_label.as_deref()
+        {
+            left_room += self.axis_title_block_height(unit)? + CHART_AXIS_TITLE_GAP;
+        }
+        Some(left_room)
+    }
+
     /// Room reserved by one optional non-overlaid axis title (`block_height + gap`, or zero).
     /// When the axis draws no tick labels, only the title box's own top and bottom insets
     /// (`2 * CHART_TITLE_CORNER_TOP`) are added beyond `CHART_PLOT_RIGHT`.

@@ -14582,3 +14582,88 @@ fn casts_multiple_sharp_line_shadows_in_series_order_before_strokes() {
         "expected one clipped shadow group holding both sharp red line shadow paths"
     );
 }
+
+#[test]
+fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
+    use crate::chart::{Decimal, LabelFormat};
+    let mut plain = five_points(ChartGroup::Scatter {
+        looks: vec![plain_look()],
+        x_values: vec![vec![
+            Decimal::parse("0").unwrap(),
+            Decimal::parse("1").unwrap(),
+        ]],
+        x_scale: crate::chart::SetScale::default(),
+    });
+    plain.series[0].values = vec![Decimal::parse("10"), Decimal::parse("20")];
+    plain.x_format = None;
+
+    let mut percent = plain.clone();
+    percent.x_format = Some(LabelFormat::parse("0.00%").unwrap());
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let run = |chart: &Columns| {
+        let mut out = None;
+        with_layout_on(
+            |p| {
+                p.with_variant(ChartPlotArea::FontLines)
+                    .with_variant(ChartScatter::Drawn)
+            },
+            |layout| out = layout.columns(chart, frame).map(|(items, _)| items),
+        );
+        out.unwrap()
+    };
+    let plain_items = run(&plain);
+    let pct_items = run(&percent);
+    let has_text = |items: &[Item], needle: &str| {
+        items
+            .iter()
+            .any(|i| matches!(i, Item::Glyphs(g) if g.text == needle))
+    };
+    assert!(has_text(&plain_items, "1"));
+    assert!(has_text(&pct_items, "100.00%"));
+    assert!(!has_text(&pct_items, "1"));
+}
+
+#[test]
+fn reserves_inset_only_room_for_axis_title_without_value_labels() {
+    use crate::chart::{AxisTitle, AxisTitles, TitleAlong, TitleText, ValueLabels};
+    use crate::params::{CHART_AXIS_TITLE_GAP, CHART_TITLE_CORNER_TOP};
+    let title = Box::new(AxisTitle {
+        text: TitleText::plain(vec!["Amount".to_owned()], None),
+        size: 20,
+        font: FontRef::Named("Calibri".to_owned()),
+        bold: false,
+        italic: false,
+        fill: None,
+        along: TitleAlong::Centered,
+        corner: None,
+        overlay: false,
+    });
+    let mut shown = drawn_text_columns();
+    shown.axis_titles = AxisTitles::Drawn {
+        value: Some(title),
+        category: None,
+    };
+    let mut hidden = shown.clone();
+    hidden.axis_forms.value_labels = ValueLabels::Hidden;
+    let mut deleted = shown.clone();
+    deleted.axis_forms.value_labels = ValueLabels::Deleted;
+
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let (shown_left, _) = layout.axis_title_rooms(&shown).unwrap();
+            let (hidden_left, _) = layout.axis_title_rooms(&hidden).unwrap();
+            let (deleted_left, _) = layout.axis_title_rooms(&deleted).unwrap();
+            let expected_diff =
+                CHART_AXIS_TITLE_GAP - (CHART_TITLE_CORNER_TOP + CHART_TITLE_CORNER_TOP);
+            assert_eq!(shown_left - hidden_left, expected_diff);
+            assert_eq!(hidden_left, deleted_left);
+        },
+    );
+}

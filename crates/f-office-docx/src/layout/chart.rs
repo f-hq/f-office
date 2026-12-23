@@ -3986,6 +3986,8 @@ impl Layout<'_> {
                 (sides.below, BelowLines::Drawn),
             )?;
             Some(room - lines.legend_room()?)
+        } else if chart.group.is_horizontal_bars() && chart.axis_forms.value_labels.absent() {
+            Some(Length::ZERO)
         } else {
             Some(sides.untitled_edge())
         }

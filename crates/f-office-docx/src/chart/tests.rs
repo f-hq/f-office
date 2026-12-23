@@ -4234,9 +4234,12 @@ fn reads_manual_layout_axis_titles() {
 fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
     use crate::quirks::ChartAxisTitles::BesidePlot;
     let value_title = axis_title(UPWARD_BODY, r#"sz="1000" b="0""#, "Amount");
-    // A deleted value axis, which the default chart's rule places without the title.
+    // A deleted value axis still draws its title when the target draws axis titles.
     let deleted = with(&deleted_value_chart(), DELETED_VALUE_AXIS, &value_title);
-    assert_eq!(axis_titles_under(&deleted, BesidePlot), Ok(None));
+    assert_eq!(
+        axis_titles_under(&deleted, BesidePlot),
+        Ok(Some([Some((20, "Amount".to_owned(), false)), None]))
+    );
     // A legend at the left draws its axis titles; horizontal bars reject an upward valAx title.
     let named =
         default_chart("l", TITLE).replaced_all("<c:ser>", "<c:ser><c:tx><c:v>S</c:v></c:tx>");
