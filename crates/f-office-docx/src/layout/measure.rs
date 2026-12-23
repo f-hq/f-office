@@ -3125,6 +3125,7 @@ impl Layout<'_> {
         props: &RunProps,
         (stacks, pieces): (&mut Vec<OpenStack>, &mut Vec<Piece>),
     ) {
+        self.close_inner_math_border(pieces);
         let face = self.shaper.face(props, true);
         let lead = match (mark, face) {
             (StackMark::StartBeside(operator), Some(face)) => structures::ending_glyph(pieces)
@@ -3243,11 +3244,9 @@ impl Layout<'_> {
         (word_wrap_off_balance, para_bidi): (bool, bool),
         features: &mut RunFeatures,
     ) -> MeasuredRuns {
-        let (mut out, saved_kern_run, saved_math_border) = (
-            MeasuredRuns::default(),
-            self.last_kern_run.take(),
-            self.math_border.take(),
-        );
+        let mut out = MeasuredRuns::default();
+        let (saved_kern_run, saved_math_border) =
+            (self.last_kern_run.take(), self.math_border.take());
         let (mut pending, mut equation_edges) = (None::<Pending>, EquationEdges::default());
         let (mut stacks, mut grown, mut structures) =
             (Vec::new(), Grown::default(), OpenStructures::default());
@@ -3300,7 +3299,6 @@ impl Layout<'_> {
                     }
                     (Content::Stack(mark), _) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
-                        self.close_inner_math_border(&mut out.pieces);
                         self.measure_stack(*mark, &props, (&mut stacks, &mut out.pieces));
                     }
                     (Content::Grown(mark), _) => {
@@ -3315,11 +3313,9 @@ impl Layout<'_> {
                         self.overstrike_mark(pending.take(), &mut out, *mark);
                     }
                     (content, _) if is_math_structure(content) => {
-                        self.measure_pending(pending.take(), &mut out.pieces);
-                        self.close_inner_math_border(&mut out.pieces);
-                        structures.mark(
-                            (&mut self.shaper, self.device, &self.context.quirks),
-                            &mut out.pieces,
+                        self.measure_math_structure(
+                            pending.take(),
+                            (&mut structures, &mut out.pieces),
                             content,
                             &props,
                         );
@@ -3676,13 +3672,36 @@ impl Layout<'_> {
         for piece in pieces {
             if let Piece::Glyph(g) = piece
                 && let Some(face) = faces.get(g.face)
-                && !face.math.in_equation
+                && !face.math.outer.in_equation()
                 && let Some(id) = face.border_spec
                 && let Some(border) = self.shaper.run_border(id)
             {
                 let pad = super::paragraph::box_corners::run_border_pad(&self.device, border);
                 g.run_border = Some((id, pad));
             }
+        }
+    }
+
+    fn measure_math_structure(
+        &mut self,
+        pending: Option<Pending>,
+        (structures, pieces): (&mut OpenStructures, &mut Vec<Piece>),
+        content: &Content,
+        props: &RunProps,
+    ) {
+        self.measure_pending(pending, pieces);
+        self.close_inner_math_border(pieces);
+        structures.mark(
+            (&mut self.shaper, self.device, &self.context.quirks),
+            pieces,
+            content,
+            props,
+        );
+    }
+
+    fn update_pending_math_border(&mut self, is_math: bool, pieces: &mut Vec<Piece>, start: usize) {
+        if is_math {
+            self.step_math_border(pieces, start);
         }
     }
 
@@ -3986,10 +4005,7 @@ impl Layout<'_> {
             return;
         };
         let context = ShapeContext::new(&before, &after);
-        if props.math.is_none() {
-            self.close_math_border(pieces);
-        }
-        let start = pieces.len();
+        let start = self.prepare_pending_border(props.math.is_some(), pieces);
         let is_fit_text = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
         if is_fit_text {
             props.spacing = None;
@@ -4061,9 +4077,14 @@ impl Layout<'_> {
             props.uses_complex_formatting(),
         );
         self.mark_horizontal(&props, pieces.get_mut(start..).unwrap_or_default());
-        if props.math.is_some() {
-            self.step_math_border(pieces, start);
+        self.update_pending_math_border(props.math.is_some(), pieces, start);
+    }
+
+    fn prepare_pending_border(&mut self, is_math: bool, pieces: &mut Vec<Piece>) -> usize {
+        if !is_math {
+            self.close_math_border(pieces);
         }
+        pieces.len()
     }
 
     /// Marks `pieces`, the text of a run with the properties `props`, as a horizontal run that

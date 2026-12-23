@@ -985,13 +985,14 @@ pub struct MathScript {
     outer: EquationOuter,
 }
 
-/// Role of a run inside an `m:oMath` equation whose first top-level item carries shading,
-/// highlight, or a character border.
+/// Role of a run relative to an `m:oMath` equation for character border and background placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum EquationOuter {
-    /// Not part of an equation whose first top-level item carries a background or border.
+    /// Outside any equation (`props.math.is_none()`).
     #[default]
-    None,
+    Outside,
+    /// Inside an `m:oMath` equation whose first top-level item carries no lifted box.
+    Inside,
     /// Part of the first top-level item of an `m:oMath` carrying shading or highlight (without a
     /// character border): Word lifts that background across the whole equation at the line band.
     FirstBg,
@@ -1001,6 +1002,13 @@ pub(crate) enum EquationOuter {
     /// A subsequent run in an `m:oMath` whose first top-level item carries a lifted background
     /// or border.
     Following,
+}
+
+impl EquationOuter {
+    /// Whether this role belongs to a run inside an `m:oMath` equation (including `m:nor`).
+    pub(crate) const fn in_equation(self) -> bool {
+        !matches!(self, Self::Outside)
+    }
 }
 
 /// Role of a base-height delimiter character (`m:d` begin, end, or separator character).

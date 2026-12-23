@@ -1641,7 +1641,9 @@ fn math_run_border_widens_fraction_without_expanding_line_height() {
         .items()
         .iter()
         .filter_map(|item| match item {
-            Item::Rect(r) if r.color == Rgb::BLACK && r.width > Length::from_points(10).unwrap() => {
+            Item::Rect(r)
+                if r.color == Rgb::BLACK && r.width > Length::from_points(10).unwrap() =>
+            {
                 Some(r)
             }
             _ => None,

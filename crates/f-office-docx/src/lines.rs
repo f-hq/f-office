@@ -5431,13 +5431,10 @@ fn close_line_borders(line: &mut Line) {
         _ => None,
     };
     let strip_after_pads = trailing_border.is_some()
-        || line
-            .placed
-            .get(after..)
-            .is_some_and(|rest| {
-                rest.iter()
-                    .any(|p| matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some()))
-            });
+        || line.placed.get(after..).is_some_and(|rest| {
+            rest.iter()
+                .any(|p| matches!(p.piece, Piece::Glyph(g) if g.run_border.is_some()))
+        });
     if strip_after_pads {
         let mut removed_width = Length::ZERO;
         let mut idx = after;

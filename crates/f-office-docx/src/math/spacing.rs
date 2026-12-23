@@ -637,7 +637,11 @@ fn emit_part(
             } else {
                 crate::props::EquationOuter::Following
             };
-            tag_equation_outer(runs.get_mut(run_start..).unwrap_or_default(), ctx.script, role);
+            tag_equation_outer(
+                runs.get_mut(run_start..).unwrap_or_default(),
+                ctx.script,
+                role,
+            );
         }
         if track_changes {
             item_ranges.push((run_start, runs.len()));

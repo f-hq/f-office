@@ -2738,7 +2738,11 @@ impl<'a> Shaper<'a> {
 
     /// As [`Self::ink_dots`], looked up directly by resolved [`FaceIndex`] and glyph ID.
     #[must_use]
-    pub(crate) fn glyph_ink_dots(&self, face_index: FaceIndex, id: u32) -> Option<(Length, Length)> {
+    pub(crate) fn glyph_ink_dots(
+        &self,
+        face_index: FaceIndex,
+        id: u32,
+    ) -> Option<(Length, Length)> {
         let face = self.faces().get(face_index)?;
         let (low, high) = self.font_ink(face.font, id)?;
         let em = i128::from(face.metrics.units_per_em.max(1));
@@ -5975,10 +5979,18 @@ impl<'a> Shaper<'a> {
             } else {
                 face::MathRole::Plain
             },
-            in_equation: props.math.is_some(),
-            outer: props
-                .math_script
-                .map_or(crate::props::EquationOuter::None, crate::props::MathScript::outer),
+            outer: if props.math.is_none() {
+                crate::props::EquationOuter::Outside
+            } else {
+                match props.math_script.map(crate::props::MathScript::outer) {
+                    Some(
+                        role @ (crate::props::EquationOuter::FirstBg
+                        | crate::props::EquationOuter::FirstBorder
+                        | crate::props::EquationOuter::Following),
+                    ) => role,
+                    _ => crate::props::EquationOuter::Inside,
+                }
+            },
             in_fraction,
             large: props
                 .math_script

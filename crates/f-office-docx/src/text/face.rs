@@ -384,10 +384,8 @@ pub enum MathRole {
 pub struct MathFace {
     /// Whether the run is math text inside an equation (`m:oMath`, excluding `m:nor` normal text).
     pub role: MathRole,
-    /// Whether the run belongs to an `m:oMath` equation (including `m:nor` normal text).
-    pub(crate) in_equation: bool,
-    /// Role of this run inside an equation whose first top-level item carries shading, highlight,
-    /// or a character border.
+    /// Role of this run relative to an `m:oMath` equation (including `m:nor` normal text) for
+    /// character borders, highlights, and shading.
     pub(crate) outer: crate::props::EquationOuter,
     /// Whether the run lies in a part of a stacked fraction, or in a limit over or under an
     /// n-ary operator. Such a run takes its line at its own size, and the room that it needs

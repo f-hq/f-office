@@ -316,8 +316,6 @@ impl Layout<'_> {
     ) -> (DrawnSteps, Option<Length>, TabTexts) {
         let (rtl, written) = (order.rtl, order.written);
         self.east_asian_axis = self.east_asian_axis(line);
-        let has_bg = self.line_has_run_background(line);
-        let mut line_marks = rules::LineMarks::open(&mut self.items, has_bg);
         // A run's fill and lines span the glyphs before the spaces at the line's visual end.
         let spanned = line.written();
         let (mut run, mut drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
@@ -326,9 +324,7 @@ impl Layout<'_> {
         let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
-        if has_bg || self.shaper.has_run_borders() {
-            self.record_equation_outer_marks(line, &exact, origin, &mut line_marks);
-        }
+        let mut line_marks = self.open_line_marks(line, &exact, origin);
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
         let trailing = self.trailing_space(line, (&exact, rtl), origin);
         let stretches = self.right_to_left_stretches(line, &exact, order, origin.mark);
@@ -1931,6 +1927,20 @@ impl Layout<'_> {
         })
     }
 
+    /// Opens line-level deferred marks and records any full-equation outer backgrounds or borders
+    /// lifted from an `m:oMath`'s first top-level item.
+    fn open_line_marks(
+        &mut self,
+        line: &Line,
+        exact: &[(Length, Length)],
+        origin: &Origin,
+    ) -> rules::LineMarks {
+        let has_bg = self.line_has_run_background(line);
+        let mut marks = rules::LineMarks::open(&mut self.items, has_bg);
+        self.record_equation_outer_marks(line, exact, origin, has_bg, &mut marks);
+        marks
+    }
+
     /// Emits full-equation outer backgrounds or borders for any `m:oMath` on `line` whose first
     /// top-level item carries run shading, highlight, or a character border. Painted before
     /// per-run backgrounds so inner run highlights and shadings layer cleanly on top.
@@ -1939,8 +1949,12 @@ impl Layout<'_> {
         line: &Line,
         exact: &[(Length, Length)],
         origin: &Origin,
+        has_bg: bool,
         marks: &mut rules::LineMarks,
     ) {
+        if !has_bg && !self.shaper.has_run_borders() {
+            return;
+        }
         let Some(band) = origin.highlight_band else {
             return;
         };
@@ -2008,7 +2022,7 @@ impl Layout<'_> {
                     cur.seen_following = true;
                 }
             }
-            crate::props::EquationOuter::None => {
+            crate::props::EquationOuter::Outside | crate::props::EquationOuter::Inside => {
                 self.flush_outer_equation_mark(active, band, marks);
             }
         }
@@ -2048,9 +2062,11 @@ impl Layout<'_> {
                     marks.push_background(Some(fill), (mark.start, mark.end), band);
                     marks.break_all();
                 }
-                let horiz_pad = self.device.snap(
-                    crate::layout::paragraph::box_corners::math_run_border_pad(border),
-                );
+                let horiz_pad =
+                    self.device
+                        .snap(crate::layout::paragraph::box_corners::math_run_border_pad(
+                            border,
+                        ));
                 marks.push_run_border(rules::RunBorderSeg {
                     id,
                     border,
@@ -2101,7 +2117,7 @@ impl Layout<'_> {
         baseline: Length,
         face: &Face,
     ) -> (Length, Length) {
-        let base_band = if face.math.in_equation {
+        let base_band = if face.math.outer.in_equation() {
             run.and_then(|run| self.math_run_ink_band(run, face, baseline))
         } else if self.centered_middle.is_none() {
             origin.highlight_band
@@ -2716,51 +2732,52 @@ impl Layout<'_> {
             && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
-            let seg = if face.math.in_equation {
-                let horiz_pad = self.device.snap(
-                    crate::layout::paragraph::box_corners::math_run_border_pad(border),
-                );
-                let (top, bottom) = self
-                    .math_run_ink_band(run, face, baseline)
-                    .unwrap_or((baseline - face.ascent(), baseline + face.descent()));
-                rules::RunBorderSeg {
-                    id,
-                    border,
-                    span,
-                    top,
-                    bottom,
-                    horiz_pad,
-                    vert_pad: Length::ZERO,
-                    clamp: None,
-                }
-            } else {
-                let descent = self.device.ceil(face.descent());
-                let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-                let raised = if face.ruby_guide.is_guide() {
-                    self.device.dots(
-                        self.device
-                            .count(face.raised, crate::grid::Rounding::TowardZero),
-                    )
+            let seg =
+                if face.math.outer.in_equation() {
+                    let horiz_pad = self.device.snap(
+                        crate::layout::paragraph::box_corners::math_run_border_pad(border),
+                    );
+                    let (top, bottom) = self
+                        .math_run_ink_band(run, face, baseline)
+                        .unwrap_or((baseline - face.ascent(), baseline + face.descent()));
+                    rules::RunBorderSeg {
+                        id,
+                        border,
+                        span,
+                        top,
+                        bottom,
+                        horiz_pad,
+                        vert_pad: Length::ZERO,
+                        clamp: None,
+                    }
                 } else {
-                    self.device.shift_dots(face.raised)
+                    let descent = self.device.ceil(face.descent());
+                    let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
+                    let raised = if face.ruby_guide.is_guide() {
+                        self.device.dots(
+                            self.device
+                                .count(face.raised, crate::grid::Rounding::TowardZero),
+                        )
+                    } else {
+                        self.device.shift_dots(face.raised)
+                    };
+                    let above = (ascent + raised + self.device.snap(face.shadow_room.above))
+                        .max(Length::ZERO);
+                    let below = (descent - raised + self.device.snap(face.shadow_room.below))
+                        .max(Length::ZERO);
+                    let pad =
+                        crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
+                    rules::RunBorderSeg {
+                        id,
+                        border,
+                        span,
+                        top: baseline - above,
+                        bottom: baseline + below,
+                        horiz_pad: pad,
+                        vert_pad: pad,
+                        clamp: origin.highlight_band,
+                    }
                 };
-                let above =
-                    (ascent + raised + self.device.snap(face.shadow_room.above)).max(Length::ZERO);
-                let below =
-                    (descent - raised + self.device.snap(face.shadow_room.below)).max(Length::ZERO);
-                let pad =
-                    crate::layout::paragraph::box_corners::run_border_pad(&self.device, border);
-                rules::RunBorderSeg {
-                    id,
-                    border,
-                    span,
-                    top: baseline - above,
-                    bottom: baseline + below,
-                    horiz_pad: pad,
-                    vert_pad: pad,
-                    clamp: origin.highlight_band,
-                }
-            };
             marks.push_run_border(seg);
         } else {
             marks.break_run_border();
