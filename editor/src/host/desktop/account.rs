@@ -762,6 +762,10 @@ fn raise_app(cx: &mut App) {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
+mod site_e2e;
+
+#[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::io::{Read as _, Write as _};
@@ -781,6 +785,7 @@ mod tests {
     use crate::chrome::{AccountAction, AccountNotice, AccountStatus};
     use crate::host::desktop::DesktopOs;
     use crate::host::desktop::auth;
+    use crate::host::desktop::auth::AppOrigin;
     use crate::host::desktop::auth::mock_site::{MockSite, USER_NAME};
     use crate::host::desktop::config::DesktopConfigStore;
     use crate::host::desktop::ipc::{CloudHandle, DeepLink};
@@ -788,12 +793,12 @@ mod tests {
     use crate::host::desktop::platform::TempDesktopPlatform;
 
     /// The account's status.
-    fn status(cx: &TestAppContext) -> Option<AccountStatus> {
+    pub(super) fn status(cx: &TestAppContext) -> Option<AccountStatus> {
         cx.read(|cx| account_state(cx).map(|account| account.status))
     }
 
     /// The account's last notice.
-    fn notice(cx: &TestAppContext) -> Option<AccountNotice> {
+    pub(super) fn notice(cx: &TestAppContext) -> Option<AccountNotice> {
         cx.read(|cx| {
             account_state(cx)
                 .and_then(|account| account.notice)
@@ -801,32 +806,41 @@ mod tests {
         })
     }
 
-    /// Runs the app until `done` holds, while the threads of the listener and the site answer.
-    fn wait_until(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
-        for _ in 0..500 {
+    /// Runs the app until `done` holds, while the threads of the listener and the site answer,
+    /// for at most `limit` of real time.
+    pub(super) fn wait_for(cx: &mut TestAppContext, limit: Duration, done: impl Fn(&App) -> bool) {
+        let deadline = Instant::now() + limit;
+        loop {
             cx.run_until_parked();
             if cx.read(|cx| done(cx)) {
                 return;
             }
+            assert!(Instant::now() < deadline, "the account did not get there");
             std::thread::sleep(Duration::from_millis(10));
             cx.executor().advance_clock(super::LOOPBACK_CHECK);
         }
-        assert!(cx.read(|cx| done(cx)), "the account did not get there");
     }
 
-    fn signed_in(cx: &App) -> bool {
+    /// Runs the app until `done` holds, for at most 5 seconds.
+    fn wait_until(cx: &mut TestAppContext, done: impl Fn(&App) -> bool) {
+        wait_for(cx, Duration::from_secs(5), done);
+    }
+
+    pub(super) fn signed_in(cx: &App) -> bool {
         matches!(
             account_state(cx).map(|account| account.status),
             Some(AccountStatus::SignedIn(_))
         )
     }
 
-    /// The account of a test app, with a key store in memory and a browser that only records.
-    fn start(
+    /// The account of a test app on the site of `origin`, with the key store `store`, the fonts
+    /// `fonts` for the documents that it opens and a browser that only records.
+    pub(super) fn start(
         cx: &mut TestAppContext,
-        site: &MockSite,
+        origin: AppOrigin,
         store: &Arc<SessionStore>,
         route: CallbackRoute,
+        fonts: (FontDb, usize),
     ) -> Arc<TempDesktopPlatform> {
         let root = std::env::temp_dir().join(format!(
             "f-office-account-{}-{:?}",
@@ -834,14 +848,15 @@ mod tests {
             Instant::now()
         ));
         let platform = Arc::new(TempDesktopPlatform::new(root));
+        let (fonts, face_count) = fonts;
         let opener = CloudOpener {
-            fonts: FontDb::default(),
-            face_count: 0,
+            fonts,
+            face_count,
             config: DesktopConfigStore::ephemeral(),
             platform: Arc::clone(&platform)
                 as Arc<dyn crate::host::desktop::platform::DesktopPlatform>,
         };
-        let (origin, store) = (site.origin(), Arc::clone(store));
+        let store = Arc::clone(store);
         cx.update(|cx| start_account(origin, store, route, opener, cx));
         cx.run_until_parked();
         platform
@@ -871,6 +886,11 @@ mod tests {
             .collect()
     }
 
+    /// No fonts, for the tests that open no document.
+    fn no_fonts() -> (FontDb, usize) {
+        (FontDb::default(), 0)
+    }
+
     fn memory_store() -> Arc<SessionStore> {
         Arc::new(SessionStore::new(
             Some(Box::new(MemoryKeyring::new(true))),
@@ -882,7 +902,13 @@ mod tests {
     fn a_loopback_sign_in_keeps_the_session_and_sign_out_ends_it(cx: &mut TestAppContext) {
         let site = MockSite::start();
         let store = memory_store();
-        let platform = start(cx, &site, &store, CallbackRoute::Loopback);
+        let platform = start(
+            cx,
+            site.origin(),
+            &store,
+            CallbackRoute::Loopback,
+            no_fonts(),
+        );
         assert_eq!(status(cx), Some(AccountStatus::SignedOut));
 
         cx.update(|cx| run_account_action(AccountAction::SignIn, cx));
@@ -932,7 +958,7 @@ mod tests {
     fn a_link_waits_for_the_sign_in_that_only_its_own_callback_ends(cx: &mut TestAppContext) {
         let site = MockSite::start();
         let store = memory_store();
-        let platform = start(cx, &site, &store, CallbackRoute::Scheme);
+        let platform = start(cx, site.origin(), &store, CallbackRoute::Scheme, no_fonts());
         let gone = CloudHandle::parse("GoneGoneGoneGoneGone01").expect("handle");
 
         // A link to a Drive file while nobody is signed in starts the sign-in.
@@ -996,7 +1022,7 @@ mod tests {
     ) {
         let site = MockSite::start();
         let store = memory_store();
-        let platform = start(cx, &site, &store, CallbackRoute::Scheme);
+        let platform = start(cx, site.origin(), &store, CallbackRoute::Scheme, no_fonts());
         cx.update(|cx| run_account_action(AccountAction::SignIn, cx));
         let page = sign_in_page(&platform);
         let code = site.issue_code(&page["code_challenge"], &page["redirect_uri"]);
@@ -1008,13 +1034,13 @@ mod tests {
         let kept = store.load().expect("the session is kept");
 
         // A new start finds the session and asks the site whose it is.
-        start(cx, &site, &store, CallbackRoute::Scheme);
+        start(cx, site.origin(), &store, CallbackRoute::Scheme, no_fonts());
         assert!(cx.read(signed_in));
         assert_eq!(store.load(), Some(kept));
 
         // A start after the site ended the session signs out and forgets it.
         site.end_sessions();
-        start(cx, &site, &store, CallbackRoute::Scheme);
+        start(cx, site.origin(), &store, CallbackRoute::Scheme, no_fonts());
         assert_eq!(status(cx), Some(AccountStatus::SignedOut));
         assert_eq!(notice(cx), Some(AccountNotice::SessionEnded));
         assert_eq!(store.load(), None);
