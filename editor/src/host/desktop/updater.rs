@@ -95,6 +95,17 @@ pub enum InstallKind {
     StandaloneBinary(PathBuf),
 }
 
+/// Describes a Linux user-local / standalone binary that shadows the channel's system
+/// package-manager desktop binary (e.g. `~/.local/bin/f-office-desktop` shadowing
+/// `/usr/libexec/f-office-desktop`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShadowedInstall {
+    /// Path of the running standalone executable.
+    pub running_executable: PathBuf,
+    /// Path of the channel's system package-manager binary present on disk.
+    pub system_executable: PathBuf,
+}
+
 impl InstallKind {
     /// Returns the filesystem path that the atomic updater stages beside and recovers on startup,
     /// or `None` when updates are owned by the OS package manager (`apt`/`dnf`).
@@ -182,6 +193,67 @@ pub fn current_install_kind() -> Option<InstallKind> {
         has_apt,
         has_rpm,
     ))
+}
+
+/// Detects whether `executable` is a Linux standalone binary shadowing an installed system
+/// package-manager desktop binary at `system_desktop_bin` for `channel`.
+#[must_use]
+pub fn detect_shadowed_install_for_channel(
+    channel: Channel,
+    executable: &Path,
+    target_os: &str,
+    system_desktop_bin: &Path,
+    system_desktop_bin_exists: bool,
+    has_apt_sources: bool,
+    has_rpm_repo: bool,
+) -> Option<ShadowedInstall> {
+    if target_os != "linux" || !system_desktop_bin_exists {
+        return None;
+    }
+    let kind = detect_install_kind_for_channel(
+        channel,
+        executable,
+        target_os,
+        has_apt_sources,
+        has_rpm_repo,
+    );
+    let InstallKind::StandaloneBinary(running) = kind else {
+        return None;
+    };
+    if running == system_desktop_bin {
+        return None;
+    }
+    if let (Ok(run_canon), Ok(sys_canon)) = (
+        fs::canonicalize(&running),
+        fs::canonicalize(system_desktop_bin),
+    ) && run_canon == sys_canon
+    {
+        return None;
+    }
+    Some(ShadowedInstall {
+        running_executable: running,
+        system_executable: system_desktop_bin.to_path_buf(),
+    })
+}
+
+/// Detects whether the current Linux process is running a standalone binary while the channel's
+/// system package-manager binary also exists on disk.
+#[must_use]
+pub fn current_shadowed_install() -> Option<ShadowedInstall> {
+    let exe = std::env::current_exe().ok()?;
+    let meta = Channel::CURRENT.meta();
+    let system_bin = Path::new(meta.linux_desktop_bin);
+    let has_apt = Path::new(meta.linux_apt_sources).is_file();
+    let has_rpm = Path::new(meta.linux_rpm_repo).is_file();
+    detect_shadowed_install_for_channel(
+        Channel::CURRENT,
+        &exe,
+        std::env::consts::OS,
+        system_bin,
+        system_bin.is_file(),
+        has_apt,
+        has_rpm,
+    )
 }
 
 /// Runs non-fatal interrupted-update recovery on desktop startup for the active install target.
@@ -1563,12 +1635,13 @@ mod tests {
     use super::test_bin::{exe_name, run_version, staged_file_name, stub_bytes, write_executable};
     use super::{
         DEFAULT_UPDATE_MANIFEST_URL, DEFAULT_UPDATE_PUBKEY_HEX, InstallKind,
-        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
+        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest, ShadowedInstall,
         TrustedPublicKey, UPDATE_MANIFEST_URL_ENV, UPDATE_PUBKEY_HEX_ENV, UpdateCheckOutcome,
         UpdateConfig, UpdateError, UpdatePaths, apply_verified_update, apply_verified_update_with,
-        check_for_update, detect_install_kind, download_and_install_update, is_newer_version,
-        probe_executable_for, recover_interrupted_update, resolve_update_config_with,
-        run_self_check_probe, sha256_hex, validate_update_url,
+        check_for_update, detect_install_kind, detect_shadowed_install_for_channel,
+        download_and_install_update, is_newer_version, probe_executable_for,
+        recover_interrupted_update, resolve_update_config_with, run_self_check_probe, sha256_hex,
+        validate_update_url,
     };
     use crate::channel::Channel;
 
@@ -2076,6 +2149,113 @@ mod tests {
         fs::write(&macos_bin, b"#!/bin/sh\necho ok\n").expect("write gui");
         assert_eq!(probe_executable_for(&app_bundle), macos_bin);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detects_linux_shadowed_standalone_install_when_system_binary_exists() {
+        let user_bin = Path::new("/home/alice/.local/bin/f-office-desktop");
+        let sys_bin = Path::new("/usr/libexec/f-office-desktop");
+
+        // Standalone binary on Linux while system package binary exists -> shadowed!
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "linux",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            Some(ShadowedInstall {
+                running_executable: user_bin.to_path_buf(),
+                system_executable: sys_bin.to_path_buf(),
+            })
+        );
+
+        // Preview channel detects shadowed Preview system binary.
+        let preview_user = Path::new("/home/alice/.local/bin/f-office-preview-desktop");
+        let preview_sys = Path::new("/usr/libexec/f-office-preview-desktop");
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Preview,
+                preview_user,
+                "linux",
+                preview_sys,
+                true,
+                true,
+                false,
+            ),
+            Some(ShadowedInstall {
+                running_executable: preview_user.to_path_buf(),
+                system_executable: preview_sys.to_path_buf(),
+            })
+        );
+
+        // Running the system binary itself is NOT shadowed.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                sys_bin,
+                "linux",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            None
+        );
+
+        // Standalone binary when no system package exists is NOT shadowed.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "linux",
+                sys_bin,
+                false,
+                false,
+                false,
+            ),
+            None
+        );
+
+        // Non-Linux OS never reports Linux package shadowing.
+        assert_eq!(
+            detect_shadowed_install_for_channel(
+                Channel::Stable,
+                user_bin,
+                "macos",
+                sys_bin,
+                true,
+                true,
+                false,
+            ),
+            None
+        );
+
+        // A user-local symlink pointing directly to the system binary is NOT shadowed.
+        #[cfg(unix)]
+        {
+            let root = temp_dir("shadowed-symlink");
+            let fake_sys = root.join("system-f-office-desktop");
+            let fake_link = root.join("local-f-office-desktop");
+            fs::write(&fake_sys, b"stub").expect("write sys");
+            std::os::unix::fs::symlink(&fake_sys, &fake_link).expect("symlink");
+            assert_eq!(
+                detect_shadowed_install_for_channel(
+                    Channel::Stable,
+                    &fake_link,
+                    "linux",
+                    &fake_sys,
+                    true,
+                    true,
+                    false,
+                ),
+                None
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

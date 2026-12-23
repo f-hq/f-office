@@ -38,8 +38,9 @@ pub mod toolbar;
 mod word_count_pill;
 
 pub use about_dialog::{
-    AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID, ReleaseHighlight,
-    ReleaseSection, UpdateMode, UpdatePillKind, UpdateStatus, WHATS_NEW_ITEM_ID,
+    ABOUT_TAGLINE, AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID,
+    ReleaseHighlight, ReleaseSection, ShadowedInstallNotice, UpdateMode, UpdatePillKind,
+    UpdateStatus, WHATS_NEW_ITEM_ID,
 };
 
 use std::collections::BTreeMap;
@@ -1405,7 +1406,7 @@ impl Render for EditorShell {
             root = root.child(self.render_connect_agent_popover(window, cx));
         }
         if self.about_dialog.popover().is_open() {
-            root = root.child(self.render_about_dialog(cx));
+            root = root.child(self.render_about_dialog(window, cx));
         }
         root
     }

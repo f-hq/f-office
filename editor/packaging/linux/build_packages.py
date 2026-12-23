@@ -40,10 +40,10 @@ PACKAGE_NAME = _STABLE.linux_package
 MAINTAINER = "F-Office <packages@f-office.org>"
 HOMEPAGE = "https://f-office.org"
 LICENSE = "MIT"
-SUMMARY = "Word-accurate DOCX document editor"
+SUMMARY = "A drop-in replacement for Microsoft Word."
 DESCRIPTION = (
-    "F-Office is a local-first desktop Word (.docx) editor with Word-accurate\n"
-    " layout, tracked changes, redline comparison, and PDF export."
+    "F-Office is a drop-in replacement for Microsoft Word with local-first .docx\n"
+    " editing, tracked changes, redline comparison, and PDF export."
 )
 DEFAULT_APT_REPO_URL = _STABLE.linux_apt_repo_url
 DEFAULT_RPM_REPO_URL = _STABLE.linux_rpm_repo_url
@@ -173,7 +173,7 @@ def render_desktop_entry(channel: str = "stable") -> bytes:
         f"Type=Application\n"
         f"Name={spec.app_name}\n"
         f"GenericName=Word Processor\n"
-        f"Comment=Edit and review Microsoft Word (.docx) documents with Word-accurate layout\n"
+        f"Comment=A drop-in replacement for Microsoft Word.\n"
         f"Exec={spec.linux_desktop_bin} %F\n"
         f"Icon={spec.linux_desktop_id}\n"
         f"Terminal=false\n"
