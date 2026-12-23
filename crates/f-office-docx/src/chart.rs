@@ -268,6 +268,8 @@ pub struct Columns {
     /// caches when every series' gives the same, or `None` for a format that the target does
     /// not write.
     pub value_format: Option<LabelFormat>,
+    /// The label format of a scatter or bubble chart's x axis (`None` for category charts).
+    pub x_format: Option<LabelFormat>,
     /// The text of each category's label, from the first series' categories as
     /// [`category_texts`] reads them, or `None` when they give no text for each category.
     pub category_names: Option<Vec<String>>,
@@ -7881,7 +7883,7 @@ impl Part {
             &mut warnings,
         )?;
         let legend = drawn_legend(chart.legend, &chart.text);
-        group_limits(resolved.x_format.as_ref(), &category_axis)?;
+        let x_format = scatter_x_format(resolved.x_format.as_ref(), &category_axis, rules)?;
         let secondary_axis = build_secondary_axis(
             doc,
             sec_pair,
@@ -7956,7 +7958,7 @@ impl Part {
                 plot_place,
                 scale,
                 (category_crossing, value_crossing),
-                value_format,
+                (value_format, x_format),
             ),
             extras,
             warnings,
@@ -7971,12 +7973,12 @@ impl Part {
             Option<DrawColor>,
         ),
         (group, resolved, legend, axis_text): (ChartGroup, ResolvedSeries, DrawnLegend, AxisText),
-        (title, plot_place, scale, (category_crossing, value_crossing), value_format): (
+        (title, plot_place, scale, (category_crossing, value_crossing), (value_format, x_format)): (
             Option<Title>,
             PlotPlace,
             SetScale,
             (Option<CategoryCrossing>, ValueCrossing),
-            Option<LabelFormat>,
+            (Option<LabelFormat>, Option<LabelFormat>),
         ),
         (
             secondary_axis,
@@ -8038,6 +8040,7 @@ impl Part {
                 value_crossing,
                 axis_titles: axis_text.titles.value,
                 value_format,
+                x_format,
                 category_names: resolved.category_names,
                 category_levels: resolved.category_levels,
                 value_label_fill,
@@ -8826,18 +8829,17 @@ fn drawn_title(
 /// `warnings`. Where the chart takes axis titles (`titled_group`: a chart of columns or lines
 /// on a target that draws them, [`PlotRules::draws_axis_titles`]), each title in a form that
 /// F-Office draws ([`OwnTitle::axis_title`]) is drawn: the value axis' turned upward and the
-/// category axis' upright. Any other title gives [`AxisTitles::Other`], and so does a title of
-/// a value axis that draws no labels (`no_value_labels`).
+/// category axis' upright. Any other title gives [`AxisTitles::Other`].
 fn axis_titles(
     (category, value): (Option<OwnTitle>, Option<OwnTitle>),
-    (titled_group, swapped, no_value_labels): (bool, bool, bool),
+    (titled_group, swapped): (bool, bool),
     text: &ChartText,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> AxisTitles {
     if category.is_none() && value.is_none() {
         return AxisTitles::NONE;
     }
-    if !titled_group || (no_value_labels && value.is_some()) {
+    if !titled_group {
         return AxisTitles::Other;
     }
     let mut drawn = |title: Option<OwnTitle>, turn| match title {
@@ -8891,13 +8893,21 @@ fn categories_of(
     Ok(categories)
 }
 
-/// Why a drawn scatter chart is not drawn: its x labels, with the format of its series' cached x
-/// values `x_format` and the x axis `x_axis`, are not in General, the axis' own format or else
-/// the caches'.
-fn group_limits(x_format: Option<&FormatCode>, x_axis: &Axis) -> Result<(), ChartReason> {
-    let general =
-        x_format.is_none_or(|format| x_axis.own_format.as_ref().unwrap_or(format).is_general());
-    meets([(general, ChartReason::OtherNumberFormat)])
+/// Resolves the x-axis label format of a scatter or bubble chart from its own `c:numFmt` or
+/// else its series' cached x-value format under `rules`, returning `Err(OtherNumberFormat)` when
+/// the target does not write that format.
+fn scatter_x_format(
+    x_format: Option<&FormatCode>,
+    x_axis: &Axis,
+    rules: PlotRules,
+) -> Result<Option<LabelFormat>, ChartReason> {
+    let Some(cache_format) = x_format else {
+        return Ok(None);
+    };
+    let code = x_axis.own_format.as_ref().unwrap_or(cache_format);
+    code.decided(rules, LabelPlace::ValueAxis)
+        .map(Some)
+        .ok_or(ChartReason::OtherNumberFormat)
 }
 
 /// The legend of a drawn case as [`Columns`] holds it.
@@ -9947,7 +9957,7 @@ fn drawn_axes(
     let mut warnings = Warnings::new();
     let titles = axis_titles(
         (category_axis.title.take(), value_axis.title.take()),
-        (titled_group, swapped, forms.value_labels.absent()),
+        (titled_group, swapped),
         text,
         &mut warnings,
     );
@@ -11317,6 +11327,7 @@ impl Columns {
             value_crossing: ValueCrossing::Start,
             axis_titles: AxisTitles::NONE,
             value_format: Some(LabelFormat::all_digits()),
+            x_format: None,
             category_names: None,
             category_levels: None,
             value_label_fill: None,

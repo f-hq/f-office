@@ -80,10 +80,11 @@ impl Layout<'_> {
         };
         if let Across::Values(x_axis, _) = across {
             let general = LabelFormat::all_digits();
+            let format = chart.x_format.as_ref().unwrap_or(&general);
             let props = category_props(chart, chart.label_size);
             let color = self.label_color(chart.category_label_fill.as_ref());
             let x_labels = self.x_labels(
-                (&x_axis, &general, &props, color),
+                (&x_axis, format, &props, color),
                 (plot, anchor, above),
                 lines,
             );

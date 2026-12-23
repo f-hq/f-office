@@ -10,7 +10,6 @@ use f_office_units::{Edges, Length};
 use super::{LabelLines, ValueAxis, category_props};
 use crate::chart::{
     ChartGroup, Columns, Decimal, LabelFormat, LegendPlace, PlotPlace, SetScale, ValueLabels,
-    all_digits,
 };
 use crate::layout::Layout;
 use crate::params::{
@@ -53,16 +52,30 @@ impl Layout<'_> {
         Some((axis, left, right))
     }
 
+    fn scatter_left_legend(&mut self, chart: &Columns) -> Option<Length> {
+        if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
+            let legend = self.legend_lines(chart)?;
+            self.side_legend(chart, legend)
+        } else {
+            Some(Length::ZERO)
+        }
+    }
+
     fn scatter_left_chrome(&mut self, chart: &Columns, frame_left: Length) -> Option<Length> {
         let (value_title, _) = self.axis_title_rooms(chart)?;
-        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
-        {
-            let legend = self.legend_lines(chart)?;
-            self.side_legend(chart, legend)?
-        } else {
-            Length::ZERO
-        };
-        Some(frame_left + CHART_PLOT_RIGHT + value_title + left_legend)
+        Some(frame_left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart)?)
+    }
+
+    fn x_label_half_width(
+        &mut self,
+        chart: &Columns,
+        props: &crate::props::RunProps,
+        val: Decimal,
+    ) -> Option<Length> {
+        let general = LabelFormat::all_digits();
+        let format = chart.x_format.as_ref().unwrap_or(&general);
+        let (written, _) = self.written_text(props, (format, val))?;
+        Some(written.room().div_toward_zero(2))
     }
 
     fn scatter_plot_right(
@@ -84,9 +97,7 @@ impl Layout<'_> {
             } else {
                 axis.label(axis.steps)?
             };
-            self.chart_text(props, &all_digits(right_val))?
-                .width()
-                .div_toward_zero(2)
+            self.x_label_half_width(chart, props, right_val)?
         };
         let y_right =
             if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
@@ -116,11 +127,11 @@ impl Layout<'_> {
             } else {
                 axis.low
             };
-            self.chart_text(props, &all_digits(left_val))?
-                .width()
-                .div_toward_zero(2)
+            self.x_label_half_width(chart, props, left_val)?
         };
-        let edge_left = self.scatter_left_chrome(chart, frame.left)? + first_half;
+        let label_left =
+            frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart)? + first_half;
+        let edge_left = self.scatter_left_chrome(chart, frame.left)?.max(label_left);
         if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {

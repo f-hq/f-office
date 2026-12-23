@@ -1062,6 +1062,7 @@ pub(super) fn radial_part(
             value_crossing: super::ValueCrossing::Start,
             axis_titles: AxisTitles::NONE,
             value_format: None,
+            x_format: None,
             category_names: category_names(first_categories, None, categories, rules),
             category_levels: None,
             value_label_fill: None,

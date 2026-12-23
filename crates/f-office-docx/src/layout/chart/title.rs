@@ -120,21 +120,39 @@ impl Layout<'_> {
     /// an automatic plot area.
     pub(super) fn axis_title_rooms(&mut self, chart: &Columns) -> Option<(Length, Length)> {
         let (left, bottom) = chart.axis_titles.sides(&chart.group)?;
-        let mut left_room = self.single_axis_title_room(left)?;
+        let left_has_labels =
+            chart.group.is_horizontal_bars() || !chart.axis_forms.value_labels.absent();
+        let bottom_has_labels =
+            !chart.group.is_horizontal_bars() || !chart.axis_forms.value_labels.absent();
+        let mut left_room = self.single_axis_title_room(left, left_has_labels)?;
         if chart.draw_unit_labels
             && let Some(unit) = chart.unit_label.as_deref()
         {
             left_room += self.axis_title_block_height(unit)? + CHART_AXIS_TITLE_GAP;
         }
-        Some((left_room, self.single_axis_title_room(bottom)?))
+        Some((
+            left_room,
+            self.single_axis_title_room(bottom, bottom_has_labels)?,
+        ))
     }
 
     /// Room reserved by one optional non-overlaid axis title (`block_height + gap`, or zero).
-    fn single_axis_title_room(&mut self, title: Option<&AxisTitle>) -> Option<Length> {
+    /// When the axis draws no tick labels, only the title box's own top and bottom insets
+    /// (`2 * CHART_TITLE_CORNER_TOP`) are added beyond `CHART_PLOT_RIGHT`.
+    fn single_axis_title_room(
+        &mut self,
+        title: Option<&AxisTitle>,
+        has_labels: bool,
+    ) -> Option<Length> {
         let Some(title) = title.filter(|title| !title.overlay) else {
             return Some(Length::ZERO);
         };
-        Some(self.axis_title_block_height(title)? + CHART_AXIS_TITLE_GAP)
+        let gap = if has_labels {
+            CHART_AXIS_TITLE_GAP
+        } else {
+            CHART_TITLE_CORNER_TOP + CHART_TITLE_CORNER_TOP
+        };
+        Some(self.axis_title_block_height(title)? + gap)
     }
 
     /// Total line-box stack height of an axis title (`N * single_line` for uniform titles, or the
@@ -158,7 +176,7 @@ impl Layout<'_> {
         let Some(sec) = chart.secondary_axis.as_deref() else {
             return Some(Length::ZERO);
         };
-        let mut room = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title))?;
+        let mut room = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title), true)?;
         if chart.draw_unit_labels
             && let Some(unit) = sec.unit_label.as_deref()
         {
@@ -190,7 +208,7 @@ impl Layout<'_> {
         if chart.draw_unit_labels
             && let Some(unit) = sec.unit_label.as_deref()
         {
-            let inset = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title))?;
+            let inset = self.single_axis_title_room(sec.title.as_ref().map(|t| &t.title), true)?;
             items.extend(self.paint_secondary_vertical_title(
                 chart,
                 (unit, true, inset),
@@ -331,7 +349,7 @@ impl Layout<'_> {
         if chart.draw_unit_labels
             && let Some(unit) = chart.unit_label.as_deref()
         {
-            let inset = self.single_axis_title_room(left)?;
+            let inset = self.single_axis_title_room(left, true)?;
             items.extend(self.left_axis_title_items(chart, (unit, inset), (axis, plot), frame)?);
         }
         if let Some(title) = bottom {
@@ -454,8 +472,12 @@ impl Layout<'_> {
             }
             PlotPlace::Manual(_) => {
                 let labels = self.left_labels_room(chart, axis)?;
-                (plot.left - labels) - (block + CHART_AXIS_TITLE_GAP)
-                    + (CHART_VALUE_TITLE_LEFT - CHART_LINES_LABEL_START)
+                if labels == Length::ZERO {
+                    plot.left - block - CHART_TITLE_CORNER_TOP
+                } else {
+                    (plot.left - labels) - (block + CHART_AXIS_TITLE_GAP)
+                        + (CHART_VALUE_TITLE_LEFT - CHART_LINES_LABEL_START)
+                }
             }
             PlotPlace::Other => return None,
         };
@@ -562,7 +584,12 @@ impl Layout<'_> {
             }
             PlotPlace::Manual(_) => {
                 let below = self.below_labels_room(chart, axis, plot, frame)?;
-                plot.bottom + below + (block + CHART_AXIS_TITLE_GAP) - CHART_CATEGORY_TITLE_BOTTOM
+                if below == Length::ZERO {
+                    plot.bottom + block + CHART_TITLE_CORNER_TOP
+                } else {
+                    plot.bottom + below + (block + CHART_AXIS_TITLE_GAP)
+                        - CHART_CATEGORY_TITLE_BOTTOM
+                }
             }
             PlotPlace::Other => return None,
         };
