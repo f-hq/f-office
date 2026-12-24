@@ -422,7 +422,10 @@ impl ServerHandler for Server {
 
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("foffice", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new(
+                "foffice",
+                crate::channel::BUILD_VERSION,
+            ))
             .with_instructions(self.instructions.to_string())
     }
 
@@ -563,5 +566,27 @@ fn try_bridge_to_live_server(session_override: Option<&str>) -> Result<Option<u8
                  {PROTOCOL_VERSION}): stop it or pass --standalone"
             ),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Server;
+    use rmcp::ServerHandler as _;
+
+    #[test]
+    fn server_info_uses_build_version() {
+        let context = std::sync::Arc::new(
+            crate::context::Context::new(
+                crate::context::GlobalOptions::default(),
+                &crate::Environment::empty(),
+            )
+            .expect("context"),
+        );
+        let server = Server::new(context).expect("server");
+        assert_eq!(
+            server.get_info().server_info.version,
+            crate::channel::BUILD_VERSION
+        );
     }
 }

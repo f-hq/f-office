@@ -144,7 +144,7 @@ pub(crate) fn run(args: &UpdateArgs, context: &Context, out: &mut Out<'_>) -> Re
     let reply = execute_update(
         &sources,
         target,
-        env!("F_OFFICE_BUILD_VERSION"),
+        crate::channel::BUILD_VERSION,
         args,
         &exe_path,
         context.user_agent(),
@@ -172,7 +172,7 @@ fn run_background(user_agent: &str) {
     match execute_update(
         &sources,
         target,
-        env!("F_OFFICE_BUILD_VERSION"),
+        crate::channel::BUILD_VERSION,
         &args,
         &exe_path,
         user_agent,

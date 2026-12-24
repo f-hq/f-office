@@ -234,22 +234,17 @@ fn is_macos_app_bundle(parts: &[String]) -> bool {
 }
 
 fn has_desktop_companion(exe_path: &Path) -> bool {
-    if let Some(parent) = exe_path.parent() {
-        for gui in [
-            "f-office-desktop",
-            "f-office-preview-desktop",
-            "f-office-desktop.exe",
-            "f-office-preview-desktop.exe",
-        ] {
-            if parent.join(gui).is_file() {
-                return true;
-            }
-        }
+    if let Some(parent) = exe_path.parent()
+        && Channel::ALL_DESKTOP_BINARY_NAMES
+            .iter()
+            .any(|gui| parent.join(gui).is_file())
+    {
+        return true;
     }
-    (exe_path == Path::new("/usr/bin/foffice")
-        && Path::new("/usr/libexec/f-office-desktop").is_file())
-        || (exe_path == Path::new("/usr/bin/foffice-preview")
-            && Path::new("/usr/libexec/f-office-preview-desktop").is_file())
+    Channel::ALL.iter().any(|channel| {
+        exe_path == Path::new(channel.linux_cli_path())
+            && Path::new(channel.linux_libexec_path()).is_file()
+    })
 }
 
 fn is_winget(parts: &[String]) -> bool {
@@ -302,6 +297,22 @@ mod tests {
             let link = bin_dir.join("foffice");
             std::os::unix::fs::symlink(&cli, &link).expect("symlink");
             assert_eq!(detect_package_manager(&link), InstallOrigin::DesktopBundle);
+        }
+    }
+
+    #[test]
+    fn detects_all_channel_and_platform_desktop_companions() {
+        for name in super::Channel::ALL_DESKTOP_BINARY_NAMES {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let cli = dir.path().join("foffice");
+            fs::write(&cli, b"cli").expect("write cli");
+            assert_eq!(detect_package_manager(&cli), InstallOrigin::Standalone);
+            fs::write(dir.path().join(name), b"gui").expect("write companion");
+            assert_eq!(
+                detect_package_manager(&cli),
+                InstallOrigin::DesktopBundle,
+                "{name}"
+            );
         }
     }
 }
