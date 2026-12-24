@@ -29,8 +29,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::revisions::MarkupMode;
-use crate::sources::StoryKey;
 use crate::{BorderLine, LinkTarget};
+
+pub use crate::sources::StoryKey;
 
 pub use crate::text_source::{Affinity, TextSourceMap};
 pub use elements::{
@@ -578,6 +579,27 @@ pub struct Commit {
     pub selection: Option<EditRange>,
 }
 
+impl Commit {
+    /// This commit and then `later`, which starts from the version that this one made, as one:
+    /// from this one's version before to `later`'s version after, with the changes and the
+    /// moves of places of both, and the selection after `later`, else after this one.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        let mut changes = Arc::unwrap_or_clone(self.changes);
+        changes.then(&later.changes);
+        let mut positions = self.positions;
+        positions.then(&later.positions);
+        Self {
+            before: self.before,
+            after: later.after,
+            revision: later.revision,
+            changes: Arc::new(changes),
+            positions,
+            selection: later.selection.or(self.selection),
+        }
+    }
+}
+
 /// What a transaction changed in a story of the source (**Change set**): the text that it
 /// replaced in each paragraph, the elements of the story that it changed, added and removed,
 /// each by its identity, and the other parts of the source that it changed or added.
@@ -721,6 +743,10 @@ pub enum HistoryMode {
     New,
     /// The transaction joins the last entry, when that entry made the current version.
     Join,
+    /// The transaction makes no entry and empties the history, since an undo of an entry
+    /// before it would bring back a version without its change: a change that comes from
+    /// outside the editing, such as another person's edit in a live room.
+    Outside,
 }
 
 /// Why a transaction changed nothing.
