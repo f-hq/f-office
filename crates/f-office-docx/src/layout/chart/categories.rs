@@ -1100,7 +1100,8 @@ impl Layout<'_> {
     /// The lines by which the category labels in the form `form` are drawn: for upright labels
     /// those of their row ([`Self::category_row`]), so that wrapped labels in East Asian letters
     /// step by the faces that draw them, and else `lines`, those of the category axis' face.
-    /// Labels with Arabic or Hebrew letters keep `lines`.
+    /// Labels with Arabic or Hebrew letters keep `lines`: how far apart Word puts their wrapped
+    /// lines is not known.
     pub(super) fn drawn_category_lines(
         &mut self,
         chart: &Columns,
