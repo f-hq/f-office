@@ -5090,6 +5090,81 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
 }
 
 #[test]
+fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
+    use crate::chart::{AxisTitle, AxisTitles, PlotLayout, PlotPlace, TitleText};
+    use crate::params::CHART_TITLE_CORNER_TOP;
+    let title = |text: &str| {
+        Some(Box::new(AxisTitle {
+            size: 20,
+            text: TitleText {
+                kern: 0,
+                lines: vec![text.to_owned()],
+                font: FontRef::MinorLatin,
+                complex: crate::chart::ComplexText::default(),
+                bold: false,
+                italic: false,
+                caps: crate::chart::TextCaps::None,
+                fill: None,
+                styled_lines: None,
+            },
+            corner: None,
+            along: crate::chart::TitleAlong::Middle,
+            overlay: false,
+        }))
+    };
+    let frame = axis_title_frame();
+    let chart = |left: &str, height: &str| Columns {
+        legend: None,
+        title: None,
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal(left),
+                decimal("0.05"),
+                decimal("0.60"),
+                decimal(height),
+            ),
+        }),
+        axis_titles: AxisTitles::Drawn {
+            value: title("Amount"),
+            category: title("Quarter"),
+        },
+        ..columns(219, -27)
+    };
+    // How far the box of the left title starts inside the frame, and that of the bottom one ends.
+    let rooms = |left, height| {
+        let mut rooms = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let chart = chart(left, height);
+                let axis = ValueAxis::of(&chart).unwrap();
+                let plot = layout.font_line_plot(&chart, &axis, frame).unwrap();
+                let items = layout
+                    .axis_title_items(&chart, (&axis, plot), frame)
+                    .unwrap();
+                let lines = layout.lines_of(&super::chart_props(&chart, 20)).unwrap();
+                let [Item::Glyphs(value), Item::Glyphs(category)] = &items[..] else {
+                    panic!("expected two axis title glyph runs");
+                };
+                rooms = Some((
+                    value.glyphs[0].x - lines.single_top - frame.left,
+                    frame.bottom - (category.glyphs[0].y - lines.single_top + lines.single_line),
+                ));
+            },
+        );
+        rooms.unwrap()
+    };
+    // Two plot areas that leave too little room give one place at the frame's edges.
+    let held = (CHART_TITLE_CORNER_TOP, CHART_TITLE_CORNER_TOP);
+    assert_eq!(rooms("0.03", "0.84"), held);
+    assert_eq!(rooms("0.05", "0.85"), held);
+    // One with enough room keeps the titles beside the labels.
+    let (left, bottom) = rooms("0.35", "0.50");
+    assert!(left > held.0 && bottom > held.1, "{left:?} {bottom:?}");
+}
+
+#[test]
 fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     use crate::chart::{AxisTitle, AxisTitles, LayoutCorner, PlotLayout, PlotPlace, TitleText};
     use crate::layout::testing::Fake;
