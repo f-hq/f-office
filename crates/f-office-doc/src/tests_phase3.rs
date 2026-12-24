@@ -3155,6 +3155,128 @@ fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
 }
 
 #[test]
+fn reads_table_jc_by_file_version() -> Result<(), String> {
+    use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
+
+    let build_one_row_doc = |n_fib: u16, extra_sprms: &[u8]| -> Vec<u8> {
+        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+        ttp.extend_from_slice(extra_sprms);
+        ttp.extend_from_slice(&0xD608u16.to_le_bytes());
+        let mut body = vec![1u8];
+        body.extend_from_slice(&(-108i16).to_le_bytes());
+        body.extend_from_slice(&4320i16.to_le_bytes());
+        body.extend_from_slice(&[0u8; 20]);
+        ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
+        ttp.extend_from_slice(&body);
+
+        DocBuilder {
+            n_fib,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            papx_runs: vec![
+                PapxSpec {
+                    rel_start: 0,
+                    rel_end: 2,
+                    istd: 0,
+                    grpprl: vec![0x16, 0x24, 1],
+                },
+                PapxSpec {
+                    rel_start: 2,
+                    rel_end: 3,
+                    istd: 0,
+                    grpprl: ttp,
+                },
+                PapxSpec {
+                    rel_start: 3,
+                    rel_end: 4,
+                    istd: 0,
+                    grpprl: Vec::new(),
+                },
+            ],
+            sections: vec![SectionSpec {
+                cp_end: 4,
+                grpprl: Vec::new(),
+            }],
+            ..DocBuilder::default()
+        }
+        .build()
+    };
+    let jc90 = |v: u8| [0x00, 0x54, v, 0];
+    let jc = |v: u8| [0x8A, 0x54, v, 0];
+    let bidi = [0x0B, 0x56, 1, 0];
+    let join = |parts: &[&[u8]]| parts.concat();
+
+    for (n_fib, sprms, expect_jc, label) in [
+        (
+            0x00C1,
+            join(&[&jc90(2)]),
+            Some("right"),
+            "Word 97 reads 0x5400",
+        ),
+        (
+            0x00D9,
+            join(&[&jc90(2), &bidi]),
+            Some("left"),
+            "Word 2000 reads 0x5400=2 as the right of the page",
+        ),
+        (
+            0x00D9,
+            join(&[&jc90(0), &bidi]),
+            Some("right"),
+            "Word 2000 reads 0x5400=0 as the left of the page",
+        ),
+        (
+            0x00C1,
+            join(&[&jc(2), &bidi]),
+            Some("left"),
+            "Word 97 reads 0x548A as a side of the page",
+        ),
+        (
+            0x00C1,
+            join(&[&jc90(2), &jc(0)]),
+            Some("left"),
+            "Word 97 takes the last of 0x5400 and 0x548A",
+        ),
+        (0x0101, join(&[&jc90(2)]), None, "Word 2002 ignores 0x5400"),
+        (
+            0x010C,
+            join(&[&jc90(2), &bidi]),
+            None,
+            "Word 2003 ignores 0x5400 in a right-to-left table",
+        ),
+        (
+            0x010C,
+            join(&[&jc(2), &bidi]),
+            Some("right"),
+            "Word 2003 counts 0x548A from the leading edge",
+        ),
+        (
+            0x0101,
+            join(&[&jc(0), &jc90(2)]),
+            Some("left"),
+            "Word 2002 ignores 0x5400 after 0x548A",
+        ),
+    ] {
+        let docx = to_docx(&build_one_row_doc(n_fib, &sprms)).map_err(|e| e.to_string())?;
+        let xml = read_part(&docx, "word/document.xml")?;
+        let start = xml
+            .find("<w:tblPr>")
+            .ok_or_else(|| format!("{label}: no tblPr"))?;
+        let end = xml[start..]
+            .find("</w:tblPr>")
+            .ok_or_else(|| format!("{label}: open tblPr"))?;
+        let tbl_pr = &xml[start..start + end];
+        let found = ["left", "center", "right"]
+            .into_iter()
+            .find(|v| tbl_pr.contains(&format!("<w:jc w:val=\"{v}\"/>")));
+        assert_eq!(found, expect_jc, "{label}: {tbl_pr}");
+    }
+    Ok(())
+}
+
+#[test]
 fn always_emits_split_pg_break_and_para_mark_across_dop_versions_and_copts_bits() {
     for (lcb_dop, c1, c2, label) in [
         (594usize, 0x0000_0008u32, 0u32, "Dop2002 b27=0"),
