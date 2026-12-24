@@ -867,6 +867,11 @@ fn flush_styled_run(
     let mut rpr = String::new();
     let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
     emit_rpr(&mut rpr, props, &doc.fonts, &doc.styles, base);
+    let start = run_start(props);
+    let run = RunMarkup {
+        start: &start,
+        rpr: &rpr,
+    };
 
     let rev_kind = if props.del_rmark {
         Some(RevKind::Del)
@@ -881,7 +886,7 @@ fn flush_styled_run(
         emit_run_inner(
             xml,
             doc,
-            (&rpr, props),
+            (run, props),
             chars,
             (kind == RevKind::Del, in_main_story),
             state,
@@ -892,15 +897,33 @@ fn flush_styled_run(
             "</w:ins>"
         });
     } else {
-        emit_run_inner(
-            xml,
-            doc,
-            (&rpr, props),
-            chars,
-            (false, in_main_story),
-            state,
-        );
+        emit_run_inner(xml, doc, (run, props), chars, (false, in_main_story), state);
     }
+}
+
+/// The markup that opens one styled run: the start tag of its `w:r` and its `w:rPr`.
+#[derive(Clone, Copy)]
+struct RunMarkup<'a> {
+    start: &'a str,
+    rpr: &'a str,
+}
+
+/// The start tag of a styled run's `w:r`, with the revision IDs of its text as the
+/// attributes `w:rsidR`, `w:rsidRPr` and `w:rsidDel`, so that two
+/// runs of the same properties from different editing sessions stay two runs.
+fn run_start(props: &CharProps) -> String {
+    let mut start = String::from("<w:r");
+    for (name, id) in [
+        ("w:rsidR", props.rsid_text),
+        ("w:rsidRPr", props.rsid_prop),
+        ("w:rsidDel", props.rsid_del),
+    ] {
+        if let Some(id) = id {
+            let _ = write!(start, " {name}=\"{id:08X}\"");
+        }
+    }
+    start.push('>');
+    start
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -939,7 +962,7 @@ fn emit_revision_open(
 fn emit_run_inner(
     xml: &mut String,
     doc: &DocModel,
-    (rpr, props): (&str, &CharProps),
+    (run, props): (RunMarkup<'_>, &CharProps),
     chars: &[PieceChar],
     (is_del, in_main_story): (bool, bool),
     state: &mut EmitState,
@@ -952,14 +975,14 @@ fn emit_run_inner(
             xml,
             doc,
             pc,
-            (rpr, props),
+            (run, props),
             (is_del, in_main_story),
             (&mut opened, &mut pending),
             state,
         );
     }
     if !pending.is_empty() {
-        open_run(xml, rpr, &mut opened);
+        open_run(xml, run, &mut opened);
         flush_text(xml, &mut pending, is_del);
     }
     if opened {
@@ -971,14 +994,14 @@ fn emit_run_char(
     xml: &mut String,
     doc: &DocModel,
     pc: PieceChar,
-    (rpr, props): (&str, &CharProps),
+    (run, props): (RunMarkup<'_>, &CharProps),
     (is_del, in_main_story): (bool, bool),
     (opened, pending): (&mut bool, &mut String),
     state: &mut EmitState,
 ) {
     match pc.ch {
         '\t' | '\x0B' | '\x0C' | '\x0E' | '\x1E' | '\x1F' => {
-            open_run(xml, rpr, opened);
+            open_run(xml, run, opened);
             flush_text(xml, pending, is_del);
             emit_control_elem(xml, pc.ch);
         }
@@ -986,39 +1009,39 @@ fn emit_run_char(
             emit_symbol_char(
                 xml,
                 doc,
-                (pc.cp, rpr, props.symbol),
+                (pc.cp, run, props.symbol),
                 (opened, pending),
                 (is_del, in_main_story),
             );
         }
-        CHAR_INLINE_PIC if props.spec && !is_del && !rpr.contains("<w:vanish/>") => {
-            emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
+        CHAR_INLINE_PIC if props.spec && !is_del && !run.rpr.contains("<w:vanish/>") => {
+            emit_inline_pic_at(xml, doc, (run.rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {
             emit_float_at(
                 xml,
                 doc,
-                (pc.cp, rpr),
+                (pc.cp, run.rpr),
                 (opened, pending),
                 state,
                 in_main_story,
             );
         }
         CHAR_NOTE_REF if in_main_story => {
-            emit_note_ref(xml, doc, pc.cp, false, (opened, pending), rpr, is_del);
+            emit_note_ref(xml, doc, pc.cp, false, (opened, pending), run, is_del);
         }
         CHAR_NOTE_REF => {
-            emit_story_note_ref(xml, state.note_ref_tag, rpr, (opened, pending), is_del);
+            emit_story_note_ref(xml, state.note_ref_tag, run, (opened, pending), is_del);
         }
         CHAR_COMMENT_REF if in_main_story => {
-            emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
+            emit_comment_ref(xml, doc, pc.cp, opened, pending, run.rpr, is_del);
         }
         c if is_valid_xml_text_char(c) => {
             emit_plain_run_char(
                 xml,
                 doc,
                 pc,
-                rpr,
+                run,
                 (is_del, in_main_story),
                 (opened, pending),
             );
@@ -1031,12 +1054,12 @@ fn emit_plain_run_char(
     xml: &mut String,
     doc: &DocModel,
     pc: PieceChar,
-    rpr: &str,
+    run: RunMarkup<'_>,
     (is_del, in_main_story): (bool, bool),
     (opened, pending): (&mut bool, &mut String),
 ) {
     if in_main_story && !is_del {
-        emit_note_ref(xml, doc, pc.cp, true, (opened, pending), rpr, false);
+        emit_note_ref(xml, doc, pc.cp, true, (opened, pending), run, false);
     }
     pending.push(pc.ch);
 }
@@ -1044,15 +1067,15 @@ fn emit_plain_run_char(
 fn emit_symbol_char(
     xml: &mut String,
     doc: &DocModel,
-    (cp, rpr, symbol): (u32, &str, Option<(u16, u16)>),
+    (cp, run, symbol): (u32, RunMarkup<'_>, Option<(u16, u16)>),
     (opened, pending): (&mut bool, &mut String),
     (is_del, in_main_story): (bool, bool),
 ) {
     if in_main_story && !is_del {
-        emit_note_ref(xml, doc, cp, true, (opened, pending), rpr, false);
+        emit_note_ref(xml, doc, cp, true, (opened, pending), run, false);
     }
     if let Some((ftc, ch_code)) = symbol {
-        open_run(xml, rpr, opened);
+        open_run(xml, run, opened);
         flush_text(xml, pending, is_del);
         let font = doc.fonts.name(ftc).unwrap_or("Symbol");
         let _ = write!(
@@ -1066,21 +1089,21 @@ fn emit_symbol_char(
 fn emit_story_note_ref(
     xml: &mut String,
     tag: Option<&str>,
-    rpr: &str,
+    run: RunMarkup<'_>,
     (opened, pending): (&mut bool, &mut String),
     is_del: bool,
 ) {
     if let Some(el) = tag {
-        open_run(xml, rpr, opened);
+        open_run(xml, run, opened);
         flush_text(xml, pending, is_del);
         xml.push_str(el);
     }
 }
 
-fn open_run(xml: &mut String, rpr: &str, opened: &mut bool) {
+fn open_run(xml: &mut String, run: RunMarkup<'_>, opened: &mut bool) {
     if !*opened {
-        xml.push_str("<w:r>");
-        xml.push_str(rpr);
+        xml.push_str(run.start);
+        xml.push_str(run.rpr);
         *opened = true;
     }
 }
@@ -1150,7 +1173,7 @@ fn emit_note_ref(
     cp: u32,
     custom_mark: bool,
     (opened, pending): (&mut bool, &mut String),
-    rpr: &str,
+    run: RunMarkup<'_>,
     is_del: bool,
 ) {
     let custom = if custom_mark {
@@ -1167,7 +1190,7 @@ fn emit_note_ref(
             .map(|e| format!("<w:endnoteReference{custom} w:id=\"{}\"/>", e.id))
     };
     if let Some(el) = tag {
-        open_run(xml, rpr, opened);
+        open_run(xml, run, opened);
         flush_text(xml, pending, is_del);
         xml.push_str(&el);
     }

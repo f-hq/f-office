@@ -601,3 +601,53 @@ fn converts_tracked_changes_and_comments() -> Result<(), String> {
     assert!(cmt_xml.contains(">Fix wording</w:t>"));
     Ok(())
 }
+
+#[test]
+fn keeps_revision_save_ids_of_runs_on_their_runs() -> Result<(), String> {
+    // "one two three\r": "one " and "two " differ only in sprmCRsidText (0x6816), and "three"
+    // adds sprmCRsidProp (0x6815) and sprmCRsidRMDel (0x6817) to the ID of "two ".
+    let text = b"one two three\r";
+    let (first, second) = (0x00A1_3C52, 0x00B7_E419);
+    let mut third = sprm_u32(0x6816, second);
+    third.extend_from_slice(&sprm_u32(0x6815, first));
+    third.extend_from_slice(&sprm_u32(0x6817, first));
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = vec![
+        ChpxSpec {
+            rel_start: 0,
+            rel_end: 4,
+            grpprl: sprm_u32(0x6816, first),
+        },
+        ChpxSpec {
+            rel_start: 4,
+            rel_end: 8,
+            grpprl: sprm_u32(0x6816, second),
+        },
+        ChpxSpec {
+            rel_start: 8,
+            rel_end: 14,
+            grpprl: third,
+        },
+    ];
+    b.sections = vec![SectionSpec {
+        cp_end: 14,
+        grpprl: Vec::new(),
+    }];
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let expected = "<w:r w:rsidR=\"00A13C52\"><w:t xml:space=\"preserve\">one </w:t></w:r>\
+         <w:r w:rsidR=\"00B7E419\"><w:t xml:space=\"preserve\">two </w:t></w:r>\
+         <w:r w:rsidR=\"00B7E419\" w:rsidRPr=\"00A13C52\" w:rsidDel=\"00A13C52\">\
+         <w:t xml:space=\"preserve\">three</w:t></w:r>";
+    assert!(
+        doc_xml.contains(expected),
+        "missing {expected} in {doc_xml}"
+    );
+    Ok(())
+}

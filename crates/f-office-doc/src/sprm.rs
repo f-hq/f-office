@@ -133,6 +133,15 @@ pub(crate) struct CharProps {
     pub(crate) dttm_rmark: Option<u32>,
     /// Packed `DTTM` timestamp for deletion (`sprmCDttmRMarkDel`, `0x6864`).
     pub(crate) dttm_rmark_del: Option<u32>,
+    /// Revision ID of the editing session that inserted the text (`sprmCRsidText`,
+    /// `0x6816`).
+    pub(crate) rsid_text: Option<u32>,
+    /// Revision ID of the editing session that last changed the character properties
+    /// (`sprmCRsidProp`, `0x6815`).
+    pub(crate) rsid_prop: Option<u32>,
+    /// Revision ID of the editing session that deleted the text (`sprmCRsidRMDel`,
+    /// `0x6817`).
+    pub(crate) rsid_del: Option<u32>,
     /// Special character flag (`sprmCFSpec`, `0x0855`) used by inline/floating drawings.
     pub(crate) spec: bool,
     /// Offset of `PICF` inside the `Data` stream (`sprmCPicLocation`, `0x6A03`).
@@ -716,6 +725,9 @@ impl ApplySprm for CharProps {
             0x4863 => self.ibst_rmark_del = read_i16(op, 0, "sprmCIbstRMarkDel").ok(),
             0x6805 => self.dttm_rmark = read_u32(op, 0, "sprmCDttmRMark").ok(),
             0x6864 => self.dttm_rmark_del = read_u32(op, 0, "sprmCDttmRMarkDel").ok(),
+            0x6816 => self.rsid_text = read_u32(op, 0, "sprmCRsidText").ok(),
+            0x6815 => self.rsid_prop = read_u32(op, 0, "sprmCRsidProp").ok(),
+            0x6817 => self.rsid_del = read_u32(op, 0, "sprmCRsidRMDel").ok(),
             0x0855 => self.spec = read_u8(op, 0, "sprmCFSpec").is_ok_and(|b| b != 0),
             0x6A03 => self.pic_location = read_u32(op, 0, "sprmCPicLocation").ok(),
             0x6887 => self.pic_bullet_idx = read_i32(op, 0, "sprmCPbiIBullet").ok(),
@@ -747,6 +759,9 @@ impl CharProps {
             ibst_rmark_del: self.ibst_rmark_del,
             dttm_rmark: self.dttm_rmark,
             dttm_rmark_del: self.dttm_rmark_del,
+            rsid_text: self.rsid_text,
+            rsid_prop: self.rsid_prop,
+            rsid_del: self.rsid_del,
             spec: self.spec,
             pic_location: self.pic_location,
             ..Self::default()
