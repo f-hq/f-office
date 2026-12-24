@@ -154,14 +154,13 @@ pub(super) fn encode_frame(opcode: Opcode, payload: &[u8], mask: Option<[u8; 4]>
     let mut frame = Vec::with_capacity(payload.len() + 14);
     frame.push(0x80 | opcode.bits());
     let masked = if mask.is_some() { 0x80 } else { 0x00 };
+    // The two low bytes of the length, which hold all of it in the first two arms.
+    let [.., high, low] = payload.len().to_be_bytes();
     match payload.len() {
-        // Each length fits its field, as the arm says.
-        #[allow(clippy::cast_possible_truncation)]
-        len @ 0..=125 => frame.push(masked | len as u8),
-        #[allow(clippy::cast_possible_truncation)]
-        len @ 126..=0xFFFF => {
+        0..=125 => frame.push(masked | low),
+        126..=0xFFFF => {
             frame.push(masked | 126);
-            frame.extend_from_slice(&(len as u16).to_be_bytes());
+            frame.extend_from_slice(&[high, low]);
         }
         len => {
             frame.push(masked | 127);
@@ -215,17 +214,22 @@ pub(super) fn decode_frame(
     }
     let (len, mut at) = match second & 0x7F {
         126 => {
-            let Some(field) = bytes.get(2..4) else {
+            let Some(field) = bytes
+                .get(2..4)
+                .and_then(|field| <[u8; 2]>::try_from(field).ok())
+            else {
                 return Ok(None);
             };
-            let len = u64::from(u16::from_be_bytes([field[0], field[1]]));
+            let len = u64::from(u16::from_be_bytes(field));
             if len < 126 {
                 return Err(WsError::Protocol("a length in too many bytes".to_owned()));
             }
             (len, 4)
         }
         127 => {
-            let Some(field) = bytes.get(2..10).and_then(|field| <[u8; 8]>::try_from(field).ok())
+            let Some(field) = bytes
+                .get(2..10)
+                .and_then(|field| <[u8; 8]>::try_from(field).ok())
             else {
                 return Ok(None);
             };
@@ -247,7 +251,10 @@ pub(super) fn decode_frame(
         return Err(WsError::TooLarge);
     }
     let key = if masked {
-        let Some(key) = bytes.get(at..at + 4).and_then(|key| <[u8; 4]>::try_from(key).ok()) else {
+        let Some(key) = bytes
+            .get(at..at + 4)
+            .and_then(|key| <[u8; 4]>::try_from(key).ok())
+        else {
             return Ok(None);
         };
         at += 4;
@@ -353,9 +360,7 @@ impl Address {
             || !plain_host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
-            || !target
-                .bytes()
-                .all(|b| b.is_ascii_graphic() && b != b'#')
+            || !target.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
         {
             return Err(bad("a wrong host or path"));
         }
@@ -380,7 +385,9 @@ impl Address {
 /// Whether `host` names this computer.
 fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// The TLS setup of every connection: the `ring` provider, the safe protocol versions and the
@@ -391,7 +398,9 @@ fn tls_config() -> Result<Arc<ClientConfig>, WsError> {
         .get_or_init(|| {
             let loaded = rustls_native_certs::load_native_certs();
             for error in &loaded.errors {
-                crate::host::log_error(&format!("live room skipped an unreadable OS cert: {error}"));
+                crate::host::log_error(&format!(
+                    "live room skipped an unreadable OS cert: {error}"
+                ));
             }
             let mut roots = RootCertStore::empty();
             let (added, _) = roots.add_parsable_certificates(loaded.certs);
@@ -404,11 +413,7 @@ fn tls_config() -> Result<Arc<ClientConfig>, WsError> {
             ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .map(|builder| {
-                    Arc::new(
-                        builder
-                            .with_root_certificates(roots)
-                            .with_no_client_auth(),
-                    )
+                    Arc::new(builder.with_root_certificates(roots).with_no_client_auth())
                 })
                 .map_err(|error| error.to_string())
         })
@@ -625,7 +630,9 @@ impl WebSocket {
     fn fill(&mut self) -> Result<bool, WsError> {
         let mut buffer = [0_u8; 16 * 1024];
         match self.transport.read(&mut buffer) {
-            Ok(0) => Err(WsError::Network("the server closed the connection".to_owned())),
+            Ok(0) => Err(WsError::Network(
+                "the server closed the connection".to_owned(),
+            )),
             Ok(read) => {
                 self.inbox
                     .extend_from_slice(buffer.get(..read).unwrap_or_default());
@@ -820,7 +827,10 @@ pub(in crate::host::desktop) mod tests {
         }
 
         /// The client's next frame on `stream`, none when the stream ended or its wait ended.
-        pub(in crate::host::desktop) fn next(&mut self, stream: &mut TcpStream) -> Option<super::Frame> {
+        pub(in crate::host::desktop) fn next(
+            &mut self,
+            stream: &mut TcpStream,
+        ) -> Option<super::Frame> {
             loop {
                 if let Some((frame, used)) =
                     decode_frame(&self.inbox, true, MAX_MESSAGE_BYTES).expect("a client frame")
@@ -923,7 +933,9 @@ pub(in crate::host::desktop) mod tests {
             8080
         );
         assert_eq!(
-            Address::parse("ws://[::1]:9/").expect("loopback v6").bare_host(),
+            Address::parse("ws://[::1]:9/")
+                .expect("loopback v6")
+                .bare_host(),
             "::1"
         );
         assert!(matches!(
@@ -951,7 +963,9 @@ pub(in crate::host::desktop) mod tests {
             stream.write_all(&server_text("hello")).expect("hello");
             let mut reader = ServerReader::new();
             let first = reader.next(&mut stream).expect("the client's text");
-            stream.write_all(&encode_frame(Opcode::Ping, b"p", None)).expect("ping");
+            stream
+                .write_all(&encode_frame(Opcode::Ping, b"p", None))
+                .expect("ping");
             let pong = reader.next(&mut stream).expect("the pong");
             // A message in two parts.
             let mut parts = encode_frame(Opcode::Text, b"two ", None);
@@ -978,11 +992,23 @@ pub(in crate::host::desktop) mod tests {
             }
         }
         let (head, first, pong, echo) = server.join().expect("server");
-        assert!(head.starts_with("GET /api/files/h/ws HTTP/1.1\r\n"), "{head}");
-        assert!(head.contains("Authorization: Bearer fo_sess_test\r\n"), "{head}");
-        assert_eq!((first.opcode, first.payload), (Opcode::Text, b"mine".to_vec()));
+        assert!(
+            head.starts_with("GET /api/files/h/ws HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(
+            head.contains("Authorization: Bearer fo_sess_test\r\n"),
+            "{head}"
+        );
+        assert_eq!(
+            (first.opcode, first.payload),
+            (Opcode::Text, b"mine".to_vec())
+        );
         assert_eq!((pong.opcode, pong.payload), (Opcode::Pong, b"p".to_vec()));
-        assert_eq!((echo.opcode, echo.payload), (Opcode::Close, vec![0x11, 0x33]));
+        assert_eq!(
+            (echo.opcode, echo.payload),
+            (Opcode::Close, vec![0x11, 0x33])
+        );
         assert_eq!(
             messages,
             vec![
