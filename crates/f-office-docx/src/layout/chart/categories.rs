@@ -26,6 +26,7 @@ use crate::params::{
     CHART_FIRST_LABEL_SHARE, CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD,
     CHART_TURNED_LABEL_CUT_SHARE,
 };
+use crate::props::RunProps;
 
 /// Resolved form, skip interval, and widest upright line width for category labels below a plot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1052,10 +1053,10 @@ impl Layout<'_> {
             .flat_map(|name| name.split('\n'))
             .filter(|text| !text.trim().is_empty())
             .collect();
-        if !texts.iter().any(|text| order::holds_right_to_left(text)) {
-            return Some(lines);
-        }
         let props = category_props(chart, chart.label_size);
+        if !texts.iter().any(|text| order::holds_right_to_left(text)) {
+            return Some(self.east_asian_row(&props, &texts, lines));
+        }
         let mut row: Option<(Length, Length)> = None;
         for text in texts {
             let (top, descent) = match self.chart_text(&props, text).and_then(|t| t.heights) {
@@ -1074,6 +1075,34 @@ impl Layout<'_> {
         })
     }
 
+    /// The lines of a row of the category labels `texts` in the look `props`, none of which holds
+    /// Arabic or Hebrew letters: `lines`, or with a label of which a font made for East Asian
+    /// text draws a part, a line as tall as the largest top and the largest descent of the faces
+    /// that draw them ([`ChartText::east_asian`]), by which their wrapped lines step too.
+    fn east_asian_row(
+        &mut self,
+        props: &RunProps,
+        texts: &[&str],
+        lines: LabelLines,
+    ) -> LabelLines {
+        let mut tallest = None;
+        for text in texts {
+            let own = self.chart_text(props, text).and_then(|t| t.east_asian);
+            tallest = match (own, tallest) {
+                (Some(own), other) => Some(own.joined(other)),
+                (None, other) => other,
+            };
+        }
+        tallest.map_or(lines, |own: super::labels::TextHeights| {
+            let (_, line) = own.with_lines((lines.top, lines.line));
+            LabelLines {
+                line,
+                single_line: line.max(lines.single_line),
+                ..lines
+            }
+        })
+    }
+
     /// The lines `rows` of an upright category label in `color`, each centered by its width at
     /// the label size on the category's `middle`, the first on the `baseline` and each next
     /// one single line of `lines` lower, which holds the face's external leading.
@@ -1087,11 +1116,9 @@ impl Layout<'_> {
         let mut items = Vec::with_capacity(rows.len());
         for (row, text) in (0_i64..).zip(rows) {
             let down = baseline + lines.single_line.checked_mul(row)?;
-            items.extend(
-                self.category_label(chart, (text, lines.top), color, |width| {
-                    Some((middle - width.div_toward_zero(2), down))
-                })?,
-            );
+            items.extend(self.category_label(chart, (text, lines), color, |width| {
+                Some((middle - width.div_toward_zero(2), down))
+            })?);
         }
         Some(items)
     }

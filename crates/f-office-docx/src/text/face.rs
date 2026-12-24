@@ -705,6 +705,14 @@ impl Face {
         self.single_line.east_asian_room(&self.metrics)
     }
 
+    /// The room that the line of a font made for East Asian text gets above its text and below it,
+    /// each, at the face's size, or `None` for another font.
+    #[must_use]
+    pub(crate) fn east_asian_side(&self) -> Option<Length> {
+        let extra = self.east_asian_extra();
+        (extra > 0).then(|| self.scale(extra))
+    }
+
     /// The room that a line of a turned frame gives the face above and below its text beyond
     /// that of an upright line and beyond the share `share` of its size (a numerator and a
     /// denominator) by which every turned line is taller: for a font made for East Asian text,

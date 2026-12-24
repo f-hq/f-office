@@ -705,9 +705,7 @@ impl Layout<'_> {
                 // A name of Arabic or Hebrew letters stands its own top below the top of its
                 // row: lower than a name in the legend's face by the amount by which the top of
                 // the faces that draw it passes the face's top.
-                let lower = name
-                    .heights
-                    .map_or(Length::ZERO, |heights| heights.top - entry_lines.top);
+                let lower = name.legend_lower(entry_lines, &self.device);
                 let down = entry_lines.value_baseline()? + lower;
                 let color = self.label_color(
                     entry

@@ -31,6 +31,7 @@ use crate::chart::{
     PointLabelOverride, PointLabelSize, RichLabelParagraph, RichLabelPart, SecondaryValueAxis,
     SeriesLabels,
 };
+use crate::grid::Device;
 use crate::layout::{Layout, decisions};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_DATA_LABEL_GAP, CHART_LABEL_KEY_GAP, CHART_LABEL_KEY_LEAD,
@@ -694,20 +695,18 @@ impl Layout<'_> {
     /// [`Self::chart_label`] for an upright category label below the plot area, which stands its
     /// own top below the top of its row: a label of Arabic or Hebrew letters, whose top comes
     /// from the faces that draw it ([`ChartText::heights`]), stands lower than `place` gives by
-    /// the amount by which that top passes `top`, the top of the category axis' face, or higher
-    /// where it falls short.
+    /// the amount by which that top passes that of `lines`, the category axis' face, or higher
+    /// where it falls short ([`ChartText::category_lower`]).
     pub(super) fn category_label(
         &mut self,
         chart: &Columns,
-        (text, top): (&str, Length),
+        (text, lines): (&str, super::LabelLines),
         color: Rgb,
         place: impl FnOnce(Length) -> Option<(Length, Length)>,
     ) -> Option<Vec<Item>> {
         let shaped = self.chart_text(&category_props(chart, chart.label_size), text)?;
         let (x, baseline) = place(shaped.width())?;
-        let lower = shaped
-            .heights
-            .map_or(Length::ZERO, |heights| heights.top - top);
+        let lower = shaped.category_lower(lines, &self.device);
         shaped.into_items(x, baseline + lower, color)
     }
 
@@ -800,9 +799,13 @@ impl Layout<'_> {
         }
         let mut runs: Vec<ChartTextRun> = Vec::with_capacity(1);
         let mut heights: Option<TextHeights> = None;
+        let mut roomy: Option<TextHeights> = None;
+        let mut east_asian = false;
         for glyph in &measured {
             let face = *self.shaper.faces().get(glyph.face)?;
             heights = Some(TextHeights::of(&face).joined(heights));
+            roomy = Some(TextHeights::with_east_asian_room(&face).joined(roomy));
+            east_asian |= face.east_asian_side().is_some();
             let size = self.device.snap(face.size);
             if glyph.part
                 && let Some(run) = runs
@@ -840,6 +843,7 @@ impl Layout<'_> {
             lead: Length::ZERO,
             trail: Length::ZERO,
             heights,
+            east_asian: roomy.filter(|_| east_asian),
         })
     }
 }
@@ -2038,8 +2042,18 @@ impl TextHeights {
         }
     }
 
+    /// The heights of one face at its size, with the win top, and with the room that a font made
+    /// for East Asian text gets above its text and below it.
+    fn with_east_asian_room(face: &crate::text::Face) -> Self {
+        let side = face.east_asian_side().unwrap_or(Length::ZERO);
+        Self {
+            top: face.win_top() + side,
+            descent: face.win_descent() + side,
+        }
+    }
+
     /// The larger top and the larger descent of these heights and `other`.
-    fn joined(self, other: Option<Self>) -> Self {
+    pub(super) fn joined(self, other: Option<Self>) -> Self {
         other.map_or(self, |other| Self {
             top: self.top.max(other.top),
             descent: self.descent.max(other.descent),
@@ -2069,9 +2083,37 @@ pub(super) struct ChartText {
     /// The heights of a text that holds Arabic or Hebrew letters, from the faces that draw it,
     /// or `None` for a text on the lines of its run's face.
     pub(super) heights: Option<TextHeights>,
+    /// The heights of a text of which a font made for East Asian text draws a part, from the
+    /// faces that draw it with that font's room, or `None` for another text.
+    pub(super) east_asian: Option<TextHeights>,
 }
 
 impl ChartText {
+    /// How far the baseline of an upright category label lies below that of a label in the face
+    /// of `lines`, by the faces that draw it: for a text in East Asian letters, the dots by which
+    /// its top passes that of `lines`.
+    pub(super) fn category_lower(&self, lines: super::LabelLines, device: &Device) -> Length {
+        if let Some(own) = self.east_asian.filter(|_| self.heights.is_none()) {
+            return device.snap(own.top.max(lines.top)) - lines.dot_top;
+        }
+        self.heights
+            .map_or(Length::ZERO, |heights| heights.top - lines.top)
+    }
+
+    /// The same for a legend entry, whose line is centered on its key: a text in East Asian
+    /// letters centers the line of the faces that draw it.
+    pub(super) fn legend_lower(&self, lines: super::LabelLines, device: &Device) -> Length {
+        if let Some(own) = self.east_asian.filter(|_| self.heights.is_none()) {
+            let (top, line) = own.with_lines((lines.top, lines.line));
+            let center = |top: Length, line: Length| (top + top - line).div_toward_zero(2);
+            return center(top, line) - center(lines.top, lines.line) + device.snap(top)
+                - top
+                - (lines.dot_top - lines.top);
+        }
+        self.heights
+            .map_or(Length::ZERO, |heights| heights.top - lines.top)
+    }
+
     /// The blank before the first glyph and the sum of the advances: the width by which a
     /// data label is placed, without its trail.
     pub(super) fn width(&self) -> Length {
@@ -2137,8 +2179,13 @@ impl ChartText {
             (Some(one), other) => Some(one.joined(other)),
             (None, other) => other,
         };
+        let east_asian = match (self.east_asian, next.east_asian) {
+            (Some(one), other) => Some(one.joined(other)),
+            (None, other) => other,
+        };
         let mut joined = self.with_blank_after(next.lead);
         joined.heights = heights;
+        joined.east_asian = east_asian;
         for run in next.runs {
             if let Some(last) = joined
                 .runs
