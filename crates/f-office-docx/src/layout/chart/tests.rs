@@ -6477,6 +6477,42 @@ fn steps_wrapped_arabic_labels_by_the_height_of_the_faces_that_draw_them() {
 }
 
 #[test]
+fn stands_a_label_in_east_asian_letters_by_the_faces_that_draw_it() {
+    use super::labels::{ChartText, TextHeights};
+    let device = crate::grid::Device::per_inch(600).unwrap();
+    let lines = super::LabelLines {
+        size: points(9),
+        line: points(12),
+        top: points(9),
+        dot_top: points(9),
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let text = |top, descent| ChartText {
+        runs: Vec::new(),
+        lead: Length::ZERO,
+        trail: Length::ZERO,
+        heights: None,
+        east_asian: Some(TextHeights { top, descent }),
+    };
+    // A top 3 pt taller lowers the label by it, on whole dots of 0.12 pt.
+    assert_eq!(
+        text(points(12), points(3)).category_lower(lines, &device),
+        points(3)
+    );
+    // A face lower than the axis' own changes nothing.
+    let low = text(points(6), points(2));
+    assert_eq!(low.category_lower(lines, &device), Length::ZERO);
+    assert_eq!(low.legend_lower(lines, &device), Length::ZERO);
+    // A legend entry centers its line: 3 pt more above and 1 pt more below lower it by 1 pt.
+    assert_eq!(
+        text(points(12), points(4)).legend_lower(lines, &device),
+        points(1)
+    );
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
@@ -9829,6 +9865,7 @@ fn shapes_and_paints_multiface_chart_text_continuously_upright_and_turned() {
         lead: points(2),
         trail: Length::ZERO,
         heights: None,
+        east_asian: None,
     };
     let text = make();
     assert_eq!(text.width(), points(17));
@@ -9894,6 +9931,7 @@ fn chart_text_at_45_degrees_shows_no_text_and_quarter_turns_keep_it() {
         lead: Length::ZERO,
         trail: Length::ZERO,
         heights: None,
+        east_asian: None,
     };
     let run = |turn| {
         let items = make()

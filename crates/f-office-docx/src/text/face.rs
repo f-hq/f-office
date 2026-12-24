@@ -706,11 +706,14 @@ impl Face {
     }
 
     /// The room that the line of a font made for East Asian text gets above its text and below it,
-    /// each, at the face's size, or `None` for another font.
+    /// each, at the face's size, or `None` for another font:
+    /// [`crate::params::EAST_ASIAN_LINE_EXTRA`] of its win line, not rounded to font units.
     #[must_use]
     pub(crate) fn east_asian_side(&self) -> Option<Length> {
-        let extra = self.east_asian_extra();
-        (extra > 0).then(|| self.scale(extra))
+        let side = (self.win_line())
+            .checked_mul(crate::params::EAST_ASIAN_LINE_EXTRA)?
+            .div_toward_zero(f_office_units::scale::PERCENT);
+        (self.east_asian_extra() > 0).then_some(side)
     }
 
     /// The room that a line of a turned frame gives the face above and below its text beyond
