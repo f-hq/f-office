@@ -11,6 +11,7 @@
 //! version, by a transaction, an undo or a redo, takes the next **Publication revision**, which
 //! only rises: a worker's result for an older revision never replaces a newer one.
 
+mod elements;
 mod history;
 pub(crate) mod lower;
 mod markup;
@@ -32,6 +33,10 @@ use crate::sources::StoryKey;
 use crate::{BorderLine, LinkTarget};
 
 pub use crate::text_source::{Affinity, TextSourceMap};
+pub use elements::{
+    Block, CellElements, ParagraphElements, PropertyElement, PropertyOwner, RowElements,
+    SpanLink, TableElements, TextSpan,
+};
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use history::HistoryLimits;
 pub use lower::clipboard::Fragment;
@@ -476,6 +481,39 @@ pub enum Edit {
     DeleteComment {
         /// The ID (`w:id`) of the comment to remove.
         comment: String,
+    },
+    /// Sets the child `name` of the properties that `owner` names to the element `markup`, or
+    /// removes it for `None`: the element takes the place of the child of that name, or its
+    /// place in the order of the schema, or the end where the schema gives none. The properties
+    /// are made when missing, and removed when the edit leaves them empty. Markup that is not
+    /// one element of the qualified name `name` is refused, and so are the properties of a
+    /// mark as a child of a paragraph's properties, which [`PropertyOwner::Mark`] names.
+    SetPropertyElement {
+        /// The properties that change.
+        owner: PropertyOwner,
+        /// The qualified name of the child, such as `w:b`.
+        name: String,
+        /// The markup of the child, or none to remove it.
+        markup: Option<String>,
+    },
+    /// Sets the width of each column of the grid of the table `table` (`w:tblGrid/w:gridCol`)
+    /// to the twips of `widths`, one for each column of the grid. A list of another length is
+    /// refused.
+    SetGridColumns {
+        /// The table, or an element within it.
+        table: NodeKey,
+        /// The width of each column in twips.
+        widths: Vec<u32>,
+    },
+    /// Inserts a run of its own at `at` that holds the element `markup` and the properties of
+    /// the run of the place, such as a picture in its text line or a page break: an element
+    /// that stands in the text as one character. A text element, an element of properties and
+    /// markup that is not one element are refused.
+    InsertObject {
+        /// Where the run goes.
+        at: EditPosition,
+        /// The markup of the element.
+        markup: String,
     },
 }
 

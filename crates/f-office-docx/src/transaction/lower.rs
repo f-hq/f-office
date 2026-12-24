@@ -7,6 +7,7 @@
 pub(super) mod clipboard;
 mod comments;
 pub(super) mod definitions;
+mod elements;
 pub(crate) mod fields;
 pub(super) mod format;
 pub(super) mod lists;
@@ -507,6 +508,9 @@ impl<'d> Work<'d> {
                 let range = self.positions.map_range(*range);
                 self.paste(range, fragment, *text_only).map(Some)
             }
+            Edit::SetPropertyElement { .. }
+            | Edit::SetGridColumns { .. }
+            | Edit::InsertObject { .. } => self.elements(edit),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
             Edit::AcceptRevisions { range } => {
                 let range = self.positions.map_range(*range);

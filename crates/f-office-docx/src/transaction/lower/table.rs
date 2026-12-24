@@ -17,8 +17,11 @@ use f_office_xml::{NodeKey, escaped};
 
 pub use borders::CellBorderSides;
 
+use super::super::elements::property_elements;
 use super::super::markup::{check_removable, check_unlocked, index_in_parent, w_child, w_name};
-use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal};
+use super::super::{
+    BlockChange, CellElements, Edit, EditPosition, EditRange, Refusal, RowElements, TableElements,
+};
 use super::order::{CELL, ROW, ROW_PROPERTIES, is_color, w_prefix};
 use super::{Work, first_key};
 use crate::ns::{W, W14};
@@ -383,9 +386,61 @@ impl Work<'_> {
         })
     }
 
+    /// The table `table` as its grid and the elements of its properties.
+    pub(in super::super) fn table_elements(&self, table: NodeKey) -> TableElements {
+        let child_elements =
+            |node: NodeKey, local: &str| property_elements(&self.part, w_child(&self.part, node, local));
+        let rows = self
+            .grid(table)
+            .into_iter()
+            .map(|row| RowElements {
+                row: row.node,
+                properties: child_elements(row.node, "trPr"),
+                exceptions: child_elements(row.node, "tblPrEx"),
+                cells: row
+                    .cells
+                    .iter()
+                    .map(|cell| CellElements {
+                        cell: cell.node,
+                        start: cell.start,
+                        span: cell.span,
+                        properties: child_elements(cell.node, "tcPr"),
+                    })
+                    .collect(),
+            })
+            .collect();
+        TableElements {
+            properties: child_elements(table, "tblPr"),
+            columns: self
+                .grid_columns(table)
+                .into_iter()
+                .map(|(_, width)| u32::try_from(width).unwrap_or(0))
+                .collect(),
+            rows,
+        }
+    }
+
+    /// Sets the width of each column of the grid of the table that holds `node` to `widths`.
+    pub(super) fn set_grid_columns(&mut self, node: NodeKey, widths: &[u32]) -> Result<(), Refusal> {
+        let table = self.ancestor(node, "tbl").ok_or(Refusal::NoSuchElement)?;
+        check_unlocked(&self.part, table)?;
+        let columns = self.grid_columns(table);
+        if columns.len() != widths.len() {
+            return Err(Refusal::InvalidValue);
+        }
+        for ((column, before), width) in columns.into_iter().zip(widths) {
+            if u32::try_from(before).ok() != Some(*width) {
+                self.part
+                    .set_attribute(column, Some(W), "w", &width.to_string())?;
+            }
+        }
+        self.changes.record(BlockChange::Changed { node: table });
+        Ok(())
+    }
+
     /// The properties of the cell `cell` (`w:tcPr`), added empty as its first child when it has
     /// none.
-    fn cell_properties(&mut self, cell: NodeKey) -> Result<NodeKey, Refusal> {
+    pub(super) fn cell_properties(&mut self, cell: NodeKey) -> Result<NodeKey, Refusal> {
         if let Some(properties) = w_child(&self.part, cell, "tcPr") {
             return Ok(properties);
         }
@@ -396,7 +451,7 @@ impl Work<'_> {
 
     /// The properties of the row `row` (`w:trPr`), added empty after its exceptions of the
     /// table's properties (`w:tblPrEx`), or as its first child, when it has none.
-    fn row_properties(&mut self, row: NodeKey) -> Result<NodeKey, Refusal> {
+    pub(super) fn row_properties(&mut self, row: NodeKey) -> Result<NodeKey, Refusal> {
         if let Some(properties) = w_child(&self.part, row, "trPr") {
             return Ok(properties);
         }

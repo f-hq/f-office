@@ -7,6 +7,7 @@
 mod clipboard;
 mod comments;
 mod definitions;
+mod elements;
 mod format;
 mod lists;
 mod navigation;
