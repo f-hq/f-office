@@ -485,7 +485,13 @@ impl EditableLayoutEngine {
         if let Some(update) = updated_least {
             slot.apply_least_update(update);
         }
-        Ok(self.fast_update(page, slot.row_band(), block_idx..block_idx + 1))
+        let dy = self
+            .checkpoints
+            .get(page)
+            .and_then(|ckpt| ckpt.stored().vertical_shift())
+            .unwrap_or(f_office_units::Length::ZERO);
+        let band = slot.row_band();
+        Ok(self.fast_update(page, (band.0 + dy, band.1 + dy), block_idx..block_idx + 1))
     }
 
     /// The place from which the layout of an edit of the content of the cells of rows

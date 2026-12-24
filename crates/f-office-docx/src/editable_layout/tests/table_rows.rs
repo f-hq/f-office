@@ -672,3 +672,59 @@ fn an_edit_that_shortens_a_kept_row_lets_its_chain_go_back_a_page() {
     }
     assert!(back > 0, "no chain went back a page");
 }
+
+/// An edit of a table cell or a body paragraph inside a vertically centered or bottom-aligned
+/// section (`w:vAlign w:val="center"|"bottom"`) stays on the fast path by preserving the page's
+/// uniform vertical shift, and its pages and dirty strip match a layout from scratch.
+#[test]
+fn edits_in_vertically_aligned_section_stay_on_fast_path() {
+    for align in ["center", "bottom"] {
+        let rows = Rows {
+            count: 4,
+            ..Rows::default()
+        };
+        let body = table_body(rows, 0, &[]);
+        let make_docx = |body: &str| {
+            let xml = crate::testing::word_2013_document(body).replace(
+                "</w:sectPr>",
+                &format!(r#"<w:vAlign w:val="{align}"/></w:sectPr>"#),
+            );
+            docx_of_main(xml, "")
+        };
+        let fonts = test_fonts();
+        let art = ArtPictures::default();
+        let bytes = make_docx(&body);
+        let mut engine =
+            EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None)
+                .unwrap();
+
+        // Paragraph edit keeps the fast path.
+        let para_xml = "<w:p><w:r><w:t>Quarterly summary</w:t></w:r></w:p>";
+        let para_update = engine
+            .update_paragraph(0, para_xml, (&fonts, &art))
+            .unwrap();
+        assert!(para_update.fast_path, "{align} paragraph: {para_update:?}");
+        assert_eq!(para_update.fast_path_bailout, None);
+        let body_after_para = body.replace(
+            "<w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p>",
+            para_xml,
+        );
+        let fresh_para = cold_layout_of(&make_docx(&body_after_para), &fonts, &art);
+        assert_first_pages_match(&engine, &fresh_para, fresh_para.list.pages().len());
+
+        // Table cell edit also keeps the fast path.
+        let edits = vec![(1, 1, same_lines(1, 1))];
+        let xml = table_xml(rows, &edits);
+        let cell_update = engine
+            .update_table(rows.block(), &xml, (&fonts, &art))
+            .unwrap();
+        assert!(cell_update.fast_path, "{align} cell: {cell_update:?}");
+        assert_eq!(cell_update.fast_path_bailout, None);
+        let body_after_cell = table_body(rows, 0, &edits).replace(
+            "<w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p>",
+            para_xml,
+        );
+        let fresh_cell = cold_layout_of(&make_docx(&body_after_cell), &fonts, &art);
+        assert_first_pages_match(&engine, &fresh_cell, fresh_cell.list.pages().len());
+    }
+}

@@ -225,6 +225,7 @@ impl OutputMark {
             // layout ends.
             page_infos: _,
             page_body_places: _,
+            page_vertical_shifts: _,
             page_numbers: _,
             body_areas: _,
             // A record that the end of the pass compares with the footnotes of each page; an
