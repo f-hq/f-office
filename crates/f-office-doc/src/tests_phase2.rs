@@ -653,22 +653,24 @@ fn keeps_revision_save_ids_of_runs_on_their_runs() -> Result<(), String> {
 }
 
 #[test]
-fn keeps_the_auto_color_of_a_run_over_the_color_of_its_style() -> Result<(), String> {
+fn keeps_the_auto_color_of_a_run_and_its_rgb_color_over_its_palette_color() -> Result<(), String> {
     // Normal is red in sprmCIco (0x2A42) and sprmCCv (0x6870). "auto " sets auto in both,
-    // "plain " sets no color, and "green" sets blue in sprmCIco and then green in sprmCCv.
-    let text = b"auto plain green\r";
+    // "plain " sets no color, "green" sets green in sprmCCv and then blue in sprmCIco, and
+    // "blue" sets blue in sprmCIco alone. sprmCCv wins in either order.
+    let text = b"auto plain green blue\r";
     let mut red = sprm_u8(0x2A42, 6);
     red.extend_from_slice(&sprm_u32(0x6870, 0x0000_00FF));
     let mut auto = sprm_u8(0x2A42, 0);
     auto.extend_from_slice(&sprm_u32(0x6870, 0xFF00_0000));
-    let mut green = sprm_u8(0x2A42, 2);
-    green.extend_from_slice(&sprm_u32(0x6870, 0x0000_FF00));
+    let mut green = sprm_u32(0x6870, 0x0000_FF00);
+    green.extend_from_slice(&sprm_u8(0x2A42, 2));
 
-    let mut b = plain_runs(&[text], &[(0, 5), (5, 11), (11, 17)]);
+    let mut b = plain_runs(&[text], &[(0, 5), (5, 11), (11, 17), (17, 22)]);
     if let Some(normal) = b.styles.first_mut() {
         normal.chpx = red;
     }
-    for (run, grpprl) in b.chpx_runs.iter_mut().zip([auto, Vec::new(), green]) {
+    let blue = sprm_u8(0x2A42, 2);
+    for (run, grpprl) in b.chpx_runs.iter_mut().zip([auto, Vec::new(), green, blue]) {
         run.grpprl = grpprl;
     }
 
@@ -678,7 +680,8 @@ fn keeps_the_auto_color_of_a_run_over_the_color_of_its_style() -> Result<(), Str
     for needle in [
         "<w:color w:val=\"auto\"/></w:rPr><w:t xml:space=\"preserve\">auto </w:t>",
         "<w:r><w:t xml:space=\"preserve\">plain </w:t></w:r>",
-        "<w:color w:val=\"00FF00\"/></w:rPr><w:t xml:space=\"preserve\">green</w:t>",
+        "<w:color w:val=\"00FF00\"/></w:rPr><w:t xml:space=\"preserve\">green </w:t>",
+        "<w:color w:val=\"0000FF\"/></w:rPr><w:t xml:space=\"preserve\">blue</w:t>",
     ] {
         assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
     }

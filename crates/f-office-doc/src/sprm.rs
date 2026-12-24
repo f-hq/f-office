@@ -26,6 +26,11 @@ const ICO_PALETTE: [&str; 16] = [
     "C0C0C0", // 16: LightGray
 ];
 
+/// `sprmCIco`, the text color as an index of [`ICO_PALETTE`].
+const SPRM_C_ICO: u16 = 0x2A42;
+/// `sprmCCv`, the text color as a `COLORREF`.
+const SPRM_C_CV: u16 = 0x6870;
+
 /// Highlight color names corresponding to `Ico` (`[MS-DOC]` `sprmCHighlight`).
 const ICO_HIGHLIGHT: [Option<&str>; 17] = [
     None,
@@ -124,7 +129,7 @@ pub(crate) struct CharProps {
     pub(crate) pos_hps: Option<i16>,
     /// Superscript/subscript code (`Iss`: 0=normal, 1=super, 2=sub).
     pub(crate) iss: Option<u8>,
-    /// Text color from `sprmCCv` or `sprmCIco`, the last of them in the run.
+    /// Text color from `sprmCCv`, or from `sprmCIco` in a `grpprl` without `sprmCCv`.
     pub(crate) color: Option<TextColor>,
     /// Highlight color name from `sprmCHighlight`.
     pub(crate) highlight: Option<&'static str>,
@@ -690,6 +695,19 @@ pub(crate) trait ApplySprm {
 }
 
 impl ApplySprm for CharProps {
+    /// Applies every `SPRM` in `grpprl` in order, except that `sprmCIco` counts for nothing in
+    /// a `grpprl` that holds `sprmCCv`: Word takes the RGB color, before or after the palette
+    /// color.
+    fn apply_grpprl(&mut self, grpprl: &[u8]) {
+        let sprms = iter_sprms(grpprl);
+        let has_cv = sprms.iter().any(|sprm| sprm.opcode == SPRM_C_CV);
+        for sprm in sprms {
+            if !(has_cv && sprm.opcode == SPRM_C_ICO) {
+                self.apply_sprm(sprm);
+            }
+        }
+    }
+
     fn apply_sprm(&mut self, sprm: Sprm<'_>) {
         if self.apply_toggle_sprm(sprm) {
             return;
@@ -709,8 +727,8 @@ impl ApplySprm for CharProps {
             0x484B => self.kern = read_u16(op, 0, "sprmCKern").ok(),
             0x4845 => self.pos_hps = read_i16(op, 0, "sprmCHpsPos").ok(),
             0x2A48 => self.iss = read_u8(op, 0, "sprmCIss").ok(),
-            0x2A42 => self.apply_ico(op),
-            0x6870 => self.apply_cv(op),
+            SPRM_C_ICO => self.apply_ico(op),
+            SPRM_C_CV => self.apply_cv(op),
             0x2A0C => self.apply_highlight(op),
             0x4A4F => self.ftc_ascii = read_u16(op, 0, "sprmCRgFtc0").ok(),
             0x4A3D => {
