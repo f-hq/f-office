@@ -583,7 +583,11 @@ impl Layout<'_> {
             .filter(|&n| n >= 1);
         match chart.axis_forms.category_rotation {
             CategoryRotation::Upright => {
-                self.forced_upright_layout(chart, width, explicit_skip.unwrap_or(1))
+                let skip = match explicit_skip {
+                    Some(skip) => skip,
+                    None => self.upright_skip(chart, width)?,
+                };
+                self.forced_upright_layout(chart, width, skip)
             }
             CategoryRotation::Diagonal => {
                 self.forced_turned_layout(chart, width, line, explicit_skip, false)
@@ -666,6 +670,23 @@ impl Layout<'_> {
             turned_cuts: Vec::new(),
             stepped_date: date_stride.is_some(),
         })
+    }
+
+    /// The interval of labels that a written rotation of 0 keeps upright, without a written
+    /// interval: the smallest number of categories, each `width` wide, that are together as wide
+    /// as the widest word of all the labels, also of those that the interval leaves out. 1 on a
+    /// date axis whose major unit already chose the labels.
+    fn upright_skip(&mut self, chart: &Columns, width: Length) -> Option<usize> {
+        if date_tick_stride(chart).is_some() {
+            return Some(1);
+        }
+        let props = category_props(chart, chart.label_size);
+        let mut widest = Length::ZERO;
+        for word in (chart.category_names.iter().flatten()).flat_map(|n| n.split_ascii_whitespace())
+        {
+            widest = widest.max(self.chart_text(&props, word)?.width());
+        }
+        auto_skip(width, widest)
     }
 
     /// Explicit horizontal (`rot="0"`) category layout: keeps every drawn label upright (wrapping

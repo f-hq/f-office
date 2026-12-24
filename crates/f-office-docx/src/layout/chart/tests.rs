@@ -6544,6 +6544,43 @@ fn steps_wrapped_east_asian_labels_by_the_faces_that_draw_them() {
 }
 
 #[test]
+fn thins_upright_labels_by_the_widest_word_of_all_labels() {
+    use crate::chart::CategoryRotation;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    // Twelve labels of which only the second holds a long word, which an interval leaves out.
+    let mut names: Vec<String> = (0..12).map(|k| format!("M{k:02}")).collect();
+    names[1] = "Of Manufacturing".to_owned();
+    let mut chart = Columns {
+        categories: 12,
+        category_names: Some(names),
+        ..long_last_columns(20, 'm', false)
+    };
+    chart.axis_forms.category_rotation = CategoryRotation::Upright;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::category_props(&chart, chart.label_size);
+            let word = layout.chart_text(&props, "Manufacturing").unwrap().width();
+            let mut skip =
+                |chart: &Columns, width| layout.below_form(chart, width, frame).unwrap().skip;
+            // Two categories just hold the word, then they do not.
+            assert_eq!(skip(&chart, word * 6), 2);
+            assert_eq!(skip(&chart, word * 6 - points(1)), 3);
+            assert_eq!(skip(&chart, word * 12), 1);
+            // A written interval stays.
+            chart.axis_forms.category_label_skip = Some(1);
+            assert_eq!(skip(&chart, word * 6), 1);
+        },
+    );
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
