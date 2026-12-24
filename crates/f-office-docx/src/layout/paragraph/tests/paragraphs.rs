@@ -7105,21 +7105,31 @@ fn wide_word_beside_wrap(
 
 /// The baseline of the line "E" below a box as wide as the column, 30.5 pt high, with a square
 /// wrap, placed 2 pt below the top of the paragraph that anchors it, an empty paragraph of 1 pt
-/// at the body's top, in the compatibility mode `compat`, on a target that steps a line beside a
-/// tight or through wrap.
-fn line_below_full_width_square(compat: u32) -> i64 {
+/// at the body's top, as a VML shape when `vml` holds and else as a DrawingML one, in the
+/// compatibility mode `compat`, on a target that steps a line beside a tight or through wrap.
+fn line_below_full_width_square(vml: bool, compat: u32) -> i64 {
     use crate::quirks::BlockedLines;
-    let shape = AnchoredShape {
-        across: ("column", 0),
-        down: ("paragraph", 2 * 12_700),
-        size: (500 * 12_700, 30 * 12_700 + 6_350),
-        wrap: testing::SQUARE_WRAP,
-        outline: None,
-        text: None,
+    let drawing = if vml {
+        concat!(
+            r#"<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word">"#,
+            r#"<v:rect style="position:absolute;margin-left:0;margin-top:2pt;width:500pt;height:30.5pt;"#,
+            r#"mso-position-horizontal-relative:text;mso-position-vertical-relative:text" filled="f">"#,
+            r#"<w10:wrap type="square"/></v:rect></w:pict>"#,
+        )
+        .to_owned()
+    } else {
+        AnchoredShape {
+            across: ("column", 0),
+            down: ("paragraph", 2 * 12_700),
+            size: (500 * 12_700, 30 * 12_700 + 6_350),
+            wrap: testing::SQUARE_WRAP,
+            outline: None,
+            text: None,
+        }
+        .drawing()
     };
     let body = format!(
-        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r>{}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>E</w:t></w:r></w:p>{LETTER_ONE_INCH_SECT}"#,
-        shape.drawing()
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r>{drawing}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>E</w:t></w:r></w:p>{LETTER_ONE_INCH_SECT}"#
     );
     let pass = testing::pass_with(
         &body,
@@ -7133,17 +7143,19 @@ fn line_below_full_width_square(compat: u32) -> i64 {
 }
 
 #[test]
-fn steps_a_line_below_a_full_width_square_wrap_only_before_mode_12() {
+fn steps_a_line_below_a_full_width_square_wrap_only_of_a_vml_shape() {
     let pt = |n: i64| Length::from_points(n).unwrap().units();
-    // The box reaches from 74 pt to 104.5 pt and blocks the line "E" at 73 pt. From mode 12 the
-    // line goes to the box's bottom; in mode 11 it goes down from its top in steps of its
-    // height, past the bottom.
-    let mode_11 = line_below_full_width_square(11);
-    let mode_12 = line_below_full_width_square(12);
-    let mode_15 = line_below_full_width_square(15);
-    assert_eq!(mode_12, mode_15);
-    assert!(mode_12 > pt(104) && mode_12 < pt(118));
-    assert!(mode_11 > mode_12 + pt(5));
+    // The box reaches from 74 pt to 104.5 pt and blocks the line "E" at 73 pt. Beside the
+    // DrawingML shape the line goes to the box's bottom in every mode; beside the VML shape it
+    // goes down from its top in steps of its height, past the bottom.
+    let drawing_ml_11 = line_below_full_width_square(false, 11);
+    let drawing_ml_15 = line_below_full_width_square(false, 15);
+    let vml_11 = line_below_full_width_square(true, 11);
+    let vml_15 = line_below_full_width_square(true, 15);
+    assert_eq!(drawing_ml_11, drawing_ml_15);
+    assert!(drawing_ml_11 > pt(104) && drawing_ml_11 < pt(118));
+    assert_eq!(vml_11, vml_15);
+    assert!(vml_11 > drawing_ml_11 + pt(5));
 }
 
 #[test]

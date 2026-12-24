@@ -790,15 +790,14 @@ impl Layout<'_> {
             }) => {
                 // Lines flow beside the bounds of a wrap polygon, but a line without room
                 // beside the drawing goes below its box, or beside a tight or through wrap
-                // where the target puts it, as also beside a square wrap before the mode in
-                // which square wraps put the line below the box.
+                // where the target puts it, as also beside the square wrap of a VML shape.
                 let has_polygon = polygon.is_some();
                 let line_steps = match polygon {
                     Some(polygon) => {
                         decisions::stepped_lines(&self.context.quirks, polygon).is_some()
                     }
                     None => {
-                        !self.settings.mode_rules.square_wraps_put_lines_below()
+                        drawing.written_in == crate::floating::DrawingMarkup::Vml
                             && decisions::stepped_lines(&self.context.quirks, ()).is_some()
                     }
                 };
