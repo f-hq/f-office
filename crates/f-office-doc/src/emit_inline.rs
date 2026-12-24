@@ -841,7 +841,7 @@ fn emit_plain_segment(
     for &pc in seg {
         let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
         let props = doc.chpx.props_at(pc.fc, p_grp);
-        if cur_props.as_ref() != Some(&props) {
+        if cur_props.as_ref() != Some(&props) || doc.starts_text_object(pc) {
             if let Some(prev) = cur_props.take() {
                 flush_styled_run(xml, doc, &prev, &run_chars, para_istd, state, in_main_story);
                 run_chars.clear();
@@ -867,7 +867,8 @@ fn flush_styled_run(
     let mut rpr = String::new();
     let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
     emit_rpr(&mut rpr, props, &doc.fonts, &doc.styles, base);
-    let start = run_start(props);
+    let starts_object = chars.first().is_some_and(|&pc| doc.starts_text_object(pc));
+    let start = run_start(props, starts_object);
     let run = RunMarkup {
         start: &start,
         rpr: &rpr,
@@ -910,9 +911,14 @@ struct RunMarkup<'a> {
 
 /// The start tag of a styled run's `w:r`, with the revision IDs of its text as the
 /// attributes `w:rsidR`, `w:rsidRPr` and `w:rsidDel`, so that two
-/// runs of the same properties from different editing sessions stay two runs.
-fn run_start(props: &CharProps) -> String {
+/// runs of the same properties from different editing sessions stay two runs, and with the
+/// mark `to:start="1"` when `starts_object` says that the run starts a text object of Word's
+/// layout of the file (`crate::to_docx_for_layout`).
+fn run_start(props: &CharProps, starts_object: bool) -> String {
     let mut start = String::from("<w:r");
+    if starts_object {
+        start.push_str(" to:start=\"1\"");
+    }
     for (name, id) in [
         ("w:rsidR", props.rsid_text),
         ("w:rsidRPr", props.rsid_prop),

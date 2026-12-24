@@ -59,6 +59,13 @@ impl ChpxTable {
         (fc >= run.fc_start && fc < run.fc_end).then_some(run)
     }
 
+    /// Whether a character run starts at the byte offset `fc`.
+    pub(crate) fn starts_run(&self, fc: u32) -> bool {
+        self.runs
+            .binary_search_by_key(&fc, |run| run.fc_start)
+            .is_ok()
+    }
+
     /// Resolves [`CharProps`] at byte offset `fc`, optionally layering a piece `grpprl`.
     pub(crate) fn props_at(&self, fc: u32, piece_grpprl: Option<&[u8]>) -> CharProps {
         let mut props = CharProps::default();

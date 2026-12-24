@@ -28,10 +28,19 @@ use crate::sprm::{
 use crate::stories::{BookmarkEntry, CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
 use crate::table::CellBorders;
+use crate::text_objects::TextObjects;
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const REL_BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/// The declaration of the namespace of the mark `to:start="1"` that a conversion whose runs keep
+/// Word's text objects leaves on each run that starts one. It is F-Office's own, so the root
+/// also names it ignorable: a consumer that saves the part and gives it to Word, which does not
+/// know it, keeps a part that Word opens.
+const TEXT_OBJECT_NAMESPACE: &str = concat!(
+    " xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"",
+    " xmlns:to=\"urn:f-office:text-object\" mc:Ignorable=\"to\""
+);
 
 const ROOT_RELS_XML: &str = concat!(
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
@@ -68,9 +77,29 @@ pub(crate) struct DocModel {
     pub(crate) hdd_cp_base: u32,
     pub(crate) textboxes: Vec<TextboxStory>,
     pub(crate) hdr_textboxes: Vec<TextboxStory>,
+    /// Where Word starts text objects in the text when it lays the file out, for a conversion
+    /// whose runs keep them (`crate::to_docx_for_layout`); none for a plain conversion.
+    pub(crate) text_objects: Option<TextObjects>,
 }
 
 impl DocModel {
+    /// Whether Word starts a text object at the character `at` when it lays the file out, on a
+    /// conversion whose runs keep the text objects.
+    pub(crate) fn starts_text_object(&self, at: PieceChar) -> bool {
+        self.text_objects
+            .as_ref()
+            .is_some_and(|objects| objects.starts_at(&self.chpx, at))
+    }
+
+    /// The namespace declaration that a part's root element carries on a conversion whose runs
+    /// keep the text objects, for the mark of each run that starts one.
+    pub(crate) const fn text_object_namespace(&self) -> &'static str {
+        if self.text_objects.is_some() {
+            TEXT_OBJECT_NAMESPACE
+        } else {
+            ""
+        }
+    }
     /// Looks up the `[MS-DOC]` numeric field type (`flt`) for a `0x13` field-begin `CP`.
     pub(crate) fn field_type_at(&self, cp: u32) -> Option<u8> {
         self.field_types
@@ -467,7 +496,8 @@ fn build_document_xml(doc: &DocModel, state: &mut EmitState) -> String {
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(
         xml,
-        "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:body>"
+        "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}><w:body>",
+        doc.text_object_namespace()
     );
 
     let paras = split_story_paragraphs(doc, &doc.chars, true);
@@ -498,7 +528,11 @@ fn build_story_part_xml(
 ) -> String {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     let paras = split_story_paragraphs(doc, chars, false);
     state.field_stack.clear();
     emit_block_sequence(&mut xml, doc, &paras, state, false);
@@ -518,7 +552,11 @@ fn build_notes_xml(
 ) -> Result<String, Error> {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     let _ = write!(
         xml,
         "<{item_tag} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></{item_tag}>\
@@ -556,7 +594,11 @@ fn build_comments_xml(
 ) -> Result<String, Error> {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
-    let _ = write!(xml, "<w:comments xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<w:comments xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"{}>",
+        doc.text_object_namespace()
+    );
     for c in comments {
         let chars = doc
             .pieces

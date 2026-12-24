@@ -89,6 +89,7 @@ pub(crate) struct ReaderSettings {
     section_end_foot: SectionEndFoot,
     markup: Markup,
     markup_mode: Option<crate::revisions::MarkupMode>,
+    text_store: crate::TextStore,
     list_levels: ListLevels,
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
@@ -145,6 +146,7 @@ impl ReaderSettings {
             section_end_foot: quirks.section_end_foot,
             markup: quirks.markup,
             markup_mode: None,
+            text_store: crate::TextStore::Markup,
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
@@ -579,6 +581,17 @@ impl ReaderSettings {
     pub(crate) const fn with_markup_mode(mut self, mode: crate::revisions::MarkupMode) -> Self {
         self.markup_mode = Some(mode);
         self
+    }
+
+    /// These settings for a document whose text `store` holds.
+    pub(crate) const fn with_text_store(mut self, store: crate::TextStore) -> Self {
+        self.text_store = store;
+        self
+    }
+
+    /// What holds the document's text.
+    pub(crate) const fn text_store(self) -> crate::TextStore {
+        self.text_store
     }
 
     /// Resolves the active [`crate::revisions::MarkupMode`], defaulting to the target profile's `Markup` quirk

@@ -290,6 +290,7 @@ impl TabPrefix {
     /// Whether text in `run` with resolved `props` continues this tab's text piece at offset 1.
     fn matches(&self, props: &RunProps, run: &Run, reading: RevisionReading) -> bool {
         !run.starts_buffer
+            && !run.starts_object
             && self.props.joins(props)
             && self.revisions == reading.read(run.revisions)
             && self.record == run.record
@@ -557,11 +558,14 @@ impl Pending {
     /// Adds the text `text` of the run `run`, which draws with the same properties, and which
     /// is `first` when the text starts the run. Runs with the same properties, revision IDs and
     /// run records, an accepted insertion among them, are one text object, unless the run
-    /// starts a text buffer. Text after a field mark starts a text object, also inside a run;
-    /// it is still measured with the text before it.
+    /// starts a text buffer or a text object of its own. Text after a field mark starts a text
+    /// object, also inside a run; it is still measured with the text before it.
     fn join(&mut self, text: &str, run: &Run, first: bool) {
         let revisions = self.reading.read(run.revisions);
-        let new_run = run.starts_buffer || self.revisions != revisions || self.record != run.record;
+        let new_run = run.starts_buffer
+            || run.starts_object
+            || self.revisions != revisions
+            || self.record != run.record;
         let after_mark = std::mem::take(&mut self.field_mark);
         if after_mark || (first && new_run) {
             self.starts.push(self.text.len());
@@ -5549,6 +5553,21 @@ mod tests {
         pending.join("ef", &buffer, true);
         pending.join("g", &buffer, false);
         assert_eq!(pending.buffer_starts, [0, 4]);
+        assert_eq!(pending.starts, [4]);
+    }
+
+    #[test]
+    fn starts_a_text_object_at_each_run_that_the_conversion_marks() {
+        let run = Run::default();
+        let object = Run {
+            starts_object: true,
+            ..Run::default()
+        };
+        let mut pending = Pending::new(&RunProps::default(), "ab", (&object, 0));
+        pending.join("cd", &run, true);
+        pending.join("ef", &object, true);
+        pending.join("g", &object, false);
+        assert!(pending.buffer_starts.is_empty());
         assert_eq!(pending.starts, [4]);
     }
 

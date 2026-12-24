@@ -6,7 +6,7 @@ use f_office_opc::{Limits, Package};
 use crate::builder::{
     ChpxSpec, DocBuilder, ExtraStories, PapxSpec, PieceEncoding, PieceSpec, SectionSpec,
 };
-use crate::to_docx;
+use crate::{to_docx, to_docx_for_layout};
 
 fn read_part(docx: &[u8], name: &str) -> Result<String, String> {
     let pkg = Package::open(docx, &Limits::default()).map_err(|e| e.to_string())?;
@@ -649,5 +649,100 @@ fn keeps_revision_save_ids_of_runs_on_their_runs() -> Result<(), String> {
         doc_xml.contains(expected),
         "missing {expected} in {doc_xml}"
     );
+    Ok(())
+}
+
+/// A builder of the text `pieces`, each 8-bit, with the character runs `runs` of no properties,
+/// given by their first and end characters.
+fn plain_runs(pieces: &[&[u8]], runs: &[(u32, u32)]) -> DocBuilder {
+    let mut b = DocBuilder::default();
+    for piece in pieces {
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(piece.to_vec()),
+            prc_grpprl: None,
+        });
+    }
+    b.chpx_runs = runs
+        .iter()
+        .map(|&(rel_start, rel_end)| ChpxSpec {
+            rel_start,
+            rel_end,
+            grpprl: Vec::new(),
+        })
+        .collect();
+    let end = runs.last().map_or(0, |&(_, end)| end);
+    b.sections = vec![SectionSpec {
+        cp_end: end,
+        grpprl: Vec::new(),
+    }];
+    b
+}
+
+#[test]
+fn marks_each_run_that_starts_a_text_object_only_for_the_layout() -> Result<(), String> {
+    // "abc" and "def\r" are two pieces; the character runs "ab" and "cdef\r" have the same
+    // properties. Word starts a text object at each run and at the second piece.
+    let bytes = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]).build();
+    let none = |parts: &[usize]| vec![false; parts.len()];
+    let laid = read_part(
+        &to_docx_for_layout(&bytes, &none).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    let expected = "<w:r to:start=\"1\"><w:t xml:space=\"preserve\">ab</w:t></w:r>\
+         <w:r to:start=\"1\"><w:t xml:space=\"preserve\">c</w:t></w:r>\
+         <w:r to:start=\"1\"><w:t xml:space=\"preserve\">def</w:t></w:r>";
+    assert!(laid.contains(expected), "missing {expected} in {laid}");
+    assert!(
+        laid.contains("xmlns:to=\"urn:f-office:text-object\" mc:Ignorable=\"to\""),
+        "{laid}"
+    );
+    // A plain conversion keeps one run and no mark.
+    let plain = read_part(
+        &to_docx(&bytes).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    assert!(
+        plain.contains("<w:r><w:t xml:space=\"preserve\">abcdef</w:t></w:r>"),
+        "{plain}"
+    );
+    assert!(!plain.contains("to:"), "{plain}");
+    Ok(())
+}
+
+#[test]
+fn marks_the_page_parts_that_start_text_buffers() -> Result<(), String> {
+    // 600 characters in one run cross a page of the stream: each page part that the rule of
+    // the buffers starts takes a text object of its own.
+    let text = [vec![b'a'; 600], vec![b'\r']].concat();
+    let bytes = plain_runs(&[&text], &[(0, 601)]).build();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let all = |parts: &[usize]| {
+        if !parts.is_empty() {
+            seen.borrow_mut().push(parts.to_vec());
+        }
+        vec![true; parts.len()]
+    };
+    let laid = read_part(
+        &to_docx_for_layout(&bytes, &all).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    let seen = seen.into_inner();
+    let [parts] = seen.as_slice() else {
+        return Err(format!("one story with text, not {seen:?}"));
+    };
+    assert_eq!(parts.iter().sum::<usize>(), 601);
+    assert!(parts.len() >= 2, "{parts:?}");
+    let runs: Vec<usize> = laid
+        .split("<w:r to:start=\"1\"><w:t xml:space=\"preserve\">")
+        .skip(1)
+        .map(|run| run.find('<').unwrap_or(0))
+        .collect();
+    // The last part ends with the paragraph mark, which is no run.
+    let mut expected = parts.clone();
+    if let Some(last) = expected.last_mut() {
+        *last -= 1;
+    }
+    expected.retain(|&length| length > 0);
+    assert_eq!(runs, expected, "{laid}");
     Ok(())
 }

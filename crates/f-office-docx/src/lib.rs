@@ -732,6 +732,38 @@ pub struct Options {
     /// (`f_office::Options::hyphenation_patterns`). The default holds the languages that the
     /// build embeds.
     pub hyphenation_patterns: HyphenationPatterns,
+    /// What holds the package's text: its markup, the default, or the pages of the binary Word
+    /// file that the package converts for the layout, which `f_office::Document::open` sets for
+    /// such a file.
+    pub text_store: TextStore,
+}
+
+/// What holds a document's text, which decides where Word starts the text objects of its runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextStore {
+    /// The package's markup. Word gathers the text of the runs in text buffers of 512
+    /// characters, and joins two runs into one text object where neither starts a buffer and
+    /// their properties, revision IDs and run records are equal.
+    #[default]
+    Markup,
+    /// The pages of a binary Word file (`.doc`) that the package converts for the layout:
+    /// each run that starts a text object carries the mark `start="1"` in the namespace
+    /// `urn:f-office:text-object`, and a run without it continues the text object of the run
+    /// before it. Word gathers the file's text in text buffers of its page parts
+    /// ([`page_part_buffers`]), and no run starts a buffer of the markup.
+    BinaryPages,
+}
+
+/// Which of the page parts of a story of a binary Word file, given by their lengths in
+/// characters in their order, start a text buffer: Word gathers the parts in buffers of 512
+/// characters, and a part that does not fit in the rest of a buffer starts a new one, and with
+/// it a text object. A page part is the text of one piece that lies in one 512-byte page of the
+/// file's `WordDocument` stream, so none is longer than a buffer; the first part of a story
+/// starts with an empty buffer.
+#[must_use]
+pub fn page_part_buffers(parts: &[usize]) -> Vec<bool> {
+    buffers::page_part_buffers(parts)
 }
 
 /// Lays out a DOCX package into pages with the fonts `fonts` and the pictures of the art page
@@ -971,7 +1003,9 @@ impl ParsedDocx {
         // The one source of paragraph IDs of the document, which every part reader takes.
         let paragraph_ids = ParagraphIds::default();
         let (quirks, device, reader, zone_minutes) = quirks_and_device(profile)?;
-        let reader = reader.with_markup_mode(options.markup_mode);
+        let reader = reader
+            .with_markup_mode(options.markup_mode)
+            .with_text_store(options.text_store);
         let device = device.with_device_places(options.device_places);
         let main = package.main_document().map_err(Error::Package)?;
         let relationships = parts::relationships(package, &main, &mut warnings)?;
@@ -1270,6 +1304,7 @@ impl Default for Options {
             device_places: false,
             markup_mode: MarkupMode::NoMarkup,
             hyphenation_patterns: HyphenationPatterns::embedded(),
+            text_store: TextStore::Markup,
         }
     }
 }

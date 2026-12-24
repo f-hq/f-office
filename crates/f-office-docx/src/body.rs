@@ -1105,6 +1105,13 @@ pub struct Run {
     pub revisions: [Option<u32>; 4],
     /// Whether the run starts a text buffer (`crate::buffers::mark`).
     pub starts_buffer: bool,
+    /// Whether the run starts a text object of its own: in a document whose text the pages of a
+    /// binary Word file hold ([`crate::TextStore::BinaryPages`]), each run that the file's
+    /// conversion marks, at the first character of a character run of the file, of a piece or
+    /// of a page part that starts a text buffer. Such a document has no other text objects of
+    /// runs: its runs start no text buffers of the markup, and a run without the mark continues
+    /// the text object of the run before it.
+    pub starts_object: bool,
     /// The characters of Word's text that the run holds before its content and that no page
     /// shows, which count only in the text buffers.
     pub buffer_only: BufferOnly,
@@ -1320,6 +1327,7 @@ impl Run {
             content,
             revisions: self.revisions,
             starts_buffer: false,
+            starts_object: false,
             buffer_only: BufferOnly::default(),
             record: self.record.clone(),
             code_format: None,
