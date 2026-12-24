@@ -1036,7 +1036,8 @@ impl Layout<'_> {
     /// category axis' face, with a line as tall as the largest top and the largest descent of
     /// the labels. A label of Arabic or Hebrew letters gives the top and the descent of the
     /// faces that draw it ([`ChartText::heights`]), and every other label those of `lines`. The
-    /// top of `lines`, from which the gaps around the row come, stays. Without such a label the
+    /// top of `lines`, from which the gaps around the row come, stays. The lines of wrapped labels
+    /// step by the same height, without the leading of the axis' face. Without such a label the
     /// row has the lines of the face.
     pub(super) fn category_row(
         &mut self,
@@ -1068,7 +1069,7 @@ impl Layout<'_> {
         let (top, descent) = row?;
         Some(LabelLines {
             line: top + descent,
-            single_line: lines.single_line.max(top + descent),
+            single_line: top + descent,
             ..lines
         })
     }

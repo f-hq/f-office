@@ -6456,6 +6456,27 @@ fn steps_wrapped_category_labels_by_the_single_line() {
 }
 
 #[test]
+fn steps_wrapped_arabic_labels_by_the_height_of_the_faces_that_draw_them() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = long_last_columns(20, 'm', false);
+            let axis = layout.label_lines(&chart).unwrap();
+            // The axis' face with external leading, which an Arabic row does not take over.
+            let axis = super::LabelLines {
+                single_line: axis.line + points(3),
+                ..axis
+            };
+            let latin = layout.category_row(&chart, axis).unwrap();
+            assert_eq!(latin.single_line, axis.single_line);
+            chart.category_names = Some(vec!["\u{0627}\u{0628}".to_owned(); 6]);
+            let arabic = layout.category_row(&chart, axis).unwrap();
+            assert_eq!(arabic.single_line, arabic.line);
+        },
+    );
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
