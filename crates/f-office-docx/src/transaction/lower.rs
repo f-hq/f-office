@@ -87,7 +87,10 @@ const fn is_tracked(edit: &Edit) -> bool {
 /// Whether the edit `edit` has a tracked form, which it takes while the document tracks its
 /// changes.
 const fn has_tracked_form(edit: &Edit) -> bool {
-    matches!(edit, Edit::ReplaceText { .. })
+    matches!(
+        edit,
+        Edit::ReplaceText { .. } | Edit::SplitParagraph { .. } | Edit::MergeParagraphs { .. }
+    )
 }
 
 /// The text of the paragraph `paragraph` of `part` in the markup mode `markup`.
@@ -992,6 +995,9 @@ impl<'d> Work<'d> {
         }
         check_unlocked(&self.part, first)?;
         check_unlocked(&self.part, second)?;
+        if self.tracks() {
+            return self.merge_tracked(first, second).map(|(caret, _)| caret);
+        }
         let length = self.text_map(first)?.text().len();
         self.join(first, second)?;
         Ok(EditPosition::new(first, length, Affinity::Before))
@@ -1091,6 +1097,12 @@ impl<'d> Work<'d> {
         check_range(&map, &(at.offset..at.offset))?;
         self.check_unjoined(at.paragraph)?;
         check_unlocked(&self.part, at.paragraph)?;
+        if self.tracks() {
+            if is_empty(&map) && self.list_level(at.paragraph).is_some() {
+                return Err(Refusal::UntrackedEdit);
+            }
+            return self.split_tracked(at);
+        }
         if is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
             return Ok(at);
         }

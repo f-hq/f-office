@@ -153,7 +153,7 @@ pub(crate) fn mark_inserted_paragraph<T: MarkupTree, E: From<TrackFault>>(
     let mark_xml = format!("<{w}:ins {}/>", track_attrs(&w, mark_id, stamp));
     let (open_tag, close_tag) = tags(tree, para, &w, "p");
     let ppr_xml = match child(tree, para, "pPr") {
-        Some(ppr) => inject_para_rpr_mark(tree, ppr, &w, "ins", &mark_xml),
+        Some(ppr) => paragraph_properties_marked(tree, ppr, &w, "ins", &mark_xml),
         None => format!("<{w}:pPr><{w}:rPr>{mark_xml}</{w}:rPr></{w}:pPr>"),
     };
     let children: Vec<T::Node> = tree
@@ -352,7 +352,7 @@ pub(crate) fn mark_deleted_paragraph<T: MarkupTree, E: From<TrackFault>>(
     let mark_xml = format!("<{w}:del {}/>", track_attrs(&w, mark_id, stamp));
     let (open_tag, close_tag) = tags(tree, para, &w, "p");
     let ppr_xml = match child(tree, para, "pPr") {
-        Some(ppr) => inject_para_rpr_mark(tree, ppr, &w, "del", &mark_xml),
+        Some(ppr) => paragraph_properties_marked(tree, ppr, &w, "del", &mark_xml),
         None => format!("<{w}:pPr><{w}:rPr>{mark_xml}</{w}:rPr></{w}:pPr>"),
     };
     let mut out = format!("{open_tag}{ppr_xml}");
@@ -544,7 +544,7 @@ fn convert_run_to_deleted<T: MarkupTree>(tree: &T, run: T::Node, w: &str) -> Str
 
 /// The paragraph properties `ppr` with the mark `mark_xml` of the paragraph mark (`kind`
 /// `"ins"` or `"del"`) in their `w:rPr`, in the order of ECMA-376 `CT_PPr` and `CT_ParaRPr`.
-fn inject_para_rpr_mark<T: MarkupTree>(
+pub(crate) fn paragraph_properties_marked<T: MarkupTree>(
     tree: &T,
     ppr: T::Node,
     w: &str,
