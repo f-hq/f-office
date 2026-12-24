@@ -834,6 +834,8 @@ fn callback_code(line: &str, state: &Secret) -> Option<SignInCode> {
 }
 
 #[cfg(test)]
+pub(crate) mod mock_room;
+#[cfg(test)]
 pub(crate) mod mock_site;
 
 #[cfg(test)]

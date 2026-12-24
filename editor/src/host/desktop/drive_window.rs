@@ -19,6 +19,12 @@
 //! A window keeps no token: each call asks the account for the session of the moment. When the
 //! person signs out, or the site ends the session, every Drive window stops at once and keeps its
 //! document, with its unsaved edits, as a new document of this computer.
+//!
+//! A Drive window also joins its file's live room ([`room`]), which shows the other people in the
+//! document and gives the person's role: a role below editor stops the saves, and a person who
+//! loses access to the file leaves Drive as at a sign-out.
+
+mod room;
 
 use std::time::Duration;
 
@@ -231,6 +237,11 @@ pub(super) struct DriveBinding {
     after_save: AfterSave,
     /// The saves on `file` that failed, oldest first: the site may keep one of them.
     unanswered: Vec<UnansweredSave>,
+    /// What the save indicator says while the person's role on the file allows no edits, in the
+    /// app's language; the saves stop while it is there.
+    view_only: Option<String>,
+    /// The file's live room, which ends with the binding.
+    room: Option<room::LiveRoom>,
     /// The loop that asks the site about newer versions, which ends with the binding.
     _checks: Option<Task<()>>,
 }
@@ -248,6 +259,8 @@ impl DriveBinding {
             prompting: false,
             after_save: AfterSave::Stay,
             unanswered: Vec::new(),
+            view_only: None,
+            room: None,
             _checks: None,
         }
     }
@@ -300,13 +313,15 @@ impl DesktopHost {
             return Some(SyncStatus::Saving);
         }
         let binding = self.drive.as_ref()?;
+        let unsaved = self.saves.is_dirty() || self.saves.saving().is_some();
         Some(match binding.state {
             SaveState::Failed | SaveState::Conflict => SyncStatus::NotSaved {
                 reason: binding.reason.clone(),
             },
-            SaveState::Going if self.saves.is_dirty() || self.saves.saving().is_some() => {
-                SyncStatus::Saving
-            }
+            SaveState::Going if unsaved && binding.view_only.is_some() => SyncStatus::NotSaved {
+                reason: binding.view_only.clone(),
+            },
+            SaveState::Going if unsaved => SyncStatus::Saving,
             SaveState::Going => SyncStatus::Saved,
         })
     }
@@ -330,7 +345,7 @@ impl DesktopHost {
     }
 
     /// Starts the loop that asks the site every [`DRIVE_CHECK_INTERVAL`] whether the window's
-    /// Drive file changed.
+    /// Drive file changed, and joins the file's live room.
     pub(super) fn start_drive_checks(
         &mut self,
         window: &mut Window,
@@ -352,11 +367,12 @@ impl DesktopHost {
         if let Some(binding) = self.drive.as_mut() {
             binding._checks = Some(checks);
         }
+        self.join_live_room(window, cx);
     }
 
     /// Hears an edit of a Drive window: an edit after a failed save makes the saves go on, and
-    /// the save follows a short time after the last edit. An edit during a conflict stays in the
-    /// window.
+    /// the save follows a short time after the last edit. An edit during a conflict, or while the
+    /// person's role allows no edits, stays in the window.
     pub(super) fn drive_edited(
         &mut self,
         view: &Entity<EditorView>,
@@ -365,6 +381,9 @@ impl DesktopHost {
         let Some(binding) = self.drive.as_mut() else {
             return;
         };
+        if binding.view_only.is_some() {
+            return;
+        }
         match binding.state {
             SaveState::Conflict => return,
             SaveState::Failed => {
@@ -383,7 +402,7 @@ impl DesktopHost {
     }
 
     /// Saves a Drive window now, as Save and Retry ask: a conflict opens its prompt, and a failed
-    /// save tries again.
+    /// save tries again. Nothing saves while the person's role allows no edits.
     pub(super) fn save_drive_now(
         &mut self,
         view: &Entity<EditorView>,
@@ -397,6 +416,9 @@ impl DesktopHost {
             self.prompt_drive_conflict(view, window, cx);
             return;
         }
+        if binding.view_only.is_some() {
+            return;
+        }
         binding.state = SaveState::Going;
         binding.reason = None;
         self.cancel_autosave_timer();
@@ -407,8 +429,8 @@ impl DesktopHost {
     /// Saves the document's newest revision to Drive, on the version on which the window's
     /// document stands, unless a conflict holds the saves; a save that comes while another runs
     /// follows it. Says whether a save runs now: one that this call started, or one that ran
-    /// already. None runs when nothing is unsaved, no session is there or the document cannot be
-    /// written.
+    /// already. None runs when nothing is unsaved, the person's role allows no edits, no session
+    /// is there or the document cannot be written.
     fn save_to_drive(
         &mut self,
         view: &Entity<EditorView>,
@@ -419,7 +441,7 @@ impl DesktopHost {
         let Some(binding) = self.drive.as_mut() else {
             return false;
         };
-        if binding.state == SaveState::Conflict {
+        if binding.state == SaveState::Conflict || binding.view_only.is_some() {
             return false;
         }
         if saving {
@@ -460,9 +482,10 @@ impl DesktopHost {
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
             let end = this.update(cx, |hosted, cx| {
-                hosted
-                    .host_mut()
-                    .saved_to_drive(&view, sent, outcome, token, cx)
+                let host = hosted.host_mut();
+                let end = host.saved_to_drive(&view, sent, outcome, token, cx);
+                host.room_moved(&view, cx);
+                end
             });
             if let Ok(end) = end {
                 cx.update(|cx| carry_out_save_end(&this, end, cx));
@@ -841,7 +864,7 @@ impl DesktopHost {
         if !unsaved {
             return Some(true);
         }
-        if binding.state != SaveState::Going {
+        if binding.state != SaveState::Going || binding.view_only.is_some() {
             return None;
         }
         self.cancel_autosave_timer();
@@ -865,7 +888,7 @@ impl DesktopHost {
         if self
             .drive
             .as_ref()
-            .is_none_or(|binding| binding.state != SaveState::Going)
+            .is_none_or(|binding| binding.state != SaveState::Going || binding.view_only.is_some())
         {
             return Err(rest);
         }
@@ -962,6 +985,8 @@ fn show_drive_version(
         binding.epoch += 1;
     }
     host.take_drive_name(&file.item.name, window);
+    let view = hosted.view().clone();
+    hosted.host_mut().room_moved(&view, cx);
 }
 
 /// Takes `file`, a newer version of the Drive file of the window `hosted`, as the window's failed
@@ -985,6 +1010,7 @@ fn take_unanswered_save(
     }
     host.take_drive_name(&file.item.name, window);
     host.save_to_drive(&view, cx);
+    host.room_moved(&view, cx);
 }
 
 /// Hears that a Drive call of the session `token` failed: a session that the site ended signs
@@ -1090,10 +1116,15 @@ pub(super) fn detach_drive_windows(cx: &mut App) {
         let mut stop_quit = false;
         for (_, hosted) in hosted_windows(cx) {
             hosted.update(cx, |hosted, cx| {
+                let view = hosted.view().clone();
                 let host = hosted.host_mut();
                 if let Some(binding) = host.drive.take() {
                     host.cancel_autosave_timer();
                     stop_quit |= matches!(binding.after_save, AfterSave::Quit(_));
+                    // The window leaves its file's live room, and with it the room's people.
+                    view.update(cx, |view, cx| {
+                        view.set_remote_presences(Vec::new(), true, cx)
+                    });
                     cx.notify();
                 }
             });
@@ -1150,10 +1181,10 @@ pub(in crate::host::desktop) mod tests {
     use crate::view::EditorView;
     use f_office_docs::editor::DocHost as _;
 
-    const PLAN: &str = "PlanPlanPlanPlanPlan01";
+    pub(in crate::host::desktop) const PLAN: &str = "PlanPlanPlanPlanPlan01";
 
     /// The longest real time that a step may take.
-    const WAIT: Duration = Duration::from_secs(10);
+    pub(in crate::host::desktop) const WAIT: Duration = Duration::from_secs(10);
 
     /// A Word file whose one paragraph is `text`.
     pub(in crate::host::desktop) fn docx(text: &str) -> Vec<u8> {
@@ -1176,7 +1207,10 @@ pub(in crate::host::desktop) mod tests {
     }
 
     /// A signed-in app on the mock site, and the browser that it opens pages in.
-    fn signed_in_app(cx: &mut TestAppContext, site: &MockSite) -> Arc<TempDesktopPlatform> {
+    pub(in crate::host::desktop) fn signed_in_app(
+        cx: &mut TestAppContext,
+        site: &MockSite,
+    ) -> Arc<TempDesktopPlatform> {
         cx.update(init_desktop_app);
         let platform = start(
             cx,
@@ -1226,10 +1260,13 @@ pub(in crate::host::desktop) mod tests {
         })
     }
 
-    /// Opens the Drive file `handle` from the Files panel and gives its window.
-    fn open_from_panel(cx: &mut TestAppContext, handle: &str) -> Win {
+    /// Opens the Drive file `handle` from the Files panel and gives its window, once the file's
+    /// live room greeted it.
+    pub(in crate::host::desktop) fn open_from_panel(cx: &mut TestAppContext, handle: &str) -> Win {
         cx.update(|cx| run_account_action(AccountAction::OpenDriveFile(handle.into()), cx));
-        wait_for(cx, WAIT, |cx| drive_window(cx, handle).is_some());
+        wait_for(cx, WAIT, |cx| {
+            drive_window(cx, handle).is_some_and(|win| win.hosted.read(cx).host().room_greeted())
+        });
         cx.read(|cx| drive_window(cx, handle))
             .expect("the Drive window")
     }
@@ -1320,7 +1357,7 @@ pub(in crate::host::desktop) mod tests {
     }
 
     /// Lets the time of `step` pass.
-    fn pass(cx: &mut TestAppContext, step: Duration) {
+    pub(in crate::host::desktop) fn pass(cx: &mut TestAppContext, step: Duration) {
         cx.executor().advance_clock(step);
         cx.run_until_parked();
     }

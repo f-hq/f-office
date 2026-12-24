@@ -5,7 +5,8 @@
 //! refusal of a save on an older one, uploads and renames. It keeps every request line and
 //! header so that a test can look for a secret in them. A test can also make the site keep a
 //! save and close its connection with no answer, as a line that breaks on the way back does, and
-//! run a step of its own when the site gets a sign-out.
+//! run a step of its own when the site gets a sign-out. Its Word files have live rooms
+//! ([`super::mock_room`]), which the site's user and the other people that a test adds join.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -16,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::mock_room::{self, MockRooms, RoomPerson};
 use super::{AppOrigin, DOCX_MIME, SessionToken, s256_challenge};
 
 /// The profile of the one user of the site.
@@ -23,6 +25,9 @@ pub(crate) const USER_NAME: &str = "Ada Lovelace";
 
 /// The address of that user.
 pub(crate) const USER_EMAIL: &str = "ada@example.com";
+
+/// The ID of that user.
+pub(crate) const USER_ID: &str = "user-1";
 
 /// A Drive item of the site: a folder when `mime` is empty, else a file.
 struct File {
@@ -81,6 +86,11 @@ struct SiteState {
     hang_ups: usize,
     /// The step that runs when the site gets a sign-out.
     on_logout: Option<LogoutHook>,
+    /// The other people of the rooms, by their session tokens.
+    room_people: HashMap<String, RoomPerson>,
+    /// The role of each person on the files, by user ID: `manager` for the site's user when a
+    /// test set none, and empty for a person with no access.
+    roles: HashMap<String, String>,
 }
 
 impl SiteState {
@@ -101,6 +111,27 @@ impl SiteState {
         );
     }
 
+    /// The person whose session `token` is, with their role of now.
+    fn room_person(&self, token: &str) -> Option<RoomPerson> {
+        let person = if self.sessions.contains(token) {
+            RoomPerson {
+                user_id: USER_ID.to_owned(),
+                name: Some(USER_NAME.to_owned()),
+                role: String::new(),
+            }
+        } else {
+            self.room_people.get(token)?.clone()
+        };
+        let role = self
+            .roles
+            .get(&person.user_id)
+            .map_or("manager", String::as_str);
+        Some(RoomPerson {
+            role: role.to_owned(),
+            ..person
+        })
+    }
+
     /// Makes `bytes` the next version of the file `handle`.
     fn change(&mut self, handle: &str, bytes: &[u8]) -> Option<&File> {
         let file = self.files.get_mut(handle)?;
@@ -115,6 +146,7 @@ impl SiteState {
 pub(crate) struct MockSite {
     addr: SocketAddr,
     state: Arc<Mutex<SiteState>>,
+    rooms: Arc<Mutex<MockRooms>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -126,17 +158,24 @@ impl MockSite {
         listener.set_nonblocking(true).expect("nonblocking");
         let addr = listener.local_addr().expect("address");
         let state = Arc::new(Mutex::new(SiteState::default()));
+        let rooms = Arc::new(Mutex::new(MockRooms::default()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (thread_state, thread_stop) = (Arc::clone(&state), Arc::clone(&stop));
+        let (thread_state, thread_rooms, thread_stop) =
+            (Arc::clone(&state), Arc::clone(&rooms), Arc::clone(&stop));
         std::thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &thread_state),
+                    Ok((stream, _)) => serve(stream, &thread_state, &thread_rooms),
                     Err(_) => std::thread::sleep(Duration::from_millis(5)),
                 }
             }
         });
-        Self { addr, state, stop }
+        Self {
+            addr,
+            state,
+            rooms,
+            stop,
+        }
     }
 
     /// The site's origin.
@@ -187,8 +226,64 @@ impl MockSite {
     /// Changes the file `handle` as someone else does, such as the web app or an agent: its
     /// bytes become a new version.
     pub(crate) fn change_file(&self, handle: &str, bytes: &[u8]) {
+        let seq = {
+            let mut state = self.state.lock().expect("lock");
+            state.change(handle, bytes).expect("a file of the site").seq
+        };
+        self.rooms.lock().expect("lock").version(handle, seq);
+    }
+
+    /// Adds a person other than the site's user, who joins the rooms with the role `role` and
+    /// the session that this gives.
+    pub(crate) fn add_room_person(&self, user_id: &str, name: &str, role: &str) -> SessionToken {
         let mut state = self.state.lock().expect("lock");
-        state.change(handle, bytes).expect("a file of the site");
+        state.made += 1;
+        let token = format!("fo_sess_{:0>43}", state.made);
+        let person = RoomPerson {
+            user_id: user_id.to_owned(),
+            name: Some(name.to_owned()),
+            role: String::new(),
+        };
+        state.room_people.insert(token.clone(), person);
+        state.roles.insert(user_id.to_owned(), role.to_owned());
+        SessionToken::parse(&token).expect("token")
+    }
+
+    /// Gives the person `user_id` the role `role` on every file, as a change of sharing does:
+    /// their open sessions hear it.
+    pub(crate) fn set_room_role(&self, user_id: &str, role: &str) {
+        self.state
+            .lock()
+            .expect("lock")
+            .roles
+            .insert(user_id.to_owned(), role.to_owned());
+        self.rooms.lock().expect("lock").set_role(user_id, role);
+    }
+
+    /// Takes away the access of the person `user_id`: their open sessions hear it, and their
+    /// joins are refused.
+    pub(crate) fn revoke_room_access(&self, user_id: &str) {
+        self.state
+            .lock()
+            .expect("lock")
+            .roles
+            .insert(user_id.to_owned(), String::new());
+        self.rooms.lock().expect("lock").revoke(user_id);
+    }
+
+    /// Breaks the room connections of the person `user_id`, as a lost network does.
+    pub(crate) fn break_room_connections(&self, user_id: &str) {
+        self.rooms.lock().expect("lock").break_connections(user_id);
+    }
+
+    /// The number of open room sessions of the person `user_id`.
+    pub(crate) fn room_sessions_of(&self, user_id: &str) -> usize {
+        self.rooms.lock().expect("lock").sessions_of(user_id)
+    }
+
+    /// The messages that the room sessions of the person `user_id` sent.
+    pub(crate) fn room_heard_from(&self, user_id: &str) -> Vec<Value> {
+        self.rooms.lock().expect("lock").heard_from_person(user_id)
     }
 
     /// Keeps each of the next `count` saves of a file, and closes its connection with no
@@ -251,8 +346,8 @@ impl Drop for MockSite {
     }
 }
 
-/// Reads one request and answers it.
-fn serve(stream: TcpStream, state: &Mutex<SiteState>) {
+/// Reads one request and answers it; a join of a file's live room goes to the room.
+fn serve(stream: TcpStream, state: &Mutex<SiteState>, rooms: &Arc<Mutex<MockRooms>>) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(&stream);
@@ -270,12 +365,72 @@ fn serve(stream: TcpStream, state: &Mutex<SiteState>) {
         }
         head.push_str(&line);
     }
+    if let Some(handle) = room_of(&head) {
+        let handle = handle.to_owned();
+        drop(reader);
+        serve_room(stream, &head, &handle, state, rooms);
+        return;
+    }
     let mut body = vec![0_u8; length];
     let _ = reader.read_exact(&mut body);
     let answer = route(&head, &body, state);
+    if let Some((handle, seq)) = &answer.changed {
+        rooms.lock().expect("lock").version(handle, *seq);
+    }
     if answer.hang_up {
         return;
     }
+    write_answer(stream, &answer);
+}
+
+/// The file whose live room the request `head` joins: a WebSocket upgrade of
+/// `GET /api/files/<handle>/ws`.
+fn room_of(head: &str) -> Option<&str> {
+    let target = head.strip_prefix("GET ")?.split_ascii_whitespace().next()?;
+    let handle = target.strip_prefix("/api/files/")?.strip_suffix("/ws")?;
+    header(head, "upgrade")
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+        .then_some(handle)
+}
+
+/// Answers the join of the live room of the file `handle`: the room takes a person with a role
+/// on a Word file, and the site refuses the others as the site's room does.
+fn serve_room(
+    stream: TcpStream,
+    head: &str,
+    handle: &str,
+    state: &Mutex<SiteState>,
+    rooms: &Arc<Mutex<MockRooms>>,
+) {
+    let joined = {
+        let mut state = state.lock().expect("lock");
+        state.heads.push(head.to_owned());
+        let person = header(head, "authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .and_then(|token| state.room_person(token));
+        match (person, state.files.get(handle)) {
+            (None, _) => Err(("401 Unauthorized", "no_session")),
+            (_, None) => Err(("404 Not Found", "not_found")),
+            (Some(person), _) if person.role.is_empty() => Err(("403 Forbidden", "no_access")),
+            (Some(_), Some(file)) if file.mime != DOCX_MIME => {
+                Err(("400 Bad Request", "not_a_word_file"))
+            }
+            (Some(person), Some(file)) => Ok((person, file.seq)),
+        }
+    };
+    match joined {
+        Ok((person, seq)) => {
+            let key = header(head, "sec-websocket-key").unwrap_or_default();
+            mock_room::join(rooms, stream, key, handle, person, seq);
+        }
+        Err((status, error)) => {
+            write_answer(stream, &json_answer(status, &json!({ "error": error })))
+        }
+    }
+}
+
+/// Writes `answer` on `stream`.
+fn write_answer(stream: TcpStream, answer: &Answer) {
     let mut stream = stream;
     let seq = answer
         .seq
@@ -301,6 +456,8 @@ struct Answer {
     seq: Option<u64>,
     /// Whether the site closes the connection with no answer.
     hang_up: bool,
+    /// The file that the request changed, with its new version, which its room hears.
+    changed: Option<(String, u64)>,
 }
 
 /// A JSON answer.
@@ -311,6 +468,7 @@ fn json_answer(status: &'static str, value: &Value) -> Answer {
         body: value.to_string().into_bytes(),
         seq: None,
         hang_up: false,
+        changed: None,
     }
 }
 
@@ -405,6 +563,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                     view["seq"] = Value::from(file.seq);
                     Answer {
                         hang_up,
+                        changed: Some((handle.to_owned(), file.seq)),
                         ..json_answer("200 OK", &view)
                     }
                 }
@@ -435,6 +594,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                     body: file.bytes.clone(),
                     seq: Some(file.seq),
                     hang_up: false,
+                    changed: None,
                 },
                 Some(file) => json_answer("200 OK", &file.view(handle)),
             }

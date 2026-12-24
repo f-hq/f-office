@@ -121,6 +121,9 @@ pub enum AccountNotice {
     NotKept,
     /// F-Office could not save a document to Drive as a new file.
     NotUploaded,
+    /// The person lost access to a Drive file that a window showed, which keeps its document as
+    /// a document of this computer.
+    AccessEnded,
 }
 
 impl AccountNotice {
@@ -136,6 +139,7 @@ impl AccountNotice {
             AccountNotice::FileUnavailable => MessageKey::EditorAccountNoticeFileUnavailable,
             AccountNotice::NotWordFile => MessageKey::EditorAccountNoticeNotWordFile,
             AccountNotice::NotUploaded => MessageKey::EditorAccountNoticeNotUploaded,
+            AccountNotice::AccessEnded => MessageKey::EditorAccountNoticeAccessEnded,
             AccountNotice::NotKept => MessageKey::EditorAccountNoticeNotKept,
         }
     }

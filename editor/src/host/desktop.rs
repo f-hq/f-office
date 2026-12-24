@@ -31,6 +31,7 @@ pub mod drive_window;
 pub mod http;
 pub mod ipc;
 pub mod keychain;
+pub mod live_room;
 pub mod local_socket;
 pub mod platform;
 pub mod print;
@@ -127,6 +128,7 @@ use crate::export::{
     outcome_of,
 };
 use crate::latency::now_ms;
+use crate::presence::LocalPresence;
 use crate::view::EditorView;
 
 /// Polling cadence for detecting external edits made to the open `.docx` on disk (for example
@@ -461,6 +463,9 @@ pub struct DesktopHost {
     drive: Option<DriveBinding>,
     /// Whether the document uploads to Drive now, as a new Word file.
     uploading_to_drive: bool,
+    /// What the reader's session shares that the view last gave: its selection and the first
+    /// line of its view, which a Drive window sends to its file's live room.
+    local_presence: Option<LocalPresence>,
 }
 
 /// Builds the desktop app's [`ChromeConfig`] with the unified title bar, in-app Documents panel,
@@ -561,6 +566,7 @@ impl DesktopHost {
             on_first_frame: None,
             drive: None,
             uploading_to_drive: false,
+            local_presence: None,
         }
     }
 
@@ -2604,6 +2610,15 @@ impl AppHost for DesktopHost {
         false
     }
 
+    /// A Drive window shares the reader's selection and view in its file's live room.
+    fn hears_presence(&self) -> bool {
+        self.drive.is_some()
+    }
+
+    fn presence_changed(&mut self, presence: &LocalPresence) {
+        self.local_presence_changed(*presence);
+    }
+
     fn first_frame(&mut self) {
         if let Some(callback) = self.on_first_frame.take() {
             callback();
@@ -2634,6 +2649,7 @@ impl AppHost for DesktopHost {
     ) {
         if self.drive.is_some() {
             self.drive_edited(view, cx);
+            self.room_moved(view, cx);
             return;
         }
         if self.autosave.on_edit(self.path.is_some()) == AutoSaveEditAction::ScheduleDebounce {
