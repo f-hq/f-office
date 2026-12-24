@@ -426,7 +426,7 @@ impl EditorShell {
             .filter(|item| item.menu == menu)
             .map(|item| MenuEntry {
                 command: Command::Custom(item.id.clone()),
-                label: item.label.clone(),
+                label: item.localized_label(cx),
                 path: &[],
                 top_group: CUSTOM_GROUP,
                 group: 0,

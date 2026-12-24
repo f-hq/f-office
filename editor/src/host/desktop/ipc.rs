@@ -104,9 +104,6 @@ const CLOUD_HANDLE_LEN: usize = 22;
 /// The fewest and most characters of a sign-in's `state` in a callback link.
 const STATE_LEN: std::ops::RangeInclusive<usize> = 22..=128;
 
-/// The most characters of a one-time sign-in code in a callback link.
-const MAX_CODE_LEN: usize = 256;
-
 /// Whether `value` holds only the characters of base64url without padding.
 pub(crate) fn is_base64url(value: &str) -> bool {
     value
@@ -218,7 +215,9 @@ fn parse_auth_callback(query: &str) -> Option<DeepLink> {
         *slot = Some(percent_decode(value)?);
     }
     let (code, state) = (code?, state?);
-    let code_ok = !code.is_empty() && code.len() <= MAX_CODE_LEN && is_base64url(&code);
+    let code_ok = !code.is_empty()
+        && code.len() <= crate::chrome::MAX_SIGN_IN_CODE_LEN
+        && is_base64url(&code);
     let state_ok = STATE_LEN.contains(&state.len()) && is_base64url(&state);
     (code_ok && state_ok).then_some(DeepLink::AuthCallback { code, state })
 }

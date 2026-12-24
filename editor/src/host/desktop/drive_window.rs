@@ -1104,7 +1104,7 @@ pub(super) fn detach_drive_windows(cx: &mut App) {
 }
 
 /// The id of the desktop's `File -> Save to Drive` menu item.
-pub const SAVE_TO_DRIVE_ITEM_ID: &str = "saveToDrive";
+pub use crate::chrome::SAVE_TO_DRIVE_ITEM_ID;
 
 /// Builds the desktop's `File -> Save to Drive` menu item.
 #[must_use]

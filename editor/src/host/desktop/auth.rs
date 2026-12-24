@@ -57,6 +57,10 @@ const SIGN_IN_CODE_PREFIX: &str = "fo_dcode_";
 /// The fewest and most base64url characters after a token's or a code's prefix.
 const SECRET_BODY_LEN: std::ops::RangeInclusive<usize> = 22..=128;
 
+const _: () = assert!(
+    SIGN_IN_CODE_PREFIX.len() + *SECRET_BODY_LEN.end() <= crate::chrome::MAX_SIGN_IN_CODE_LEN
+);
+
 /// The most bytes of a JSON answer of the API.
 const MAX_JSON_BYTES: usize = 256 * 1024;
 
@@ -175,6 +179,12 @@ pub(super) fn percent_encode(value: &str) -> String {
 pub struct Secret(String);
 
 impl Secret {
+    /// Parses `raw` (trimmed) as a secret starting with `prefix` and a valid base64url body.
+    fn parse_prefixed(raw: &str, prefix: &str) -> Option<Self> {
+        let raw = raw.trim();
+        has_secret_form(raw, prefix).then(|| Self(raw.to_owned()))
+    }
+
     /// The secret's value, for the one place that sends or stores it.
     #[must_use]
     pub fn expose(&self) -> &str {
@@ -196,8 +206,7 @@ impl SessionToken {
     /// Takes `raw` as a session token when it has the token's form.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
-        has_secret_form(raw, SESSION_TOKEN_PREFIX).then(|| Self(Secret(raw.to_owned())))
+        Secret::parse_prefixed(raw, SESSION_TOKEN_PREFIX).map(Self)
     }
 
     /// The token's value, for the one place that sends or stores it.
@@ -222,8 +231,7 @@ impl SignInCode {
     /// Takes `raw`, without the spaces around it, as a sign-in code when it has the code's form.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
-        has_secret_form(raw, SIGN_IN_CODE_PREFIX).then(|| Self(Secret(raw.to_owned())))
+        Secret::parse_prefixed(raw, SIGN_IN_CODE_PREFIX).map(Self)
     }
 
     /// The code's value, for the one request that sends it.

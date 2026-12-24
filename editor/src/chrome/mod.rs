@@ -45,7 +45,7 @@ pub use about_dialog::{
 };
 pub use account_popover::{
     AccountAction, AccountNotice, AccountProfile, AccountState, AccountStatus, DriveFolder,
-    pasted_code,
+    MAX_SIGN_IN_CODE_LEN, pasted_code,
 };
 
 use std::collections::BTreeMap;
@@ -120,6 +120,12 @@ pub struct ChromeConfig {
     custom_items: Vec<CustomItem>,
 }
 
+/// Custom desktop menu item id registered under `File -> Save to Drive`.
+pub const SAVE_TO_DRIVE_ITEM_ID: &str = "saveToDrive";
+
+/// Custom desktop menu item id registered under `Tools -> Compare documents…`.
+pub const COMPARE_DOCUMENTS_ITEM_ID: &str = "compareDocuments";
+
 /// A menu item that the page which embeds the editor adds at the end of a menu; the host carries
 /// it out ([`ChromeTarget::run_custom`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +138,23 @@ pub struct CustomItem {
     pub label: SharedString,
     /// Its key in GPUI's notation, such as `secondary-shift-m`, if it has one.
     pub key: Option<SharedString>,
+}
+
+impl CustomItem {
+    /// The item's label in the active locale when it names a built-in desktop menu item,
+    /// falling back to [`Self::label`] for host-defined items.
+    #[must_use]
+    pub fn localized_label(&self, cx: &App) -> SharedString {
+        let key = match self.id.as_ref() {
+            about_dialog::CHECK_FOR_UPDATES_ITEM_ID => {
+                crate::i18n::MessageKey::EditorMenuCheckForUpdates
+            }
+            SAVE_TO_DRIVE_ITEM_ID => crate::i18n::MessageKey::EditorMenuSaveToDrive,
+            COMPARE_DOCUMENTS_ITEM_ID => crate::i18n::MessageKey::EditorMenuCompareDocuments,
+            _ => return self.label.clone(),
+        };
+        crate::i18n::t(cx, key)
+    }
 }
 
 /// The chrome of the desktop app: every row, every command, no item of a page.

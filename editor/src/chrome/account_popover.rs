@@ -45,8 +45,8 @@ const AVATAR_LARGE: f32 = 36.0;
 /// The height of an item of the popover (f-office.org's 2.125rem).
 const ITEM_HEIGHT: f32 = 34.0;
 
-/// The longest sign-in code that the field takes, which is longer than any code of the site.
-const MAX_CODE_CHARS: usize = 256;
+/// The longest sign-in code accepted by the desktop sign-in flow (callback link or pasted code).
+pub const MAX_SIGN_IN_CODE_LEN: usize = 256;
 
 /// Who is signed in, as the site's profile names the person.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -199,12 +199,12 @@ impl fmt::Debug for AccountAction {
 }
 
 /// The code that a pasted text holds: the text without spaces at its ends, when it is one word
-/// of at most [`MAX_CODE_CHARS`] characters.
+/// of at most [`MAX_SIGN_IN_CODE_LEN`] characters.
 #[must_use]
 pub fn pasted_code(text: &str) -> Option<String> {
     let code = text.trim();
     (!code.is_empty()
-        && code.chars().count() <= MAX_CODE_CHARS
+        && code.chars().count() <= MAX_SIGN_IN_CODE_LEN
         && !code.chars().any(char::is_whitespace))
     .then(|| code.to_owned())
 }

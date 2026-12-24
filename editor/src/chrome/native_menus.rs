@@ -114,7 +114,7 @@ fn build_app_menu(
         let check_cmd = Command::Custom(check_item.id.clone());
         if available(&check_cmd) {
             items.push(MenuItem::action(
-                check_item.label.clone(),
+                check_item.localized_label(cx),
                 RunCommand(check_cmd),
             ));
         }
@@ -174,7 +174,7 @@ fn top_menu_entries(
         }
         entries.push(NativeEntry {
             command: Command::Custom(item.id.clone()),
-            label: item.label.clone(),
+            label: item.localized_label(cx),
             path: &[],
             top_group: CUSTOM_GROUP,
             group: 0,
