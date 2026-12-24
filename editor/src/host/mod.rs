@@ -1815,6 +1815,7 @@ mod tests {
             .add_item(CustomItem {
                 id: "compare".into(),
                 menu: TopMenu::Tools,
+                top_group: None,
                 label: "Compare with Word".into(),
                 key: None,
             })

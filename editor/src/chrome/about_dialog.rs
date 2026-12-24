@@ -1200,6 +1200,7 @@ mod tests {
                     .add_item(CustomItem {
                         id: SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID),
                         menu: TopMenu::Help,
+                        top_group: None,
                         label: SharedString::new_static("Check for updates…"),
                         key: None,
                     })
@@ -1208,6 +1209,7 @@ mod tests {
                     .add_item(CustomItem {
                         id: SharedString::new_static(WHATS_NEW_ITEM_ID),
                         menu: TopMenu::Help,
+                        top_group: None,
                         label: SharedString::new_static("What's New"),
                         key: None,
                     })

@@ -292,6 +292,7 @@ pub fn chrome_config(options: &JsValue) -> Result<ChromeConfig, String> {
         config.add_item(CustomItem {
             id: id.into(),
             menu,
+            top_group: None,
             label: label.into(),
             key: text("shortcut").map(SharedString::from),
         })?;

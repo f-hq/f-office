@@ -24,6 +24,7 @@ pub fn compare_documents_item() -> CustomItem {
     CustomItem {
         id: SharedString::new_static(COMPARE_DOCUMENTS_ITEM_ID),
         menu: TopMenu::Tools,
+        top_group: None,
         label: SharedString::new_static("Compare documents…"),
         key: None,
     }

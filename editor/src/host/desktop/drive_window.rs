@@ -326,6 +326,7 @@ impl DesktopHost {
         self.disk_watch = DiskWatchState::new(None);
         self.drive = Some(DriveBinding::new(file));
         self.start_drive_checks(window, cx);
+        crate::chrome::schedule_refresh_native_menus(cx);
     }
 
     /// Starts the loop that asks the site every [`DRIVE_CHECK_INTERVAL`] whether the window's
@@ -1112,6 +1113,7 @@ pub(super) fn save_to_drive_item() -> CustomItem {
     CustomItem {
         id: SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID),
         menu: TopMenu::File,
+        top_group: Some(1),
         label: SharedString::new_static("Save to Drive"),
         key: None,
     }

@@ -74,6 +74,8 @@ pub enum Icon {
     CloudSaved,
     /// Two arrows that go round in a circle: saving.
     CloudSaving,
+    /// A cloud with an upward arrow: save to Drive.
+    CloudUpload,
     /// A cloud with a cross: not saved.
     CloudError,
     /// A sun: the light theme, as the theme button of f-office.org draws it.
@@ -572,6 +574,17 @@ const CLOUD_SAVING: &[Shape] = &[round(&[
     L(15.5, 15.5),
 ])];
 
+const CLOUD_UPLOAD: &[Shape] = &[
+    CLOUD,
+    round(&[
+        M(12.0, 16.0),
+        L(12.0, 10.75),
+        M(9.5, 13.0),
+        L(12.0, 10.5),
+        L(14.5, 13.0),
+    ]),
+];
+
 const CLOUD_ERROR: &[Shape] = &[
     CLOUD,
     round(&[M(10.0, 11.5), L(14.0, 15.5), M(14.0, 11.5), L(10.0, 15.5)]),
@@ -717,7 +730,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 45] = [
+    pub const ALL: [Icon; 46] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -747,6 +760,7 @@ impl Icon {
         Icon::File,
         Icon::CloudSaved,
         Icon::CloudSaving,
+        Icon::CloudUpload,
         Icon::CloudError,
         Icon::Sun,
         Icon::Moon,
@@ -796,6 +810,7 @@ impl Icon {
             Icon::File => FILE,
             Icon::CloudSaved => CLOUD_SAVED,
             Icon::CloudSaving => CLOUD_SAVING,
+            Icon::CloudUpload => CLOUD_UPLOAD,
             Icon::CloudError => CLOUD_ERROR,
             Icon::Sun => SUN,
             Icon::Moon => MOON,

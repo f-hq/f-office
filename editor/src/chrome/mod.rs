@@ -134,6 +134,9 @@ pub struct CustomItem {
     pub id: SharedString,
     /// The menu that holds it.
     pub menu: TopMenu,
+    /// Optional top-level group within `menu` so the item can sit beside built-in commands.
+    /// `None` appends the item in the trailing custom group.
+    pub top_group: Option<u8>,
     /// Its name in the menu.
     pub label: SharedString,
     /// Its key in GPUI's notation, such as `secondary-shift-m`, if it has one.
@@ -1565,6 +1568,11 @@ fn icon_button(
         .child(icon.element(16.0, color))
 }
 
+/// Whether `Save to Drive` should be shown for `sync` (registered in `config` and still local).
+pub(super) fn show_save_to_drive(config: &ChromeConfig, sync: &SyncStatus) -> bool {
+    config.custom_item(SAVE_TO_DRIVE_ITEM_ID).is_some() && matches!(sync, SyncStatus::Local { .. })
+}
+
 /// Whether the chrome offers a command for a document view: the view or its host carries it out,
 /// the part of the chrome that it shows or changes is drawn, and the page does not hide it.
 fn available(target: &Target, command: &Command, cx: &App) -> bool {
@@ -1595,7 +1603,11 @@ fn available(target: &Target, command: &Command, cx: &App) -> bool {
             };
             collapsible && (target.supports)(command, cx)
         }
-        Command::Custom(id) => config.custom_item(id).is_some(),
+        Command::Custom(id) => {
+            config.custom_item(id).is_some()
+                && (id.as_ref() != SAVE_TO_DRIVE_ITEM_ID
+                    || matches!((target.state)(cx).sync, SyncStatus::Local { .. }))
+        }
         Command::Quit => {
             !browser_keys::KeyHost::current(cx).browser && (target.supports)(command, cx)
         }

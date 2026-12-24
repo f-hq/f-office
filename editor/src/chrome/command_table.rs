@@ -354,7 +354,7 @@ pub fn localized_command_label(
             E::OpenWordCount => t(cx, MessageKey::EditorCmdWordCount),
             E::OpenMenuSearch => t(cx, MessageKey::EditorCmdSearchMenus),
             E::OpenShortcuts => t(cx, MessageKey::CommonKeyboardShortcuts),
-            E::SaveNow => t(cx, MessageKey::EditorCmdSaveNow),
+            E::SaveNow => t(cx, MessageKey::CommonSave),
             E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
             _ => canonical.clone(),
         },
@@ -595,21 +595,25 @@ fn build_rows() -> Vec<CommandRow> {
         place: None,
     };
 
-    // The File menu of f-office.org's viewer, with Page setup before Print and Move to trash
-    // before Close, as in Google Docs.
+    // The File menu of f-office.org's viewer, with Save (and desktop Save to Drive) right after
+    // Open, Page setup before Print, and Move to trash before Close.
     r.at(File, &[], 0, 0);
     r.host(HostAction::NewDocument, "New", &[]);
     r.host(HostAction::OpenFile, "Open…", &["secondary-o"]);
+    r.at(File, &[], 1, 0);
+    r.editor("save", E::SaveNow, "Save", &["secondary-s"]);
+    r.at(File, &[], 2, 0);
     r.editor("rename", E::FocusTitle, "Rename", &[]);
     r.host(HostAction::DownloadDocx, "Download (.docx)", &[]);
-    r.at(File, &["Export"], 0, 0);
+    r.at(File, &["Export"], 2, 0);
     r.host(HostAction::ExportPdf, "PDF Document (.pdf)", &[]);
     r.host(HostAction::ExportDocx, "Microsoft Word (.docx)", &[]);
     r.host(HostAction::ExportText, "Plain Text (.txt)", &[]);
     r.host(HostAction::ExportMarkdown, "Markdown (.md)", &[]);
-    r.at(File, &[], 0, 0);
+    r.at(File, &[], 3, 0);
     r.editor("pageSetup", E::OpenPageSetup, "Page setup", &[]);
     r.host(HostAction::Print, "Print…", &["secondary-p"]);
+    r.at(File, &[], 4, 0);
     r.host(HostAction::MoveToTrash, "Move to trash", &[]);
     r.host(HostAction::CloseDocument, "Close", &[]);
 
@@ -979,7 +983,6 @@ fn build_rows() -> Vec<CommandRow> {
     // The header's buttons and keys without a menu item.
     r.nowhere();
     r.host(HostAction::Share, "Share", &[]);
-    r.editor("save", E::SaveNow, "Save now", &["secondary-s"]);
     r.editor(
         "lineBreak",
         E::InsertLineBreak,
@@ -1352,6 +1355,7 @@ mod tests {
             [
                 "New",
                 "Open…",
+                "Save",
                 "Rename",
                 "Download (.docx)",
                 "Page setup",

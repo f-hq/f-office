@@ -28,7 +28,10 @@ use super::command::Command;
 use super::command_table::{CONTEXT, RunCommand, label_for, theme_label_for};
 use super::connect_agent_popover::agent_live_dot_color;
 use super::icons::Icon;
-use super::{AboutDialogView, ChromeState, EditorShell, UpdatePillKind, tagged};
+use super::{
+    AboutDialogView, ChromeState, EditorShell, SAVE_TO_DRIVE_ITEM_ID, UpdatePillKind,
+    show_save_to_drive, tagged,
+};
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
 use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
@@ -405,6 +408,25 @@ impl EditorShell {
                 "titlebar-save",
                 self.titlebar_action_button("titlebar-save", Icon::Save, save, cx),
             ));
+        }
+
+        if show_save_to_drive(self.config(), &state.sync) {
+            let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+            let tooltip = t(cx, MessageKey::EditorMenuSaveToDrive);
+            let palette = ChromeTheme::palette(cx);
+            let btn = Button::new("titlebar-save-to-drive")
+                .ghost()
+                .p_0()
+                .size(px(size::BUTTON))
+                .rounded(ButtonRounded::Size(px(6.0)))
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(cmd.clone(), window, cx);
+                }))
+                .child(
+                    Icon::CloudUpload.element(size::UNIFIED_ICON, palette.muted_foreground.hsla()),
+                );
+            left = left.child(tagged("titlebar-save-to-drive", btn));
         }
 
         let print = Command::Host(HostAction::Print);
@@ -1004,13 +1026,23 @@ impl EditorShell {
                 .tooltip(tooltip)
                 .into_any_element();
         }
+        let clickable_local = show_save_to_drive(self.config(), sync);
         let (icon, text, tooltip, unsaved): (Icon, SharedString, SharedString, bool) = match sync {
-            SyncStatus::Local { path, modified } => (
-                Icon::File,
-                t(cx, MessageKey::EditorHeaderLocal),
-                local_tooltip(path.as_deref(), *modified, Catalog::global(cx)),
-                *modified,
-            ),
+            SyncStatus::Local { path, modified } => {
+                let local_tip = local_tooltip(path.as_deref(), *modified, Catalog::global(cx));
+                let tooltip = if clickable_local {
+                    let save_label = t(cx, MessageKey::EditorMenuSaveToDrive);
+                    format!("{local_tip} · {save_label}").into()
+                } else {
+                    local_tip
+                };
+                (
+                    Icon::File,
+                    t(cx, MessageKey::EditorHeaderLocal),
+                    tooltip,
+                    *modified,
+                )
+            }
             SyncStatus::Saved => (
                 Icon::CloudSaved,
                 t(cx, MessageKey::EditorHeaderDrive),
@@ -1056,6 +1088,18 @@ impl EditorShell {
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(icon.element(icon_size, muted))
             .child(text);
+        if clickable_local {
+            let hover_bg = palette.muted.hsla();
+            let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+            badge = badge
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_bg))
+                .active(move |style| style.bg(hover_bg))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(cmd.clone(), window, cx);
+                }));
+        }
         if compact {
             badge = badge.text_size(px(13.0));
         }
