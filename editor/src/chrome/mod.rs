@@ -15,6 +15,7 @@
 
 mod about_dialog;
 mod account_popover;
+mod avatar_stack;
 pub mod browser_keys;
 mod cached_bars;
 pub mod command;
@@ -66,6 +67,7 @@ use crate::contract::{
     CommandOutcome, EditRefusal, EditorCommand, EditorViewState, HostAction, HostCapabilities,
     PageSetup, Selection, SelectionFormat, SyncStatus, ThemeMode, UiDialog, WordCount,
 };
+use crate::presence::Avatar;
 use crate::theme::{self, ChromeTheme};
 use command::Command;
 use command_table::{
@@ -468,6 +470,20 @@ pub struct ChromeState {
     pub link_bounds: Option<Bounds<Pixels>>,
     /// The last change that the document refused, which the toast shows.
     pub refusal: Option<EditRefusal>,
+    /// The other people in the document, in the order in which they came, for the avatar
+    /// stack.
+    pub collaborators: Vec<Avatar>,
+    /// The person whom the view follows.
+    pub following: Option<SharedString>,
+}
+
+/// An action of the avatar stack on the document view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresenceAction {
+    /// Jumps to the person with this actor ID.
+    Jump(SharedString),
+    /// Follows the person with this actor ID, or stops following with none.
+    Follow(Option<SharedString>),
 }
 
 /// The search's matches.
@@ -628,6 +644,15 @@ pub trait ChromeTarget: Render + Focusable {
     ) {
     }
 
+    /// Carries out an action of the avatar stack: a jump to a person, or follow mode.
+    fn presence_action(
+        &mut self,
+        _action: PresenceAction,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
     /// Returns `true` once on the first window after a desktop upgrade so What's New opens
     /// automatically once per upgrade (never on a fresh install).
     fn take_pending_whats_new(&mut self, _cx: &mut Context<Self>) -> bool {
@@ -677,6 +702,7 @@ type WhatsNewPresenter = Rc<dyn Fn(&mut App)>;
 type PendingWhatsNewTaker = Rc<dyn Fn(&mut App) -> bool>;
 /// Carries out an action of the desktop account control.
 type AccountActionRunner = Rc<dyn Fn(AccountAction, &mut Window, &mut App)>;
+type PresenceActionRunner = Rc<dyn Fn(PresenceAction, &mut Window, &mut App)>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -704,6 +730,7 @@ struct Target {
     mark_whats_new_presented: WhatsNewPresenter,
     take_pending_whats_new: PendingWhatsNewTaker,
     account_action: AccountActionRunner,
+    presence_action: PresenceActionRunner,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -861,6 +888,14 @@ impl Target {
                 },
             )
         };
+        let presence_action = {
+            let entity = entity.clone();
+            Rc::new(
+                move |action: PresenceAction, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |target, cx| target.presence_action(action, window, cx));
+                },
+            )
+        };
         Target {
             view: entity.into(),
             focus,
@@ -885,6 +920,7 @@ impl Target {
             mark_whats_new_presented,
             take_pending_whats_new,
             account_action,
+            presence_action,
             config,
         }
     }
@@ -1752,5 +1788,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         selection_bounds: None,
         link_bounds: None,
         refusal: None,
+        collaborators: Vec::new(),
+        following: None,
     }
 }

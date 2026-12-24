@@ -477,6 +477,10 @@ impl EditorShell {
             ));
         }
 
+        if let Some(stack) = self.render_avatar_stack(state, true, window, cx) {
+            right = right.child(stack);
+        }
+
         right = right.child(tagged(
             "header-theme",
             self.render_theme_button_with_size(state.view.theme, true, cx),
@@ -734,7 +738,7 @@ impl EditorShell {
         })
         .child(column);
         if header {
-            row = row.child(self.render_cloud_bar(state, cx));
+            row = row.child(self.render_cloud_bar(state, window, cx));
         }
         row
     }
@@ -825,8 +829,14 @@ impl EditorShell {
     }
 
     /// The right side of the header, in the order of f-office.org's cloud bar: the sync
-    /// indicator, Files, Share, the theme button, and Connect agent or the agents, always last.
-    fn render_cloud_bar(&self, state: &ChromeState, cx: &mut Context<Self>) -> impl IntoElement {
+    /// indicator, Files, the other people's avatars, Share, the theme button, and Connect agent
+    /// or the agents, always last.
+    fn render_cloud_bar(
+        &self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let rtl = Catalog::global(cx).is_rtl();
         let bar = div().debug_selector(|| "cloud-bar".to_owned()).flex();
         let mut bar = if rtl {
@@ -849,6 +859,10 @@ impl EditorShell {
                         shell.run(files.clone(), window, cx);
                     })),
             ));
+        }
+
+        if let Some(stack) = self.render_avatar_stack(state, false, window, cx) {
+            bar = bar.child(stack);
         }
 
         let share = Command::Host(HostAction::Share);

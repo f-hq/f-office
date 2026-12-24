@@ -28,7 +28,7 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DismissEvent, DispatchPhase,
     ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     InteractiveElement, IntoElement, ModifiersChangedEvent, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Styled, Subscription,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Styled, Subscription, Task,
     WeakEntity, Window, anchored, canvas, deferred, div, point, px,
 };
 use gpui_component::{
@@ -49,6 +49,7 @@ use crate::flat_text::FlatText;
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
 use crate::overlays::{MarkKind, OverlayColors, Overlays};
 use crate::perf::{PerfStats, RasterStart};
+use crate::presence::Presences;
 use crate::raster_worker::RasterWorker;
 #[cfg(target_family = "wasm")]
 use crate::raster_worker::Reply;
@@ -167,6 +168,16 @@ pub struct EditorView {
     /// The listener of the browser's drops of picture files.
     #[cfg(target_family = "wasm")]
     pub(crate) drop_listener: Option<crate::clipboard::web::DropListener>,
+    /// The other sessions in the document.
+    pub(crate) presences: Presences,
+    /// Whether follow mode changed since the host last heard of it.
+    pub(crate) following_changed: bool,
+    /// When the reader last typed or edited, on the input ledger's clock.
+    pub(crate) reader_typed_at: Option<f64>,
+    /// The repaint at the next change of the presences' drawing, and its time.
+    pub(crate) presence_wake: Option<Task<()>>,
+    /// The time of that repaint, on the input ledger's clock.
+    pub(crate) presence_wake_at: Option<f64>,
 }
 
 /// The view hands its host the host actions of the canvas, such as Ctrl+click on a link
@@ -227,6 +238,11 @@ impl EditorView {
             paste_listener: None,
             #[cfg(target_family = "wasm")]
             drop_listener: None,
+            presences: Presences::new(),
+            following_changed: false,
+            reader_typed_at: None,
+            presence_wake: None,
+            presence_wake_at: None,
         };
         view.viewport.restart_raster(view.raster.place());
         view.selection_to_core();
@@ -358,6 +374,10 @@ impl EditorView {
         let version = self.doc.source().version();
         if version != before {
             self.ledger.borrow_mut().changed(version);
+            self.reader_typed_at = Some(latency::now_ms());
+            if self.presences.follow(None) {
+                self.following_changed = true;
+            }
         }
         self.note_layout(laid_at);
     }
@@ -1188,13 +1208,16 @@ impl Render for EditorView {
             })
             .unwrap_or_default();
         let caret_shown = self.caret_visible && self.focus_handle.is_focused(window);
-        let found = self.found_ranges();
+        let mut ranges = self.found_ranges();
+        let remote = self.remote_drawing(window, cx);
+        ranges.extend(remote.marks);
         let mut overlays = Overlays::collect(
             &mut self.viewport,
-            &found,
+            &ranges,
             self.doc.ime_text_range(),
             caret_shown,
         );
+        overlays.remote_carets = remote.carets;
         overlays.table_guide = self.table_guide();
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
@@ -1222,6 +1245,8 @@ impl Render for EditorView {
             .child(
                 div()
                     .id("editor-viewport")
+                    .relative()
+                    .overflow_hidden()
                     .flex_1()
                     .size_full()
                     .on_mouse_down(
@@ -1294,6 +1319,7 @@ impl Render for EditorView {
                         )
                         .size_full(),
                     )
+                    .children(remote.flags)
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.
                     .context_menu(move |menu, _window, cx| {

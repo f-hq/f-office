@@ -21,6 +21,8 @@
 //!   web page's JavaScript.
 //! - The exports ([`export`]) save and export one committed revision of the document each,
 //!   with the PDF layout away from the UI thread and from the drawing of the pages.
+//! - The presences ([`presence`]) are the other people in the document: their carets, name
+//!   flags and selections on the pages, the avatar stack, jump and follow mode.
 //! - The input ledger ([`latency`]) follows each input from its event to the first canvas update
 //!   that shows its result, by the frame identity of each page drawing.
 //! - The work counters ([`work`]) count the view's text, renders and images and the bytes of the
@@ -42,6 +44,7 @@ pub mod latency;
 pub mod overlays;
 pub mod perf;
 pub mod pictures;
+pub mod presence;
 pub mod raster_worker;
 mod table_drag;
 pub mod theme;

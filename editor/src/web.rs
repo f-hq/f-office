@@ -2,7 +2,9 @@
 //! the editor chrome and the page's host, [`set_host_state`] changes the host,
 //! [`document_docx`] gives the edited file, [`load_document`] opens a new version of the file in
 //! place of the document, [`new_document_docx`] gives the file of a new document, and
-//! [`run_command`] runs a command as its menu item does.
+//! [`run_command`] runs a command as its menu item does. For the live room,
+//! [`set_remote_presences`] shows the other sessions of the document, [`local_presence`] gives the
+//! reader's own, and [`jump_to_collaborator`] and [`set_following_collaborator`] go to a person.
 //!
 //! The editor holds no font: the page names the font files, which the editor fetches when it
 //! starts. It runs on GPUI's single-threaded web platform, with or without `SharedArrayBuffer`.
@@ -33,10 +35,12 @@ use crate::contract::EditorCommand;
 use crate::doc::DocSession;
 use crate::host::AppHost as _;
 use crate::host::web::{
-    WebHost, add_hosted_fonts, clear_hosted, hosted_docx, keep_hosted, page_messages, page_theme,
-    page_ui_font_bytes, page_ui_font_fallbacks, parse_byte_buffers, parse_messages,
-    parse_string_list, replace_hosted_document, start_unit, ui_font, update_host,
+    WebHost, add_hosted_fonts, clear_hosted, hosted_docx, hosted_follow, hosted_jump,
+    hosted_local_presence, keep_hosted, page_messages, page_theme, page_ui_font_bytes,
+    page_ui_font_fallbacks, parse_byte_buffers, parse_messages, parse_string_list,
+    replace_hosted_document, set_hosted_presences, start_unit, ui_font, update_host,
 };
+use crate::host::web_presence::{local_presence_object, presences_of, reduced_motion};
 use crate::host::{font_families, hosted_view, open_document};
 use crate::i18n::Catalog;
 use crate::latency::web::EventStamps;
@@ -957,6 +961,64 @@ pub async fn focus_editor() -> Result<(), JsValue> {
             })
             .map_err(|error| format!("the editor's window is closed: {error:#}"))
     })
+}
+
+/// Shows the other sessions of the document, in place of the list before: the page's list of
+/// presences ([`crate::host::web_presence`]) as the live room gives them, the reader's own
+/// session left out. Each editor or commenter shows a caret, a selection and a name flag, and
+/// each person an avatar in the header; the flags show and go at once when the system asks for
+/// less motion.
+///
+/// It waits until the editor's current event is done, so that the page may call it from its
+/// callbacks.
+///
+/// # Errors
+///
+/// The editor has not started, or the list does not read; the view then keeps the list before.
+#[wasm_bindgen]
+pub async fn set_remote_presences(presences: JsValue) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let list = presences_of(&presences).map_err(|error| JsValue::from_str(&error))?;
+    let fades = !reduced_motion();
+    with_application(|cx| set_hosted_presences(list, fades, cx))
+}
+
+/// What the reader's session shares with the live room now, as `onPresenceChange` gives it:
+/// `{ selection, viewTop }`.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn local_presence() -> Result<JsValue, JsValue> {
+    after_current_event().await?;
+    let presence = with_application(hosted_local_presence)?;
+    Ok(local_presence_object(&presence).into())
+}
+
+/// Jumps to the person `actor_id`, as a click on their avatar does: their caret one third down
+/// the view, unless it is in view, or for a viewer the top of their view. Resolves to whether
+/// the view had a place to go to.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn jump_to_collaborator(actor_id: String) -> Result<bool, JsValue> {
+    after_current_event().await?;
+    with_application(|cx| hosted_jump(&actor_id, cx))
+}
+
+/// Follows the person `actor_id`, as their card's Follow button does, or ends follow mode with
+/// `null`. Resolves to whether follow mode changed; `onFollowChange` hears each change.
+///
+/// # Errors
+///
+/// The editor has not started.
+#[wasm_bindgen]
+pub async fn set_following_collaborator(actor_id: Option<String>) -> Result<bool, JsValue> {
+    after_current_event().await?;
+    with_application(|cx| hosted_follow(actor_id.as_deref(), cx))
 }
 
 /// Switches the running editor chrome's UI language and message catalog live without reloading

@@ -12,12 +12,15 @@ pub mod desktop;
 pub mod message;
 #[cfg(target_family = "wasm")]
 pub mod web;
+#[cfg(target_family = "wasm")]
+pub mod web_presence;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use f_office_docx::transaction::VersionId;
 use gpui::{
@@ -32,8 +35,8 @@ use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
-    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, RecentDocument,
-    UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
+    ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
+    RecentDocument, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -43,9 +46,16 @@ use crate::contract::{
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
-use crate::flat_text::FlatText;
+use crate::flat_text::{FlatText, FlatTextChange};
+use crate::latency;
+use crate::presence::LocalPresence;
 use crate::view::EditorView;
 use crate::viewport::Viewport;
+
+/// The least time between two messages of the reader's presence to the live room, in
+/// milliseconds: at most 20 a second while the person types or moves the caret, as the
+/// collaboration plan's latency budget sets.
+pub const PRESENCE_SEND_MS: f64 = 50.0;
 
 /// The theme fonts of Office's theme, which Word's blank document takes: the font list shows
 /// them first. The edit session does not read a document's theme yet.
@@ -345,6 +355,24 @@ pub trait AppHost: DocHost + 'static {
         let _ = format;
     }
 
+    /// Whether the host hears what the reader's session shares with the live room
+    /// ([`AppHost::presence_changed`]); the view works it out only for a host that hears it.
+    fn hears_presence(&self) -> bool {
+        false
+    }
+
+    /// Hears what the reader's session shares after it changed: its selection and the first
+    /// line of its view, at most once every [`PRESENCE_SEND_MS`], and always its last state.
+    fn presence_changed(&mut self, presence: &LocalPresence) {
+        let _ = presence;
+    }
+
+    /// Hears that follow mode started for the person `actor_id`, or stopped with none, as the
+    /// avatar stack, Escape, a scroll, a click or an edit changed it.
+    fn following_changed(&mut self, actor_id: Option<&str>) {
+        let _ = actor_id;
+    }
+
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
     fn chrome_changed(&mut self, compact: bool) {
@@ -499,6 +527,12 @@ pub struct HostedView<H: AppHost> {
     /// Whether the open document (or newly typed non-ASCII text) needs a deferred missing-font
     /// scan after the next painted frame so opening a large document never blocks its first paint.
     fonts_need_scan: bool,
+    /// What the reader's session shares that the host last heard of, for a host that hears it.
+    presence: Option<LocalPresence>,
+    /// When the host last heard of it, on the input ledger's clock.
+    presence_sent_at: f64,
+    /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
+    presence_send: Option<Task<()>>,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -579,6 +613,21 @@ impl<H: AppHost> HostedView<H> {
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
+            if this.host.hears_presence() {
+                this.share_presence(cx);
+            }
+            if this
+                .view
+                .update(cx, |view, _| view.take_following_changed())
+            {
+                let following = this
+                    .view
+                    .read(cx)
+                    .presences()
+                    .following()
+                    .map(str::to_owned);
+                this.host.following_changed(following.as_deref());
+            }
             if edited {
                 let view_entity = this.view.clone();
                 this.host
@@ -624,16 +673,21 @@ impl<H: AppHost> HostedView<H> {
             text,
             characters,
             fonts_need_scan,
+            presence: None,
+            presence_sent_at: f64::NEG_INFINITY,
+            presence_send: None,
             _subscriptions: [events, edits],
         }
     }
 
     /// Puts the edit session `doc` in place of the document, as when the page opens its file
-    /// again after another writer changed it. The view keeps its size, zoom, scroll position and
-    /// focus. The new session takes the old one's view settings (the zoom, the theme, the ruler,
-    /// the formatting marks, the compact chrome, the word count pill, and an open dialog other
-    /// than the find bar) and its selection at the same offsets of the body's text, or at the
-    /// text's end. The find bar closes, because the new session has no search, and the undo
+    /// again after another writer, such as another person in the live room, changed it. The view
+    /// keeps its size, zoom and focus, and the first line on the screen stays at its height (the
+    /// **scroll anchor**), so that an edit above the screen does not move the reader's text. The
+    /// new session takes the old one's view settings (the zoom, the theme, the ruler, the
+    /// formatting marks, the compact chrome, the word count pill, and an open dialog other than
+    /// the find bar). Its selection, the anchor's line and the other people's carets keep their
+    /// text through the [`FlatTextChange`] between the two body texts. The find bar closes, because the new session has no search, and the undo
     /// history starts empty. The host hears of no change: the document is its own file. The
     /// host had the document's bytes at `opened_at`, on the input ledger's clock
     /// ([`crate::latency::now_ms`]): the open is an input of the ledger from then until the first frame
@@ -641,6 +695,8 @@ impl<H: AppHost> HostedView<H> {
     pub fn replace_document(&mut self, doc: DocSession, opened_at: f64, cx: &mut Context<Self>) {
         self.view.update(cx, |view, cx| {
             let (anchor, focus) = view.flat_selection();
+            let scroll_anchor = view.scroll_anchor();
+            let earlier = Arc::clone(view.doc().flat_text());
             let settings = view.session().view_state().clone();
             view.doc = doc;
             view.start_document_epoch();
@@ -656,7 +712,9 @@ impl<H: AppHost> HostedView<H> {
             let laid_at = view.relayout_pages();
             view.note_layout(laid_at);
             view.clear_refusal(cx);
-            view.set_selection(anchor, focus, cx);
+            let change = FlatTextChange::between(&earlier, view.doc().flat_text());
+            view.set_selection(change.map(anchor), change.map(focus), cx);
+            view.keep_places_through(change, scroll_anchor);
         });
         self.revision = self.view.read(cx).session().revision();
         let version = self.view.read(cx).doc().source().version();
@@ -676,6 +734,47 @@ impl<H: AppHost> HostedView<H> {
             self.fonts_need_scan = false;
         }
         cx.notify();
+    }
+
+    /// Tells the host what the reader's session shares when it changed: at once when the last
+    /// message is [`PRESENCE_SEND_MS`] old, or else when that time has passed, with the state of
+    /// then, so that the last state always goes.
+    fn share_presence(&mut self, cx: &mut Context<Self>) {
+        let presence = self.view.read(cx).local_presence();
+        if self.presence == Some(presence) {
+            return;
+        }
+        let now = latency::now_ms();
+        let wait_ms = PRESENCE_SEND_MS - (now - self.presence_sent_at);
+        if wait_ms <= 0.0 {
+            self.presence_send = None;
+            self.presence_sent_at = now;
+            self.presence = Some(presence);
+            self.host.presence_changed(&presence);
+        } else if self.presence_send.is_none() {
+            let delay = Duration::from_secs_f64(wait_ms / 1000.0);
+            self.presence_send = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                this.update(cx, |this, cx| {
+                    this.presence_send = None;
+                    this.share_presence(cx);
+                })
+                .ok();
+            }));
+        }
+    }
+
+    /// Carries out an action of the avatar stack on the view: a jump to a person, or the start
+    /// or the end of follow mode.
+    pub fn run_presence_action(&mut self, action: &PresenceAction, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, cx| match action {
+            PresenceAction::Jump(actor_id) => {
+                view.jump_to_collaborator(actor_id, cx);
+            }
+            PresenceAction::Follow(actor_id) => {
+                view.set_following(actor_id.as_deref(), cx);
+            }
+        });
     }
 
     /// Adds dynamically fetched font files (for example Compatifont stand-ins loaded on demand),
@@ -1107,6 +1206,8 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             selection_bounds: selection_bounds(view),
             link_bounds: view.active_link_bounds(),
             refusal: view.refusal().cloned(),
+            collaborators: view.presences().avatars(latency::now_ms()),
+            following: view.presences().following().map(SharedString::from),
             format,
         }
     }
@@ -1268,6 +1369,16 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
         cx: &mut Context<Self>,
     ) {
         self.host.account_action(action, window, cx);
+        cx.notify();
+    }
+
+    fn presence_action(
+        &mut self,
+        action: PresenceAction,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_presence_action(&action, cx);
         cx.notify();
     }
 }

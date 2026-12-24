@@ -177,6 +177,8 @@ fn sample_state() -> ChromeState {
         selection_bounds: None,
         link_bounds: None,
         refusal: None,
+        collaborators: Vec::new(),
+        following: None,
     }
 }
 

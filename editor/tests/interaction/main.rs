@@ -19,6 +19,7 @@ mod page_menu;
 mod pictures;
 mod pointer_and_caret;
 mod pointer_shapes;
+mod presence;
 mod refusals;
 mod shell_sync;
 mod stateful_fuzzer;
