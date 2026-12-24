@@ -488,10 +488,27 @@ impl Layout<'_> {
         let zero = self.chart_text(props, "0")?.width();
         let most = match span_width {
             Some(width) => x_units_in_span(width, zero),
-            None => x_units(frame.right - frame.left, zero),
+            None => x_units(
+                frame.right - frame.left - self.beside_legend_room(chart)?,
+                zero,
+            ),
         };
         let axis = ValueAxis::for_chart(chart, most)?;
         Some((manual_inner, axis))
+    }
+
+    /// The room that a legend at the left or the right takes from the chart's frame, or nothing
+    /// for another legend or none.
+    pub(super) fn beside_legend_room(&mut self, chart: &Columns) -> Option<Length> {
+        let beside = matches!(
+            chart.legend,
+            Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
+        );
+        if !beside || !chart.legend_reserves_room() {
+            return Some(Length::ZERO);
+        }
+        let lines = self.legend_lines(chart)?;
+        self.side_legend(chart, lines)
     }
 
     /// Resolves the value axis, `(plot, twin)`, category-axis crossing, category-label anchor,

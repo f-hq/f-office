@@ -38,7 +38,10 @@ impl Layout<'_> {
         let most = if manual_inner {
             x_units_in_span(plot.right - plot.left, zero)
         } else {
-            x_units(frame.right - frame.left, zero)
+            x_units(
+                frame.right - frame.left - self.beside_legend_room(chart)?,
+                zero,
+            )
         };
         let mut axis = match bubble_scale {
             Some(scale) => {
