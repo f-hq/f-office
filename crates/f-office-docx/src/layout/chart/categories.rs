@@ -781,13 +781,12 @@ impl Layout<'_> {
         explicit_skip: Option<usize>,
         vertical: bool,
     ) -> Option<CategoryLayout> {
-        let skip = match explicit_skip {
-            Some(n) => n,
-            None => {
-                // A line turned by 45 degrees takes the square root of two of its height.
-                let room = if vertical { line } else { diagonal(line)? * 2 };
-                auto_skip(width, room, chart.category_names.as_ref()?.len())?
-            }
+        let skip = if let Some(skip) = explicit_skip {
+            skip
+        } else {
+            // A line turned by 45 degrees takes the square root of two of its height.
+            let room = if vertical { line } else { diagonal(line)? * 2 };
+            auto_skip(width, room, chart.category_names.as_ref()?.len())?
         };
         if !allows_multiline_or_turned(chart) {
             return None;
