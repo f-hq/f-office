@@ -98,6 +98,41 @@ pub struct ParagraphElements {
     pub spans: Vec<TextSpan>,
 }
 
+/// How a cell takes part in a vertical merge of a table's cells (`w:vMerge`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum VerticalMerge {
+    /// It is in none.
+    #[default]
+    None,
+    /// It starts one (`w:val="restart"`).
+    Restart,
+    /// It continues the one of the cell above.
+    Continue,
+}
+
+/// A cell of a row of a table's grid as [`super::Edit::SetRowGrid`] sets it (**Grid slot**): a
+/// cell of the row or a new empty one, the columns of the grid that it spans and its vertical
+/// merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GridSlot {
+    /// The cell of the row (`w:tc`) that stands there, or none for a new empty cell.
+    pub cell: Option<NodeKey>,
+    /// The columns of the grid that it spans, one or more.
+    pub span: usize,
+    /// Its vertical merge.
+    pub merge: VerticalMerge,
+}
+
+impl GridSlot {
+    /// The cell `cell`, or a new one, spanning `span` columns with the vertical merge `merge`.
+    #[must_use]
+    pub const fn new(cell: Option<NodeKey>, span: usize, merge: VerticalMerge) -> Self {
+        Self { cell, span, merge }
+    }
+}
+
 /// A cell of a row of a table's grid (**Cell elements**).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -108,6 +143,8 @@ pub struct CellElements {
     pub start: usize,
     /// The columns of the grid that it spans.
     pub span: usize,
+    /// Its vertical merge.
+    pub merge: VerticalMerge,
     /// The children of its properties (`w:tcPr`), in their order.
     pub properties: Vec<PropertyElement>,
 }
@@ -118,6 +155,10 @@ pub struct CellElements {
 pub struct RowElements {
     /// The row (`w:tr`).
     pub row: NodeKey,
+    /// The columns of the grid that it leaves out before its cells (`w:gridBefore`).
+    pub before: usize,
+    /// The columns of the grid that it leaves out after its cells (`w:gridAfter`).
+    pub after: usize,
     /// The children of its properties (`w:trPr`), in their order.
     pub properties: Vec<PropertyElement>,
     /// The children of its exceptions of the table's properties (`w:tblPrEx`), in their order.

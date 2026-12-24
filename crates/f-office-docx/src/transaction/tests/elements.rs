@@ -1,10 +1,11 @@
 //! Tests of the source read and written as its blocks and the elements of its properties: the
 //! blocks of the body and of a cell, a paragraph's text spans with their run properties, links
 //! and objects, a table's grid, one property element set and removed in each owner, a table's
-//! grid widths set and an object inserted in a run of its own.
+//! grid of columns and the cells of a row set, and an object inserted in a run of its own.
 
 use super::super::{
-    Block, Edit, EditPosition, EditRange, HistoryMode, PropertyElement, PropertyOwner, Refusal,
+    Block, Edit, EditPosition, EditRange, GridSlot, HistoryMode, PropertyElement, PropertyOwner,
+    Refusal, VerticalMerge,
 };
 use super::{body, paragraphs, source};
 use crate::LinkTarget;
@@ -265,12 +266,103 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
             &mut source,
             vec![Edit::SetGridColumns {
                 table,
-                widths: vec![1, 2],
+                widths: Vec::new(),
             }],
         )
         .map(drop),
         Err(Refusal::InvalidValue)
     );
+}
+
+#[test]
+fn a_row_grid_splits_merges_adds_and_removes_cells() {
+    let mut source = source(&format!("{TABLE}<w:p/>"));
+    let Block::Table(table) = source.body_blocks()[0] else {
+        panic!("the first block is the table");
+    };
+    let elements = source.table_elements(table).unwrap();
+    let row = elements.rows[0].row;
+    let (first, second) = (elements.rows[0].cells[0].cell, elements.rows[0].cells[1].cell);
+    apply(
+        &mut source,
+        vec![
+            Edit::SetGridColumns {
+                table,
+                widths: vec![1000, 2000, 3000, 500],
+            },
+            Edit::SetRowGrid {
+                row,
+                before: 0,
+                cells: vec![
+                    GridSlot::new(Some(first), 1, VerticalMerge::Restart),
+                    GridSlot::new(Some(second), 1, VerticalMerge::None),
+                    GridSlot::new(None, 2, VerticalMerge::None),
+                ],
+                after: 0,
+            },
+        ],
+    )
+    .unwrap();
+    let elements = source.table_elements(table).unwrap();
+    assert_eq!(elements.columns, [1000, 2000, 3000, 500]);
+    let places: Vec<_> = elements.rows[0]
+        .cells
+        .iter()
+        .map(|cell| (cell.start, cell.span, cell.merge))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (0, 1, VerticalMerge::Restart),
+            (1, 1, VerticalMerge::None),
+            (2, 2, VerticalMerge::None),
+        ]
+    );
+    assert!(elements.rows[0].cells[1].properties.is_empty());
+    assert_eq!(source.cell_blocks(second).unwrap().len(), 2);
+    assert_eq!(source.cell_blocks(elements.rows[0].cells[2].cell).unwrap().len(), 1);
+    apply(
+        &mut source,
+        vec![Edit::SetRowGrid {
+            row,
+            before: 1,
+            cells: vec![GridSlot::new(Some(second), 2, VerticalMerge::None)],
+            after: 1,
+        }],
+    )
+    .unwrap();
+    let elements = source.table_elements(table).unwrap();
+    let only = &elements.rows[0];
+    assert_eq!((only.before, only.after), (1, 1));
+    let places: Vec<_> = only.cells.iter().map(|cell| (cell.cell, cell.start, cell.span)).collect();
+    assert_eq!(places, [(second, 1, 2)]);
+    assert_eq!(source.cell_blocks(second).unwrap().len(), 2);
+    let before = body(&source);
+    let refused = [
+        vec![GridSlot::new(Some(second), 1, VerticalMerge::None)],
+        vec![
+            GridSlot::new(Some(second), 1, VerticalMerge::None),
+            GridSlot::new(Some(second), 1, VerticalMerge::None),
+        ],
+        vec![GridSlot::new(Some(first), 2, VerticalMerge::None)],
+        vec![
+            GridSlot::new(Some(second), 2, VerticalMerge::None),
+            GridSlot::new(None, 0, VerticalMerge::None),
+        ],
+    ];
+    for cells in refused {
+        let result = apply(
+            &mut source,
+            vec![Edit::SetRowGrid {
+                row,
+                before: 1,
+                cells,
+                after: 1,
+            }],
+        );
+        assert_eq!(result.map(drop), Err(Refusal::InvalidValue));
+    }
+    assert_eq!(body(&source), before);
 }
 
 #[test]

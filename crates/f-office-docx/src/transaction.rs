@@ -34,8 +34,8 @@ use crate::{BorderLine, LinkTarget};
 
 pub use crate::text_source::{Affinity, TextSourceMap};
 pub use elements::{
-    Block, CellElements, ParagraphElements, PropertyElement, PropertyOwner, RowElements,
-    SpanLink, TableElements, TextSpan,
+    Block, CellElements, GridSlot, ParagraphElements, PropertyElement, PropertyOwner, RowElements,
+    SpanLink, TableElements, TextSpan, VerticalMerge,
 };
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use history::HistoryLimits;
@@ -496,14 +496,33 @@ pub enum Edit {
         /// The markup of the child, or none to remove it.
         markup: Option<String>,
     },
-    /// Sets the width of each column of the grid of the table `table` (`w:tblGrid/w:gridCol`)
-    /// to the twips of `widths`, one for each column of the grid. A list of another length is
-    /// refused.
+    /// Sets the grid of the table `table` (`w:tblGrid`) to one column for each width of
+    /// `widths`, in twips: the columns of the grid take the widths in their order, new columns
+    /// go at the end and the columns past the list go. The rows keep their cells, so that an
+    /// edit of the grid's count of columns comes with [`Edit::SetRowGrid`] for each row in the
+    /// same transaction. An empty list is refused.
     SetGridColumns {
         /// The table, or an element within it.
         table: NodeKey,
         /// The width of each column in twips.
         widths: Vec<u32>,
+    },
+    /// Sets the cells of the table row `row` (`w:tr`): the columns of the grid that it leaves
+    /// out before its cells (`w:gridBefore`) and after them (`w:gridAfter`), and its cells in
+    /// their order, each a cell of the row, which keeps its content, or a new cell that holds
+    /// one empty paragraph, with the columns that it spans (`w:gridSpan`) and its vertical
+    /// merge (`w:vMerge`). The cells of the row that `cells` leaves out go. The columns must
+    /// add up to the columns of the table's grid, and a cell may be named once; a row whose
+    /// cells stand in content controls or custom XML is refused.
+    SetRowGrid {
+        /// The row, or an element within it.
+        row: NodeKey,
+        /// The columns that it leaves out before its cells.
+        before: usize,
+        /// Its cells.
+        cells: Vec<GridSlot>,
+        /// The columns that it leaves out after its cells.
+        after: usize,
     },
     /// Inserts a run of its own at `at` that holds the element `markup` and the properties of
     /// the run of the place, such as a picture in its text line or a page break: an element

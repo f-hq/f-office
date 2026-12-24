@@ -510,6 +510,7 @@ impl<'d> Work<'d> {
             }
             Edit::SetPropertyElement { .. }
             | Edit::SetGridColumns { .. }
+            | Edit::SetRowGrid { .. }
             | Edit::InsertObject { .. } => self.elements(edit),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
             Edit::AcceptRevisions { range } => {

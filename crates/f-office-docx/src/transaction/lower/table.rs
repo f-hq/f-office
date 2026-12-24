@@ -20,9 +20,10 @@ pub use borders::CellBorderSides;
 use super::super::elements::property_elements;
 use super::super::markup::{check_removable, check_unlocked, index_in_parent, w_child, w_name};
 use super::super::{
-    BlockChange, CellElements, Edit, EditPosition, EditRange, Refusal, RowElements, TableElements,
+    BlockChange, CellElements, Edit, EditPosition, EditRange, GridSlot, Refusal, RowElements,
+    TableElements, VerticalMerge,
 };
-use super::order::{CELL, ROW, ROW_PROPERTIES, is_color, w_prefix};
+use super::order::{CELL, ROW, ROW_PROPERTIES, TABLE_CHILDREN, is_color, w_prefix};
 use super::{Work, first_key};
 use crate::ns::{W, W14};
 use crate::params::{MAX_EDIT_TABLE_COLUMNS, MAX_EDIT_TABLE_ROWS};
@@ -395,6 +396,8 @@ impl Work<'_> {
             .into_iter()
             .map(|row| RowElements {
                 row: row.node,
+                before: row.before,
+                after: row.after,
                 properties: child_elements(row.node, "trPr"),
                 exceptions: child_elements(row.node, "tblPrEx"),
                 cells: row
@@ -404,6 +407,11 @@ impl Work<'_> {
                         cell: cell.node,
                         start: cell.start,
                         span: cell.span,
+                        merge: match cell.merge {
+                            Merge::None => VerticalMerge::None,
+                            Merge::Restart => VerticalMerge::Restart,
+                            Merge::Continue => VerticalMerge::Continue,
+                        },
                         properties: child_elements(cell.node, "tcPr"),
                     })
                     .collect(),
@@ -420,22 +428,132 @@ impl Work<'_> {
         }
     }
 
-    /// Sets the width of each column of the grid of the table that holds `node` to `widths`.
+    /// Sets the grid of the table that holds `node` to one column of each width of `widths`.
     pub(super) fn set_grid_columns(&mut self, node: NodeKey, widths: &[u32]) -> Result<(), Refusal> {
         let table = self.ancestor(node, "tbl").ok_or(Refusal::NoSuchElement)?;
         check_unlocked(&self.part, table)?;
-        let columns = self.grid_columns(table);
-        if columns.len() != widths.len() {
+        if widths.is_empty() || widths.len() > MAX_EDIT_TABLE_COLUMNS {
             return Err(Refusal::InvalidValue);
         }
-        for ((column, before), width) in columns.into_iter().zip(widths) {
-            if u32::try_from(before).ok() != Some(*width) {
+        let grid = self.ensure_child(table, TABLE_CHILDREN, "tblGrid")?;
+        let columns = self.grid_columns(table);
+        for ((column, before), width) in columns.iter().zip(widths) {
+            if u32::try_from(*before).ok() != Some(*width) {
                 self.part
-                    .set_attribute(column, Some(W), "w", &width.to_string())?;
+                    .set_attribute(*column, Some(W), "w", &width.to_string())?;
             }
+        }
+        for (column, _) in columns.iter().skip(widths.len()).rev() {
+            self.remove(*column)?;
+        }
+        for width in widths.iter().skip(columns.len()) {
+            let markup = self.w_element(grid, "gridCol", &[("w", &width.to_string())])?;
+            let count = self.part.child_count(grid);
+            self.part.replace_children(grid, count..count, &markup)?;
         }
         self.changes.record(BlockChange::Changed { node: table });
         Ok(())
+    }
+
+    /// Sets the cells of the row that holds `node`: the columns that it leaves out before and
+    /// after them, `left_out`, and each cell of `slots` in its order, with its span and its
+    /// vertical merge; the row's cells that `slots` does not name go.
+    pub(super) fn set_row_grid(
+        &mut self,
+        node: NodeKey,
+        (before, after): (usize, usize),
+        slots: &[GridSlot],
+    ) -> Result<(), Refusal> {
+        let row = self.ancestor(node, "tr").ok_or(Refusal::NoSuchElement)?;
+        let table = self.ancestor(row, "tbl").ok_or(Refusal::NoSuchElement)?;
+        check_unlocked(&self.part, row)?;
+        let spanned: usize = slots.iter().map(|slot| slot.span).sum();
+        if slots.is_empty()
+            || slots.iter().any(|slot| slot.span == 0)
+            || before + spanned + after != self.grid_columns(table).len()
+        {
+            return Err(Refusal::InvalidValue);
+        }
+        let cells = self.wrapped(row, "tc");
+        if cells.iter().any(|(cell, slot)| cell != slot) {
+            return Err(Refusal::NotEditable);
+        }
+        let existing: Vec<NodeKey> = cells.iter().map(|(cell, _)| *cell).collect();
+        let mut named: Vec<NodeKey> = Vec::new();
+        for cell in slots.iter().filter_map(|slot| slot.cell) {
+            if !existing.contains(&cell) || named.contains(&cell) {
+                return Err(Refusal::InvalidValue);
+            }
+            named.push(cell);
+        }
+        let gone: Vec<NodeKey> = existing
+            .iter()
+            .filter(|cell| !named.contains(cell))
+            .copied()
+            .collect();
+        for cell in &gone {
+            check_removable(&self.part, *cell)?;
+        }
+        let mut index = existing
+            .first()
+            .and_then(|first| index_in_parent(&self.part, *first))
+            .unwrap_or_else(|| self.ordered_index(row, &["tblPrEx", "trPr", "tc"], "tc"));
+        let mut placed = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let cell = match slot.cell {
+                Some(cell) => {
+                    if index_in_parent(&self.part, cell) != Some(index) {
+                        self.part.move_node(cell, row, index)?;
+                    }
+                    cell
+                }
+                None => {
+                    let (cell_name, paragraph) =
+                        (w_name(&self.part, row, "tc")?, w_name(&self.part, row, "p")?);
+                    let markup = format!("<{cell_name}><{paragraph}/></{cell_name}>");
+                    let keys = self.part.replace_children(row, index..index, &markup)?;
+                    first_key(&keys)?
+                }
+            };
+            placed.push(cell);
+            index += 1;
+        }
+        let caret = placed
+            .iter()
+            .find_map(|cell| self.first_paragraph_within(*cell))
+            .ok_or(Refusal::NoSuchElement)?;
+        for cell in gone {
+            self.forget_paragraphs(cell, caret);
+            self.remove(cell)?;
+        }
+        for (cell, slot) in placed.iter().zip(slots) {
+            self.set_slot(*cell, slot)?;
+        }
+        let properties = self.row_properties(row)?;
+        for (local, count) in [("gridBefore", before), ("gridAfter", after)] {
+            let value = (count > 0).then(|| count.to_string());
+            self.set_value(properties, ROW_PROPERTIES, local, value.as_deref())?;
+        }
+        self.remove_if_empty(properties)?;
+        self.changes.record(BlockChange::Changed { node: table });
+        Ok(())
+    }
+
+    /// Sets the span and the vertical merge of the cell `cell` to those of `slot`, and takes
+    /// away its merge of earlier cells across (`w:hMerge`).
+    fn set_slot(&mut self, cell: NodeKey, slot: &GridSlot) -> Result<(), Refusal> {
+        let properties = self.cell_properties(cell)?;
+        let span = (slot.span > 1).then(|| slot.span.to_string());
+        self.set_value(properties, CELL, "gridSpan", span.as_deref())?;
+        match slot.merge {
+            VerticalMerge::Restart => self
+                .set_child(properties, CELL, "vMerge", &[("val", "restart")])
+                .map(drop)?,
+            VerticalMerge::Continue => self.set_child(properties, CELL, "vMerge", &[]).map(drop)?,
+            _ => self.remove_children(properties, &["vMerge"])?,
+        }
+        self.remove_children(properties, &["hMerge"])?;
+        self.remove_if_empty(properties)
     }
 
     /// The properties of the cell `cell` (`w:tcPr`), added empty as its first child when it has

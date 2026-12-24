@@ -40,6 +40,12 @@ impl Work<'_> {
             Edit::SetGridColumns { table, widths } => {
                 self.set_grid_columns(*table, widths).map(|()| None)
             }
+            Edit::SetRowGrid {
+                row,
+                before,
+                cells,
+                after,
+            } => self.set_row_grid(*row, (*before, *after), cells).map(|()| None),
             Edit::InsertObject { at, markup } => {
                 let at = self.positions.map(*at);
                 self.insert_object(at, markup)
