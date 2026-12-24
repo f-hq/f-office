@@ -817,3 +817,70 @@ fn marks_the_page_parts_that_start_text_buffers() -> Result<(), String> {
     assert_eq!(runs, expected, "{laid}");
     Ok(())
 }
+
+/// `sprmTDefTable` of cells 3,000 twips wide whose TC80s carry the preferred widths
+/// `preferred`, each as (`ftsWidth`, `wWidth`).
+fn sprm_tdef_table_preferred(preferred: &[(u16, u16)]) -> Vec<u8> {
+    let mut op = vec![u8::try_from(preferred.len()).unwrap_or(0)];
+    let mut pos: i16 = 0;
+    op.extend_from_slice(&pos.to_le_bytes());
+    for _ in preferred {
+        pos = pos.saturating_add(3000);
+        op.extend_from_slice(&pos.to_le_bytes());
+    }
+    for &(fts, width) in preferred {
+        op.extend_from_slice(&(fts << 9).to_le_bytes());
+        op.extend_from_slice(&width.to_le_bytes());
+        op.extend_from_slice(&[0u8; 16]);
+    }
+    let mut out = 0xD608u16.to_le_bytes().to_vec();
+    out.extend_from_slice(&u16::try_from(op.len() + 1).unwrap_or(1).to_le_bytes());
+    out.extend_from_slice(&op);
+    out
+}
+
+#[test]
+fn gives_cells_the_preferred_widths_of_their_tc80s() -> Result<(), String> {
+    let text = b"A\x07B\x07C\x07\x07";
+    let len = u32::try_from(text.len()).unwrap_or(0);
+    let in_tbl = sprm_u8(0x2416, 1);
+    let mut ttp = in_tbl.clone();
+    ttp.extend_from_slice(&sprm_u8(0x2417, 1));
+    ttp.extend_from_slice(&sprm_u8(0x3615, 1));
+    ttp.extend_from_slice(&sprm_tdef_table_preferred(&[(2, 1500), (3, 2600), (3, 0)]));
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.to_vec()),
+        prc_grpprl: None,
+    });
+    b.papx_runs = vec![
+        PapxSpec {
+            rel_start: 0,
+            rel_end: 6,
+            istd: 0,
+            grpprl: in_tbl,
+        },
+        PapxSpec {
+            rel_start: 6,
+            rel_end: len,
+            istd: 0,
+            grpprl: ttp,
+        },
+    ];
+    b.sections = vec![SectionSpec {
+        cp_end: len,
+        grpprl: Vec::new(),
+    }];
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/>",
+        "<w:tcW w:w=\"1500\" w:type=\"pct\"/>",
+        "<w:tcW w:w=\"2600\" w:type=\"dxa\"/>",
+        // A width of 0 twips keeps the width between the cell's edges.
+        "<w:tcW w:w=\"3000\" w:type=\"dxa\"/>",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
