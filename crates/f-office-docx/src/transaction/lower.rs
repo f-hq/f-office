@@ -131,7 +131,7 @@ pub(super) fn joins_next_in(part: &XmlPart, paragraph: NodeKey, markup: MarkupMo
 
 /// The paragraphs whose content the paragraph `paragraph` reads, in order, itself the last:
 /// the paragraphs right before it whose deleted marks join them to it, in `markup`.
-fn segments(part: &XmlPart, paragraph: NodeKey, markup: MarkupMode) -> Vec<NodeKey> {
+pub(super) fn segments(part: &XmlPart, paragraph: NodeKey, markup: MarkupMode) -> Vec<NodeKey> {
     let mut found = vec![paragraph];
     if joins(markup) {
         let mut at = previous_block(part, paragraph);

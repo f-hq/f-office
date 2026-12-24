@@ -260,3 +260,74 @@ fn comment_edits_stay_untracked_while_the_writer_tracks_their_edits() {
     );
     assert!(!main.contains("<w:ins "), "{main}");
 }
+
+#[test]
+fn a_thread_lists_its_replies_its_state_and_the_range_of_its_marks() {
+    let commented = edited(&plain(), |source| {
+        vec![comment_on(source, 0..4, "Check this")]
+    });
+    let bytes = edited(&commented, |_| {
+        vec![
+            Edit::ReplyToComment {
+                comment: "0".to_owned(),
+                text: "Done".to_owned(),
+                date: None,
+            },
+            Edit::ResolveComment {
+                comment: "0".to_owned(),
+                resolved: true,
+            },
+        ]
+    });
+    let source = open(&bytes);
+    let threads = source.comment_threads();
+    assert_eq!(threads.len(), 1);
+    let thread = &threads[0];
+    assert_eq!(thread.comment.id, "0");
+    assert_eq!(thread.comment.author, AUTHOR);
+    assert_eq!(thread.comment.date.as_deref(), Some(DATE));
+    assert_eq!(thread.comment.text, "Check this");
+    let replies: Vec<(&str, &str)> = thread
+        .replies
+        .iter()
+        .map(|reply| (reply.id.as_str(), reply.text.as_str()))
+        .collect();
+    assert_eq!(replies, [("1", "Done")]);
+    assert!(thread.resolved);
+    let range = thread.range.unwrap();
+    let paragraph = all_paragraphs(&source)[0];
+    assert_eq!((range.start.paragraph, range.start.offset), (paragraph, 0));
+    assert_eq!((range.end.paragraph, range.end.offset), (paragraph, 4));
+}
+
+#[test]
+fn the_marks_of_a_comment_between_paragraphs_take_the_paragraphs_beside_them() {
+    let original = word_package(
+        concat!(
+            r#"<w:commentRangeStart w:id="5"/><w:p><w:r><w:t>Part one</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>Two</w:t></w:r></w:p><w:commentRangeEnd w:id="5"/>"#,
+            r#"<w:p><w:r><w:commentReference w:id="5"/></w:r></w:p>"#,
+        ),
+        |builder| {
+            builder.word_part(
+                "rIdComments",
+                "comments",
+                "comments.xml",
+                "comments",
+                r#"<w:comment w:id="5" w:author="Bob"><w:p><w:r><w:t>Old</w:t></w:r></w:p><w:p><w:r><w:t>More</w:t></w:r></w:p></w:comment>"#,
+            )
+        },
+    );
+    let source = open(&original);
+    let threads = source.comment_threads();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].comment.text, "Old\nMore");
+    assert!(!threads[0].resolved);
+    let range = threads[0].range.unwrap();
+    let paragraphs = all_paragraphs(&source);
+    assert_eq!(
+        (range.start.paragraph, range.start.offset),
+        (paragraphs[0], 0)
+    );
+    assert_eq!((range.end.paragraph, range.end.offset), (paragraphs[1], 3));
+}

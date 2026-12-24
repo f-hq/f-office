@@ -52,6 +52,7 @@ pub(crate) use parts::SourceParts;
 mod query;
 pub(crate) use query::Formats;
 pub use query::format::{ListKind, SelectionFormat, TabStop, TriState};
+pub use query::review::{CommentThread, ThreadComment, TrackedChange, TrackedChangeKind};
 pub use query::{FindQuery, PageSetup, WordCount};
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the

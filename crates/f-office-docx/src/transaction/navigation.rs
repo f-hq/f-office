@@ -442,7 +442,7 @@ fn own_properties(part: &XmlPart, paragraph: NodeKey) -> Option<NodeKey> {
 
 /// The place of `node` in the part's tree: the index of each element from the top among its
 /// siblings, which orders nodes as the document does.
-fn path(part: &XmlPart, node: NodeKey) -> Vec<usize> {
+pub(super) fn path(part: &XmlPart, node: NodeKey) -> Vec<usize> {
     let mut indexes = Vec::new();
     let mut at = node;
     while let Some(parent) = part.parent(at) {
