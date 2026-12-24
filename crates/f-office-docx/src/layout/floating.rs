@@ -790,17 +790,11 @@ impl Layout<'_> {
             }) => {
                 // Lines flow beside the bounds of a wrap polygon, but a line without room
                 // beside the drawing goes below its box, or beside a tight or through wrap
-                // where the target puts it, as also beside the square wrap of a VML shape.
+                // where the target puts it.
                 let has_polygon = polygon.is_some();
-                let line_steps = match polygon {
-                    Some(polygon) => {
-                        decisions::stepped_lines(&self.context.quirks, polygon).is_some()
-                    }
-                    None => {
-                        drawing.written_in == crate::floating::DrawingMarkup::Vml
-                            && decisions::stepped_lines(&self.context.quirks, ()).is_some()
-                    }
-                };
+                let line_steps = polygon
+                    .and_then(|polygon| decisions::stepped_lines(&self.context.quirks, polygon))
+                    .is_some();
                 let polygon = polygon.unwrap_or_default();
                 // Beside the outline a line takes the sides that the wrap names, as beside a
                 // square wrap; beside the bounds of a polygon that is not its bounds, the
