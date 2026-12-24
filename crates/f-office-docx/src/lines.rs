@@ -1521,7 +1521,7 @@ impl ShrinkCap {
     }
 
     /// The pieces of `word` whose blank halves count: all of them, or under [`ShrinkCap::Line`]
-    /// those before a closing or opening mark that ends the word, since the line would end with
+    /// those before a mark with a blank half that ends the word, since the line would end with
     /// that mark; but a Traditional Chinese mark that stands in the middle of its em counts, with
     /// both its blank quarters, where it ends the paragraph or would hang
     /// ([`gives_quarters`]).
@@ -1533,7 +1533,7 @@ impl ShrinkCap {
         ) {
             (Self::Line, Some((end, Piece::Glyph(mark))))
                 if mark.punctuation_half.unshorten_at_line_end(false).is_open()
-                    && (closing_mark(mark.ch) || opening_mark(mark.ch))
+                    && marks.has_half(mark.ch)
                     && !gives_quarters(mark.ch, marks, place) =>
             {
                 word.get(..end).unwrap_or(&[])
@@ -9135,6 +9135,35 @@ mod tests {
             overflow_punct: super::OverflowPunct::Hang,
             ..traditional_line_cap_frame(width)
         }
+    }
+
+    #[test]
+    fn under_the_line_cap_a_japanese_middle_dot_that_ends_the_line_gives_nothing() {
+        let frame = |width| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Japanese,
+            )),
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::Japanese,
+                trailing_trim: super::TrailingTrim::NonJapaneseCentered,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
+                cap: super::ShrinkCap::Line,
+                compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
+            }),
+            ..frame(width)
+        };
+        // The inner middle dot gives 5, and the one that ends the line of 60 gives nothing.
+        let text = glyphs("永・永永永・永");
+        assert_eq!(
+            texts(&break_lines(&text, &frame(55))),
+            ["永・永永永・", "永"]
+        );
+        assert_eq!(
+            texts(&break_lines(&text, &frame(54))),
+            ["永・永永", "永・永"]
+        );
     }
 
     #[test]
