@@ -11123,6 +11123,31 @@ fn scatter_x_gridlines_suppresses_crossing_only_when_value_axis_drawn() {
 }
 
 #[test]
+fn takes_the_room_of_a_legend_only_at_a_side_that_it_reserves() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = columns(150, 0);
+            for series in &mut chart.series {
+                series.name = Some("One".into());
+            }
+            let mut room = |legend, overlay| {
+                chart.legend = legend;
+                chart.legend_overlay = overlay;
+                layout.beside_legend_room(&chart).unwrap()
+            };
+            let right = room(Some(LegendPlace::Right), false);
+            assert!(right > Length::ZERO);
+            assert_eq!(room(Some(LegendPlace::Left), false), right);
+            assert_eq!(room(Some(LegendPlace::TopRight), false), right);
+            assert_eq!(room(Some(LegendPlace::Right), true), Length::ZERO);
+            assert_eq!(room(Some(LegendPlace::Bottom), false), Length::ZERO);
+            assert_eq!(room(None, false), Length::ZERO);
+        },
+    );
+}
+
+#[test]
 fn horizontal_bars_measure_category_axis_in_its_own_font() {
     use crate::layout::testing::{Fake, with_layout_of};
     use f_office_fonts::FontId;
