@@ -261,7 +261,7 @@ fn write_date_part((dt, short_months): (DateTime, ShortMonths), part: &DatePart,
             let _ = write!(out, "{:02}", dt.month);
         }
         DatePart::Month(n) if *n == FULL_NAME_LETTERS + 1 => {
-            out.push_str(&dt.month_name(1, short_months))
+            out.push_str(&dt.month_name(1, short_months));
         }
         DatePart::Month(n) => out.push_str(&dt.month_name(*n, short_months)),
         DatePart::Year(2) => {
