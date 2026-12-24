@@ -203,7 +203,10 @@ pub(crate) struct ShapeProps {
     pub(crate) line_rgb: Option<String>,
     pub(crate) line_width_emu: Option<u32>,
     pub(crate) line_cmpd: Option<&'static str>,
+    /// The preset dash of the line (`lineDashing`, `OPID 0x01CE`).
     pub(crate) line_dash: Option<&'static str>,
+    /// The ends of the line and of its dashes (`lineEndCapStyle`, `OPID 0x01D7`).
+    pub(crate) line_cap: Option<&'static str>,
     pub(crate) stroked: Option<bool>,
     /// `WordArt` text (`gtextUNICODE`, complex `OPID 0x00C0`) and font (`gtextFont`, `OPID 0x00C5`).
     pub(crate) gtext_unicode: Option<String>,
@@ -927,7 +930,9 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
                 _ => None,
             };
         }
-        0x01D6 => {
+        // `lineDashing`. The join style of the line's corners (`lineJoinStyle`, `0x01D6`)
+        // leaves the line unbroken.
+        0x01CE => {
             shape.line_dash = match val {
                 0 => Some("solid"),
                 1 => Some("sysDash"),
@@ -940,6 +945,15 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
                 8 => Some("dashDot"),
                 9 => Some("lgDashDot"),
                 10 => Some("lgDashDotDot"),
+                _ => None,
+            };
+        }
+        // `lineEndCapStyle`: round, square or flat ends of the line and of each of its dashes.
+        0x01D7 => {
+            shape.line_cap = match val {
+                0 => Some("rnd"),
+                1 => Some("sq"),
+                2 => Some("flat"),
                 _ => None,
             };
         }

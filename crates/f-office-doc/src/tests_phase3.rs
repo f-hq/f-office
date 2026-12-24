@@ -1269,6 +1269,46 @@ fn keeps_the_zero_height_of_a_flat_line_and_of_a_flat_child_line() -> Result<(),
     Ok(())
 }
 
+/// The main part of the DOCX file of a document whose one floating line has the properties
+/// `props`.
+fn floating_line_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let line = build_sp_container(1025, 20, props);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &line);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    floating_drawing_docx(1025, (1440, 1000, 9000, 1000), dgg_info)
+}
+
+#[test]
+fn takes_the_dash_of_a_line_from_its_dashing_and_not_from_its_join_style() -> Result<(), String> {
+    let dotted = floating_line_docx(&[(0x01CE, 2)])?;
+    let dot = "<a:prstDash val=\"sysDot\"/>";
+    assert!(dotted.contains(dot), "missing {dot} in {dotted}");
+
+    let mitered = floating_line_docx(&[(0x01D6, 1)])?;
+    assert!(
+        !mitered.contains("<a:prstDash"),
+        "a join style gave a dash in {mitered}"
+    );
+    Ok(())
+}
+
+#[test]
+fn gives_a_line_the_ends_of_its_cap_style() -> Result<(), String> {
+    for (style, cap) in [(0, "rnd"), (1, "sq"), (2, "flat")] {
+        let xml = floating_line_docx(&[(0x01CE, 2), (0x01D7, style)])?;
+        let line = format!("<a:ln w=\"9525\" cap=\"{cap}\">");
+        assert!(xml.contains(&line), "missing {line} in {xml}");
+    }
+    let plain = floating_line_docx(&[])?;
+    assert!(
+        plain.contains("<a:ln w=\"9525\">"),
+        "a line without a cap style gave a cap in {plain}"
+    );
+    Ok(())
+}
+
 #[test]
 fn emits_cs_font_hint_lang_text_align_cjk_flags_and_rtl_logical_jc() -> Result<(), String> {
     let papx = vec![
@@ -2494,7 +2534,7 @@ fn build_doc8_dgg_and_spa() -> (Vec<u8>, Vec<u8>) {
             (0x01C0, 0x00FF_0000), // blue line
             (0x01CB, 38_100),      // 3 pt
             (0x01CD, 3),           // thinThick
-            (0x01D6, 1),           // sysDash
+            (0x01CE, 1),           // lineDashing: sysDash
         ],
     );
     // Shape 2 (spid=1026, msospt=136 plain WordArt / watermark): "DRAFT" in Arial at 50% opacity.

@@ -808,6 +808,9 @@ fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
         let w = shape.line_width_emu.unwrap_or(9525);
         let color = shape.line_rgb.as_deref().unwrap_or("000000");
         let _ = write!(xml, "<a:ln w=\"{w}\"");
+        if let Some(cap) = shape.line_cap {
+            let _ = write!(xml, " cap=\"{cap}\"");
+        }
         if let Some(cmpd) = shape.line_cmpd {
             let _ = write!(xml, " cmpd=\"{cmpd}\"");
         }
