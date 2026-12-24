@@ -120,6 +120,7 @@ impl Layout<'_> {
         let sides = super::SideLines {
             left: (!chart.axis_forms.value_labels.absent()).then_some(value_lines),
             below: lines,
+            left_values: true,
         };
         let avail_w = frame.width() - CHART_BUBBLE_FRAME_INSET;
         let mut avail_h = frame.height() - CHART_BUBBLE_FRAME_INSET;

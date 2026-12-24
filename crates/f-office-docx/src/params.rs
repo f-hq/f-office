@@ -1297,7 +1297,7 @@ pub const PATTERN_OPACITY_ROUND_TRIPS: u32 = 4;
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_TITLE_LABEL_TOP: Length = point_parts(1_403, PERCENT);
+pub const CHART_LINES_TITLE_LABEL_TOP: Length = points(14);
 /// The distance from the chart frame's top to the plot area's top without a title, and
 /// from the plot area's bottom to the room of the legend at the bottom when the category labels
 /// stand inside the plot area.
@@ -1311,14 +1311,14 @@ pub const CHART_LINES_UNTITLED_TOP: Length = points(11);
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_UNTITLED_LABEL_TOP: Length = point_parts(503, PERCENT);
-/// The distance from the plot area's bottom to the chart frame's bottom with the category
-/// labels and the legend below it, less a band of each: its line and a part of its ascent
+pub const CHART_LINES_UNTITLED_LABEL_TOP: Length = points(5);
+/// The distance from the plot area's bottom to the chart frame's bottom with labels below it and
+/// no legend there, less the labels' line and two parts of their ascent
 /// ([`CHART_LINES_BAND_ASCENT_PARTS`]).
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_LINES_BOTTOM: Length = point_parts(1_836, PERCENT);
+pub const CHART_LINES_BOTTOM: Length = point_parts(650, PERCENT);
 /// The distance from the chart frame's left edge to the plot area's left edge beyond the reach
 /// of category labels turned 45 degrees: the most by which a label's advance over the square
 /// root of two passes its category's middle, with the categories of a plot area that would
@@ -1702,11 +1702,11 @@ pub const CHART_DATA_TABLE_KEY_OFFSET: Length = point_parts(75, PERCENT);
 /// - status: measured
 pub const CHART_DATA_TABLE_NO_KEY_LEFT: Length = point_parts(189, PERCENT);
 /// Right padding from the widest series name in a data table's stub to the plot area's left
-/// edge: 2.62 pt.
+/// edge: 2.57 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const CHART_DATA_TABLE_STUB_RIGHT: Length = point_parts(262, PERCENT);
+pub const CHART_DATA_TABLE_STUB_RIGHT: Length = point_parts(257, PERCENT);
 /// Upward shift of a data table series row's key middle and text baseline anchor above the
 /// row's vertical midpoint: 0.25 pt.
 ///

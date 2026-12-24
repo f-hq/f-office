@@ -2651,19 +2651,34 @@ struct SideLines {
     left: Option<LabelLines>,
     /// The lines of the labels below.
     below: LabelLines,
+    /// Whether the labels at the left are those of values, whose highest label reaches half its
+    /// line above the plot area, and not the category labels of horizontal bars, which lie
+    /// beside it.
+    left_values: bool,
 }
 
 impl SideLines {
+    /// Half a line of the value labels at the left, by which the highest one reaches above the
+    /// plot area, or zero without value labels there.
+    fn value_half_line(self) -> Length {
+        if self.left_values {
+            self.left_half_line()
+        } else {
+            Length::ZERO
+        }
+    }
+
     /// Half a line of the labels at the left, or zero without them.
     fn left_half_line(self) -> Length {
         self.left
             .map_or(Length::ZERO, |left| left.line.div_toward_zero(2))
     }
 
-    /// The untitled edge of the labels at the left ([`LabelLines::untitled_edge`]), or
+    /// The untitled edge of the value labels at the left ([`LabelLines::untitled_edge`]), or
     /// [`CHART_LINES_UNTITLED_TOP`] without them, which take no half line.
     fn untitled_edge(self) -> Length {
         self.left
+            .filter(|_| self.left_values)
             .map_or(CHART_LINES_UNTITLED_TOP, LabelLines::untitled_edge)
     }
 
@@ -3798,7 +3813,8 @@ impl Layout<'_> {
 
     /// The distance from the plot area's bottom to the frame's bottom with one upright line of
     /// category labels and the legend below it: [`CHART_LINES_BOTTOM`], a band and a part of
-    /// the top of the labels below, and a line of the legend.
+    /// the top of the labels below, and the room of a legend in the category labels' lines
+    /// ([`LabelLines::legend_room`]), which [`Self::legend_bottom`] takes back.
     fn below_base(&mut self, chart: &Columns) -> Option<Length> {
         let lines = self.label_lines(chart)?;
         let sides = self.plot_side_lines(chart, lines)?;
@@ -3808,7 +3824,7 @@ impl Layout<'_> {
     /// [`Self::below_base`] with the band and the part of the top of the lines `below`.
     fn below_base_of(&mut self, chart: &Columns, below: LabelLines) -> Option<Length> {
         let lines = self.label_lines(chart)?;
-        Some(CHART_LINES_BOTTOM + below.band() + below.top_part() + lines.line)
+        Some(CHART_LINES_BOTTOM + below.band() + below.top_part() + lines.legend_room()?)
     }
 
     /// The height of `frame` of which the turned line box of labels turned 45 degrees below an
@@ -3856,7 +3872,7 @@ impl Layout<'_> {
         let Some(title) = chart.title.as_ref().filter(|title| !title.overlay) else {
             return Some(sides.untitled_edge());
         };
-        let half_line = sides.left_half_line();
+        let half_line = sides.value_half_line();
         let title_height = self.title_block_height(title, &chart.font, frame)?;
         Some(title_height + CHART_TITLE_TOP.max(CHART_LINES_TITLE_LABEL_TOP + half_line))
     }
@@ -5567,11 +5583,13 @@ impl Layout<'_> {
             SideLines {
                 left: Some(category),
                 below: value,
+                left_values: false,
             }
         } else {
             SideLines {
                 left: (!chart.axis_forms.value_labels.absent()).then_some(value),
                 below: self.category_row(chart, category)?,
+                left_values: true,
             }
         })
     }
@@ -5607,6 +5625,7 @@ impl Layout<'_> {
         Some(SideLines {
             left: Some(value),
             below: value,
+            left_values: true,
         })
     }
 

@@ -263,6 +263,7 @@ fn places_the_plot_area_of_a_manual_layout_in_the_frame() {
     let sides = SideLines {
         left: Some(lines),
         below: lines,
+        left_values: true,
     };
     let chart = named_columns();
     let mut got = None;
@@ -6879,6 +6880,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
             let sides = SideLines {
                 left: Some(lines),
                 below: lines,
+                left_values: true,
             };
             let u_top = layout.title_room(&untitled, sides, frame).unwrap();
             let o_top = layout.title_room(&overlaid, sides, frame).unwrap();
@@ -8702,6 +8704,29 @@ fn gives_chart_rectangles_as_paths_of_the_same_outline() {
         panic!("{placed:?}");
     };
     assert!(is_path(first) && group.items.iter().all(is_path));
+}
+
+#[test]
+fn takes_half_a_line_at_the_top_for_value_labels_only() {
+    let lines = super::LabelLines {
+        size: points(20),
+        line: points(24),
+        top: points(18),
+        dot_top: points(18),
+        single_top: points(18),
+        single_line: points(24),
+        taller_line: points(24),
+    };
+    let sides = |left_values| SideLines {
+        left: Some(lines),
+        below: lines,
+        left_values,
+    };
+    assert_eq!(sides(true).untitled_edge(), points(17));
+    assert_eq!(sides(true).value_half_line(), points(12));
+    // The category labels of horizontal bars lie beside the plot area.
+    assert_eq!(sides(false).untitled_edge(), points(11));
+    assert_eq!(sides(false).value_half_line(), Length::ZERO);
 }
 
 #[test]
