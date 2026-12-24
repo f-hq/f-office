@@ -79,58 +79,43 @@ impl CategoryLayout {
         self.form.left_reach_with_skip(span, self.skip, cross)
     }
 
-    /// How far the drawn labels reach past `plot.right` on an automatic plot area of categories
-    /// `cat_width` wide, `reversed` from right to left, when `skip > 1` or on a calendar-stepped
-    /// `<c:dateAx>`: for each drawn label half its widest upright line, or `diagonal(line)` for a
-    /// diagonal label, less the room from its category's middle to the plot's edge. Zero for
-    /// `skip == 1` (unstepped), for no reach and for vertical labels.
+    /// How far the right edge of an automatic plot area moves to the left for its category labels
+    /// when `skip > 1` or on a calendar-stepped `<c:dateAx>`: half the widest upright line of the
+    /// drawn label at the right end, or `diagonal(line)` for a diagonal label, less half of
+    /// `share`, the width from the frame's left edge to the plot area's right edge over the number
+    /// of categories. It does not count whether that label's category is the last one. Labels
+    /// `reversed` from right to left have the first category at the right end. Zero for `skip ==
+    /// 1` (unstepped) and for vertical labels.
     pub(super) fn right_overhang(
         &self,
-        cat_width: Length,
+        share: Length,
         lines: LabelLines,
         reversed: bool,
     ) -> Option<Length> {
         if self.skip <= 1 && !self.stepped_date {
             return Some(Length::ZERO);
         }
-        match &self.form {
-            CategoryForm::Upright(_) if self.stepped_date => Some(Length::ZERO),
+        let reach = match &self.form {
+            CategoryForm::Upright(_) if self.stepped_date => return Some(Length::ZERO),
             CategoryForm::Upright(_) => {
-                let halves = self
+                let mut drawn = self
                     .upright_widths
                     .iter()
-                    .map(|width| width.div_toward_zero(2));
-                past_edge(halves, cat_width, reversed)
+                    .filter(|width| **width > Length::ZERO);
+                let end = if reversed {
+                    drawn.next()
+                } else {
+                    drawn.next_back()
+                };
+                end.map_or(Length::ZERO, |width| width.div_toward_zero(2))
             }
-            CategoryForm::Diagonal(widths) => {
-                let reach = diagonal(lines.line)?;
-                let drawn = widths.iter().map(|width| match *width > Length::ZERO {
-                    true => reach,
-                    false => Length::ZERO,
-                });
-                past_edge(drawn, cat_width, reversed)
+            CategoryForm::Diagonal(_) => diagonal(lines.line)?,
+            CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => {
+                return Some(Length::ZERO);
             }
-            CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => Some(Length::ZERO),
-        }
+        };
+        Some((reach - share.div_toward_zero(2)).max(Length::ZERO))
     }
-}
-
-/// How far labels that reach `reaches` to the right of their categories' middles, one for each
-/// category, stand past the end of the last of these categories, each `cat_width` wide and
-/// `reversed` from right to left; zero when none does.
-pub(super) fn past_edge(
-    reaches: impl ExactSizeIterator<Item = Length>,
-    cat_width: Length,
-    reversed: bool,
-) -> Option<Length> {
-    let count = reaches.len();
-    let mut most = Length::ZERO;
-    for (idx, reach) in reaches.enumerate() {
-        let after = if reversed { idx } else { count - 1 - idx };
-        let halves = i64::try_from(after).ok()?.checked_mul(2)?.checked_add(1)?;
-        most = most.max(reach - cat_width.checked_mul(halves)?.div_toward_zero(2));
-    }
-    Some(most)
 }
 
 /// Outcome of wrapping upright category labels at a candidate slot width.
@@ -233,17 +218,16 @@ fn single_line_upright(names: &[String], skip: usize) -> CategoryForm {
     CategoryForm::Upright(rows)
 }
 
-/// Smallest integer skip `k >= 1` such that `k * width >= line`, or `None` when `width <= 0`.
-fn auto_skip(width: Length, line: Length) -> Option<usize> {
-    let w = width.units();
-    if w <= 0 {
+/// The interval of the labels of `count` categories, each `width` wide, without a written
+/// interval: the smallest at which the drawn labels, each taking `room` along the axis, find
+/// place side by side on the whole axis. `None` when `width <= 0`.
+fn auto_skip(width: Length, room: Length, count: usize) -> Option<usize> {
+    if width <= Length::ZERO {
         return None;
     }
-    let l = line.units();
-    if w >= l {
-        return Some(1);
-    }
-    usize::try_from(l.checked_add(w - 1)? / w).ok()
+    let span = width.checked_mul(i64::try_from(count).ok()?)?;
+    let most = usize::try_from(span.units() / room.units().max(1)).ok()?;
+    Some(count.div_ceil(most.max(1)).max(1))
 }
 
 /// Whether multi-line upright or turned (45° or 90°) category labels are allowed for `chart`.
@@ -688,7 +672,7 @@ impl Layout<'_> {
             (Some(n), _) => (n, n),
             (None, Some(stride)) => (1, stride),
             (None, None) => {
-                let auto = auto_skip(width, line)?;
+                let auto = auto_skip(width, line, chart.category_names.as_ref()?.len())?;
                 (auto, auto)
             }
         };
@@ -722,9 +706,7 @@ impl Layout<'_> {
         for word in names.iter().flat_map(|name| name.split_ascii_whitespace()) {
             widest = widest.max(self.chart_text(&props, word)?.width());
         }
-        let span = width.checked_mul(i64::try_from(names.len()).ok()?)?;
-        let most = usize::try_from(span.units() / widest.units().max(1)).ok()?;
-        Some(names.len().div_ceil(most.max(1)).max(1))
+        auto_skip(width, widest, names.len())
     }
 
     /// Explicit horizontal (`rot="0"`) category layout: keeps every drawn label upright (wrapping
@@ -801,7 +783,11 @@ impl Layout<'_> {
     ) -> Option<CategoryLayout> {
         let skip = match explicit_skip {
             Some(n) => n,
-            None => auto_skip(width, line)?,
+            None => {
+                // A line turned by 45 degrees takes the square root of two of its height.
+                let room = if vertical { line } else { diagonal(line)? * 2 };
+                auto_skip(width, room, chart.category_names.as_ref()?.len())?
+            }
         };
         if !allows_multiline_or_turned(chart) {
             return None;

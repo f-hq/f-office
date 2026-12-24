@@ -6588,16 +6588,42 @@ fn thins_upright_labels_by_the_widest_word_of_all_labels() {
 }
 
 #[test]
-fn ends_the_plot_area_by_the_drawn_label_that_reaches_furthest() {
-    use super::categories::past_edge;
-    let past = |reaches: [i64; 4], reversed| {
-        past_edge(reaches.map(points).into_iter(), points(10), reversed).unwrap()
+fn ends_the_plot_area_by_the_last_drawn_label() {
+    use crate::chart::CategoryRotation;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
     };
-    // The last category has 5 pt from its middle to the edge, the one before it 15 pt.
-    assert_eq!(past([0, 0, 0, 8], false), points(3));
-    assert_eq!(past([0, 0, 18, 0], false), points(3));
-    assert_eq!(past([18, 0, 0, 0], false), Length::ZERO);
-    assert_eq!(past([18, 0, 0, 0], true), points(13));
+    // Every second of six labels: the last drawn one is short, and a wide one stands before it.
+    let names = ["Wide", "b", "Transportation", "d", "Mm", "f"];
+    let mut chart = Columns {
+        categories: 6,
+        category_names: Some(names.map(str::to_owned).to_vec()),
+        ..long_last_columns(20, 'm', false)
+    };
+    chart.axis_forms.category_rotation = CategoryRotation::Upright;
+    chart.axis_forms.category_label_skip = Some(2);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::category_props(&chart, chart.label_size);
+            let half = |layout: &mut super::Layout<'_>, text: &str| {
+                let width = layout.chart_text(&props, text).unwrap().width();
+                width.div_toward_zero(2)
+            };
+            let (last, first) = (half(layout, "Mm"), half(layout, "Wide"));
+            let lines = layout.label_lines(&chart).unwrap();
+            let form = layout.below_form(&chart, points(396), frame).unwrap();
+            let share = points(2);
+            let past = |share, reversed| form.right_overhang(share, lines, reversed).unwrap();
+            assert_eq!(past(share, false), last - points(1));
+            assert_eq!(past(share, true), first - points(1));
+            assert_eq!(past(points(66), false), Length::ZERO);
+        },
+    );
 }
 
 #[test]

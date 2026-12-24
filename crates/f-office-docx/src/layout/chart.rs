@@ -3764,9 +3764,9 @@ impl Layout<'_> {
                 .unwrap_or(Length::ZERO)
         } else {
             let count = i64::try_from(cat_count).unwrap_or(1).max(1);
-            let cat_width = (right - left).div_toward_zero(count);
+            let share = (right - frame.left).div_toward_zero(count);
             layout
-                .and_then(|layout| layout.right_overhang(cat_width, below, reversed))
+                .and_then(|layout| layout.right_overhang(share, below, reversed))
                 .unwrap_or(Length::ZERO)
         };
         (left, right - right_shrink)
