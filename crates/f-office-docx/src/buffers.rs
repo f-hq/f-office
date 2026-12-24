@@ -592,7 +592,7 @@ mod tests {
             [false, false, true, true, false, true]
         );
         assert_eq!(super::page_part_buffers(&[700]), [false]);
-        assert!(super::page_part_buffers(&[]).is_empty());
+        assert_eq!(super::page_part_buffers(&[]), [false; 0]);
     }
 
     /// No run of a document whose text the pages of a binary Word file hold starts a buffer of
@@ -608,7 +608,10 @@ mod tests {
             trailing_run_start(between, &counting(crate::TextStore::Markup)),
             [80]
         );
-        assert!(trailing_run_start(between, &counting(crate::TextStore::BinaryPages)).is_empty());
+        assert_eq!(
+            trailing_run_start(between, &counting(crate::TextStore::BinaryPages)),
+            [0; 0]
+        );
     }
 
     /// The counts that Word gives where a buffer starts inside a field or a hyperlink: a field

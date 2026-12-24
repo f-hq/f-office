@@ -5567,7 +5567,7 @@ mod tests {
         pending.join("cd", &run, true);
         pending.join("ef", &object, true);
         pending.join("g", &object, false);
-        assert!(pending.buffer_starts.is_empty());
+        assert_eq!(pending.buffer_starts, [0; 0]);
         assert_eq!(pending.starts, [4]);
     }
 
