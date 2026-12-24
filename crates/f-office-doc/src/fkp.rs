@@ -67,10 +67,12 @@ impl ChpxTable {
         let Ok(index) = self.runs.binary_search_by_key(&fc, |run| run.fc_start) else {
             return false;
         };
+        let Some(run) = self.runs.get(index) else {
+            return false;
+        };
         let Some(before) = index.checked_sub(1).and_then(|i| self.runs.get(i)) else {
             return true;
         };
-        let run = &self.runs[index];
         !(before.fc_end == fc && before.grpprl == run.grpprl && in_rising_order(&run.grpprl))
     }
 
@@ -96,7 +98,7 @@ fn in_rising_order(grpprl: &[u8]) -> bool {
         .iter()
         .map(|sprm| sprm.opcode & SPRM_NUMBER)
         .collect();
-    numbers.windows(2).all(|pair| pair[0] < pair[1])
+    (numbers.iter().zip(numbers.iter().skip(1))).all(|(number, next)| number < next)
 }
 
 /// Indexed paragraph FKP runs sorted by `fc_start`.
