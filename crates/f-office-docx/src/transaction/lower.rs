@@ -56,6 +56,9 @@ pub(super) struct Work<'d> {
     author: Option<&'d str>,
     /// Whether the transaction's version tracks its changes.
     tracking: bool,
+    /// Whether the transaction tracks its edits whatever its version's switch says (**Own
+    /// tracking**).
+    own_tracking: bool,
 }
 
 /// What a finished transaction did.
@@ -380,6 +383,7 @@ impl<'d> Work<'d> {
             selection: None,
             author: None,
             tracking,
+            own_tracking: false,
         }
     }
 
@@ -388,11 +392,26 @@ impl<'d> Work<'d> {
         Self { author, ..self }
     }
 
+    /// The transaction, which tracks its edits whatever its version's switch says while
+    /// `own_tracking` (**Own tracking**).
+    pub(super) fn with_own_tracking(self, own_tracking: bool) -> Self {
+        Self {
+            own_tracking,
+            ..self
+        }
+    }
+
+    /// Whether the edits of the transaction become tracked changes: its version tracks its
+    /// changes, or the writer tracks their own edits.
+    const fn tracks(&self) -> bool {
+        self.tracking || self.own_tracking
+    }
+
     /// Checks that the edit `edit` may change the source as the source tracks its changes or
     /// not: an edit of the content of a version that tracks its changes needs a revision
     /// author, and a tracked form.
     fn check_tracking(&self, edit: &Edit) -> Result<(), Refusal> {
-        if !self.tracking || !is_tracked(edit) {
+        if !self.tracks() || !is_tracked(edit) {
             return Ok(());
         }
         self.revision_author()?;
@@ -435,7 +454,7 @@ impl<'d> Work<'d> {
         match edit {
             Edit::ReplaceText { range, text } => {
                 let range = self.positions.map_range(*range);
-                if self.tracking {
+                if self.tracks() {
                     caret(self.replace_tracked(range, text))
                 } else {
                     caret(self.replace(range, text))

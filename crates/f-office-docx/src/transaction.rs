@@ -817,6 +817,9 @@ pub struct SourceDocument {
     /// transaction last read it or set it, so that the next transaction from that version need
     /// not read the settings part again.
     tracking: Option<(VersionId, bool)>,
+    /// Whether the source tracks the edits of its writer as changes of the revision author
+    /// whatever the switch of its settings part says (**Own tracking**).
+    own_tracking: bool,
     /// Cached body section layout for O(1) `page_setup` queries across repeated single-paragraph
     /// edits in large documents; cleared whenever any edit can change section breaks or setup.
     sections: std::cell::RefCell<Option<query::SectionCache>>,
@@ -844,6 +847,7 @@ impl SourceDocument {
             composed: None,
             author: None,
             tracking: None,
+            own_tracking: false,
             sections: std::cell::RefCell::new(None),
         }
     }
@@ -948,6 +952,29 @@ impl SourceDocument {
     #[must_use]
     pub fn revision_author(&self) -> Option<&str> {
         self.author.as_deref()
+    }
+
+    /// Tracks the edits of the source's writer as changes of the revision author while `on`,
+    /// whatever the switch of the settings part says, as Word's Track Changes does for one
+    /// writer alone (**Own tracking**): the edits then follow the tracking policy of a document
+    /// that tracks its changes, and the settings part keeps its switch. The switch is no part
+    /// of the document: an undo or a redo keeps it.
+    pub fn set_own_tracking(&mut self, on: bool) {
+        self.own_tracking = on;
+    }
+
+    /// Whether the source tracks the edits of its writer whatever the switch of its settings
+    /// part says ([`Self::set_own_tracking`]).
+    #[must_use]
+    pub const fn own_tracking(&self) -> bool {
+        self.own_tracking
+    }
+
+    /// Whether the next edit of the content becomes a tracked change: the current version
+    /// tracks its changes, or the source tracks its writer's own edits.
+    #[must_use]
+    pub fn tracks_edits(&self) -> bool {
+        self.own_tracking || self.tracks_revisions()
     }
 
     /// Whether the current version tracks its changes: its settings part turns Word's Track
@@ -1056,7 +1083,8 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref());
+        .with_author(self.author.as_deref())
+        .with_own_tracking(self.own_tracking);
         for edit in edits {
             work.edit(edit)?;
         }
@@ -1127,7 +1155,8 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref());
+        .with_author(self.author.as_deref())
+        .with_own_tracking(self.own_tracking);
         for edit in edits {
             work.edit(edit)?;
         }

@@ -260,6 +260,38 @@ fn an_undo_keeps_the_revision_author() {
 }
 
 #[test]
+fn own_tracking_tracks_the_writers_edits_and_leaves_the_settings_switch_off() {
+    let original = with_settings(r#"<w:zoom w:percent="100"/>"#);
+    let mut source = open(&original);
+    source.set_own_tracking(true);
+    assert!(source.own_tracking() && source.tracks_edits() && !source.tracks_revisions());
+    let edit = typed(&source, "New ");
+    assert_eq!(
+        source.apply(std::slice::from_ref(&edit), None, HistoryMode::New),
+        Err(Refusal::MissingRevisionAuthor)
+    );
+    source.set_revision_author(Some(AUTHOR.to_owned()));
+    source.apply(&[edit], None, HistoryMode::New).unwrap();
+    assert!(
+        body(&source).contains(concat!(
+            r#"w:author="Alice"><w:r><w:t xml:space="preserve">New </w:t></w:r></w:ins>"#,
+            "<w:r><w:t>Part one</w:t></w:r>"
+        )),
+        "{}",
+        body(&source)
+    );
+    let bytes = source.write_package(&original, &Limits::default()).unwrap();
+    let settings = part_text(&bytes, "word/settings.xml").unwrap();
+    assert!(!settings.contains("trackRevisions"), "{settings}");
+    source.undo().unwrap();
+    assert!(source.own_tracking());
+    source.set_own_tracking(false);
+    let untracked = typed(&source, "Old ");
+    source.apply(&[untracked], None, HistoryMode::New).unwrap();
+    assert!(!body(&source).contains("w:ins"), "{}", body(&source));
+}
+
+#[test]
 fn typed_text_is_an_insertion_of_the_revision_author() {
     let original = tracking("<w:p><w:r><w:t>Part one</w:t></w:r></w:p>");
     let (body, text, caret) = tracked(&original, |source| typed(source, "New "));
