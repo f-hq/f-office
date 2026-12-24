@@ -58,8 +58,16 @@ const SECRET_BODY_LEN: std::ops::RangeInclusive<usize> = 22..=128;
 /// The most bytes of a JSON answer of the API.
 const MAX_JSON_BYTES: usize = 256 * 1024;
 
-/// The most seconds that one HTTP call may take.
-const HTTP_TIMEOUT_SECS: u32 = 30;
+/// The most seconds that an HTTP call may take to connect to the server.
+const HTTP_CONNECT_SECS: u32 = 10;
+
+/// An HTTP call stops when it moves fewer bytes a second than this for [`HTTP_STALL_SECS`], as
+/// when the line or the server stalls. A large file on a slow line takes as long as it needs.
+const HTTP_STALL_BYTES_PER_SEC: u32 = 1024;
+
+/// How many seconds a call may stay below [`HTTP_STALL_BYTES_PER_SEC`], such as while the server
+/// works on its answer.
+const HTTP_STALL_SECS: u32 = 30;
 
 /// The most characters of a device label, as the server keeps it.
 const MAX_DEVICE_LABEL_CHARS: usize = 80;
@@ -654,7 +662,9 @@ pub(super) fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
         Body::Empty | Body::Json(_) => None,
     };
     let max_size = request.max_bytes.to_string();
-    let timeout = HTTP_TIMEOUT_SECS.to_string();
+    let connect = HTTP_CONNECT_SECS.to_string();
+    let stall_speed = HTTP_STALL_BYTES_PER_SEC.to_string();
+    let stall_time = HTTP_STALL_SECS.to_string();
     let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
     let mut child = Command::new("curl")
         .args([
@@ -662,8 +672,12 @@ pub(super) fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
             "--show-error",
             "--proto",
             "=https,http",
-            "--max-time",
-            &timeout,
+            "--connect-timeout",
+            &connect,
+            "--speed-limit",
+            &stall_speed,
+            "--speed-time",
+            &stall_time,
             "--max-filesize",
             &max_size,
             "--user-agent",

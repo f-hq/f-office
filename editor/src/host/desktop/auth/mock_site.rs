@@ -3,7 +3,9 @@
 //! verifier and the redirect match, and serves the profile, the sign-out and the Drive: the
 //! folders and files that a test adds, their versions, saves on a version with the site's
 //! refusal of a save on an older one, uploads and renames. It keeps every request line and
-//! header so that a test can look for a secret in them.
+//! header so that a test can look for a secret in them. A test can also make the site keep a
+//! save and close its connection with no answer, as a line that breaks on the way back does, and
+//! run a step of its own when the site gets a sign-out.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -56,6 +58,9 @@ impl File {
     }
 }
 
+/// A step that a test runs when the site gets a sign-out.
+type LogoutHook = Box<dyn FnMut() + Send>;
+
 #[derive(Default)]
 struct SiteState {
     /// Each open sign-in code with its challenge and redirect.
@@ -72,6 +77,10 @@ struct SiteState {
     made: u64,
     /// The number of items added.
     added: u64,
+    /// The number of saves still to keep with no answer.
+    hang_ups: usize,
+    /// The step that runs when the site gets a sign-out.
+    on_logout: Option<LogoutHook>,
 }
 
 impl SiteState {
@@ -182,6 +191,17 @@ impl MockSite {
         state.change(handle, bytes).expect("a file of the site");
     }
 
+    /// Keeps each of the next `count` saves of a file, and closes its connection with no
+    /// answer.
+    pub(crate) fn hang_up_after_saves(&self, count: usize) {
+        self.state.lock().expect("lock").hang_ups = count;
+    }
+
+    /// Runs `hook` each time the site gets a sign-out, before it ends the session.
+    pub(crate) fn on_logout(&self, hook: impl FnMut() + Send + 'static) {
+        self.state.lock().expect("lock").on_logout = Some(Box::new(hook));
+    }
+
     /// The bytes and the version of the file `handle`.
     pub(crate) fn file(&self, handle: &str) -> Option<(Vec<u8>, u64)> {
         let state = self.state.lock().expect("lock");
@@ -253,6 +273,9 @@ fn serve(stream: TcpStream, state: &Mutex<SiteState>) {
     let mut body = vec![0_u8; length];
     let _ = reader.read_exact(&mut body);
     let answer = route(&head, &body, state);
+    if answer.hang_up {
+        return;
+    }
     let mut stream = stream;
     let seq = answer
         .seq
@@ -276,6 +299,8 @@ struct Answer {
     body: Vec<u8>,
     /// The version that the `X-Seq` header names.
     seq: Option<u64>,
+    /// Whether the site closes the connection with no answer.
+    hang_up: bool,
 }
 
 /// A JSON answer.
@@ -285,6 +310,7 @@ fn json_answer(status: &'static str, value: &Value) -> Answer {
         content_type: "application/json".to_owned(),
         body: value.to_string().into_bytes(),
         seq: None,
+        hang_up: false,
     }
 }
 
@@ -319,6 +345,9 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
             json_answer("200 OK", &json!({ "user": user(), "limits": {} }))
         }
         ("POST", "/api/auth/logout") if signed_in => {
+            if let Some(hook) = state.on_logout.as_mut() {
+                hook();
+            }
             if let Some(token) = bearer {
                 state.sessions.remove(&token);
             }
@@ -369,10 +398,15 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                     json_answer("409 Conflict", &json!({ "error": "conflict" }))
                 }
                 Some(_) => {
+                    let hang_up = state.hang_ups > 0;
+                    state.hang_ups = state.hang_ups.saturating_sub(1);
                     let file = state.change(handle, body).expect("the file");
                     let mut view = file.view(handle);
                     view["seq"] = Value::from(file.seq);
-                    json_answer("200 OK", &view)
+                    Answer {
+                        hang_up,
+                        ..json_answer("200 OK", &view)
+                    }
                 }
             }
         }
@@ -400,6 +434,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                     content_type: file.mime.clone(),
                     body: file.bytes.clone(),
                     seq: Some(file.seq),
+                    hang_up: false,
                 },
                 Some(file) => json_answer("200 OK", &file.view(handle)),
             }

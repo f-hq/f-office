@@ -12,7 +12,8 @@
 //! to the site runs off the UI thread, and no token, code or verifier reaches a log.
 
 use std::path::{Component, Path};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use f_office_fonts::FontDb;
@@ -149,10 +150,48 @@ struct DriveBrowser {
     asked: u64,
 }
 
+/// The writes of the key store, in the order of the account's actions. Each write takes its
+/// number on the UI thread, when its action happens, and runs off it; a write that would run
+/// after a newer one is dropped, so that the late end of a sign-out never removes the session of
+/// the sign-in that followed it.
+struct StoreWriter {
+    store: Arc<SessionStore>,
+    /// The last number given to a write.
+    given: AtomicU64,
+    /// The number of the newest write that ran.
+    newest: Mutex<u64>,
+}
+
+impl StoreWriter {
+    fn new(store: Arc<SessionStore>) -> Self {
+        Self {
+            store,
+            given: AtomicU64::new(0),
+            newest: Mutex::new(0),
+        }
+    }
+
+    /// The number of a new write, one higher than the last.
+    fn next(&self) -> u64 {
+        self.given.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Runs the write numbered `order` on the store, unless a newer write ran first; `None` when
+    /// it is dropped.
+    fn write<T>(&self, order: u64, write: impl FnOnce(&SessionStore) -> T) -> Option<T> {
+        let mut newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
+        if order <= *newest {
+            return None;
+        }
+        *newest = order;
+        Some(write(&self.store))
+    }
+}
+
 /// The account of the desktop app.
 pub struct DesktopAccountGlobal {
     origin: AppOrigin,
-    store: Arc<SessionStore>,
+    store: Arc<StoreWriter>,
     opener: CloudOpener,
     route: CallbackRoute,
     phase: Phase,
@@ -456,7 +495,7 @@ pub fn start_account(
 ) {
     cx.set_global(DesktopAccountGlobal {
         origin,
-        store: Arc::clone(&store),
+        store: Arc::new(StoreWriter::new(Arc::clone(&store))),
         opener,
         route,
         phase: Phase::Loading,
@@ -566,15 +605,19 @@ fn wipe_store(cx: &mut App) {
         return;
     };
     let store = Arc::clone(&global.store);
+    let order = store.next();
     cx.background_executor()
-        .spawn(async move {
-            if let Err(error) = store.clear() {
-                log_error(&format!(
-                    "cannot remove the sign-in from this computer: {error}"
-                ));
-            }
-        })
+        .spawn(async move { forget_session(&store, order) })
         .detach();
+}
+
+/// Removes the session from the key store as its write `order`.
+fn forget_session(store: &StoreWriter, order: u64) {
+    if let Some(Err(error)) = store.write(order, SessionStore::clear) {
+        log_error(&format!(
+            "cannot remove the sign-in from this computer: {error}"
+        ));
+    }
 }
 
 /// Carries out an action of the header's account control.
@@ -825,14 +868,16 @@ fn keep_session(token: SessionToken, cx: &mut App) {
         return;
     };
     let store = Arc::clone(&global.store);
+    let order = store.next();
     let task = cx
         .background_executor()
-        .spawn(async move { store.save(&token) });
+        .spawn(async move { store.write(order, |store| store.save(&token)) });
     cx.spawn(async move |cx| {
         let saved = task.await;
         cx.update(|cx| match saved {
-            Ok(StoredIn::Keyring | StoredIn::File) => {}
-            Err(error) => {
+            // `None`: a newer write, such as the sign-out that followed, ran first.
+            None | Some(Ok(StoredIn::Keyring | StoredIn::File)) => {}
+            Some(Err(error)) => {
                 log_error(&format!(
                     "cannot keep the sign-in on this computer: {error}"
                 ));
@@ -846,8 +891,8 @@ fn keep_session(token: SessionToken, cx: &mut App) {
     .detach();
 }
 
-/// Signs out: nobody is signed in here at once and the Drive windows end, and the site ends the
-/// session and the key store forgets it off the UI thread.
+/// Signs out: nobody is signed in here at once and the Drive windows end. Off the UI thread, the
+/// key store forgets the session first, and the site ends it after.
 fn sign_out(cx: &mut App) {
     let Some(global) = account_mut(cx) else {
         return;
@@ -856,18 +901,15 @@ fn sign_out(cx: &mut App) {
     global.sign_out_here();
     let origin = global.origin.clone();
     let store = Arc::clone(&global.store);
+    let order = store.next();
     detach_drive_windows(cx);
     cx.background_executor()
         .spawn(async move {
+            forget_session(&store, order);
             if let Some(token) = token
                 && let Err(error) = auth::revoke_session(&origin, &token)
             {
                 log_error(&format!("cannot end the session on the site: {error}"));
-            }
-            if let Err(error) = store.clear() {
-                log_error(&format!(
-                    "cannot remove the sign-in from this computer: {error}"
-                ));
             }
         })
         .detach();
@@ -1028,15 +1070,15 @@ pub(super) mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::TcpStream;
     use std::path::Path;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use f_office_fonts::FontDb;
     use gpui::{App, TestAppContext};
 
     use super::{
-        CallbackRoute, CloudOpener, account_state, handle_deep_links, route_for,
-        run_account_action, start_account,
+        CallbackRoute, CloudOpener, SessionToken, StoreWriter, account_state, handle_deep_links,
+        route_for, run_account_action, start_account,
     };
     use crate::channel::Channel;
     use crate::chrome::{AccountAction, AccountNotice, AccountStatus};
@@ -1227,6 +1269,51 @@ pub(super) mod tests {
         cx.run_until_parked();
         assert_eq!(store.load(), None);
         assert_eq!(site.sessions(), 0);
+    }
+
+    #[gpui::test]
+    fn sign_out_clears_the_key_store_before_it_ends_the_session_on_the_site(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        let store = memory_store();
+        let platform = start(cx, site.origin(), &store, CallbackRoute::Scheme, no_fonts());
+        sign_in_by_paste(cx, &site, &platform);
+        wait_until(cx, |_| store.load().is_some());
+
+        // What the key store held when the site got the sign-out.
+        let held = Arc::new(Mutex::new(None));
+        site.on_logout({
+            let (store, held) = (Arc::clone(&store), Arc::clone(&held));
+            move || *held.lock().expect("lock") = Some(store.load())
+        });
+        cx.update(|cx| run_account_action(AccountAction::SignOut, cx));
+        cx.run_until_parked();
+        assert_eq!(*held.lock().expect("lock"), Some(None));
+        assert_eq!(site.sessions(), 0);
+    }
+
+    #[test]
+    fn a_write_of_the_key_store_that_runs_late_never_undoes_a_newer_one() {
+        let store = memory_store();
+        let writer = StoreWriter::new(Arc::clone(&store));
+        let token = SessionToken::parse(&format!("fo_sess_{:0>43}", 7)).expect("token");
+
+        // A sign-out takes its number, then a new sign-in, whose write runs first.
+        let sign_out = writer.next();
+        let sign_in = writer.next();
+        let saved = writer.write(sign_in, |store| store.save(&token));
+        assert!(matches!(saved, Some(Ok(_))));
+        assert!(writer.write(sign_out, SessionStore::clear).is_none());
+        assert_eq!(store.load(), Some(token));
+
+        // A write that comes after the newest runs.
+        let later = writer.next();
+        assert!(matches!(
+            writer.write(later, SessionStore::clear),
+            Some(Ok(()))
+        ));
+        assert_eq!(store.load(), None);
     }
 
     #[gpui::test]

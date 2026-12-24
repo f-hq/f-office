@@ -11,6 +11,11 @@
 //! saves the edits as a copy. A save that fails for another reason, such as a lost connection,
 //! tries again with the next edit or with Retry, and never on its own.
 //!
+//! A save can reach the site and its answer can still be lost on the way back. So the window
+//! keeps the SHA-256 of the bytes of each save that failed: a newer version of the file that is
+//! one of those saves, made on the window's version, is the window's own save, and the window
+//! stands on it and goes on saving. It is no conflict, because nobody else changed the file.
+//!
 //! A window keeps no token: each call asks the account for the session of the moment. When the
 //! person signs out, or the site ends the session, every Drive window stops at once and keeps its
 //! document, with its unsaved edits, as a new document of this computer.
@@ -21,9 +26,10 @@ use f_office_docx::transaction::VersionId;
 use gpui::{App, Context, Entity, PromptLevel, SharedString, Task, WeakEntity, Window};
 
 use super::account;
-use super::auth::{AuthError, SessionToken};
+use super::auth::{AppOrigin, AuthError, SessionToken};
 use super::drive::{self, CloudFile, DriveItem, FIRST_SEQ, SavedVersion};
 use super::ipc::CloudHandle;
+use super::updater::sha256_hex;
 use super::watcher::DiskWatchState;
 use super::{
     AUTOSAVE_DEBOUNCE, AutoSaveState, DesktopHost, DesktopWindowEntry, DesktopWindows,
@@ -40,6 +46,10 @@ use crate::view::EditorView;
 
 /// How often a Drive window asks the site whether its file changed.
 pub(super) const DRIVE_CHECK_INTERVAL: Duration = Duration::from_secs(3);
+
+/// The most failed saves that a Drive window remembers. A newer version of the file that is an
+/// older failed save than these shows as a conflict.
+const MAX_UNANSWERED_SAVES: usize = 8;
 
 /// A version of a Word file of the user's Drive: the file's handle, the number of the version
 /// and the revision that the site keeps of the file.
@@ -71,6 +81,96 @@ impl DriveFile {
             seq: FIRST_SEQ,
             revision: item.revision,
         }
+    }
+}
+
+/// A save of a Drive window: the version of the file on which it was made, and the revision and
+/// the version of the document that it holds.
+#[derive(Clone, Copy, Debug)]
+struct SentSave {
+    base: u64,
+    revision: DocumentRevision,
+    version: VersionId,
+}
+
+/// A save whose answer did not come, with the SHA-256 of its bytes in hex: the site may keep it.
+#[derive(Clone, Debug)]
+struct UnansweredSave {
+    sent: SentSave,
+    digest: String,
+}
+
+/// The failed save of `unanswered` that the version `seq` of the file, whose bytes have the
+/// SHA-256 `digest`, is: a save made on the version before it, with the same bytes.
+fn unanswered_save_of(
+    unanswered: &[UnansweredSave],
+    seq: u64,
+    digest: &str,
+) -> Option<UnansweredSave> {
+    unanswered
+        .iter()
+        .rev()
+        .find(|save| save.sent.base.checked_add(1) == Some(seq) && save.digest == digest)
+        .cloned()
+}
+
+/// What a save to Drive did.
+struct SaveOutcome {
+    /// The site's answer to the save.
+    result: Result<SavedVersion, AuthError>,
+    /// The SHA-256 of the saved bytes, in hex.
+    digest: String,
+    /// The failed earlier save that the site kept, and the version of the file that it made of
+    /// it, when the site refused this save because of that version.
+    kept: Option<(UnansweredSave, DriveFile)>,
+}
+
+/// Saves `bytes` as the next version of the Drive file `handle`, made on its version `base`.
+/// When the site refuses the save because a newer version came first, and that version is one of
+/// the failed earlier saves `unanswered`, the save goes again on that version.
+fn save_on_drive(
+    origin: &AppOrigin,
+    token: &SessionToken,
+    handle: &CloudHandle,
+    bytes: &[u8],
+    base: u64,
+    unanswered: &[UnansweredSave],
+) -> SaveOutcome {
+    let refused = SaveOutcome {
+        result: drive::save_cloud_file(origin, token, handle, bytes, base),
+        digest: sha256_hex(bytes),
+        kept: None,
+    };
+    if !matches!(refused.result, Err(AuthError::Conflict)) || unanswered.is_empty() {
+        return refused;
+    }
+    let newest = match drive::fetch_cloud_file(origin, token, handle) {
+        Ok(file) => file,
+        // Whether the site keeps an earlier save is not known: the save failed as this call did.
+        Err(error) => {
+            return SaveOutcome {
+                result: Err(error),
+                ..refused
+            };
+        }
+    };
+    let Some(earlier) = unanswered_save_of(unanswered, newest.seq, &sha256_hex(&newest.bytes))
+    else {
+        return refused;
+    };
+    let result = if earlier.digest == refused.digest {
+        // The site keeps these very bytes, so nothing is left to save.
+        Ok(SavedVersion {
+            seq: newest.seq,
+            revision: newest.item.revision,
+        })
+    } else {
+        drive::save_cloud_file(origin, token, handle, bytes, newest.seq)
+    };
+    SaveOutcome {
+        result,
+        kept: Some((earlier, DriveFile::of(&newest))),
+        ..refused
     }
 }
 
@@ -129,6 +229,8 @@ pub(super) struct DriveBinding {
     /// Whether the conflict prompt is open.
     prompting: bool,
     after_save: AfterSave,
+    /// The saves on `file` that failed, oldest first: the site may keep one of them.
+    unanswered: Vec<UnansweredSave>,
     /// The loop that asks the site about newer versions, which ends with the binding.
     _checks: Option<Task<()>>,
 }
@@ -145,6 +247,7 @@ impl DriveBinding {
             follow_up: false,
             prompting: false,
             after_save: AfterSave::Stay,
+            unanswered: Vec::new(),
             _checks: None,
         }
     }
@@ -159,14 +262,29 @@ impl DriveBinding {
         self.state = state;
         self.reason = Some(t(cx, key).to_string());
     }
+
+    /// Makes the window's document stand on `file`, a version that holds the window's edits up
+    /// to a save of its own, so that no earlier failed save matters any more.
+    fn stand_on(&mut self, file: DriveFile) {
+        self.file = file;
+        self.unanswered.clear();
+    }
+
+    /// Remembers the failed save `save`, which the site may keep.
+    fn remember_unanswered(&mut self, save: UnansweredSave) {
+        if self.unanswered.len() == MAX_UNANSWERED_SAVES {
+            self.unanswered.remove(0);
+        }
+        self.unanswered.push(save);
+    }
 }
 
 /// What a check found on the site.
 enum Remote {
     /// The file has no newer revision than the window knows; its item as the site keeps it.
     Same(DriveItem),
-    /// The file's newer revision.
-    Newer(CloudFile),
+    /// The file's newer revision, with the SHA-256 of its bytes in hex.
+    Newer { file: CloudFile, digest: String },
 }
 
 impl DesktopHost {
@@ -287,25 +405,31 @@ impl DesktopHost {
 
     /// Saves the document's newest revision to Drive, on the version on which the window's
     /// document stands, unless a conflict holds the saves; a save that comes while another runs
-    /// follows it.
-    fn save_to_drive(&mut self, view: &Entity<EditorView>, cx: &mut Context<HostedView<Self>>) {
+    /// follows it. Says whether a save runs now: one that this call started, or one that ran
+    /// already. None runs when nothing is unsaved, no session is there or the document cannot be
+    /// written.
+    fn save_to_drive(
+        &mut self,
+        view: &Entity<EditorView>,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> bool {
         let saving = self.saves.saving().is_some();
         let dirty = self.saves.is_dirty();
         let Some(binding) = self.drive.as_mut() else {
-            return;
+            return false;
         };
         if binding.state == SaveState::Conflict {
-            return;
+            return false;
         }
         if saving {
             binding.follow_up = true;
-            return;
+            return true;
         }
         if !dirty {
-            return;
+            return false;
         }
         let Some((origin, token)) = account::drive_session(cx) else {
-            return;
+            return false;
         };
         let version = view.read(cx).doc().source().version();
         let job = match DocxExportJob::capture(view.read(cx).session()) {
@@ -313,56 +437,77 @@ impl DesktopHost {
             Err(error) => {
                 log_error(&format!("the document was not saved to Drive: {error}"));
                 binding.stop(SaveState::Failed, MessageKey::EditorDriveNotSavedFailed, cx);
-                return;
+                return false;
             }
         };
         binding.follow_up = false;
         binding.epoch += 1;
-        let base = binding.file.seq;
+        let sent = SentSave {
+            base: binding.file.seq,
+            revision: job.revision,
+            version,
+        };
         let handle = binding.file.handle.clone();
-        let revision = job.revision;
-        self.saves.save_started_version(revision, version);
+        let unanswered = binding.unanswered.clone();
+        self.saves.save_started_version(sent.revision, sent.version);
         let bytes = job.bytes;
         let asked = token.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { drive::save_cloud_file(&origin, &asked, &handle, &bytes, base) });
+        let task = cx.background_executor().spawn(async move {
+            save_on_drive(&origin, &asked, &handle, &bytes, sent.base, &unanswered)
+        });
         let view = view.clone();
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let outcome = task.await;
             let end = this.update(cx, |hosted, cx| {
                 hosted
                     .host_mut()
-                    .saved_to_drive(&view, revision, version, result, token, cx)
+                    .saved_to_drive(&view, sent, outcome, token, cx)
             });
             if let Ok(end) = end {
                 cx.update(|cx| carry_out_save_end(&this, end, cx));
             }
         })
         .detach();
+        true
     }
 
-    /// Hears the site's answer to a save of `revision`, and says what follows.
+    /// Hears what the save `sent` did, and says what follows.
     fn saved_to_drive(
         &mut self,
         view: &Entity<EditorView>,
-        revision: DocumentRevision,
-        version: VersionId,
-        result: Result<SavedVersion, AuthError>,
+        sent: SentSave,
+        outcome: SaveOutcome,
         token: SessionToken,
         cx: &mut Context<HostedView<Self>>,
     ) -> SaveEnd {
+        let SaveOutcome {
+            result,
+            digest,
+            kept,
+        } = outcome;
+        if let Some((earlier, _)) = &kept {
+            self.saves.save_finished_version(
+                earlier.sent.revision,
+                Some(earlier.sent.version),
+                true,
+            );
+        }
         self.saves
-            .save_finished_version(revision, Some(version), result.is_ok());
+            .save_finished_version(sent.revision, Some(sent.version), result.is_ok());
         let dirty = self.saves.is_dirty();
         let Some(binding) = self.drive.as_mut() else {
             return SaveEnd::Nothing;
         };
         cx.notify();
+        if let Some((_, file)) = kept {
+            // The site kept a failed earlier save, and this save went on the version of it.
+            binding.stand_on(file);
+        }
         let stored = match result {
             Ok(saved) => {
                 binding.file.seq = saved.seq;
                 binding.file.revision = binding.file.revision.max(saved.revision);
+                binding.unanswered.clear();
                 binding.state = SaveState::Going;
                 binding.reason = None;
                 true
@@ -382,6 +527,12 @@ impl DesktopHost {
             Err(error) => {
                 log_error(&format!("the document was not saved to Drive: {error}"));
                 binding.stop(SaveState::Failed, MessageKey::EditorDriveNotSavedFailed, cx);
+                // The save may have reached the site with its answer lost on the way back.
+                let base = binding.file.seq;
+                binding.remember_unanswered(UnansweredSave {
+                    sent: SentSave { base, ..sent },
+                    digest,
+                });
                 false
             }
         };
@@ -428,7 +579,9 @@ impl DesktopHost {
             if item.revision <= known {
                 return Ok(Remote::Same(item));
             }
-            drive::fetch_cloud_file(&origin, &asked, &handle).map(Remote::Newer)
+            let file = drive::fetch_cloud_file(&origin, &asked, &handle)?;
+            let digest = sha256_hex(&file.bytes);
+            Ok(Remote::Newer { file, digest })
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -690,31 +843,42 @@ impl DesktopHost {
         if binding.state != SaveState::Going {
             return None;
         }
-        binding.after_save = AfterSave::Close;
         self.cancel_autosave_timer();
-        self.save_to_drive(view, cx);
+        if !self.save_to_drive(view, cx) {
+            return None;
+        }
+        self.drive.as_mut()?.after_save = AfterSave::Close;
         Some(false)
     }
 
     /// Takes a Drive window whose saves go on into the quit of the app: it saves its edits and
     /// then goes on with the windows `rest`. Gives `rest` back for a window that asks as a
-    /// window of this computer does.
+    /// window of this computer does: one whose saves stopped, and one whose save cannot start,
+    /// as when the document cannot be written.
     pub(super) fn save_drive_before_quit(
         &mut self,
         view: &Entity<EditorView>,
         rest: Vec<DesktopWindowEntry>,
         cx: &mut Context<HostedView<Self>>,
     ) -> Result<(), Vec<DesktopWindowEntry>> {
-        let Some(binding) = self.drive.as_mut() else {
-            return Err(rest);
-        };
-        if binding.state != SaveState::Going {
+        if self
+            .drive
+            .as_ref()
+            .is_none_or(|binding| binding.state != SaveState::Going)
+        {
             return Err(rest);
         }
-        binding.after_save = AfterSave::Quit(rest);
         self.cancel_autosave_timer();
-        self.save_to_drive(view, cx);
-        Ok(())
+        if !self.save_to_drive(view, cx) {
+            return Err(rest);
+        }
+        match self.drive.as_mut() {
+            Some(binding) => {
+                binding.after_save = AfterSave::Quit(rest);
+                Ok(())
+            }
+            None => Err(rest),
+        }
     }
 
     /// Whether the window holds edits that are not on Drive or in its file.
@@ -723,8 +887,9 @@ impl DesktopHost {
     }
 }
 
-/// Hears the answer of a check of the Drive window `hosted`: a newer version shows when the window
-/// holds no unsaved edits, and is a conflict when it does.
+/// Hears the answer of a check of the Drive window `hosted`: a newer version that is a failed save
+/// of the window is its own, another newer version shows when the window holds no unsaved edits,
+/// and is a conflict when it does.
 fn checked_drive(
     hosted: &mut HostedView<DesktopHost>,
     epoch: u64,
@@ -742,16 +907,23 @@ fn checked_drive(
     if binding.epoch != epoch {
         return;
     }
+    if let Ok(Remote::Newer { file, digest }) = &result
+        && let Some(earlier) = unanswered_save_of(&binding.unanswered, file.seq, digest)
+    {
+        take_unanswered_save(hosted, earlier, file, window, cx);
+        cx.notify();
+        return;
+    }
     match result {
         Ok(Remote::Same(item)) => {
             binding.file.revision = binding.file.revision.max(item.revision);
             host.take_drive_name(&item.name, window);
         }
-        Ok(Remote::Newer(file)) if file.seq <= binding.file.seq => {
+        Ok(Remote::Newer { file, .. }) if file.seq <= binding.file.seq => {
             binding.file.revision = file.item.revision;
             host.take_drive_name(&file.item.name, window);
         }
-        Ok(Remote::Newer(_)) if unsaved => {
+        Ok(Remote::Newer { .. }) if unsaved => {
             binding.stop(
                 SaveState::Conflict,
                 MessageKey::EditorDriveNotSavedConflict,
@@ -759,7 +931,7 @@ fn checked_drive(
             );
             host.cancel_autosave_timer();
         }
-        Ok(Remote::Newer(file)) => show_drive_version(hosted, &file, window, cx),
+        Ok(Remote::Newer { file, .. }) => show_drive_version(hosted, &file, window, cx),
         Err(AuthError::SessionEnded) => {
             cx.defer(move |cx| account::end_session_of(&token, cx));
         }
@@ -783,12 +955,35 @@ fn show_drive_version(
     let host = hosted.host_mut();
     host.cancel_autosave_timer();
     if let Some(binding) = host.drive.as_mut() {
-        binding.file = DriveFile::of(file);
+        binding.stand_on(DriveFile::of(file));
         binding.state = SaveState::Going;
         binding.reason = None;
         binding.epoch += 1;
     }
     host.take_drive_name(&file.item.name, window);
+}
+
+/// Takes `file`, a newer version of the Drive file of the window `hosted`, as the window's failed
+/// save `earlier`, which the site kept although its answer was lost: the window stands on it, and
+/// the edits made after that save go to Drive on it.
+fn take_unanswered_save(
+    hosted: &mut HostedView<DesktopHost>,
+    earlier: UnansweredSave,
+    file: &CloudFile,
+    window: &mut Window,
+    cx: &mut Context<HostedView<DesktopHost>>,
+) {
+    let view = hosted.view().clone();
+    let host = hosted.host_mut();
+    host.saves
+        .save_finished_version(earlier.sent.revision, Some(earlier.sent.version), true);
+    if let Some(binding) = host.drive.as_mut() {
+        binding.stand_on(DriveFile::of(file));
+        binding.state = SaveState::Going;
+        binding.reason = None;
+    }
+    host.take_drive_name(&file.item.name, window);
+    host.save_to_drive(&view, cx);
 }
 
 /// Hears that a Drive call of the session `token` failed: a session that the site ended signs
@@ -946,7 +1141,8 @@ pub(in crate::host::desktop) mod tests {
     use crate::host::desktop::config::DesktopConfigStore;
     use crate::host::desktop::platform::{DesktopPlatform, TempDesktopPlatform};
     use crate::host::desktop::{
-        DesktopHost, DesktopWindows, init_desktop_app, open_window_with_platform,
+        DesktopHost, DesktopWindows, continue_quit_sequence, init_desktop_app,
+        open_window_with_platform,
     };
     use crate::host::{AppHost as _, HostedView};
     use crate::view::EditorView;
@@ -1268,6 +1464,87 @@ pub(in crate::host::desktop) mod tests {
         });
         assert_eq!(sync(cx, &other), SyncStatus::Saved);
         assert_eq!(on_site(&site, PLAN).1, 2);
+    }
+
+    #[gpui::test]
+    fn a_save_whose_answer_is_lost_is_the_windows_own_version_and_no_conflict(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        site.add_file(PLAN, "Plan.docx", DOCX_MIME, &docx("First line"));
+        signed_in_app(cx, &site);
+        let win = open_from_panel(cx, PLAN);
+        let not_saved = |cx: &TestAppContext| matches!(sync(cx, &win), SyncStatus::NotSaved { .. });
+
+        // The site keeps the save, and the connection closes before the answer comes: the save
+        // fails, and the next check finds that the site's new version is the window's own.
+        site.hang_up_after_saves(1);
+        type_in(cx, &win, "Mine ");
+        save_now(cx, &win);
+        assert!(not_saved(cx));
+        assert_eq!(on_site(&site, PLAN).1, 1);
+        pass(cx, DRIVE_CHECK_INTERVAL);
+        wait_for(cx, WAIT, |cx| {
+            win.hosted.read(cx).host().sync_status() == SyncStatus::Saved
+        });
+        assert_eq!(
+            on_site(&site, PLAN).1,
+            1,
+            "the same bytes are not saved again"
+        );
+
+        // Again, and an edit comes before the check: the site refuses its save on the old
+        // version, and the save goes again on the version that the lost save made.
+        site.hang_up_after_saves(1);
+        type_in(cx, &win, "Again ");
+        save_now(cx, &win);
+        assert!(not_saved(cx));
+        type_in(cx, &win, "Later ");
+        save_now(cx, &win);
+        assert_eq!(sync(cx, &win), SyncStatus::Saved);
+        let (text, seq) = on_site(&site, PLAN);
+        assert_eq!(seq, 3);
+        assert!(text.contains("Later") && text.contains("Again"), "{text}");
+        assert!(!cx.has_pending_prompt());
+
+        // A lost save that someone else's change followed is still a conflict.
+        site.hang_up_after_saves(1);
+        type_in(cx, &win, "Lost ");
+        save_now(cx, &win);
+        site.change_file(PLAN, &docx("Web edit"));
+        type_in(cx, &win, "Mine again ");
+        save_now(cx, &win);
+        assert!(not_saved(cx));
+        assert_eq!(on_site(&site, PLAN).1, 5);
+        pass(cx, DRIVE_CHECK_INTERVAL);
+        assert!(not_saved(cx), "the conflict holds");
+        assert_eq!(on_site(&site, PLAN).1, 5);
+    }
+
+    #[gpui::test]
+    fn a_quit_whose_drive_save_cannot_start_asks_and_its_cancel_ends_the_quit(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        site.add_file(PLAN, "Plan.docx", DOCX_MIME, &docx("First line"));
+        signed_in_app(cx, &site);
+        let win = open_from_panel(cx, PLAN);
+        type_in(cx, &win, "Mine ");
+
+        // The quit comes before the window hears that the session ended, so that no save can
+        // start: the quit asks as it does for a file of this computer.
+        let entries = cx.read(|cx| cx.global::<DesktopWindows>().entries.clone());
+        cx.update(|cx| {
+            run_account_action(AccountAction::SignOut, cx);
+            cx.global_mut::<DesktopWindows>().quitting = true;
+            continue_quit_sequence(entries, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt(), "the quit asks about the edits");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| cx.global::<DesktopWindows>().quitting));
+        assert!(shown_text(cx, &win).contains("Mine"));
     }
 
     #[gpui::test]
