@@ -1,14 +1,16 @@
 //! The characters of a binary Word file's text at which Word starts a text object when it lays
 //! the file out: the first character of each character run (`ChpxFkp`) whose sprms are not those
 //! of the touching run before it in strictly rising order of their numbers, the first character
-//! of each piece of a story after its first, and the first character of each page part that
-//! starts a text buffer.
+//! of each piece after the first, and the first character of each page part that starts a text
+//! buffer.
 //!
 //! A page part is the text of one piece that lies in one page of the piece table's offsets. Those
 //! offsets count the bytes of UTF-16 text and twice the bytes of 8-bit text (`FcCompressed`),
 //! so a page holds 512 bytes of the `WordDocument` stream in UTF-16 text and 256 bytes
-//! in 8-bit text, 256 characters in both. Word gathers the page parts of a story in text buffers
-//! in their order, and a part that does not fit in the rest of a buffer starts a new buffer; the
+//! in 8-bit text, 256 characters in both. Word gathers the page parts of the whole text in text
+//! buffers in their order, from the first character of the main document through the footnotes,
+//! the headers and footers and the other stories, with no new buffer and no end of a part where
+//! a story starts, and a part that does not fit in the rest of a buffer starts a new buffer; the
 //! caller of [`TextObjects::find`] says which parts start one.
 
 use crate::fib::StoryCounts;
@@ -21,15 +23,15 @@ const OFFSET_PAGE: u32 = 512;
 /// How far the piece table's offset moves for each character, in both encodings.
 const OFFSET_STEP: u32 = 2;
 
-/// The characters after a story's first at which Word starts a text object besides the starts
-/// of character runs, in order.
+/// The characters after the first of the text at which Word starts a text object besides the
+/// starts of character runs, in order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextObjects {
     starts: Vec<u32>,
 }
 
 /// One page part: its first character, its length in characters, and whether it starts a piece
-/// after the first of its story.
+/// after the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PagePart {
     first: u32,
@@ -38,30 +40,28 @@ struct PagePart {
 }
 
 impl TextObjects {
-    /// The starts of the stories of `stories` whose text `pieces` place: `buffer_starts` takes
-    /// the lengths in characters of the page parts of one story, in order, and says for each
-    /// whether it starts a text buffer.
+    /// The starts of the text of the stories of `stories`, which `pieces` place: `buffer_starts`
+    /// takes the lengths in characters of the page parts of the whole text, in order, and says
+    /// for each whether it starts a text buffer.
     pub(crate) fn find(
         pieces: &PieceTable,
         stories: StoryCounts,
         buffer_starts: &dyn Fn(&[usize]) -> Vec<bool>,
     ) -> Self {
-        let mut starts = Vec::new();
-        for (first, length) in story_ranges(stories) {
-            let parts = page_parts(pieces, first, first.saturating_add(length));
-            let lengths: Vec<usize> = parts
-                .iter()
-                .map(|part| usize::try_from(part.characters).unwrap_or(usize::MAX))
-                .collect();
-            let buffers = buffer_starts(&lengths);
-            for (index, part) in parts.iter().enumerate() {
-                if part.starts_piece || buffers.get(index).copied().unwrap_or(false) {
-                    starts.push(part.first);
-                }
-            }
-        }
-        starts.sort_unstable();
-        starts.dedup();
+        let parts = page_parts(pieces, 0, stories.end());
+        let lengths: Vec<usize> = parts
+            .iter()
+            .map(|part| usize::try_from(part.characters).unwrap_or(usize::MAX))
+            .collect();
+        let buffers = buffer_starts(&lengths);
+        let starts = parts
+            .iter()
+            .enumerate()
+            .filter(|(index, part)| {
+                part.starts_piece || buffers.get(*index).copied().unwrap_or(false)
+            })
+            .map(|(_, part)| part.first)
+            .collect();
         Self { starts }
     }
 
@@ -70,21 +70,6 @@ impl TextObjects {
     pub(crate) fn starts_at(&self, chpx: &ChpxTable, at: PieceChar) -> bool {
         chpx.starts_text_object(at.fc) || self.starts.binary_search(&at.cp).is_ok()
     }
-}
-
-/// The first character and the length of each story of the text, in the order of the text:
-/// the main document, the footnotes, the headers and footers, the comments, the endnotes, and
-/// the text boxes of the main document and of the headers and footers.
-fn story_ranges(stories: StoryCounts) -> [(u32, u32); 7] {
-    [
-        (0, stories.text),
-        (stories.ftn_base(), stories.ftn),
-        (stories.hdd_base(), stories.hdd),
-        (stories.atn_base(), stories.atn),
-        (stories.edn_base(), stories.edn),
-        (stories.txbx_base(), stories.txbx),
-        (stories.hdr_txbx_base(), stories.hdr_txbx),
-    ]
 }
 
 /// The page parts of the characters `first..end` in their order.
@@ -210,6 +195,33 @@ mod tests {
         };
         let objects = TextObjects::find(&pieces, stories, &buffers);
         assert_eq!(objects.starts, [512, 700, 956, 1468]);
+    }
+
+    #[test]
+    fn runs_one_buffer_through_the_stories() {
+        // 8-bit text from 0x880 with a main text of 473 characters and a footnote story of 527:
+        // the parts are 128, 256, 256, 256 and 104 long, also across the start of the footnotes,
+        // so the part from 384 and the part from 896 start buffers.
+        let pieces = table(&[(0, 1000, 0x880, true)]);
+        let stories = StoryCounts {
+            text: 473,
+            ftn: 527,
+            ..StoryCounts::default()
+        };
+        let buffers = |lengths: &[usize]| {
+            let mut held = 0;
+            lengths
+                .iter()
+                .enumerate()
+                .map(|(index, &length)| {
+                    let full = index > 0 && held + length > 512;
+                    held = if full { length } else { held + length };
+                    full
+                })
+                .collect()
+        };
+        let objects = TextObjects::find(&pieces, stories, &buffers);
+        assert_eq!(objects.starts, [384, 896]);
     }
 
     #[test]

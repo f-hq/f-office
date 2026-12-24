@@ -96,6 +96,12 @@ impl StoryCounts {
     pub(crate) const fn hdr_txbx_base(self) -> u32 {
         self.txbx_base().saturating_add(self.txbx)
     }
+
+    /// The `CP` just after the last character of the last story (`hdr_txbx_base +
+    /// ccpHdrTxbx`).
+    pub(crate) const fn end(self) -> u32 {
+        self.hdr_txbx_base().saturating_add(self.hdr_txbx)
+    }
 }
 
 /// Auxiliary Phase 2 & 3 table ranges from `FibRgFcLcb97` (`[MS-DOC]` section 2.5.6).
