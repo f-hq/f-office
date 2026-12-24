@@ -6397,6 +6397,47 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
 }
 
 #[test]
+fn puts_the_ascent_of_a_label_on_dots_and_keeps_the_start_of_its_line() {
+    let lines = |top| super::LabelLines {
+        size: points(9),
+        line: points(12),
+        top: points(9),
+        dot_top: top,
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let dot = Length::from_units(3_048);
+    let (exact, up) = (lines(points(9)), lines(points(9) + dot));
+    // The baselines go with the rounded ascent, and the line's start, from which turned labels
+    // hang, does not.
+    assert_eq!(
+        up.value_baseline(),
+        exact.value_baseline().map(|at| at + dot)
+    );
+    assert_eq!(
+        up.category_baseline(),
+        exact.category_baseline().map(|at| at + dot)
+    );
+    assert_eq!(up.category_start(), exact.category_start());
+    assert_eq!(exact.category_start(), Some(points(6)));
+    // The layout gives a face's labels their ascent on the dots of its device.
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            for size in [15, 17, 19, 21] {
+                let chart = Columns {
+                    label_size: size,
+                    ..columns(219, -27)
+                };
+                let lines = layout.label_lines(&chart).unwrap();
+                assert_eq!(lines.dot_top, layout.device.snap(lines.top), "{size}");
+            }
+        },
+    );
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
