@@ -301,8 +301,9 @@ impl Layout<'_> {
                     RightLabels::Shown(room) => room,
                     RightLabels::Absent => Length::ZERO,
                 };
-                plot.right + right_room + (block + CHART_AXIS_TITLE_GAP)
-                    - (CHART_CATEGORY_TITLE_BOTTOM - CHART_LINES_LABEL_START)
+                let beside = plot.right + right_room + (block + CHART_AXIS_TITLE_GAP)
+                    - (CHART_CATEGORY_TITLE_BOTTOM - CHART_LINES_LABEL_START);
+                beside.min(frame.right - CHART_TITLE_CORNER_TOP)
             }
             PlotPlace::Other => return None,
         };
@@ -456,7 +457,9 @@ impl Layout<'_> {
         )
     }
 
-    /// Computes `(box_left, manual_box_top)` for a left upward axis title.
+    /// Computes `(box_left, manual_box_top)` for a left upward axis title. Beside a manual plot
+    /// area the box stays [`CHART_TITLE_CORNER_TOP`] inside the frame, as a right and a bottom
+    /// title's do, also where the labels then reach into it.
     pub(super) fn left_axis_title_anchor(
         &mut self,
         chart: &Columns,
@@ -488,12 +491,13 @@ impl Layout<'_> {
             }
             PlotPlace::Manual(_) => {
                 let labels = self.left_labels_room(chart, axis)?;
-                if labels == Length::ZERO {
+                let beside = if labels == Length::ZERO {
                     plot.left - block - CHART_TITLE_CORNER_TOP
                 } else {
                     (plot.left - labels) - (block + CHART_AXIS_TITLE_GAP)
                         + (CHART_VALUE_TITLE_LEFT - CHART_LINES_LABEL_START)
-                }
+                };
+                beside.max(frame.left + CHART_TITLE_CORNER_TOP)
             }
             PlotPlace::Other => return None,
         };
@@ -600,12 +604,13 @@ impl Layout<'_> {
             }
             PlotPlace::Manual(_) => {
                 let below = self.below_labels_room(chart, axis, plot, frame)?;
-                if below == Length::ZERO {
+                let under = if below == Length::ZERO {
                     plot.bottom + block + CHART_TITLE_CORNER_TOP
                 } else {
                     plot.bottom + below + (block + CHART_AXIS_TITLE_GAP)
                         - CHART_CATEGORY_TITLE_BOTTOM
-                }
+                };
+                under.min(frame.bottom - CHART_TITLE_CORNER_TOP)
             }
             PlotPlace::Other => return None,
         };
