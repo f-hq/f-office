@@ -7106,8 +7106,8 @@ fn wide_word_beside_wrap(
 /// The baseline of the line "E" below a box as wide as the column, 30.5 pt high, with a square
 /// wrap, placed 2 pt below the top of the paragraph that anchors it, an empty paragraph of 1 pt
 /// at the body's top, as a VML shape without an outline when `vml` holds and else as a
-/// DrawingML one, in the
-/// compatibility mode `compat`, on a target that steps a line beside a tight or through wrap.
+/// DrawingML one, in the compatibility mode `compat`, on a target that steps a line beside a
+/// tight or through wrap.
 fn line_below_full_width_square(vml: bool, compat: u32) -> i64 {
     use crate::quirks::BlockedLines;
     let drawing = if vml {
