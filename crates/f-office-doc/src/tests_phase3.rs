@@ -3069,56 +3069,58 @@ fn decodes_tc80_and_tsetbrc_nil_versus_inherit_cell_borders() -> Result<(), Stri
     Ok(())
 }
 
-#[test]
-fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
+/// A `.doc` file of `n_fib` with one table row of one cell, whose row mark holds `extra_sprms`
+/// after its cell edges.
+fn one_row_table_doc(n_fib: u16, extra_sprms: &[u8]) -> Vec<u8> {
     use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
 
-    let build_one_row_doc = |n_fib: u16, extra_sprms: &[u8]| -> Vec<u8> {
-        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
-        ttp.extend_from_slice(&0xD608u16.to_le_bytes());
-        let mut body = vec![1u8];
-        body.extend_from_slice(&0i16.to_le_bytes());
-        body.extend_from_slice(&4320i16.to_le_bytes());
-        body.extend_from_slice(&[0u8; 20]);
-        ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
-        ttp.extend_from_slice(&body);
-        ttp.extend_from_slice(extra_sprms);
+    let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    ttp.extend_from_slice(&0xD608u16.to_le_bytes());
+    let mut body = vec![1u8];
+    body.extend_from_slice(&0i16.to_le_bytes());
+    body.extend_from_slice(&4320i16.to_le_bytes());
+    body.extend_from_slice(&[0u8; 20]);
+    ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
+    ttp.extend_from_slice(&body);
+    ttp.extend_from_slice(extra_sprms);
 
-        DocBuilder {
-            n_fib,
-            pieces: vec![PieceSpec {
-                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
-                prc_grpprl: None,
-            }],
-            papx_runs: vec![
-                PapxSpec {
-                    rel_start: 0,
-                    rel_end: 2,
-                    istd: 0,
-                    grpprl: vec![0x16, 0x24, 1],
-                },
-                PapxSpec {
-                    rel_start: 2,
-                    rel_end: 3,
-                    istd: 0,
-                    grpprl: ttp,
-                },
-                PapxSpec {
-                    rel_start: 3,
-                    rel_end: 4,
-                    istd: 0,
-                    grpprl: Vec::new(),
-                },
-            ],
-            sections: vec![SectionSpec {
-                cp_end: 4,
+    DocBuilder {
+        n_fib,
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            PapxSpec {
+                rel_start: 0,
+                rel_end: 2,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            PapxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                istd: 0,
+                grpprl: ttp,
+            },
+            PapxSpec {
+                rel_start: 3,
+                rel_end: 4,
+                istd: 0,
                 grpprl: Vec::new(),
-            }],
-            ..DocBuilder::default()
-        }
-        .build()
-    };
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 4,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build()
+}
 
+#[test]
+fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
     let only_90 = [0x03, 0x34, 1];
     let modern_1_then_90_0 = [0x66, 0x34, 1, 0x03, 0x34, 0];
     let modern_1_then_modern_0 = [0x66, 0x34, 1, 0x66, 0x34, 0];
@@ -3143,7 +3145,7 @@ fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
             "Word 2002 lets 0x3466=0 clear 0x3466=1",
         ),
     ] {
-        let docx = to_docx(&build_one_row_doc(n_fib, sprms)).map_err(|e| e.to_string())?;
+        let docx = to_docx(&one_row_table_doc(n_fib, sprms)).map_err(|e| e.to_string())?;
         let xml = read_part(&docx, "word/document.xml")?;
         assert_eq!(
             xml.contains("<w:cantSplit/>"),
@@ -3156,53 +3158,6 @@ fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
 
 #[test]
 fn reads_table_jc_by_file_version() -> Result<(), String> {
-    use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
-
-    let build_one_row_doc = |n_fib: u16, extra_sprms: &[u8]| -> Vec<u8> {
-        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
-        ttp.extend_from_slice(extra_sprms);
-        ttp.extend_from_slice(&0xD608u16.to_le_bytes());
-        let mut body = vec![1u8];
-        body.extend_from_slice(&(-108i16).to_le_bytes());
-        body.extend_from_slice(&4320i16.to_le_bytes());
-        body.extend_from_slice(&[0u8; 20]);
-        ttp.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
-        ttp.extend_from_slice(&body);
-
-        DocBuilder {
-            n_fib,
-            pieces: vec![PieceSpec {
-                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07\r".to_vec()),
-                prc_grpprl: None,
-            }],
-            papx_runs: vec![
-                PapxSpec {
-                    rel_start: 0,
-                    rel_end: 2,
-                    istd: 0,
-                    grpprl: vec![0x16, 0x24, 1],
-                },
-                PapxSpec {
-                    rel_start: 2,
-                    rel_end: 3,
-                    istd: 0,
-                    grpprl: ttp,
-                },
-                PapxSpec {
-                    rel_start: 3,
-                    rel_end: 4,
-                    istd: 0,
-                    grpprl: Vec::new(),
-                },
-            ],
-            sections: vec![SectionSpec {
-                cp_end: 4,
-                grpprl: Vec::new(),
-            }],
-            ..DocBuilder::default()
-        }
-        .build()
-    };
     let jc90 = |v: u8| [0x00, 0x54, v, 0];
     let jc = |v: u8| [0x8A, 0x54, v, 0];
     let bidi = [0x0B, 0x56, 1, 0];
@@ -3259,7 +3214,7 @@ fn reads_table_jc_by_file_version() -> Result<(), String> {
             "Word 2002 ignores 0x5400 after 0x548A",
         ),
     ] {
-        let docx = to_docx(&build_one_row_doc(n_fib, &sprms)).map_err(|e| e.to_string())?;
+        let docx = to_docx(&one_row_table_doc(n_fib, &sprms)).map_err(|e| e.to_string())?;
         let xml = read_part(&docx, "word/document.xml")?;
         let start = xml
             .find("<w:tblPr>")
