@@ -746,7 +746,7 @@ pub enum TextStore {
     /// characters, and joins two runs into one text object where neither starts a buffer and
     /// their properties, revision IDs and run records are equal.
     #[default]
-    Markup,
+    PackageMarkup,
     /// The pages of a binary Word file (`.doc`) that the package converts for the layout:
     /// each run that starts a text object carries the mark `start="1"` in the namespace
     /// `urn:f-office:text-object`, and a run without it continues the text object of the run
@@ -1304,7 +1304,7 @@ impl Default for Options {
             device_places: false,
             markup_mode: MarkupMode::NoMarkup,
             hyphenation_patterns: HyphenationPatterns::embedded(),
-            text_store: TextStore::Markup,
+            text_store: TextStore::PackageMarkup,
         }
     }
 }

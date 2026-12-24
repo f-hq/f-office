@@ -330,8 +330,8 @@ fn mark_run(
     // Word gathers the text of a binary Word file in buffers of the file's pages, which the
     // file's conversion marks on the runs that start a text object (`Run::starts_object`), so
     // no run of such a document starts a buffer of the markup.
-    run.starts_buffer =
-        counting.settings.text_store() == crate::TextStore::Markup && (starts_carried || overflows);
+    run.starts_buffer = counting.settings.text_store() == crate::TextStore::PackageMarkup
+        && (starts_carried || overflows);
     if overflows {
         *carried |= run.content.is_empty() || length > TEXT_BUFFER_LENGTH;
         *filled = held
@@ -605,7 +605,7 @@ mod tests {
         };
         let between = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
         assert_eq!(
-            trailing_run_start(between, &counting(crate::TextStore::Markup)),
+            trailing_run_start(between, &counting(crate::TextStore::PackageMarkup)),
             [80]
         );
         assert_eq!(

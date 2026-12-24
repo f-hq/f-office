@@ -654,7 +654,7 @@ impl OpenedPackage {
     const fn docx(package: Package) -> Self {
         Self {
             package,
-            text_store: f_office_docx::TextStore::Markup,
+            text_store: f_office_docx::TextStore::PackageMarkup,
         }
     }
 
@@ -978,7 +978,7 @@ mod tests {
         // The file that a plain conversion writes holds no mark, and opens as a DOCX file.
         let converted = super::doc_to_docx(&doc_bytes).map_err(|e| e.to_string())?;
         let opened = super::open_package_bytes(&converted, &limits).map_err(|e| e.to_string())?;
-        assert_eq!(store(&opened), f_office_docx::TextStore::Markup);
+        assert_eq!(store(&opened), f_office_docx::TextStore::PackageMarkup);
         assert!(!main_part(&opened)?.contains("to:start"));
         Ok(())
     }

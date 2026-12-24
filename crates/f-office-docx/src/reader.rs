@@ -269,7 +269,7 @@ impl<'d> PartReader<'d> {
             line_kinds: LineKinds::default(),
             turned_pictures: TurnedPictures::default(),
             nary_limits: NaryLimits::default(),
-            text_store: crate::TextStore::Markup,
+            text_store: crate::TextStore::PackageMarkup,
             saved_date_picture: None,
             missing_chart_flags: MissingFlags::Unknown,
             text_columns: Vec::new(),

@@ -146,7 +146,7 @@ impl ReaderSettings {
             section_end_foot: quirks.section_end_foot,
             markup: quirks.markup,
             markup_mode: None,
-            text_store: crate::TextStore::Markup,
+            text_store: crate::TextStore::PackageMarkup,
             list_levels: ListLevels::of(quirks),
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,

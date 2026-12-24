@@ -1819,7 +1819,7 @@ mod tests {
             [true, false, true, false]
         );
         assert_eq!(
-            object_starts(runs, crate::TextStore::Markup),
+            object_starts(runs, crate::TextStore::PackageMarkup),
             [false, false, false, false]
         );
     }
