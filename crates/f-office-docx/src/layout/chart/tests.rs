@@ -6569,15 +6569,35 @@ fn thins_upright_labels_by_the_widest_word_of_all_labels() {
             let word = layout.chart_text(&props, "Manufacturing").unwrap().width();
             let mut skip =
                 |chart: &Columns, width| layout.below_form(chart, width, frame).unwrap().skip;
-            // Two categories just hold the word, then they do not.
-            assert_eq!(skip(&chart, word * 6), 2);
-            assert_eq!(skip(&chart, word * 6 - points(1)), 3);
+            // The axis holds as many words as every category, every second and every third one
+            // has, and then a little less.
+            let less = points(1);
             assert_eq!(skip(&chart, word * 12), 1);
+            assert_eq!(skip(&chart, word * 12 - less), 2);
+            assert_eq!(skip(&chart, word * 6), 2);
+            assert_eq!(skip(&chart, word * 6 - less), 3);
+            // Five words: every third category, though three together hold more than one word.
+            assert_eq!(skip(&chart, word * 5), 3);
+            // No room for one word.
+            assert_eq!(skip(&chart, less), 12);
             // A written interval stays.
             chart.axis_forms.category_label_skip = Some(1);
             assert_eq!(skip(&chart, word * 6), 1);
         },
     );
+}
+
+#[test]
+fn ends_the_plot_area_by_the_drawn_label_that_reaches_furthest() {
+    use super::categories::past_edge;
+    let past = |reaches: [i64; 4], reversed| {
+        past_edge(reaches.map(points).into_iter(), points(10), reversed).unwrap()
+    };
+    // The last category has 5 pt from its middle to the edge, the one before it 15 pt.
+    assert_eq!(past([0, 0, 0, 8], false), points(3));
+    assert_eq!(past([0, 0, 18, 0], false), points(3));
+    assert_eq!(past([18, 0, 0, 0], false), Length::ZERO);
+    assert_eq!(past([18, 0, 0, 0], true), points(13));
 }
 
 #[test]
@@ -6908,6 +6928,7 @@ fn skips_dense_category_labels_and_honors_explicit_skip_and_rotation() {
                 .right_overhang(
                     span.div_toward_zero(61),
                     layout.label_lines(&skipped_upright).unwrap(),
+                    false,
                 )
                 .unwrap();
             out = Some((

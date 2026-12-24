@@ -35,8 +35,9 @@ pub(super) struct CategoryLayout {
     pub(super) form: CategoryForm,
     /// Interval between drawn category labels (`1` = every category, `n` = indices `0, n, 2n, ...`).
     pub(super) skip: usize,
-    /// Widest drawn upright line width (`Length::ZERO` when turned).
-    pub(super) widest_upright: Length,
+    /// Per-category width of the widest line of an upright label, zero for a category without a
+    /// drawn label; empty when turned.
+    pub(super) upright_widths: Vec<Length>,
     /// Per-category leftward centering shift for upright labels ending in trailing ASCII spaces.
     pub(super) upright_shifts: Vec<Length>,
     /// Per-category text of a label turned 45 degrees that Word cuts short, its kept start and
@@ -78,24 +79,58 @@ impl CategoryLayout {
         self.form.left_reach_with_skip(span, self.skip, cross)
     }
 
-    /// Right overhang past `plot.right` on an automatic plot area when `skip > 1` or on a
-    /// calendar-stepped `<c:dateAx>`: half the widest drawn upright line or `diagonal(line)` for
-    /// diagonal labels, less half a category band; zero for `skip == 1` (unstepped) or vertical
-    /// labels.
-    pub(super) fn right_overhang(&self, cat_width: Length, lines: LabelLines) -> Option<Length> {
+    /// How far the drawn labels reach past `plot.right` on an automatic plot area of categories
+    /// `cat_width` wide, `reversed` from right to left, when `skip > 1` or on a calendar-stepped
+    /// `<c:dateAx>`: for each drawn label half its widest upright line, or `diagonal(line)` for a
+    /// diagonal label, less the room from its category's middle to the plot's edge. Zero for
+    /// `skip == 1` (unstepped), for no reach and for vertical labels.
+    pub(super) fn right_overhang(
+        &self,
+        cat_width: Length,
+        lines: LabelLines,
+        reversed: bool,
+    ) -> Option<Length> {
         if self.skip <= 1 && !self.stepped_date {
             return Some(Length::ZERO);
         }
-        let half_cat = cat_width.div_toward_zero(2);
-        match self.form {
+        match &self.form {
             CategoryForm::Upright(_) if self.stepped_date => Some(Length::ZERO),
             CategoryForm::Upright(_) => {
-                Some((self.widest_upright.div_toward_zero(2) - half_cat).max(Length::ZERO))
+                let halves = self
+                    .upright_widths
+                    .iter()
+                    .map(|width| width.div_toward_zero(2));
+                past_edge(halves, cat_width, reversed)
             }
-            CategoryForm::Diagonal(_) => Some((diagonal(lines.line)? - half_cat).max(Length::ZERO)),
+            CategoryForm::Diagonal(widths) => {
+                let reach = diagonal(lines.line)?;
+                let drawn = widths.iter().map(|width| match *width > Length::ZERO {
+                    true => reach,
+                    false => Length::ZERO,
+                });
+                past_edge(drawn, cat_width, reversed)
+            }
             CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => Some(Length::ZERO),
         }
     }
+}
+
+/// How far labels that reach `reaches` to the right of their categories' middles, one for each
+/// category, stand past the end of the last of these categories, each `cat_width` wide and
+/// `reversed` from right to left; zero when none does.
+pub(super) fn past_edge(
+    reaches: impl ExactSizeIterator<Item = Length>,
+    cat_width: Length,
+    reversed: bool,
+) -> Option<Length> {
+    let count = reaches.len();
+    let mut most = Length::ZERO;
+    for (idx, reach) in reaches.enumerate() {
+        let after = if reversed { idx } else { count - 1 - idx };
+        let halves = i64::try_from(after).ok()?.checked_mul(2)?.checked_add(1)?;
+        most = most.max(reach - cat_width.checked_mul(halves)?.div_toward_zero(2));
+    }
+    Some(most)
 }
 
 /// Outcome of wrapping upright category labels at a candidate slot width.
@@ -665,7 +700,7 @@ impl Layout<'_> {
         Some(CategoryLayout {
             form,
             skip,
-            widest_upright: Length::ZERO,
+            upright_widths: Vec::new(),
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
             stepped_date: date_stride.is_some(),
@@ -673,20 +708,23 @@ impl Layout<'_> {
     }
 
     /// The interval of labels that a written rotation of 0 keeps upright, without a written
-    /// interval: the smallest number of categories, each `width` wide, that are together as wide
-    /// as the widest word of all the labels, also of those that the interval leaves out. 1 on a
-    /// date axis whose major unit already chose the labels.
+    /// interval: the smallest at which the drawn labels, each as wide as the widest word of all
+    /// the labels, also of those that the interval leaves out, find room side by side along the
+    /// whole axis of categories `width` wide. 1 on a date axis whose major unit already chose
+    /// the labels.
     fn upright_skip(&mut self, chart: &Columns, width: Length) -> Option<usize> {
+        let names = chart.category_names.as_ref()?;
         if date_tick_stride(chart).is_some() {
             return Some(1);
         }
         let props = category_props(chart, chart.label_size);
         let mut widest = Length::ZERO;
-        for word in (chart.category_names.iter().flatten()).flat_map(|n| n.split_ascii_whitespace())
-        {
+        for word in names.iter().flat_map(|name| name.split_ascii_whitespace()) {
             widest = widest.max(self.chart_text(&props, word)?.width());
         }
-        auto_skip(width, widest)
+        let span = width.checked_mul(i64::try_from(names.len()).ok()?)?;
+        let most = usize::try_from(span.units() / widest.units().max(1)).ok()?;
+        Some(names.len().div_ceil(most.max(1)).max(1))
     }
 
     /// Explicit horizontal (`rot="0"`) category layout: keeps every drawn label upright (wrapping
@@ -720,10 +758,11 @@ impl Layout<'_> {
         let em_w = Length::from_half_points(chart.label_size)?;
         let mut rows = Vec::with_capacity(names.len());
         let mut shifts = Vec::with_capacity(names.len());
-        let mut widest_upright = Length::ZERO;
+        let mut widths = Vec::with_capacity(names.len());
         for (idx, name) in names.iter().enumerate() {
             if idx % skip != 0 || name.is_empty() {
                 rows.push(Vec::new());
+                widths.push(Length::ZERO);
                 shifts.push(Length::ZERO);
                 continue;
             }
@@ -734,9 +773,7 @@ impl Layout<'_> {
                 return Some(UprightWrap::Wider);
             };
             let shift = trailing_space_shift(name, &spaced, space_w, em_w)?;
-            for line in &spaced {
-                widest_upright = widest_upright.max(line.width);
-            }
+            widths.push((spaced.iter().map(|line| line.width).max()).unwrap_or(Length::ZERO));
             rows.push(spaced.into_iter().map(|l| l.text).collect());
             shifts.push(shift);
         }
@@ -746,7 +783,7 @@ impl Layout<'_> {
         Some(UprightWrap::Fit(CategoryLayout {
             form: CategoryForm::Upright(rows),
             skip,
-            widest_upright,
+            upright_widths: widths,
             upright_shifts: shifts,
             turned_cuts: Vec::new(),
             stepped_date: false,
@@ -779,7 +816,7 @@ impl Layout<'_> {
         Some(CategoryLayout {
             form,
             skip,
-            widest_upright: Length::ZERO,
+            upright_widths: Vec::new(),
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
             stepped_date: date_tick_stride(chart).is_some(),

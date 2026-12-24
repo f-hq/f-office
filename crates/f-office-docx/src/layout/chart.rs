@@ -3766,7 +3766,7 @@ impl Layout<'_> {
             let count = i64::try_from(cat_count).unwrap_or(1).max(1);
             let cat_width = (right - left).div_toward_zero(count);
             layout
-                .and_then(|layout| layout.right_overhang(cat_width, below))
+                .and_then(|layout| layout.right_overhang(cat_width, below, reversed))
                 .unwrap_or(Length::ZERO)
         };
         (left, right - right_shrink)
