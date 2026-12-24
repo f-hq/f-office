@@ -1318,8 +1318,8 @@ fn emit_rpr_toggles(inner: &mut String, props: &CharProps, base: InheritedToggle
 }
 
 fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles) {
-    if let Some(ref rgb) = props.color_rgb {
-        let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
+    if let Some(ref color) = props.color {
+        let _ = write!(inner, "<w:color w:val=\"{}\"/>", color.ooxml_value());
     }
     emit_rpr_metrics(inner, props);
     emit_rpr_decor(inner, props, base);

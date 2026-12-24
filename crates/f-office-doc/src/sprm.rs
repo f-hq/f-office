@@ -5,25 +5,25 @@ use crate::table::{
     BorderDef, CellBorders, ShadingDef, parse_brc_new, parse_brc80, parse_shd_new, parse_shd80,
 };
 
-/// Legacy 16-color `Ico` palette (`[MS-DOC]` section 2.9.115).
-const ICO_PALETTE: [Option<&str>; 17] = [
-    None,           // 0: Auto
-    Some("000000"), // 1: Black
-    Some("0000FF"), // 2: Blue
-    Some("00FFFF"), // 3: Cyan
-    Some("00FF00"), // 4: Green
-    Some("FF00FF"), // 5: Magenta
-    Some("FF0000"), // 6: Red
-    Some("FFFF00"), // 7: Yellow
-    Some("FFFFFF"), // 8: White
-    Some("000080"), // 9: DarkBlue
-    Some("008080"), // 10: DarkCyan
-    Some("008000"), // 11: DarkGreen
-    Some("800080"), // 12: DarkMagenta
-    Some("800000"), // 13: DarkRed
-    Some("808000"), // 14: DarkYellow
-    Some("808080"), // 15: DarkGray
-    Some("C0C0C0"), // 16: LightGray
+/// Legacy 16-color `Ico` palette, from 1 (black) to 16
+/// (light gray); 0 is auto.
+const ICO_PALETTE: [&str; 16] = [
+    "000000", // 1: Black
+    "0000FF", // 2: Blue
+    "00FFFF", // 3: Cyan
+    "00FF00", // 4: Green
+    "FF00FF", // 5: Magenta
+    "FF0000", // 6: Red
+    "FFFF00", // 7: Yellow
+    "FFFFFF", // 8: White
+    "000080", // 9: DarkBlue
+    "008080", // 10: DarkCyan
+    "008000", // 11: DarkGreen
+    "800080", // 12: DarkMagenta
+    "800000", // 13: DarkRed
+    "808000", // 14: DarkYellow
+    "808080", // 15: DarkGray
+    "C0C0C0", // 16: LightGray
 ];
 
 /// Highlight color names corresponding to `Ico` (`[MS-DOC]` `sprmCHighlight`).
@@ -68,6 +68,28 @@ impl ToggleVal {
     }
 }
 
+/// The text color that a run or a style sets (`sprmCIco` or `sprmCCv`).
+///
+/// Auto is a color of its own: it hides the color of the style below, as the `w:color` value
+/// `auto` of a DOCX run does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TextColor {
+    /// The automatic color (`Ico` 0, or a `COLORREF` whose `fAuto` byte is `0xFF`).
+    Auto,
+    /// An RGB hex string (`RRGGBB`).
+    Rgb(String),
+}
+
+impl TextColor {
+    /// The `w:val` of the DOCX `w:color` element.
+    pub(crate) fn ooxml_value(&self) -> &str {
+        match self {
+            Self::Auto => "auto",
+            Self::Rgb(rgb) => rgb,
+        }
+    }
+}
+
 /// Decoded character run properties (`CHPX`, `[MS-DOC]` section 2.6.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CharProps {
@@ -102,8 +124,8 @@ pub(crate) struct CharProps {
     pub(crate) pos_hps: Option<i16>,
     /// Superscript/subscript code (`Iss`: 0=normal, 1=super, 2=sub).
     pub(crate) iss: Option<u8>,
-    /// RGB hex string (`RRGGBB`) from `sprmCCv` or `sprmCIco`.
-    pub(crate) color_rgb: Option<String>,
+    /// Text color from `sprmCCv` or `sprmCIco`, the last of them in the run.
+    pub(crate) color: Option<TextColor>,
     /// Highlight color name from `sprmCHighlight`.
     pub(crate) highlight: Option<&'static str>,
     /// Font indices (`ftc`) into `SttbfFfn`.
@@ -792,11 +814,12 @@ impl CharProps {
 
     fn apply_ico(&mut self, op: &[u8]) {
         if let Ok(ico) = read_u8(op, 0, "sprmCIco") {
-            self.color_rgb = ICO_PALETTE
-                .get(usize::from(ico))
-                .copied()
-                .flatten()
-                .map(str::to_owned);
+            self.color = match ico {
+                0 => Some(TextColor::Auto),
+                _ => ICO_PALETTE
+                    .get(usize::from(ico) - 1)
+                    .map(|rgb| TextColor::Rgb((*rgb).to_owned())),
+            };
         }
     }
 
@@ -804,14 +827,14 @@ impl CharProps {
         // COLORREF: byte 0 = R, byte 1 = G, byte 2 = B, byte 3 = 0x00 (or 0xFF for auto).
         if let Ok(cv) = read_u32(op, 0, "sprmCCv") {
             let f_auto = (cv >> 24) & 0xFF;
-            if f_auto == 0xFF {
-                self.color_rgb = None;
+            self.color = Some(if f_auto == 0xFF {
+                TextColor::Auto
             } else {
                 let r = cv & 0xFF;
                 let g = (cv >> 8) & 0xFF;
                 let b = (cv >> 16) & 0xFF;
-                self.color_rgb = Some(format!("{r:02X}{g:02X}{b:02X}"));
-            }
+                TextColor::Rgb(format!("{r:02X}{g:02X}{b:02X}"))
+            });
         }
     }
 

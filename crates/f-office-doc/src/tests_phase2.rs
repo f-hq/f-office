@@ -652,6 +652,43 @@ fn keeps_revision_save_ids_of_runs_on_their_runs() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn keeps_the_auto_color_of_a_run_over_the_color_of_its_style() -> Result<(), String> {
+    // Normal is red in sprmCIco (0x2A42) and sprmCCv (0x6870). "auto " sets auto in both,
+    // "plain " sets no color, and "green" sets blue in sprmCIco and then green in sprmCCv.
+    let text = b"auto plain green\r";
+    let mut red = sprm_u8(0x2A42, 6);
+    red.extend_from_slice(&sprm_u32(0x6870, 0x0000_00FF));
+    let mut auto = sprm_u8(0x2A42, 0);
+    auto.extend_from_slice(&sprm_u32(0x6870, 0xFF00_0000));
+    let mut green = sprm_u8(0x2A42, 2);
+    green.extend_from_slice(&sprm_u32(0x6870, 0x0000_FF00));
+
+    let mut b = plain_runs(&[text], &[(0, 5), (5, 11), (11, 17)]);
+    if let Some(normal) = b.styles.first_mut() {
+        normal.chpx = red;
+    }
+    for (run, grpprl) in b.chpx_runs.iter_mut().zip([auto, Vec::new(), green]) {
+        run.grpprl = grpprl;
+    }
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let styles_xml = read_part(&docx, "word/styles.xml")?;
+    for needle in [
+        "<w:color w:val=\"auto\"/></w:rPr><w:t xml:space=\"preserve\">auto </w:t>",
+        "<w:r><w:t xml:space=\"preserve\">plain </w:t></w:r>",
+        "<w:color w:val=\"00FF00\"/></w:rPr><w:t xml:space=\"preserve\">green</w:t>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    assert!(
+        styles_xml.contains("<w:color w:val=\"FF0000\"/>"),
+        "{styles_xml}"
+    );
+    Ok(())
+}
+
 /// A builder of the text `pieces`, each 8-bit, with the character runs `runs` of no properties,
 /// given by their first and end characters.
 fn plain_runs(pieces: &[&[u8]], runs: &[(u32, u32)]) -> DocBuilder {
