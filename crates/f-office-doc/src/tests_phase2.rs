@@ -678,20 +678,34 @@ fn plain_runs(pieces: &[&[u8]], runs: &[(u32, u32)]) -> DocBuilder {
     b
 }
 
+/// The texts of the runs of `document` that carry the mark of a text object start.
+fn marked_texts(document: &str) -> Vec<&str> {
+    document
+        .split("<w:r to:start=\"1\">")
+        .skip(1)
+        .filter_map(|run| {
+            let text = run.split("<w:t xml:space=\"preserve\">").nth(1)?;
+            text.split("</w:t>").next()
+        })
+        .collect()
+}
+
 #[test]
 fn marks_each_run_that_starts_a_text_object_only_for_the_layout() -> Result<(), String> {
-    // "abc" and "def\r" are two pieces; the character runs "ab" and "cdef\r" have the same
-    // properties. Word starts a text object at each run and at the second piece.
-    let bytes = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]).build();
+    // "abc" and "def\r" are two pieces; the character runs "ab" and "cdef\r" hold the same
+    // sprms, sprmCHps (number 0x43) before sprmCFBold (0x35), out of rising order. Word starts a
+    // text object at each run and at the second piece.
+    let mut builder = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]);
+    for run in &mut builder.chpx_runs {
+        run.grpprl = vec![0x43, 0x4A, 24, 0, 0x35, 0x08, 1];
+    }
+    let bytes = builder.build();
     let none = |parts: &[usize]| vec![false; parts.len()];
     let laid = read_part(
         &to_docx_for_layout(&bytes, &none).map_err(|e| e.to_string())?,
         "word/document.xml",
     )?;
-    let expected = "<w:r to:start=\"1\"><w:t xml:space=\"preserve\">ab</w:t></w:r>\
-         <w:r to:start=\"1\"><w:t xml:space=\"preserve\">c</w:t></w:r>\
-         <w:r to:start=\"1\"><w:t xml:space=\"preserve\">def</w:t></w:r>";
-    assert!(laid.contains(expected), "missing {expected} in {laid}");
+    assert_eq!(marked_texts(&laid), ["ab", "c", "def"], "{laid}");
     assert!(
         laid.contains("xmlns:to=\"urn:f-office:text-object\" mc:Ignorable=\"to\""),
         "{laid}"
@@ -702,10 +716,27 @@ fn marks_each_run_that_starts_a_text_object_only_for_the_layout() -> Result<(), 
         "word/document.xml",
     )?;
     assert!(
-        plain.contains("<w:r><w:t xml:space=\"preserve\">abcdef</w:t></w:r>"),
+        plain.contains("<w:t xml:space=\"preserve\">abcdef</w:t></w:r>"),
         "{plain}"
     );
     assert!(!plain.contains("to:"), "{plain}");
+    Ok(())
+}
+
+#[test]
+fn marks_no_run_that_repeats_the_sprms_before_in_rising_order() -> Result<(), String> {
+    // The runs of the test above with sprmCFBold before sprmCHps: Word joins "ab" and "c" and
+    // starts text objects only at the first run and at the second piece.
+    let mut builder = plain_runs(&[b"abc", b"def\r"], &[(0, 2), (2, 7)]);
+    for run in &mut builder.chpx_runs {
+        run.grpprl = vec![0x35, 0x08, 1, 0x43, 0x4A, 24, 0];
+    }
+    let none = |parts: &[usize]| vec![false; parts.len()];
+    let laid = read_part(
+        &to_docx_for_layout(&builder.build(), &none).map_err(|e| e.to_string())?,
+        "word/document.xml",
+    )?;
+    assert_eq!(marked_texts(&laid), ["abc", "def"], "{laid}");
     Ok(())
 }
 

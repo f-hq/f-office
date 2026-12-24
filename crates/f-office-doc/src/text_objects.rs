@@ -1,7 +1,8 @@
 //! The characters of a binary Word file's text at which Word starts a text object when it lays
-//! the file out: the first character of each character run (`ChpxFkp`), the first character of
-//! each piece of a story after its first, and the first character of each page part that starts
-//! a text buffer.
+//! the file out: the first character of each character run (`ChpxFkp`) whose sprms are not those
+//! of the touching run before it in strictly rising order of their numbers, the first character
+//! of each piece of a story after its first, and the first character of each page part that
+//! starts a text buffer.
 //!
 //! A page part is the text of one piece that lies in one page of the `WordDocument` stream. Word
 //! gathers the page parts of a story in text buffers in their order, and a part that does not fit
@@ -16,8 +17,8 @@ use crate::piece::{PieceChar, PieceTable};
 /// (`PnFkpChpx`).
 const STREAM_PAGE: u32 = 512;
 
-/// The characters after a story's first at which Word starts a text object besides the first
-/// character of each character run, in order.
+/// The characters after a story's first at which Word starts a text object besides the starts
+/// of character runs, in order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextObjects {
     starts: Vec<u32>,
@@ -63,7 +64,7 @@ impl TextObjects {
     /// Whether Word starts a text object at the character `at`, whose character runs `chpx`
     /// gives.
     pub(crate) fn starts_at(&self, chpx: &ChpxTable, at: PieceChar) -> bool {
-        chpx.starts_run(at.fc) || self.starts.binary_search(&at.cp).is_ok()
+        chpx.starts_text_object(at.fc) || self.starts.binary_search(&at.cp).is_ok()
     }
 }
 
