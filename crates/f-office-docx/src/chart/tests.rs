@@ -7995,6 +7995,7 @@ fn reads_pie_slice_and_line_marker_linear_gradients_under_word_rules() {
 #[test]
 fn parses_and_formats_excel_date_axis_codes() {
     use super::date_axis::DateFormat;
+    use crate::configuration::Region;
 
     // 45292 = 2024-01-01 (Monday), 45351 = 2024-02-29 (Thursday), 45627 = 2024-12-01.
     let cases = [
@@ -8010,7 +8011,8 @@ fn parses_and_formats_excel_date_axis_codes() {
         ("mmmmm", 45351, "F"),
     ];
     for (code, serial, expected) in cases {
-        let fmt = DateFormat::parse(code).unwrap_or_else(|| panic!("expected {code} to parse"));
+        let fmt = DateFormat::parse(code, Region::EnUs)
+            .unwrap_or_else(|| panic!("expected {code} to parse"));
         assert_eq!(
             fmt.format_serial(serial, false).as_deref(),
             Some(expected),
@@ -8019,9 +8021,37 @@ fn parses_and_formats_excel_date_axis_codes() {
     }
     for unsupported in ["", "General", "0.00", "hh:mm", "[$-407]mmm-yy", "mmm-yy;0"] {
         assert!(
-            DateFormat::parse(unsupported).is_none(),
+            DateFormat::parse(unsupported, Region::EnUs).is_none(),
             "expected {unsupported} to be rejected"
         );
+    }
+}
+
+#[test]
+fn writes_dates_in_the_names_and_the_order_of_the_machines_region() {
+    use super::date_axis::DateFormat;
+    use crate::configuration::Region;
+
+    // 45550 = 2024-09-15 (Sunday).
+    let written = |code: &str, region| {
+        DateFormat::parse(code, region)
+            .and_then(|format| format.format_serial(45_550, false))
+            .unwrap()
+    };
+    let cases = [
+        // (the code, under en-US, under en-SG)
+        (r"mmm\-yy", "Sep-24", "Sept-24"),
+        ("mmmm yyyy", "September 2024", "September 2024"),
+        ("mmmmm", "S", "S"),
+        ("m/d/yyyy", "9/15/2024", "15/9/2024"),
+        ("mm/dd/yyyy", "09/15/2024", "09/15/2024"),
+        ("[$-409]mmm-yy;@", "Sep-24", "Sep-24"),
+        ("[$-409]m/d/yyyy;@", "9/15/2024", "9/15/2024"),
+        ("[$-809]mmm-yy;@", "Sept-24", "Sept-24"),
+    ];
+    for (code, american, singapore) in cases {
+        assert_eq!(written(code, Region::EnUs), american, "{code}");
+        assert_eq!(written(code, Region::EnSg), singapore, "{code}");
     }
 }
 

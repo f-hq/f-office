@@ -6319,6 +6319,51 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
 }
 
 #[test]
+fn cuts_turned_category_labels_by_the_room_below_an_axis_inside_the_plot_area() {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    // The plot area ends 25.2 pt above the frame's bottom, too low for a label of 10 letters.
+    let chart = |letters| Columns {
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal("0.12"),
+                decimal("0.10"),
+                decimal("0.80"),
+                decimal("0.80"),
+            ),
+        }),
+        ..long_last_columns(letters, 'm', false)
+    };
+    // The letters that the last label keeps below an axis at `anchor`, `None` when it is whole.
+    let kept = |letters, anchor| {
+        let mut kept = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let form = layout
+                    .below_form_at(&chart(letters), points(345), frame, Some(points(anchor)))
+                    .unwrap();
+                kept = form.turned_cuts.last().cloned().flatten();
+            },
+        );
+        kept.map(|text| text.chars().count())
+    };
+    let at_bottom = kept(140, 227).unwrap();
+    let inside = kept(140, 180).unwrap();
+    assert!(at_bottom < inside, "{at_bottom} {inside}");
+    // Half of the frame's height, 126 pt, stays the limit of an axis high in the plot area.
+    assert_eq!(kept(140, 100), kept(140, 60));
+    // A label that the room below the plot area would cut is whole below the axis.
+    assert!(kept(20, 227).is_some());
+    assert_eq!(kept(20, 126), None);
+}
+
+#[test]
 fn draws_turned_category_labels_below_manual_inner_plot_areas() {
     use super::categories::CategoryForm;
     let frame = Edges {

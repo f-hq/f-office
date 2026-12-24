@@ -22,7 +22,7 @@ use crate::chart::{
     Crossing, Decimal, LabelFormat, LabelPlace, MissingFlags, PieExplosion, PlotRule,
     PointLabelDefaults, ValueCrossing,
 };
-use crate::configuration::NumberSeparators;
+use crate::configuration::{NumberSeparators, Region};
 use crate::numbering::{Form, Format};
 use crate::params::{
     A4_PAGE_SIZE, AUTHOR_COLORS, BALLOON_FILL, BALLOON_LINE, BUILT_IN_LIST_INDENT,
@@ -398,6 +398,21 @@ impl ReaderSettings {
         Self {
             plot_rules: PlotRules {
                 separators,
+                ..self.plot_rules
+            },
+            ..self
+        }
+    }
+
+    /// These settings with the region of the machine, which gives the dates of chart labels their
+    /// names and order; `en-US` when the profile gives none.
+    pub(crate) const fn with_region(self, region: Option<Region>) -> Self {
+        Self {
+            plot_rules: PlotRules {
+                region: match region {
+                    Some(region) => region,
+                    None => Region::EnUs,
+                },
                 ..self.plot_rules
             },
             ..self
@@ -910,6 +925,8 @@ pub(crate) struct PlotRules {
     /// The decimal and group separators of the machine's numbers, or `None` when the profile
     /// gives none.
     separators: Option<NumberSeparators>,
+    /// The region of the machine.
+    region: Region,
 }
 
 impl PlotRules {
@@ -947,6 +964,7 @@ impl PlotRules {
             axis_crossings: quirks.chart_axis_crossings,
             label_formats: quirks.chart_label_formats,
             separators: None,
+            region: Region::EnUs,
         }
     }
 
@@ -986,7 +1004,13 @@ impl PlotRules {
             axis_crossings: ChartAxisCrossings::Unknown,
             label_formats: ChartLabelFormats::Unknown,
             separators: None,
+            region: Region::EnUs,
         }
+    }
+
+    /// The region of the machine.
+    pub(crate) const fn region(self) -> Region {
+        self.region
     }
 
     /// These rules with the quirk `ChartAutomaticTitle` at `automatic_title`, as the tests

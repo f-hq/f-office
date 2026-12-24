@@ -323,22 +323,24 @@ impl Layout<'_> {
                 (frame, anchor),
             );
         }
-        self.fit_diagonal_layout(chart, layout, lines, frame)
+        self.fit_diagonal_layout(chart, layout, lines, (frame, anchor))
     }
 
     /// The labels turned 45 degrees of `layout` below `chart`'s plot area in `frame`. Below an
     /// automatic plot area, they are cut short ([`Self::cut_diagonal_labels`]) to the width whose
     /// turned line box is half of [`Layout::diagonal_label_height`]. Below a manual `inner` plot
     /// area, they are cut short to the width whose turned line box fits the smaller of the room
-    /// below the manual plot area and [`CHART_TURNED_LABEL_CUT_SHARE`] of the frame's height, less
+    /// below the labels' start and [`CHART_TURNED_LABEL_CUT_SHARE`] of the frame's height, less
     /// the top label gap and [`CHART_LINES_OUTER_GAP`], returning `None` when that limit is not
-    /// positive or for an `outer` manual plot area.
+    /// positive or for an `outer` manual plot area. The labels start at the category axis
+    /// `anchor` where it crosses inside the plot area, and else at the manual plot area's bottom,
+    /// as below 3-D columns, whose front stands above it.
     fn fit_diagonal_layout(
         &mut self,
         chart: &Columns,
         layout: CategoryLayout,
         lines: LabelLines,
-        frame: Edges<Length>,
+        (frame, anchor): (Edges<Length>, Option<Length>),
     ) -> Option<CategoryLayout> {
         let limit = match chart.plot_place {
             PlotPlace::Automatic => {
@@ -351,7 +353,14 @@ impl Layout<'_> {
                 let half_frame = (frame.bottom - frame.top)
                     .checked_mul(part)?
                     .div_toward_zero(whole);
-                let avail = (frame.bottom - manual_bottom).min(half_frame);
+                let flat = !matches!(
+                    chart.group,
+                    ChartGroup::Columns3D { .. } | ChartGroup::Scene3D(_)
+                );
+                let start = anchor
+                    .filter(|_| flat)
+                    .map_or(manual_bottom, |anchor| anchor.min(manual_bottom));
+                let avail = (frame.bottom - start).min(half_frame);
                 let cap = avail - (lines.category_baseline()? - lines.top) - CHART_LINES_OUTER_GAP;
                 if cap <= Length::ZERO {
                     return None;

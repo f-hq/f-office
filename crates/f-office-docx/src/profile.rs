@@ -786,7 +786,8 @@ impl Profile {
             device: device.with_page_sides(written.page_sides()),
             writer: written,
             reader: crate::reader::settings::ReaderSettings::of(&quirks)
-                .with_number_separators(number_separators),
+                .with_number_separators(number_separators)
+                .with_region(own.configuration.region),
             quirks,
             environment,
             symbol_fonts,

@@ -63,8 +63,9 @@ pub use f_office_docx::{
     CellPlace, CheckpointDisabled, Configuration, ContentKind, DateTime, DirtyPage, EditFailure,
     EditableLayoutEngine, EndHyphen, FastPathBailout, HyphenationLanguage, HyphenationLoadError,
     HyphenationPatterns, IncrementalEditUpdate, LineTextEnd, LineTurn, LinkTarget,
-    NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, StoryBookmark, StoryLink,
-    StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster, TextLine, TextStory,
+    NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, Region, RegionError,
+    StoryBookmark, StoryLink, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster,
+    TextLine, TextStory,
 };
 pub use f_office_docx::{
     Alignment, BlockFormat, BlockFormats, BorderLine, BorderSide, BorderStyle, CellFormat,
