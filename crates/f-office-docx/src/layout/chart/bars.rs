@@ -846,7 +846,7 @@ impl Layout<'_> {
     /// One label (or wrapped stack of lines) for each drawn category (`index % skip == 0` with a
     /// name), in its band from the bottom up: its widest line ends at the labels' gap before
     /// `crossing`, narrower wrapped lines of that category center horizontally inside its widest
-    /// line, and the lines' baselines step by `lines.line` centered vertically on
+    /// line, and the lines' baselines step by `lines.single_line` centered vertically on
     /// `middle + lines.value_baseline()`. When dense categories exceed the plot height, draws
     /// every `skip`-th category (`horizontal_category_skip`) and truncates wrapped stacks taller
     /// than their skipped band (`max_lines`) with an ellipsis; `None` when the plot height cannot
@@ -898,7 +898,7 @@ impl Layout<'_> {
                 chart,
                 (idx, rows, max_lines, category_cap),
                 (plot, span, count, down),
-                (edge, at_right, lines.line, color),
+                (edge, at_right, lines.single_line, color),
                 &mut items,
             )?;
         }

@@ -110,7 +110,7 @@ impl CategoryForm {
         match self {
             Self::Upright(rows) => {
                 let most = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-                lines.line.checked_mul(i64::try_from(most).ok()? - 1)
+                lines.single_line.checked_mul(i64::try_from(most).ok()? - 1)
             }
             Self::Diagonal(widths) => {
                 let widest = widths.iter().copied().max().unwrap_or(Length::ZERO);
@@ -1068,13 +1068,14 @@ impl Layout<'_> {
         let (top, descent) = row?;
         Some(LabelLines {
             line: top + descent,
+            single_line: lines.single_line.max(top + descent),
             ..lines
         })
     }
 
     /// The lines `rows` of an upright category label in `color`, each centered by its width at
     /// the label size on the category's `middle`, the first on the `baseline` and each next
-    /// one win line of `lines` lower.
+    /// one single line of `lines` lower, which holds the face's external leading.
     fn upright_category(
         &mut self,
         chart: &Columns,
@@ -1084,7 +1085,7 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let mut items = Vec::with_capacity(rows.len());
         for (row, text) in (0_i64..).zip(rows) {
-            let down = baseline + lines.line.checked_mul(row)?;
+            let down = baseline + lines.single_line.checked_mul(row)?;
             items.extend(
                 self.category_label(chart, (text, lines.top), color, |width| {
                     Some((middle - width.div_toward_zero(2), down))
@@ -1364,7 +1365,7 @@ fn upright_category_baseline(
     if above {
         let last = anchor - lines.category_baseline()? + lines.value_baseline()?.checked_mul(2)?;
         let extra = i64::try_from(row_count.saturating_sub(1)).ok()?;
-        Some(last - lines.line.checked_mul(extra)?)
+        Some(last - lines.single_line.checked_mul(extra)?)
     } else {
         Some(anchor + lines.category_baseline()?)
     }
