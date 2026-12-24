@@ -152,6 +152,21 @@ impl Layout<'_> {
         Some(left_room)
     }
 
+    /// The part of the room of the title below the category axis that the count of a value
+    /// axis' units leaves out: the target counts with the title as on a side without tick
+    /// labels, and with no title where the plot area is placed by hand.
+    pub(super) fn uncounted_title_room(&mut self, chart: &Columns) -> Option<Length> {
+        let (_, room) = self.axis_title_rooms(chart)?;
+        let counted = match chart.plot_place {
+            PlotPlace::Manual(_) => Length::ZERO,
+            PlotPlace::Automatic | PlotPlace::Other => {
+                let (_, bottom) = chart.axis_titles.sides(&chart.group)?;
+                self.single_axis_title_room(bottom, false)?
+            }
+        };
+        Some(room - counted)
+    }
+
     /// Room reserved by one optional non-overlaid axis title (`block_height + gap`, or zero).
     /// When the axis draws no tick labels, only the title box's own top and bottom insets
     /// (`2 * CHART_TITLE_CORNER_TOP`) are added beyond `CHART_PLOT_RIGHT`.

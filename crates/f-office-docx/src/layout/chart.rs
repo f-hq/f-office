@@ -3381,7 +3381,7 @@ impl Layout<'_> {
             let (mut axis, mut secondary, mut plot) = fitted;
             let one_line =
                 self.font_line_plot_in(chart, (&axis, secondary.as_ref()), frame, BelowLines::One)?;
-            let height = one_line.bottom - one_line.top;
+            let height = one_line.bottom - one_line.top + self.uncounted_title_room(chart)?;
             let mut changed = false;
             let most = self.primary_room(chart, (&axis, secondary.as_ref()), frame, height)?;
             if axis.steps > most {
