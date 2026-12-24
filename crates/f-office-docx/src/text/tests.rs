@@ -1515,6 +1515,113 @@ fn gives_a_missing_font_the_set_of_its_signature_where_the_target_reads_it() {
     assert_eq!(drawn("Zero"), [0, 0]);
 }
 
+/// The fonts of a run's Latin letter and ideograph in a missing font of the named entry, whose
+/// signature has the Unicode ranges `usb0` to `usb3`, under `MissingFontFallback::ByFontTable`
+/// and the targets' reading of the signature's sets and of the class roman.
+fn script_range_drawn(name: &str) -> Vec<u32> {
+    use std::fmt::Write as _;
+    let fonts = Only(&[
+        "Calibri",
+        "Cambria",
+        "Sylfaen",
+        "DokChampa",
+        "Kokila",
+        "Mangal",
+        "Microsoft JhengHei",
+        "Browallia New",
+        "Times New Roman",
+    ]);
+    let mut entries = String::new();
+    // The ranges of Latin (bits 0 and 1), Armenian (10), Devanagari (15), Thai (24) and Lao
+    // (25) of usb0, Bopomofo (51) of usb1, Tibetan (70) of usb2 and Tifinagh (98) of usb3, and
+    // the code pages 1252 (bit 0) and Thai (bit 16) of csb0.
+    for (name, class, usb, csb0) in [
+        ("Armenian", "swiss", ["00000403", "0", "0", "0"], "00000001"),
+        ("ThaiLao", "swiss", ["03000003", "0", "0", "0"], "00000001"),
+        ("Thai", "swiss", ["01000003", "0", "0", "0"], "00000001"),
+        (
+            "Devanagari",
+            "swiss",
+            ["00008003", "0", "0", "0"],
+            "00000001",
+        ),
+        (
+            "RomanDevanagari",
+            "roman",
+            ["00008003", "0", "0", "0"],
+            "00000001",
+        ),
+        (
+            "LaoTibetan",
+            "swiss",
+            ["02000003", "0", "00000040", "0"],
+            "00000001",
+        ),
+        (
+            "ArmenianBopomofo",
+            "swiss",
+            ["00000403", "00080000", "0", "0"],
+            "00000001",
+        ),
+        (
+            "BopomofoTibetan",
+            "swiss",
+            ["00000003", "00080000", "00000040", "0"],
+            "00000001",
+        ),
+        (
+            "Tifinagh",
+            "swiss",
+            ["00000003", "0", "0", "00000004"],
+            "00000001",
+        ),
+        (
+            "ThaiCodePageLao",
+            "swiss",
+            ["02000003", "0", "0", "0"],
+            "00010001",
+        ),
+    ] {
+        let [usb0, usb1, usb2, usb3] = usb;
+        let _ = write!(
+            entries,
+            r#"<w:font w:name="{name}"><w:charset w:val="00"/><w:family w:val="{class}"/><w:sig w:usb0="{usb0}" w:usb1="{usb1}" w:usb2="{usb2}" w:usb3="{usb3}" w:csb0="{csb0}" w:csb1="00000000"/></w:font>"#
+        );
+    }
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::MissingFontSets::CharsetSignatureOrName)
+            .with_variant(crate::quirks::CharsetClassFaces::RomanSerif)
+            .with_variant(crate::quirks::MissingFontFallback::ByFontTable)
+    });
+    entry_font_drawn(&fonts, &entries, name, &settings)
+}
+
+#[test]
+fn draws_a_missing_font_with_the_face_of_its_lowest_script_range() {
+    let letter = |name| script_range_drawn(name)[0];
+    // Armenian takes Sylfaen and Lao DokChampa; the range of Thai names no face.
+    assert_eq!(letter("Armenian"), 2);
+    assert_eq!(letter("ThaiLao"), 3);
+    assert_eq!(letter("Thai"), 0);
+    // Devanagari takes Mangal, and Kokila for the class roman.
+    assert_eq!(letter("Devanagari"), 5);
+    assert_eq!(letter("RomanDevanagari"), 4);
+    // The lowest script range decides, in any field of the ranges.
+    assert_eq!(letter("LaoTibetan"), 3);
+    // A face that the machine lacks gives way to Word's own default.
+    assert_eq!(letter("Tifinagh"), 8);
+    // The Thai code page of the signature comes before the ranges.
+    assert_eq!(letter("ThaiCodePageLao"), 7);
+}
+
+#[test]
+fn gives_a_missing_font_big5_only_where_bopomofo_is_its_lowest_script_range() {
+    assert_eq!(script_range_drawn("BopomofoTibetan"), [6, 6]);
+    let below = script_range_drawn("ArmenianBopomofo");
+    assert_eq!(below[0], 2);
+    assert_ne!(below[1], 6);
+}
+
 /// The fonts of a run's Latin letter and ideograph in the missing font `name`, without an entry
 /// or with the entry `entry`, under the variant of `MissingFontSets`,
 /// `CharsetClassFaces::RomanSerif` and `MissingFontFallback::ByFontTable`.

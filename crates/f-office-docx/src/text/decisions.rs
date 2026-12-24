@@ -37,8 +37,8 @@ use crate::quirks::{
     SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
-    EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, SetSource, Settings,
-    SpaceBalance, SuffixCharset,
+    EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
+    Settings, SpaceBalance, SuffixCharset,
 };
 
 /// What the shaper does with a character of a text, from the target's
@@ -1128,7 +1128,8 @@ impl ShaperSettings {
     /// a symbol-charset (`w:charset="02"`) fallback (`Segoe UI Symbol` for `OpenSymbol` /
     /// `StarSymbol`, `Symbol` for `roman` or pictorial PANOSE `05`, `Wingdings` for absent/`00`
     /// PANOSE), a non-WGL4 Arabic/Hebrew/Thai or Vietnamese (`w:charset="A3"`) script fallback,
-    /// a classic Windows family-name prefix fallback (`Times*`/`Tms Rmn*`/`New York*`/`CG Times*`
+    /// the face of the entry's **script range** ([`script_range_face`]), a classic Windows
+    /// family-name prefix fallback (`Times*`/`Tms Rmn*`/`New York*`/`CG Times*`
     /// -> `Times New Roman`, `Arial*`/`Helv*`/`Geneva*` -> `Arial`, `Courier*` -> `Courier New`,
     /// `Palatino*` -> `Palatino Linotype`, `MS Sans Serif*` -> `Microsoft Sans Serif`,
     /// `CG Omega*` -> `Candara`), Cambria when the font table has no entry for the font or its
@@ -1137,11 +1138,7 @@ impl ShaperSettings {
         self,
         themed: bool,
         family: &FamilyName,
-        entry: impl FnOnce() -> (
-            FontEntry,
-            Option<crate::styles::SymbolCharset>,
-            Option<crate::styles::EntryScript>,
-        ),
+        entry: impl FnOnce() -> MissingEntry,
     ) -> FamilyName {
         match self.quirks.missing_font_fallback {
             MissingFontFallback::ByTheme if themed => MISSING_WITH_THEME,
@@ -1702,17 +1699,75 @@ impl StandInLines {
     }
 }
 
+/// What the font table holds of a missing font for its fallback: its font class, its symbol
+/// character set, the complex script that governs its Latin fallback and its **script range**.
+pub(crate) type MissingEntry = (
+    FontEntry,
+    Option<crate::styles::SymbolCharset>,
+    Option<crate::styles::EntryScript>,
+    Option<ScriptRange>,
+);
+
+/// The face that Word for Windows draws a missing font with whose entry's **script range** is
+/// `range` and whose class is `class`: the face of the range's script, the serif face of
+/// Devanagari, Cherokee and Khmer for the class `roman`, and `None` for Bopomofo, whose text the
+/// set Big5 draws.
+fn script_range_face(range: ScriptRange, class: FontEntry) -> Option<FamilyName> {
+    let roman = class == FontEntry::Class(FontClass::Roman);
+    let face = match range {
+        ScriptRange::Bopomofo => return None,
+        ScriptRange::Devanagari if roman => "Kokila",
+        ScriptRange::Cherokee if roman => "Plantagenet Cherokee",
+        ScriptRange::Khmer if roman => "DaunPenh",
+        ScriptRange::Coptic | ScriptRange::Syriac | ScriptRange::OldItalic => "Segoe UI Historic",
+        ScriptRange::Armenian | ScriptRange::Georgian => "Sylfaen",
+        ScriptRange::Vai | ScriptRange::Nko | ScriptRange::Tifinagh | ScriptRange::Osmanya => {
+            "Ebrima"
+        }
+        ScriptRange::Devanagari => "Mangal",
+        ScriptRange::Bengali => "Shonar Bangla",
+        ScriptRange::Gurmukhi => "Raavi",
+        ScriptRange::Gujarati => "Shruti",
+        ScriptRange::Oriya => "Kalinga",
+        ScriptRange::Tamil => "Vijaya",
+        ScriptRange::Telugu | ScriptRange::NewTaiLue => "Microsoft New Tai Lue",
+        ScriptRange::Kannada => "Tunga",
+        ScriptRange::Malayalam => "Kartika",
+        ScriptRange::Lao => "DokChampa",
+        ScriptRange::PhagsPa => "Microsoft PhagsPa",
+        ScriptRange::Tibetan => "Microsoft Himalaya",
+        ScriptRange::Thaana => "MV Boli",
+        ScriptRange::Sinhala => "Iskoola Pota",
+        ScriptRange::Myanmar => "Myanmar Text",
+        ScriptRange::Ethiopic => "Nyala",
+        ScriptRange::Cherokee | ScriptRange::CanadianSyllabics => "Gadugi",
+        ScriptRange::Ogham
+        | ScriptRange::Runic
+        | ScriptRange::Braille
+        | ScriptRange::Gothic
+        | ScriptRange::Deseret
+        | ScriptRange::Glagolitic => "Segoe UI Symbol",
+        ScriptRange::Khmer => "Khmer UI",
+        ScriptRange::Mongolian => "Mongolian Baiti",
+        ScriptRange::Yi => "Microsoft Yi Baiti",
+        ScriptRange::TaiLe => "Microsoft Tai Le",
+        ScriptRange::Buginese => "Leelawadee UI",
+        ScriptRange::OlChiki => "Nirmala UI",
+    };
+    Some(FamilyName::from_static(face))
+}
+
 /// Resolves a missing Latin font under `MissingFontFallback::ByFontTable`.
-fn by_font_table_fallback(
-    family: &FamilyName,
-    entry: (
-        FontEntry,
-        Option<crate::styles::SymbolCharset>,
-        Option<crate::styles::EntryScript>,
-    ),
-) -> FamilyName {
+fn by_font_table_fallback(family: &FamilyName, entry: MissingEntry) -> FamilyName {
     use crate::styles::{EntryScript, SymbolCharset};
-    match entry {
+    let (class, symbol, script, range) = entry;
+    if symbol.is_none()
+        && script.is_none()
+        && let Some(face) = range.and_then(|range| script_range_face(range, class))
+    {
+        return face;
+    }
+    match (class, symbol, script) {
         (_, Some(_), _) if family.is("OpenSymbol") || family.is("StarSymbol") => {
             MISSING_UNICODE_SYMBOL
         }

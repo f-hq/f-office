@@ -484,7 +484,7 @@ fn charset_stand_in(
 
 /// The serif font of an East Asian set, which a missing font whose font table entry names the
 /// set and the font class roman gives way to where the target decides by the class: `MingLiU`
-/// for Big5 that only the Unicode range of Bopomofo names, `PMingLiU` for other Big5; Shift JIS has
+/// for Big5 that only the script range Bopomofo names, `PMingLiU` for other Big5; Shift JIS has
 /// none.
 const fn charset_serif(set: EntrySet) -> Option<FamilyName> {
     match (set.set, set.source) {
@@ -3210,7 +3210,7 @@ impl<'a> Shaper<'a> {
         let family = FamilyName::new(name);
         if family.as_str().encode_utf16().count() > crate::params::LONGEST_READ_FONT_NAME {
             let themed = self.theme().latin.minor.is_some();
-            let unread = || (FontEntry::Absent, None, None);
+            let unread = || (FontEntry::Absent, None, None, None);
             OthersFamily::Named(self.settings.missing_font_fallback(themed, &family, unread))
         } else if label && self.table.names_no_latin_code_page(&family) {
             OthersFamily::Named(LAST_RESORT)
@@ -6898,8 +6898,9 @@ impl<'a> Shaper<'a> {
     ) -> impl Iterator<Item = FaceSource<'s>> + 's {
         // Text that names no font at all keeps Times New Roman, even with a theme. A font that
         // is missing gives way to Calibri in a document with a theme, and to Cambria without;
-        // or, where the target decides by the font table, to Cambria when the table has no
-        // entry for it or its entry's font class is roman, and to Calibri otherwise. When even
+        // or, where the target decides by the font table, to the face of the script range that
+        // its entry's signature names first, to Cambria when the table has no entry for it or
+        // its entry's font class is roman, and to Calibri otherwise. When even
         // that font is missing, Word's own default keeps the text visible.
         let fallback = family.map_or(LAST_RESORT, |family| {
             let themed = self.theme().latin.minor.is_some();
@@ -6913,6 +6914,7 @@ impl<'a> Shaper<'a> {
                     self.table.entry(family),
                     self.table.symbol_charset(family),
                     latin_script,
+                    read.then(|| self.table.script_range(family)).flatten(),
                 )
             })
         });
@@ -6924,8 +6926,8 @@ impl<'a> Shaper<'a> {
             .map(|(head, _)| FamilyName::new(head.trim()));
         // A missing font whose font table entry names an East Asian set gives way to that set's
         // font for East Asian and Latin text. The entry names it by its character set, or,
-        // where the target reads the signature too, by the signature's code pages or range of
-        // Bopomofo, for a name that the target has no substitute of its own for. Where the
+        // where the target reads the signature too, by the signature's code pages or the script
+        // range Bopomofo, for a name that the target has no substitute of its own for. Where the
         // target reads the name too, a name without an entry and without such a substitute
         // gives what Word knows of it ([`name_set`]): a set, or a font that it stands for. The
         // East Asian text of any other missing font takes Microsoft YaHei, or, where the target
@@ -7009,9 +7011,9 @@ impl<'a> Shaper<'a> {
     /// What the font table entry or the name of the missing font `family` gives its text
     /// ([`MissingFontSet`]): the set of the entry's character set (`w:charset`); where the target
     /// reads the signature too and has no substitute of its own for the name, the set of the
-    /// signature's code pages or range of Bopomofo; and where the target reads the name too, for
-    /// a name without an entry and without such a substitute, what Word knows of the name
-    /// ([`name_set`]).
+    /// signature's code pages or of the script range Bopomofo; and where the target reads the
+    /// name too, for a name without an entry and without such a substitute, what Word knows of
+    /// the name ([`name_set`]).
     fn missing_font_set(&self, family: &FamilyName) -> MissingFontSet {
         let charset = self.table.east_asian_charset(family).map(|set| EntrySet {
             set,

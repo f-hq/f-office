@@ -2649,13 +2649,300 @@ pub const WANSUNG_CODE_PAGE_BIT: u32 = 19;
 /// - status: specified
 pub const BIG5_CODE_PAGE_BIT: u32 = 20;
 
-/// The bit of the Unicode range Bopomofo in the `w:usb1` field of a font table entry's font
-/// signature, which holds the ranges 32 to 63 of `ulUnicodeRange` in the OpenType `OS/2` table:
-/// the range 51.
+/// The number of Unicode ranges in one of the four fields `w:usb0` to `w:usb3` of a font table
+/// entry's font signature, which hold the bits 0 to 127 of `ulUnicodeRange1` to
+/// `ulUnicodeRange4` of the OpenType `OS/2` table in order.
+///
+/// - unit: bits
+/// - status: specified
+pub const UNICODE_RANGES_PER_FIELD: u32 = 32;
+
+/// The bit of the Unicode range Coptic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
 ///
 /// - unit: bit number
 /// - status: specified
-pub const BOPOMOFO_RANGE_BIT: u32 = 19;
+pub const COPTIC_RANGE_BIT: u32 = 8;
+
+/// The bit of the Unicode range Armenian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ARMENIAN_RANGE_BIT: u32 = 10;
+
+/// The bit of the Unicode range Vai in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const VAI_RANGE_BIT: u32 = 12;
+
+/// The bit of the Unicode range N'Ko in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const NKO_RANGE_BIT: u32 = 14;
+
+/// The bit of the Unicode range Devanagari in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const DEVANAGARI_RANGE_BIT: u32 = 15;
+
+/// The bit of the Unicode range Bengali in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BENGALI_RANGE_BIT: u32 = 16;
+
+/// The bit of the Unicode range Gurmukhi in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GURMUKHI_RANGE_BIT: u32 = 17;
+
+/// The bit of the Unicode range Gujarati in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GUJARATI_RANGE_BIT: u32 = 18;
+
+/// The bit of the Unicode range Oriya in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ORIYA_RANGE_BIT: u32 = 19;
+
+/// The bit of the Unicode range Tamil in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TAMIL_RANGE_BIT: u32 = 20;
+
+/// The bit of the Unicode range Telugu in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TELUGU_RANGE_BIT: u32 = 21;
+
+/// The bit of the Unicode range Kannada in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const KANNADA_RANGE_BIT: u32 = 22;
+
+/// The bit of the Unicode range Malayalam in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MALAYALAM_RANGE_BIT: u32 = 23;
+
+/// The bit of the Unicode range Lao in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const LAO_RANGE_BIT: u32 = 25;
+
+/// The bit of the Unicode range Georgian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GEORGIAN_RANGE_BIT: u32 = 26;
+
+/// The bit of the Unicode range Bopomofo in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BOPOMOFO_RANGE_BIT: u32 = 51;
+
+/// The bit of the Unicode range Phags-pa in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const PHAGS_PA_RANGE_BIT: u32 = 53;
+
+/// The bit of the Unicode range Tibetan in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TIBETAN_RANGE_BIT: u32 = 70;
+
+/// The bit of the Unicode range Syriac in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const SYRIAC_RANGE_BIT: u32 = 71;
+
+/// The bit of the Unicode range Thaana in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const THAANA_RANGE_BIT: u32 = 72;
+
+/// The bit of the Unicode range Sinhala in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const SINHALA_RANGE_BIT: u32 = 73;
+
+/// The bit of the Unicode range Myanmar in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MYANMAR_RANGE_BIT: u32 = 74;
+
+/// The bit of the Unicode range Ethiopic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const ETHIOPIC_RANGE_BIT: u32 = 75;
+
+/// The bit of the Unicode range Cherokee in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const CHEROKEE_RANGE_BIT: u32 = 76;
+
+/// The bit of the Unicode range Unified Canadian Aboriginal Syllabics in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const CANADIAN_SYLLABICS_RANGE_BIT: u32 = 77;
+
+/// The bit of the Unicode range Ogham in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OGHAM_RANGE_BIT: u32 = 78;
+
+/// The bit of the Unicode range Runic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const RUNIC_RANGE_BIT: u32 = 79;
+
+/// The bit of the Unicode range Khmer in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const KHMER_RANGE_BIT: u32 = 80;
+
+/// The bit of the Unicode range Mongolian in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const MONGOLIAN_RANGE_BIT: u32 = 81;
+
+/// The bit of the Unicode range Braille Patterns in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BRAILLE_RANGE_BIT: u32 = 82;
+
+/// The bit of the Unicode range Yi Syllables in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const YI_RANGE_BIT: u32 = 83;
+
+/// The bit of the Unicode range Old Italic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OLD_ITALIC_RANGE_BIT: u32 = 85;
+
+/// The bit of the Unicode range Gothic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GOTHIC_RANGE_BIT: u32 = 86;
+
+/// The bit of the Unicode range Deseret in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const DESERET_RANGE_BIT: u32 = 87;
+
+/// The bit of the Unicode range Tai Le in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TAI_LE_RANGE_BIT: u32 = 94;
+
+/// The bit of the Unicode range New Tai Lue in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const NEW_TAI_LUE_RANGE_BIT: u32 = 95;
+
+/// The bit of the Unicode range Buginese in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const BUGINESE_RANGE_BIT: u32 = 96;
+
+/// The bit of the Unicode range Glagolitic in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const GLAGOLITIC_RANGE_BIT: u32 = 97;
+
+/// The bit of the Unicode range Tifinagh in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const TIFINAGH_RANGE_BIT: u32 = 98;
+
+/// The bit of the Unicode range Osmanya in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OSMANYA_RANGE_BIT: u32 = 106;
+
+/// The bit of the Unicode range Ol Chiki in the Unicode ranges of a font table entry's font
+/// signature (`w:usb0` to `w:usb3`, the bits of `ulUnicodeRange` in the OpenType `OS/2` table).
+///
+/// - unit: bit number
+/// - status: specified
+pub const OL_CHIKI_RANGE_BIT: u32 = 114;
 
 /// The length of the script subtag of a language tag (BCP 47, RFC 5646 section 2.2.3), such as
 /// `Arab` in `tzm-Arab-MA`, by which the script of a bidi language (`w:lang w:bidi`) is read.

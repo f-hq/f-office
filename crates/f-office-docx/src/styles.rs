@@ -1253,9 +1253,9 @@ pub struct FontTable {
     latin_scripts: HashMap<FamilyName, EntryScript>,
     /// The code pages of each entry's font signature (`w:csb0`), for the entries that have one.
     signatures: HashMap<FamilyName, i64>,
-    /// The Unicode ranges 32 to 63 of each entry's font signature (`w:usb1`), for the entries
-    /// that have them.
-    ranges: HashMap<FamilyName, i64>,
+    /// The Unicode ranges 0 to 127 of each entry's font signature (`w:usb0` to `w:usb3`), for
+    /// the entries that have one.
+    ranges: HashMap<FamilyName, u128>,
     /// Embedded font parts declared in `word/fontTable.xml`, in document order.
     embedded: Vec<EmbeddedFontRef>,
 }
@@ -1319,7 +1319,7 @@ pub(crate) struct EntrySet {
 pub(crate) enum SetSource {
     /// The entry's character set (`w:charset`), or a code page of its font signature (`w:csb0`).
     CodePage,
-    /// The Unicode range of Bopomofo of its font signature (`w:usb1`), which names Big5.
+    /// The entry's **script range** Bopomofo, which names Big5.
     BopomofoRange,
     /// The name of a font without an entry, which Word knows as a name of a font of the set
     /// with this font class, or which holds a character of the East Asian font.
@@ -1479,6 +1479,191 @@ impl EntryScript {
     }
 }
 
+/// A Unicode range of a font signature (`w:usb0` to `w:usb3`) that names a script with a face of
+/// its own, which a missing font whose lowest such range it is takes on Word for Windows: the
+/// **script range**. The ranges of Latin, Greek, Cyrillic, Hebrew, Arabic, Thai and the symbols
+/// name none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScriptRange {
+    /// Coptic.
+    Coptic,
+    /// Armenian.
+    Armenian,
+    /// Vai.
+    Vai,
+    /// N'Ko.
+    Nko,
+    /// Devanagari.
+    Devanagari,
+    /// Bengali.
+    Bengali,
+    /// Gurmukhi.
+    Gurmukhi,
+    /// Gujarati.
+    Gujarati,
+    /// Oriya.
+    Oriya,
+    /// Tamil.
+    Tamil,
+    /// Telugu.
+    Telugu,
+    /// Kannada.
+    Kannada,
+    /// Malayalam.
+    Malayalam,
+    /// Lao.
+    Lao,
+    /// Georgian.
+    Georgian,
+    /// Bopomofo.
+    Bopomofo,
+    /// Phags-pa.
+    PhagsPa,
+    /// Tibetan.
+    Tibetan,
+    /// Syriac.
+    Syriac,
+    /// Thaana.
+    Thaana,
+    /// Sinhala.
+    Sinhala,
+    /// Myanmar.
+    Myanmar,
+    /// Ethiopic.
+    Ethiopic,
+    /// Cherokee.
+    Cherokee,
+    /// Unified Canadian Aboriginal Syllabics.
+    CanadianSyllabics,
+    /// Ogham.
+    Ogham,
+    /// Runic.
+    Runic,
+    /// Khmer.
+    Khmer,
+    /// Mongolian.
+    Mongolian,
+    /// Braille Patterns.
+    Braille,
+    /// Yi Syllables.
+    Yi,
+    /// Old Italic.
+    OldItalic,
+    /// Gothic.
+    Gothic,
+    /// Deseret.
+    Deseret,
+    /// Tai Le.
+    TaiLe,
+    /// New Tai Lue.
+    NewTaiLue,
+    /// Buginese.
+    Buginese,
+    /// Glagolitic.
+    Glagolitic,
+    /// Tifinagh.
+    Tifinagh,
+    /// Osmanya.
+    Osmanya,
+    /// Ol Chiki.
+    OlChiki,
+}
+
+impl ScriptRange {
+    /// Every script range, lowest bit first.
+    const ALL: [Self; 41] = [
+        Self::Coptic,
+        Self::Armenian,
+        Self::Vai,
+        Self::Nko,
+        Self::Devanagari,
+        Self::Bengali,
+        Self::Gurmukhi,
+        Self::Gujarati,
+        Self::Oriya,
+        Self::Tamil,
+        Self::Telugu,
+        Self::Kannada,
+        Self::Malayalam,
+        Self::Lao,
+        Self::Georgian,
+        Self::Bopomofo,
+        Self::PhagsPa,
+        Self::Tibetan,
+        Self::Syriac,
+        Self::Thaana,
+        Self::Sinhala,
+        Self::Myanmar,
+        Self::Ethiopic,
+        Self::Cherokee,
+        Self::CanadianSyllabics,
+        Self::Ogham,
+        Self::Runic,
+        Self::Khmer,
+        Self::Mongolian,
+        Self::Braille,
+        Self::Yi,
+        Self::OldItalic,
+        Self::Gothic,
+        Self::Deseret,
+        Self::TaiLe,
+        Self::NewTaiLue,
+        Self::Buginese,
+        Self::Glagolitic,
+        Self::Tifinagh,
+        Self::Osmanya,
+        Self::OlChiki,
+    ];
+
+    /// The range's bit in the Unicode ranges of a font signature.
+    const fn bit(self) -> u32 {
+        use crate::params as p;
+        match self {
+            Self::Coptic => p::COPTIC_RANGE_BIT,
+            Self::Armenian => p::ARMENIAN_RANGE_BIT,
+            Self::Vai => p::VAI_RANGE_BIT,
+            Self::Nko => p::NKO_RANGE_BIT,
+            Self::Devanagari => p::DEVANAGARI_RANGE_BIT,
+            Self::Bengali => p::BENGALI_RANGE_BIT,
+            Self::Gurmukhi => p::GURMUKHI_RANGE_BIT,
+            Self::Gujarati => p::GUJARATI_RANGE_BIT,
+            Self::Oriya => p::ORIYA_RANGE_BIT,
+            Self::Tamil => p::TAMIL_RANGE_BIT,
+            Self::Telugu => p::TELUGU_RANGE_BIT,
+            Self::Kannada => p::KANNADA_RANGE_BIT,
+            Self::Malayalam => p::MALAYALAM_RANGE_BIT,
+            Self::Lao => p::LAO_RANGE_BIT,
+            Self::Georgian => p::GEORGIAN_RANGE_BIT,
+            Self::Bopomofo => p::BOPOMOFO_RANGE_BIT,
+            Self::PhagsPa => p::PHAGS_PA_RANGE_BIT,
+            Self::Tibetan => p::TIBETAN_RANGE_BIT,
+            Self::Syriac => p::SYRIAC_RANGE_BIT,
+            Self::Thaana => p::THAANA_RANGE_BIT,
+            Self::Sinhala => p::SINHALA_RANGE_BIT,
+            Self::Myanmar => p::MYANMAR_RANGE_BIT,
+            Self::Ethiopic => p::ETHIOPIC_RANGE_BIT,
+            Self::Cherokee => p::CHEROKEE_RANGE_BIT,
+            Self::CanadianSyllabics => p::CANADIAN_SYLLABICS_RANGE_BIT,
+            Self::Ogham => p::OGHAM_RANGE_BIT,
+            Self::Runic => p::RUNIC_RANGE_BIT,
+            Self::Khmer => p::KHMER_RANGE_BIT,
+            Self::Mongolian => p::MONGOLIAN_RANGE_BIT,
+            Self::Braille => p::BRAILLE_RANGE_BIT,
+            Self::Yi => p::YI_RANGE_BIT,
+            Self::OldItalic => p::OLD_ITALIC_RANGE_BIT,
+            Self::Gothic => p::GOTHIC_RANGE_BIT,
+            Self::Deseret => p::DESERET_RANGE_BIT,
+            Self::TaiLe => p::TAI_LE_RANGE_BIT,
+            Self::NewTaiLue => p::NEW_TAI_LUE_RANGE_BIT,
+            Self::Buginese => p::BUGINESE_RANGE_BIT,
+            Self::Glagolitic => p::GLAGOLITIC_RANGE_BIT,
+            Self::Tifinagh => p::TIFINAGH_RANGE_BIT,
+            Self::Osmanya => p::OSMANYA_RANGE_BIT,
+            Self::OlChiki => p::OL_CHIKI_RANGE_BIT,
+        }
+    }
+}
+
 /// Whether the code pages of a font signature (`w:csb0`) name the four pan-European Windows code
 /// pages: 1250, 1251, 1253 and 1254, the bits from 1 up to the Hebrew one.
 fn names_pan_european(pages: i64) -> bool {
@@ -1561,7 +1746,7 @@ impl FontTable {
     }
 
     /// Records what an entry's character set and font signature (`w:sig`) say of its scripts,
-    /// its code pages (`w:csb0`) and its Unicode ranges 32 to 63 (`w:usb1`).
+    /// its code pages (`w:csb0`) and its Unicode ranges (`w:usb0` to `w:usb3`).
     fn record_signature(
         &mut self,
         doc: &Document,
@@ -1580,10 +1765,15 @@ impl FontTable {
         if let Some(pages) = code_pages.and_then(numbers::hex) {
             self.signatures.insert(name.clone(), pages);
         }
-        if let Some(ranges) = signature
-            .and_then(|sig| doc.attribute(sig, Some(W), "usb1"))
-            .and_then(numbers::hex)
-        {
+        if let Some(sig) = signature {
+            let ranges = ["usb0", "usb1", "usb2", "usb3"]
+                .into_iter()
+                .zip((0..).map(|field| field * crate::params::UNICODE_RANGES_PER_FIELD))
+                .filter_map(|(field, shift)| {
+                    let bits = doc.attribute(sig, Some(W), field).and_then(numbers::hex)?;
+                    Some(u128::from(u32::try_from(bits).ok()?) << shift)
+                })
+                .fold(0, |ranges, bits| ranges | bits);
             self.ranges.insert(name.clone(), ranges);
         }
     }
@@ -1735,12 +1925,12 @@ impl FontTable {
 
     /// The East Asian set that the font signature of the font table's entry for a font names:
     /// the first of the code pages of Shift JIS, Wansung, Big5 and GB 2312 that its `w:csb0`
-    /// names, in that order, or else Big5 where its `w:usb1` names the Unicode range of
-    /// Bopomofo. Johab and the other ranges name none.
+    /// names, in that order, or else Big5 where its **script range** is Bopomofo. Johab and the
+    /// other ranges name none.
     #[must_use]
     pub(crate) fn signature_set(&self, name: &FamilyName) -> Option<EntrySet> {
         use crate::params::{
-            BIG5_CODE_PAGE_BIT, BOPOMOFO_RANGE_BIT, GB2312_CODE_PAGE_BIT, SHIFT_JIS_CODE_PAGE_BIT,
+            BIG5_CODE_PAGE_BIT, GB2312_CODE_PAGE_BIT, SHIFT_JIS_CODE_PAGE_BIT,
             WANSUNG_CODE_PAGE_BIT,
         };
         [
@@ -1756,14 +1946,23 @@ impl FontTable {
             source: SetSource::CodePage,
         })
         .or_else(|| {
-            self.ranges
-                .get(name)
-                .is_some_and(|ranges| ranges >> BOPOMOFO_RANGE_BIT & 1 == 1)
-                .then_some(EntrySet {
-                    set: EastAsianCharset::Big5,
-                    source: SetSource::BopomofoRange,
-                })
+            (self.script_range(name) == Some(ScriptRange::Bopomofo)).then_some(EntrySet {
+                set: EastAsianCharset::Big5,
+                source: SetSource::BopomofoRange,
+            })
         })
+    }
+
+    /// The **script range** of the font table's entry for a font: the lowest Unicode range of
+    /// its font signature (`w:usb0` to `w:usb3`) that names a script with a face of its own
+    /// ([`ScriptRange`]), or `None` when the entry has no signature or its signature names
+    /// none.
+    #[must_use]
+    pub(crate) fn script_range(&self, name: &FamilyName) -> Option<ScriptRange> {
+        let ranges = *self.ranges.get(name)?;
+        ScriptRange::ALL
+            .into_iter()
+            .find(|range| ranges >> range.bit() & 1 == 1)
     }
 
     /// What the font table's entry for a font says of its font class.

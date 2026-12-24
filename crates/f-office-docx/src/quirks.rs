@@ -8279,9 +8279,11 @@ pub enum MissingFontFallback {
     /// - status: derived
     #[default]
     ByTheme,
-    /// Cambria when the font table has no entry for the font or its entry's font class
-    /// (`w:family`) is `roman`, and Calibri for an entry of another class or of none, with or
-    /// without a theme.
+    /// A symbol font for an entry of the symbol character set, a font of the complex script
+    /// that the entry's code pages name, the face of the entry's **script range**, a classic
+    /// Windows family for some prefixes of the name, and else Cambria when the font table has no
+    /// entry for the font or its entry's font class (`w:family`) is `roman`, and Calibri for an
+    /// entry of another class or of none, with or without a theme.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -11471,7 +11473,7 @@ pub enum MissingFontSets {
     Charset,
     /// The character set names a set, or else, for a name that the target has no substitute of
     /// its own for, the first code page of the entry's font signature of Shift JIS, Wansung,
-    /// Big5 and GB 2312, in that order, or else its Unicode range of Bopomofo, which names Big5;
+    /// Big5 and GB 2312, in that order, or else its **script range** Bopomofo, which names Big5;
     /// the class `roman` takes the serif font of the set as with the character set, and
     /// `MingLiU` for Big5 of the range. A name without an entry, for which the target has no
     /// substitute of its own, gives what Word knows of it: some names of Chinese fonts give the
