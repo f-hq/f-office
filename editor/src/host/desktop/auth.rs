@@ -9,22 +9,24 @@
 //! hands back the code; [`exchange_code`] trades the code and the verifier for a session token,
 //! which every later call sends as `Authorization: Bearer`.
 //!
-//! The HTTP calls run the system's `curl` with its whole request (the URL, the headers and the
-//! body) on its standard input as a `curl` config, so that no token, code or verifier is ever on
-//! a command line, which other users of the machine can read. Nothing here logs a secret: the
-//! secret types print `..` in place of their value.
+//! The HTTP calls go through the shared native-only [`super::http`] client (`ureq` with `rustls`
+//! and the OS certificate store), with redirects disabled so that no session token is ever
+//! forwarded to another host or downgraded to plain HTTP. Nothing here logs a secret: the secret
+//! types print `..` in place of their value.
 
 use std::fmt;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use subtle::ConstantTimeEq as _;
 
+use super::http::{self, HttpError, HttpRequest, Method};
 use super::ipc::{DeepLink, is_base64url, parse_deep_link};
 
 /// The environment variable that points the app at another f-office.org origin, such as a local
@@ -58,17 +60,6 @@ const SECRET_BODY_LEN: std::ops::RangeInclusive<usize> = 22..=128;
 /// The most bytes of a JSON answer of the API.
 const MAX_JSON_BYTES: usize = 256 * 1024;
 
-/// The most seconds that an HTTP call may take to connect to the server.
-const HTTP_CONNECT_SECS: u32 = 10;
-
-/// An HTTP call stops when it moves fewer bytes a second than this for [`HTTP_STALL_SECS`], as
-/// when the line or the server stalls. A large file on a slow line takes as long as it needs.
-const HTTP_STALL_BYTES_PER_SEC: u32 = 1024;
-
-/// How many seconds a call may stay below [`HTTP_STALL_BYTES_PER_SEC`], such as while the server
-/// works on its answer.
-const HTTP_STALL_SECS: u32 = 30;
-
 /// The most characters of a device label, as the server keeps it.
 const MAX_DEVICE_LABEL_CHARS: usize = 80;
 
@@ -91,7 +82,7 @@ pub(super) const DOCX_MIME: &str =
 /// Why a step of the sign-in or a call with the session did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AuthError {
-    /// The server could not be reached, or `curl` could not run.
+    /// The server could not be reached, or the HTTP transfer failed.
     Network(String),
     /// The system gave no random bytes.
     Random(String),
@@ -143,36 +134,13 @@ fn has_secret_form(value: &str, prefix: &str) -> bool {
 /// Compares two byte strings in a time that does not depend on where they first differ.
 #[must_use]
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-/// The base64url character of the 6-bit value `value`.
-fn base64url_char(value: u32) -> char {
-    let byte = match value & 0x3f {
-        v @ 0..=25 => b'A' + v as u8,
-        v @ 26..=51 => b'a' + (v - 26) as u8,
-        v @ 52..=61 => b'0' + (v - 52) as u8,
-        62 => b'-',
-        _ => b'_',
-    };
-    char::from(byte)
+    bool::from(a.ct_eq(b))
 }
 
 /// Encodes `bytes` as base64url without padding (RFC 4648, section 5).
 #[must_use]
 pub fn base64url(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let group = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        for index in 0..=chunk.len() {
-            out.push(base64url_char(group >> (18 - 6 * index)));
-        }
-    }
-    out
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// `RANDOM_BYTES` random bytes of the system's random source, as base64url.
@@ -522,7 +490,7 @@ pub(super) enum Body<'a> {
 
 /// One HTTP request of the API.
 pub(super) struct Request<'a> {
-    method: &'static str,
+    method: Method,
     url: String,
     bearer: Option<&'a SessionToken>,
     /// The headers beyond the bearer token and the type of the body.
@@ -535,7 +503,7 @@ impl<'a> Request<'a> {
     /// A request of `method` to `url` with the session `bearer`, whose answer may be at most
     /// `max_bytes` long.
     pub(super) fn new(
-        method: &'static str,
+        method: Method,
         url: String,
         bearer: Option<&'a SessionToken>,
         max_bytes: usize,
@@ -571,179 +539,42 @@ pub(super) struct Reply {
     pub(super) seq: Option<u64>,
 }
 
-/// A private file that holds the body of one request for `curl` to read, in a new folder that
-/// only the user can open; both go when it is dropped.
-struct BodyFile {
-    folder: std::path::PathBuf,
-    path: std::path::PathBuf,
-}
-
-impl BodyFile {
-    /// Writes `bytes` to a new body file.
-    fn write(bytes: &[u8]) -> Result<Self, AuthError> {
-        let failed = |err: io::Error| AuthError::Network(format!("cannot keep the upload: {err}"));
-        let folder = std::env::temp_dir().join(format!("f-office-body-{}", random_base64url()?));
-        super::atomic::create_private_dir(&folder).map_err(failed)?;
-        let file = Self {
-            path: folder.join("body"),
-            folder,
-        };
-        super::atomic::write_atomic_private(&file.path, bytes).map_err(failed)?;
-        Ok(file)
-    }
-}
-
-impl Drop for BodyFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        let _ = std::fs::remove_dir(&self.folder);
-    }
-}
-
-/// `value` as a double-quoted `curl` config string.
-fn curl_config_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// The `curl` config of `request`: its URL, method, headers and body, whose bytes are in the file
-/// `body_file` for a Word document.
-fn curl_config(request: &Request<'_>, body_file: Option<&std::path::Path>) -> String {
-    let mut lines = vec![
-        format!("url = {}", curl_config_string(&request.url)),
-        format!("request = {}", curl_config_string(request.method)),
-        format!(
-            "header = {}",
-            curl_config_string("Accept: application/json")
-        ),
-    ];
-    if let Some(token) = request.bearer {
-        let header = format!("Authorization: Bearer {}", token.expose());
-        lines.push(format!("header = {}", curl_config_string(&header)));
-    }
-    for (name, value) in &request.headers {
-        let header = format!("{name}: {value}");
-        lines.push(format!("header = {}", curl_config_string(&header)));
-    }
-    let (content_type, data) = match (&request.body, body_file) {
-        (Body::Json(json), _) => ("application/json", json.clone()),
-        (Body::Docx(_), Some(path)) => (DOCX_MIME, format!("@{}", path.display())),
-        (Body::Empty | Body::Docx(_), _) => ("", String::new()),
-    };
-    if !content_type.is_empty() {
-        let header = format!("Content-Type: {content_type}");
-        lines.push(format!("header = {}", curl_config_string(&header)));
-        lines.push(format!("data-binary = {}", curl_config_string(&data)));
-    }
-    let mut config = lines.join("\n");
-    config.push('\n');
-    config
-}
-
-/// Runs `request` with the system's `curl`, which reads the request from its standard input and
-/// a Word document's bytes from a private file. Redirects are not followed, so the session token
-/// goes to the origin alone.
+/// Sends `request` over the shared native HTTP client with redirects disabled, so the session
+/// token goes to the origin alone.
 pub(super) fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
-    let body_file = match request.body {
-        Body::Docx(bytes) => Some(BodyFile::write(bytes)?),
-        Body::Empty | Body::Json(_) => None,
+    let mut headers = Vec::with_capacity(request.headers.len() + 2);
+    headers.push(("Accept", "application/json".to_owned()));
+    if let Some(token) = request.bearer {
+        headers.push(("Authorization", format!("Bearer {}", token.expose())));
+    }
+    headers.extend(request.headers.iter().cloned());
+    let (content_type, body): (Option<&'static str>, &[u8]) = match &request.body {
+        Body::Empty => (None, &[]),
+        Body::Json(json) => (Some("application/json"), json.as_bytes()),
+        Body::Docx(bytes) => (Some(DOCX_MIME), bytes),
     };
-    let max_size = request.max_bytes.to_string();
-    let connect = HTTP_CONNECT_SECS.to_string();
-    let stall_speed = HTTP_STALL_BYTES_PER_SEC.to_string();
-    let stall_time = HTTP_STALL_SECS.to_string();
-    let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
-    let mut child = Command::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--proto",
-            "=https,http",
-            "--connect-timeout",
-            &connect,
-            "--speed-limit",
-            &stall_speed,
-            "--speed-time",
-            &stall_time,
-            "--max-filesize",
-            &max_size,
-            "--user-agent",
-            &user_agent,
-            "--write-out",
-            "\n%header{x-seq}\n%{http_code}",
-            "--config",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| AuthError::Network(format!("could not run curl: {err}")))?;
-    let config = curl_config(request, body_file.as_ref().map(|file| file.path.as_path()));
-    // The standard input closes when the write ends, and curl is waited for in every case.
-    let written = child
-        .stdin
-        .take()
-        .map(|mut stdin| stdin.write_all(config.as_bytes()));
-    let output = child
-        .wait_with_output()
-        .map_err(|err| AuthError::Network(format!("curl did not finish: {err}")))?;
-    if let Some(Err(err)) = written {
-        return Err(AuthError::Network(format!(
-            "could not write to curl: {err}"
-        )));
-    }
-    // The answer's body, then the version header and the status, each after a line break.
-    let (rest, status) = last_line(&output.stdout);
-    let (body, seq) = last_line(rest);
-    let number = |text: &[u8]| std::str::from_utf8(text).ok()?.trim().parse::<u64>().ok();
-    let status = number(status)
-        .and_then(|status| u16::try_from(status).ok())
-        .unwrap_or(0);
-    if !output.status.success() || status == 0 {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() {
-            format!("curl exited with {}", output.status)
-        } else {
-            stderr
-        };
-        return Err(AuthError::Network(detail));
-    }
-    if body.len() > request.max_bytes {
-        return Err(AuthError::BadAnswer(format!(
-            "the answer is larger than {} bytes",
-            request.max_bytes
-        )));
-    }
-    Ok(Reply {
-        status,
-        body: body.to_vec(),
-        seq: number(seq),
+    let response = http::send(&HttpRequest {
+        method: request.method.clone(),
+        url: request.url.clone(),
+        headers,
+        content_type,
+        body,
+        max_bytes: request.max_bytes,
     })
-}
-
-/// `bytes` before its last line break, and the line after it.
-fn last_line(bytes: &[u8]) -> (&[u8], &[u8]) {
-    match bytes.iter().rposition(|&b| b == b'\n') {
-        Some(at) => (
-            bytes.get(..at).unwrap_or_default(),
-            bytes.get(at + 1..).unwrap_or_default(),
-        ),
-        None => (<&[u8]>::default(), bytes),
-    }
+    .map_err(|err| match err {
+        HttpError::TooLarge { max_bytes } => {
+            AuthError::BadAnswer(format!("the answer is larger than {max_bytes} bytes"))
+        }
+        other => AuthError::Network(other.to_string()),
+    })?;
+    let seq = response
+        .header("x-seq")
+        .and_then(|value| value.parse::<u64>().ok());
+    Ok(Reply {
+        status: response.status,
+        body: response.body,
+        seq,
+    })
 }
 
 /// Reads a JSON answer.
@@ -798,7 +629,7 @@ pub fn exchange_code(
     let json = serde_json::to_string(&body).map_err(|err| AuthError::BadAnswer(err.to_string()))?;
     let reply = send(
         &Request::new(
-            "POST",
+            Method::POST,
             origin.url("/api/auth/desktop/exchange"),
             None,
             MAX_JSON_BYTES,
@@ -837,7 +668,7 @@ pub(super) fn session_status(status: u16) -> Result<(), AuthError> {
 /// network and answer errors of the call.
 pub fn fetch_profile(origin: &AppOrigin, token: &SessionToken) -> Result<AccountUser, AuthError> {
     let reply = send(&Request::new(
-        "GET",
+        Method::GET,
         origin.url("/api/me"),
         Some(token),
         MAX_JSON_BYTES,
@@ -856,7 +687,7 @@ pub fn fetch_profile(origin: &AppOrigin, token: &SessionToken) -> Result<Account
 pub fn revoke_session(origin: &AppOrigin, token: &SessionToken) -> Result<(), AuthError> {
     let reply = send(
         &Request::new(
-            "POST",
+            Method::POST,
             origin.url("/api/auth/logout"),
             Some(token),
             MAX_JSON_BYTES,
@@ -1006,8 +837,8 @@ mod tests {
     use super::mock_site::{MockSite, USER_EMAIL, USER_NAME};
     use super::{
         AppOrigin, AuthError, DOCX_MIME, LoopbackCallback, Redirect, Secret, SessionToken,
-        SignInAttempt, SignInCode, base64url, callback_code, constant_time_eq, curl_config_string,
-        exchange_code, fetch_profile, percent_encode, revoke_session, s256_challenge,
+        SignInAttempt, SignInCode, base64url, callback_code, constant_time_eq, exchange_code,
+        fetch_profile, percent_encode, revoke_session, s256_challenge,
     };
     use crate::host::desktop::drive::fetch_cloud_file;
     use crate::host::desktop::ipc::CloudHandle;
@@ -1089,7 +920,10 @@ mod tests {
         assert_eq!(user.display_name.as_deref(), Some(USER_NAME));
         assert!(site.heads().iter().any(|head| {
             head.starts_with("GET /api/me ")
-                && head.contains(&format!("Authorization: Bearer {}", token.expose()))
+                && head.to_ascii_lowercase().contains(&format!(
+                    "authorization: bearer {}",
+                    token.expose().to_ascii_lowercase()
+                ))
         }));
 
         let plan = CloudHandle::parse("PlanPlanPlanPlanPlan01").expect("handle");
@@ -1324,14 +1158,6 @@ mod tests {
             Ok("http://127.0.0.1:9".to_owned())
         );
         assert!(AppOrigin::from_env(|_| Some("http://example.com".to_owned())).is_err());
-    }
-
-    #[test]
-    fn the_curl_config_quotes_every_value() {
-        assert_eq!(
-            curl_config_string("a\"b\\c\nd\te\u{7}"),
-            "\"a\\\"b\\\\c\\nd\\te\""
-        );
     }
 
     #[test]

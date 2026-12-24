@@ -28,6 +28,7 @@ pub mod config;
 pub mod dialog;
 pub mod drive;
 pub mod drive_window;
+pub mod http;
 pub mod ipc;
 pub mod keychain;
 pub mod local_socket;

@@ -380,7 +380,7 @@ def build_deb(
         f"Architecture: {deb_arch}\n"
         f"Maintainer: {MAINTAINER}\n"
         f"Installed-Size: {installed_kb}\n"
-        f"Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0\n"
+        f"Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, ca-certificates\n"
         f"Section: editors\n"
         f"Priority: optional\n"
         f"Homepage: {HOMEPAGE}\n"
@@ -676,17 +676,19 @@ def build_rpm(
 
     require_names = [
         "/bin/sh",
+        "ca-certificates",
         "rpmlib(CompressedFileNames)",
         "rpmlib(FileDigests)",
         "rpmlib(PayloadFilesHavePrefix)",
     ]
     require_flags = [
         RPMSENSE_INTERP | RPMSENSE_PREREQ,
+        0,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
         RPMSENSE_RPMLIB | RPMSENSE_LESS | RPMSENSE_EQUAL,
     ]
-    require_versions = ["", "3.0.4-1", "4.6.0-1", "4.0-1"]
+    require_versions = ["", "", "3.0.4-1", "4.6.0-1", "4.0-1"]
 
     rpm_summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "preview" else SUMMARY
     main_entries: list[tuple[int, int, object]] = [

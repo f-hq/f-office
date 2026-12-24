@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::atomic::write_atomic;
+use super::http;
 use crate::channel::Channel;
 use crate::chrome::CustomItem;
 use crate::chrome::command_table::TopMenu;
@@ -656,54 +657,19 @@ pub fn resolve_update_config() -> Result<UpdateConfig, UpdateError> {
     resolve_update_config_with(|key| std::env::var(key).ok())
 }
 
-/// Fetches raw bytes from an allowed HTTPS (or loopback HTTP) update URL using the platform's
-/// `curl` client with strict size and timeout limits.
+/// Fetches raw bytes from an allowed HTTPS (or loopback HTTP) update URL using the shared
+/// native HTTP client with strict size limits, timeout limits, and hop-validated redirects
+/// (never sending authentication headers).
 ///
 /// # Errors
 ///
-/// Returns [`UpdateError::Network`] if URL validation, transfer, HTTP status, or size check fails.
+/// Returns [`UpdateError::Network`] if URL validation, transfer, HTTP status, redirect, or size
+/// check fails.
 pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateError> {
-    validate_update_url(url)?;
-    let max_size_arg = max_bytes.to_string();
-    let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
-    let output = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https,http",
-            "--max-time",
-            "30",
-            "--max-filesize",
-            &max_size_arg,
-            "--user-agent",
-            &user_agent,
-            "--",
-            url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| UpdateError::Network(format!("could not run curl: {err}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() {
-            format!("curl exited with {}", output.status)
-        } else {
-            stderr
-        };
-        return Err(UpdateError::Network(detail));
-    }
-    if output.stdout.len() > max_bytes {
-        return Err(UpdateError::Network(format!(
-            "download exceeded maximum allowed size of {max_bytes} bytes"
-        )));
-    }
-    Ok(output.stdout)
+    http::get_bytes_following_redirects(url, max_bytes, |candidate| {
+        validate_update_url(candidate).map_err(|err| err.to_string())
+    })
+    .map_err(|err| UpdateError::Network(err.to_string()))
 }
 
 /// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against

@@ -123,6 +123,17 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # The system's random bytes for the PKCE verifier and the state of the desktop sign-in; GPUI's
 # `rand` already builds this version, so it adds no crate (MIT or Apache-2.0).
 getrandom = "0.3"
+# Base64url encoding and constant-time comparison for desktop PKCE/OAuth state; already present
+# in `editor/Cargo.lock` (MIT OR Apache-2.0, BSD-3-Clause).
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+subtle = { version = "2.6", default-features = false }
+# Native-only synchronous HTTP client backed by rustls (ring) + OS certificate store
+# (`rustls-native-certs`) so the desktop app needs no `curl` subprocess, no OpenSSL C library,
+# and no async runtime. Both `rustls-webpki-roots` and `rustls-platform-verifier` are
+# intentionally avoided so `CDLA-Permissive-2.0` stays out of `editor/Cargo.lock`.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"

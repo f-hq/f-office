@@ -16,6 +16,7 @@ use serde::Deserialize;
 use super::auth::{
     self, AppOrigin, AuthError, Body, Reply, Request, SessionToken, parse_json, session_status,
 };
+use super::http::Method;
 use super::ipc::CloudHandle;
 
 /// The largest Word file that the app downloads from Drive.
@@ -175,7 +176,7 @@ pub fn list_folder(
         None => "/api/files".to_owned(),
     };
     let reply = auth::send(&Request::new(
-        "GET",
+        Method::GET,
         origin.url(&path),
         Some(token),
         MAX_LIST_BYTES,
@@ -201,7 +202,7 @@ pub fn fetch_item(
     handle: &CloudHandle,
 ) -> Result<DriveItem, AuthError> {
     let reply = auth::send(&Request::new(
-        "GET",
+        Method::GET,
         origin.url(&format!("/api/files/{}", handle.as_str())),
         Some(token),
         MAX_ITEM_BYTES,
@@ -228,7 +229,7 @@ pub fn fetch_cloud_file(
         return Err(AuthError::NotWordFile);
     }
     let content = auth::send(&Request::new(
-        "GET",
+        Method::GET,
         origin.url(&format!("/api/files/{}/content", handle.as_str())),
         Some(token),
         MAX_CLOUD_FILE_BYTES,
@@ -260,7 +261,7 @@ pub fn save_cloud_file(
     base_seq: u64,
 ) -> Result<SavedVersion, AuthError> {
     let request = Request::new(
-        "PUT",
+        Method::PUT,
         origin.url(&format!("/api/files/{}/content", handle.as_str())),
         Some(token),
         MAX_ITEM_BYTES,
@@ -294,7 +295,7 @@ pub fn upload_to_drive(
     parent: Option<&CloudHandle>,
 ) -> Result<DriveItem, AuthError> {
     let mut request = Request::new(
-        "POST",
+        Method::POST,
         origin.url("/api/files"),
         Some(token),
         MAX_ITEM_BYTES,
@@ -324,7 +325,7 @@ pub fn rename_drive_item(
 ) -> Result<DriveItem, AuthError> {
     let body = serde_json::json!({ "name": name }).to_string();
     let request = Request::new(
-        "PATCH",
+        Method::PATCH,
         origin.url(&format!("/api/nodes/{}", handle.as_str())),
         Some(token),
         MAX_ITEM_BYTES,
@@ -417,7 +418,7 @@ mod tests {
         assert_eq!(site.file(plan.as_str()), Some((edited.clone(), 1)));
         assert!(site.heads().iter().any(|head| {
             head.starts_with("PUT /api/files/PlanPlanPlanPlanPlan01/content ")
-                && head.contains("X-Base-Seq: 0")
+                && head.to_ascii_lowercase().contains("x-base-seq: 0")
                 && head.contains(DOCX_MIME)
         }));
 
