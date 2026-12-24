@@ -7103,6 +7103,49 @@ fn wide_word_beside_wrap(
     (x, y * DOT)
 }
 
+/// The baseline of the line "E" below a box as wide as the column, 30.5 pt high, with a square
+/// wrap, placed 2 pt below the top of the paragraph that anchors it, an empty paragraph of 1 pt
+/// at the body's top, in the compatibility mode `compat`, on a target that steps a line beside a
+/// tight or through wrap.
+fn line_below_full_width_square(compat: u32) -> i64 {
+    use crate::quirks::BlockedLines;
+    let shape = AnchoredShape {
+        across: ("column", 0),
+        down: ("paragraph", 2 * 12_700),
+        size: (500 * 12_700, 30 * 12_700 + 6_350),
+        wrap: testing::SQUARE_WRAP,
+        outline: None,
+        text: None,
+    };
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r>{}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>E</w:t></w:r></w:p>{LETTER_ONE_INCH_SECT}"#,
+        shape.drawing()
+    );
+    let pass = testing::pass_with(
+        &body,
+        ("", Some(compat)),
+        None,
+        Numbering::default(),
+        testing::on_base_with(|p| p.with_variant(BlockedLines::LineSteps)),
+    );
+    let (_, _, y) = find(&pass.list, 'E');
+    y * DOT
+}
+
+#[test]
+fn steps_a_line_below_a_full_width_square_wrap_only_before_mode_12() {
+    let pt = |n: i64| Length::from_points(n).unwrap().units();
+    // The box reaches from 74 pt to 104.5 pt and blocks the line "E" at 73 pt. From mode 12 the
+    // line goes to the box's bottom; in mode 11 it goes down from its top in steps of its
+    // height, past the bottom.
+    let mode_11 = line_below_full_width_square(11);
+    let mode_12 = line_below_full_width_square(12);
+    let mode_15 = line_below_full_width_square(15);
+    assert_eq!(mode_12, mode_15);
+    assert!(mode_12 > pt(104) && mode_12 < pt(118));
+    assert!(mode_11 > mode_12 + pt(5));
+}
+
 #[test]
 fn wrap_square_multi_piece_wide_word_overflow_follows_compat_mode() {
     let pt = |n: i64| Length::from_points(n).unwrap().units();

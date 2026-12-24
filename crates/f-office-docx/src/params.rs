@@ -4840,6 +4840,15 @@ pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: measured
 pub const FLOATING_PART_BODY_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2007, from which a line without room beside a square wrap
+/// goes to the wrap's bottom with its distance below. Before it, in Word 2003's mode 11, the line
+/// goes down from its own top in steps, as beside a tight or through wrap, where the target's
+/// quirk `BlockedLines::LineSteps` says so.
+///
+/// - unit: compatibility mode
+/// - status: derived
+pub const SQUARE_WRAP_BOTTOM_MODE: CompatibilityMode = CompatibilityMode::Below14;
+
 /// The compatibility mode of Word 2013, from which a floating table of the body that moves off
 /// an earlier floating table of its page, where the target's quirk `FloatingTableOverlap` says
 /// so, and has no room right of it goes left of it whatever its alignment, and from which a

@@ -340,6 +340,14 @@ impl ModeRules {
         self.holds_from(params::FRAME_PIECE_MODE)
     }
 
+    /// Whether a line without room beside a square wrap goes to the wrap's bottom with its
+    /// distance below. If not, it goes down in steps where the target steps a line beside a
+    /// tight or through wrap (`SQUARE_WRAP_BOTTOM_MODE`).
+    #[must_use]
+    pub fn square_wraps_put_lines_below(self) -> bool {
+        self.holds_from(params::SQUARE_WRAP_BOTTOM_MODE)
+    }
+
     /// Whether the band of a frame at the text that keeps the text below it, from the frame's
     /// top less its distance, reaches each line of the paragraph before it by the line's
     /// bottom. If not, the last line of that paragraph reaches into the band with the
