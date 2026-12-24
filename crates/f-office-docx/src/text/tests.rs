@@ -1606,6 +1606,11 @@ fn draws_a_missing_font_with_the_face_of_its_lowest_script_range() {
     // Devanagari takes Mangal, and Kokila for the class roman.
     assert_eq!(letter("Devanagari"), 5);
     assert_eq!(letter("RomanDevanagari"), 4);
+}
+
+#[test]
+fn draws_a_missing_font_by_its_lowest_script_range_after_the_code_pages() {
+    let letter = |name| script_range_drawn(name)[0];
     // The lowest script range decides, in any field of the ranges.
     assert_eq!(letter("LaoTibetan"), 3);
     // A face that the machine lacks gives way to Word's own default.
