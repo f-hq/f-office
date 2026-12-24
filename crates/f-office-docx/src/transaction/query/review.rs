@@ -178,7 +178,9 @@ impl SourceDocument {
     }
 
     /// The tracked changes of the body in reading order: of its text, of the elements in its
-    /// text and of its paragraphs' marks, and the changes of the properties of its runs.
+    /// text and of its paragraphs' marks, and the changes of the properties of its runs, as far
+    /// as the text of the source's markup mode shows them, which shows every change in
+    /// `MarkupMode::AllMarkup`.
     #[must_use]
     pub fn tracked_changes(&self) -> Vec<TrackedChange> {
         let part = &self.main;

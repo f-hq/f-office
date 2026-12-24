@@ -1,0 +1,242 @@
+//! The review: the editing modes and the access that allows them, the person's typed text as a
+//! suggestion in Suggesting, no change in Viewing, the acceptance and the rejection of the
+//! listed changes, and the comment threads, each as the person's access allows.
+
+use f_office::transaction::TrackedChangeKind;
+
+use super::*;
+
+/// The person of the tests.
+const PERSON: &str = "Ana";
+
+/// A session on a paragraph of the text `Hello world`, whose text shows the tracked changes
+/// inline as the editor's pages do, with the person's name set.
+fn named_session() -> EditorSession {
+    let bytes = package("<w:p><w:r><w:t>Hello world</w:t></w:r></w:p>", &[]);
+    let mut options = f_office::Options::default();
+    options.markup_mode = f_office::MarkupMode::AllMarkup;
+    let source = f_office::PreparedDocument::open(&bytes, &options)
+        .and_then(|prepared| prepared.source_document())
+        .unwrap();
+    let mut session = EditorSession::new(source, bytes).unwrap();
+    session.set_revision_author(Some(PERSON.to_owned()));
+    session
+}
+
+/// The kind, the author and the text of each tracked change of the session.
+fn changes(session: &EditorSession) -> Vec<(TrackedChangeKind, String, String)> {
+    session
+        .tracked_changes()
+        .into_iter()
+        .map(|change| (change.kind, change.author, change.text))
+        .collect()
+}
+
+#[test]
+fn suggesting_turns_typed_text_into_a_suggestion_of_the_person() {
+    let mut session = named_session();
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    assert_eq!(session.editing_mode(), EditingMode::Suggesting);
+    select(&mut session, 0, 5, 5);
+    type_text(&mut session, ",");
+    assert_eq!(
+        changes(&session),
+        [(
+            TrackedChangeKind::Insertion,
+            PERSON.to_owned(),
+            ",".to_owned()
+        )]
+    );
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Editing),
+    );
+    select(&mut session, 0, 0, 0);
+    type_text(&mut session, "Oh ");
+    assert_eq!(changes(&session).len(), 1, "Editing types plain text");
+    assert!(
+        !main_xml(&session).contains("trackRevisions"),
+        "{}",
+        main_xml(&session)
+    );
+}
+
+#[test]
+fn the_access_limits_the_modes_and_moves_the_mode_into_its_limits() {
+    let mut session = named_session();
+    session.set_editing_access(EditingAccess::Comment);
+    assert_eq!(session.editing_mode(), EditingMode::Suggesting);
+    assert_eq!(
+        session.dispatch(EditorCommand::SetEditingMode(EditingMode::Editing)),
+        Err(EditRefusal::NotAllowed)
+    );
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Viewing),
+    );
+    session.set_editing_access(EditingAccess::View);
+    assert_eq!(session.editing_mode(), EditingMode::Viewing);
+    assert_eq!(
+        session.dispatch(EditorCommand::SetEditingMode(EditingMode::Suggesting)),
+        Err(EditRefusal::NotAllowed)
+    );
+    session.set_editing_access(EditingAccess::Edit);
+    assert_eq!(session.editing_mode(), EditingMode::Viewing);
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Editing),
+    );
+}
+
+#[test]
+fn viewing_changes_nothing_and_keeps_the_selection_and_the_copy() {
+    let mut session = named_session();
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Viewing),
+    );
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::Copy);
+    assert_eq!(
+        session.dispatch(EditorCommand::InsertText("x".to_owned())),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert_eq!(
+        session.dispatch(EditorCommand::ToggleBold),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert_eq!(
+        session.dispatch(EditorCommand::AddComment {
+            text: "Note".to_owned(),
+            date: None,
+        }),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert_eq!(text(&session), "Hello world");
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn a_comment_on_a_caret_marks_the_word_at_the_caret() {
+    let mut session = named_session();
+    select(&mut session, 0, 8, 8);
+    run(
+        &mut session,
+        EditorCommand::AddComment {
+            text: "Which world?".to_owned(),
+            date: Some("2026-12-25T10:00:00Z".to_owned()),
+        },
+    );
+    let threads = session.comment_threads();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].comment.author, PERSON);
+    assert_eq!(threads[0].comment.text, "Which world?");
+    let range = threads[0].range.unwrap();
+    assert_eq!((range.start.offset, range.end.offset), (6, 11));
+    let id = threads[0].comment.id.clone();
+    run(
+        &mut session,
+        EditorCommand::ReplyToComment {
+            comment: id.clone(),
+            text: "This one".to_owned(),
+            date: None,
+        },
+    );
+    run(
+        &mut session,
+        EditorCommand::ResolveComment {
+            comment: id.clone(),
+            resolved: true,
+        },
+    );
+    let threads = session.comment_threads();
+    assert_eq!(threads[0].replies.len(), 1);
+    assert!(threads[0].resolved);
+    run(&mut session, EditorCommand::DeleteComment(id));
+    assert!(session.comment_threads().is_empty());
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(session.comment_threads().len(), 1);
+}
+
+#[test]
+fn a_listed_change_is_accepted_or_rejected_by_its_range() {
+    let mut session = named_session();
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    select(&mut session, 0, 11, 11);
+    type_text(&mut session, "!");
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::DeleteSelection);
+    let listed = session.tracked_changes();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    run(&mut session, EditorCommand::RejectChange(listed[0].range));
+    let left = session.tracked_changes()[0].range;
+    run(&mut session, EditorCommand::AcceptChange(left));
+    assert!(session.tracked_changes().is_empty());
+    assert_eq!(text(&session), "Hello world!");
+}
+
+#[test]
+fn a_commenter_rejects_and_removes_only_what_they_wrote() {
+    let mut session = named_session();
+    select(&mut session, 0, 0, 5);
+    run(
+        &mut session,
+        EditorCommand::AddComment {
+            text: "Mine".to_owned(),
+            date: None,
+        },
+    );
+    session.set_revision_author(Some("Bo".to_owned()));
+    select(&mut session, 0, 6, 11);
+    run(
+        &mut session,
+        EditorCommand::AddComment {
+            text: "Theirs".to_owned(),
+            date: None,
+        },
+    );
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    select(&mut session, 0, 11, 11);
+    type_text(&mut session, "?");
+    session.set_revision_author(Some(PERSON.to_owned()));
+    session.set_editing_access(EditingAccess::Comment);
+    let theirs = session.tracked_changes()[0].range;
+    assert_eq!(
+        session.dispatch(EditorCommand::AcceptChange(theirs)),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert_eq!(
+        session.dispatch(EditorCommand::RejectChange(theirs)),
+        Err(EditRefusal::NotAllowed)
+    );
+    let ids: Vec<(String, String)> = session
+        .comment_threads()
+        .into_iter()
+        .map(|thread| (thread.comment.author, thread.comment.id))
+        .collect();
+    let id_of = |author: &str| {
+        ids.iter()
+            .find(|(found, _)| found == author)
+            .map(|(_, id)| id.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        session.dispatch(EditorCommand::DeleteComment(id_of("Bo"))),
+        Err(EditRefusal::NotAllowed)
+    );
+    run(&mut session, EditorCommand::DeleteComment(id_of(PERSON)));
+    select(&mut session, 0, 0, 0);
+    type_text(&mut session, "A ");
+    let own = session.tracked_changes()[0].range;
+    run(&mut session, EditorCommand::RejectChange(own));
+    assert_eq!(session.comment_threads().len(), 1);
+}

@@ -70,6 +70,14 @@ pub trait SourceHost {
     ///
     /// Returns the host's failure when it cannot show the committed version.
     fn end_composition(&mut self) -> Result<Option<Commit>, Self::Failure>;
+
+    /// Sets the name that the tracked changes and the comments of the edits record
+    /// ([`SourceDocument::set_revision_author`]).
+    fn set_revision_author(&mut self, author: Option<String>);
+
+    /// Turns the tracking of the writer's own edits on or off
+    /// ([`SourceDocument::set_own_tracking`]).
+    fn set_own_tracking(&mut self, on: bool);
 }
 
 impl SourceHost for SourceDocument {
@@ -102,6 +110,14 @@ impl SourceHost for SourceDocument {
 
     fn end_composition(&mut self) -> Result<Option<Commit>, Refusal> {
         Ok(Self::end_composition(self))
+    }
+
+    fn set_revision_author(&mut self, author: Option<String>) {
+        Self::set_revision_author(self, author);
+    }
+
+    fn set_own_tracking(&mut self, on: bool) {
+        Self::set_own_tracking(self, on);
     }
 }
 
