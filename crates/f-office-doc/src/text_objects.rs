@@ -4,18 +4,22 @@
 //! of each piece of a story after its first, and the first character of each page part that
 //! starts a text buffer.
 //!
-//! A page part is the text of one piece that lies in one page of the `WordDocument` stream. Word
-//! gathers the page parts of a story in text buffers in their order, and a part that does not fit
-//! in the rest of a buffer starts a new buffer; the caller of [`TextObjects::find`] says which
-//! parts start one.
+//! A page part is the text of one piece that lies in one page of the piece table's offsets. Those
+//! offsets count the bytes of UTF-16 text and twice the bytes of 8-bit text (`FcCompressed`),
+//! so a page holds 512 bytes of the `WordDocument` stream in UTF-16 text and 256 bytes
+//! in 8-bit text, 256 characters in both. Word gathers the page parts of a story in text buffers
+//! in their order, and a part that does not fit in the rest of a buffer starts a new buffer; the
+//! caller of [`TextObjects::find`] says which parts start one.
 
 use crate::fib::StoryCounts;
 use crate::fkp::ChpxTable;
 use crate::piece::{PieceChar, PieceTable};
 
-/// The size of a page of the `WordDocument` stream, in which the stream's page numbers count
-/// (`PnFkpChpx`).
-const STREAM_PAGE: u32 = 512;
+/// The size of a page of the piece table's offsets.
+const OFFSET_PAGE: u32 = 512;
+
+/// How far the piece table's offset moves for each character, in both encodings.
+const OFFSET_STEP: u32 = 2;
 
 /// The characters after a story's first at which Word starts a text object besides the starts
 /// of character runs, in order.
@@ -92,14 +96,17 @@ fn page_parts(pieces: &PieceTable, first: u32, end: u32) -> Vec<PagePart> {
         if from >= to {
             continue;
         }
-        let width = if piece.compressed { 1 } else { 2 };
+        let first_offset = if piece.compressed {
+            piece.fc_start.saturating_mul(2)
+        } else {
+            piece.fc_start
+        };
         let mut at = from;
         while at < to {
-            let fc = piece
-                .fc_start
-                .saturating_add((at - piece.cp_start).saturating_mul(width));
-            let page_end = (fc / STREAM_PAGE + 1).saturating_mul(STREAM_PAGE);
-            let in_page = (page_end - fc).div_ceil(width).max(1);
+            let offset =
+                first_offset.saturating_add((at - piece.cp_start).saturating_mul(OFFSET_STEP));
+            let page_end = (offset / OFFSET_PAGE + 1).saturating_mul(OFFSET_PAGE);
+            let in_page = (page_end - offset).div_ceil(OFFSET_STEP).max(1);
             let next = at.saturating_add(in_page).min(to);
             parts.push(PagePart {
                 first: at,
@@ -143,14 +150,26 @@ mod tests {
     }
 
     #[test]
-    fn cuts_each_piece_at_the_pages_of_the_stream() {
-        // 8-bit text from 0x680 fills the rest of its page, 384 characters, then whole pages.
+    fn cuts_each_piece_at_the_pages_of_the_offsets() {
+        // 8-bit text from 0x680 fills the rest of its 256 bytes, 128 characters, then pages of
+        // 256 characters.
         assert_eq!(
             page_parts(&table(&[(0, 1000, 0x680, true)]), 0, 1000),
             [
-                part(0, 384, false),
-                part(384, 512, false),
+                part(0, 128, false),
+                part(128, 256, false),
+                part(384, 256, false),
+                part(640, 256, false),
                 part(896, 104, false)
+            ]
+        );
+        // 8-bit text from 0x900, 256 bytes past a page of the stream, starts a page there.
+        assert_eq!(
+            page_parts(&table(&[(0, 600, 0x900, true)]), 0, 600),
+            [
+                part(0, 256, false),
+                part(256, 256, false),
+                part(512, 88, false)
             ]
         );
         // UTF-16 text holds 256 characters in a page; a second piece starts a part of its own.
@@ -161,7 +180,8 @@ mod tests {
                 600
             ),
             [
-                part(0, 300, false),
+                part(0, 256, false),
+                part(256, 44, false),
                 part(300, 128, true),
                 part(428, 172, false)
             ]
@@ -175,7 +195,7 @@ mod tests {
             text: 1500,
             ..StoryCounts::default()
         };
-        // A buffer of 512 characters: the parts are 512, 188, 256, 256, 256 and 32 long.
+        // A buffer of 512 characters: the parts are 256, 256, 188, 256, 256, 256 and 32 long.
         let buffers = |lengths: &[usize]| {
             let mut held = 0;
             lengths
@@ -190,5 +210,34 @@ mod tests {
         };
         let objects = TextObjects::find(&pieces, stories, &buffers);
         assert_eq!(objects.starts, [512, 700, 956, 1468]);
+    }
+
+    #[test]
+    fn starts_a_buffer_inside_a_stream_page_of_8_bit_text() {
+        // A page of UTF-16 text, one of 8-bit text and UTF-16 text again: the first half of the
+        // 8-bit page fills the buffer, and its second half starts a new one at 512.
+        let pieces = table(&[
+            (0, 256, 0x800, false),
+            (256, 768, 0xA00, true),
+            (768, 1500, 0xC00, false),
+        ]);
+        let stories = StoryCounts {
+            text: 1500,
+            ..StoryCounts::default()
+        };
+        let buffers = |lengths: &[usize]| {
+            let mut held = 0;
+            lengths
+                .iter()
+                .enumerate()
+                .map(|(index, &length)| {
+                    let full = index > 0 && held + length > 512;
+                    held = if full { length } else { held + length };
+                    full
+                })
+                .collect()
+        };
+        let objects = TextObjects::find(&pieces, stories, &buffers);
+        assert_eq!(objects.starts, [256, 512, 768, 1024]);
     }
 }
