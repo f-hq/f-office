@@ -2081,12 +2081,19 @@ impl PiePicture {
         self.plot_point(point)
     }
 
+    /// Projected point of a slice's top face that holds its data label, at `reach` of its radius
+    /// along `bisector`.
+    fn label_point(&self, bisector: i64, reach: Share, explosion: u32) -> Option<Point> {
+        let angle = Angle::from_sixty_thousandths(bisector);
+        self.plot_point(self.picture.slice_label_point(angle, reach, explosion)?)
+    }
+
     /// The center of the text box of a data label at the center of the slice whose bisector
     /// lies at `bisector` (in 60,000ths of a degree clockwise from the right) and whose pull-out
     /// is `explosion` percent: the point of the slice's top face at half the slice radius on the
     /// bisector, where the picture shows it. `None` when the pie does not fit the picture.
     pub(super) fn label_center(&self, bisector: i64, explosion: u32) -> Option<Point> {
-        self.top_point_at(bisector, Share::ratio(1, 2)?, explosion)
+        self.label_point(bisector, Share::ratio(1, 2)?, explosion)
     }
 
     /// The center of the text box of `size` for a 3-D pie data label at `place`:
@@ -2107,17 +2114,18 @@ impl PiePicture {
         match place {
             PieLabelPlace::Center => self.label_center(bisector, explosion),
             PieLabelPlace::InnerEnd => {
-                let center = self.top_point_at(bisector, Share::ratio(0, 1)?, explosion)?;
-                let rim = self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)?;
+                let center = self.label_point(bisector, Share::ratio(0, 1)?, explosion)?;
+                let rim = self.label_point(bisector, Share::ratio(1, 1)?, explosion)?;
                 inner_end_along(center, rim, size)
             }
             PieLabelPlace::OuterEnd => {
-                let center = self.top_point_at(bisector, Share::ratio(0, 1)?, explosion)?;
-                let top_rim = self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)?;
-                let sil = self.plot_point(
-                    self.picture
-                        .slice_rim_point(Angle::from_sixty_thousandths(bisector), explosion)?,
-                )?;
+                let center = self.label_point(bisector, Share::ratio(0, 1)?, explosion)?;
+                let top_rim = self.label_point(bisector, Share::ratio(1, 1)?, explosion)?;
+                let sil =
+                    self.plot_point(self.picture.slice_label_rim_point(
+                        Angle::from_sixty_thousandths(bisector),
+                        explosion,
+                    )?)?;
                 outer_end_along(sil, (top_rim.x - center.x, top_rim.y - center.y), size)
             }
             PieLabelPlace::BestFit => None,

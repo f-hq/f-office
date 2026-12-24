@@ -1061,6 +1061,35 @@ impl Picture {
         pie::rim_point((self.width, self.height), pie, angle, explosion)
     }
 
+    /// Where the point of a slice that holds its data label at `reach` of its radius lands in the
+    /// picture: like [`Self::slice_top_point`], on whole hundredths of the slice's radius across
+    /// and up its top face, cut toward its center, as Word places labels. The slice's pull-out by
+    /// `explosion` percent is cut on its own.
+    #[must_use]
+    pub fn slice_label_point(
+        &self,
+        angle: Angle,
+        reach: Share,
+        explosion: u32,
+    ) -> Option<PicturePoint> {
+        let Scene::Pie(pie) = &self.scene else {
+            return None;
+        };
+        let size = (self.width, self.height);
+        pie::label_point(size, pie, (angle, reach), explosion, false)
+    }
+
+    /// Like [`Self::slice_label_point`], for a label at the outer silhouette rim
+    /// ([`Self::slice_rim_point`]).
+    #[must_use]
+    pub fn slice_label_rim_point(&self, angle: Angle, explosion: u32) -> Option<PicturePoint> {
+        let Scene::Pie(pie) = &self.scene else {
+            return None;
+        };
+        let size = (self.width, self.height);
+        pie::label_point(size, pie, (angle, Share(WHOLE)), explosion, true)
+    }
+
     /// Where the point of a column chart's front, `across` from the floor's front left corner
     /// and `up` from the floor, lands in the picture. `None` for a scene that is not a column
     /// chart, a chart without a front, or a point outside the picture.
