@@ -6438,6 +6438,24 @@ fn puts_the_ascent_of_a_label_on_dots_and_keeps_the_start_of_its_line() {
 }
 
 #[test]
+fn steps_wrapped_category_labels_by_the_single_line() {
+    use super::categories::CategoryForm;
+    // A face whose single line holds 2 pt of external leading above its win line.
+    let lines = super::LabelLines {
+        size: points(9),
+        line: points(10),
+        top: points(8),
+        dot_top: points(8),
+        single_top: points(9),
+        single_line: points(12),
+        taller_line: points(12),
+    };
+    let rows = |count: usize| CategoryForm::Upright(vec![vec!["a".to_owned(); count]]);
+    assert_eq!(rows(1).room(lines), Some(Length::ZERO));
+    assert_eq!(rows(3).room(lines), Some(points(24)));
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
