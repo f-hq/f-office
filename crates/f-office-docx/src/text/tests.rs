@@ -2663,6 +2663,78 @@ fn draws_a_missing_classic_prefix_or_vietnamese_thai_font_on_by_font_table() {
     );
 }
 
+#[test]
+fn draws_a_missing_font_of_another_system_by_its_name_prefix_on_by_font_table() {
+    use crate::quirks::MissingFontFallback::ByFontTable;
+
+    let swiss = |name: &str| {
+        format!(
+            r#"<w:font w:name="{name}"><w:charset w:val="00"/><w:family w:val="swiss"/></w:font>"#
+        )
+    };
+    let names = [
+        "BaskervilleZq",
+        "Adobe Garamond Pro Zq",
+        ".VnTimeH",
+        "adobe caslon pro",
+        "Myriad Pro",
+        "Lucida Grande",
+        "American Typewriter",
+        "Apple Chancery",
+        "Skia",
+        "Segoe",
+        "Liberation Sans",
+        "Liberation Serif",
+        "DejaVu Sans",
+        "Albany",
+        "Eurostile",
+        "Baskervill",
+        "Adobe Garamond",
+        ".VnTim",
+        "Zq Futura",
+    ];
+    let entries: String = names.iter().map(|name| swiss(name)).collect();
+    assert_missing_font_picks(
+        &[
+            "Times New Roman",
+            "Cambria",
+            "Calibri",
+            "Arial",
+            "Courier New",
+            "Baskerville Old Face",
+            "Garamond",
+            "Palatino Linotype",
+            "Segoe UI",
+            "Century Gothic",
+            "Verdana",
+            "Agency FB",
+        ],
+        &entries,
+        &[
+            (ByFontTable, "BaskervilleZq", 5),
+            (ByFontTable, "Adobe Garamond Pro Zq", 6),
+            (ByFontTable, ".VnTimeH", 0),
+            (ByFontTable, "adobe caslon pro", 7),
+            (ByFontTable, "Myriad Pro", 8),
+            (ByFontTable, "Futura", 9),
+            (ByFontTable, "Lucida Grande", 8),
+            (ByFontTable, "American Typewriter", 4),
+            (ByFontTable, "Apple Chancery", 4),
+            (ByFontTable, "Skia", 10),
+            (ByFontTable, "Segoe", 8),
+            (ByFontTable, "Liberation Sans", 3),
+            (ByFontTable, "Liberation Serif", 0),
+            (ByFontTable, "DejaVu Sans", 10),
+            (ByFontTable, "Albany", 3),
+            (ByFontTable, "Eurostile", 11),
+            (ByFontTable, "Baskervill", 2),
+            (ByFontTable, "Adobe Garamond", 2),
+            (ByFontTable, ".VnTim", 2),
+            (ByFontTable, "Zq Futura", 2),
+        ],
+    );
+}
+
 /// The fonts of each glyph of `text` in a run in the font `name`, among Times New Roman,
 /// Cambria, Calibri, Arial and Cambria Math, by a font table whose entries give
 /// `Times New Roman CYR` and `Missing CYR` the Cyrillic character set, `Times New Roman CE`

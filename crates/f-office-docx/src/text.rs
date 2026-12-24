@@ -184,9 +184,10 @@ const MISSING_THAI_SERIF: FamilyName = FamilyName::from_static("Angsana New");
 /// or non-WGL4 Thai `w:csb0`).
 const MISSING_THAI_OTHER: FamilyName = FamilyName::from_static("Browallia New");
 
-/// Classic Windows font-name prefixes that Word maps to a standard Windows family when the
-/// requested font is missing (case-insensitive prefix match, ordered below `w:altName`, East
-/// Asian charsets, symbol charset `02`, and non-WGL4 Arabic/Hebrew/Thai or Vietnamese charsets).
+/// Font-name prefixes that Word maps to a family of Windows when the requested font is missing:
+/// classic Windows names, and names of fonts of other systems, foundries and Vietnamese font sets
+/// (case-insensitive prefix match, ordered below `w:altName`, East Asian charsets, symbol charset
+/// `02`, and non-WGL4 Arabic/Hebrew/Thai or Vietnamese charsets).
 const CLASSIC_PREFIXES: &[(FamilyName, FamilyName)] = &[
     (FamilyName::from_static("times"), MISSING_COMPLEX_SERIF),
     (FamilyName::from_static("tms rmn"), MISSING_COMPLEX_SERIF),
@@ -210,6 +211,61 @@ const CLASSIC_PREFIXES: &[(FamilyName, FamilyName)] = &[
     (
         FamilyName::from_static("cg omega"),
         FamilyName::from_static("Candara"),
+    ),
+    (
+        FamilyName::from_static("baskerville"),
+        FamilyName::from_static("Baskerville Old Face"),
+    ),
+    (
+        FamilyName::from_static("adobe garamond pro"),
+        FamilyName::from_static("Garamond"),
+    ),
+    (FamilyName::from_static(".vntime"), MISSING_COMPLEX_SERIF),
+    (
+        FamilyName::from_static("adobe caslon pro"),
+        FamilyName::from_static("Palatino Linotype"),
+    ),
+    (
+        FamilyName::from_static("myriad pro"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (
+        FamilyName::from_static("futura"),
+        FamilyName::from_static("Century Gothic"),
+    ),
+    (
+        FamilyName::from_static("lucida grande"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (
+        FamilyName::from_static("american typewriter"),
+        FamilyName::from_static("Courier New"),
+    ),
+    (
+        FamilyName::from_static("apple chancery"),
+        FamilyName::from_static("Courier New"),
+    ),
+    (
+        FamilyName::from_static("skia"),
+        FamilyName::from_static("Verdana"),
+    ),
+    (
+        FamilyName::from_static("segoe"),
+        FamilyName::from_static("Segoe UI"),
+    ),
+    (FamilyName::from_static("liberation sans"), MISSING_COMPLEX),
+    (
+        FamilyName::from_static("liberation serif"),
+        MISSING_COMPLEX_SERIF,
+    ),
+    (
+        FamilyName::from_static("dejavu sans"),
+        FamilyName::from_static("Verdana"),
+    ),
+    (FamilyName::from_static("albany"), MISSING_COMPLEX),
+    (
+        FamilyName::from_static("eurostile"),
+        FamilyName::from_static("Agency FB"),
     ),
 ];
 
