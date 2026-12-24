@@ -751,6 +751,13 @@ pub const CHART_PIE_3D_THICKNESS: (i64, i64) = (24, 100);
 /// - status: measured
 pub const CHART_PIE_3D_MARGIN: (i64, i64) = (139, 10_000);
 
+/// The units of the slices' radius on which the points that hold a 3-D pie's data labels lie: the
+/// target puts them on whole units across and toward the viewer.
+///
+/// - unit: units per radius
+/// - status: measured
+pub const CHART_PIE_3D_LABEL_UNITS: i64 = 100;
+
 /// The pixels of the picture of a 3-D column chart for each inch of its box, across and down.
 ///
 /// - unit: pixels per inch

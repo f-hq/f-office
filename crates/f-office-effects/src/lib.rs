@@ -802,18 +802,15 @@ pub struct PicturePoint {
     pub down: Share,
 }
 
-/// The ray along which the data label of a 3-D pie's slice stands off from the slice's rim, in the
-/// picture.
+/// Where a point of a face of a 3-D pie lands in the picture, and how large the pie looks there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct LabelRay {
-    /// The slice's apex, in the plane of the rim.
-    pub center: PicturePoint,
-    /// The point of the rim on the slice's bisector.
-    pub rim: PicturePoint,
-    /// How much longer than on a flat pie the label's distance from the rim is, as a share of the
-    /// ray: the square root of how much larger the rim's point looks than the pie's center.
-    pub stretch: Share,
+pub struct FacePoint {
+    /// The point in the picture.
+    pub point: PicturePoint,
+    /// How large a length at the point looks beside one at the face's center: 1 without
+    /// perspective, and more nearer to the viewer with it.
+    pub magnification: Share,
 }
 
 /// A linear gradient mapped across a 3-D pie [`Slice`] in its 2-D planar coordinates relative to
@@ -1075,33 +1072,16 @@ impl Picture {
         pie::rim_point((self.width, self.height), pie, angle, explosion)
     }
 
-    /// Where the point of a slice that holds its data label at `reach` of its radius lands in the
-    /// picture: like [`Self::slice_top_point`], on whole hundredths of the slice's radius across
-    /// and up its top face, cut toward its center, as Word places labels. The slice's pull-out by
-    /// `explosion` percent is cut on its own.
+    /// Where a point of a pie's top face, or of its bottom face for `bottom`, lands in the picture.
+    /// `(across, forward)` is how far it lies to the right of the face's center and how far toward
+    /// the viewer, in 100,000ths of the slices' radius. `None` for a scene that is not a pie, a pie
+    /// that fits the picture from no view, or a point outside the picture.
     #[must_use]
-    pub fn slice_label_point(
-        &self,
-        angle: Angle,
-        reach: Share,
-        explosion: u32,
-    ) -> Option<PicturePoint> {
+    pub fn face_point(&self, (across, forward): (i32, i32), bottom: bool) -> Option<FacePoint> {
         let Scene::Pie(pie) = &self.scene else {
             return None;
         };
-        let size = (self.width, self.height);
-        pie::label_point(size, pie, (angle, reach), explosion)
-    }
-
-    /// The ray along which the data label of a slice stands off from its rim, its points as
-    /// [`Self::slice_label_point`] gives them: on the slice's top face, or for a label `outside`
-    /// the pie on the face whose rim is the outer silhouette ([`Self::slice_rim_point`]).
-    #[must_use]
-    pub fn slice_label_ray(&self, angle: Angle, explosion: u32, outside: bool) -> Option<LabelRay> {
-        let Scene::Pie(pie) = &self.scene else {
-            return None;
-        };
-        pie::label_ray((self.width, self.height), pie, angle, explosion, outside)
+        pie::face_point((self.width, self.height), pie, (across, forward), bottom)
     }
 
     /// Where the point of a column chart's front, `across` from the floor's front left corner

@@ -19,6 +19,7 @@ use f_office_paint::{
     InkConversion, Item, Opacity, PathCommand, Point, stroke,
 };
 use f_office_units::binary::Binary64;
+use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_TURN, THOUSANDTHS};
 use f_office_units::{Edges, Length, div_round_i128};
 
@@ -45,7 +46,7 @@ use crate::layout::decisions::{self, SliceStroke, SolidPaint};
 use crate::layout::shadow::{self, ChartShadow};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
-    CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_MARGIN,
+    CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_LABEL_UNITS, CHART_PIE_3D_MARGIN,
     CHART_PIE_3D_PIXELS_PER_INCH, CHART_PIE_3D_THICKNESS, CHART_PIE_INNER_END_GAP,
     CHART_PIE_OUTER_END_ACROSS, CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE,
     CHART_PIE_OUTER_END_WIDTH, CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
@@ -2081,22 +2082,40 @@ impl PiePicture {
         self.plot_point(point)
     }
 
-    /// Projected point of a slice's top face that holds its data label, at `reach` of its radius
-    /// along `bisector`.
-    fn label_point(&self, bisector: i64, reach: Share, explosion: u32) -> Option<Point> {
-        let angle = Angle::from_sixty_thousandths(bisector);
-        self.plot_point(self.picture.slice_label_point(angle, reach, explosion)?)
+    /// The point that holds the data label of the slice on `bisector`, `reach` label units of its
+    /// radius ([`CHART_PIE_3D_LABEL_UNITS`]) from its apex, on the pie's top face or for `bottom`
+    /// on its bottom face, and how large the pie looks there. The target puts it on whole units
+    /// across and toward the viewer ([`label_units`]), the pull-out by `explosion` percent on its
+    /// own.
+    fn label_point(
+        &self,
+        bisector: i64,
+        (reach, explosion): (i64, u32),
+        bottom: bool,
+    ) -> Option<(Point, Share)> {
+        let [sin, cos] = fixed::sin_cos(i128::from(bisector) * fixed::ONE);
+        let pulled = i64::from(explosion) * CHART_PIE_3D_LABEL_UNITS / PERCENT;
+        let along = |part: i128| {
+            let units = label_units(part, reach)? + label_units(part, pulled)?;
+            i32::try_from(units.checked_mul(DRAWING_WHOLE)? / CHART_PIE_3D_LABEL_UNITS).ok()
+        };
+        let face = (self.picture).face_point((along(cos)?, along(sin)?), bottom)?;
+        Some((self.plot_point(face.point)?, face.magnification))
     }
 
-    /// The ray along which the data label of the slice on `bisector` stands off from its rim, on
-    /// the page ([`f_office_effects::Picture::slice_label_ray`]).
-    fn label_ray(&self, bisector: i64, explosion: u32, outside: bool) -> Option<PageRay> {
-        let angle = Angle::from_sixty_thousandths(bisector);
-        let ray = self.picture.slice_label_ray(angle, explosion, outside)?;
-        Some(PageRay {
-            center: self.plot_point(ray.center)?,
-            rim: self.plot_point(ray.rim)?,
-            stretch: ray.stretch,
+    /// The ray along which the data label of the slice on `bisector` stands off from its rim: on
+    /// the pie's top face, or for a label `outside` the pie on the face whose rim is the outer
+    /// silhouette there.
+    fn label_ray(&self, bisector: i64, explosion: u32, outside: bool) -> Option<LabelRay> {
+        let [sin, _] = fixed::sin_cos(i128::from(bisector) * fixed::ONE);
+        let bottom = outside && sin >= 0;
+        let (center, _) = self.label_point(bisector, (0, explosion), bottom)?;
+        let (rim, magnification) =
+            self.label_point(bisector, (CHART_PIE_3D_LABEL_UNITS, explosion), bottom)?;
+        Some(LabelRay {
+            center,
+            rim,
+            magnification,
         })
     }
 
@@ -2105,7 +2124,8 @@ impl PiePicture {
     /// is `explosion` percent: the point of the slice's top face at half the slice radius on the
     /// bisector, where the picture shows it. `None` when the pie does not fit the picture.
     pub(super) fn label_center(&self, bisector: i64, explosion: u32) -> Option<Point> {
-        self.label_point(bisector, Share::ratio(1, 2)?, explosion)
+        let half = CHART_PIE_3D_LABEL_UNITS / 2;
+        Some(self.label_point(bisector, (half, explosion), false)?.0)
     }
 
     /// The center of the text box of `size` for a 3-D pie data label at `place`:
@@ -2248,15 +2268,26 @@ fn inner_end(
     Some(circle_arc(center, radius - gap - reach, [bisector, 0])?.0)
 }
 
-/// The ray of a 3-D pie's data label ([`f_office_effects::LabelRay`]) on the page.
-#[derive(Clone, Copy)]
-struct PageRay {
-    center: Point,
-    rim: Point,
-    stretch: Share,
+/// The whole label units of `reach` ones along `part`, a sine or a cosine in [`fixed::UNIT`]s: the
+/// largest whole number below the exact one, on both sides of the slice's apex.
+fn label_units(part: i128, reach: i64) -> Option<i64> {
+    let exact = part.abs().checked_mul(i128::from(reach))?;
+    let below = (exact - 1).max(0) / fixed::UNIT;
+    i64::try_from(below * part.signum()).ok()
 }
 
-impl PageRay {
+/// The ray along which the data label of a 3-D pie's slice stands off from its rim, on the page.
+#[derive(Clone, Copy)]
+struct LabelRay {
+    /// The slice's apex, on the face of the rim.
+    center: Point,
+    /// The point of the rim.
+    rim: Point,
+    /// How large the pie looks at the rim beside its center.
+    magnification: Share,
+}
+
+impl LabelRay {
     fn across(&self) -> Length {
         self.rim.x - self.center.x
     }
@@ -2265,16 +2296,23 @@ impl PageRay {
         self.rim.y - self.center.y
     }
 
-    /// `part` of the ray at the length by which the label's distance from the rim is measured.
+    /// The factor in [`DRAWING_WHOLE`]s by which the label's distance from the rim is longer than a
+    /// flat pie's share of the ray: the square root of the magnification.
+    fn stretch(&self) -> i128 {
+        let whole = u128::from(DRAWING_WHOLE.unsigned_abs());
+        fixed::root(u128::from(self.magnification.hundred_thousandths()) * whole)
+    }
+
+    /// `part` of the ray times [`Self::stretch`].
     fn stretched(&self, part: Length) -> Option<Length> {
-        let whole = i64::from(Share::ratio(1, 1)?.hundred_thousandths());
-        let stretched = part.checked_mul(i64::from(self.stretch.hundred_thousandths()))?;
-        Some(stretched.div_round(whole))
+        let units = i128::from(part.units()).checked_mul(self.stretch())?;
+        let units = div_round_i128(units, i128::from(DRAWING_WHOLE));
+        i64::try_from(units).ok().map(Length::from_units)
     }
 }
 
 /// Inner-end label box center along the ray of a 3-D pie's label.
-fn inner_end_along(ray: PageRay, (width, height): (Length, Length)) -> Option<Point> {
+fn inner_end_along(ray: LabelRay, (width, height): (Length, Length)) -> Option<Point> {
     let scale = i128::from(THOUSANDTHS) * i128::from(THOUSANDTHS);
     let (center, across, down) = (ray.center, ray.across(), ray.down());
     let reach = [(width, across), (height, down)]
@@ -2283,9 +2321,8 @@ fn inner_end_along(ray: PageRay, (width, height): (Length, Length)) -> Option<Po
         .map(|(side, part)| i128::from(side.units()) * scale / (i128::from(part.units().abs()) * 2))
         .min()?;
     let (gap, whole) = CHART_PIE_INNER_END_GAP;
-    let stretch = i128::from(ray.stretch.hundred_thousandths());
-    let flat = i128::from(Share::ratio(1, 1)?.hundred_thousandths());
-    let gap = i128::from(gap) * scale * stretch / (i128::from(whole) * flat);
+    let gap =
+        i128::from(gap) * scale * ray.stretch() / (i128::from(whole) * i128::from(DRAWING_WHOLE));
     let keep = (scale - gap - reach).max(0);
     let step = |delta: Length| {
         i64::try_from(i128::from(delta.units()) * keep / scale)
@@ -2554,6 +2591,24 @@ mod tests {
                 x: points(8_700 + 1_300),
                 y: points(4_350 + 750),
             })
+        );
+    }
+
+    #[test]
+    fn puts_a_3d_pies_label_on_the_largest_whole_unit_below_its_point() {
+        use super::{DEGREE, fixed, label_units};
+
+        let sixty_degrees = fixed::sin_cos(60 * i128::from(DEGREE) * fixed::ONE);
+        // 86.6 and 43.3 units of the sine.
+        assert_eq!(
+            [100, 50].map(|reach| label_units(sixty_degrees[0], reach)),
+            [Some(86), Some(43)]
+        );
+        assert_eq!(label_units(-sixty_degrees[0], 100), Some(-86));
+        // Straight along an axis, a whole number of units gives one less.
+        assert_eq!(
+            [100, 50, 0].map(|reach| label_units(fixed::UNIT, reach)),
+            [Some(99), Some(49), Some(0)]
         );
     }
 }
