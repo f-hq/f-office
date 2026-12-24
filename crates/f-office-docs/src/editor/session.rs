@@ -289,13 +289,13 @@ impl<H: SourceHost> EditorSession<H> {
     /// Whether a transaction is left to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.source().can_undo()
+        self.host.can_undo()
     }
 
     /// Whether an undone transaction is left to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        self.source().can_redo()
+        self.host.can_redo()
     }
 
     /// Whether Format Painter holds formatting for [`EditorCommand::PasteFormatting`].
@@ -558,6 +558,17 @@ impl<H: SourceHost> EditorSession<H> {
             .ok_or(EditRefusal::NothingToRedo)?;
         self.after_history(&commit);
         Ok(self.changed())
+    }
+
+    /// Moves the session's places and its selection through `commit`, which the host made
+    /// outside the session's commands, such as another person's edit in a live room: each place
+    /// stays at its text, and the session counts a revision.
+    pub fn follow_host_commit(&mut self, commit: &Commit) {
+        self.follow(commit);
+        self.selection = Selection::new(
+            commit.positions.map(self.selection.anchor),
+            commit.positions.map(self.selection.focus),
+        );
     }
 
     /// Takes the selection of an undo or a redo, and drops what the selection held.

@@ -78,6 +78,18 @@ pub trait SourceHost {
     /// Turns the tracking of the writer's own edits on or off
     /// ([`SourceDocument::set_own_tracking`]).
     fn set_own_tracking(&mut self, on: bool);
+
+    /// Whether a transaction is left to undo: in the source's history, unless the host keeps
+    /// the history of its own.
+    fn can_undo(&self) -> bool {
+        self.source().can_undo()
+    }
+
+    /// Whether an undone transaction is left to redo: in the source's history, unless the host
+    /// keeps the history of its own.
+    fn can_redo(&self) -> bool {
+        self.source().can_redo()
+    }
 }
 
 impl SourceHost for SourceDocument {
