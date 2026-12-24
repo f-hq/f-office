@@ -2477,6 +2477,7 @@ mod tests {
             size: points(1_000),
             line: points(1_100),
             top: points(900),
+            dot_top: points(900),
             single_top: points(1_000),
             single_line: points(1_200),
             taller_line: points(1_200),

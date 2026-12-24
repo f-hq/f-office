@@ -2529,6 +2529,9 @@ struct LabelLines {
     line: Length,
     /// The top of the labels' font without a line gap.
     top: Length,
+    /// The top on the whole dots of the layout device, by which a label's baseline lies below
+    /// the exact place of its line.
+    dot_top: Length,
     /// The part of the face's single line above the baseline, which holds the line gap of a
     /// taller hhea line above the top.
     single_top: Length,
@@ -2593,21 +2596,25 @@ impl LabelLines {
     }
 
     /// How far a value label's baseline lies below the place of its value with `descents` win
-    /// descents taken off the em and the win top, over [`CHART_LINES_VALUE_BASELINE_PARTS`].
+    /// descents taken off the em and the win top, over [`CHART_LINES_VALUE_BASELINE_PARTS`],
+    /// with the win top that this holds rounded to the layout device's dots ([`Self::dot_top`]).
     fn value_baseline_with(self, descents: i64) -> Option<Length> {
         let descents = (self.line - self.top).checked_mul(descents)?;
-        Some((self.size + self.top - descents).div_toward_zero(CHART_LINES_VALUE_BASELINE_PARTS))
+        let exact =
+            (self.size + self.top - descents).div_toward_zero(CHART_LINES_VALUE_BASELINE_PARTS);
+        Some(exact - self.top + self.dot_top)
     }
 
-    /// How far a category label's baseline lies below the plot area: the win top and
-    /// [`CHART_LINES_CATEGORY_TOP_PARTS`] parts of it.
+    /// How far a category label's line starts below the plot area:
+    /// [`CHART_LINES_CATEGORY_TOP_PARTS`] parts of the win top.
+    fn category_start(self) -> Option<Length> {
+        self.top_part().checked_mul(CHART_LINES_CATEGORY_TOP_PARTS)
+    }
+
+    /// How far a category label's baseline lies below the plot area: its line's start
+    /// ([`Self::category_start`]) and the win top on the layout device's dots.
     fn category_baseline(self) -> Option<Length> {
-        Some(
-            self.top
-                + self
-                    .top_part()
-                    .checked_mul(CHART_LINES_CATEGORY_TOP_PARTS)?,
-        )
+        Some(self.dot_top + self.category_start()?)
     }
 }
 
@@ -5593,12 +5600,14 @@ impl Layout<'_> {
 
     /// The win line and the top of the face that `props` choose.
     fn lines_of(&mut self, props: &RunProps) -> Option<LabelLines> {
+        let device = self.device;
         let face = self.shaper.face(props, true)?;
         let face = self.shaper.faces().get(face)?;
         Some(LabelLines {
             size: face.size,
             line: face.win_line(),
             top: face.win_top(),
+            dot_top: device.snap(face.win_top()),
             single_top: face.ascent(),
             single_line: face.line_height(),
             taller_line: face.taller_line(),

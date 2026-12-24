@@ -400,6 +400,7 @@ mod tests {
             size: pt(10),
             line: pt(line),
             top: pt(8),
+            dot_top: pt(8),
             single_top: pt(8),
             single_line: pt(single),
             taller_line: pt(single),

@@ -431,6 +431,7 @@ mod tests {
             size: pt(10),
             line: pt(12),
             top: pt(9),
+            dot_top: pt(9),
             single_top: pt(11),
             single_line: pt(14),
             taller_line: pt(14),

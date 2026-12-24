@@ -364,7 +364,7 @@ impl Layout<'_> {
                     .filter(|_| flat)
                     .map_or(manual_bottom, |anchor| anchor.min(manual_bottom));
                 let avail = (frame.bottom - start).min(half_frame);
-                let cap = avail - (lines.category_baseline()? - lines.top) - CHART_LINES_OUTER_GAP;
+                let cap = avail - lines.category_start()? - CHART_LINES_OUTER_GAP;
                 if cap <= Length::ZERO {
                     return None;
                 }
@@ -461,10 +461,8 @@ impl Layout<'_> {
                     Some(y) => y,
                     None => self.resolve_plot_box(chart, ml.edges, frame)?.bottom,
                 };
-                let cap = frame.bottom
-                    - top_anchor
-                    - (lines.category_baseline()? - lines.top)
-                    - CHART_LINES_OUTER_GAP;
+                let cap =
+                    frame.bottom - top_anchor - lines.category_start()? - CHART_LINES_OUTER_GAP;
                 Some(VerticalCap::WrapAt(cap))
             }
             PlotPlace::Automatic => self.auto_vertical_label_cap(chart, layout, lines, frame),
@@ -495,8 +493,7 @@ impl Layout<'_> {
         let bottom_legend =
             (self.legend_bottom(chart, lines, frame)? + lines.legend_room()?).max(Length::ZERO);
         let avail = frame.bottom - plot_top - bottom_legend;
-        let cap = avail.checked_mul(part)?.div_toward_zero(whole)
-            - (lines.category_baseline()? - lines.top);
+        let cap = avail.checked_mul(part)?.div_toward_zero(whole) - lines.category_start()?;
         Some(VerticalCap::WrapAt(cap))
     }
 
@@ -1112,7 +1109,7 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let shaped = self.chart_text(&category_props(chart, chart.label_size), name)?;
         let half = lines.line.div_toward_zero(2);
-        let end_middle = bottom + lines.category_baseline()? - lines.top + diagonal(half)?;
+        let end_middle = bottom + lines.category_start()? + diagonal(half)?;
         // From the end's middle down the glyphs to the baseline, then back along the text.
         let to_baseline = diagonal(lines.top - half)?;
         let along = diagonal(width)?;
@@ -1147,7 +1144,7 @@ impl Layout<'_> {
         let half = lines.line.div_toward_zero(2);
         let start = (
             middle + lines.top - half,
-            bottom + lines.category_baseline()? - lines.top + shaped.width(),
+            bottom + lines.category_start()? + shaped.width(),
         );
         shaped.into_turned_items(start, (UPWARD, color), |reached| {
             Some((Length::ZERO, -reached))
@@ -1169,7 +1166,7 @@ impl Layout<'_> {
         let props = category_props(chart, chart.label_size);
         let half = lines.line.div_toward_zero(2);
         let base_x = middle + lines.top - half;
-        let top = bottom + lines.category_baseline()? - lines.top;
+        let top = bottom + lines.category_start()?;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
             let shaped = self.chart_text(&props, text)?;
