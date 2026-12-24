@@ -5,6 +5,7 @@
 //! places of the text; a refused edit leaves the transaction to be dropped whole.
 
 pub(super) mod clipboard;
+mod comments;
 pub(super) mod definitions;
 pub(crate) mod fields;
 pub(super) mod format;
@@ -72,8 +73,8 @@ pub(super) struct Done {
 }
 
 /// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
-/// change: every edit but the definition of a style, the switch of tracked changes and the
-/// review of tracked changes.
+/// change: every edit but the definition of a style, the switch of tracked changes, the review
+/// of tracked changes and the edits of comments.
 const fn is_tracked(edit: &Edit) -> bool {
     !matches!(
         edit,
@@ -81,6 +82,10 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::SetTrackRevisions { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
+            | Edit::AddComment { .. }
+            | Edit::ReplyToComment { .. }
+            | Edit::ResolveComment { .. }
+            | Edit::DeleteComment { .. }
     )
 }
 
@@ -511,6 +516,22 @@ impl<'d> Work<'d> {
                 let range = self.positions.map_range(*range);
                 self.review_range(range, false).map(Some)
             }
+            Edit::AddComment { range, text, date } => {
+                let range = self.positions.map_range(*range);
+                self.add_comment(range, text, date.as_deref())
+                    .map(|()| None)
+            }
+            Edit::ReplyToComment {
+                comment,
+                text,
+                date,
+            } => self
+                .reply_to_comment(comment, text, date.as_deref())
+                .map(|()| None),
+            Edit::ResolveComment { comment, resolved } => {
+                self.resolve_comment(comment, *resolved).map(|()| None)
+            }
+            Edit::DeleteComment { comment } => self.delete_comment(comment).map(|()| None),
         }
     }
 

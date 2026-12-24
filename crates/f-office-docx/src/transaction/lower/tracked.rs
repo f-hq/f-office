@@ -280,7 +280,7 @@ impl<'d> Work<'d> {
 
     /// The first element from `node` up that is no run and no tracked change, which a tracked
     /// insertion at a place in `node` goes into.
-    fn lifted_host(&self, node: NodeKey) -> Result<NodeKey, Refusal> {
+    pub(super) fn lifted_host(&self, node: NodeKey) -> Result<NodeKey, Refusal> {
         let mut at = node;
         while LIFTED.iter().any(|local| self.part.is(at, W, local)) {
             at = self.part.parent(at).ok_or(Refusal::NotEditable)?;

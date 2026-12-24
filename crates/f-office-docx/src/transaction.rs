@@ -437,6 +437,45 @@ pub enum Edit {
         /// The text whose tracked changes are rejected.
         range: EditRange,
     },
+    // Comments
+    /// Adds a comment of the source's revision author with the text `text` on `range`, as
+    /// Word's New Comment command does on a selection: the marks of its range and its reference
+    /// in the text, its text in the comments part and its open entry in the extended comments
+    /// part, which the edit makes when the source has none. The edit is no tracked change, also
+    /// while the document tracks its changes.
+    AddComment {
+        /// The text that the comment is on; a caret puts the comment at one place.
+        range: EditRange,
+        /// The text of the comment.
+        text: String,
+        /// The date of the comment, as `w:date` holds it, when the caller gives one.
+        date: Option<String>,
+    },
+    /// Adds a reply of the source's revision author with the text `text` to the thread of the
+    /// comment `comment`, as Word's Reply command does: its marks right after those of the
+    /// comment, and its entry naming the comment as its parent.
+    ReplyToComment {
+        /// The ID (`w:id`) of the comment that the reply answers.
+        comment: String,
+        /// The text of the reply.
+        text: String,
+        /// The date of the reply, as `w:date` holds it, when the caller gives one.
+        date: Option<String>,
+    },
+    /// Marks the thread of the comment `comment` resolved, or open again, as Word's Resolve
+    /// and Reopen commands do (`w15:done`).
+    ResolveComment {
+        /// The ID (`w:id`) of the comment whose thread changes.
+        comment: String,
+        /// Whether the thread is resolved.
+        resolved: bool,
+    },
+    /// Removes the comment `comment` with every reply of its thread, as Word's Delete Comment
+    /// command does: their text, their marks and their entries.
+    DeleteComment {
+        /// The ID (`w:id`) of the comment to remove.
+        comment: String,
+    },
 }
 
 /// A version of a document's source (**Source version**): each transaction makes a new one,

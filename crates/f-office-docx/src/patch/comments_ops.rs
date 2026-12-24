@@ -3,7 +3,6 @@
 //! a rewrite of it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 
 use f_office_xml::{Document, NodeId, XmlPart, escaped};
 
@@ -12,6 +11,7 @@ use super::tree::Tree;
 use super::{Comment, PatchFault};
 use crate::comments::CommentExEntry;
 use crate::ns::{MC, W, W14, W15};
+use crate::transaction::lower::revisions::comment_markup;
 use crate::transaction::lower::rewrite::{AttributeName, Place, Rewrite, Side};
 use crate::transaction::lower::tags::start_tag_end;
 
@@ -56,7 +56,8 @@ pub(super) fn root_has_w14_ignorable(doc: &Document, root: NodeId) -> bool {
     binds_w14 && ignorable
 }
 
-/// Renders one `<w:comment>` element carrying `w14:paraId="{para_id}"` on its `<w:p>`.
+/// Renders one `<w:comment>` element carrying `w14:paraId="{para_id}"` on its `<w:p>`, with the
+/// shared writer of comments.
 pub(super) fn comment_xml(
     w: &str,
     id: u64,
@@ -69,20 +70,17 @@ pub(super) fn comment_xml(
     } else {
         format!("<{w}:r>{}</{w}:r>", run_text(w, &comment.value))
     };
-    let mut attributes = format!(r#"{w}:id="{id}" {w}:author="{}""#, escaped(&comment.author));
-    if let Some(date) = &comment.date {
-        let _ = write!(attributes, r#" {w}:date="{}""#, escaped(date));
-    }
-    if let Some(initials) = &comment.initials {
-        let _ = write!(attributes, r#" {w}:initials="{}""#, escaped(initials));
-    }
-    let w14_decl = if declare_w14 {
-        format!(r#" xmlns:w14="{W14}" xmlns:mc="{MC}" mc:Ignorable="w14""#)
-    } else {
-        String::new()
-    };
-    format!(
-        r#"<{w}:comment {attributes}><{w}:p{w14_decl} w14:paraId="{para_id}"><{w}:r><{w}:annotationRef/></{w}:r>{text}</{w}:p></{w}:comment>"#
+    comment_markup(
+        w,
+        (
+            id,
+            &comment.author,
+            comment.date.as_deref(),
+            comment.initials.as_deref(),
+        ),
+        para_id,
+        declare_w14,
+        &text,
     )
 }
 

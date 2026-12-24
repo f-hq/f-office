@@ -5,6 +5,7 @@
 //! reader reads from the written bytes.
 
 mod clipboard;
+mod comments;
 mod definitions;
 mod format;
 mod lists;
