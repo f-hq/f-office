@@ -6,9 +6,10 @@
 //! person's color as the number `0xRRGGBB`, which the room gives at the join), `role` (`owner`,
 //! `editor`, `commenter` or `viewer`) and `inactiveMs` (the milliseconds since the session's last
 //! action), and it may hold `email`, `avatarUrl`, `isAgent`, `selection` and `viewTop`. A
-//! selection is `{ anchor, focus }`, and it and `viewTop` are **shared positions**: byte offsets
-//! of the body's flat text, which another editor of the same version gave in its own presence and
-//! which the page passes on unchanged.
+//! selection is `{ anchor, focus, focusLineEnd }`, and it and `viewTop` are **shared
+//! positions**: byte offsets of the body's flat text, which another editor of the same version
+//! gave in its own presence and which the page passes on unchanged. `focusLineEnd`, which may be
+//! left out for false, says that at a wrap the caret is at the end of the line before.
 
 use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -75,15 +76,27 @@ fn presence_of(item: &JsValue) -> Result<Presence, String> {
     })
 }
 
-/// The selection `{ anchor, focus }`, or none for `null` or a missing field.
+/// The selection `{ anchor, focus, focusLineEnd }`, or none for `null` or a missing field.
 fn selection_of(value: &JsValue) -> Result<Option<SharedSelection>, String> {
     if value.is_null() || value.is_undefined() {
         return Ok(None);
     }
     let anchor = offset_of(&field(value, "anchor"), "selection.anchor")?;
     let focus = offset_of(&field(value, "focus"), "selection.focus")?;
+    let line_end = field(value, "focusLineEnd");
+    let focus_line_end = if line_end.is_null() || line_end.is_undefined() {
+        false
+    } else {
+        line_end
+            .as_bool()
+            .ok_or("selection.focusLineEnd is not true or false")?
+    };
     match (anchor, focus) {
-        (Some(anchor), Some(focus)) => Ok(Some(SharedSelection { anchor, focus })),
+        (Some(anchor), Some(focus)) => Ok(Some(SharedSelection {
+            anchor,
+            focus,
+            focus_line_end,
+        })),
         _ => Err("the selection needs its anchor and its focus".to_owned()),
     }
 }
@@ -126,6 +139,11 @@ pub fn local_presence_object(presence: &LocalPresence) -> Object {
         let value = Object::new();
         set(&value, "anchor", &offset_value(selection.anchor));
         set(&value, "focus", &offset_value(selection.focus));
+        set(
+            &value,
+            "focusLineEnd",
+            &JsValue::from_bool(selection.focus_line_end),
+        );
         value.into()
     });
     set(&object, "selection", &selection);

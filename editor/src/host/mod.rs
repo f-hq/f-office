@@ -2013,7 +2013,7 @@ mod tests {
         assert_eq!(changes.get(), 1, "no view setting changes the document");
         let settings: EditorViewState = session(cx).0;
 
-        // Another writer's file: the view settings and the caret's offset stay, and the host
+        // Another writer's file: the view settings stay, the caret keeps its text, and the host
         // hears of no change.
         let file = |text: &str| {
             let mut other = EditorSession::blank().expect("a new document");
@@ -2043,11 +2043,10 @@ mod tests {
             (view.snapshot().text.to_string(), view.flat_selection())
         });
         assert!(text.contains("Replaced by an agent"), "{text:?}");
-        assert_eq!(
-            caret,
-            ("Draft ".len(), "Draft ".len()),
-            "the caret's offset stays"
-        );
+        // The caret was at the end of the text that the file replaced, so it is at the end of
+        // the new text.
+        let end = "Replaced by an agent".len();
+        assert_eq!(caret, (end, end), "the caret moves with its text");
         assert_eq!(session(cx).0, settings);
         assert_eq!(changes.get(), 1, "the new file is the host's own");
 
@@ -2061,9 +2060,8 @@ mod tests {
         };
         let reopened = EditorSession::from_docx_bytes(file).expect("the saved file opens");
         let text = reopened.source().plain_text(None);
-        // "Mine " went in at the caret, which kept its offset after "Draft ".
-        let (before, after) = "Replaced by an agent".split_at("Draft ".len());
-        assert!(text.contains(&format!("{before}Mine {after}")), "{text:?}");
+        // "Mine " went in at the caret, at the end of the new text.
+        assert!(text.contains("Replaced by an agentMine "), "{text:?}");
         assert_eq!(frames.get(), 1, "the first page drawn, once");
 
         // The find bar closes with the old document's search.

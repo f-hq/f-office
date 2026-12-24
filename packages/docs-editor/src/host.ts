@@ -13,9 +13,12 @@ import type {
   DocsEditorFileActionType,
   DocsEditorFormat,
   DocsEditorHostState,
+  DocsEditorLocalPresence,
   DocsEditorPageState,
   DocsEditorPlainActionType,
+  DocsEditorPresence,
   DocsEditorSavedFile,
+  DocsEditorSelection,
   DocsEditorUnit,
 } from "./types.js";
 
@@ -202,6 +205,63 @@ export function formatOf(value: unknown): DocsEditorFormat | null {
   };
 }
 
+/** A shared position of the editor's message: a whole number from 0, or null. */
+function positionOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** The selection `{ anchor, focus, focusLineEnd }` of the editor's message, or null. */
+function selectionOf(value: unknown): DocsEditorSelection | null {
+  if (!isRecord(value)) return null;
+  const anchor = positionOf(value["anchor"]);
+  const focus = positionOf(value["focus"]);
+  if (anchor === null || focus === null) return null;
+  return { anchor, focus, focusLineEnd: value["focusLineEnd"] === true };
+}
+
+/** The reader's presence of the editor's `onPresenceChange` message or `local_presence`
+ * answer, or null where it does not read. */
+export function localPresenceOf(value: unknown): DocsEditorLocalPresence | null {
+  if (!isRecord(value)) return null;
+  return { selection: selectionOf(value["selection"]), viewTop: positionOf(value["viewTop"]) };
+}
+
+/** The `actorId` of the editor's `onFollowChange` message: the followed person, null when
+ * follow mode ended, or undefined where the message does not read. */
+export function followOf(value: unknown): { readonly actorId: string | null } | undefined {
+  if (!isRecord(value)) return undefined;
+  const actorId = value["actorId"];
+  if (actorId === null || typeof actorId === "string") return { actorId };
+  return undefined;
+}
+
+/** The presence `presence` by the editor's names, with only the fields that it holds. */
+export function presenceFields(presence: DocsEditorPresence): Record<string, unknown> {
+  const fields: Record<string, unknown> = {
+    sessionId: presence.sessionId,
+    actorId: presence.actorId,
+    displayName: presence.displayName,
+    colorRgb: presence.colorRgb,
+    role: presence.role,
+    inactiveMs: presence.inactiveMs,
+  };
+  if (presence.email !== undefined) fields["email"] = presence.email;
+  if (presence.avatarUrl !== undefined) fields["avatarUrl"] = presence.avatarUrl;
+  if (presence.isAgent !== undefined) fields["isAgent"] = presence.isAgent;
+  if (presence.selection !== undefined) {
+    fields["selection"] =
+      presence.selection === null
+        ? null
+        : {
+            anchor: presence.selection.anchor,
+            focus: presence.selection.focus,
+            focusLineEnd: presence.selection.focusLineEnd === true,
+          };
+  }
+  if (presence.viewTop !== undefined) fields["viewTop"] = presence.viewTop;
+  return fields;
+}
+
 /** The page state of the editor's `page_state` answer, whose page counts from 0. */
 export function pageStateOf(value: unknown): DocsEditorPageState {
   if (isRecord(value)) {
@@ -264,6 +324,8 @@ export const CALLBACK_NAMES = [
   "onUnitChange",
   "onError",
   "onFontsNeeded",
+  "onPresenceChange",
+  "onFollowChange",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];
 
 /** The callbacks that `source` holds; the others are left out. */

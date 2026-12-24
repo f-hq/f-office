@@ -145,17 +145,31 @@ pub enum ActorKind {
 }
 
 /// The selection of a session as a **shared position**: the place where it started and the
-/// place that moves, in either order, byte offsets of the body's flat text. The caret is at the
-/// focus, and a collapsed selection is the caret alone.
+/// place that moves, in either order, byte offsets of the body's flat text, and the side of the
+/// focus at a wrap. The caret is at the focus, and a collapsed selection is the caret alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SharedSelection {
     /// Where the selection started.
     pub anchor: usize,
     /// Where it ends, the caret's place.
     pub focus: usize,
+    /// At a wrap, where one line ends and the next starts at the focus's byte, whether the
+    /// caret belongs to the end of the line before, as after the End key, and not to the start
+    /// of the next.
+    pub focus_line_end: bool,
 }
 
 impl SharedSelection {
+    /// A caret alone at the byte `at`, at the start of its line at a wrap.
+    #[must_use]
+    pub const fn caret(at: usize) -> Self {
+        Self {
+            anchor: at,
+            focus: at,
+            focus_line_end: false,
+        }
+    }
+
     /// The selected bytes in the order of the text, empty for a caret.
     #[must_use]
     pub fn range(self) -> Range<usize> {
@@ -168,6 +182,7 @@ impl SharedSelection {
         Self {
             anchor: map(self.anchor),
             focus: map(self.focus),
+            focus_line_end: self.focus_line_end,
         }
     }
 }
@@ -251,8 +266,8 @@ pub struct Avatar {
     pub opacity: f32,
 }
 
-/// A remote caret that the view draws: the session, its person's color, its focus and its
-/// range, and its flag's opacity.
+/// A remote caret that the view draws: the session, its person's color, its selection, and its
+/// flag's opacity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownCaret {
     /// The session's ID.
@@ -261,10 +276,8 @@ pub struct ShownCaret {
     pub display_name: String,
     /// The person's color as `0xRRGGBB`.
     pub color_rgb: u32,
-    /// The selection's bytes; empty for a caret alone.
-    pub range: Range<usize>,
-    /// The caret's place, the selection's focus.
-    pub focus: usize,
+    /// The selection, whose focus is the caret's place.
+    pub selection: SharedSelection,
     /// The flag's opacity from its times, from 0 (hidden) to 1.
     pub flag: f32,
     /// When the session last acted, which orders the carets: the most recent on top.
@@ -445,13 +458,14 @@ impl Presences {
     /// the most recent paints on top: of at most [`MOST_CARETS`] sessions that acted last, each
     /// of a role that shows its caret, with a selection and not idle. A session's flag yields
     /// to `reader`'s typing within [`TYPING_LINES`] lines of `caret_tops`, which gives the top
-    /// and bottom of each session's caret in the viewport when it has one there.
+    /// and bottom in the viewport of the caret of each session's selection when it has one
+    /// there.
     #[must_use]
     pub fn carets(
         &self,
         now: f64,
         reader: Option<ReaderTyping>,
-        caret_tops: impl Fn(usize) -> Option<(f64, f64)>,
+        caret_tops: impl Fn(SharedSelection) -> Option<(f64, f64)>,
     ) -> Vec<ShownCaret> {
         let mut shown: Vec<ShownCaret> = self
             .sessions
@@ -462,7 +476,7 @@ impl Presences {
             .filter_map(|session| {
                 let selection = session.presence.selection?;
                 let mut flag = self.flag_opacity(session, now);
-                if let (Some(reader), Some((top, bottom))) = (reader, caret_tops(selection.focus))
+                if let (Some(reader), Some((top, bottom))) = (reader, caret_tops(selection))
                     && reader_types_near(reader, (top, bottom), now)
                 {
                     flag = 0.0;
@@ -471,8 +485,7 @@ impl Presences {
                     session_id: session.presence.session_id.clone(),
                     display_name: session.presence.display_name.clone(),
                     color_rgb: session.presence.color_rgb,
-                    range: selection.range(),
-                    focus: selection.focus,
+                    selection,
                     flag,
                     active_at: session.active_at,
                 })
@@ -839,16 +852,13 @@ mod tests {
             color_rgb: 0x00a3_5a00,
             role: Role::Editor,
             kind: ActorKind::Person,
-            selection: focus.map(|focus| SharedSelection {
-                anchor: focus,
-                focus,
-            }),
+            selection: focus.map(SharedSelection::caret),
             view_top: None,
             inactive_ms: 0.0,
         }
     }
 
-    fn no_tops(_: usize) -> Option<(f64, f64)> {
+    fn no_tops(_: SharedSelection) -> Option<(f64, f64)> {
         None
     }
 
@@ -956,7 +966,7 @@ mod tests {
             caret: (130.0, 150.0),
             typed_at: 400.0,
         };
-        let line = |_: usize| Some((100.0, 120.0));
+        let line = |_: SharedSelection| Some((100.0, 120.0));
         assert!(presences.carets(500.0, Some(near), line)[0].flag.abs() < 1e-6);
         let far = ReaderTyping {
             caret: (200.0, 220.0),
@@ -1054,6 +1064,6 @@ mod tests {
         let mut presences = Presences::new();
         presences.set(vec![presence("s1", "a", Some(10))], 0.0);
         presences.map_positions(|at| at + 5);
-        assert_eq!(presences.carets(0.0, None, no_tops)[0].focus, 15);
+        assert_eq!(presences.carets(0.0, None, no_tops)[0].selection.focus, 15);
     }
 }

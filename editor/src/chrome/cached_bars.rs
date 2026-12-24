@@ -15,6 +15,7 @@ use super::palette::ThemeColors;
 use super::rulers::RulerGeometry;
 use super::{AccountStatus, ChromeState, EditorShell, FontChoices, UpdatePillKind, toolbar};
 use crate::contract::{EditorViewState, SelectionFormat, SyncStatus, ThemeMode};
+use crate::presence::Avatar;
 use crate::theme::size;
 
 /// Which chrome bar a [`CachedBar`] renders.
@@ -84,6 +85,8 @@ struct HeaderKey {
     can_redo: bool,
     has_copied_formatting: bool,
     view: EditorViewState,
+    collaborators: Vec<Avatar>,
+    following: Option<SharedString>,
 }
 
 impl HeaderKey {
@@ -101,6 +104,8 @@ impl HeaderKey {
             can_redo: state.can_redo,
             has_copied_formatting: state.has_copied_formatting,
             view: state.view.clone(),
+            collaborators: state.collaborators.clone(),
+            following: state.following.clone(),
         }
     }
 }

@@ -75,12 +75,21 @@ impl EditorView {
         &self.presences
     }
 
-    /// What the reader's session shares now: its selection, and the first line of its view.
+    /// What the reader's session shares now: its selection, with the side of its focus at a
+    /// wrap as the reader's own caret shows it, and the first line of its view.
     #[must_use]
     pub fn local_presence(&self) -> LocalPresence {
         let (anchor, focus) = self.flat_selection();
+        let focus_line_end = self
+            .viewport
+            .selection()
+            .is_some_and(|(_, focus)| focus.line_end);
         LocalPresence {
-            selection: Some(SharedSelection { anchor, focus }),
+            selection: Some(SharedSelection {
+                anchor,
+                focus,
+                focus_line_end,
+            }),
             view_top: self.scroll_anchor().map(|anchor| anchor.at),
         }
     }
@@ -153,7 +162,8 @@ impl EditorView {
             .flatten();
         let before = self.viewport.scroll().1;
         if let Some(selection) = caret
-            && let Some(caret) = self.bring_near(selection.focus)
+            && let Some(place) = self.focus_place(selection)
+            && let Some(caret) = self.bring_near(place)
         {
             // `scroll` judges the caret as the view before showed it, also when the view went
             // to the caret's page first: a caret on a far page was not in view.
@@ -167,7 +177,8 @@ impl EditorView {
             return true;
         }
         if let Some(top) = presence.view_top
-            && let Some(line) = self.bring_near(top)
+            && let Some(place) = self.body_place(top)
+            && let Some(line) = self.bring_near(place)
         {
             self.scroll_view_by(line.top);
             return true;
@@ -185,11 +196,9 @@ impl EditorView {
         self.viewport.update();
     }
 
-    /// The caret box in the viewport of the byte `at` of the body's flat text, after a scroll to
-    /// its page when that page is away from the viewport; none for a byte that the text does not
-    /// hold.
-    fn bring_near(&mut self, at: usize) -> Option<Rect> {
-        let place = self.body_place(at)?;
+    /// The caret box in the viewport of `place`, after a scroll to its page when that page is
+    /// away from the viewport.
+    fn bring_near(&mut self, place: TextPlace) -> Option<Rect> {
         if let Some(caret) = self.viewport.caret_box_at(place) {
             return Some(caret);
         }
@@ -217,10 +226,19 @@ impl EditorView {
         self.doc.text_place_of(position)
     }
 
-    /// The caret box in the viewport of the byte `at` of the body's flat text, on a page near
-    /// the viewport whose text the core has.
-    fn remote_caret_box(&self, at: usize) -> Option<Rect> {
-        self.viewport.caret_box_at(self.body_place(at)?)
+    /// The text place of the focus of `selection`, on its side at a wrap; none for a byte past
+    /// the text's end.
+    fn focus_place(&self, selection: SharedSelection) -> Option<TextPlace> {
+        Some(TextPlace {
+            line_end: selection.focus_line_end,
+            ..self.body_place(selection.focus)?
+        })
+    }
+
+    /// The caret box in the viewport of the focus of `selection`, on a page near the viewport
+    /// whose text the core has.
+    fn remote_caret_box(&self, selection: SharedSelection) -> Option<Rect> {
+        self.viewport.caret_box_at(self.focus_place(selection)?)
     }
 
     /// The **scroll anchor**: the first line of the body on the screen, by a byte of the body's
@@ -251,7 +269,9 @@ impl EditorView {
         let Some(anchor) = anchor else {
             return;
         };
-        if let Some(line) = self.bring_near(change.map(anchor.at)) {
+        if let Some(place) = self.body_place(change.map(anchor.at))
+            && let Some(line) = self.bring_near(place)
+        {
             self.scroll_view_by(line.top - anchor.top);
         }
     }
@@ -269,7 +289,7 @@ impl EditorView {
             .into_iter()
             .rev()
             .find(|caret| {
-                self.remote_caret_box(caret.focus).is_some_and(|caret| {
+                self.remote_caret_box(caret.selection).is_some_and(|caret| {
                     (at.0 - caret.left).abs() <= HOVER_REACH
                         && at.1 >= caret.top - HOVER_REACH
                         && at.1 <= caret.bottom() + HOVER_REACH
@@ -305,17 +325,20 @@ impl EditorView {
             return RemoteDrawing::default();
         }
         let reader = self.reader_typing();
-        let shown: Vec<ShownCaret> = self.presences.carets(now, reader, |at| {
-            self.remote_caret_box(at)
+        let shown: Vec<ShownCaret> = self.presences.carets(now, reader, |selection| {
+            self.remote_caret_box(selection)
                 .map(|caret| (caret.top, caret.bottom()))
         });
         let text_len = self.doc.flat_text().len();
         let (ranges, colors): (Vec<EditRange>, Vec<u32>) = shown
             .iter()
-            .filter(|caret| !caret.range.is_empty() && caret.range.end <= text_len)
             .filter_map(|caret| {
-                let start = self.doc.flat_offset_to_edit_position(caret.range.start)?;
-                let end = self.doc.flat_offset_to_edit_position(caret.range.end)?;
+                let range = caret.selection.range();
+                if range.is_empty() || range.end > text_len {
+                    return None;
+                }
+                let start = self.doc.flat_offset_to_edit_position(range.start)?;
+                let end = self.doc.flat_offset_to_edit_position(range.end)?;
                 Some((EditRange::new(start, end), caret.color_rgb))
             })
             .unzip();
@@ -328,7 +351,7 @@ impl EditorView {
             .collect();
         let boxes: Vec<Option<Rect>> = shown
             .iter()
-            .map(|caret| self.remote_caret_box(caret.focus))
+            .map(|caret| self.remote_caret_box(caret.selection))
             .collect();
         let carets = shown
             .iter()

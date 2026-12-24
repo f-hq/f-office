@@ -53,6 +53,21 @@ Without `onSave`, a save becomes a download of the browser. Without `onAction`, 
 
 The handle that `createDocsEditor` returns changes the running editor. `replaceDocument` opens another file in place, and `runCommand("bold")` runs a command as its menu item does. `setHostState` changes the title or the save state that the editor's header shows.
 
+## People in the document
+
+When your server runs a live room for the document, the editor shows the other people in it. Their carets and selections appear on the page with a flag of their name, and their avatars appear in the header, where a click jumps to a person and **Follow** keeps their caret in view. Send the reader's own presence to the room from `onPresenceChange`, and give the editor the list of the other sessions each time it changes:
+
+```ts
+const room = new WebSocket("wss://example.com/rooms/quarterly-report");
+const editor = await createDocsEditor(document.getElementById("editor")!, {
+  onPresenceChange: (presence) => room.send(JSON.stringify(presence)),
+  onFollowChange: ({ actorId }) => console.log("following", actorId),
+});
+room.onmessage = (event) => void editor.setRemotePresences(JSON.parse(event.data));
+```
+
+Each presence names its session and its person (`actorId`, `displayName`, and an optional `email` and `avatarUrl`), with the person's color as `0xRRGGBB`, their role, the milliseconds since their last action and their selection. The selection's offsets, and its `focusLineEnd` that keeps a caret at the end of a wrapped line, are the ones that another editor's `onPresenceChange` gave for the same version of the document, so pass them on unchanged. `jumpToCollaborator` and `setFollowingCollaborator` do what a click on an avatar and the Follow button do.
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.

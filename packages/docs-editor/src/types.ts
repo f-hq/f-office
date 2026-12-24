@@ -154,6 +154,60 @@ export interface DocsEditorFormat {
   readonly link: string | null;
 }
 
+/** A person's role on the document, which decides what the editor draws of their session: a
+ * viewer's session shows no caret and no selection. */
+export type DocsEditorPresenceRole = "owner" | "editor" | "commenter" | "viewer";
+
+/**
+ * A selection of a session as shared positions: where it started (`anchor`) and the place that
+ * moves (`focus`), the caret's place. Both are byte offsets of the body's text in the version that
+ * the editor shows, which one editor gives in its presence and the page passes on unchanged to
+ * the editors of the same version.
+ */
+export interface DocsEditorSelection {
+  readonly anchor: number;
+  readonly focus: number;
+  /** At a wrap, where one line ends and the next starts at the byte `focus`, whether the caret
+   * is at the end of the line before, as after the End key; false when left out. */
+  readonly focusLineEnd?: boolean;
+}
+
+/** Another session of the document, as the live room gives it: one for each tab or window of a
+ * person or an agent. */
+export interface DocsEditorPresence {
+  /** The session's ID in the live room. */
+  readonly sessionId: string;
+  /** The ID of the person or the agent, whom one avatar stands for. */
+  readonly actorId: string;
+  /** The name of the flag and the avatar's card, such as `Guest 1` for a visitor. */
+  readonly displayName: string;
+  /** The email address that the card shows; give it only to people who hold a role on the file. */
+  readonly email?: string;
+  /** The address of the person's photo. */
+  readonly avatarUrl?: string;
+  /** The person's color as the number `0xRRGGBB`, which the room gives at the join. */
+  readonly colorRgb: number;
+  /** The person's role. */
+  readonly role: DocsEditorPresenceRole;
+  /** Whether the session is an AI agent's; its avatar is a square. */
+  readonly isAgent?: boolean;
+  /** The session's selection, a caret when `anchor` and `focus` are equal. */
+  readonly selection?: DocsEditorSelection | null;
+  /** The shared position at the start of the first line of the session's view, which a jump to
+   * a viewer goes to. */
+  readonly viewTop?: number | null;
+  /** The milliseconds since the session's last action; after 10 minutes the person is idle. */
+  readonly inactiveMs: number;
+}
+
+/** What the reader's own session shares with the live room. */
+export interface DocsEditorLocalPresence {
+  /** The reader's selection. */
+  readonly selection: DocsEditorSelection | null;
+  /** The shared position on the first line of the reader's view. */
+  readonly viewTop: number | null;
+}
+
 /** The callbacks of the editor, each of which the page may leave out. */
 export interface DocsEditorCallbacks {
   /**
@@ -180,6 +234,13 @@ export interface DocsEditorCallbacks {
   /** Gets Word's names of the font families that the editor needs and does not have, each once.
    * The package loads them itself unless `fonts` is `"none"`; this callback hears of them too. */
   readonly onFontsNeeded?: (families: readonly string[]) => void;
+  /** Gets the reader's presence each time its selection or the first line of its view changes,
+   * at most once every 50 ms and always the last state, for the page to send to the live room.
+   * The editor works it out only for a page that gives this callback. */
+  readonly onPresenceChange?: (presence: DocsEditorLocalPresence) => void;
+  /** Gets `{ actorId }` each time follow mode starts, and `{ actorId: null }` when it ends, as
+   * the avatars, Escape, a scroll, a click or the reader's edit change it. */
+  readonly onFollowChange?: (state: { readonly actorId: string | null }) => void;
 }
 
 /** The host state that the page may change while the editor runs. */
@@ -281,6 +342,18 @@ export interface DocsEditor {
   goToPage(pageIndex: number): Promise<void>;
   /** Gives the keyboard focus back to the document, as after a dialog of the page. */
   focus(): Promise<void>;
+  /** Shows the other sessions of the document in place of the list before: their carets,
+   * selections and name flags, and their avatars in the header. Leave the reader's own session
+   * out. */
+  setRemotePresences(presences: readonly DocsEditorPresence[]): Promise<void>;
+  /** What the reader's session shares now, as `onPresenceChange` gives it. */
+  getLocalPresence(): Promise<DocsEditorLocalPresence>;
+  /** Jumps to the person `actorId`, as a click on their avatar does; resolves to whether the
+   * editor had a place to go to. */
+  jumpToCollaborator(actorId: string): Promise<boolean>;
+  /** Follows the person `actorId`, or ends follow mode with `null`; resolves to whether follow
+   * mode changed. */
+  setFollowingCollaborator(actorId: string | null): Promise<boolean>;
   /** Ends the editor: its canvas leaves the container and its listeners go. */
   destroy(): void;
   /** Whether the editor has ended. */

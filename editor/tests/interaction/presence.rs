@@ -33,10 +33,7 @@ fn presence(session_id: &str, actor_id: &str, caret: usize) -> Presence {
         color_rgb: 0x1a73e8,
         role: Role::Editor,
         kind: ActorKind::Person,
-        selection: Some(SharedSelection {
-            anchor: caret,
-            focus: caret,
-        }),
+        selection: Some(SharedSelection::caret(caret)),
         view_top: None,
         inactive_ms: 0.0,
     }
@@ -302,13 +299,7 @@ fn the_host_hears_the_readers_presence_and_follow_mode(cx: &mut TestAppContext) 
         .last()
         .copied()
         .expect("the host heard a presence");
-    assert_eq!(
-        last.selection,
-        Some(SharedSelection {
-            anchor: at,
-            focus: at
-        })
-    );
+    assert_eq!(last.selection, Some(SharedSelection::caret(at)));
     assert!(
         last.view_top.is_some(),
         "the presence holds the view's first line"
@@ -347,4 +338,40 @@ fn a_new_version_keeps_the_readers_caret_on_its_text(cx: &mut TestAppContext) {
         "the text of the caret moved from {at} to {moved}"
     );
     assert_eq!(selection(&view, cx), moved..moved);
+}
+
+/// At a wrap, the reader's presence says on which side of the wrap their caret is, and another
+/// editor's caret shows on that side: after End at the end of the line, a caret at the start of
+/// the next line in the same byte.
+#[gpui::test]
+fn a_caret_at_a_wrap_shows_on_its_side(cx: &mut TestAppContext) {
+    let paragraph = "The live room shows where the other people of the document write. ".repeat(10);
+    let (view, cx) = open(cx, &plain(&[paragraph.trim_end()]));
+    place_caret(&view, cx, 0);
+    cx.simulate_keystrokes("end");
+    let shared = view
+        .read_with(cx, |view, _| view.local_presence().selection)
+        .expect("the reader shares a selection");
+    assert!(
+        shared.focus > 0 && shared.focus_line_end,
+        "End puts the caret at the end of the first line: {shared:?}"
+    );
+    // The same byte set by its offset alone is the start of the next line.
+    place_caret(&view, cx, shared.focus);
+    let at_start = view.read_with(cx, |view, _| view.local_presence().selection);
+    assert_eq!(at_start, Some(SharedSelection::caret(shared.focus)));
+    let mut at_line_start = presence("s2", "b", shared.focus);
+    at_line_start.color_rgb = 0xd93025;
+    let mut at_line_end = presence("s1", "a", shared.focus);
+    at_line_end.selection = Some(shared);
+    view.update(cx, |view, cx| {
+        view.set_remote_presences(vec![at_line_end, at_line_start], true, cx);
+    });
+    redraw(&view, cx);
+    let end = caret_top_under(flag_bounds(cx, "remote-flag-s1").expect("the first flag shows"));
+    let start = caret_top_under(flag_bounds(cx, "remote-flag-s2").expect("the second flag shows"));
+    assert!(
+        start - end > 8.0,
+        "the caret at the line's end stands one line above the one at the next line's start: {end} and {start}"
+    );
 }
