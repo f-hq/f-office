@@ -285,14 +285,15 @@ fn emit_group_child(
     }
 }
 
+/// The offset and size of a child box of a group, with a zero side kept as zero.
 fn rect_to_off_ext([left, top, right, bottom]: [i32; 4]) -> (i64, i64, u64, u64) {
-    let width = i64::from(right).saturating_sub(i64::from(left)).max(1);
-    let height = i64::from(bottom).saturating_sub(i64::from(top)).max(1);
+    let width = i64::from(right).saturating_sub(i64::from(left)).max(0);
+    let height = i64::from(bottom).saturating_sub(i64::from(top)).max(0);
     (
         i64::from(left),
         i64::from(top),
-        u64::try_from(width).unwrap_or(1),
-        u64::try_from(height).unwrap_or(1),
+        u64::try_from(width).unwrap_or(0),
+        u64::try_from(height).unwrap_or(0),
     )
 }
 

@@ -1143,7 +1143,8 @@ fn emits_hyphens_col_break_list_suppress_pseudo_inline_and_dop_hyphenation() -> 
     Ok(())
 }
 
-fn build_grouped_shape_dgg() -> Vec<u8> {
+/// A drawing whose group holds one child of `shape_type` with the child anchor `child_box`.
+fn build_grouped_shape_dgg(shape_type: u16, child_box: [i32; 4]) -> Vec<u8> {
     let mut pat_hdr = Vec::new();
     pat_hdr.extend_from_slice(&1024u32.to_le_bytes());
     pat_hdr.extend_from_slice(&0x05u32.to_le_bytes()); // fGroup | fPatriarch
@@ -1164,10 +1165,10 @@ fn build_grouped_shape_dgg() -> Vec<u8> {
     child_hdr.extend_from_slice(&1028u32.to_le_bytes());
     child_hdr.extend_from_slice(&0xA02u32.to_le_bytes());
     let mut child_anchor = Vec::new();
-    for v in [150i32, 250, 950, 650] {
+    for v in child_box {
         child_anchor.extend_from_slice(&v.to_le_bytes());
     }
-    let mut child_body = odraw_record(0x02, 202, 0xF00A, &child_hdr);
+    let mut child_body = odraw_record(0x02, shape_type, 0xF00A, &child_hdr);
     child_body.extend_from_slice(&odraw_record(0x00, 0, 0xF00F, &child_anchor));
     let child_sp = odraw_record(0x0F, 0, 0xF004, &child_body);
 
@@ -1200,7 +1201,7 @@ fn emits_odraw_grouped_shapes_and_custom_footnote_mark() -> Result<(), String> {
                 (2, build_plc(&[2, 5], &[vec![0, 0]])), // PlcffndRef: ref_cp=2 ('*'), frd=0
                 (3, build_plc(&[0, 5], &[])),           // PlcffndTxt
                 (40, build_plc(&[3, 5], &[fspa])),
-                (50, build_grouped_shape_dgg()),
+                (50, build_grouped_shape_dgg(202, [150, 250, 950, 650])),
                 (56, build_plc(&[0, 4], &[ftxbxs])),
             ],
             ..Default::default()
@@ -1219,6 +1220,52 @@ fn emits_odraw_grouped_shapes_and_custom_footnote_mark() -> Result<(), String> {
     ] {
         assert!(xml.contains(needle), "missing {needle} in {xml}");
     }
+    Ok(())
+}
+
+/// The main part of the DOCX file of a document whose one floating drawing, the shape or group
+/// `spid` of `dgg_info`, has the anchor box `box_twips` in twips.
+fn floating_drawing_docx(
+    spid: u32,
+    box_twips: (i32, i32, i32, i32),
+    dgg_info: Vec<u8>,
+) -> Result<String, String> {
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (
+                    40,
+                    build_plc(&[0, 2], &[build_fspa(spid, box_twips, 3 << 5)]),
+                ),
+                (50, dgg_info),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn keeps_the_zero_height_of_a_flat_line_and_of_a_flat_child_line() -> Result<(), String> {
+    let line = build_sp_container(1025, 20, &[]);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &line);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    let xml = floating_drawing_docx(1025, (1440, 1000, 9000, 1000), dgg_info)?;
+    let extent = format!("<wp:extent cx=\"{}\" cy=\"0\"/>", 7560 * 635);
+    assert!(xml.contains(&extent), "missing {extent} in {xml}");
+
+    let group = build_grouped_shape_dgg(20, [150, 250, 950, 250]);
+    let xml = floating_drawing_docx(1027, (0, 0, 1440, 720), group)?;
+    let child = "<a:off x=\"150\" y=\"250\"/><a:ext cx=\"800\" cy=\"0\"/>";
+    assert!(xml.contains(child), "missing {child} in {xml}");
     Ok(())
 }
 

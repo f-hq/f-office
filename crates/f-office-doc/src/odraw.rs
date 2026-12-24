@@ -466,8 +466,10 @@ fn decode_fspa(cp: u32, rec: &[u8]) -> Option<FloatAnchor> {
     let wrk = (flags >> 9) & 0x0F;
     let behind_doc = (flags & 0x4000) != 0;
 
-    let w_twips = right.saturating_sub(left).max(20);
-    let h_twips = bottom.saturating_sub(top).max(20);
+    // The box keeps the size that the file gives, also when a side is zero: a straight line
+    // across the page has a box of no height, and a box made taller would draw it slanted.
+    let w_twips = right.saturating_sub(left).max(0);
+    let h_twips = bottom.saturating_sub(top).max(0);
     Some(FloatAnchor {
         cp,
         spid,
