@@ -23,7 +23,7 @@ mod separators;
 /// read.
 pub use crate::profile::Error;
 pub use crate::profile::Target;
-pub use region::{Region, RegionError};
+pub use region::Region;
 pub use separators::{NumberSeparators, NumberSeparatorsError};
 
 /// The configuration of a layout: the target, and the setup of Word's machine and the fonts.

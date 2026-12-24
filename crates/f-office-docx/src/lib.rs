@@ -665,7 +665,7 @@ pub use body::links::LinkTarget;
 pub use comments::CommentInfo;
 pub use configuration::{
     Configuration, NumberSeparators, NumberSeparatorsError, PageOffset, PageOffsetError, Printer,
-    Region, RegionError, Target,
+    Region, Target,
 };
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
