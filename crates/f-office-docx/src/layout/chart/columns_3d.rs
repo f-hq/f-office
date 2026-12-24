@@ -459,17 +459,10 @@ impl Layout<'_> {
         let (run_units, rise_units, lowest) = perspective_bottom_slope(picture, width)?;
         let span = Length::from_units(run_units);
         let color = self.label_color(chart.category_label_fill.as_ref());
-        let layout = self.below_form_at(chart, span, frame, Some(lowest))?;
-        let layout = self.fit_manual_below_layout(chart, names, layout, (lowest, frame), lines)?;
-        let step = layout.skip.max(1);
-        let lines = self.drawn_category_lines(chart, &layout.form, lines)?;
+        let (layout, lines) = self.drawn_form(chart, names, (span, frame, lowest), lines)?;
         let props = super::category_props(chart, chart.label_size);
         let mut items = Vec::new();
-        for (idx, name) in names
-            .iter()
-            .enumerate()
-            .filter(|(idx, name)| idx % step == 0 && !name.is_empty())
-        {
+        for (idx, name) in layout.shown(names) {
             self.push_perspective_category(
                 chart,
                 (&layout, &props, color, lines),
@@ -507,20 +500,11 @@ impl Layout<'_> {
         let (cx, cy) = picture.page_point_3d(x_3d, Length::ZERO, Length::ZERO)?;
         let widest = self.upright_category_widest(&layout.form, idx, props)?;
         let extra = slope_clearance(widest, run_units, rise_units)?;
-        let shift = layout
-            .upright_shifts
-            .get(idx)
-            .copied()
-            .unwrap_or(Length::ZERO);
+        let shift = layout.shift(idx);
         let anchor = cy + extra + CHART_COLUMN_3D_CATEGORY_DROP;
-        let drawn = layout
-            .turned_cuts
-            .get(idx)
-            .and_then(Option::as_deref)
-            .unwrap_or(name);
         items.extend(self.category_items(
             chart,
-            (&layout.form, index, drawn),
+            (&layout.form, index, name),
             color,
             (cx - shift, anchor, lines, false),
         )?);

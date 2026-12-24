@@ -53,6 +53,26 @@ impl CategoryLayout {
         self.form.room(lines)
     }
 
+    /// The shift to the left of the label of the category `idx` ([`Self::upright_shifts`]).
+    pub(super) fn shift(&self, idx: usize) -> Length {
+        (self.upright_shifts.get(idx).copied()).unwrap_or(Length::ZERO)
+    }
+
+    /// The categories of the labels `names` that show a label, each with the text drawn: every
+    /// [`Self::skip`]th one with a name, whose kept start stands for it where Word cuts the
+    /// label short ([`Self::turned_cuts`]).
+    pub(super) fn shown<'a>(
+        &'a self,
+        names: &'a [String],
+    ) -> impl Iterator<Item = (usize, &'a str)> {
+        (names.iter().enumerate().step_by(self.skip.max(1)))
+            .filter(|(_, name)| !name.is_empty())
+            .map(|(idx, name)| {
+                let cut = self.turned_cuts.get(idx).and_then(Option::as_deref);
+                (idx, cut.unwrap_or(name))
+            })
+    }
+
     /// Left reach of drawn 45-degree labels past `frame.left`.
     pub(super) fn left_reach(&self, span: Length, cross: CategoryCross) -> Option<Length> {
         self.form.left_reach_with_skip(span, self.skip, cross)
@@ -801,16 +821,9 @@ impl Layout<'_> {
         if let Some(levels) = chart.category_levels.as_ref().filter(|l| l.flattened) {
             return self.flattened_category_labels(chart, levels, (plot, anchor), (color, lines));
         }
-        let layout = self.below_form_at(chart, span, frame, Some(anchor))?;
-        let layout = self.fit_manual_below_layout(chart, names, layout, (anchor, frame), lines)?;
-        let step = layout.skip.max(1);
-        let drawn = self.drawn_category_lines(chart, &layout.form, lines)?;
+        let (layout, drawn) = self.drawn_form(chart, names, (span, frame, anchor), lines)?;
         let mut items = Vec::new();
-        for (idx, name) in names
-            .iter()
-            .enumerate()
-            .filter(|(idx, name)| idx % step == 0 && !name.is_empty())
-        {
+        for (idx, name) in layout.shown(names) {
             let index = i64::try_from(idx).ok()?;
             let middle = super::areas::category_x(
                 plot,
@@ -819,17 +832,7 @@ impl Layout<'_> {
                 chart.category_cross(),
                 chart.axis_forms.is_reversed(),
             )?;
-            let shift = layout
-                .upright_shifts
-                .get(idx)
-                .copied()
-                .unwrap_or(Length::ZERO);
-            let place = (middle - shift, anchor, drawn, above);
-            let name = layout
-                .turned_cuts
-                .get(idx)
-                .and_then(Option::as_deref)
-                .unwrap_or(name);
+            let place = (middle - layout.shift(idx), anchor, drawn, above);
             items.extend(self.category_items(chart, (&layout.form, index, name), color, place)?);
         }
         if !above {
@@ -1075,6 +1078,23 @@ impl Layout<'_> {
             single_line: top + descent,
             ..lines
         })
+    }
+
+    /// The form in which the category labels `names` are drawn below `anchor` in `frame`, along
+    /// an axis `span` long, fitted into the room of a manual plot area
+    /// ([`Self::fit_manual_below_layout`]), and the lines by which they are drawn
+    /// ([`Self::drawn_category_lines`]).
+    pub(super) fn drawn_form(
+        &mut self,
+        chart: &Columns,
+        names: &[String],
+        (span, frame, anchor): (Length, Edges<Length>, Length),
+        lines: LabelLines,
+    ) -> Option<(CategoryLayout, LabelLines)> {
+        let layout = self.below_form_at(chart, span, frame, Some(anchor))?;
+        let layout = self.fit_manual_below_layout(chart, names, layout, (anchor, frame), lines)?;
+        let drawn = self.drawn_category_lines(chart, &layout.form, lines)?;
+        Some((layout, drawn))
     }
 
     /// The lines by which the category labels in the form `form` are drawn: for upright labels
