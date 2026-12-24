@@ -462,6 +462,7 @@ impl Layout<'_> {
         let layout = self.below_form_at(chart, span, frame, Some(lowest))?;
         let layout = self.fit_manual_below_layout(chart, names, layout, (lowest, frame), lines)?;
         let step = layout.skip.max(1);
+        let lines = self.drawn_category_lines(chart, &layout.form, lines)?;
         let props = super::category_props(chart, chart.label_size);
         let mut items = Vec::new();
         for (idx, name) in names

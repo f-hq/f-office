@@ -2521,7 +2521,7 @@ fn holds_all_data_labels(chart: &Columns, drawn: bool) -> bool {
 
 /// The lengths of a font's text that place a plot area and its labels: the win line of the
 /// labels and the top of their font without a line gap, at their size.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LabelLines {
     /// The labels' size, the length of their em.
     size: Length,

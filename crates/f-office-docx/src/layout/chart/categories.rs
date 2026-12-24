@@ -785,7 +785,8 @@ impl Layout<'_> {
     /// The category labels below (or above when `above` is true) `anchor` in `frame` in their
     /// form ([`Self::below_form`]): upright, each line centered by its width at the label size on
     /// its category's middle, the first line's baseline [`LabelLines::category_baseline`] below
-    /// `anchor` (or above `anchor` when `above` is true) and each next line's one win line lower;
+    /// `anchor` (or above `anchor` when `above` is true) and each next line's one single line of
+    /// [`Self::drawn_category_lines`] lower;
     /// or turned ([`Self::turned_category`]).
     pub(super) fn category_labels(
         &mut self,
@@ -803,6 +804,7 @@ impl Layout<'_> {
         let layout = self.below_form_at(chart, span, frame, Some(anchor))?;
         let layout = self.fit_manual_below_layout(chart, names, layout, (anchor, frame), lines)?;
         let step = layout.skip.max(1);
+        let drawn = self.drawn_category_lines(chart, &layout.form, lines)?;
         let mut items = Vec::new();
         for (idx, name) in names
             .iter()
@@ -822,7 +824,7 @@ impl Layout<'_> {
                 .get(idx)
                 .copied()
                 .unwrap_or(Length::ZERO);
-            let place = (middle - shift, anchor, lines, above);
+            let place = (middle - shift, anchor, drawn, above);
             let name = layout
                 .turned_cuts
                 .get(idx)
@@ -1075,6 +1077,24 @@ impl Layout<'_> {
         })
     }
 
+    /// The lines by which the category labels in the form `form` are drawn: for upright labels
+    /// those of their row ([`Self::category_row`]), so that wrapped labels in East Asian letters
+    /// step by the faces that draw them, and else `lines`, those of the category axis' face.
+    /// Labels with Arabic or Hebrew letters keep `lines`.
+    pub(super) fn drawn_category_lines(
+        &mut self,
+        chart: &Columns,
+        form: &CategoryForm,
+        lines: LabelLines,
+    ) -> Option<LabelLines> {
+        let right_to_left =
+            (chart.category_names.iter().flatten()).any(|name| order::holds_right_to_left(name));
+        if right_to_left || !matches!(form, CategoryForm::Upright(_)) {
+            return Some(lines);
+        }
+        self.category_row(chart, lines)
+    }
+
     /// The lines of a row of the category labels `texts` in the look `props`, none of which holds
     /// Arabic or Hebrew letters: `lines`, or with a label of which a font made for East Asian
     /// text draws a part, a line as tall as the largest top and the largest descent of the faces
@@ -1093,14 +1113,7 @@ impl Layout<'_> {
                 (None, other) => other,
             };
         }
-        tallest.map_or(lines, |own: super::labels::TextHeights| {
-            let (_, line) = own.with_lines((lines.top, lines.line));
-            LabelLines {
-                line,
-                single_line: line.max(lines.single_line),
-                ..lines
-            }
-        })
+        tallest.map_or(lines, |own: super::labels::TextHeights| own.row(lines))
     }
 
     /// The lines `rows` of an upright category label in `color`, each centered by its width at

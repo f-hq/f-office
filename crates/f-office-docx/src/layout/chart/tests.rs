@@ -6513,6 +6513,37 @@ fn stands_a_label_in_east_asian_letters_by_the_faces_that_draw_it() {
 }
 
 #[test]
+fn steps_wrapped_east_asian_labels_by_the_faces_that_draw_them() {
+    use super::categories::CategoryForm;
+    use super::labels::TextHeights;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = long_last_columns(20, 'm', false);
+            let lines = layout.label_lines(&chart).unwrap();
+            // The larger top of the one face and the larger descent of the other.
+            let own = TextHeights {
+                top: lines.top + points(1),
+                descent: lines.line - lines.top + points(2),
+            };
+            let row = own.row(lines);
+            assert_eq!(row.single_line, lines.line + points(3));
+            assert_eq!((row.top, row.dot_top), (lines.top, lines.dot_top));
+            // The labels of the axis' own face, turned labels and Arabic ones keep its lines.
+            let upright = CategoryForm::Upright(Vec::new());
+            let turned = CategoryForm::Diagonal(Vec::new());
+            let mut drawn = |chart: &Columns, form: &CategoryForm| {
+                layout.drawn_category_lines(chart, form, lines).unwrap()
+            };
+            assert_eq!(drawn(&chart, &upright), lines);
+            assert_eq!(drawn(&chart, &turned), lines);
+            chart.category_names = Some(vec!["\u{0627}\u{0628}".to_owned(); 6]);
+            assert_eq!(drawn(&chart, &upright), lines);
+        },
+    );
+}
+
+#[test]
 fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;

@@ -2069,6 +2069,18 @@ impl TextHeights {
         }));
         (joined.top, joined.top + joined.descent)
     }
+
+    /// The lines of a row of category labels that faces of these heights draw, on an axis whose
+    /// face has the lines `lines`: a line as tall as the larger top and the larger descent, by
+    /// which wrapped labels step too, or by the axis face's single line where that is taller.
+    pub(super) fn row(self, lines: LabelLines) -> LabelLines {
+        let (_, line) = self.with_lines((lines.top, lines.line));
+        LabelLines {
+            line,
+            single_line: line.max(lines.single_line),
+            ..lines
+        }
+    }
 }
 
 /// A chart text shaped in one or more font faces ([`Layout::chart_text`]).
