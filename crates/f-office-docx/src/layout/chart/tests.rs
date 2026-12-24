@@ -6675,6 +6675,56 @@ fn turns_date_categories_by_the_width_of_the_first_label() {
 }
 
 #[test]
+fn spaces_turned_dates_by_six_fifths_of_their_line() {
+    use super::categories::CategoryForm;
+    use crate::chart::CategoryKind;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let base = long_last_columns(20, 'm', false);
+            let chart = |category_kind, category_label_skip| Columns {
+                category_names: Some(vec!["Jan-2020".to_owned(); 20]),
+                categories: 20,
+                axis_forms: AxisForms {
+                    category_label_skip,
+                    category_kind,
+                    ..base.axis_forms
+                },
+                ..base.clone()
+            };
+            let names = chart(CategoryKind::Other, None);
+            let dates = chart(CategoryKind::UnspacedDates, None);
+            let given = chart(CategoryKind::UnspacedDates, Some(1));
+            let line = layout.label_lines(&names).unwrap().line;
+            // The interval, and whether the labels stand at 45 degrees, in tenths of a line.
+            let mut turned = |chart: &Columns, tenths| {
+                let width = line.checked_mul(tenths).unwrap().div_toward_zero(10);
+                let span = width.checked_mul(20).unwrap();
+                let layout = layout.below_form(chart, span, frame).unwrap();
+                (
+                    layout.skip,
+                    matches!(layout.form, CategoryForm::Diagonal(_)),
+                )
+            };
+            assert_eq!((turned(&names, 11).0, turned(&dates, 11).0), (1, 2));
+            assert_eq!((turned(&names, 13).0, turned(&dates, 13).0), (1, 1));
+            // An interval that the file gives stands as it is.
+            assert_eq!(turned(&given, 11).0, 1);
+            // The square root of two of a line turns names by 45 degrees, and 1.70 lines dates.
+            assert_eq!((turned(&names, 15).1, turned(&dates, 15).1), (true, false));
+            assert!(turned(&dates, 18).1);
+        },
+    );
+}
+
+#[test]
 fn cuts_turned_category_labels_by_the_room_below_an_axis_inside_the_plot_area() {
     let frame = Edges {
         left: Length::ZERO,

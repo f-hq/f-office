@@ -239,6 +239,16 @@ const fn allows_multiline_or_turned(chart: &Columns) -> bool {
     }
 }
 
+/// The room that a turned label of `chart` takes beside the next one: its win line `line`, and
+/// for dates in a format without a space [`CHART_FIRST_LABEL_SHARE`] of it.
+fn turned_line(chart: &Columns, line: Length) -> Option<Length> {
+    if chart.axis_forms.category_kind != CategoryKind::UnspacedDates {
+        return Some(line);
+    }
+    let (part, whole) = CHART_FIRST_LABEL_SHARE;
+    Some(line.checked_mul(part)?.div_toward_zero(whole))
+}
+
 /// Outcome of computing the vertical height cap for `-90°` category labels.
 enum VerticalCap {
     /// Single-line vertical labels already satisfy the plot area's limit.
@@ -659,7 +669,8 @@ impl Layout<'_> {
         Some(width.checked_mul(part)? <= slot.checked_mul(whole)?)
     }
 
-    /// Turned fallback for automatic category labels when a word overflows its upright slot.
+    /// Turned fallback for automatic category labels when a word overflows its upright slot. A
+    /// free interval gives the labels [`turned_line`] side by side; a given one stands as it is.
     fn auto_turned_layout(
         &mut self,
         chart: &Columns,
@@ -667,12 +678,13 @@ impl Layout<'_> {
         line: Length,
         explicit_skip: Option<usize>,
     ) -> Option<CategoryLayout> {
+        let beside = turned_line(chart, line)?;
         let date_stride = date_tick_stride(chart);
         let (skip, eff_stride) = match (explicit_skip, date_stride) {
             (Some(n), _) => (n, n),
             (None, Some(stride)) => (1, stride),
             (None, None) => {
-                let auto = auto_skip(width, line, chart.category_names.as_ref()?.len())?;
+                let auto = auto_skip(width, beside, chart.category_names.as_ref()?.len())?;
                 (auto, auto)
             }
         };
@@ -680,7 +692,7 @@ impl Layout<'_> {
             return None;
         }
         let eff_slot = width.checked_mul(i64::try_from(eff_stride).ok()?)?;
-        let form = self.turned_form(chart, eff_slot, line, skip)?;
+        let form = self.turned_form(chart, eff_slot, (line, beside), skip)?;
         Some(CategoryLayout {
             form,
             skip,
@@ -825,19 +837,19 @@ impl Layout<'_> {
     }
 
     /// The turned form of the category labels of `chart` in an effective slot `width` wide, for
-    /// labels of a win `line`: by 45 degrees, or by 90 where the slot width over the square root
-    /// of two is less than the line. `None` when the effective slot is still less than `line`.
+    /// labels of a win `line` that take `beside` side by side ([`turned_line`]): by 45 degrees, or
+    /// by 90 where the slot width over the square root of two is less than `beside`. `None` when the effective slot is still less than `line`.
     fn turned_form(
         &mut self,
         chart: &Columns,
         width: Length,
-        line: Length,
+        (line, beside): (Length, Length),
         skip: usize,
     ) -> Option<CategoryForm> {
         let widths = self.measured_category_widths(chart, skip)?;
         if width < line {
             None
-        } else if diagonal(width)? < line {
+        } else if diagonal(width)? < beside {
             let widest = widths.iter().copied().max().unwrap_or(Length::ZERO);
             Some(CategoryForm::Vertical(widest))
         } else {
