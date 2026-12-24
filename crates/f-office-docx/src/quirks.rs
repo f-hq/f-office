@@ -8946,6 +8946,24 @@ pub enum ChartAreaLine {
 }
 quirk!(ChartAreaLine: WithFill, Last);
 
+/// The **places of a chart's rectangles**: whether the target's PDF writer moves the lines, the
+/// bars and the other rectangles of a chart as it moves the borders and the shading of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChartRectangles {
+    /// F-Office's earlier reading: the writer moves them as every filled rectangle of the page.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AsPage,
+    /// They stay where the layout of the chart puts them, as its other shapes do.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    InPlace,
+}
+quirk!(ChartRectangles: AsPage, InPlace);
+
 /// The **clip of an inline chart**: what of a chart in a line shows where the chart, or the
 /// line of its area, reaches past its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12594,6 +12612,8 @@ pub struct Quirks {
     pub(crate) inline_picture_clip: InlinePictureClip,
     /// See [`ChartAreaLine`].
     pub(crate) chart_area_line: ChartAreaLine,
+    /// See [`ChartRectangles`].
+    pub(crate) chart_rectangles: ChartRectangles,
     /// See [`InlineChartClip`].
     pub(crate) inline_chart_clip: InlineChartClip,
     /// See [`ChartLineStrokes`].
@@ -13183,6 +13203,7 @@ pub const NAMES: &[&str] = &[
     PictureTurns::NAME,
     InlinePictureClip::NAME,
     ChartAreaLine::NAME,
+    ChartRectangles::NAME,
     InlineChartClip::NAME,
     ChartLineStrokes::NAME,
     ChartCompoundLines::NAME,
@@ -13719,6 +13740,7 @@ impl Quirks {
             picture_turns: one(variant)?,
             inline_picture_clip: one(variant)?,
             chart_area_line: one(variant)?,
+            chart_rectangles: one(variant)?,
             inline_chart_clip: one(variant)?,
             chart_line_strokes: one(variant)?,
             chart_compound_lines: one(variant)?,
@@ -14223,6 +14245,7 @@ impl Quirks {
             |quirks| chosen(quirks.picture_turns),
             |quirks| chosen(quirks.inline_picture_clip),
             |quirks| chosen(quirks.chart_area_line),
+            |quirks| chosen(quirks.chart_rectangles),
             |quirks| chosen(quirks.inline_chart_clip),
             |quirks| chosen(quirks.chart_line_strokes),
             |quirks| chosen(quirks.chart_compound_lines),

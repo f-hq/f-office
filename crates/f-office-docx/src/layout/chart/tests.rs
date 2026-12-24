@@ -8686,6 +8686,25 @@ fn keeps_right_legend_outside_secondary_axis_title_and_places_manual_corner() {
 }
 
 #[test]
+fn gives_chart_rectangles_as_paths_of_the_same_outline() {
+    let rect = f_office_paint::Rect {
+        x: points(10),
+        y: points(20),
+        width: points(30),
+        height: points(1),
+        color: Rgb::BLACK,
+    };
+    let group = Item::Group(f_office_paint::Group::new(vec![Item::Rect(rect.clone())]));
+    let placed = super::in_place(vec![Item::Rect(rect.clone()), group]);
+    let commands = super::rect_commands(&rect).unwrap();
+    let is_path = |item: &Item| matches!(item, Item::Path(path) if path.commands == commands && path.color == Rgb::BLACK);
+    let [first, Item::Group(group)] = placed.as_slice() else {
+        panic!("{placed:?}");
+    };
+    assert!(is_path(first) && group.items.iter().all(is_path));
+}
+
+#[test]
 fn measures_labels_at_the_size_as_written() {
     // 8.75 pt lies between the half points 8.5 and 9.
     let size = Length::from_units(875 * (Length::UNITS_PER_POINT / 100));

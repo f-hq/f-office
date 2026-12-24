@@ -1685,6 +1685,10 @@ value = "Unknown"
 [quirks.ChartAreaLine]
 value = "WithFill"
 
+# The PDF writer moves the rectangles of a chart as those of the page.
+[quirks.ChartRectangles]
+value = "AsPage"
+
 # An inline chart shows whole, also where it reaches past its line.
 [quirks.InlineChartClip]
 value = "Whole"

@@ -1879,6 +1879,11 @@ value = "LineBox"
 [quirks.ChartAreaLine]
 value = "Last"
 
+# The PDF writer leaves the lines, the bars and the other rectangles of a chart where the chart's
+# layout puts them.
+[quirks.ChartRectangles]
+value = "InPlace"
+
 # An inline chart, its area's line too, shows nothing above or below the box of its line, the
 # box that cuts an inline picture, outside a text box, a frame and a table cell.
 [quirks.InlineChartClip]

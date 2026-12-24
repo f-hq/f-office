@@ -1325,6 +1325,30 @@ pub(super) fn pattern_item(
     ))
 }
 
+/// The items `items` of a chart with each filled rectangle as a path of the same outline: a
+/// target's PDF writer moves the rectangles of a page, such as borders, and not its paths.
+pub(super) fn in_place(items: Vec<Item>) -> Vec<Item> {
+    let path = |rect: Rect| match rect_commands(&rect) {
+        Some(commands) => Item::Path(PathItem {
+            commands,
+            color: rect.color,
+            fill_rule: FillRule::NonZero,
+        }),
+        None => Item::Rect(rect),
+    };
+    items
+        .into_iter()
+        .map(|item| match item {
+            Item::Rect(rect) => path(rect),
+            Item::Group(mut group) => {
+                group.items = in_place(group.items);
+                Item::Group(group)
+            }
+            other => other,
+        })
+        .collect()
+}
+
 /// The outline of the rectangle `rect`, or `None` when it has no area.
 pub(super) fn rect_commands(rect: &Rect) -> Option<Vec<PathCommand>> {
     if rect.width <= Length::ZERO || rect.height <= Length::ZERO {

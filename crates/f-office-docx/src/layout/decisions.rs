@@ -60,6 +60,7 @@ use crate::quirks::AlignedObjectEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
+use crate::quirks::ChartRectangles;
 use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
@@ -3325,6 +3326,21 @@ pub(in crate::layout) fn chart_area_line_last(quirks: &Quirks) -> bool {
         ChartAreaLine::WithFill => false,
         // quirk: ChartAreaLine::Last (src/quirks.rs)
         ChartAreaLine::Last => true,
+    }
+}
+
+/// The items `items` of a chart, whose rectangles become paths by `in_place` where the target's
+/// PDF writer leaves them in their places (`ChartRectangles::InPlace`): it moves the rectangles
+/// of a page and not its paths.
+pub(in crate::layout) fn placed_chart_items<T>(
+    quirks: &Quirks,
+    items: T,
+    in_place: impl FnOnce(T) -> T,
+) -> T {
+    match quirks.chart_rectangles {
+        ChartRectangles::AsPage => items,
+        // quirk: ChartRectangles::InPlace (src/quirks.rs)
+        ChartRectangles::InPlace => in_place(items),
     }
 }
 

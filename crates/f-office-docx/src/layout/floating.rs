@@ -1724,7 +1724,11 @@ impl Layout<'_> {
         };
         match self.columns(chart, frame) {
             Some((columns, drawn)) => {
-                items.extend(columns);
+                items.extend(decisions::placed_chart_items(
+                    &self.context.quirks,
+                    columns,
+                    super::chart::in_place,
+                ));
                 for feature in drawn.left_out() {
                     self.warn_of_feature(feature, drawing.part.as_str());
                 }
