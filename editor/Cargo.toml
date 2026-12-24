@@ -134,6 +134,9 @@ subtle = { version = "2.6", default-features = false }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
+# SHA-1 of the WebSocket opening handshake (RFC 6455) of the live room's client; rustls already
+# builds this version with its `ring` provider, so it adds no crate (Apache-2.0 AND ISC).
+ring = { version = "0.17", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"

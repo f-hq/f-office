@@ -39,6 +39,7 @@ pub mod update_controller;
 pub mod update_notes;
 pub mod updater;
 pub mod watcher;
+pub mod websocket;
 
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};

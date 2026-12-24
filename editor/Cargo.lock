@@ -2132,6 +2132,7 @@ dependencies = [
  "js-sys",
  "nix",
  "rfd",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "serde",
