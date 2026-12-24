@@ -6808,6 +6808,36 @@ fn draws_turned_category_labels_below_manual_inner_plot_areas() {
     );
 }
 
+/// Checks what the count of the units leaves out: nothing for the overlaid title of `overlaid`,
+/// the gap but for the insets of its box for the title of `normal`, and the whole room `below`
+/// that it takes where the plot area is placed by hand.
+fn assert_uncounted_title_rooms(
+    layout: &mut crate::layout::Layout<'_>,
+    (overlaid, normal): (&Columns, &Columns),
+    below: Length,
+) {
+    let by_hand = Columns {
+        plot_place: PlotPlace::Manual(PlotLayout {
+            inner: true,
+            edges: LayoutBox::edge(
+                decimal("0.1"),
+                decimal("0.1"),
+                decimal("0.8"),
+                decimal("0.6"),
+            ),
+        }),
+        ..normal.clone()
+    };
+    let mut left_out = |chart| layout.uncounted_title_room(chart).unwrap();
+    let insets = crate::params::CHART_TITLE_CORNER_TOP * 2;
+    assert_eq!(left_out(overlaid), Length::ZERO);
+    assert_eq!(
+        left_out(normal),
+        crate::params::CHART_AXIS_TITLE_GAP - insets
+    );
+    assert_eq!(left_out(&by_hand), below);
+}
+
 #[test]
 fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     use crate::chart::{AxisTitle, AxisTitles, Title, TitleAlong, TitleText};
@@ -6887,6 +6917,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
             let n_top = layout.title_room(&normal, sides, frame).unwrap();
             let o_ax = layout.axis_title_rooms(&overlaid).unwrap();
             let n_ax = layout.axis_title_rooms(&normal).unwrap();
+            assert_uncounted_title_rooms(layout, (&overlaid, &normal), n_ax.1);
             let o_drawn = layout
                 .chart_title(overlaid.title.as_ref().unwrap(), frame)
                 .is_some();

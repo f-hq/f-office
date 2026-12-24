@@ -3379,9 +3379,7 @@ impl Layout<'_> {
         let context = self.context;
         decisions::chart_axis_room(&context.quirks, fitted, |fitted| {
             let (mut axis, mut secondary, mut plot) = fitted;
-            let one_line =
-                self.font_line_plot_in(chart, (&axis, secondary.as_ref()), frame, BelowLines::One)?;
-            let height = one_line.bottom - one_line.top + self.uncounted_title_room(chart)?;
+            let height = self.counted_height(chart, (&axis, secondary.as_ref()), frame)?;
             let mut changed = false;
             let most = self.primary_room(chart, (&axis, secondary.as_ref()), frame, height)?;
             if axis.steps > most {
@@ -3403,6 +3401,19 @@ impl Layout<'_> {
             }
             Some((axis, secondary, plot))
         })
+    }
+
+    /// The height in which the target counts the units of the value axes of `chart` in `frame`:
+    /// that of the plot area of one line of category labels, with the room of the title below
+    /// the category axis that the count leaves out ([`Self::uncounted_title_room`]).
+    fn counted_height(
+        &mut self,
+        chart: &Columns,
+        axes: (&ValueAxis, Option<&ValueAxis>),
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let one_line = self.font_line_plot_in(chart, axes, frame, BelowLines::One)?;
+        Some(one_line.bottom - one_line.top + self.uncounted_title_room(chart)?)
     }
 
     /// The most major units of the primary value axis `axis` in `frame` ([`Self::roomed_axis`]):
