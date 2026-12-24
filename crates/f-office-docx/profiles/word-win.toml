@@ -6,7 +6,7 @@ id = "word-win"
 inherits = "word-mac"
 version = 1
 product = "Word for Windows, Microsoft 365 Apps"
-builds = "16.0.20527.20150"
+builds = "16.0.20729.20116"
 renderer = "Windows 11 25H2, PDF export"
 
 # The font environment, in place of the inherited one: the families that the target lacks, its
@@ -280,13 +280,6 @@ value = "LinesAndCells"
 # glyphs upright and the others turned with their line.
 [quirks.VerticalSection]
 value = "TurnedPage"
-
-# The theme of the default template of Word for Windows without a signed-in account is the
-# Office theme of 2013 to 2022, with Calibri and Calibri Light: a document without default run
-# properties and without a theme part draws its text in Calibri, and its theme colors take the
-# colors of that theme.
-[quirks.TemplateTheme]
-value = "Office2013"
 
 # Each glyph of a line goes one step after the glyph before: the distance between the two
 # plus 0.005 pt, rounded to the nearest dot. The glyph moves a dot when its right edge would
