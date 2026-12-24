@@ -6319,7 +6319,7 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
 }
 
 #[test]
-fn turns_number_categories_by_the_width_of_the_first_label_alone() {
+fn turns_date_categories_by_the_width_of_the_first_label() {
     use super::categories::CategoryForm;
     use crate::chart::CategoryKind;
 
@@ -6352,11 +6352,11 @@ fn turns_number_categories_by_the_width_of_the_first_label_alone() {
                 matches!(form, CategoryForm::Upright(_))
             };
             // Level from 1.2 times the first label's width on, in fiftieths of that width.
-            assert!(!level(&chart(long_first, CategoryKind::Numbers), 59));
-            assert!(level(&chart(long_first, CategoryKind::Numbers), 61));
-            // Another long label and a text need no more than their own width.
-            assert!(level(&chart(long_last, CategoryKind::Numbers), 51));
-            assert!(level(&chart(long_first, CategoryKind::Texts), 51));
+            assert!(!level(&chart(long_first, CategoryKind::UnspacedDates), 59));
+            assert!(level(&chart(long_first, CategoryKind::UnspacedDates), 61));
+            // Another long label and other categories need no more than their own width.
+            assert!(level(&chart(long_last, CategoryKind::UnspacedDates), 51));
+            assert!(level(&chart(long_first, CategoryKind::Other), 51));
         },
     );
 }

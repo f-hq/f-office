@@ -1327,8 +1327,8 @@ pub const CHART_LINES_BOTTOM: Length = point_parts(1_836, PERCENT);
 /// - unit: thousandths of a point
 /// - status: measured
 pub const CHART_TURNED_LABEL_LEFT: Length = point_parts(10_906, THOUSANDTHS);
-/// The category width that the first label of number or date categories needs to stand level,
-/// as a share of its own width: six fifths. In a narrower one Word turns every label of the axis.
+/// The category width that the first label of a date axis needs to stand level where its format
+/// writes no space, as a share of its own width: six fifths. In a narrower one Word turns every label of the axis.
 ///
 /// - unit: a share, as numerator and denominator
 /// - status: measured

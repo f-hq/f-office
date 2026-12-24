@@ -579,7 +579,7 @@ impl Layout<'_> {
 
     /// Automatic orientation and skip interval: tries upright wrapping in `base_skip * width`;
     /// falls back to turned labels ([`Self::auto_turned_layout`]) when a word overflows or the
-    /// first of number or date labels has too little room ([`Self::first_number_fits`]).
+    /// first of its date labels has too little room ([`Self::first_date_fits`]).
     fn auto_category_layout(
         &mut self,
         chart: &Columns,
@@ -591,7 +591,7 @@ impl Layout<'_> {
         let base_skip = explicit_skip.unwrap_or(1);
         let slot_stride = date_stride.unwrap_or(base_skip);
         let slot = width.checked_mul(i64::try_from(slot_stride).ok()?)?;
-        if !self.first_number_fits(chart, slot)? {
+        if !self.first_date_fits(chart, slot)? {
             return self.auto_turned_layout(chart, width, line, explicit_skip);
         }
         match self.wrap_upright_rows(chart, slot, base_skip, Overwide::Fail)? {
@@ -603,12 +603,12 @@ impl Layout<'_> {
         }
     }
 
-    /// Whether the first label of `chart`'s number or date categories leaves
-    /// [`CHART_FIRST_LABEL_SHARE`] of its width to `slot`; every other label is no matter. True
-    /// for a chart whose categories are texts.
-    fn first_number_fits(&mut self, chart: &Columns, slot: Length) -> Option<bool> {
+    /// Whether `slot` is at least [`CHART_FIRST_LABEL_SHARE`] of the width of the first label of
+    /// `chart`'s dates in a format without a space. True for a chart with other categories.
+    fn first_date_fits(&mut self, chart: &Columns, slot: Length) -> Option<bool> {
         let first = (chart.category_names.iter().flatten()).find(|name| !name.is_empty());
-        let Some(first) = first.filter(|_| chart.axis_forms.category_kind == CategoryKind::Numbers)
+        let Some(first) =
+            first.filter(|_| chart.axis_forms.category_kind == CategoryKind::UnspacedDates)
         else {
             return Some(true);
         };

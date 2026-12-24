@@ -723,7 +723,7 @@ pub struct AxisForms {
     /// Explicit category label interval (`c:tickLblSkip` on `c:catAx`, `>= 1`), or `None` for
     /// automatic spacing.
     pub category_label_skip: Option<u32>,
-    /// What the categories are.
+    /// What the category labels are.
     pub category_kind: CategoryKind,
     /// Explicit category label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
     pub category_rotation: CategoryRotation,
@@ -733,15 +733,15 @@ pub struct AxisForms {
     pub category_cross: CategoryCross,
 }
 
-/// What the categories of a drawn chart are.
+/// What the category labels of a drawn chart are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CategoryKind {
-    /// Texts (`c:strRef`), or none.
+    /// Texts, numbers, dates in a format with a space, or none.
     #[default]
-    Texts,
-    /// Numbers or dates (`c:numRef` or `c:numLit`), whose first label decides whether the labels
-    /// stand level.
-    Numbers,
+    Other,
+    /// Dates of a date axis (`c:dateAx`) in a format without a space, such as `mmm-yy`, whose
+    /// first label decides whether the labels stand level.
+    UnspacedDates,
 }
 
 /// What a drawn chart's value axis shows of its labels, on a target that draws a value axis
@@ -9947,10 +9947,10 @@ fn drawn_axes(
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
     let forms = AxisForms {
-        category_kind: if numeric_categories {
-            CategoryKind::Numbers
+        category_kind: if date_axis::writes_unspaced_dates(&category_axis, series, rules) {
+            CategoryKind::UnspacedDates
         } else {
-            CategoryKind::Texts
+            CategoryKind::Other
         },
         ..axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?
     };
@@ -10378,7 +10378,7 @@ fn axis_forms(
             && rules.draws_low_labels(),
         high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
-        category_kind: CategoryKind::Texts,
+        category_kind: CategoryKind::Other,
         category_rotation: category.label_rotation,
         category_order: if reversed {
             CategoryOrder::Reversed

@@ -95,6 +95,12 @@ impl DateFormat {
         })
     }
 
+    /// Whether the format writes a space, at which a label can break.
+    fn has_space(&self) -> bool {
+        (self.parts.iter())
+            .any(|part| matches!(part, DatePart::Literal(text) if text.contains(' ')))
+    }
+
     /// Formats Excel serial day `serial` under `date1904` into a label string.
     pub(super) fn format_serial(&self, serial: i64, date1904: bool) -> Option<String> {
         let dt = DateTime::from_excel_serial(serial, date1904)?;
@@ -375,6 +381,14 @@ pub(super) fn is_numeric_date_axis(
             .min
             .zip(axis.scaling.max)
             .is_none_or(|(lo, hi)| lo <= hi)
+}
+
+/// Whether `axis` is a serial numeric `<c:dateAx>` over the categories of `series` that writes
+/// its labels in a date format without a space, under `rules`.
+pub(super) fn writes_unspaced_dates(axis: &Axis, series: &[ChartSeries], rules: PlotRules) -> bool {
+    let code = effective_date_format_code(axis, series.first().map(|first| &first.categories));
+    is_numeric_date_axis(axis, has_numeric_categories(series), rules)
+        && DateFormat::parse(&code.0, rules.region()).is_some_and(|format| !format.has_space())
 }
 
 /// Expands `series` (and `error_bars`) onto the uniform calendar grid of `axis`, returning the
