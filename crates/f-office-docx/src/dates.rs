@@ -49,11 +49,11 @@ const MONTHS: [&str; 12] = [
 /// How a language shortens the name of a month to letters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ShortMonths {
-    /// Each to its first three letters, as American English does.
+    /// Each to its first three letters, as Windows does for `en-US` and `en-GB`.
     #[default]
     ThreeLetters,
-    /// Each to its first three letters, but September to `Sept`, as the English of Singapore and
-    /// Great Britain does.
+    /// Each to its first three letters, but September to `Sept`, as Windows does for `en-SG` and
+    /// `en-NZ`.
     Sept,
 }
 

@@ -8047,7 +8047,8 @@ fn writes_dates_in_the_names_and_the_order_of_the_machines_region() {
         ("mm/dd/yyyy", "09/15/2024", "09/15/2024"),
         ("[$-409]mmm-yy;@", "Sep-24", "Sep-24"),
         ("[$-409]m/d/yyyy;@", "9/15/2024", "9/15/2024"),
-        ("[$-809]mmm-yy;@", "Sept-24", "Sept-24"),
+        ("[$-809]mmm-yy;@", "Sep-24", "Sep-24"),
+        ("[$-1409]mmm-yy;@", "Sept-24", "Sept-24"),
     ];
     for (code, american, singapore) in cases {
         assert_eq!(written(code, Region::EnUs), american, "{code}");

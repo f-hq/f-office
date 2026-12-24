@@ -129,22 +129,17 @@ enum DateLanguage {
     Region,
     /// The region's long date (`[$-F800]`, `[$-x-sysdate]`).
     RegionLongDate,
-    /// American English.
-    American,
-    /// The English of another country.
-    OtherEnglish,
+    /// The English of one country, with the way in which it shortens the month names.
+    English(ShortMonths),
 }
 
 impl DateLanguage {
     /// How the language shortens the month names on a machine in `region`.
     const fn short_months(self, region: Region) -> ShortMonths {
         match (self, region) {
-            (Self::American, _) | (Self::Region | Self::RegionLongDate, Region::EnUs) => {
-                ShortMonths::ThreeLetters
-            }
-            (Self::OtherEnglish, _) | (Self::Region | Self::RegionLongDate, Region::EnSg) => {
-                ShortMonths::Sept
-            }
+            (Self::English(short), _) => short,
+            (Self::Region | Self::RegionLongDate, Region::EnUs) => ShortMonths::ThreeLetters,
+            (Self::Region | Self::RegionLongDate, Region::EnSg) => ShortMonths::Sept,
         }
     }
 }
@@ -181,9 +176,11 @@ fn date_bracket(token: &str) -> Option<DateLanguage> {
         return Some(DateLanguage::Region);
     }
     match rest.strip_prefix('-')?.to_ascii_lowercase().as_str() {
-        "409" | "0409" | "en-us" => Some(DateLanguage::American),
-        "809" | "0809" | "c09" | "0c09" | "1009" | "1409" | "1809" | "en-gb" | "en-au"
-        | "en-ca" => Some(DateLanguage::OtherEnglish),
+        // The United States, Great Britain, Australia and Canada.
+        "409" | "0409" | "809" | "0809" | "c09" | "0c09" | "1009" | "en-us" | "en-gb" | "en-au"
+        | "en-ca" => Some(DateLanguage::English(ShortMonths::ThreeLetters)),
+        // New Zealand and Ireland.
+        "1409" | "1809" => Some(DateLanguage::English(ShortMonths::Sept)),
         "f800" | "x-sysdate" => Some(DateLanguage::RegionLongDate),
         _ => None,
     }
