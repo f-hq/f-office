@@ -614,9 +614,9 @@ pub const CHART_FORMAT_RED: Rgb = Rgb {
 /// The size of a chart's text when neither the element's own text nor the chart space's text
 /// (`c:txPr` of `c:chartSpace`) sets one: 10 pt (ECMA-376 Part 1, 21.2.3.46).
 ///
-/// - unit: half-points
+/// - unit: length
 /// - status: specified
-pub const CHART_TEXT_SIZE: i64 = 20;
+pub const CHART_TEXT_SIZE: Length = points(10);
 
 /// The smallest size at which the text of a chart's title or of an axis title is kerned when
 /// neither the title nor the chart space's text (`c:txPr` of `c:chartSpace`) writes `kern`:
@@ -630,9 +630,9 @@ pub const CHART_TITLE_KERN: i64 = 24;
 /// form (`c14:style`) and whose chart space's text writes no size, where the target draws a
 /// title's text: 18 pt.
 ///
-/// - unit: half-points
+/// - unit: length
 /// - status: measured
-pub const CHART_STYLED_TITLE_SIZE: i64 = 36;
+pub const CHART_STYLED_TITLE_SIZE: Length = points(18);
 
 /// The scale of a chart title that writes no size relative to the chart space's text size `S`
 /// (`c:chartSpace/c:txPr/a:p/a:pPr/a:defRPr/@sz`), where the target draws a title's text: `1.2`

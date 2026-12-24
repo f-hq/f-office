@@ -737,7 +737,7 @@ impl Layout<'_> {
         let names = chart.category_names.as_ref()?;
         let props = category_props(chart, chart.label_size);
         let space_w = self.chart_text(&props, " ")?.width();
-        let em_w = Length::from_half_points(chart.label_size)?;
+        let em_w = chart.label_size;
         let mut rows = Vec::with_capacity(names.len());
         let mut shifts = Vec::with_capacity(names.len());
         let mut widths = Vec::with_capacity(names.len());

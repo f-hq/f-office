@@ -3,7 +3,8 @@
 
 use f_office_drawingml::color::{DrawColor, SchemeSlot};
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, TENTHS};
+use f_office_units::Length;
+use f_office_units::scale::TENTHS;
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
@@ -11,7 +12,7 @@ use f_office_xml::{Document, NodeId};
 use super::{
     ChartGroup, ChartText, DataLabelBox, Decimal, ElementLook, Flag, LayoutMode, LineDash,
     ManualLayout, PRESET_DASHES, SeriesDash, StyleLineMode, line_look, read_label_box, read_value,
-    text_font, text_size, val_case,
+    size_of_hundredths, text_font, text_size, val_case,
 };
 use crate::ns::{A, C};
 use crate::params::CHART_TRENDLINE_MAX_ORDER;
@@ -59,8 +60,8 @@ pub(crate) struct TrendlineRichRun {
     pub(crate) text: String,
     /// Optional explicit font face (`<a:latin>`).
     pub(crate) font: Option<FontRef>,
-    /// Optional explicit font size in half-points (`sz`).
-    pub(crate) size: Option<i64>,
+    /// Optional explicit font size (`sz`).
+    pub(crate) size: Option<Length>,
     /// Optional bold override (`b`).
     pub(crate) bold: Option<bool>,
     /// Optional italic override (`i`).
@@ -76,8 +77,8 @@ pub(crate) struct TrendlineRichRun {
 pub(crate) struct TrendlineLabel {
     /// Explicit rich-text lines from `<c:tx><c:rich>`, or `None` to generate from the fit.
     pub(crate) rich_lines: Option<Vec<Vec<TrendlineRichRun>>>,
-    /// Default font size in half-points.
-    pub(crate) size: i64,
+    /// Default font size.
+    pub(crate) size: Length,
     /// Default font face.
     pub(crate) font: FontRef,
     /// Default bold flag.
@@ -167,7 +168,7 @@ enum StrokeMarkup {
 
 struct TrendlineLabelMarkup {
     rich_lines: Option<Vec<Vec<TrendlineRichRun>>>,
-    size: Option<i64>,
+    size: Option<Length>,
     font: Option<FontRef>,
     bold: Option<bool>,
     italic: Option<bool>,
@@ -447,7 +448,7 @@ fn push_split_rich_run(
         .and_then(|r| doc.attribute(r, None, "sz"))
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|&s| s > 0)
-        .map(|s| s * HALF_POINTS_PER_POINT / PERCENT);
+        .map(size_of_hundredths);
     let bold = rpr
         .and_then(|r| doc.attribute(r, None, "b"))
         .map(f_office_drawingml::boolean);

@@ -115,7 +115,8 @@ pub struct RunProps {
     pub italic: Option<bool>,
     /// Font size in half-points.
     pub size: Option<i64>,
-    /// Exact font size when finer than half-points (e.g. chart titles scaled by `1.2 * S`).
+    /// The exact font size of chart text, which its markup writes in hundredths of a point
+    /// ([`Self::of_size`]).
     pub(crate) exact_size: Option<Length>,
     /// Text color.
     pub color: Option<Color>,
@@ -1568,6 +1569,22 @@ impl RunProps {
             *dst = src.to_ascii_lowercase();
         }
         key
+    }
+
+    /// The properties of chart text of the exact size `size` and nothing else
+    /// ([`Self::set_exact_size`]).
+    pub(crate) fn of_size(size: Length) -> Self {
+        let mut props = Self::default();
+        props.set_exact_size(size);
+        props
+    }
+
+    /// Gives the run the exact size `size`, and with it the whole half-points of that size,
+    /// rounded down, for what counts in half-points, such as the smallest kerned size. A size of
+    /// 0 or below leaves Word's default size, as [`Self::drawn_half_points`] does.
+    pub(crate) fn set_exact_size(&mut self, size: Length) {
+        self.size = Some(size.units() / Length::UNITS_PER_HALF_POINT);
+        self.exact_size = (size > Length::ZERO).then_some(size);
     }
 
     /// The font size in half-points at which the run draws: its size, or Word's default size

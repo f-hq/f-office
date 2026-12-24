@@ -46,6 +46,11 @@ use f_office_drawingml::theme::ShapeTheme;
 use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::Length;
 
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
+
 /// A red outline of one point's width with the join `join`, dashed or not.
 fn red_outline(join: LineJoin, dashed: bool) -> SliceOutline {
     let red = Rgb { r: 255, g: 0, b: 0 };
@@ -922,7 +927,7 @@ fn shows_a_chart_in_its_display_units_only_where_the_target_divides_them() {
 /// A unit label in the theme's minor face at 10 pt, bold, that stands at the top of the axis.
 fn unit_label() -> Box<crate::chart::AxisTitle> {
     Box::new(crate::chart::AxisTitle {
-        size: 20,
+        size: half_points(20),
         text: crate::chart::TitleText {
             kern: 0,
             lines: vec!["Millions".to_owned()],

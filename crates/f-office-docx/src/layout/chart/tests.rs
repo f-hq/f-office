@@ -25,6 +25,11 @@ use crate::props::FontRef;
 use crate::quirks::ChartDisplayUnits;
 use crate::quirks::{ChartAxisOrder, ChartAxisRoom, ChartDataLabels, ChartPlotArea};
 
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
+
 /// A chart of two series in two categories, with the file's `gap` and `overlap`.
 fn columns(gap: i64, overlap: i64) -> Columns {
     let one = Series {
@@ -49,8 +54,7 @@ fn columns(gap: i64, overlap: i64) -> Columns {
         },
         Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -329,8 +333,7 @@ fn named_columns() -> Columns {
 fn moves_the_plot_area_with_a_legend_at_the_top_and_the_title_on_font_lines() {
     let title = Some(Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -391,8 +394,7 @@ fn keeps_no_band_below_the_plot_area_when_the_category_labels_stand_inside_on_fo
 fn takes_the_room_of_a_legend_at_a_side_on_font_lines() {
     let title = Some(Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -505,8 +507,7 @@ fn says_whether_a_drawn_chart_holds_all_of_its_text() {
     let titled = Columns {
         title: Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -840,7 +841,7 @@ fn gives_dashed_line_keys_a_wider_area_and_caps_a_keys_marker_below_the_legends_
         (48, 14),
     ] {
         let chart = Columns {
-            legend_size: half_points,
+            legend_size: self::half_points(half_points),
             ..lines_of(vec![marked.clone(); 2])
         };
         let (items, _) = font_line_items(&chart);
@@ -1010,8 +1011,7 @@ fn centers_the_rows_of_a_legend_at_the_right_in_its_area_below_the_title() {
     let chart = Columns {
         title: Some(Title {
             lines: 1,
-            size: 28,
-            exact_size: None,
+            size: half_points(28),
             font: crate::props::FontRef::MinorLatin,
             text: None,
             corner: None,
@@ -1034,7 +1034,7 @@ fn centers_the_rows_of_a_legend_at_the_right_in_its_area_below_the_title() {
     let mut title_line = None;
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
-        |layout| title_line = layout.chart_line(&chart, 28),
+        |layout| title_line = layout.chart_line(&chart, half_points(28)),
     );
     let area_top = title_line.unwrap() + points(9);
     let twice = keys[0].1 + keys[1].1 - (area_top + points(252));
@@ -1096,7 +1096,7 @@ fn a_deleted_value_axis_takes_its_units_from_the_chart_text() {
         ..shown.clone()
     };
     let large_text = Columns {
-        text_size: 28,
+        text_size: half_points(28),
         ..deleted.clone()
     };
     let low_box = Columns {
@@ -1119,7 +1119,7 @@ fn a_deleted_value_axis_takes_its_units_from_the_chart_text() {
         ..shown.clone()
     };
     let unlabeled_large = Columns {
-        value_label_size: 40,
+        value_label_size: half_points(40),
         ..unlabeled.clone()
     };
     let charts = [
@@ -1174,15 +1174,14 @@ fn absent_value_labels_take_no_half_line_at_the_top() {
             value_labels: ValueLabels::Deleted,
             ..AxisForms::default()
         },
-        label_size: size,
-        value_label_size: size,
+        label_size: half_points(size),
+        value_label_size: half_points(size),
         title,
         ..drawn_text_columns()
     };
     let title = Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: None,
         corner: None,
@@ -1199,11 +1198,11 @@ fn absent_value_labels_take_no_half_line_at_the_top() {
     };
     let shown_large = Columns {
         axis_forms: AxisForms::default(),
-        value_label_size: 18,
+        value_label_size: half_points(18),
         ..large.clone()
     };
     let shown_large_values = Columns {
-        value_label_size: 40,
+        value_label_size: half_points(40),
         ..shown_large.clone()
     };
     let titled_small = deleted(18, Some(title.clone()));
@@ -1296,8 +1295,8 @@ fn counts_the_units_in_a_plot_area_of_the_value_labels_lines() {
             value_labels,
             ..AxisForms::default()
         },
-        label_size: category,
-        value_label_size: value,
+        label_size: half_points(category),
+        value_label_size: half_points(value),
         ..drawn_text_columns()
     };
     let charts: Vec<Columns> = [
@@ -1541,7 +1540,7 @@ fn labelled_columns(first: Decimal, (top, bottom): (Length, Length)) -> Columns 
         series.labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: crate::chart::DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -1715,8 +1714,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
     };
     let title = |lines: &[&str]| Title {
         lines: lines.len(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(text(lines)),
         corner: None,
@@ -1734,7 +1732,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
         |layout| {
             let face = layout
                 .shaper
-                .face(&super::chart_props(&chart, 28), true)
+                .face(&super::chart_props(&chart, half_points(28)), true)
                 .and_then(|face| layout.shaper.faces().get(face).copied())
                 .unwrap();
             let (line, descent) = (face.line_height(), face.win_line() - face.win_top());
@@ -1755,7 +1753,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
             assert_eq!(runs[1].glyphs[0].y, first + line * 2);
             for (run, shown) in runs.iter().zip(["Ab", "Wide"]) {
                 let width = layout
-                    .chart_text(&super::chart_props(&chart, 28), shown)
+                    .chart_text(&super::chart_props(&chart, half_points(28)), shown)
                     .unwrap()
                     .width();
                 let middle = (frame.left + frame.right).div_toward_zero(2);
@@ -1784,7 +1782,7 @@ fn chart_text_draws_right_to_left_words_joined_in_the_chart_text_order() {
         &crate::layout::testing::LamAlef,
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::category_props(&chart, 20);
+            let props = super::category_props(&chart, half_points(20));
             let drawn = |layout: &mut crate::layout::Layout<'_>, text: &str| {
                 let shaped = layout.chart_text(&props, text).unwrap();
                 let glyphs: usize = shaped.runs.iter().map(|run| run.glyphs.len()).sum();
@@ -1829,12 +1827,17 @@ fn draws_chart_text_in_its_capitals() {
                 let shaped = layout.chart_text(&props, text).unwrap();
                 (shaped.plain_text(), shaped.width())
             };
-            let (capitals, kerned) = drawn(&super::category_props(&chart, 20), "Nova 15");
+            let (capitals, kerned) =
+                drawn(&super::category_props(&chart, half_points(20)), "Nova 15");
             assert_eq!(capitals, "NOVA 15");
             // The value axis' labels keep their letters, and capitals take their own room.
-            let (letters, unkerned) = drawn(&super::chart_props(&chart, 20), "Nova 15");
+            let (letters, unkerned) =
+                drawn(&super::chart_props(&chart, half_points(20)), "Nova 15");
             assert_eq!(letters, "Nova 15");
-            assert_eq!(drawn(&super::chart_props(&chart, 20), "NOVA 15").1, kerned);
+            assert_eq!(
+                drawn(&super::chart_props(&chart, half_points(20)), "NOVA 15").1,
+                kerned
+            );
             assert_ne!(kerned, unkerned);
             assert_eq!(drawn(&legend_props(&chart), "Sales").0, "SALES");
         },
@@ -1855,14 +1858,14 @@ fn draws_chart_small_capitals_at_four_fifths_of_the_size_with_full_spaces() {
             let mut width = |props: &crate::props::RunProps| {
                 layout.chart_text(props, "A b").map(|text| text.width())
             };
-            let small = width(&super::category_props(&chart, 18));
+            let small = width(&super::category_props(&chart, half_points(18)));
             assert_eq!(
                 small,
                 Some(Length::from_units(126 * Length::UNITS_PER_POINT / 10))
             );
             let body = crate::props::RunProps {
                 small_caps: Some(true),
-                ..super::chart_props(&chart, 18)
+                ..super::chart_props(&chart, half_points(18))
             };
             assert_eq!(
                 width(&body),
@@ -1888,9 +1891,9 @@ fn tall_complex_columns() -> Columns {
         category_names: Some(vec!["One".to_owned(), "Two".to_owned()]),
         category_complex_font: Some(FontRef::Name(TALL.family.to_owned())),
         legend_complex_font: Some(FontRef::Name(TALL.family.to_owned())),
-        label_size: 20,
-        legend_size: 20,
-        value_label_size: 20,
+        label_size: half_points(20),
+        legend_size: half_points(20),
+        value_label_size: half_points(20),
         ..named_columns()
     }
 }
@@ -1913,7 +1916,7 @@ fn takes_the_heights_of_arabic_or_hebrew_chart_text_from_the_faces_that_draw_it(
         &TALL,
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::category_props(&chart, 20);
+            let props = super::category_props(&chart, half_points(20));
             let mut heights = |text: &str| layout.chart_text(&props, text).unwrap().heights;
             let tall = Some(TextHeights {
                 top: points(10),
@@ -1997,8 +2000,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
     use crate::chart::{ComplexText, TitleText};
     let title = |line: &str| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2086,7 +2088,7 @@ fn chart_text_steps_a_kerned_run_by_its_pair_kerning() {
             let mut width = |kern| {
                 let props = crate::props::RunProps {
                     kern: Some(kern),
-                    ..super::chart_props(&chart, 28)
+                    ..super::chart_props(&chart, half_points(28))
                 };
                 layout
                     .chart_text(&props, "AVATAR To")
@@ -2113,8 +2115,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
     };
     let title = |x| Title {
         lines: 2,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2140,7 +2141,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let face = layout
                 .shaper
                 .face(&props, true)
@@ -2180,8 +2181,7 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
     use crate::params::{CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE};
     let title = |line: &str| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: crate::props::FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -2201,7 +2201,7 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let two = layout.chart_text(&props, "Ab Cd").unwrap().width();
             let three = layout.chart_text(&props, "Ab Cd Ef").unwrap().width();
             // A frame whose share, less the inset, holds the first two words and not the third.
@@ -2280,8 +2280,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
 
     let make_title = |lines: &[&str]| Title {
         lines: lines.len(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(plain_title_text(lines)),
         corner: None,
@@ -2304,7 +2303,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let props = super::chart_props(&chart, 28);
+            let props = super::chart_props(&chart, half_points(28));
             let frame = frame_for(layout.chart_text(&props, "Ab Cd").unwrap().width());
             let wider = frame_for(layout.chart_text(&props, "Ab  Cd").unwrap().width());
             // Double spaces: dropped at the line break when they exceed `limit`, kept when they fit.
@@ -2371,8 +2370,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     let run = |text: &str, size: i64, bold: bool| TitleRun {
         kern: 0,
         text: text.to_owned(),
-        size,
-        exact_size: None,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         complex: crate::chart::ComplexText::default(),
         bold,
@@ -2381,10 +2379,9 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         fill: None,
         baseline: 0,
     };
-    let para = |runs: Vec<TitleRun>, default_size: i64| TitleParagraph {
+    let para = |runs: Vec<TitleRun>, size: i64| TitleParagraph {
         runs,
-        default_size,
-        default_exact_size: None,
+        default_size: half_points(size),
     };
     let text = |lines: &[&str], styled: Vec<TitleParagraph>| TitleText {
         bold: true,
@@ -2393,8 +2390,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     };
     let styled_title = Title {
         lines: 2,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(text(
             &["Before after", "Sub"],
@@ -2416,7 +2412,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     let mut chart = columns(219, -27);
     chart.axis_titles = AxisTitles::Drawn {
         value: Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: text(
                 &["Sales (US$)"],
                 vec![para(
@@ -2429,7 +2425,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
             overlay: false,
         })),
         category: Some(Box::new(AxisTitle {
-            size: 24,
+            size: half_points(24),
             text: text(
                 &["Top", "Bot"],
                 vec![
@@ -2451,8 +2447,8 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let h18 = layout.chart_line(&chart, 36).unwrap();
-            let h10 = layout.chart_line(&chart, 20).unwrap();
+            let h18 = layout.chart_line(&chart, half_points(36)).unwrap();
+            let h10 = layout.chart_line(&chart, half_points(20)).unwrap();
             let block = layout
                 .title_block_height(&styled_title, &chart.font, frame)
                 .unwrap();
@@ -2460,7 +2456,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
             assert_eq!(layout.chart_title(&styled_title, frame).unwrap().len(), 4);
             let (left_room, bottom_room) = layout.axis_title_rooms(&chart).unwrap();
             assert!(left_room > h10);
-            assert!(bottom_room > layout.chart_line(&chart, 24).unwrap());
+            assert!(bottom_room > layout.chart_line(&chart, half_points(24)).unwrap());
         },
     );
 }
@@ -3204,7 +3200,7 @@ fn centers_the_data_labels_of_horizontal_bars_on_their_bars_and_keeps_the_gap_be
         chart.series[0].labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: crate::chart::DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -4540,7 +4536,7 @@ fn axis_title_charts() -> (Columns, Columns, Columns) {
     use crate::chart::{AxisTitle, AxisTitles, TitleAlong, TitleText};
     let title = |line: &str| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![line.to_owned()],
@@ -4603,7 +4599,9 @@ fn axis_title_layout(fonts: &dyn crate::Fonts) -> AxisTitleLayout {
             };
             let plots = [plot(&plain), plot(&titled)];
             let axis = ValueAxis::of(&titled).unwrap();
-            let lines = layout.lines_of(&super::chart_props(&plain, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&plain, half_points(20)))
+                .unwrap();
             let items = layout
                 .axis_title_items(&titled, (&axis, plots[1]), frame)
                 .unwrap();
@@ -4720,7 +4718,7 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
     let (plain, _, _) = axis_title_charts();
     let make = |lines: &[&str]| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: lines.iter().map(|s| (*s).to_owned()).collect(),
@@ -4754,7 +4752,9 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
             let items = layout
                 .axis_title_items(&multi, (&axis, after), frame)
                 .unwrap();
-            let lines = layout.lines_of(&super::chart_props(&plain, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&plain, half_points(20)))
+                .unwrap();
             result = Some((before, after, lines, items));
         },
     );
@@ -5098,7 +5098,7 @@ fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
     use crate::params::CHART_TITLE_CORNER_TOP;
     let title = |text: &str| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![text.to_owned()],
@@ -5146,7 +5146,9 @@ fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
                 let items = layout
                     .axis_title_items(&chart, (&axis, plot), frame)
                     .unwrap();
-                let lines = layout.lines_of(&super::chart_props(&chart, 20)).unwrap();
+                let lines = layout
+                    .lines_of(&super::chart_props(&chart, half_points(20)))
+                    .unwrap();
                 let [Item::Glyphs(value), Item::Glyphs(category)] = &items[..] else {
                     panic!("expected two axis title glyph runs");
                 };
@@ -5175,7 +5177,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     let corner = |x, y| LayoutCorner::edge(decimal(x), decimal(y));
     let mk = |text: &str, c| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![text.to_owned()],
@@ -5227,7 +5229,9 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             let items = layout
                 .axis_title_items(&chart, (&axis, plot), frame)
                 .unwrap();
-            let lines = layout.lines_of(&super::chart_props(&chart, 20)).unwrap();
+            let lines = layout
+                .lines_of(&super::chart_props(&chart, half_points(20)))
+                .unwrap();
             let (left_x, _) = super::layout_corner(frame, vc).unwrap();
             let (cat_x, cat_y) = super::layout_corner(frame, cc).unwrap();
             let [Item::Glyphs(v), Item::Glyphs(c)] = &items[..] else {
@@ -5340,7 +5344,7 @@ fn bar_data_label_values(position: crate::chart::DataLabelPosition, size: i64) -
     SeriesLabels::Values(Box::new(DataLabelText {
         position,
         turn: crate::chart::DataLabelTurn::None,
-        size,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -5619,7 +5623,7 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
         labels: SeriesLabels::Values(Box::new(DataLabelText {
             position: DataLabelPosition::Center,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -5750,7 +5754,7 @@ fn outside_end_values_text() -> DataLabelText {
     DataLabelText {
         position: DataLabelPosition::OutsideEnd,
         turn: crate::chart::DataLabelTurn::None,
-        size: 18,
+        size: half_points(18),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -5896,7 +5900,7 @@ fn lays_out_and_paints_chart_data_table_borders_keys_and_cells() {
                     points(1),
                 )),
             ),
-            text_size: 18,
+            text_size: half_points(18),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -5991,7 +5995,7 @@ fn places_manual_inner_data_table_and_clamps_narrow_left_margin() {
                     points(1),
                 )),
             ),
-            text_size: 18,
+            text_size: half_points(18),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -6161,7 +6165,7 @@ fn places_manual_3d_columns_in_their_layout_box_with_automatic_right_legend() {
 fn manual_category_columns(inner: bool, h: &str, cats: &[&str]) -> Columns {
     Columns {
         legend: None,
-        label_size: 18,
+        label_size: half_points(18),
         plot_place: PlotPlace::Manual(PlotLayout {
             inner,
             edges: LayoutBox::edge(
@@ -6427,7 +6431,7 @@ fn puts_the_ascent_of_a_label_on_dots_and_keeps_the_start_of_its_line() {
         |layout| {
             for size in [15, 17, 19, 21] {
                 let chart = Columns {
-                    label_size: size,
+                    label_size: half_points(size),
                     ..columns(219, -27)
                 };
                 let lines = layout.label_lines(&chart).unwrap();
@@ -6825,8 +6829,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     };
     let mk_title = |overlay| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: FontRef::MinorLatin,
         text: Some(title_text("Overlay")),
         corner: None,
@@ -6834,7 +6837,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
     };
     let mk_axis = |overlay| {
         Some(Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: title_text("Axis"),
             corner: None,
             along: TitleAlong::Middle,
@@ -7403,7 +7406,7 @@ fn pie_value_label(position: crate::chart::DataLabelPosition) -> DataLabelText {
     DataLabelText {
         position,
         turn: crate::chart::DataLabelTurn::None,
-        size: 20,
+        size: half_points(20),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -8368,7 +8371,7 @@ fn applies_per_entry_legend_txpr_color_and_max_size_scaling() {
                 index: 0,
                 deleted: false,
                 style: Some(LegendEntryStyle {
-                    size: Some(24),
+                    size: Some(half_points(24)),
                     bold: Some(true),
                     italic: None,
                     caps: None,
@@ -8543,7 +8546,7 @@ fn secondary_title(
 ) -> crate::chart::SecondaryAxisTitle {
     crate::chart::SecondaryAxisTitle {
         title: crate::chart::AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: crate::chart::TitleText {
                 kern: 0,
                 lines: lines.iter().map(|s| (*s).into()).collect(),
@@ -8683,14 +8686,36 @@ fn keeps_right_legend_outside_secondary_axis_title_and_places_manual_corner() {
 }
 
 #[test]
+fn measures_labels_at_the_size_as_written() {
+    // 8.75 pt lies between the half points 8.5 and 9.
+    let size = Length::from_units(875 * (Length::UNITS_PER_POINT / 100));
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut width = |size: Length| {
+                let chart = Columns {
+                    label_size: size,
+                    ..columns(219, -27)
+                };
+                let props = super::category_props(&chart, chart.label_size);
+                let lines = layout.label_lines(&chart).unwrap();
+                assert_eq!(lines.size, size);
+                layout.chart_text(&props, "Mmmm").unwrap().width()
+            };
+            let (below, own, above) = (width(half_points(17)), width(size), width(points(9)));
+            assert!(below < own && own < above, "{below:?} {own:?} {above:?}");
+        },
+    );
+}
+
+#[test]
 fn sizes_chart_title_at_sub_half_point_exact_length() {
     use crate::chart::TitleText;
 
     let exact_14_4 = Length::from_units(1440 * 254);
-    let make = |size: i64, exact_size: Option<Length>| Title {
+    let make = |size: Length| Title {
         lines: 1,
         size,
-        exact_size,
         font: FontRef::MinorLatin,
         text: Some(TitleText {
             kern: 0,
@@ -8706,9 +8731,9 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
         corner: None,
         overlay: false,
     };
-    let t14 = make(28, None);
-    let t14_4 = make(29, Some(exact_14_4));
-    let t14_5 = make(29, None);
+    let t14 = make(half_points(28));
+    let t14_4 = make(exact_14_4);
+    let t14_5 = make(half_points(29));
     let frame = axis_title_frame();
 
     let mut out = None;
@@ -9528,7 +9553,7 @@ fn draws_stacked_and_percent_area_charts_with_data_labels() {
         series.labels = SeriesLabels::Values(Box::new(DataLabelText {
             position: DataLabelPosition::Default,
             turn: crate::chart::DataLabelTurn::None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -10261,7 +10286,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
         chart.legend_overlay = overlay;
         chart.axis_titles = AxisTitles::Drawn {
             value: Some(Box::new(AxisTitle {
-                size: 20,
+                size: half_points(20),
                 text: TitleText {
                     kern: 0,
                     lines: vec!["Revenue".to_owned()],
@@ -10358,7 +10383,7 @@ fn paints_3d_column_data_table_on_front_and_reverses_stacked_rows() {
             },
             keys: true,
             border: ShapeLook::plain(Geometry::Line, None, Some((border_rgb, points(1)))),
-            text_size: 20,
+            text_size: half_points(20),
             text_font: crate::props::FontRef::MinorLatin,
             text_fill: None,
             bold: false,
@@ -10745,7 +10770,7 @@ fn draws_coexisting_primary_and_secondary_display_unit_labels() {
     use crate::quirks::ChartUnitLabel;
     let make_label = |text: &str, along: TitleAlong| {
         Box::new(AxisTitle {
-            size: 20,
+            size: half_points(20),
             text: TitleText {
                 kern: 0,
                 lines: vec![text.to_owned()],
@@ -10840,7 +10865,7 @@ fn wrapped_data_table_items(group: ChartGroup, categories: Vec<String>) -> Vec<I
         },
         keys: true,
         border: ShapeLook::plain(Geometry::Line, None, Some((Rgb::BLACK, points(1)))),
-        text_size: 18,
+        text_size: half_points(18),
         text_font: crate::props::FontRef::MinorLatin,
         text_fill: None,
         bold: false,
@@ -12520,7 +12545,7 @@ fn scales_auto_axis_for_polynomial_trendline_and_places_auto_and_manual_labels()
         disp_rsqr: true,
         label: Some(TrendlineLabel {
             rich_lines: None,
-            size: 18,
+            size: half_points(18),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -12665,8 +12690,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
     let tall_font = FontRef::Name(TALL.family.to_owned());
     let plain_title = |font: FontRef, styled_lines: Option<Vec<TitleParagraph>>| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: font.clone(),
         text: Some(TitleText {
             kern: 0,
@@ -12684,8 +12708,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
     };
     let make_run = |text: &str, font: FontRef| TitleRun {
         text: text.to_owned(),
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         kern: 0,
         bold: false,
         italic: false,
@@ -12700,8 +12723,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
             make_run("Base ", FontRef::MinorLatin),
             make_run("Tall", tall_font.clone()),
         ],
-        default_size: 28,
-        default_exact_size: None,
+        default_size: half_points(28),
     };
 
     let base_chart = tall_complex_columns();
@@ -13123,7 +13145,7 @@ fn doughnut_percent_labels() -> SeriesLabels {
     SeriesLabels::Values(Box::new(DataLabelText {
         position: DataLabelPosition::Default,
         turn: DataLabelTurn::None,
-        size: 18,
+        size: half_points(18),
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
@@ -13453,7 +13475,7 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
         },
         keys: true,
         text_font: chart.font.clone(),
-        text_size: 20,
+        text_size: half_points(20),
         bold: false,
         italic: false,
         caps: crate::chart::TextCaps::None,
@@ -13497,8 +13519,7 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
     // Factor-mode title shifts relative to automatic title top & center.
     let make_title = |corner| Title {
         lines: 1,
-        size: 28,
-        exact_size: None,
+        size: half_points(28),
         font: chart.font.clone(),
         text: Some(TitleText {
             lines: vec!["Factor Title".to_owned()],
@@ -13616,7 +13637,7 @@ fn trendline_dash_widens_legend_keys_and_auto_label_clamps_to_plot() {
         disp_rsqr: true,
         label: Some(TrendlineLabel {
             rich_lines: None,
-            size: 20,
+            size: half_points(20),
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
@@ -13910,7 +13931,7 @@ fn lays_out_negative_x_scatter_charts() {
             labels: SeriesLabels::Values(Box::new(DataLabelText {
                 position: DataLabelPosition::Top,
                 turn: DataLabelTurn::None,
-                size: 18,
+                size: half_points(18),
                 font: FontRef::MinorLatin,
                 bold: false,
                 italic: false,
@@ -14015,7 +14036,7 @@ fn lays_out_2d_bubble_charts() {
             labels: SeriesLabels::Values(Box::new(DataLabelText {
                 position: DataLabelPosition::Top,
                 turn: DataLabelTurn::None,
-                size: 18,
+                size: half_points(18),
                 font: FontRef::MinorLatin,
                 bold: false,
                 italic: false,
@@ -14697,8 +14718,7 @@ fn draws_3d_perspective_axis_paths_and_serax_ticks() {
 fn baseline_title_run(text: &str, size: i64, baseline: i64) -> crate::chart::TitleRun {
     crate::chart::TitleRun {
         text: text.to_owned(),
-        size,
-        exact_size: None,
+        size: half_points(size),
         font: FontRef::MinorLatin,
         complex: crate::chart::ComplexText::default(),
         bold: false,
@@ -14716,10 +14736,9 @@ fn baseline_title_text(
 ) -> crate::chart::TitleText {
     let styled = runs_per_line
         .into_iter()
-        .map(|(default_size, runs)| crate::chart::TitleParagraph {
+        .map(|(size, runs)| crate::chart::TitleParagraph {
             runs,
-            default_size,
-            default_exact_size: None,
+            default_size: half_points(size),
         })
         .collect();
     crate::chart::TitleText {
@@ -14733,8 +14752,7 @@ fn baseline_title_text(
 fn lays_out_chart_title_baseline_shifts_and_script_scale() {
     let base_title = Title {
         lines: 2,
-        size: 36,
-        exact_size: None,
+        size: half_points(36),
         font: FontRef::MinorLatin,
         text: Some(baseline_title_text(
             &["CO2m3", "SUP"],
@@ -14764,7 +14782,7 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let h18 = layout.chart_line(&chart, 36).unwrap();
+            let h18 = layout.chart_line(&chart, half_points(36)).unwrap();
             let block = layout
                 .title_block_height(&base_title, &chart.font, frame)
                 .unwrap();
@@ -14803,7 +14821,7 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
             super::title::title_text_looks(
                 base_title.text.as_ref().unwrap(),
                 &base_title.font,
-                (base_title.size, base_title.exact_size),
+                base_title.size,
                 &mut |props, txt| {
                     if txt.is_some() {
                         visited.push(props.exact_size);
@@ -14817,7 +14835,7 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
 
 fn baseline_axis_title(label: &str, runs: Vec<crate::chart::TitleRun>) -> crate::chart::AxisTitle {
     crate::chart::AxisTitle {
-        size: 20,
+        size: half_points(20),
         text: baseline_title_text(&[label], vec![(20, runs)]),
         corner: None,
         along: crate::chart::TitleAlong::Middle,
@@ -14831,7 +14849,7 @@ fn baseline_secondary_axis(
     Box::new(crate::chart::SecondaryValueAxis {
         scale: crate::chart::SetScale::default(),
         format: crate::chart::LabelFormat::all_digits(),
-        label_size: 18,
+        label_size: half_points(18),
         font: FontRef::MinorLatin,
         style: crate::chart::AxisTextStyle::default(),
         label_fill: None,

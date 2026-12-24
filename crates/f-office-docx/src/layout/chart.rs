@@ -3273,8 +3273,8 @@ impl Layout<'_> {
             return None;
         }
         let title = chart.title.as_ref().filter(|title| !title.overlay)?;
-        let size = Length::from_half_points(chart.label_size)?;
-        let value_size = Length::from_half_points(chart.value_label_size)?;
+        let size = chart.label_size;
+        let value_size = chart.value_label_size;
         let widest = self.widest_label(chart, axis)?;
         let left = frame.left
             + CHART_VALUE_LABEL_LEFT
@@ -4023,7 +4023,7 @@ impl Layout<'_> {
         (format, font, size, style): (
             &LabelFormat,
             &crate::props::FontRef,
-            i64,
+            Length,
             crate::chart::AxisTextStyle,
         ),
     ) -> Option<Length> {
@@ -5512,8 +5512,8 @@ impl Layout<'_> {
         glyphs.iter().map(|g| g.advance).sum()
     }
 
-    /// The single line height of the chart's font at `size` half-points.
-    fn chart_line(&mut self, chart: &Columns, size: i64) -> Option<Length> {
+    /// The single line height of the chart's font at the size `size`.
+    fn chart_line(&mut self, chart: &Columns, size: Length) -> Option<Length> {
         self.line_of(&chart_props(chart, size))
     }
 
@@ -5593,8 +5593,8 @@ impl Layout<'_> {
         let max_size = legend::legend_entries(chart)
             .into_iter()
             .filter_map(|entry| entry.style.and_then(|s| s.size))
-            .fold(chart.legend_size, i64::max);
-        props.size = Some(max_size);
+            .fold(chart.legend_size, Length::max);
+        props.set_exact_size(max_size);
         self.lines_of(&props)
     }
 
@@ -5858,7 +5858,7 @@ pub(super) fn legend_entry_props(
         return props;
     };
     if let Some(size) = style.size {
-        props.size = Some(size);
+        props.set_exact_size(size);
     }
     if let Some(bold) = style.bold {
         props.bold = bold.then_some(true);
@@ -5876,14 +5876,14 @@ pub(super) fn legend_entry_props(
     props
 }
 
-/// The run properties of the value axis' text at `size` half-points.
-fn chart_props(chart: &Columns, size: i64) -> RunProps {
+/// The run properties of the value axis' text at the size `size`.
+fn chart_props(chart: &Columns, size: Length) -> RunProps {
     styled_props(&chart.font, size, chart.axis_styles.value)
 }
 
-/// The run properties of the category axis' (or scatter x-axis') text at `size` half-points,
+/// The run properties of the category axis' (or scatter x-axis') text at the size `size`,
 /// with the face of its complex script text.
-fn category_props(chart: &Columns, size: i64) -> RunProps {
+fn category_props(chart: &Columns, size: Length) -> RunProps {
     RunProps {
         font_cs: chart.category_complex_font.clone().map(Box::new),
         ..styled_props(chart.category_font(), size, chart.axis_styles.category)
@@ -5951,17 +5951,19 @@ fn title_looks(chart: &Columns, each: &mut dyn FnMut(&RunProps, Option<&str>)) {
                 RunProps {
                     font_ascii: Some(title.font.clone()),
                     font_hansi: Some(title.font.clone()),
-                    exact_size: Some(title.size_length()),
-                    ..RunProps::default()
+                    ..RunProps::of_size(title.size)
                 }
             } else {
-                styled_props(&chart.font, 0, crate::chart::AxisTextStyle::default())
+                styled_props(
+                    &chart.font,
+                    Length::ZERO,
+                    crate::chart::AxisTextStyle::default(),
+                )
             };
             each(&line, None);
         }
         if let Some(text) = &title.text {
-            let size = (title.size, title.exact_size);
-            title::title_text_looks(text, &title.font, size, each);
+            title::title_text_looks(text, &title.font, title.size, each);
         }
     }
     if let AxisTitles::Drawn { value, category } = &chart.axis_titles {
@@ -6062,23 +6064,22 @@ fn written_looks(
     }
 }
 
-/// Run properties with `font`, `size` half-points, and axis emphasis and capitals `style`.
+/// Run properties with `font`, the size `size`, and axis emphasis and capitals `style`.
 fn styled_props(
     font: &crate::props::FontRef,
-    size: i64,
+    size: Length,
     style: crate::chart::AxisTextStyle,
 ) -> RunProps {
     let (caps, small_caps, small_caps_form) = style.caps.run_caps();
     RunProps {
         font_ascii: Some(font.clone()),
         font_hansi: Some(font.clone()),
-        size: Some(size),
         bold: style.bold.then_some(true),
         italic: style.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
-        ..RunProps::default()
+        ..RunProps::of_size(size)
     }
 }
 

@@ -2307,12 +2307,11 @@ pub(super) fn data_label_props(labels: &DataLabelText) -> RunProps {
     RunProps {
         font_ascii: Some(labels.font.clone()),
         font_hansi: Some(labels.font.clone()),
-        size: Some(labels.size),
         bold: labels.bold.then_some(true),
         italic: labels.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
-        ..RunProps::default()
+        ..RunProps::of_size(labels.size)
     }
 }

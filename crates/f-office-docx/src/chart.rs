@@ -9,7 +9,7 @@ use f_office_drawingml::effect::{OuterShadow, ShapeBevel};
 use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
-use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, QUARTER_TURN, TENTHS, THOUSANDTHS};
+use f_office_units::scale::{PERCENT, QUARTER_TURN, TENTHS, THOUSANDTHS};
 use f_office_units::{Edges, Length};
 use f_office_warnings::{Warned, Warnings};
 use f_office_xml::enumeration::{Values, own};
@@ -208,18 +208,18 @@ pub struct Columns {
     /// Whether the legend overlays the plot area (`c:overlay val="1"`), reserving no room from an
     /// automatic plot area.
     pub legend_overlay: bool,
-    /// The size of the category axis' labels, in half-points: the size that their own text
+    /// The size of the category axis' labels: the size that their own text
     /// sets, else the chart text's ([`ChartText`]).
-    pub label_size: i64,
-    /// The size of the legend's entries, in half-points: the size that the legend's own text
+    pub label_size: Length,
+    /// The size of the legend's entries: the size that the legend's own text
     /// sets, else the chart text's.
-    pub legend_size: i64,
-    /// The size of the value axis' labels, in half-points: the size that their own text sets,
+    pub legend_size: Length,
+    /// The size of the value axis' labels: the size that their own text sets,
     /// else the chart text's; [`Self::label_size`] when the value axis is deleted.
-    pub value_label_size: i64,
-    /// The size of the chart text ([`ChartText`], `c:txPr` of `c:chartSpace`), in half-points:
-    /// the size that it sets, else 10 pt.
-    pub text_size: i64,
+    pub value_label_size: Length,
+    /// The size of the chart text ([`ChartText`], `c:txPr` of `c:chartSpace`): the
+    /// size that it sets, else 10 pt.
+    pub text_size: Length,
     /// The font of the chart text: the face that it names, else the theme's body font.
     pub text_font: FontRef,
     /// The font of the value axis' labels (`a:latin` of their `a:defRPr`), the theme's body font
@@ -563,8 +563,8 @@ pub struct DataTable {
     pub keys: bool,
     /// Border line look (`c:spPr`, defaulting to the chart style's line look).
     pub border: ShapeLook,
-    /// Text size in half-points (`c:txPr`, defaulting to the chart text size).
-    pub text_size: i64,
+    /// Text size (`c:txPr`, defaulting to the chart text size).
+    pub text_size: Length,
     /// Text font (`c:txPr`, defaulting to the chart text font).
     pub text_font: FontRef,
     /// Text fill color (`c:txPr`), or `None` for automatic black.
@@ -584,8 +584,8 @@ pub struct SecondaryValueAxis {
     pub scale: SetScale,
     /// Label format of the secondary right value axis.
     pub format: LabelFormat,
-    /// Label size in half-points.
-    pub label_size: i64,
+    /// Label size.
+    pub label_size: Length,
     /// Label font of the secondary right value axis.
     pub font: FontRef,
     /// Bold and italic emphasis of the secondary right value axis' labels.
@@ -850,8 +850,8 @@ impl AxisTitles {
 /// at the corner of a manual layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AxisTitle {
-    /// The size, in half-points.
-    pub size: i64,
+    /// The size.
+    pub size: Length,
     /// The text: its one line ([`TitleText::lines`]), font, bold, italic and fill.
     pub text: TitleText,
     /// The top-left corner of a manual layout in the edge mode (`c:manualLayout`), or `None` for
@@ -1508,8 +1508,8 @@ const MARKER_SYMBOLS: &Values<SymbolCase> = &Values::new(&[
 /// Per-entry `<c:txPr>` overrides for a single `<c:legendEntry>` (ECMA-376 Part 1, 21.2.2.92).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LegendEntryStyle {
-    /// Font size in half-points (`a:defRPr/@sz`), if explicitly set.
-    pub size: Option<i64>,
+    /// Font size (`a:defRPr/@sz`), if explicitly set.
+    pub size: Option<Length>,
     /// Bold flag (`a:defRPr/@b`), if explicitly set.
     pub bold: Option<bool>,
     /// Italic flag (`a:defRPr/@i`), if explicitly set.
@@ -2067,7 +2067,7 @@ enum MarkupPointLabel {
 struct MarkupPointSpec {
     position: DataLabelPosition,
     turn: DataLabelTurn,
-    size: Option<i64>,
+    size: Option<Length>,
     font: Option<FontRef>,
     fill: Box<Look<Option<DrawColor>>>,
     insets: Edges<Length>,
@@ -2209,8 +2209,8 @@ enum LabelMarkup {
         position: DataLabelPosition,
         /// Quarter-turn orientation from `<c:txPr><a:bodyPr rot="..." vert="..."/>`.
         turn: DataLabelTurn,
-        /// The size that their text sets, in half-points.
-        size: Option<i64>,
+        /// The size that their text sets.
+        size: Option<Length>,
         /// The font that their text sets.
         font: Option<FontRef>,
         /// The fill of their text, kept apart as the largest part.
@@ -2791,7 +2791,7 @@ struct SeriesLabelDefaults<'a> {
     separator: Option<&'a str>,
     emphasis: Emphasis,
     turn: DataLabelTurn,
-    size: Option<i64>,
+    size: Option<Length>,
     font: Option<&'a FontRef>,
     insets: Edges<Length>,
     box_look: Option<&'a DataLabelBox>,
@@ -3398,10 +3398,8 @@ const BUILT_IN_UNITS: &Values<(&str, &str)> = &Values::new(&[
 pub struct Title {
     /// The number of its lines: of its paragraphs, or one for an automatic title.
     pub lines: usize,
-    /// Its size, in half-points.
-    pub size: i64,
-    /// Exact font size when finer than half-points (e.g. `1.2 * S` from `c:chartSpace/c:txPr`).
-    pub exact_size: Option<Length>,
+    /// Its size.
+    pub size: Length,
     /// The font of its face: the first that its places name, or else the chart text's.
     pub font: FontRef,
     /// Its text, where the target draws it ([`PlotRules::draws_title_text`]).
@@ -3411,20 +3409,6 @@ pub struct Title {
     /// Whether `<c:overlay val="1"/>` (or omitted `<c:overlay>` under `MissingFlags::On`) lays
     /// the title over the plot area without reserving top plot or legend room.
     pub overlay: bool,
-}
-
-/// Resolves a title or run font size from an optional exact [`Length`] override or half-points.
-#[must_use]
-pub(crate) fn title_size_length(size: i64, exact_size: Option<Length>) -> Length {
-    exact_size.unwrap_or_else(|| Length::from_half_points(size).unwrap_or(Length::ZERO))
-}
-
-impl Title {
-    /// The title's drawn font size as a [`Length`].
-    #[must_use]
-    pub fn size_length(&self) -> Length {
-        title_size_length(self.size, self.exact_size)
-    }
 }
 
 /// The top left corner or offset that a manual layout gives for a title (ECMA-376 Part 1,
@@ -3496,10 +3480,8 @@ pub(crate) struct ComplexText {
 pub(crate) struct TitleParagraph {
     /// The styled runs of the line (empty for a blank paragraph).
     pub(crate) runs: Vec<TitleRun>,
-    /// The paragraph's resolved default size in half-points, used for blank lines.
-    pub(crate) default_size: i64,
-    /// Exact default size when finer than half-points (`1.2 * S`).
-    pub(crate) default_exact_size: Option<Length>,
+    /// The paragraph's resolved default size, used for blank lines.
+    pub(crate) default_size: Length,
 }
 
 /// One styled run inside a [`TitleParagraph`].
@@ -3507,10 +3489,8 @@ pub(crate) struct TitleParagraph {
 pub(crate) struct TitleRun {
     /// The text of the run (containing no `\n`).
     pub(crate) text: String,
-    /// The run's resolved size in half-points.
-    pub(crate) size: i64,
-    /// Exact font size when finer than half-points (`1.2 * S`).
-    pub(crate) exact_size: Option<Length>,
+    /// The run's resolved size.
+    pub(crate) size: Length,
     /// The run's resolved font.
     pub(crate) font: FontRef,
     /// What the run writes of its complex script text, its own or else its paragraph's.
@@ -4203,8 +4183,8 @@ pub struct DataLabelText {
     pub position: DataLabelPosition,
     /// Quarter-turn orientation (`rot` or `vert` of `<c:txPr><a:bodyPr>`).
     pub turn: DataLabelTurn,
-    /// The size, in half-points.
-    pub size: i64,
+    /// The size.
+    pub size: Length,
     /// The font.
     pub font: FontRef,
     /// Whether their text is bold: `b` of their own `a:defRPr`, else of the chart text's.
@@ -4526,10 +4506,8 @@ struct ChartModel {
 /// (ECMA-376 Part 1, 21.2.3.46).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ChartText {
-    /// The size, in half-points, as [`text_size`] reads it.
-    size: Option<i64>,
-    /// The raw positive size in hundredths of a point (`a:defRPr/@sz`), for `1.2 * S` title scaling.
-    size_hundredths: Option<i64>,
+    /// The size, as [`text_size`] reads it.
+    size: Option<Length>,
     /// The font, as [`text_font`] reads it.
     font: Option<FontRef>,
     /// The face of its complex script text, as [`text_complex_font`] reads it.
@@ -4546,32 +4524,27 @@ struct ChartText {
 }
 
 impl ChartText {
-    /// The size of an element whose own text sets `own`, in half-points.
-    fn size(&self, own: Option<i64>) -> i64 {
+    /// The size of an element whose own text sets `own`.
+    fn size(&self, own: Option<Length>) -> Length {
         own.or(self.size).unwrap_or(CHART_TEXT_SIZE)
     }
 
-    /// The size of a title that writes none in a chart whose text writes none either, in
-    /// half-points, where the target draws a title's text: delegated to
+    /// The size of a title that writes none in a chart whose text writes none either, where the target draws a title's text: delegated to
     /// [`PlotRules::default_title_size`] (18 pt when `<c14:style>` is present or Word 2007 or
     /// earlier saved the document, else the chart text's default).
-    fn title_size(&self, rules: PlotRules) -> i64 {
+    fn title_size(&self, rules: PlotRules) -> Length {
         rules.default_title_size(self.styled, self.size(None))
     }
 
-    /// The `(half_points, exact_length)` size of a chart's own title that writes none, where the
-    /// target draws a title's text: `1.2 * S` ([`CHART_TITLE_TEXT_SCALE`]) when the chart space's
-    /// text writes a positive size `S`, else [`Self::title_size`] with no sub-half-point override.
-    fn scaled_title_size(&self, rules: PlotRules) -> (i64, Option<Length>) {
-        if let Some(hundredths) = self.size_hundredths {
-            let (num, den) = CHART_TITLE_TEXT_SCALE;
-            let units_per_hundredth = Length::UNITS_PER_POINT / PERCENT;
-            let units = (hundredths * units_per_hundredth * num + den / 2) / den;
-            let half_pts =
-                (hundredths * HALF_POINTS_PER_POINT * num + PERCENT * den / 2) / (PERCENT * den);
-            return (half_pts, Some(Length::from_units(units)));
-        }
-        (self.title_size(rules), None)
+    /// The size of a chart's own title that writes none, where the target draws a title's text:
+    /// `1.2 * S` ([`CHART_TITLE_TEXT_SCALE`]) when the chart space's text writes a positive size
+    /// `S`, else [`Self::title_size`].
+    fn scaled_title_size(&self, rules: PlotRules) -> Length {
+        let (num, den) = CHART_TITLE_TEXT_SCALE;
+        self.size.filter(|size| *size > Length::ZERO).map_or_else(
+            || self.title_size(rules),
+            |size| (size * num).div_round(den),
+        )
     }
 
     /// The smallest kerned size of a title whose places write `own`, in half-points: its own,
@@ -4740,29 +4713,7 @@ struct RawTitleRun {
 /// One paragraph or newline-split line of a mixed-format title before the chart's text defaults.
 struct RawTitleLine {
     runs: Vec<RawTitleRun>,
-    default_size: Option<TitleSize>,
-}
-
-/// A title or run font size parsed from DrawingML hundredths of a point (`sz`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct TitleSize {
-    /// Truncated half-point size for targets that do not use sub-half-point overrides.
-    half_points: i64,
-    /// Exact length when `sz` is not a whole multiple of half-points (e.g. `sz="1093"` -> 10.93 pt).
-    exact: Option<Length>,
-}
-
-impl TitleSize {
-    fn from_hundredths(hundredths: i64) -> Self {
-        let half_points = hundredths * HALF_POINTS_PER_POINT / PERCENT;
-        let exact = (hundredths > 0 && hundredths * HALF_POINTS_PER_POINT % PERCENT != 0)
-            .then(|| Length::from_units(hundredths * (Length::UNITS_PER_POINT / PERCENT)));
-        Self { half_points, exact }
-    }
-
-    const fn pair(self) -> (i64, Option<Length>) {
-        (self.half_points, self.exact)
-    }
+    default_size: Option<Length>,
 }
 
 /// The text of a chart's own title, as its part writes it.
@@ -4790,9 +4741,7 @@ impl OwnText {
             Self::Lines(lines) => Some((lines, None)),
             Self::Styled(raw) => {
                 let fallback = text.scaled_title_size(rules);
-                Some(resolve_styled_lines(raw, text, |s| {
-                    s.map_or(fallback, TitleSize::pair)
-                }))
+                Some(resolve_styled_lines(raw, text, fallback))
             }
             Self::Placeholder(series) => rules
                 .title_placeholder(series.automatic, series.first_name.as_deref())
@@ -4802,12 +4751,12 @@ impl OwnText {
     }
 }
 
-/// Resolves mixed-format [`RawTitleLine`]s against chart text defaults `text` and a size
-/// resolver `resolve_size`, returning both the plain concatenated lines and the styled paragraphs.
+/// Resolves mixed-format [`RawTitleLine`]s against chart text defaults `text` and the size
+/// `fallback` of a run that writes none, returning both the plain concatenated lines and the styled paragraphs.
 fn resolve_styled_lines(
     raw: Vec<RawTitleLine>,
     text: &ChartText,
-    resolve_size: impl Fn(Option<TitleSize>) -> (i64, Option<Length>),
+    fallback: Length,
 ) -> ResolvedTitleLines {
     let default_bold = text.bold.unwrap_or(true);
     let mut plain = Vec::with_capacity(raw.len());
@@ -4817,11 +4766,9 @@ fn resolve_styled_lines(
         let mut runs = Vec::with_capacity(line.runs.len());
         for run in line.runs {
             joined.push_str(&run.text);
-            let (size, exact_size) = resolve_size(run.props.size);
             runs.push(TitleRun {
                 text: run.text,
-                size,
-                exact_size,
+                size: run.props.size.unwrap_or(fallback),
                 font: text.font(run.props.font),
                 complex: ComplexText {
                     font: text.complex_font(run.props.complex_font),
@@ -4836,11 +4783,9 @@ fn resolve_styled_lines(
             });
         }
         plain.push(joined);
-        let (default_size, default_exact_size) = resolve_size(line.default_size);
         styled.push(TitleParagraph {
             runs,
-            default_size,
-            default_exact_size,
+            default_size: line.default_size.unwrap_or(fallback),
         });
     }
     (plain, Some(styled))
@@ -4857,8 +4802,8 @@ struct TitleSeries {
 /// What one place of a title's text properties (`a:rPr` or `a:defRPr`) writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct TitleProps {
-    /// The size (`sz`), preserving exact length when finer than half-points.
-    size: Option<TitleSize>,
+    /// The size (`sz`).
+    size: Option<Length>,
     /// Whether it is bold (`b`).
     bold: Option<bool>,
     /// Whether it is italic (`i`).
@@ -4894,7 +4839,7 @@ impl TitleProps {
         Self {
             size: reader
                 .or_missing_in(props, (None, "sz"), f_office_drawingml::integer)
-                .map(TitleSize::from_hundredths),
+                .map(size_of_hundredths),
             bold: flag("b"),
             italic: flag("i"),
             caps: TextCaps::read(doc, props),
@@ -4960,15 +4905,10 @@ impl OwnTitle {
         let [run, _, own] = &places;
         let font = text.font(places.iter().find_map(|place| place.font.clone()));
         if !rules.draws_title_text() {
-            let size = run
-                .size
-                .or(own.size)
-                .map(|s| s.half_points)
-                .ok_or(ChartReason::UnknownTitle)?;
+            let size = run.size.or(own.size).ok_or(ChartReason::UnknownTitle)?;
             let title = Title {
                 lines,
                 size,
-                exact_size: None,
                 font,
                 text: None,
                 corner,
@@ -4977,10 +4917,10 @@ impl OwnTitle {
             return Ok(Warned::new(title, Warnings::new()));
         }
         // quirk: ChartTitleText::Drawn (src/quirks.rs)
-        let (size, exact_size) = places
+        let size = places
             .iter()
             .find_map(|place| place.size)
-            .map_or_else(|| text.scaled_title_size(rules), TitleSize::pair);
+            .unwrap_or_else(|| text.scaled_title_size(rules));
         let bold = places
             .iter()
             .find_map(|place| place.bold)
@@ -4991,7 +4931,6 @@ impl OwnTitle {
         let title = Title {
             lines,
             size,
-            exact_size,
             font: font.clone(),
             text: resolved.map(|(lines, styled_lines)| TitleText {
                 lines,
@@ -5039,9 +4978,7 @@ impl OwnTitle {
         }
         let (lines, styled_lines) = match shown {
             OwnText::Lines(lines) => (lines, None),
-            OwnText::Styled(raw) => resolve_styled_lines(raw, text, |s| {
-                s.map_or_else(|| (text.size(None), None), TitleSize::pair)
-            }),
+            OwnText::Styled(raw) => resolve_styled_lines(raw, text, text.size(None)),
             OwnText::Placeholder(_) | OwnText::Undrawn => return None,
         };
         if lines.is_empty() || !lines.iter().any(|line| !line.is_empty()) {
@@ -5053,11 +4990,7 @@ impl OwnTitle {
             .unwrap_or_else(|| text.bold.unwrap_or(true));
         warnings.extend(own, std::convert::identity);
         Some(AxisTitle {
-            size: text.size(
-                places
-                    .iter()
-                    .find_map(|place| place.size.map(|s| s.half_points)),
-            ),
+            size: text.size(places.iter().find_map(|place| place.size)),
             text: TitleText {
                 lines,
                 font: text.font(places.iter().find_map(|place| place.font.clone())),
@@ -5764,8 +5697,8 @@ struct Axis {
     label_skip: Option<u32>,
     /// Explicit label rotation (`c:txPr/a:bodyPr/@rot`).
     label_rotation: CategoryRotation,
-    /// The size of its labels, in half-points, as [`text_size`] reads it.
-    label_size: Option<i64>,
+    /// The size of its labels, as [`text_size`] reads it.
+    label_size: Option<Length>,
     /// The font of its labels, as [`text_font`] reads it.
     label_font: Option<FontRef>,
     /// The face of the complex script text of its labels, as [`text_complex_font`] reads it.
@@ -6377,7 +6310,7 @@ struct DataTableMarkup {
     borders: DataTableBorders,
     keys: bool,
     border: ElementLook,
-    size: Option<i64>,
+    size: Option<Length>,
     font: Option<FontRef>,
     fill: Look<Option<DrawColor>>,
     bold: Option<bool>,
@@ -6452,8 +6385,8 @@ impl DataTableMarkup {
 struct Legend {
     /// Where it stands (`c:legendPos`).
     position: LegendPosition,
-    /// The size of its entries, in half-points, as [`text_size`] reads it.
-    label_size: Option<i64>,
+    /// The size of its entries, as [`text_size`] reads it.
+    label_size: Option<Length>,
     /// The font of its entries, as [`text_font`] reads it.
     font: Option<FontRef>,
     /// The face of the complex script text of its entries, as [`text_complex_font`] reads it.
@@ -6581,12 +6514,10 @@ impl ChartModel {
             source: ElementSource::Props(area_props),
             extra_warnings,
         };
-        let space_size_hundredths = text_size_hundredths(reader, space);
         Ok(Self {
             style: read_style_info(doc, space),
             text: ChartText {
-                size: space_size_hundredths.map(|h| h * HALF_POINTS_PER_POINT / PERCENT),
-                size_hundredths: space_size_hundredths.filter(|&h| h > 0),
+                size: text_size(reader, space),
                 font: text_font(doc, space),
                 complex_font: text_complex_font(doc, space),
                 bold: default_run(doc, space)
@@ -8930,8 +8861,8 @@ fn scatter_x_format(
 struct DrawnLegend {
     /// Where it stands, or `None` without a legend.
     place: Option<LegendPlace>,
-    /// The size of its names, in half-points.
-    size: i64,
+    /// The size of its names.
+    size: Length,
     /// The font of its names.
     font: FontRef,
     /// The face of the complex script text of its names.
@@ -9859,18 +9790,18 @@ fn drawn_legend(legend: Option<Legend>, text: &ChartText) -> DrawnLegend {
 /// The text of a drawn case's axis labels and the forms of its axes, as [`drawn_axes`] gives
 /// them.
 struct AxisText {
-    /// The size of the category axis' labels, in half-points.
-    size: i64,
-    /// The size of the value axis' labels, in half-points.
-    value_size: i64,
+    /// The size of the category axis' labels.
+    size: Length,
+    /// The size of the value axis' labels.
+    value_size: Length,
     /// The font of the value axis' labels (or category axis' when the value axis is deleted).
     font: FontRef,
     /// The font of the category axis' labels when it differs from [`Self::font`].
     category_font: Option<FontRef>,
     /// The face of the complex script text of the category axis' labels.
     category_complex_font: Option<FontRef>,
-    /// The size of the chart text, in half-points ([`ChartText::size`]).
-    text_size: i64,
+    /// The size of the chart text ([`ChartText::size`]).
+    text_size: Length,
     /// The font of the chart text ([`ChartText::font`]).
     text_font: FontRef,
     /// Bold and italic emphasis of the category and value axes' labels.
@@ -10965,17 +10896,16 @@ fn text_rotation(doc: &Document, node: NodeId) -> CategoryRotation {
     }
 }
 
-/// The raw size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), in hundredths of
-/// a point.
-fn text_size_hundredths(reader: &mut PartReader, node: NodeId) -> Option<i64> {
+/// The size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), as written.
+fn text_size(reader: &mut PartReader, node: NodeId) -> Option<Length> {
     default_run(reader.doc, node)
         .and_then(|run| reader.or_missing_in(run, (None, "sz"), f_office_drawingml::integer))
+        .map(size_of_hundredths)
 }
 
-/// The size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), in half-points.
-fn text_size(reader: &mut PartReader, node: NodeId) -> Option<i64> {
-    text_size_hundredths(reader, node)
-        .map(|hundredths| hundredths * HALF_POINTS_PER_POINT / PERCENT)
+/// The size of DrawingML text that writes `hundredths` of a point (`sz`).
+fn size_of_hundredths(hundredths: i64) -> Length {
+    Length::from_units(hundredths.saturating_mul(Length::UNITS_PER_POINT / PERCENT))
 }
 
 /// The fill of the text of a chart element (`a:solidFill` of its `a:defRPr`), or `None` when it
@@ -11175,8 +11105,8 @@ fn title_lines(
 }
 
 /// Returns `true` when every run in `lines` shares the first run's resolved [`TitleProps`] with
-/// no baseline shift and no sub-half-point size override, and every empty line's `default_size`
-/// agrees with that size (or is omitted).
+/// no baseline shift, and every empty line's `default_size` agrees with that size (or is
+/// omitted).
 fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
     let Some(first) = lines
         .iter()
@@ -11184,7 +11114,7 @@ fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
     else {
         return true;
     };
-    if first.baseline.unwrap_or(0) != 0 || first.size.is_some_and(|s| s.exact.is_some()) {
+    if first.baseline.unwrap_or(0) != 0 {
         return false;
     }
     lines.iter().all(|line| {
@@ -11278,7 +11208,7 @@ fn read_paragraph_runs(
 fn push_split_run(
     text: &str,
     props: &TitleProps,
-    default_size: Option<TitleSize>,
+    default_size: Option<Length>,
     current: &mut RawTitleLine,
     out: &mut Vec<RawTitleLine>,
 ) {
@@ -11329,9 +11259,9 @@ impl Columns {
             legend: Some(LegendPlace::Bottom),
             legend_box: LegendBox::Automatic,
             legend_overlay: false,
-            label_size: 18,
-            legend_size: 18,
-            value_label_size: 18,
+            label_size: Length::from_units(9 * Length::UNITS_PER_POINT),
+            legend_size: Length::from_units(9 * Length::UNITS_PER_POINT),
+            value_label_size: Length::from_units(9 * Length::UNITS_PER_POINT),
             text_size: CHART_TEXT_SIZE,
             text_font: FontRef::MinorLatin,
             font: FontRef::MinorLatin,

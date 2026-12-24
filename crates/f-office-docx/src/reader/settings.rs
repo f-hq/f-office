@@ -1660,10 +1660,10 @@ impl PlotRules {
     }
 
     /// The default size of a chart's own title that writes none when the chart space's text writes
-    /// no size either, in half-points: [`CHART_STYLED_TITLE_SIZE`] (18 pt) when the chart names
+    /// no size either: [`CHART_STYLED_TITLE_SIZE`] (18 pt) when the chart names
     /// its style in Word's form (`styled`, `<c14:style>`) or when Word 2007 or earlier saved the
     /// document (`SavingApplication::EarlyWord`), else `fallback`.
-    pub(crate) const fn default_title_size(self, styled: bool, fallback: i64) -> i64 {
+    pub(crate) const fn default_title_size(self, styled: bool, fallback: Length) -> Length {
         if styled || matches!(self.saving_application, SavingApplication::EarlyWord) {
             CHART_STYLED_TITLE_SIZE
         } else {

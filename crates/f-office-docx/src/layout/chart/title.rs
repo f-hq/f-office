@@ -14,7 +14,7 @@ use f_office_units::{Edges, Length};
 
 use crate::chart::{
     AxisTitle, Columns, LayoutCorner, LayoutMode, LegendPlace, PlotPlace, Title, TitleAlong,
-    TitleParagraph, TitleRun, TitleText, title_size_length,
+    TitleParagraph, TitleRun, TitleText,
 };
 use crate::layout::Layout;
 use crate::params::{
@@ -45,7 +45,7 @@ impl Layout<'_> {
             return self.styled_chart_title(title, styled, frame);
         }
         let lines = self.title_lines(title, frame)?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let face = self.shaper.face(&props, true)?;
         let face = self.shaper.faces().get(face)?;
         let line = face.line_height();
@@ -660,12 +660,11 @@ impl Layout<'_> {
             });
         }
         let line = match title.text.as_ref() {
-            Some(text) => self.line_of(&title_props(title.size, title.exact_size, text))?,
+            Some(text) => self.line_of(&title_props(title.size, text))?,
             None => self.line_of(&RunProps {
                 font_ascii: Some(fallback_font.clone()),
                 font_hansi: Some(fallback_font.clone()),
-                exact_size: Some(title.size_length()),
-                ..RunProps::default()
+                ..RunProps::of_size(title.size)
             })?,
         };
         let growth = self.title_growth(title, frame).unwrap_or(Length::ZERO);
@@ -677,7 +676,7 @@ impl Layout<'_> {
     /// ([`title_line`]).
     fn title_growth(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
         let text = title.text.as_ref()?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let face = self.shaper.face(&props, true)?;
         let face = self.shaper.faces().get(face)?;
         let (line, descent) = (face.line_height(), face.win_line() - face.win_top());
@@ -931,7 +930,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Vec<Option<ChartText>>> {
         let text = title.text.as_ref()?;
-        let props = title_props(title.size, title.exact_size, text);
+        let props = title_props(title.size, text);
         let limit = (frame.right - frame.left)
             .checked_mul(CHART_TITLE_LINE_SHARE)?
             .div_toward_zero(THOUSANDTHS)
@@ -1182,24 +1181,22 @@ fn empty_paragraph_props(para: &TitleParagraph, default_font: &crate::props::Fon
     RunProps {
         font_ascii: Some(default_font.clone()),
         font_hansi: Some(default_font.clone()),
-        size: Some(para.default_size),
-        exact_size: para.default_exact_size,
-        ..RunProps::default()
+        ..RunProps::of_size(para.default_size)
     }
 }
 
 /// The looks of the title text `text` with the texts that the layout measures in each, for
 /// [`super::chart_text_looks`]: the runs of its styled paragraphs in their own looks, with the
 /// look of an empty paragraph in the title's default font `default_font`, or its lines in the
-/// title's look at `size` half-points (or `exact_size`).
+/// title's look at the size `size`.
 pub(super) fn title_text_looks(
     text: &TitleText,
     default_font: &crate::props::FontRef,
-    (size, exact_size): (i64, Option<Length>),
+    size: Length,
     visit: &mut dyn FnMut(&RunProps, Option<&str>),
 ) {
     let Some(paragraphs) = text.styled_lines.as_deref() else {
-        let props = title_props(size, exact_size, text);
+        let props = title_props(size, text);
         visit(&props, None);
         for line in &text.lines {
             visit(&props, Some(line));
@@ -1222,7 +1219,7 @@ pub(super) fn title_text_looks(
 
 /// The looks of the axis title `title` with its texts ([`title_text_looks`]).
 pub(super) fn axis_title_looks(title: &AxisTitle, visit: &mut dyn FnMut(&RunProps, Option<&str>)) {
-    title_text_looks(&title.text, &title.text.font, (title.size, None), visit);
+    title_text_looks(&title.text, &title.text.font, title.size, visit);
 }
 
 /// Returns `(drawn_size, baseline_lift)` for a chart text run with base size `base` and OOXML
@@ -1254,15 +1251,13 @@ fn styled_run_props(run: &TitleRun) -> RunProps {
         font_hansi: Some(run.font.clone()),
         font_cs: run.complex.font.clone().map(Box::new),
         lang: run.complex.lang.as_deref().map(Box::from),
-        size: Some(run.size),
-        exact_size: run.exact_size,
         bold: run.bold.then_some(true),
         italic: run.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
         kern: Some(run.kern),
-        ..RunProps::default()
+        ..RunProps::of_size(run.size)
     }
 }
 
@@ -1273,11 +1268,8 @@ fn styled_run_drawn_props(run: &TitleRun) -> (RunProps, Length) {
     if run.baseline == 0 {
         return (props, Length::ZERO);
     }
-    let base = title_size_length(run.size, run.exact_size);
-    let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
-    let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
-    props.size = Some((run.size * scale_num + scale_den / 2) / scale_den);
-    props.exact_size = Some(drawn);
+    let (drawn, y_lift) = script_run_size_and_lift(run.size, run.baseline);
+    props.set_exact_size(drawn);
     (props, y_lift)
 }
 
@@ -1316,26 +1308,23 @@ fn left_title_along(
 
 /// The run properties of the axis title `title`: its font, bold and italic at its size.
 fn axis_title_props(title: &AxisTitle) -> RunProps {
-    title_props(title.size, None, &title.text)
+    title_props(title.size, &title.text)
 }
 
-/// The run properties of a title's text `text` at `size` half-points (or `exact_size` when finer
-/// than half-points): its font, bold, italic and capitals as it says.
-fn title_props(size: i64, exact_size: Option<Length>, text: &TitleText) -> RunProps {
+/// The run properties of a title's text `text` at the size `size`: its font, bold, italic and capitals as it says.
+fn title_props(size: Length, text: &TitleText) -> RunProps {
     let (caps, small_caps, small_caps_form) = text.caps.run_caps();
     RunProps {
         font_ascii: Some(text.font.clone()),
         font_hansi: Some(text.font.clone()),
         font_cs: text.complex.font.clone().map(Box::new),
         lang: text.complex.lang.as_deref().map(Box::from),
-        size: Some(size),
-        exact_size,
         bold: text.bold.then_some(true),
         italic: text.italic.then_some(true),
         caps,
         small_caps,
         small_caps_form,
         kern: Some(text.kern),
-        ..RunProps::default()
+        ..RunProps::of_size(size)
     }
 }

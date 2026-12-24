@@ -8,7 +8,13 @@ use crate::reader::PartReader;
 use crate::testing::Replaced as _;
 use crate::warnings::ChartReason;
 use f_office_drawingml::shape::CompoundLine;
+use f_office_units::Length;
 use f_office_xml::{Document, Limits};
+
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
 
 /// The part that the base target, whose quirk is `ChartPlotArea::DefaultChart`, draws of a
 /// chart, or why it does not draw it.
@@ -403,9 +409,9 @@ fn reads_a_clustered_column_chart() {
     );
     assert_eq!(
         columns.title.as_ref().map(|t| (t.lines, t.size)),
-        Some((1, 28))
+        Some((1, half_points(28)))
     );
-    assert_eq!(columns.label_size, 18);
+    assert_eq!(columns.label_size, half_points(18));
     assert_eq!(
         columns.series[1].values[1],
         Some(Decimal::parse("4.4").unwrap())
@@ -525,7 +531,7 @@ fn reads_legend_entry_txpr_and_delete_overrides() {
                 index: 0,
                 deleted: false,
                 style: Some(super::LegendEntryStyle {
-                    size: Some(24),
+                    size: Some(half_points(24)),
                     bold: Some(true),
                     italic: Some(false),
                     caps: None,
@@ -847,8 +853,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
         title(&default, ChartTitleText::Drawn),
         Ok(Some(Title {
             lines: 2,
-            size: 40,
-            exact_size: None,
+            size: half_points(40),
             font: crate::props::FontRef::MinorLatin,
             text: Some(shown_rich(&["A", "B c"], false)),
             corner: None,
@@ -859,7 +864,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
     let run = rich_title("", r#" sz="2000" b="0""#, r#" sz="1400" b="1""#, &["A"]);
     assert_eq!(
         title(&run, ChartTitleText::Unknown).map(|t| t.map(|t| (t.size, t.text))),
-        Ok(Some((28, None)))
+        Ok(Some((half_points(28), None)))
     );
     assert_eq!(
         title(&run, ChartTitleText::Drawn).map(|t| t.and_then(|t| t.text)),
@@ -869,7 +874,7 @@ fn reads_the_text_of_a_title_where_the_target_draws_it() {
     let plain = rich_title("", "", "", &["A"]);
     assert_eq!(
         title(&plain, ChartTitleText::Drawn).map(|t| t.map(|t| (t.size, t.text))),
-        Ok(Some((20, Some(shown_rich(&["A"], true)))))
+        Ok(Some((half_points(20), Some(shown_rich(&["A"], true)))))
     );
     // The cached text of a reference, with the title's own text properties.
     let reference = r#"<c:title><c:tx><c:strRef><c:f>Sheet1!$F$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>R</c:v></c:pt></c:strCache></c:strRef></c:tx><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr></a:p></c:txPr></c:title>"#;
@@ -930,12 +935,12 @@ fn takes_18_pt_for_a_title_without_a_size_only_under_c14_style() {
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .map(|p| p.columns.title.map(|t| t.size))
     };
-    assert_eq!(styled(r#"<c:style val="2"/>"#), Ok(Some(20)));
+    assert_eq!(styled(r#"<c:style val="2"/>"#), Ok(Some(half_points(20))));
     assert_eq!(
         styled(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c14" xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:style val="130"/></mc:Choice><mc:Fallback><c:style val="30"/></mc:Fallback></mc:AlternateContent>"#
         ),
-        Ok(Some(36))
+        Ok(Some(half_points(36)))
     );
 }
 
@@ -954,7 +959,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             .with_title_text(quirk)
             .with_saving_application(saving);
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
-            .map(|p| p.columns.title.map(|t| (t.size, t.exact_size)))
+            .map(|p| p.columns.title.map(|t| t.size))
     };
 
     let plain = rich_title("", "", "", &["A"]);
@@ -966,7 +971,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
     // without c14:style, including under bare c:style and empty chartSpace c:txPr.
     assert_eq!(
         read_size("", &plain, "", EarlyWord, ChartTitleText::Drawn),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     assert_eq!(
         read_size(
@@ -976,7 +981,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     assert_eq!(
         read_size(
@@ -986,7 +991,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((36, None)))
+        Ok(Some(half_points(36)))
     );
     // Explicit chartSpace sz still scales at 1.2 * S (14.4 pt), and explicit title sz still wins.
     assert_eq!(
@@ -997,10 +1002,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((
-            29,
-            Some(f_office_units::Length::from_units(365_760))
-        )))
+        Ok(Some(Length::from_units(365_760)))
     );
     assert_eq!(
         read_size(
@@ -1010,13 +1012,13 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((28, None)))
+        Ok(Some(half_points(28)))
     );
     // Later applications stay at 10 pt (20 half-pts) without c14:style; Unknown quirk leaves
     // unsized titles out with UnknownTitle.
     assert_eq!(
         read_size("", &plain, "", Other, ChartTitleText::Drawn),
-        Ok(Some((20, None)))
+        Ok(Some(half_points(20)))
     );
     assert_eq!(
         read_size(
@@ -1092,7 +1094,7 @@ fn keeps_no_text_of_a_title_that_it_does_not_draw() {
     for xml in [manual_target, field] {
         assert_eq!(
             title(&xml, ChartTitleText::Drawn).map(|t| t.map(|t| (t.size, t.text))),
-            Ok(Some((28, None))),
+            Ok(Some((half_points(28), None))),
             "{xml}"
         );
     }
@@ -1123,7 +1125,7 @@ fn keeps_no_text_of_a_title_that_it_does_not_draw() {
             .iter()
             .map(|r| (r.text.as_str(), r.size))
             .collect::<Vec<_>>(),
-        [("A", 28), ("B", 32)]
+        [("A", half_points(28)), ("B", half_points(32))]
     );
 }
 
@@ -1151,7 +1153,7 @@ fn scales_unsized_title_to_one_point_two_times_chart_space_size() {
             .columns
             .title
             .unwrap();
-        assert_eq!(got.size_length().units(), expected_units, "sz={sz}");
+        assert_eq!(got.size.units(), expected_units, "sz={sz}");
         let unknown = PlotRules::with_area(ChartPlotArea::FontLines);
         assert_eq!(
             super::read(&mut PartReader::new(&doc), doc.root().unwrap(), unknown).err(),
@@ -1980,7 +1982,7 @@ fn reads_numeric_and_omitted_categories_under_label_codes() {
 }
 
 /// The size and font of a drawn chart's labels, or why F-Office does not draw it.
-fn label_text(xml: &str) -> Result<(i64, crate::props::FontRef), ChartReason> {
+fn label_text(xml: &str) -> Result<(Length, crate::props::FontRef), ChartReason> {
     let doc = parse(xml);
     read(&mut PartReader::new(&doc), doc.root().unwrap())
         .map(|found| (found.columns.label_size, found.columns.font))
@@ -1999,35 +2001,51 @@ fn takes_the_size_and_font_of_the_chart_text_where_an_element_sets_none() {
     // Without a size on the axes and the legend or in the chart space, the labels are 10 pt in
     // the theme's body font.
     let bare = default_chart("b", TITLE).replaced_all(&text(900), "");
-    assert_eq!(label_text(&bare), Ok((20, FontRef::MinorLatin)));
+    assert_eq!(
+        label_text(&bare),
+        Ok((half_points(20), FontRef::MinorLatin))
+    );
     // The chart space's text gives its size and font to each element that sets none.
     let inherited = bare.replaced("</c:chartSpace>", &space_text(1100, "Georgia"));
     assert_eq!(
         label_text(&inherited),
-        Ok((22, FontRef::of_typeface("Georgia")))
+        Ok((half_points(22), FontRef::of_typeface("Georgia")))
     );
     // An element's own size and font win over the chart space's.
     let own = default_chart("b", TITLE).replaced("</c:chartSpace>", &space_text(1100, "Georgia"));
-    assert_eq!(label_text(&own), Ok((18, FontRef::MinorLatin)));
+    assert_eq!(label_text(&own), Ok((half_points(18), FontRef::MinorLatin)));
     // A legend without a size takes the chart space's, or 10 pt, beside axis labels of 9 pt.
     let legend = default_chart("b", TITLE).replaced(
         &format!(r#"<c:legendPos val="b"/>{}"#, text(900)),
         r#"<c:legendPos val="b"/>"#,
     );
-    assert_eq!(label_text(&legend), Ok((18, FontRef::MinorLatin)));
-    assert_eq!(legend_size(&legend), Ok(20));
+    assert_eq!(
+        label_text(&legend),
+        Ok((half_points(18), FontRef::MinorLatin))
+    );
+    assert_eq!(legend_size(&legend), Ok(half_points(20)));
     let spaced = legend.replaced("</c:chartSpace>", &space_text(1200, "+mn-lt"));
-    assert_eq!(legend_size(&spaced), Ok(24));
+    assert_eq!(legend_size(&spaced), Ok(half_points(24)));
     // A legend's own size wins, whatever the axis labels write.
     let own = default_chart("b", TITLE).replaced(
         &format!(r#"<c:legendPos val="b"/>{}"#, text(900)),
         &format!(r#"<c:legendPos val="b"/>{}"#, text(1400)),
     );
-    assert_eq!(legend_size(&own), Ok(28));
+    assert_eq!(legend_size(&own), Ok(half_points(28)));
 }
 
-/// The size of a drawn chart's legend entries, in half-points, or why F-Office does not draw it.
-fn legend_size(xml: &str) -> Result<i64, ChartReason> {
+#[test]
+fn keeps_a_size_off_the_half_points_as_written() {
+    let xml = default_chart("b", TITLE)
+        .replaced_all(&text(900), "")
+        .replaced("</c:chartSpace>", &space_text(875, "Georgia"));
+    let written = Length::from_units(875 * (Length::UNITS_PER_POINT / 100));
+    assert_eq!(label_text(&xml).map(|(size, _)| size), Ok(written));
+    assert_eq!(legend_size(&xml), Ok(written));
+}
+
+/// The size of a drawn chart's legend entries, or why F-Office does not draw it.
+fn legend_size(xml: &str) -> Result<Length, ChartReason> {
     let doc = parse(xml);
     read(&mut PartReader::new(&doc), doc.root().unwrap()).map(|found| found.columns.legend_size)
 }
@@ -2156,14 +2174,17 @@ fn gives_data_labels_their_size_font_and_insets() {
         r#"<c:dLbls><c:showVal val="1"/></c:dLbls><c:gapWidth"#,
     );
     let found = labels(&plain).unwrap();
-    assert_eq!((found.size, found.font), (20, FontRef::MinorLatin));
+    assert_eq!(
+        (found.size, found.font),
+        (half_points(20), FontRef::MinorLatin)
+    );
     // Word's text box: its own size and font.
     let word = chart.replaced(
         "<c:gapWidth",
         r#"<c:dLbls><c:txPr><a:bodyPr lIns="38100" tIns="19050" rIns="38100" bIns="19050"/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:latin typeface="Georgia"/></a:defRPr></a:pPr></a:p></c:txPr><c:showVal val="1"/></c:dLbls><c:gapWidth"#,
     );
     let found = labels(&word).unwrap();
-    assert_eq!(found.size, 18);
+    assert_eq!(found.size, half_points(18));
     assert_eq!(found.font, FontRef::of_typeface("Georgia"));
     // Each inset that the text box misses is Word's own for data labels, not the text box's.
     let (side, top) = crate::params::CHART_DATA_LABEL_INSETS;
@@ -3002,8 +3023,8 @@ fn takes_each_axis_label_size_and_the_category_one_beside_a_deleted_value_axis()
     let sizes = |xml: &str| {
         columns_under(xml, DRAWN_AXES).map(|columns| (columns.label_size, columns.value_label_size))
     };
-    assert_eq!(sizes(&shown_sizes), Ok((18, 24)));
-    assert_eq!(sizes(&other_size), Ok((18, 18)));
+    assert_eq!(sizes(&shown_sizes), Ok((half_points(18), half_points(24))));
+    assert_eq!(sizes(&other_size), Ok((half_points(18), half_points(18))));
     // Horizontal bars with a deleted value axis.
     let rows = deleted_value_chart().replaced_all(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert_eq!(
@@ -3106,11 +3127,11 @@ fn leaves_out_high_category_labels_and_draws_hidden_axes_under_plot_room() {
     let deleted_large = large_values(&bare_chart().replaced(SHOWN_VALUE_AXIS, DELETED_VALUE_AXIS));
     assert_eq!(
         columns_under(&none_large, DRAWN_AXES).map(|chart| chart.value_label_size),
-        Ok(40)
+        Ok(half_points(40))
     );
     assert_eq!(
         columns_under(&deleted_large, DRAWN_AXES).map(|chart| chart.value_label_size),
-        Ok(18)
+        Ok(half_points(18))
     );
     let cat_none = bare_chart().replaced(
         SHOWN_CATEGORY_AXIS,
@@ -4107,7 +4128,7 @@ const UPWARD_BODY: &str = r#"<a:bodyPr rot="-5400000" vert="horz"/>"#;
 const UPRIGHT_BODY: &str = r#"<a:bodyPr rot="0" vert="horz"/>"#;
 
 /// An axis title's size, line and bold, as [`axis_titles_under`] gives them.
-type TitleSummary = Option<(i64, String, bool)>;
+type TitleSummary = Option<(Length, String, bool)>;
 
 /// The axis titles of the chart `xml` under the plot rules of the font's lines in the style look
 /// with the quirk `ChartAxisTitles` at `titles`: the value axis' title and the category axis' title, or `None`
@@ -4148,18 +4169,18 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
     let drawn = |size, text: &str, bold| Some((size, text.to_owned(), bold));
     assert_eq!(
         axis_titles_under(&value, BesidePlot),
-        Ok(Some([drawn(20, "Amount", false), None]))
+        Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
     assert_eq!(
         axis_titles_under(&both, BesidePlot),
         Ok(Some([
-            drawn(20, "Amount", false),
-            drawn(24, "Quarter", true)
+            drawn(half_points(20), "Amount", false),
+            drawn(half_points(24), "Quarter", true)
         ]))
     );
     assert_eq!(
         axis_titles_under(&with(&line_chart(), "<c:valAx>", &value_title), BesidePlot),
-        Ok(Some([drawn(20, "Amount", false), None]))
+        Ok(Some([drawn(half_points(20), "Amount", false), None]))
     );
     // The earlier rule: the plot area of Word's default chart, without the title.
     assert_eq!(axis_titles_under(&value, Unknown), Ok(None));
@@ -4172,7 +4193,7 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
     );
     assert_eq!(
         axis_titles_under(&unturned, BesidePlot),
-        Ok(Some([drawn(20, "Amount", true), None]))
+        Ok(Some([drawn(half_points(20), "Amount", true), None]))
     );
     for (name, title) in [
         ("upright", axis_title(UPRIGHT_BODY, run, "Amount")),
@@ -4226,7 +4247,10 @@ fn reads_manual_layout_axis_titles() {
     );
     assert_eq!(
         axis_titles_under(&xml, BesidePlot),
-        Ok(Some([Some((20, "Amount".to_owned(), false)), None]))
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
     );
 }
 
@@ -4238,7 +4262,10 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
     let deleted = with(&deleted_value_chart(), DELETED_VALUE_AXIS, &value_title);
     assert_eq!(
         axis_titles_under(&deleted, BesidePlot),
-        Ok(Some([Some((20, "Amount".to_owned(), false)), None]))
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
     );
     // A legend at the left draws its axis titles; horizontal bars reject an upward valAx title.
     let named =
@@ -5794,7 +5821,7 @@ fn reads_chart_data_table_on_style_look_and_rejects_unsupported_groups() {
                 outline: true,
             },
             true,
-            22,
+            half_points(22),
             &crate::props::FontRef::Name("Georgia".into()),
             true,
             true,
@@ -6514,7 +6541,11 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             .iter()
             .map(|r| (r.text.as_str(), r.size, r.bold))
             .collect::<Vec<_>>(),
-        [("Head", 28, true), (" ", 36, true), ("tail", 28, false)]
+        [
+            ("Head", half_points(28), true),
+            (" ", half_points(36), true),
+            ("tail", half_points(28), false)
+        ]
     );
     assert_eq!(
         (
@@ -6522,7 +6553,7 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             paras[1].runs[0].size,
             paras[1].runs[0].italic
         ),
-        ("Sub", 20, true)
+        ("Sub", half_points(20), true)
     );
 
     let super::AxisTitles::Drawn {
@@ -6539,7 +6570,10 @@ fn reads_mixed_format_chart_and_axis_title_runs() {
             .iter()
             .map(|r| (r.text.as_str(), r.size, r.bold))
             .collect::<Vec<_>>(),
-        [("Sales", 20, true), (" (US$)", 20, false)]
+        [
+            ("Sales", half_points(20), true),
+            (" (US$)", half_points(20), false)
+        ]
     );
 }
 
@@ -9071,7 +9105,7 @@ fn computes_trendline_forecast_category_slots_and_reads_preset_dash() {
             Decimal::parse("12"),
             None,
             Some(LineDash::Dash),
-            28,
+            half_points(28),
             crate::props::FontRef::of_typeface("Arial"),
             true,
             None,
@@ -10301,21 +10335,20 @@ fn reads_title_baseline_inheritance_and_fractional_sizes() {
         .columns
         .title
         .unwrap();
-    let exact_1093 =
-        f_office_units::Length::from_units(1093 * (f_office_units::Length::UNITS_PER_POINT / 100));
-    assert_eq!(parsed.exact_size, Some(exact_1093));
+    let exact_1093 = Length::from_units(1093 * (Length::UNITS_PER_POINT / 100));
+    assert_eq!(parsed.size, exact_1093);
     let styled = parsed.text.unwrap().styled_lines.unwrap();
     let summary: Vec<_> = styled
         .iter()
-        .flat_map(|p| p.runs.iter().map(|r| (r.baseline, r.size, r.exact_size)))
+        .flat_map(|p| p.runs.iter().map(|r| (r.baseline, r.size)))
         .collect();
     assert_eq!(
         summary,
         vec![
-            (30_000, 21, Some(exact_1093)),
-            (0, 20, None),
-            (-25_000, 21, Some(exact_1093)),
-            (35_000, 28, None),
+            (30_000, exact_1093),
+            (0, half_points(20)),
+            (-25_000, exact_1093),
+            (35_000, half_points(28)),
         ]
     );
 }

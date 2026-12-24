@@ -28,6 +28,11 @@ use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
 use crate::{Drawing, Reason, Warning};
 
+/// A length of `count` half-points.
+fn half_points(count: i64) -> Length {
+    Length::from_half_points(count).unwrap()
+}
+
 fn units(units: i64) -> Length {
     Length::from_units(units)
 }
@@ -860,8 +865,7 @@ fn chart_without_series() -> Chart {
             },
             Some(Title {
                 lines: 0,
-                size: 28,
-                exact_size: None,
+                size: half_points(28),
                 font: crate::props::FontRef::MinorLatin,
                 text: None,
                 corner: None,

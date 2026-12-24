@@ -13,11 +13,11 @@ use super::trendline_math::{Fixed, compute_r_squared, fit_polynomial};
 use super::{Across, BarDirection, Layout, ValueAxis, dash_lengths, path};
 use crate::chart::{
     ChartGroup, Columns, Decimal, LineDash, Series, Trendline, TrendlineLabel, TrendlineRichRun,
-    TrendlineType, title_size_length,
+    TrendlineType,
 };
 use crate::params::{
     CHART_DATA_LABEL_GAP, CHART_DATA_LABEL_INSETS, CHART_TRENDLINE_CURVE_SAMPLES,
-    CHART_TRENDLINE_SCRIPT_SCALE, CHART_TRENDLINE_SUPERSCRIPT_BASELINE, MAX_CHART_LINE_DASHES,
+    CHART_TRENDLINE_SUPERSCRIPT_BASELINE, MAX_CHART_LINE_DASHES,
 };
 use crate::props::RunProps;
 
@@ -625,10 +625,9 @@ impl Layout<'_> {
         let base_props = RunProps {
             font_ascii: Some(base_font.clone()),
             font_hansi: Some(base_font),
-            size: Some(base_size),
             bold: lbl.bold.then_some(true),
             italic: lbl.italic.then_some(true),
-            ..RunProps::default()
+            ..RunProps::of_size(base_size)
         };
         self.lines_of(&base_props)
     }
@@ -654,27 +653,15 @@ impl Layout<'_> {
         let mut shaped_runs = Vec::new();
         let mut width = Length::ZERO;
         for run in runs {
-            let base_sz = run.size.unwrap_or(lbl.size);
-            let base_len = title_size_length(base_sz, None);
-            let (drawn_len, y_lift) = script_run_size_and_lift(base_len, run.baseline);
-            let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
-            let (eff_sz, exact_size) = if run.baseline != 0 {
-                (
-                    (base_sz * scale_num + scale_den / 2) / scale_den,
-                    Some(drawn_len),
-                )
-            } else {
-                (base_sz, None)
-            };
+            let base = run.size.unwrap_or(lbl.size);
+            let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
             let run_font = run.font.clone().unwrap_or_else(|| lbl.font.clone());
             let props = RunProps {
                 font_ascii: Some(run_font.clone()),
                 font_hansi: Some(run_font),
-                size: Some(eff_sz),
-                exact_size,
                 bold: run.bold.unwrap_or(lbl.bold).then_some(true),
                 italic: run.italic.unwrap_or(lbl.italic).then_some(true),
-                ..RunProps::default()
+                ..RunProps::of_size(drawn)
             };
             let color = run
                 .fill
