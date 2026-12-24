@@ -723,12 +723,25 @@ pub struct AxisForms {
     /// Explicit category label interval (`c:tickLblSkip` on `c:catAx`, `>= 1`), or `None` for
     /// automatic spacing.
     pub category_label_skip: Option<u32>,
+    /// What the categories are.
+    pub category_kind: CategoryKind,
     /// Explicit category label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
     pub category_rotation: CategoryRotation,
     /// Category axis ordering (`Normal` for `minMax`, `Reversed` for `maxMin`).
     pub category_order: CategoryOrder,
     /// Category alignment at the plot area's start and end edges (`<c:valAx><c:crossBetween>`).
     pub category_cross: CategoryCross,
+}
+
+/// What the categories of a drawn chart are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CategoryKind {
+    /// Texts (`c:strRef`), or none.
+    #[default]
+    Texts,
+    /// Numbers or dates (`c:numRef` or `c:numLit`), whose first label decides whether the labels
+    /// stand level.
+    Numbers,
 }
 
 /// What a drawn chart's value axis shows of its labels, on a target that draws a value axis
@@ -9933,7 +9946,14 @@ fn drawn_axes(
         }
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
-    let forms = axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?;
+    let forms = AxisForms {
+        category_kind: if numeric_categories {
+            CategoryKind::Numbers
+        } else {
+            CategoryKind::Texts
+        },
+        ..axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?
+    };
     let allow_extended_scale = rules.draws_style_look() && !group.is_3d();
     check_value_scale(&value_axis, allow_extended_scale)?;
     if let Some(sec) = sec_val_ref {
@@ -10358,6 +10378,7 @@ fn axis_forms(
             && rules.draws_low_labels(),
         high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
+        category_kind: CategoryKind::Texts,
         category_rotation: category.label_rotation,
         category_order: if reversed {
             CategoryOrder::Reversed

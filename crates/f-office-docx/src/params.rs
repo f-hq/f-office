@@ -1327,6 +1327,12 @@ pub const CHART_LINES_BOTTOM: Length = point_parts(1_836, PERCENT);
 /// - unit: thousandths of a point
 /// - status: measured
 pub const CHART_TURNED_LABEL_LEFT: Length = point_parts(10_906, THOUSANDTHS);
+/// The category width that the first label of number or date categories needs to stand level,
+/// as a share of its own width: six fifths. In a narrower one Word turns every label of the axis.
+///
+/// - unit: a share, as numerator and denominator
+/// - status: measured
+pub const CHART_FIRST_LABEL_SHARE: (i64, i64) = (6, 5);
 /// The share of the chart frame's height above which the room of category labels turned 90
 /// degrees below the plot area makes Word wrap them into lines side by side, and above which
 /// F-Office leaves out labels turned 45 degrees beside a manual plot area: a half.

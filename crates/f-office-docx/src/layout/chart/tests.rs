@@ -6319,6 +6319,49 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
 }
 
 #[test]
+fn turns_number_categories_by_the_width_of_the_first_label_alone() {
+    use super::categories::CategoryForm;
+    use crate::chart::CategoryKind;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let base = long_last_columns(20, 'm', false);
+            let chart = |names: [&str; 6], category_kind| Columns {
+                category_names: Some(names.map(str::to_owned).to_vec()),
+                axis_forms: AxisForms {
+                    category_kind,
+                    ..base.axis_forms
+                },
+                ..base.clone()
+            };
+            let long_first = ["100000", "1", "1", "1", "1", "1"];
+            let long_last = ["1", "1", "1", "1", "1", "100000"];
+            let props = super::category_props(&base, base.label_size);
+            let width = layout.chart_text(&props, "100000").unwrap().width();
+            let mut level = |chart: &Columns, fifths: i64| {
+                let slot = width.checked_mul(fifths).unwrap().div_toward_zero(50);
+                let span = slot.checked_mul(6).unwrap();
+                let form = layout.below_form(chart, span, frame).unwrap().form;
+                matches!(form, CategoryForm::Upright(_))
+            };
+            // Level from 1.2 times the first label's width on, in fiftieths of that width.
+            assert!(!level(&chart(long_first, CategoryKind::Numbers), 59));
+            assert!(level(&chart(long_first, CategoryKind::Numbers), 61));
+            // Another long label and a text need no more than their own width.
+            assert!(level(&chart(long_last, CategoryKind::Numbers), 51));
+            assert!(level(&chart(long_first, CategoryKind::Texts), 51));
+        },
+    );
+}
+
+#[test]
 fn cuts_turned_category_labels_by_the_room_below_an_axis_inside_the_plot_area() {
     let frame = Edges {
         left: Length::ZERO,

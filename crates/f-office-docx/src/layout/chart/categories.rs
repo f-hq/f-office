@@ -19,10 +19,13 @@ use super::wrap::{
 };
 use super::{LabelLines, category_props};
 use crate::chart::{
-    CategoryCross, CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace,
+    CategoryCross, CategoryKind, CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace,
 };
 use crate::layout::Layout;
-use crate::params::{CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD, CHART_TURNED_LABEL_CUT_SHARE};
+use crate::params::{
+    CHART_FIRST_LABEL_SHARE, CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD,
+    CHART_TURNED_LABEL_CUT_SHARE,
+};
 
 /// Resolved form, skip interval, and widest upright line width for category labels below a plot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -575,7 +578,8 @@ impl Layout<'_> {
     }
 
     /// Automatic orientation and skip interval: tries upright wrapping in `base_skip * width`;
-    /// falls back to turned labels ([`Self::auto_turned_layout`]) when a word overflows.
+    /// falls back to turned labels ([`Self::auto_turned_layout`]) when a word overflows or the
+    /// first of number or date labels has too little room ([`Self::first_number_fits`]).
     fn auto_category_layout(
         &mut self,
         chart: &Columns,
@@ -587,6 +591,9 @@ impl Layout<'_> {
         let base_skip = explicit_skip.unwrap_or(1);
         let slot_stride = date_stride.unwrap_or(base_skip);
         let slot = width.checked_mul(i64::try_from(slot_stride).ok()?)?;
+        if !self.first_number_fits(chart, slot)? {
+            return self.auto_turned_layout(chart, width, line, explicit_skip);
+        }
         match self.wrap_upright_rows(chart, slot, base_skip, Overwide::Fail)? {
             UprightWrap::Fit(mut layout) => {
                 layout.stepped_date = date_stride.is_some();
@@ -594,6 +601,21 @@ impl Layout<'_> {
             }
             UprightWrap::Wider => self.auto_turned_layout(chart, width, line, explicit_skip),
         }
+    }
+
+    /// Whether the first label of `chart`'s number or date categories leaves
+    /// [`CHART_FIRST_LABEL_SHARE`] of its width to `slot`; every other label is no matter. True
+    /// for a chart whose categories are texts.
+    fn first_number_fits(&mut self, chart: &Columns, slot: Length) -> Option<bool> {
+        let first = (chart.category_names.iter().flatten()).find(|name| !name.is_empty());
+        let Some(first) = first.filter(|_| chart.axis_forms.category_kind == CategoryKind::Numbers)
+        else {
+            return Some(true);
+        };
+        let props = category_props(chart, chart.label_size);
+        let width = self.chart_text(&props, first)?.width();
+        let (part, whole) = CHART_FIRST_LABEL_SHARE;
+        Some(width.checked_mul(part)? <= slot.checked_mul(whole)?)
     }
 
     /// Turned fallback for automatic category labels when a word overflows its upright slot.
