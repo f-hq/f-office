@@ -2088,6 +2088,18 @@ impl PiePicture {
         self.plot_point(self.picture.slice_label_point(angle, reach, explosion)?)
     }
 
+    /// The ray along which the data label of the slice on `bisector` stands off from its rim, on
+    /// the page ([`f_office_effects::Picture::slice_label_ray`]).
+    fn label_ray(&self, bisector: i64, explosion: u32, outside: bool) -> Option<PageRay> {
+        let angle = Angle::from_sixty_thousandths(bisector);
+        let ray = self.picture.slice_label_ray(angle, explosion, outside)?;
+        Some(PageRay {
+            center: self.plot_point(ray.center)?,
+            rim: self.plot_point(ray.rim)?,
+            stretch: ray.stretch,
+        })
+    }
+
     /// The center of the text box of a data label at the center of the slice whose bisector
     /// lies at `bisector` (in 60,000ths of a degree clockwise from the right) and whose pull-out
     /// is `explosion` percent: the point of the slice's top face at half the slice radius on the
@@ -2114,19 +2126,13 @@ impl PiePicture {
         match place {
             PieLabelPlace::Center => self.label_center(bisector, explosion),
             PieLabelPlace::InnerEnd => {
-                let center = self.label_point(bisector, Share::ratio(0, 1)?, explosion)?;
-                let rim = self.label_point(bisector, Share::ratio(1, 1)?, explosion)?;
-                inner_end_along(center, rim, size)
+                let ray = self.label_ray(bisector, explosion, false)?;
+                inner_end_along(ray, size)
             }
             PieLabelPlace::OuterEnd => {
-                let center = self.label_point(bisector, Share::ratio(0, 1)?, explosion)?;
-                let top_rim = self.label_point(bisector, Share::ratio(1, 1)?, explosion)?;
-                let sil =
-                    self.plot_point(self.picture.slice_label_rim_point(
-                        Angle::from_sixty_thousandths(bisector),
-                        explosion,
-                    )?)?;
-                outer_end_along(sil, (top_rim.x - center.x, top_rim.y - center.y), size)
+                let ray = self.label_ray(bisector, explosion, true)?;
+                let gap = |part: Length| ray.stretched(part);
+                outer_end_along(ray.rim, (gap(ray.across())?, gap(ray.down())?), size)
             }
             PieLabelPlace::BestFit => None,
         }
@@ -2242,17 +2248,44 @@ fn inner_end(
     Some(circle_arc(center, radius - gap - reach, [bisector, 0])?.0)
 }
 
-/// Inner-end label box center along a projected 3-D pie bisector ray from `center` to `rim`.
-fn inner_end_along(center: Point, rim: Point, (width, height): (Length, Length)) -> Option<Point> {
+/// The ray of a 3-D pie's data label ([`f_office_effects::LabelRay`]) on the page.
+#[derive(Clone, Copy)]
+struct PageRay {
+    center: Point,
+    rim: Point,
+    stretch: Share,
+}
+
+impl PageRay {
+    fn across(&self) -> Length {
+        self.rim.x - self.center.x
+    }
+
+    fn down(&self) -> Length {
+        self.rim.y - self.center.y
+    }
+
+    /// `part` of the ray at the length by which the label's distance from the rim is measured.
+    fn stretched(&self, part: Length) -> Option<Length> {
+        let whole = i64::from(Share::ratio(1, 1)?.hundred_thousandths());
+        let stretched = part.checked_mul(i64::from(self.stretch.hundred_thousandths()))?;
+        Some(stretched.div_round(whole))
+    }
+}
+
+/// Inner-end label box center along the ray of a 3-D pie's label.
+fn inner_end_along(ray: PageRay, (width, height): (Length, Length)) -> Option<Point> {
     let scale = i128::from(THOUSANDTHS) * i128::from(THOUSANDTHS);
-    let (across, down) = (rim.x - center.x, rim.y - center.y);
+    let (center, across, down) = (ray.center, ray.across(), ray.down());
     let reach = [(width, across), (height, down)]
         .into_iter()
         .filter(|(_, part)| *part != Length::ZERO)
         .map(|(side, part)| i128::from(side.units()) * scale / (i128::from(part.units().abs()) * 2))
         .min()?;
     let (gap, whole) = CHART_PIE_INNER_END_GAP;
-    let gap = i128::from(gap) * scale / i128::from(whole);
+    let stretch = i128::from(ray.stretch.hundred_thousandths());
+    let flat = i128::from(Share::ratio(1, 1)?.hundred_thousandths());
+    let gap = i128::from(gap) * scale * stretch / (i128::from(whole) * flat);
     let keep = (scale - gap - reach).max(0);
     let step = |delta: Length| {
         i64::try_from(i128::from(delta.units()) * keep / scale)

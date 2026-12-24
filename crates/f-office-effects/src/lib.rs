@@ -802,6 +802,20 @@ pub struct PicturePoint {
     pub down: Share,
 }
 
+/// The ray along which the data label of a 3-D pie's slice stands off from the slice's rim, in the
+/// picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LabelRay {
+    /// The slice's apex, in the plane of the rim.
+    pub center: PicturePoint,
+    /// The point of the rim on the slice's bisector.
+    pub rim: PicturePoint,
+    /// How much longer than on a flat pie the label's distance from the rim is, as a share of the
+    /// ray: the square root of how much larger the rim's point looks than the pie's center.
+    pub stretch: Share,
+}
+
 /// A linear gradient mapped across a 3-D pie [`Slice`] in its 2-D planar coordinates relative to
 /// the slice apex (`x` right, `y` down), with axis endpoints in 100,000ths of the slice radius.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1076,18 +1090,18 @@ impl Picture {
             return None;
         };
         let size = (self.width, self.height);
-        pie::label_point(size, pie, (angle, reach), explosion, false)
+        pie::label_point(size, pie, (angle, reach), explosion)
     }
 
-    /// Like [`Self::slice_label_point`], for a label at the outer silhouette rim
-    /// ([`Self::slice_rim_point`]).
+    /// The ray along which the data label of a slice stands off from its rim, its points as
+    /// [`Self::slice_label_point`] gives them: on the slice's top face, or for a label `outside`
+    /// the pie on the face whose rim is the outer silhouette ([`Self::slice_rim_point`]).
     #[must_use]
-    pub fn slice_label_rim_point(&self, angle: Angle, explosion: u32) -> Option<PicturePoint> {
+    pub fn slice_label_ray(&self, angle: Angle, explosion: u32, outside: bool) -> Option<LabelRay> {
         let Scene::Pie(pie) = &self.scene else {
             return None;
         };
-        let size = (self.width, self.height);
-        pie::label_point(size, pie, (angle, Share(WHOLE)), explosion, true)
+        pie::label_ray((self.width, self.height), pie, angle, explosion, outside)
     }
 
     /// Where the point of a column chart's front, `across` from the floor's front left corner
