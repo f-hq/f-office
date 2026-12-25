@@ -183,6 +183,13 @@ impl EastAsianLayout {
             })
         })
     }
+
+    /// Overlays each set field of `other` onto `self` without clobbering sibling fields.
+    fn apply(&mut self, other: &Self) {
+        overlay(&mut self.horizontal, other.horizontal.as_ref());
+        overlay(&mut self.combine, other.combine.as_ref());
+        overlay(&mut self.fit_text, other.fit_text.as_ref());
+    }
 }
 
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
@@ -1725,11 +1732,16 @@ impl RunProps {
     pub fn apply(&mut self, other: &Self) {
         macro_rules! apply_all {
             ($($field:ident),+ $(,)?) => {{
-                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags } = other;
+                let Self { $($field,)+ shading, shading_pattern, east_asian_layout, unsupported, open_type_flags } = other;
                 $(overlay(&mut self.$field, $field.as_ref());)+
                 if shading.is_some() {
                     self.shading = *shading;
                     self.shading_pattern = *shading_pattern;
+                }
+                if let Some(layout) = east_asian_layout.as_deref() {
+                    self.east_asian_layout
+                        .get_or_insert_with(Default::default)
+                        .apply(layout);
                 }
                 self.unsupported.apply(unsupported);
                 self.open_type_flags.apply(*open_type_flags);
@@ -1791,7 +1803,6 @@ impl RunProps {
             bidi_class,
             snap_to_grid,
             border,
-            east_asian_layout,
             emphasis,
             no_proof,
         );
@@ -1910,18 +1921,6 @@ impl RunProps {
         }
     }
 
-    /// Whether the text of a run with the properties `other` is measured as one text with
-    /// the text of a run with these, so that their letters join: the properties are the
-    /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
-    /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
-    /// against the default hint, which every face choice reads alike.
-    #[must_use]
-    pub fn joins(&self, other: &Self) -> bool {
-        let other = self.normalized_join_other(other);
-        self.without_bidi_class() == other.without_bidi_class()
-    }
-
     /// Normalizes the run-joining fields where `self` and `other` measure identically.
     fn normalized_join_other(&self, other: &Self) -> Self {
         let pick = |same: bool, a: Option<bool>, b: Option<bool>| if same { a } else { b };
@@ -1980,11 +1979,11 @@ impl RunProps {
         }
     }
 
-    /// Whether a run with the properties `other` is measured together with
+    /// Whether the text of a run with the properties `other` is measured as one text with
     /// the text of a run with these, so that their letters join: the properties are the
     /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, for the kind of equation text (`Some(true)` vs `Some(false)`)
-    /// when both are inside an equation and neither asks for italic, and for a missing hint
+    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
+    /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
     /// against the default hint, which every face choice reads alike.
     #[must_use]
     pub fn joins(&self, other: &Self) -> bool {

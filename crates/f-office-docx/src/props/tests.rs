@@ -2917,3 +2917,33 @@ fn tells_the_hebrew_and_the_arabic_script_of_a_bidi_language_apart() {
     assert_eq!(Arabic.code_page_bit(), Some(6));
     assert_eq!(Other.code_page_bit(), None);
 }
+
+#[test]
+fn apply_merges_east_asian_layout_and_fit_text_fields_individually() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+    };
+    let style = read(r#"<w:fitText w:val="720" w:id="9"/>"#);
+    let combine = read(r#"<w:eastAsianLayout w:id="2" w:combine="1" w:combineBrackets="round"/>"#);
+    let mut merged = style.clone();
+    merged.apply(&combine);
+    assert!(merged.fit_text().is_some_and(|ft| ft.id == 9));
+    assert_eq!(
+        merged.fit_text().map(|ft| ft.width),
+        f_office_units::Length::from_twips(720)
+    );
+    assert_eq!(
+        merged
+            .combine()
+            .and_then(super::CombineState::on)
+            .map(|c| c.id),
+        Some(Some(2))
+    );
+    assert_eq!(merged.horizontal(), Some(false));
+
+    let mut reverse = read(r#"<w:eastAsianLayout w:vert="1"/>"#);
+    reverse.apply(&style);
+    assert_eq!(reverse.horizontal(), Some(true));
+    assert!(reverse.fit_text().is_some_and(|ft| ft.id == 9));
+}
