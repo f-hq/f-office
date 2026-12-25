@@ -3444,10 +3444,16 @@ fn places_a_box_of_horizontal_bars_again_when_the_value_labels_do_not_fit_below_
         |layout| {
             let props = super::chart_props(&chart, chart.value_label_size);
             let axis = layout.bar_axis(&chart, &props, (None, frame)).unwrap();
+            let lines = ["Dniprope", "trovska"].map(str::to_owned).to_vec();
             let broken = points(40);
+            let stack = |lines| super::wrap::WrappedLines {
+                lines,
+                widest: broken,
+            };
+            let rows = [stack(lines), stack(vec!["South".to_owned()])];
             let mut replaced = |plot: Edges<Length>| {
                 let placed =
-                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, broken), frame);
+                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, &rows, None), frame);
                 placed.map(|(_, placed, names)| (placed, names))
             };
             // With room below and at the right, the box stays.
@@ -3470,6 +3476,51 @@ fn places_a_box_of_horizontal_bars_again_when_the_value_labels_do_not_fit_below_
             assert_eq!((placed.top, placed.bottom), (wide.top, wide.bottom));
         },
     );
+}
+
+#[test]
+fn moves_the_top_of_a_box_placed_again_up_beside_many_names() {
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(340),
+        bottom: points(260),
+    };
+    let plot = Edges {
+        left: points(34),
+        top: points(26),
+        right: points(337),
+        bottom: points(208),
+    };
+    let top_beside = |count: usize| {
+        let mut chart = three_reds(ChartGroup::Bars {
+            gap: 219,
+            overlap: -27,
+            stacking: crate::chart::BarStacking::Clustered,
+        });
+        chart.category_names = Some(vec!["South".to_owned(); count]);
+        let mut top = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let props = super::chart_props(&chart, chart.value_label_size);
+                let axis = layout.bar_axis(&chart, &props, (None, frame)).unwrap();
+                let (_, rows) = layout.one_line_names(&chart).unwrap();
+                let placed =
+                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, &rows, None), frame);
+                top = placed.map(|(_, placed, _)| {
+                    assert_eq!(placed.bottom, plot.bottom);
+                    placed.top
+                });
+            },
+        );
+        top.unwrap()
+    };
+    // Few names have room in their rows. Of many, 24 reach further than 48, whose rows differ less
+    // between the box and the box with its labels.
+    assert_eq!(top_beside(4), plot.top);
+    assert!(top_beside(24) < top_beside(48));
+    assert!(top_beside(48) < plot.top);
 }
 
 #[test]

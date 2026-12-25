@@ -543,8 +543,12 @@ impl Layout<'_> {
             self.horizontal_categories(chart, manual_inner, labels_at_left, frame)?;
         if labels_at_left
             && let Some(plot) = &mut manual_inner
-            && let Some((steps, placed, names)) =
-                self.replaced_bar_box(chart, (&axis, &props), (*plot, widest), frame)
+            && let Some((steps, placed, names)) = self.replaced_bar_box(
+                chart,
+                (&axis, &props),
+                (*plot, &category_rows, category_cap),
+                frame,
+            )
         {
             *plot = placed;
             axis = steps;
