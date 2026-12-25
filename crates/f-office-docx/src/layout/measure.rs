@@ -3286,11 +3286,12 @@ impl Layout<'_> {
             index = u32::try_from(place).unwrap_or(u32::MAX);
             // The runs of a run-on lead start from the run properties of its paragraph style.
             let base = super::paragraph::run_base(base_run, lead_bases, place);
-            let props = self.prepare_run_props(run, base, behind, features);
+            let mut props = self.prepare_run_props(run, base, behind, features);
             if stack_warichu
                 && let Some(Some(combine)) = props.combine
                 && let Some(first_text) = warichu::run_text(run)
             {
+                props.unsupported.combine_drawn();
                 self.measure_pending(pending.take(), &mut out.pieces);
                 self.close_math_border(&mut out.pieces);
                 let mut segments = vec![warichu::WarichuSegment {
@@ -4173,10 +4174,6 @@ impl Layout<'_> {
     fn note_horizontal(&self, props: &mut RunProps) {
         if self.stands_horizontal(props) {
             props.unsupported.horizontal_run_drawn();
-        }
-        if decisions::stacks_warichu(&self.context.quirks) && matches!(props.combine, Some(Some(_)))
-        {
-            props.unsupported.combine_drawn();
         }
     }
 
