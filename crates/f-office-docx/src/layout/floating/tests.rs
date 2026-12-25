@@ -480,6 +480,30 @@ fn box_and_line(body: &str) -> ((usize, i64), (usize, i64)) {
 }
 
 #[test]
+fn takes_the_drawings_of_a_paragraph_that_moves_whole_to_the_next_page() {
+    // 36 lines fill the page. The paragraph has four lines and the box in its first line.
+    let lines = [
+        "<w:t>d</w:t>",
+        "<w:t>e</w:t>",
+        "<w:t>e</w:t>",
+        "<w:t>e</w:t>",
+    ]
+    .join("<w:br/>");
+    let runs = format!("{}<w:r>{lines}</w:r>", box_below_its_paragraph());
+    let free = r#"<w:widowControl w:val="0"/>"#;
+    let pages = |fill: usize, keeps: &str| {
+        let (text_box, line) = box_and_line(&after_lines(fill, &runs).replacen(free, keeps, 1));
+        (text_box.0, line.0)
+    };
+    // One line has room, and widow control or `w:keepLines` takes all of them along.
+    assert_eq!(pages(35, free), (0, 0));
+    assert_eq!(pages(35, "<w:widowControl/>"), (1, 1));
+    assert_eq!(pages(34, &format!("<w:keepLines/>{free}")), (1, 1));
+    // Two lines have room, and widow control lets them stay.
+    assert_eq!(pages(34, "<w:widowControl/>"), (0, 0));
+}
+
+#[test]
 fn places_a_drawing_from_the_part_of_its_paragraph_on_the_page_of_its_anchor() {
     // The paragraph alone: the box lies 24 pt below its top, at the top of the page.
     let alone = box_and_line(&after_lines(

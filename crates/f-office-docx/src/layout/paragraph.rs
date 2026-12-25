@@ -1996,7 +1996,8 @@ impl Layout<'_> {
     /// of the old one. Where the target takes the border with the paragraph
     /// ([`super::decisions::top_moves_with_paragraph`]), a paragraph of the body with a top
     /// border leaves too when widow control or keep lines together moves all its lines to the
-    /// next page ([`Self::moves_whole`]). An empty line that stays and a page break that leads
+    /// next page ([`Self::moves_whole`]), and so does a paragraph of the body with drawings
+    /// ([`Self::takes_along`]). An empty line that stays and a page break that leads
     /// the paragraph stay on their page, as they do without a border.
     fn first_leaves_page(
         &mut self,
@@ -2023,15 +2024,26 @@ impl Layout<'_> {
                     (lines, frame, props, mark),
                     (room, later),
                 ))
-            || (room > Length::ZERO
-                && !held
-                && self.column.cell.is_none()
-                && super::decisions::top_moves_with_paragraph(&self.context.quirks)
+            || (!held
+                && self.takes_along(anchors, room > Length::ZERO)
                 && self.moves_whole(lines, frame, props, mark));
         self.y -= room;
         if leaves {
             self.own_space_before = self.leave_column(self.own_space_before);
         }
+    }
+
+    /// Whether a paragraph that widow control or keep lines together moves whole to the next page
+    /// takes something along that would be placed before its lines: its drawings (`anchors`),
+    /// unless it goes to a column of the same page below mode 15, or its top border (`bordered`)
+    /// where the target moves it ([`super::decisions::top_moves_with_paragraph`]). In a cell the
+    /// rows decide.
+    fn takes_along(&self, anchors: bool, bordered: bool) -> bool {
+        let same_page =
+            self.column_index + 1 < self.columns.len() && !self.uses_modern_floating_layout();
+        let drawings = anchors && self.story.is_none() && !same_page;
+        let border = bordered && super::decisions::top_moves_with_paragraph(&self.context.quirks);
+        self.column.cell.is_none() && (drawings || border)
     }
 
     /// Whether existing wraps on the page together with `paragraph`'s own non-waiting wrapped
