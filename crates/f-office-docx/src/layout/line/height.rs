@@ -1353,14 +1353,21 @@ impl Layout<'_> {
         // phonetic guide's raised guide text (`w:ruby/w:rt`) is not a shift: a multiple spacing
         // scales it with the line.
         let base_ascent = |face: &Face| {
-            if face.ruby_guide.is_guide() {
+            if face.ruby_guide.is_stacked() {
                 face.shifted_ascent()
             } else {
                 face.ascent()
             }
         };
+        let base_descent = |face: &Face| {
+            if face.ruby_guide.is_warichu() {
+                face.shifted_descent()
+            } else {
+                face.descent()
+            }
+        };
         let shift_room = (metric(&text, Face::shifted_ascent) - metric(&text, base_ascent)
-            + (metric(&text, Face::shifted_descent) - metric(&text, Face::descent)))
+            + (metric(&text, Face::shifted_descent) - metric(&text, base_descent)))
         .max(Length::ZERO);
         // The room that a part of a fraction needs below the text comes below the line. The
         // parts of a fraction whose face has the room of its ink reach down as far as the ink

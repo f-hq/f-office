@@ -338,6 +338,11 @@ value = "CharacterMap"
 [quirks.HorizontalRuns]
 value = "Turned"
 
+# Two-in-one combined text (w:eastAsianLayout w:combine="1") lays out flat without brackets on
+# this target.
+[quirks.CombineLayout]
+value = "Flat"
+
 # A phonetic guide's base text narrower than its guide text spreads as distributeSpace, whatever
 # the guide's alignment.
 [quirks.NarrowBaseText]

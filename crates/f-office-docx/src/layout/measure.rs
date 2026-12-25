@@ -95,6 +95,7 @@ mod scripts;
 mod slashes;
 mod snap_cells;
 mod structures;
+mod warichu;
 
 use gap_minimums::Stacked;
 pub(super) use gap_minimums::bar_edges;
@@ -2325,6 +2326,16 @@ impl Layout<'_> {
         if a.gap_island != b.gap_island
             || self.both_in_cells((a, b), off_grid)
             || a.horizontal.or(b.horizontal).is_some()
+            || self
+                .shaper
+                .faces()
+                .get(a.face)
+                .is_some_and(|f| f.ruby_guide.is_warichu())
+            || self
+                .shaper
+                .faces()
+                .get(b.face)
+                .is_some_and(|f| f.ruby_guide.is_warichu())
         {
             return None;
         }
@@ -3268,11 +3279,56 @@ impl Layout<'_> {
             (Vec::new(), Grown::default(), OpenStructures::default());
         let (mut drawings, mut named, mut index) = (0, 0, 0);
         let (mut drop_down_start, mut tab_prefix, mut line_display_emitted) = (None, None, None);
-        for (place, run) in paragraph.runs.iter().enumerate() {
+        let mut place = 0usize;
+        let stack_warichu = decisions::stacks_warichu(&self.context.quirks);
+        while place < paragraph.runs.len() {
+            let run = &paragraph.runs[place];
             index = u32::try_from(place).unwrap_or(u32::MAX);
             // The runs of a run-on lead start from the run properties of its paragraph style.
             let base = super::paragraph::run_base(base_run, lead_bases, place);
             let props = self.prepare_run_props(run, base, behind, features);
+            if stack_warichu
+                && let Some(Some(combine)) = props.combine
+                && let Some(first_text) = warichu::run_text(run)
+            {
+                self.measure_pending(pending.take(), &mut out.pieces);
+                self.close_math_border(&mut out.pieces);
+                let mut segments = vec![warichu::WarichuSegment {
+                    props: props.clone(),
+                    text: first_text,
+                    index,
+                }];
+                let mut end = place + 1;
+                while let Some(id) = combine.id
+                    && end < paragraph.runs.len()
+                {
+                    let next_run = &paragraph.runs[end];
+                    let next_base = super::paragraph::run_base(base_run, lead_bases, end);
+                    let next_props = self.run_props(next_run, next_base);
+                    let Some(Some(next_c)) = next_props.combine else {
+                        break;
+                    };
+                    if next_c.id != Some(id) {
+                        break;
+                    }
+                    let Some(next_text) = warichu::run_text(next_run) else {
+                        break;
+                    };
+                    let mut prepared =
+                        self.prepare_run_props(next_run, next_base, behind, features);
+                    prepared.unsupported.combine_drawn();
+                    segments.push(warichu::WarichuSegment {
+                        props: prepared,
+                        text: next_text,
+                        index: u32::try_from(end).unwrap_or(u32::MAX),
+                    });
+                    end += 1;
+                }
+                warichu::measure_group(&mut self.shaper, combine, &segments, &mut out.pieces);
+                named = out.pieces.len();
+                place = end;
+                continue;
+            }
             fit_text::record_run(&mut out.fit_runs, index, &props);
             self.step_equation_edge(
                 &mut equation_edges,
@@ -3352,6 +3408,7 @@ impl Layout<'_> {
                 name_runs(&mut out.pieces, named, index);
                 named = out.pieces.len();
             }
+            place += 1;
         }
         self.finish_measured_pieces(
             pending,
@@ -4116,6 +4173,10 @@ impl Layout<'_> {
     fn note_horizontal(&self, props: &mut RunProps) {
         if self.stands_horizontal(props) {
             props.unsupported.horizontal_run_drawn();
+        }
+        if decisions::stacks_warichu(&self.context.quirks) && matches!(props.combine, Some(Some(_)))
+        {
+            props.unsupported.combine_drawn();
         }
     }
 

@@ -2327,6 +2327,25 @@ pub enum HorizontalRuns {
 }
 quirk!(HorizontalRuns: Turned, Upright);
 
+/// How two-in-one combined text (`w:eastAsianLayout` with `w:combine="1"`) is laid out
+/// (`layout::measure::warichu`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombineLayout {
+    /// Text lays out flat on the baseline at full size with no brackets.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Flat,
+    /// Text scales to half size, splits at a break opportunity near half width into two
+    /// left-aligned rows centered on the line's box, and adds any `w:combineBrackets` brackets at
+    /// full size on the baseline.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Stacked,
+}
+quirk!(CombineLayout: Flat, Stacked);
+
 /// How a phonetic guide's base text that is narrower than its guide text spreads over the
 /// guide's span (`layout::measure`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11961,6 +11980,8 @@ pub struct Quirks {
     pub(crate) upright_forms: UprightForms,
     /// See [`HorizontalRuns`].
     pub(crate) horizontal_runs: HorizontalRuns,
+    /// See [`CombineLayout`].
+    pub(crate) combine_layout: CombineLayout,
     /// See [`NarrowBaseText`].
     pub(crate) narrow_base_text: NarrowBaseText,
     /// See [`TurnedPicture`].
@@ -12927,6 +12948,7 @@ pub const NAMES: &[&str] = &[
     UprightAlong::NAME,
     UprightForms::NAME,
     HorizontalRuns::NAME,
+    CombineLayout::NAME,
     NarrowBaseText::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
@@ -13467,6 +13489,7 @@ impl Quirks {
             upright_along: one(variant)?,
             upright_forms: one(variant)?,
             horizontal_runs: one(variant)?,
+            combine_layout: one(variant)?,
             narrow_base_text: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
@@ -13975,6 +13998,7 @@ impl Quirks {
             |quirks| chosen(quirks.upright_along),
             |quirks| chosen(quirks.upright_forms),
             |quirks| chosen(quirks.horizontal_runs),
+            |quirks| chosen(quirks.combine_layout),
             |quirks| chosen(quirks.narrow_base_text),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),

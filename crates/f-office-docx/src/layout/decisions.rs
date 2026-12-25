@@ -71,7 +71,6 @@ use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
 use crate::quirks::GapTableWidths;
-use crate::quirks::HorizontalRuns;
 use crate::quirks::ImpliedPercentWhole;
 use crate::quirks::ImpliedTableWidth;
 use crate::quirks::ImpliedWidthSpacing;
@@ -146,6 +145,7 @@ use crate::quirks::{
     UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
     VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
+use crate::quirks::{CombineLayout, HorizontalRuns};
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
 use crate::styles::{
@@ -5223,6 +5223,16 @@ pub(in crate::layout) fn stands_horizontal_runs(quirks: &Quirks) -> bool {
         HorizontalRuns::Turned => false,
         // quirk: HorizontalRuns::Upright (src/quirks.rs)
         HorizontalRuns::Upright => true,
+    }
+}
+
+/// Whether two-in-one combined text (`w:eastAsianLayout` with `w:combine="1"`) stacks into two
+/// half-size rows with optional full-size brackets (`CombineLayout::Stacked`).
+pub(in crate::layout) fn stacks_warichu(quirks: &Quirks) -> bool {
+    match quirks.combine_layout {
+        CombineLayout::Flat => false,
+        // quirk: CombineLayout::Stacked (src/quirks.rs)
+        CombineLayout::Stacked => true,
     }
 }
 

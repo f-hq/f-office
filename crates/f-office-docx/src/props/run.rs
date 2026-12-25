@@ -102,6 +102,41 @@ impl MathSpaceSize {
     }
 }
 
+/// Bracket pair enclosing two-in-one combined text (`w:combineBrackets`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CombineBrackets {
+    #[default]
+    None,
+    Round,
+    Square,
+    Angle,
+    Curly,
+}
+
+impl CombineBrackets {
+    /// Opening and closing ASCII bracket characters drawn at the run's full font size on the
+    /// main baseline.
+    #[must_use]
+    pub(crate) const fn chars(self) -> Option<(char, char)> {
+        match self {
+            Self::None => None,
+            Self::Round => Some(('(', ')')),
+            Self::Square => Some(('[', ']')),
+            Self::Angle => Some(('<', '>')),
+            Self::Curly => Some(('{', '}')),
+        }
+    }
+}
+
+/// Resolved properties of two-in-one combined text (`w:eastAsianLayout w:combine="1"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Combine {
+    /// Grouping identifier (`w:id`): consecutive runs with the same `id` combine into one block.
+    pub(crate) id: Option<u32>,
+    /// Enclosing bracket style (`w:combineBrackets`).
+    pub(crate) brackets: CombineBrackets,
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -256,6 +291,12 @@ pub struct RunProps {
     /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
     /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
     pub(crate) horizontal: Option<bool>,
+    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`): `Some(Some(c))` when on,
+    /// `Some(None)` when explicitly off, `None` when unset.
+    pub(crate) combine: Option<Option<Combine>>,
+    /// Internal marker set when shaping the stacked half-size rows of a warichu block so line
+    /// height uses their shifted extents directly without double-counting `shift_room`.
+    pub(crate) warichu_row: bool,
     /// East Asian emphasis mark (`w:rPr/w:em`, ECMA-376 Part 1, 17.3.2.12).
     pub(crate) emphasis: Option<EmphasisMark>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
@@ -1644,8 +1685,11 @@ impl RunProps {
     pub fn apply(&mut self, other: &Self) {
         macro_rules! apply_all {
             ($($field:ident),+ $(,)?) => {{
-                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags } = other;
+                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags, warichu_row } = other;
                 $(overlay(&mut self.$field, $field.as_ref());)+
+                if *warichu_row {
+                    self.warichu_row = true;
+                }
                 if shading.is_some() {
                     self.shading = *shading;
                     self.shading_pattern = *shading_pattern;
@@ -1712,6 +1756,7 @@ impl RunProps {
             border,
             fit_text,
             horizontal,
+            combine,
             emphasis,
             no_proof,
         );
@@ -1871,6 +1916,12 @@ impl RunProps {
         } else {
             other.horizontal
         };
+        let comb = |props: &Self| props.combine.flatten();
+        let combine = if comb(self) == comb(other) {
+            self.combine
+        } else {
+            other.combine
+        };
         let em = |props: &Self| props.emphasis.unwrap_or(EmphasisMark::None);
         let emphasis = if em(self) == em(other) {
             self.emphasis
@@ -1884,6 +1935,7 @@ impl RunProps {
             && other.snap_to_grid == snap_to_grid
             && other.fit_text == fit_text
             && other.horizontal == horizontal
+            && other.combine == combine
             && other.emphasis == emphasis
         {
             return self == other;
@@ -1896,6 +1948,7 @@ impl RunProps {
             snap_to_grid,
             fit_text,
             horizontal,
+            combine,
             emphasis,
             ..other.clone()
         };
@@ -2070,16 +2123,35 @@ impl RunProps {
     }
 
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
-        let vert = reader
-            .doc
-            .attribute(node, Some(W), "vert")
-            .and_then(on_off::read)
-            == Some(true);
+        let doc = reader.doc;
+        let vert = doc.attribute(node, Some(W), "vert").and_then(on_off::read) == Some(true);
         self.horizontal = Some(vert);
         self.unsupported.set(
             UnsupportedProperty::HorizontalRun,
             SetIn::read(vert, reader),
         );
+        match doc
+            .attribute(node, Some(W), "combine")
+            .and_then(on_off::read)
+        {
+            Some(true) => {
+                let id = doc
+                    .attribute(node, Some(W), "id")
+                    .and_then(|v| v.trim().parse::<u32>().ok());
+                let brackets = match doc.attribute(node, Some(W), "combineBrackets") {
+                    Some("round") => CombineBrackets::Round,
+                    Some("square") => CombineBrackets::Square,
+                    Some("angle") => CombineBrackets::Angle,
+                    Some("curly") => CombineBrackets::Curly,
+                    _ => CombineBrackets::None,
+                };
+                self.combine = Some(Some(Combine { id, brackets }));
+            }
+            Some(false) => {
+                self.combine = Some(None);
+            }
+            None => {}
+        }
     }
 
     fn read_underline(&mut self, reader: &mut PartReader, child: NodeId) {
@@ -2714,6 +2786,13 @@ impl UnsupportedProperties {
     pub(crate) fn horizontal_run_drawn(&mut self) {
         self.0
             .retain(|(set, _)| *set != UnsupportedProperty::HorizontalRun);
+    }
+
+    /// Leaves two-in-one combined text (`w:eastAsianLayout` with `w:combine` on) out, as one
+    /// that F-Office stacks into two half-size rows.
+    pub(crate) fn combine_drawn(&mut self) {
+        self.0
+            .retain(|(set, _)| *set != UnsupportedProperty::EastAsianLayout);
     }
 
     /// Leaves drawn legacy WordprocessingML text effects (`w:shadow`, `w:outline`, `w:emboss`,

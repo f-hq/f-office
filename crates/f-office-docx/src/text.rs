@@ -3399,7 +3399,7 @@ impl<'a> Shaper<'a> {
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
-            ruby_guide: face::RubyGuide::of(props.ruby_raise.is_some()),
+            ruby_guide: face::RubyGuide::of_run(props.ruby_raise.is_some(), props.warichu_row),
             math: face::MathFace {
                 shift_rest,
                 drawn_lift,

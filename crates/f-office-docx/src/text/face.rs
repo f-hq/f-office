@@ -167,7 +167,8 @@ pub(crate) struct DrawnEmphasis {
     pub(crate) expands_below: bool,
 }
 
-/// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`).
+/// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`) or a stacked
+/// warichu row (`w:eastAsianLayout w:combine="1"`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum RubyGuide {
     /// Ordinary text or the base text of a phonetic guide.
@@ -175,19 +176,40 @@ pub(crate) enum RubyGuide {
     None,
     /// Guide text (`w:rt`) placed over a phonetic guide's base text.
     Guide,
+    /// Half-size row of a stacked two-in-one warichu block.
+    Warichu,
 }
 
 impl RubyGuide {
-    /// `Guide` when `guide` is true, else `None`.
+    /// `Guide` when `guide` is true, `Warichu` when `warichu` is true, else `None`.
     #[must_use]
-    pub(crate) const fn of(guide: bool) -> Self {
-        if guide { Self::Guide } else { Self::None }
+    pub(crate) const fn of_run(guide: bool, warichu: bool) -> Self {
+        if guide {
+            Self::Guide
+        } else if warichu {
+            Self::Warichu
+        } else {
+            Self::None
+        }
     }
 
     /// Whether this face is phonetic guide text (`w:ruby/w:rt`).
     #[must_use]
     pub(crate) const fn is_guide(self) -> bool {
         matches!(self, Self::Guide)
+    }
+
+    /// Whether this face is a stacked warichu row (`w:eastAsianLayout w:combine="1"`).
+    #[must_use]
+    pub(crate) const fn is_warichu(self) -> bool {
+        matches!(self, Self::Warichu)
+    }
+
+    /// Whether the face's raise is part of its stacked line extent rather than a shift added by
+    /// `shift_room` under multiple spacing.
+    #[must_use]
+    pub(crate) const fn is_stacked(self) -> bool {
+        matches!(self, Self::Guide | Self::Warichu)
     }
 }
 
