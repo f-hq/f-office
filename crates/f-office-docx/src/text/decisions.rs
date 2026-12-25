@@ -159,7 +159,8 @@ pub struct ShaperSettings {
     /// Whether `w:compat/w:useWord97LineBreakRules` is active (option on and compatibility mode
     /// below 15), rounding each glyph's own advance to whole thousandths of an em (half up)
     /// before line-fit counting under `LineFitUnit::Whole4096ths` for runs whose resolved East
-    /// Asian font is not `Times New Roman`.
+    /// Asian font is not `Times New Roman`, and keeping the East Asian room of a face's line
+    /// exact in its height.
     pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
 }
 
@@ -1494,6 +1495,7 @@ impl ShaperSettings {
             line_height: self.quirks.line_height,
             no_leading: self.no_leading,
             wp_line: WpLine::of(self.suppress_top_spacing_wp, self.no_leading),
+            room: RoomUnits::of(self.use_word97_line_break_rules),
         }
     }
 
@@ -1543,6 +1545,26 @@ impl WpLine {
     }
 }
 
+/// How a face's line takes the East Asian room ([`SingleLine::east_asian_room_hundredths`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RoomUnits {
+    /// Rounded to whole font units, as [`SingleLine::east_asian_room`] gives it.
+    Whole,
+    /// Exact, which the line breaking rules of Word 97 (`w:useWord97LineBreakRules`, active
+    /// below compatibility mode 15) give.
+    Exact,
+}
+
+impl RoomUnits {
+    /// The units of a document whose active `w:useWord97LineBreakRules` is `word97`.
+    const fn of(word97: crate::styles::CompatFlag) -> Self {
+        match word97 {
+            crate::styles::CompatFlag::On => Self::Exact,
+            crate::styles::CompatFlag::Off => Self::Whole,
+        }
+    }
+}
+
 /// The target's rule for a face's single line ([`ShaperSettings::single_line`]), which a face
 /// keeps to give its line height from its metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1550,6 +1572,7 @@ pub struct SingleLine {
     line_height: LineHeight,
     no_leading: crate::styles::CompatFlag,
     wp_line: WpLine,
+    room: RoomUnits,
 }
 
 impl SingleLine {
@@ -1560,6 +1583,7 @@ impl SingleLine {
             line_height,
             no_leading: crate::styles::CompatFlag::Off,
             wp_line: WpLine::Off,
+            room: RoomUnits::Whole,
         }
     }
 
@@ -1581,9 +1605,10 @@ impl SingleLine {
         if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
             size + wp_extra
         } else {
-            let em = i64::from(m.units_per_em.max(1));
-            let units = self.of_metrics(m) + 2 * self.east_asian_room(m);
-            Length::from_units(f_office_units::div_round(units * size.units(), em)) + wp_extra
+            let em = i64::from(m.units_per_em.max(1)) * f_office_units::scale::PERCENT;
+            let hundredths = self.of_metrics(m) * f_office_units::scale::PERCENT
+                + 2 * self.east_asian_room_hundredths(m);
+            Length::from_units(f_office_units::div_round(hundredths * size.units(), em)) + wp_extra
         }
     }
 
@@ -1599,8 +1624,11 @@ impl SingleLine {
             let scaled = size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % Length::UNITS_PER_POINT == 0).then_some(scaled / Length::UNITS_PER_POINT)?
         } else {
-            let per_part = i64::from(m.units_per_em) * Length::UNITS_PER_POINT;
-            let scaled = (self.of_metrics(m) + 2 * self.east_asian_room(m))
+            let per_part = i64::from(m.units_per_em)
+                * Length::UNITS_PER_POINT
+                * f_office_units::scale::PERCENT;
+            let scaled = (self.of_metrics(m) * f_office_units::scale::PERCENT
+                + 2 * self.east_asian_room_hundredths(m))
                 * size.units()
                 * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % per_part == 0).then_some(scaled / per_part)?
@@ -1653,6 +1681,20 @@ impl SingleLine {
     /// back to `m.units_per_em` when a stand-in uses a finer em grid), and 0 for another font.
     pub(crate) fn east_asian_room(self, m: &FaceMetrics) -> i64 {
         Self::east_asian_room_of(m, self.of_metrics(m))
+    }
+
+    /// The room that the line of a font of the metrics `m` takes above and below its text in
+    /// its height, in hundredths of a font unit: [`Self::east_asian_room`], or under the line
+    /// breaking rules of Word 97 [`crate::params::EAST_ASIAN_LINE_EXTRA`] of its single line
+    /// each, not rounded, for a font made for East Asian text and 0 for another font.
+    pub(crate) fn east_asian_room_hundredths(self, m: &FaceMetrics) -> i64 {
+        match self.room {
+            RoomUnits::Whole => self.east_asian_room(m) * f_office_units::scale::PERCENT,
+            RoomUnits::Exact if m.east_asian => {
+                self.of_metrics(m) * crate::params::EAST_ASIAN_LINE_EXTRA
+            }
+            RoomUnits::Exact => 0,
+        }
     }
 
     /// The room that a line of `own_line` font units of a font of the metrics `m` gets above

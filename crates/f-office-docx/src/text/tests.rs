@@ -8830,6 +8830,44 @@ impl crate::Fonts for Em2048 {
     }
 }
 
+#[test]
+fn word97_line_breaks_keep_the_east_asian_room_exact_below_mode_15() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::{CompatFlag, Settings};
+
+    // A face of 256 units per em whose line is one em, as MS Mincho's: its room of 0.15 of the
+    // line is 38.4 units, 38 when rounded.
+    let metrics = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        descent: 36,
+        line_top: 220,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_half_points(21).unwrap();
+    let profile = crate::profile::Profile::base();
+    let line = |mode, flag| {
+        let settings = Settings {
+            mode_rules: ModeRules::of(mode),
+            use_word97_line_break_rules: flag,
+            ..Settings::default()
+        };
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+            .single_line()
+            .line_height(&metrics, size)
+    };
+    let whole = Length::from_units(f_office_units::div_round(332 * size.units(), 256));
+    let exact = Length::from_units(f_office_units::div_round(3_328 * size.units(), 2_560));
+    assert!(exact > whole);
+    assert_eq!(line(CompatibilityMode::Below12, CompatFlag::On), exact);
+    assert_eq!(line(CompatibilityMode::Mode14, CompatFlag::On), exact);
+    assert_eq!(line(CompatibilityMode::Below12, CompatFlag::Off), whole);
+    assert_eq!(line(CompatibilityMode::Mode15, CompatFlag::On), whole);
+}
+
 fn measure_word97_em2048(
     mode: crate::mode::CompatibilityMode,
     flag: crate::styles::CompatFlag,

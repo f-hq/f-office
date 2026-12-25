@@ -2110,7 +2110,8 @@ pub struct Settings {
     /// Whether `w:compat/w:useWord97LineBreakRules` is set (ECMA-376 Part 4, 14.8.3.50),
     /// which rounds each glyph's own advance to whole thousandths of an em (half up) before
     /// line-fit counting under `LineFitUnit::Whole4096ths` in compatibility modes below 15
-    /// for runs whose resolved East Asian font is not `Times New Roman`.
+    /// for runs whose resolved East Asian font is not `Times New Roman`, and there keeps the
+    /// East Asian room of a face's line exact in its height.
     pub(crate) use_word97_line_break_rules: CompatFlag,
 }
 
