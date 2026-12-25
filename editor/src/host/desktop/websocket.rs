@@ -18,8 +18,10 @@ use base64::Engine as _;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
-/// The largest message that the client takes, all its parts together.
-pub(super) const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The largest message that the client takes, all its parts together: the room's answer to a
+/// window that joins its shared document holds the whole Word file, of up to 25 MiB on Drive, in
+/// base64, with the edits of the room's epoch.
+pub(super) const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The largest answer to the opening handshake, its status line and its headers.
 const MAX_HANDSHAKE_BYTES: usize = 16 * 1024;

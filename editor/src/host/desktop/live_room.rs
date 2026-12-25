@@ -1,6 +1,6 @@
 //! The live room of a Drive file, as F-Office Desktop joins it, so that the desktop app and the
 //! web app's tabs in one document see each other's avatars, carets and selections (live
-//! presence, before the shared CRDT of the collaboration plan).
+//! presence) and edit one shared document together.
 //!
 //! A Drive window opens one WebSocket connection ([`super::websocket`]) to its file's room at
 //! `/api/files/<handle>/ws`, with the account's session token as a bearer token. The room answers
@@ -12,6 +12,16 @@
 //! with `revoked` and the close code 4403. The window sends a `presence` with the reader's
 //! selection and the first line of the view, and a `ping` when the room was quiet for a while,
 //! which the room answers with a `pong`. The messages of presence carry `schema_version` 1.
+//!
+//! The room also keeps the file's shared document, whose messages carry `schema_version` 1 and
+//! their bytes in base64. After each hello the window asks with a `sync_step_1` for what its copy
+//! of the shared document lacks, and the room answers with a `sync_step_2` that holds it: all of
+//! the room's epoch for a window that holds none yet. The window sends each of its updates as an
+//! `update` with an ID of its own, the room sends each update of another copy on to it, and a
+//! `saved` names the window's updates that the room stored. A `checkpoint` says that the room
+//! saved the shared document as the file's next revision, and an `epoch_reset` that a whole file
+//! replaced the document, so that a new epoch of the shared document begins from that revision. A
+//! room that keeps no shared document answers these messages with the error `crdt_unavailable`.
 //!
 //! A position is a byte offset of the body's flat text of one version of the file, and it travels
 //! with the number of that version. The window shares positions, and draws the other sessions'
@@ -31,6 +41,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use gpui::Global;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,6 +58,12 @@ pub(super) const SCHEMA_VERSION: u64 = 1;
 
 /// The close code with which the room ends the connection of a person who lost access.
 pub(super) const ACCESS_REVOKED_CODE: u16 = 4403;
+
+/// The version of the room's messages of the shared document that this client speaks.
+pub(super) const SHARED_SCHEMA_VERSION: u64 = 1;
+
+/// The code of the room's error for a message of the shared document in a room that keeps none.
+const NO_SHARED_DOCUMENT: &str = "crdt_unavailable";
 
 /// The message that asks the room for an answer.
 const PING: &str = r#"{"type":"ping"}"#;
@@ -264,6 +282,41 @@ pub(super) enum RoomMessage {
     Revoked,
     /// The file's newest version has this number, after an edit, a save or a store of the room.
     Version(u64),
+    /// What the window's copy of the shared document lacked (`sync_step_2`).
+    Synced {
+        /// The file revision from which the room's epoch of the shared document began.
+        epoch: u64,
+        /// The file's revision now.
+        file_revision: u64,
+        /// The operations that the copy lacked, as one update: the whole epoch for a copy that
+        /// asked with no epoch.
+        update: Vec<u8>,
+    },
+    /// An update of another copy of the shared document.
+    Update {
+        /// The epoch of the shared document that the update belongs to.
+        epoch: u64,
+        /// The update.
+        update: Vec<u8>,
+    },
+    /// The room stored the window's updates of these IDs.
+    Saved(Vec<String>),
+    /// The room saved the shared document as the file's revision `file_revision`.
+    Checkpoint {
+        /// The epoch of the shared document that the room saved.
+        epoch: u64,
+        /// The revision that the save made.
+        file_revision: u64,
+    },
+    /// A whole file replaced the document, and the shared document's new epoch begins from it.
+    EpochReset {
+        /// The file revision from which the new epoch begins.
+        epoch: u64,
+        /// The file's revision now.
+        file_revision: u64,
+    },
+    /// The room keeps no shared document, so the window saves whole files.
+    NoSharedDocument,
     /// A message that the client does not need, such as the answer to a ping.
     Other,
 }
@@ -320,6 +373,12 @@ pub(super) fn parse_message(text: &str) -> Result<RoomMessage, String> {
                 .and_then(Value::as_u64)
                 .ok_or_else(|| format!("a {kind} message with no seq"))?,
         ),
+        "sync_step_2" | "update" | "saved" | "checkpoint" | "epoch_reset" => {
+            shared_message(&kind, &value)?
+        }
+        "error" if value.get("code").and_then(Value::as_str) == Some(NO_SHARED_DOCUMENT) => {
+            RoomMessage::NoSharedDocument
+        }
         "error" => {
             return Err(format!(
                 "the room answered with an error: {}",
@@ -328,6 +387,89 @@ pub(super) fn parse_message(text: &str) -> Result<RoomMessage, String> {
         }
         _ => RoomMessage::Other,
     })
+}
+
+/// The message of the shared document of the type `kind` that `value` holds.
+///
+/// # Errors
+///
+/// The message names another schema version, or lacks a field that its type needs.
+fn shared_message(kind: &str, value: &Value) -> Result<RoomMessage, String> {
+    if value.get("schema_version").and_then(Value::as_u64) != Some(SHARED_SCHEMA_VERSION) {
+        return Err(format!("a {kind} message of another schema version"));
+    }
+    let revision = |name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("a {kind} message with no {name}"))
+    };
+    let bytes = |name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(|text| STANDARD.decode(text).ok())
+            .ok_or_else(|| format!("a {kind} message with no {name} in base64"))
+    };
+    Ok(match kind {
+        "sync_step_2" => {
+            // The room's state vector is for a copy that sends what the room lacks; the window
+            // sends again each update that the room has not stored instead.
+            bytes("state_vector")?;
+            RoomMessage::Synced {
+                epoch: revision("base_file_revision")?,
+                file_revision: revision("file_revision")?,
+                update: bytes("update")?,
+            }
+        }
+        "update" => RoomMessage::Update {
+            epoch: revision("base_file_revision")?,
+            update: bytes("update")?,
+        },
+        "saved" => RoomMessage::Saved(
+            value
+                .get("ids")
+                .cloned()
+                .and_then(|ids| serde_json::from_value(ids).ok())
+                .ok_or_else(|| "a saved message with no list of IDs".to_owned())?,
+        ),
+        "checkpoint" => RoomMessage::Checkpoint {
+            epoch: revision("base_file_revision")?,
+            file_revision: revision("file_revision")?,
+        },
+        _ => RoomMessage::EpochReset {
+            epoch: revision("base_file_revision")?,
+            file_revision: revision("file_revision")?,
+        },
+    })
+}
+
+/// The client's `sync_step_1`: what its copy of the shared document of the epoch `epoch` holds,
+/// as the state vector `state_vector`. A window with no epoch holds no shared document yet, and
+/// asks with the state vector of an empty document for the whole of the room's epoch.
+#[must_use]
+pub(super) fn sync_message(epoch: Option<u64>, state_vector: &[u8]) -> String {
+    json!({
+        "type": "sync_step_1",
+        "schema_version": SHARED_SCHEMA_VERSION,
+        "base_file_revision": epoch,
+        "state_vector": STANDARD.encode(state_vector),
+    })
+    .to_string()
+}
+
+/// The client's `update` of the shared document of the epoch `epoch`, which the room's `saved`
+/// names by `id`.
+#[must_use]
+pub(super) fn update_message(epoch: u64, id: &str, update: &[u8]) -> String {
+    json!({
+        "type": "update",
+        "schema_version": SHARED_SCHEMA_VERSION,
+        "base_file_revision": epoch,
+        "id": id,
+        "update": STANDARD.encode(update),
+    })
+    .to_string()
 }
 
 /// The client's `presence` message: the reader's selection and the first line of the view
@@ -723,7 +865,8 @@ mod tests {
 
     use super::{
         PeerName, RoomEnd, RoomEvent, RoomLink, RoomMessage, RoomPeople, RoomTimes, Waits,
-        can_edit, parse_message, presence_message, room_address, room_role,
+        can_edit, parse_message, presence_message, room_address, room_role, sync_message,
+        update_message,
     };
     use crate::host::desktop::auth::{AppOrigin, SessionToken};
     use crate::host::desktop::ipc::CloudHandle;
@@ -863,6 +1006,79 @@ mod tests {
         ] {
             assert!(parse_message(&wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_shared_documents_messages_carry_their_bytes_in_base64() {
+        let read = |value: Value| parse_message(&value.to_string());
+        assert_eq!(
+            read(json!({ "type": "sync_step_2", "schema_version": 1, "base_file_revision": 4,
+                "file_revision": 6, "update": "AQID", "state_vector": "" })),
+            Ok(RoomMessage::Synced {
+                epoch: 4,
+                file_revision: 6,
+                update: vec![1, 2, 3],
+            })
+        );
+        assert_eq!(
+            read(json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,
+                "update": "/w==", "actor_type": "human", "actor_id": "user-2" })),
+            Ok(RoomMessage::Update {
+                epoch: 4,
+                update: vec![0xff],
+            })
+        );
+        assert_eq!(
+            read(json!({ "type": "saved", "schema_version": 1, "ids": ["a", "b"] })),
+            Ok(RoomMessage::Saved(vec!["a".to_owned(), "b".to_owned()]))
+        );
+        assert_eq!(
+            read(json!({ "type": "checkpoint", "schema_version": 1, "base_file_revision": 4,
+                "file_revision": 7 })),
+            Ok(RoomMessage::Checkpoint {
+                epoch: 4,
+                file_revision: 7,
+            })
+        );
+        assert_eq!(
+            read(json!({ "type": "epoch_reset", "schema_version": 1, "base_file_revision": 8,
+                "file_revision": 8 })),
+            Ok(RoomMessage::EpochReset {
+                epoch: 8,
+                file_revision: 8,
+            })
+        );
+        assert_eq!(
+            read(json!({ "type": "error", "code": "crdt_unavailable", "message": "none" })),
+            Ok(RoomMessage::NoSharedDocument)
+        );
+        for wrong in [
+            json!({ "type": "update", "schema_version": 2, "base_file_revision": 4,
+                "update": "AQID" }),
+            json!({ "type": "update", "schema_version": 1, "update": "AQID" }),
+            json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,
+                "update": "not base64!" }),
+            json!({ "type": "sync_step_2", "schema_version": 1, "base_file_revision": 4,
+                "file_revision": 6, "update": "AQID" }),
+            json!({ "type": "saved", "schema_version": 1, "ids": [1] }),
+            json!({ "type": "epoch_reset", "schema_version": 1, "base_file_revision": 8 }),
+            json!({ "type": "error", "code": "read_only", "message": "You can only view." }),
+        ] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
+        }
+
+        let ask: Value = serde_json::from_str(&sync_message(None, &[0, 9])).expect("JSON");
+        assert_eq!(
+            ask,
+            json!({ "type": "sync_step_1", "schema_version": 1, "base_file_revision": null,
+                "state_vector": "AAk=" })
+        );
+        let sent: Value = serde_json::from_str(&update_message(4, "id-1", &[1, 2, 3])).expect("JSON");
+        assert_eq!(
+            sent,
+            json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,
+                "id": "id-1", "update": "AQID" })
+        );
     }
 
     #[test]
