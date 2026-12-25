@@ -150,8 +150,8 @@ pub(crate) struct InlinePicture {
 }
 
 /// The horizontal rule of an inline shape that names no picture (`PICF` +
-/// `OfficeArtInlineSpContainer` in the `Data` stream): the shape's size from the `PICF` and its
-/// own properties.
+/// `OfficeArtInlineSpContainer` in the `Data` stream): the size that the rule's own properties
+/// give and the shape's properties.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlineRule {
     pub(crate) cx_emu: u64,
@@ -171,10 +171,14 @@ pub(crate) struct RuleProps {
     /// Whether the rule is a standard rule, with an engraved edge (`fStandardHR`).
     pub(crate) standard: Option<bool>,
     /// The rule's width in tenths of a percent of its room (`pctHR`, `OPID 0x0393`), 0 for
-    /// the shape's own width.
+    /// the width of `width`.
     pub(crate) share: Option<u32>,
     /// The rule's place in its room (`alignHR`, `OPID 0x0394`): 0 left, 1 center, 2 right.
     pub(crate) align: Option<u32>,
+    /// The rule's height in twips (`dxHeightHR`, `OPID 0x0395`).
+    pub(crate) height: Option<u32>,
+    /// The rule's width in twips where `share` is 0 (`dxWidthHR`, `OPID 0x0396`).
+    pub(crate) width: Option<u32>,
 }
 
 /// Textbox body properties parsed from `OfficeArtFOPT` (`0x0081..=0x0088`, `0x00BF`).
@@ -505,7 +509,8 @@ pub(crate) fn parse_inline_picture(
 
 /// Parses the horizontal rule of an inline `PICF` + `OfficeArtInlineSpContainer` at `pic_loc`
 /// in the `Data` stream: `None` unless the `PICF` holds a shape whose group booleans set
-/// `fHorizRule`. The rule's size is the `PICF`'s, scaled and less its crops.
+/// `fHorizRule`. The rule's size is its `dxWidthHR` by its `dxHeightHR`, each 0 where the shape
+/// leaves it out, whatever size the `PICF` gives.
 pub(crate) fn parse_inline_rule(data_stream: &[u8], pic_loc: u32) -> Option<InlineRule> {
     let rec = slice_picf_record(data_stream, pic_loc)?;
     let cb_header = usize::from(read_u16(rec, 4, "PICF cbHeader").ok()?);
@@ -517,11 +522,10 @@ pub(crate) fn parse_inline_rule(data_stream: &[u8], pic_loc: u32) -> Option<Inli
     if shape.rule.on != Some(true) {
         return None;
     }
-    let (width, height) = picf_size_twips(rec);
-    let emu = |twips: i64| u64::try_from(twips.max(0)).unwrap_or(0) * EMU_PER_TWIP;
+    let emu = |twips: Option<u32>| u64::from(twips.unwrap_or(0)) * EMU_PER_TWIP;
     Some(InlineRule {
-        cx_emu: emu(width),
-        cy_emu: emu(height),
+        cx_emu: emu(shape.rule.width),
+        cy_emu: emu(shape.rule.height),
         shape,
     })
 }
@@ -567,33 +571,18 @@ fn extract_picf_blip(payload: &[u8], word_doc: &[u8], mm: i16) -> Option<BlipDat
     find_first_blip(payload, word_doc, 0, &mut budget)
 }
 
-/// The `PICF`'s goal size (`dxaGoal` by `dyaGoal`) scaled by `mx` and `my` in thousandths, and
-/// its four crops (left, top, right, bottom), in twips.
-fn picf_scaled_and_crops(rec: &[u8]) -> ((i64, i64), [i64; 4]) {
+fn compute_picf_extents(rec: &[u8]) -> (u64, u64, Option<CropRect>) {
     let dxa = i64::from(read_u16(rec, 28, "dxaGoal").unwrap_or(1440));
     let dya = i64::from(read_u16(rec, 30, "dyaGoal").unwrap_or(1440));
     let mx = i64::from(read_u16(rec, 32, "mx").unwrap_or(1000)).max(1);
     let my = i64::from(read_u16(rec, 34, "my").unwrap_or(1000)).max(1);
-    let crop = |at, name| i64::from(read_i16(rec, at, name).unwrap_or(0));
-    (
-        ((dxa * mx) / 1000, (dya * my) / 1000),
-        [
-            crop(36, "cropL"),
-            crop(38, "cropT"),
-            crop(40, "cropR"),
-            crop(42, "cropB"),
-        ],
-    )
-}
+    let crop_l = i64::from(read_i16(rec, 36, "cropL").unwrap_or(0));
+    let crop_t = i64::from(read_i16(rec, 38, "cropT").unwrap_or(0));
+    let crop_r = i64::from(read_i16(rec, 40, "cropR").unwrap_or(0));
+    let crop_b = i64::from(read_i16(rec, 42, "cropB").unwrap_or(0));
 
-/// The size of the `PICF`'s object in twips: its scaled goal size less its crops.
-fn picf_size_twips(rec: &[u8]) -> (i64, i64) {
-    let ((scaled_w, scaled_h), [crop_l, crop_t, crop_r, crop_b]) = picf_scaled_and_crops(rec);
-    (scaled_w - crop_l - crop_r, scaled_h - crop_t - crop_b)
-}
-
-fn compute_picf_extents(rec: &[u8]) -> (u64, u64, Option<CropRect>) {
-    let ((scaled_w, scaled_h), [crop_l, crop_t, crop_r, crop_b]) = picf_scaled_and_crops(rec);
+    let scaled_w = (dxa * mx) / 1000;
+    let scaled_h = (dya * my) / 1000;
     let w_twips = (scaled_w - crop_l - crop_r).max(20);
     let h_twips = (scaled_h - crop_t - crop_b).max(20);
     let cx = u64::try_from(w_twips)
@@ -1153,14 +1142,16 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
     }
 }
 
-/// Reads the horizontal rule property `pid` of the value `val` into `rule`: `pctHR` and
-/// `alignHR`, and from the group booleans `fHorizRule`, `fNoshadeHR` and `fStandardHR`, each
-/// where its fUse bit, 16 bits above it, sets it.
+/// Reads the horizontal rule property `pid` of the value `val` into `rule`: `pctHR`, `alignHR`,
+/// `dxHeightHR` and `dxWidthHR`, and from the group booleans `fHorizRule`, `fNoshadeHR` and
+/// `fStandardHR`, each where its fUse bit, 16 bits above it, sets it.
 fn apply_rule_prop(rule: &mut RuleProps, pid: u16, val: u32) {
     let bit = |flag: u32| ((val >> 16) & flag != 0).then_some(val & flag != 0);
     match pid {
         0x0393 => rule.share = Some(val),
         0x0394 => rule.align = Some(val),
+        0x0395 => rule.height = Some(val),
+        0x0396 => rule.width = Some(val),
         0x03BF => {
             rule.on = bit(0x0800).or(rule.on);
             rule.no_shade = bit(0x1000).or(rule.no_shade);
