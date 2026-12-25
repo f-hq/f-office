@@ -94,7 +94,6 @@ use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
-use crate::quirks::SpacedCellEdge;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
@@ -263,15 +262,10 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
     } else {
         Length::ZERO
     };
-    // quirk: SpacedCellEdge::OneLength (src/quirks.rs)
-    let summed = if cell.gaps.is_some() && quirks.spaced_cell_edge == SpacedCellEdge::OneLength {
-        Length::ZERO
-    } else {
-        inner
-    };
     CellRoom {
         left: left + inner + rest,
-        inner: summed,
+        // quirk: SpacedCellEdge::OneLength (src/quirks.rs)
+        inner: quirks.spaced_cell_edge.own_part(cell.gaps.is_some(), inner),
         width,
     }
 }

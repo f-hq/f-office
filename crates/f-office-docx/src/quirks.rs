@@ -7475,6 +7475,19 @@ pub enum SpacedCellEdge {
 }
 quirk!(SpacedCellEdge: MarginPart, OneLength);
 
+impl SpacedCellEdge {
+    /// The part of a cell's text edge, `margin` inside the cell's edge, that the device sums as
+    /// a part of its own: the margin, or none for a cell of a row with cell spacing (`spaced`)
+    /// under `OneLength`.
+    #[must_use]
+    pub fn own_part(self, spaced: bool, margin: f_office_units::Length) -> f_office_units::Length {
+        match self {
+            Self::OneLength if spaced => f_office_units::Length::ZERO,
+            Self::OneLength | Self::MarginPart => margin,
+        }
+    }
+}
+
 /// How wide the columns of a table with cell spacing are (`layout/table/shape.rs`, the column
 /// widths of a table).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
