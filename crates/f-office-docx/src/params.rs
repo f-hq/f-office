@@ -1599,6 +1599,13 @@ pub const CHART_LEGEND_BOX_WRAP_ROOM: Length = point_parts(1_838, THOUSANDTHS);
 /// - unit: parts of the chart's width
 /// - status: measured
 pub const CHART_SIDE_LEGEND_WIDEST: i64 = 3;
+/// What the plot area leaves beside the widest legend at the left or the right
+/// ([`CHART_SIDE_LEGEND_WIDEST`]): 9 pt. The room of a legend whose widest line comes near the
+/// limit stops there.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_SIDE_LEGEND_BESIDE: Length = points(9);
 /// The share of the legend's line by which a key of a legend with broken names stands above its
 /// row's middle, for each line after the first of the tallest name, halved: 0.990.
 ///

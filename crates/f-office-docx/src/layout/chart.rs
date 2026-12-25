@@ -36,10 +36,11 @@ use crate::params::{
     CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP,
     CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
     CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
-    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE,
-    CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT,
-    CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT,
-    MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
+    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST,
+    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
+    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
+    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
+    MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -3983,7 +3984,8 @@ impl Layout<'_> {
     /// ([`Self::side_names`]), also when the legend has a box of its own,
     /// [`CHART_LINES_LEGEND_PAD`] and what its keys add ([`legend::Keys::side_room`]:
     /// [`crate::params::CHART_LINES_SIDE_LEGEND`] of the legend's line `lines`, or a line
-    /// key's area).
+    /// key's area), and at most the widest legend ([`CHART_SIDE_LEGEND_WIDEST`]) and
+    /// [`CHART_SIDE_LEGEND_BESIDE`].
     fn side_legend(
         &mut self,
         chart: &Columns,
@@ -3991,7 +3993,10 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Length> {
         let widest = self.side_names(chart, lines, frame)?.widest;
-        Some(widest + CHART_LINES_LEGEND_PAD + legend::Keys::of(chart).side_room(lines)?)
+        let most = (frame.right - frame.left).div_toward_zero(CHART_SIDE_LEGEND_WIDEST)
+            + CHART_SIDE_LEGEND_BESIDE;
+        let room = widest + CHART_LINES_LEGEND_PAD + legend::Keys::of(chart).side_room(lines)?;
+        Some(room.min(most))
     }
 
     /// The width of the left tick labels and their gap, or zero when the left axis draws no
