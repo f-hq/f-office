@@ -183,14 +183,14 @@ fn poly_equation_runs(coeffs: &[Fixed]) -> Vec<TrendlineRichRun> {
 
 fn series_points(
     series: &Series,
-    x_values: Option<&[Decimal]>,
+    x_values: Option<&[Option<Decimal>]>,
     backward_categories: usize,
 ) -> Vec<(Fixed, Fixed)> {
     match x_values {
         Some(xs) => xs
             .iter()
             .zip(&series.values)
-            .filter_map(|(&x, &y)| Some((Fixed::from_decimal(x)?, Fixed::from_decimal(y?)?)))
+            .filter_map(|(&x, &y)| Some((Fixed::from_decimal(x?)?, Fixed::from_decimal(y?)?)))
             .collect(),
         None => series
             .values
@@ -238,7 +238,7 @@ fn plotted_domain(pts: &[(Fixed, Fixed)], tl: &Trendline) -> Option<(Fixed, Fixe
 /// Fits `tl` against `series` (and optional scatter `x_values`) and samples its plotted curve.
 pub(super) fn fit_trendline(
     series: &Series,
-    x_values: Option<&[Decimal]>,
+    x_values: Option<&[Option<Decimal>]>,
     backward_categories: usize,
     tl: &Trendline,
 ) -> Option<FittedTrendline> {
@@ -330,7 +330,7 @@ fn fit_model_coeffs(
 /// value axis.
 pub(super) fn trendline_axis_values(
     series: &[Series],
-    x_values: Option<&[Vec<Decimal>]>,
+    x_values: Option<&[Vec<Option<Decimal>>]>,
     backward_categories: usize,
     trendlines: &[Vec<Trendline>],
 ) -> Vec<Decimal> {
@@ -520,7 +520,7 @@ impl Layout<'_> {
     fn emit_series_trendlines(
         &mut self,
         ser: &Series,
-        xs: Option<&[Decimal]>,
+        xs: Option<&[Option<Decimal>]>,
         tls: &[Trendline],
         mapping: &PlotMapping<'_>,
         (strokes, labels): (&mut Vec<Item>, &mut Vec<Item>),

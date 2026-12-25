@@ -18,6 +18,27 @@ use crate::params::{
 };
 use crate::props::RunProps;
 
+/// The x values that an x axis runs over for the points' x values `x_values`, and its scale from
+/// what it sets, `scale`: points at 0 alone end the axis at 1, and a chart without an x value has
+/// the axis of the value 1.
+fn filled_across(x_values: &[Vec<Option<Decimal>>], scale: SetScale) -> (Vec<Decimal>, SetScale) {
+    const ONE: Decimal = Decimal {
+        digits: 1,
+        exponent: 0,
+    };
+    let mut shown: Vec<Decimal> = x_values.iter().flatten().copied().flatten().collect();
+    if shown.is_empty() {
+        shown.push(ONE);
+        return (shown, scale);
+    }
+    let max = if shown.iter().all(|x| x.digits == 0) {
+        scale.max.or(Some(ONE))
+    } else {
+        scale.max
+    };
+    (shown, SetScale { max, ..scale })
+}
+
 impl Layout<'_> {
     /// The x axis of a scatter or bubble chart whose series' x values are `x_values`, in its
     /// frame `frame`, and the adjusted `(plot.left, plot.right)` edges from `plot`, its line
@@ -29,7 +50,7 @@ impl Layout<'_> {
     pub(super) fn x_axis(
         &mut self,
         chart: &Columns,
-        (x_values, x_scale, bubble_scale): (&[Vec<Decimal>], SetScale, Option<u32>),
+        (x_values, x_scale, bubble_scale): (&[Vec<Option<Decimal>>], SetScale, Option<u32>),
         (frame, plot): (Edges<Length>, Edges<Length>),
     ) -> Option<(ValueAxis, Length, Length)> {
         let props = category_props(chart, chart.label_size);
@@ -43,11 +64,11 @@ impl Layout<'_> {
                 zero,
             )
         };
+        let (shown, x_scale) = filled_across(x_values, x_scale);
+        let shown = shown.iter().copied();
         let mut axis = match bubble_scale {
-            Some(scale) => {
-                ValueAxis::over_bubble(x_values.iter().flatten().copied(), x_scale, most, scale)?
-            }
-            None => ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?,
+            Some(scale) => ValueAxis::over_bubble(shown, x_scale, most, scale)?,
+            None => ValueAxis::over(shown, x_scale, most)?,
         };
         axis.apply_cross_between(chart.scatter_cross_between.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
@@ -262,4 +283,29 @@ pub(super) fn x_units_in_span(span: Length, zero: Length) -> i64 {
     i64::try_from(room.div_euclid(unit))
         .unwrap_or(CHART_AXIS_STEPS)
         .clamp(1, CHART_AXIS_STEPS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_the_x_axis_over_the_x_values_that_points_have() {
+        let one = Decimal::parse("1");
+        let zero = Some(Decimal::ZERO);
+        let scale = SetScale::default();
+        let to_one = SetScale { max: one, ..scale };
+        for (xs, shown, set) in [
+            (
+                vec![Decimal::parse("7"), None],
+                vec![Decimal::parse("7")],
+                scale,
+            ),
+            (vec![zero, zero], vec![zero, zero], to_one),
+            (vec![None, None], vec![one], scale),
+        ] {
+            let shown: Vec<Decimal> = shown.into_iter().flatten().collect();
+            assert_eq!(filled_across(&[xs], scale), (shown, set));
+        }
+    }
 }

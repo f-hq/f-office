@@ -2326,6 +2326,43 @@ fn read_scatter(xml: &str, scatter: crate::quirks::ChartScatter) -> Result<Part,
     )
 }
 
+/// A scatter chart whose first series has the x value of its second point left out, which shows
+/// its blank points as `display` says.
+fn scatter_with_an_empty_x(display: &str) -> String {
+    scatter_chart()
+        .replacen(r#"<c:pt idx="1"><c:v>3</c:v></c:pt>"#, "", 1)
+        .replacen(
+            "</c:chart>",
+            &format!(r#"<c:dispBlanksAs val="{display}"/></c:chart>"#),
+            1,
+        )
+}
+
+#[test]
+fn keeps_a_scatter_point_without_an_x_value_at_zero_or_without_a_place() {
+    use crate::quirks::ChartBlankPoints;
+    let read = |display: &str, blanks| {
+        let xml = scatter_with_an_empty_x(display);
+        let doc = parse(&xml);
+        let rules = xy_chart_rules().with_blank_points(blanks);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+    for (display, second) in [("zero", Some(Decimal::ZERO)), ("gap", None), ("span", None)] {
+        let columns = read(display, ChartBlankPoints::AsDisplayed)
+            .unwrap()
+            .columns;
+        let ChartGroup::Scatter { x_values, .. } = columns.group else {
+            panic!("not a scatter group");
+        };
+        assert_eq!(x_values[0], [Decimal::parse("1"), second], "{display}");
+        assert!(columns.series[0].values.iter().all(Option::is_some));
+    }
+    assert_eq!(
+        read("gap", ChartBlankPoints::Unknown).err(),
+        Some(ChartReason::SeriesValues)
+    );
+}
+
 #[test]
 fn reads_a_scatter_chart_with_its_x_values_where_the_target_draws_it() {
     use crate::quirks::ChartScatter;
@@ -2339,16 +2376,7 @@ fn reads_a_scatter_chart_with_its_x_values_where_the_target_draws_it() {
         panic!("not a scatter group");
     };
     assert_eq!(x_scale, super::SetScale::default());
-    let one_three = vec![
-        Decimal {
-            digits: 1,
-            exponent: 0,
-        },
-        Decimal {
-            digits: 3,
-            exponent: 0,
-        },
-    ];
+    let one_three = vec![Decimal::parse("1"), Decimal::parse("3")];
     assert_eq!(x_values, vec![one_three.clone(), one_three]);
     let plain = LineLook {
         width: Some(StyleWidth::Set(

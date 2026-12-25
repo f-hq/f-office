@@ -468,7 +468,7 @@ impl Layout<'_> {
         &mut self,
         chart: &Columns,
         looks: &[LineLook],
-        (axis, x_axis, x_values): (&ValueAxis, &ValueAxis, &[Vec<Decimal>]),
+        (axis, x_axis, x_values): (&ValueAxis, &ValueAxis, &[Vec<Option<Decimal>>]),
         (plot, frame): (Edges<Length>, Edges<Length>),
     ) -> Option<Vec<Item>> {
         let mut items = Vec::new();
@@ -480,8 +480,8 @@ impl Layout<'_> {
                 continue;
             };
             let clearance = line_label_clearance(look, &self.shaper.theme().shapes);
-            for (pt_idx, (&x_val, &y_opt)) in xs.iter().zip(&one.values).enumerate() {
-                let Some(value) = y_opt else {
+            for (pt_idx, point) in xs.iter().zip(&one.values).enumerate() {
+                let (&Some(x_val), &Some(value)) = point else {
                     continue;
                 };
                 let Some((labels, rich_lines, layout)) = resolve_point_label(series_labels, pt_idx)

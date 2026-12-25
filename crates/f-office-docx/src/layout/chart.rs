@@ -796,7 +796,18 @@ pub(super) enum Across<'a> {
     /// The categories, each a band of the plot area's width.
     Bands,
     /// The x axis of a scatter chart, and the x values of each series.
-    Values(ValueAxis, &'a [Vec<Decimal>]),
+    Values(ValueAxis, &'a [Vec<Option<Decimal>>]),
+}
+
+impl Across<'_> {
+    /// Whether the point `point` of the series `index` has no x value, so that it shows nothing.
+    fn lacks_x(&self, index: usize, point: i64) -> bool {
+        let Self::Values(_, x_values) = self else {
+            return false;
+        };
+        let x = (x_values.get(index)).and_then(|xs| xs.get(usize::try_from(point).ok()?));
+        matches!(x, Some(None))
+    }
 }
 
 /// Where a vertical 2-D chart's primary value labels stand relative to the plot area.
@@ -4938,7 +4949,7 @@ impl Layout<'_> {
         (0_i64..)
             .zip(values)
             .map(|(point, value)| {
-                let Some(value) = *value else {
+                let Some(value) = value.filter(|_| !across.lacks_x(index, point)) else {
                     return Some(None);
                 };
                 let (x, exact_x) = self.point_across(chart, across, plot, (index, point))?;
@@ -4989,7 +5000,7 @@ impl Layout<'_> {
                 Some((self.device.snap(exact), exact))
             }
             Across::Values(x_axis, x_values) => {
-                let x = *x_values.get(index)?.get(usize::try_from(point).ok()?)?;
+                let x = (*x_values.get(index)?.get(usize::try_from(point).ok()?)?)?;
                 let span = (plot.left, plot.right);
                 Some((
                     self.place_unclamped(&x_axis, span, x)?,

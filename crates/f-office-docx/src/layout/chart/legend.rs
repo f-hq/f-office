@@ -1690,12 +1690,12 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
                         ChartGroup::Scatter { x_values, .. } => x_values
                             .first()
                             .and_then(|xs| xs.get(index))
-                            .map(|&v| Cow::Owned(all_digits(v))),
+                            .and_then(|&v| Some(Cow::Owned(all_digits(v?)))),
                         ChartGroup::Bubble(b) => b
                             .x_values
                             .first()
                             .and_then(|xs| xs.get(index))
-                            .map(|&v| Cow::Owned(all_digits(v))),
+                            .and_then(|&v| Some(Cow::Owned(all_digits(v?)))),
                         _ => {
                             if let Some(vary_name) = chart
                                 .vary_points

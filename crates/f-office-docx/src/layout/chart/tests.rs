@@ -2493,8 +2493,12 @@ fn five_points(group: ChartGroup) -> Columns {
 }
 
 /// The x values 0, 2.25, 4.5, 6.75 and 9 of the series of [`five_points`].
-fn quarter_x_values() -> Vec<Vec<Decimal>> {
-    vec![["0", "2.25", "4.5", "6.75", "9"].map(decimal).to_vec()]
+fn quarter_x_values() -> Vec<Vec<Option<Decimal>>> {
+    vec![
+        ["0", "2.25", "4.5", "6.75", "9"]
+            .map(|x| Some(decimal(x)))
+            .to_vec(),
+    ]
 }
 
 /// A line of 1 pt without markers.
@@ -5221,7 +5225,11 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             marker: None,
             compound: CompoundLine::Single,
         }],
-        x_values: vec![vec![decimal("1"), decimal("2"), decimal("3")]],
+        x_values: vec![vec![
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+        ]],
         x_scale: SetScale::default(),
     });
     sc.plot_place = PlotPlace::Manual(PlotLayout {
@@ -5259,7 +5267,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
                 .x_axis(
                     &sc,
                     (
-                        &[vec![decimal("1"), decimal("2"), decimal("3")]],
+                        &[["1", "2", "3"].map(|x| Some(decimal(x))).to_vec()],
                         SetScale::default(),
                         None,
                     ),
@@ -5310,11 +5318,11 @@ fn applies_explicit_scatter_x_scale_and_keeps_unclamped_clipped_slope() {
         ..SetScale::default()
     };
     let xs = vec![vec![
-        decimal("0"),
-        decimal("3"),
-        decimal("5"),
-        decimal("7"),
-        decimal("10"),
+        Some(decimal("0")),
+        Some(decimal("3")),
+        Some(decimal("5")),
+        Some(decimal("7")),
+        Some(decimal("10")),
     ]];
     let scatter = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
@@ -11167,11 +11175,11 @@ fn wraps_data_table_category_headers_on_2d_and_3d_charts() {
 fn places_scatter_x_labels_at_zero_crossing_when_y_spans_negative_values() {
     let mut scatter = five_points(ChartGroup::Scatter {
         x_values: vec![vec![
-            decimal("1"),
-            decimal("2"),
-            decimal("3"),
-            decimal("4"),
-            decimal("5"),
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+            Some(decimal("4")),
+            Some(decimal("5")),
         ]],
         looks: vec![plain_look()],
         x_scale: SetScale::default(),
@@ -11214,11 +11222,11 @@ fn scatter_x_gridlines_suppresses_crossing_only_when_value_axis_drawn() {
     let gray = Rgb::from_hex("868686").unwrap();
     let mut scatter = five_points(ChartGroup::Scatter {
         x_values: vec![vec![
-            decimal("1"),
-            decimal("2"),
-            decimal("3"),
-            decimal("4"),
-            decimal("5"),
+            Some(decimal("1")),
+            Some(decimal("2")),
+            Some(decimal("3")),
+            Some(decimal("4")),
+            Some(decimal("5")),
         ]],
         looks: vec![plain_look()],
         x_scale: SetScale::default(),
@@ -13959,7 +13967,11 @@ fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
             dash: None,
             compound: CompoundLine::Single,
         }],
-        x_values: vec![vec![decimal("1"), decimal("2.5"), decimal("4")]],
+        x_values: vec![vec![
+            Some(decimal("1")),
+            Some(decimal("2.5")),
+            Some(decimal("4")),
+        ]],
         x_scale: SetScale::default(),
     });
     scatter.series.truncate(1);
@@ -14174,7 +14186,7 @@ fn lays_out_negative_x_scatter_charts() {
                 form: crate::chart::LineForm::Straight,
                 marker: None,
             }],
-            x_values: vec![vec![decimal("-4"), decimal("0"), decimal("5")]],
+            x_values: vec![["-4", "0", "5"].map(Decimal::parse).to_vec()],
             x_scale: SetScale::default(),
         },
         None,
@@ -14273,7 +14285,7 @@ fn lays_out_2d_bubble_charts() {
         2,
         ChartGroup::Bubble(Box::new(BubbleGroup {
             outlines: vec![None],
-            x_values: vec![vec![decimal("2"), decimal("9.5")]],
+            x_values: vec![vec![Some(decimal("2")), Some(decimal("9.5"))]],
             sizes: vec![vec![Some(decimal("-12")), Some(decimal("48"))]],
             x_scale: SetScale::default(),
             bubble_scale: 100,
@@ -15328,10 +15340,7 @@ fn formats_scatter_x_axis_labels_and_overhangs_with_x_format() {
     use crate::quirks::ChartScatter;
     let mut plain = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
-        x_values: vec![vec![
-            Decimal::parse("0").unwrap(),
-            Decimal::parse("1").unwrap(),
-        ]],
+        x_values: vec![vec![Decimal::parse("0"), Decimal::parse("1")]],
         x_scale: crate::chart::SetScale::default(),
     });
     plain.series[0].values = vec![Decimal::parse("10"), Decimal::parse("20")];

@@ -197,10 +197,10 @@ impl Layout<'_> {
                 .get(ser_idx)
                 .and_then(Option::as_ref)
                 .and_then(|look| bubble_outline_edge(look, theme, &self.context.quirks));
-            for (pt_idx, ((&x_val, &y_opt), &sz_opt)) in
+            for (pt_idx, ((&x_opt, &y_opt), &sz_opt)) in
                 xs.iter().zip(&one.values).zip(sizes).enumerate()
             {
-                let (Some(y_val), Some(sz_val)) = (y_opt, sz_opt) else {
+                let (Some(x_val), Some(y_val), Some(sz_val)) = (x_opt, y_opt, sz_opt) else {
                     continue;
                 };
                 let Some(radius) = bubble_radius(
@@ -270,10 +270,10 @@ impl Layout<'_> {
             else {
                 continue;
             };
-            for (pt_idx, ((&x_val, &y_opt), &sz_opt)) in
+            for (pt_idx, ((&x_opt, &y_opt), &sz_opt)) in
                 xs.iter().zip(&one.values).zip(sizes).enumerate()
             {
-                let (Some(y_val), Some(sz_val)) = (y_opt, sz_opt) else {
+                let (Some(x_val), Some(y_val), Some(sz_val)) = (x_opt, y_opt, sz_opt) else {
                     continue;
                 };
                 let Some(radius) = bubble_radius(

@@ -1092,8 +1092,8 @@ pub enum ChartGroup {
         /// The look of each series, in the order of the series.
         looks: Vec<LineLook>,
         /// The x values of each series (`c:xVal`), one for each of its values, in the order of
-        /// the series.
-        x_values: Vec<Vec<Decimal>>,
+        /// the series, `None` for a point without one, which shows nothing.
+        x_values: Vec<Vec<Option<Decimal>>>,
         /// What the x value axis sets of its scale (`c:min`, `c:max` and `c:majorUnit`).
         x_scale: SetScale,
     },
@@ -5221,7 +5221,7 @@ struct Scatter {
     lines: Lines,
     /// The cached x values of each series (`c:xVal`), as [`cached_values`] reads them, in the
     /// order of the series.
-    x_values: Vec<Option<Vec<Decimal>>>,
+    x_values: Vec<Option<Vec<Option<Decimal>>>>,
     /// The format code of each series' cached x values, General without one.
     x_formats: Vec<FormatCode>,
 }
@@ -6854,7 +6854,7 @@ impl Scatter {
             .collect();
         let x_values = series
             .iter()
-            .map(|&ser| cached_values(reader, ser, "xVal").full())
+            .map(|&ser| cached_values(reader, ser, "xVal").points())
             .collect();
         let settings = series
             .iter()
@@ -6915,21 +6915,18 @@ impl Scatter {
             ),
             (!self.extras, ChartReason::SeriesExtras),
         ])?;
-        let x_values: Vec<Vec<Decimal>> = self
+        let mut x_values: Vec<Vec<Option<Decimal>>> = self
             .x_values
             .into_iter()
             .collect::<Option<_>>()
             .ok_or(ChartReason::SeriesValues)?;
-        meets([(
-            x_values
-                .iter()
-                .zip(&self.lines.series)
-                .all(|(xs, series)| match &series.values {
-                    CachedValues::Points(ys) => ys.len() == xs.len(),
-                    CachedValues::Uncached | CachedValues::Unread => true,
-                }),
-            ChartReason::SeriesLengths,
-        )])?;
+        for (xs, series) in x_values.iter_mut().zip(&self.lines.series) {
+            if let CachedValues::Points(ys) = &series.values {
+                meets([(ys.len() <= xs.len(), ChartReason::SeriesLengths)])?;
+                // An x value without a place for a y value shows no point.
+                xs.truncate(ys.len());
+            }
+        }
         let x_format = self
             .x_formats
             .into_iter()
@@ -7888,7 +7885,7 @@ impl Part {
             rules,
             &mut warnings,
         )?;
-        omit_uncached_series(&mut resolved.group, &mut resolved.series, rules)?;
+        settle_blank_series(&mut resolved, chart.blanks, rules)?;
         let (category_axis, value_axis, sec_pair, axis_text) = drawn_axes(
             doc,
             chart.axes,
@@ -9504,6 +9501,17 @@ fn drawn_dual_lines(
     })
 }
 
+/// Settles what the series of the resolved group `drawn` leave out: a series without a cache
+/// ([`omit_uncached_series`]) and the x values of a scatter chart ([`settle_empty_x_values`]).
+fn settle_blank_series(
+    drawn: &mut DrawnGroup,
+    blanks: BlankPoints,
+    rules: PlotRules,
+) -> Result<(), ChartReason> {
+    omit_uncached_series(&mut drawn.group, &mut drawn.series, rules)?;
+    settle_empty_x_values(&mut drawn.group, blanks, rules)
+}
+
 /// Omits series whose `<c:val>` is a `<c:numRef>` without `<c:numCache>` (`CachedValues::Uncached`)
 /// on targets that draw blank points (`rules.draws_blank_points()`) for groups that support blank
 /// points (`group.has_blank_points()`). Runs after [`drawn_group`] so style-palette colors stay
@@ -9532,6 +9540,30 @@ fn omit_uncached_series(
     retain_group_looks(group, &keep)?;
     let mut it = keep.into_iter();
     series.retain(|_| it.next().unwrap_or(false));
+    Ok(())
+}
+
+/// Settles the points of a scatter `group` whose series leave out their x value, as the chart
+/// shows its blank points (`blanks`): at the x value 0, or without one, so that the point shows
+/// nothing and its y value counts for the value axis alone. Gives [`ChartReason::SeriesValues`]
+/// on a target that does not draw blank points (`rules`).
+fn settle_empty_x_values(
+    group: &mut ChartGroup,
+    blanks: BlankPoints,
+    rules: PlotRules,
+) -> Result<(), ChartReason> {
+    let ChartGroup::Scatter { x_values, .. } = group else {
+        return Ok(());
+    };
+    if x_values.iter().flatten().all(Option::is_some) {
+        return Ok(());
+    }
+    meets([(rules.draws_blank_points(), ChartReason::SeriesValues)])?;
+    if blanks == BlankPoints::Zero {
+        for x in x_values.iter_mut().flatten() {
+            x.get_or_insert(Decimal::ZERO);
+        }
+    }
     Ok(())
 }
 
@@ -10757,6 +10789,14 @@ enum CachedValues {
 }
 
 impl CachedValues {
+    /// A value for each index below the cache's count, `None` at a blank point.
+    fn points(self) -> Option<Vec<Option<Decimal>>> {
+        match self {
+            Self::Points(points) => Some(points),
+            Self::Uncached | Self::Unread => None,
+        }
+    }
+
     /// The values when the cache holds one for each index below its count.
     fn full(&self) -> Option<Vec<Decimal>> {
         match self {
