@@ -2,65 +2,21 @@
 //! stretched over the box, or laid in tiles from one of its corners,
 //! its edges or its middle.
 
-use f_office_paint::{FillRule, Group, Item, PathCommand, Point, TilingItem};
-use f_office_units::scale::DRAWING_WHOLE;
+use f_office_paint::{Group, Item};
 use f_office_units::{Edges, Length};
 use f_office_xml::NodeId;
 
-use crate::ns::{A, C};
-use crate::picture::{Picture, tile_size};
+use crate::ns::C;
+use crate::picture::Picture;
 use crate::reader::PartReader;
-
-/// Where the first tile lies along one side of the box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Align {
-    /// At the left or the top.
-    #[default]
-    Start,
-    /// In the middle.
-    Middle,
-    /// At the right or the bottom.
-    End,
-}
-
-impl Align {
-    /// How far a tile of `size` lies from the start of a side of `length`.
-    fn offset(self, length: Length, size: Length) -> Length {
-        match self {
-            Self::Start => Length::ZERO,
-            Self::Middle => (length - size).div_toward_zero(2),
-            Self::End => length - size,
-        }
-    }
-}
-
-/// The tiles of a picture fill (`a:tile`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Tile {
-    /// The offset of the first tile, to the right and down (`tx`, `ty`).
-    offset: (Length, Length),
-    /// The size of a tile, across and down, in shares of the picture's own (`sx`, `sy`).
-    scale: (i64, i64),
-    /// The place of the first tile, across and down (`algn`).
-    align: (Align, Align),
-}
-
-/// How a picture fill covers its box.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cover {
-    /// Stretched between these insets, shares of the box (`a:stretch`).
-    Stretched(Edges<i64>),
-    /// In tiles.
-    Tiled(Tile),
-}
 
 /// A picture fill of a chart's plot area or frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PictureFill {
-    /// The picture, whose frame is not that of the fill.
+    /// The picture, whose frame is not that of the fill, with its tiles.
     picture: Picture,
-    /// How it covers the box.
-    cover: Cover,
+    /// The insets of a picture without tiles, shares of the box (`a:fillRect`).
+    insets: Edges<i64>,
 }
 
 impl PictureFill {
@@ -74,12 +30,7 @@ impl PictureFill {
             reader.warn_of_picture_fill(props);
             return None;
         };
-        let cover = if doc.child(fill, A, "stretch").is_some() {
-            Cover::Stretched(insets)
-        } else {
-            Cover::Tiled(Tile::read(reader, doc.child(fill, A, "tile")))
-        };
-        Some(Self { picture, cover })
+        Some(Self { picture, insets })
     }
 
     /// The relationship ID of the picture.
@@ -95,101 +46,12 @@ impl PictureFill {
     /// The fill of the box `frame`, or `None` without an image that draws. A stretched picture is
     /// a group of its own, as the target writes the picture of a fill as the file stores it.
     pub(crate) fn item(&self, frame: Edges<Length>) -> Option<Item> {
-        match self.cover {
-            Cover::Stretched(insets) => {
-                let size = (frame.width(), frame.height());
-                let picture = self.picture.stretched_in(size, insets)?;
-                let image = picture.item(frame.left, frame.top)?;
-                Some(Item::Group(Group::new(vec![image])))
-            }
-            Cover::Tiled(tile) => self.tiles(tile, frame),
-        }
-    }
-
-    /// The tiles of `tile` in the box `frame`.
-    fn tiles(&self, tile: Tile, frame: Edges<Length>) -> Option<Item> {
-        let mut image = self.picture.image.clone()?;
-        image.opacity = self.picture.opacity;
-        image.color = self.picture.color.clone();
-        let first = tile.first(frame, tile_size(&image, tile.scale)?)?;
-        let start = Point {
-            x: frame.left,
-            y: frame.top,
-        };
-        let others = [
-            (frame.right, frame.top),
-            (frame.right, frame.bottom),
-            (frame.left, frame.bottom),
-        ];
-        let mut outline = vec![PathCommand::MoveTo(start)];
-        outline.extend(others.map(|(x, y)| PathCommand::LineTo(Point { x, y })));
-        outline.push(PathCommand::Close);
-        Some(Item::Tiling(TilingItem::new(
-            outline,
-            FillRule::NonZero,
-            Point {
-                x: first.left,
-                y: first.top,
-            },
-            (first.width(), first.height()),
-            None,
-            image,
-        )))
-    }
-}
-
-impl Tile {
-    /// The first tile, of the size `size`, in the box `frame`.
-    fn first(
-        self,
-        frame: Edges<Length>,
-        (width, height): (Length, Length),
-    ) -> Option<Edges<Length>> {
-        let (across, down) = self.align;
-        Edges::placed(
-            frame.left + self.offset.0 + across.offset(frame.width(), width),
-            frame.top + self.offset.1 + down.offset(frame.height(), height),
-            width,
-            height,
-        )
-    }
-
-    /// The tiles of the element `tile`, whose picture at its own size starts at the top left
-    /// where the element is missing. The target mirrors no tile, whatever `flip` says.
-    fn read(reader: &mut PartReader, tile: Option<NodeId>) -> Self {
-        let Some(tile) = tile else {
-            return Self {
-                offset: (Length::ZERO, Length::ZERO),
-                scale: (DRAWING_WHOLE, DRAWING_WHOLE),
-                align: (Align::Start, Align::Start),
-            };
-        };
-        let doc = reader.doc;
-        let own = |name: &str| doc.attribute(tile, None, name);
-        let align = match own("algn").unwrap_or("tl") {
-            "t" => (Align::Middle, Align::Start),
-            "tr" => (Align::End, Align::Start),
-            "l" => (Align::Start, Align::Middle),
-            "ctr" => (Align::Middle, Align::Middle),
-            "r" => (Align::End, Align::Middle),
-            "bl" => (Align::Start, Align::End),
-            "b" => (Align::Middle, Align::End),
-            "br" => (Align::End, Align::End),
-            _ => (Align::Start, Align::Start),
-        };
-        let mut length = |name| reader.emu_length(tile, name).unwrap_or(Length::ZERO);
-        let offset = (length("tx"), length("ty"));
-        let share = |name| {
-            own(name)
-                .and_then(f_office_drawingml::color::percentage)
-                .unwrap_or(DRAWING_WHOLE)
-        };
-        let scale = (share("sx"), share("sy"));
-        Self {
-            offset,
-            scale,
-            align,
-        }
+        let size = (frame.width(), frame.height());
+        let item = (self.picture.filling(size, self.insets)?).item(frame.left, frame.top)?;
+        Some(match item {
+            Item::Image(_) => Item::Group(Group::new(vec![item])),
+            tiles => tiles,
+        })
     }
 }
 
@@ -213,7 +75,7 @@ mod tests {
     use f_office_xml::{Document, Limits};
 
     use super::*;
-    use crate::ns::R;
+    use crate::ns::{A, R};
 
     /// The start of a PNG file of 40 by 20 pixels without a density: its header alone.
     fn image() -> Image {
