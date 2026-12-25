@@ -743,7 +743,8 @@ impl Layout<'_> {
 }
 
 /// Computes the final text origin of one pie/doughnut point's shaped data label, applying
-/// `box_center`, per-point manual layout, and frame clamping for moved `BestFit` labels.
+/// `box_center` and per-point manual layout. The target keeps a label that a manual layout moves
+/// inside the chart's frame, and starts one at the best fit from the outer end.
 fn place_pie_point_label(
     (label, spans, labels, layout): (
         &ShapedLabel<'_>,
@@ -765,8 +766,8 @@ fn place_pie_point_label(
     )?;
     let (room, height) = label_room.size;
     let eff = pie_place_of(labels.position).unwrap_or(series_place);
-    let moved_best_fit = eff == PieLabelPlace::BestFit && layout != PointLabelLayout::Automatic;
-    let anchor = if moved_best_fit {
+    let moved = layout != PointLabelLayout::Automatic;
+    let anchor = if moved && eff == PieLabelPlace::BestFit {
         PieLabelPlace::OuterEnd
     } else {
         eff
@@ -789,7 +790,7 @@ fn place_pie_point_label(
         (insets, lines),
         label.manual_height(),
     )?;
-    Some(if moved_best_fit {
+    Some(if moved {
         clamp_label_to_frame(
             placed,
             (room, height),
