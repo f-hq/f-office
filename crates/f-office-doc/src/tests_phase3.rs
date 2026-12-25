@@ -265,7 +265,7 @@ fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), Str
         "<w:pict><v:shape ",
         "mso-position-horizontal-relative:margin",
         "mso-position-vertical-relative:margin",
-        "z-index:-251657216",
+        "z-index:-1\"",
         "<v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
         "<w10:wrap type=\"square\" side=\"both\"/>",
     ] {
@@ -1249,6 +1249,57 @@ fn floating_drawing_docx(
     };
     let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
     read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn stacks_floating_drawings_in_the_order_of_their_records() -> Result<(), String> {
+    // The patriarch, then rectangle 1026, then rectangle 1025: the later record lies above,
+    // though its anchor comes first in the text.
+    let mut patriarch_fsp = 1024_u32.to_le_bytes().to_vec();
+    patriarch_fsp.extend_from_slice(&0x0000_0005_u32.to_le_bytes());
+    let mut shapes = odraw_record(0x0F, 0, 0xF004, &odraw_record(2, 0, 0xF00A, &patriarch_fsp));
+    shapes.extend_from_slice(&build_sp_container(1026, 1, &[]));
+    shapes.extend_from_slice(&build_sp_container(1025, 1, &[]));
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(
+        0x0F,
+        0,
+        0xF002,
+        &odraw_record(0x0F, 0, 0xF003, &shapes),
+    ));
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (
+                    40,
+                    build_plc(
+                        &[0, 1, 3],
+                        &[
+                            build_fspa(1025, (0, 0, 1440, 1440), 3 << 5),
+                            build_fspa(1026, (720, 720, 2160, 2160), 3 << 5),
+                        ],
+                    ),
+                ),
+                (50, dgg_info),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    let heights: Vec<&str> = xml
+        .split("relativeHeight=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(heights, ["2", "1"], "{xml}");
+    Ok(())
 }
 
 #[test]

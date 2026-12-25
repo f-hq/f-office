@@ -76,6 +76,7 @@ pub(crate) fn emit_floating_anchor(
         shape.and_then(|sp| resolve_shape_blip(doc, sp))
     };
     let doc_pr_id = state.next_doc_pr_id();
+    let stack = drawing_stack(doc, anchor.spid, doc_pr_id);
     let name = if blip.is_some() {
         format!("Picture {doc_pr_id}")
     } else {
@@ -87,7 +88,7 @@ pub(crate) fn emit_floating_anchor(
         && (136..=175).contains(&s.shape_type)
         && let Some(ref text) = s.gtext_unicode
     {
-        emit_wordart_vml(xml, anchor, s, text, rpr);
+        emit_wordart_vml(xml, (anchor, s, stack), text, rpr);
         return;
     }
 
@@ -96,7 +97,7 @@ pub(crate) fn emit_floating_anchor(
         && let Some(blip_data) = blip
         && blip_data.kind == ImageKind::Wmf
     {
-        emit_floating_wmf_vml(xml, anchor, s, blip_data, doc_pr_id, rpr, state);
+        emit_floating_wmf_vml(xml, anchor, s, blip_data, (doc_pr_id, stack), rpr, state);
         return;
     }
 
@@ -119,7 +120,7 @@ pub(crate) fn emit_floating_anchor(
         return;
     }
 
-    emit_anchor_open(xml, anchor, s, doc_pr_id, &name);
+    emit_anchor_open(xml, anchor, s, (doc_pr_id, stack), &name);
     emit_anchor_graphic(
         xml,
         doc,
@@ -130,11 +131,22 @@ pub(crate) fn emit_floating_anchor(
     xml.push_str("</wp:anchor></w:drawing></w:r>");
 }
 
+/// The place of a floating drawing among the drawings of its layer, behind the text or in front
+/// of it: one more than its place in the order of the records of its drawing, so that a later
+/// record lies above an earlier one. A drawing that no drawing holds at its top lies above all of
+/// them, in the order of its anchor.
+fn drawing_stack(doc: &DocModel, spid: u32, doc_pr_id: usize) -> usize {
+    let drawings = &doc.drawings;
+    drawings
+        .stack_place(spid)
+        .map_or(drawings.stack.len() + doc_pr_id, |place| place + 1)
+}
+
 fn emit_anchor_open(
     xml: &mut String,
     anchor: &FloatAnchor,
     s: &ShapeProps,
-    doc_pr_id: usize,
+    (doc_pr_id, stack): (usize, usize),
     name: &str,
 ) {
     let behind = u8::from(s.anchor.behind_doc.unwrap_or(anchor.behind_doc));
@@ -150,7 +162,7 @@ fn emit_anchor_open(
     let _ = write!(
         xml,
         "<w:r><w:drawing><wp:anchor xmlns:wp=\"{WP_NS}\" distT=\"{dist_t}\" distB=\"{dist_b}\" \
-         distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{doc_pr_id}\" \
+         distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{stack}\" \
          behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"{layout_in_cell}\" allowOverlap=\"{allow_overlap}\">\
          <wp:simplePos x=\"0\" y=\"0\"/>"
     );
@@ -611,7 +623,7 @@ fn vml_rel_v(rel: &str) -> &str {
     }
 }
 
-fn vml_floating_style(anchor: &FloatAnchor, s: &ShapeProps) -> String {
+fn vml_floating_style(anchor: &FloatAnchor, s: &ShapeProps, stack: usize) -> String {
     let rel_h = vml_rel_h(s.anchor.rel_h.unwrap_or(anchor.rel_h));
     let rel_v = vml_rel_v(s.anchor.rel_v.unwrap_or(anchor.rel_v));
     let behind = s.anchor.behind_doc.unwrap_or(anchor.behind_doc);
@@ -651,9 +663,8 @@ fn vml_floating_style(anchor: &FloatAnchor, s: &ShapeProps) -> String {
         (false, true) => style.push_str(";flip:y"),
         (false, false) => {}
     }
-    if behind {
-        style.push_str(";z-index:-251657216");
-    }
+    let sign = if behind { "-" } else { "" };
+    let _ = write!(style, ";z-index:{sign}{stack}");
     style
 }
 
@@ -662,12 +673,12 @@ fn emit_floating_wmf_vml(
     anchor: &FloatAnchor,
     s: &ShapeProps,
     blip: &BlipData,
-    doc_pr_id: usize,
+    (doc_pr_id, stack): (usize, usize),
     rpr: &str,
     state: &mut EmitState,
 ) {
     let rid = state.add_media(blip);
-    let mut style = vml_floating_style(anchor, s);
+    let mut style = vml_floating_style(anchor, s, stack);
     for (side, val) in [
         ("top", s.anchor.dist_t),
         ("bottom", s.anchor.dist_b),
@@ -742,11 +753,16 @@ fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
     }
 }
 
-fn emit_wordart_vml(xml: &mut String, anchor: &FloatAnchor, s: &ShapeProps, text: &str, rpr: &str) {
+fn emit_wordart_vml(
+    xml: &mut String,
+    (anchor, s, stack): (&FloatAnchor, &ShapeProps, usize),
+    text: &str,
+    rpr: &str,
+) {
     let spt = s.shape_type;
     let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
     let font = s.gtext_font.as_deref().unwrap_or("Calibri");
-    let style = vml_floating_style(anchor, s);
+    let style = vml_floating_style(anchor, s, stack);
 
     let _ = write!(
         xml,

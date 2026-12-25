@@ -269,6 +269,9 @@ pub(crate) struct DrawingStore {
     pub(crate) blips: Vec<Option<BlipData>>,
     pub(crate) shapes: Vec<ShapeProps>,
     pub(crate) groups: Vec<ShapeGroup>,
+    /// The shape IDs of the shapes and groups at the top of each drawing, in the order of the
+    /// drawing's records: a later one lies above an earlier one of its layer.
+    pub(crate) stack: Vec<u32>,
 }
 
 impl DrawingStore {
@@ -310,6 +313,12 @@ impl DrawingStore {
 
     pub(crate) fn group_by_spid(&self, spid: u32) -> Option<&ShapeGroup> {
         self.groups.iter().find(|g| g.head.spid == spid)
+    }
+
+    /// The place of the shape or group `spid` in the order of the drawings ([`Self::stack`]),
+    /// or `None` when no drawing holds it at its top.
+    pub(crate) fn stack_place(&self, spid: u32) -> Option<usize> {
+        self.stack.iter().position(|&s| s == spid)
     }
 
     pub(crate) fn blip_by_pib(&self, pib: u32) -> Option<&BlipData> {
@@ -661,6 +670,7 @@ fn walk_shapes(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut
         match hdr.rec_type {
             REC_SP_CONTAINER => {
                 if let Some((shape, _, _)) = parse_sp_container(payload, budget) {
+                    store.stack.push(shape.spid);
                     store.shapes.push(shape);
                 }
             }
@@ -696,12 +706,14 @@ fn walk_spgr_container(store: &mut DrawingStore, data: &[u8], depth: usize, budg
         return;
     }
     let Some(rcg_bounds) = spgr_bounds.filter(|_| (grf & 0x01) != 0) else {
+        store.stack.push(head.spid);
         store.shapes.push(head);
         if let Some(rest) = data.get(after_first..) {
             walk_shapes(store, rest, depth, budget);
         }
         return;
     };
+    store.stack.push(head.spid);
     store.groups.push(build_shape_group(
         head,
         rcg_bounds,
