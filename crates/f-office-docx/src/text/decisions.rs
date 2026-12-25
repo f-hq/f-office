@@ -1276,7 +1276,7 @@ impl ShaperSettings {
     /// otherwise the room of the font's lines.
     pub(super) fn math_room(
         self,
-        (operator, part, in_fraction, in_script): (bool, bool, bool, bool),
+        (operator, part, in_fraction, in_script, off_equation_size): (bool, bool, bool, bool, bool),
         (own, equation): (
             impl FnOnce() -> Option<Length>,
             impl FnOnce() -> Option<Length>,
@@ -1293,7 +1293,7 @@ impl ShaperSettings {
             // quirk: LeadingFont::EquationMathFont (src/quirks.rs)
             LeadingFont::EquationMathFont => true,
         };
-        let leading = (operator || part || display_part || script)
+        let leading = (operator || part || display_part || script || off_equation_size)
             .then(|| own().or_else(|| borrows.then(equation).flatten()))
             .flatten();
         match leading {

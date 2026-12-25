@@ -6101,13 +6101,7 @@ impl<'a> Shaper<'a> {
             } else {
                 face::MathOperatorKind::Ordinary
             },
-            size_match: if props.math == Some(true)
-                && props
-                    .math_space_size
-                    .as_deref()
-                    .and_then(crate::props::MathSpaceSize::half_points)
-                    .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
-            {
+            size_match: if Self::is_off_equation_size(props) {
                 face::MathSizeMatch::OffEquationSize
             } else {
                 face::MathSizeMatch::Matched
@@ -6165,6 +6159,17 @@ impl<'a> Shaper<'a> {
     /// ink with the same `MathLeading` above it. A run in a font without a `MATH` table, such
     /// as a run of normal text, takes the `MathLeading` of the equation's math font where the
     /// target's `LeadingFont` says.
+    /// Whether `props` is a math run whose full size differs from the equation's outermost
+    /// control size.
+    fn is_off_equation_size(props: &RunProps) -> bool {
+        props.math == Some(true)
+            && props
+                .math_space_size
+                .as_deref()
+                .and_then(crate::props::MathSpaceSize::half_points)
+                .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
+    }
+
     fn math_room(&self, props: &RunProps, in_fraction: bool, font: FontId, em: i64) -> MathRoom {
         let operator = props
             .math_script
@@ -6173,8 +6178,9 @@ impl<'a> Shaper<'a> {
         let script = props
             .math_script
             .is_some_and(crate::props::MathScript::in_script);
+        let off_equation_size = Self::is_off_equation_size(props);
         self.settings.math_room(
-            (operator, part, in_fraction, script),
+            (operator, part, in_fraction, script, off_equation_size),
             (
                 || self.math_leading(props, font, em),
                 || {
