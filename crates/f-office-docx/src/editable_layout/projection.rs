@@ -35,8 +35,8 @@ use crate::layout::SectionLayout;
 use crate::ns::W;
 use crate::read_again::BodyAgain;
 use crate::transaction::{
-    BlockChange, ChangeSet, Commit, Edit, EditRange, HistoryLimits, HistoryMode, Refusal,
-    SourceDocument, SourceStep,
+    BlockChange, ChangeSet, Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument,
+    SourceStep,
 };
 use crate::{ArtPictures, Error, ParsedDocx};
 
@@ -340,12 +340,6 @@ impl EditableLayoutEngine {
     /// ([`SourceDocument::set_own_tracking`]). It changes no page.
     pub fn set_own_tracking(&mut self, on: bool) {
         self.projection.source.set_own_tracking(on);
-    }
-
-    /// Sets the limits of the history of the engine's source, and drops its oldest entries
-    /// beyond them ([`SourceDocument::set_history_limits`]). It changes no page.
-    pub fn set_history_limits(&mut self, limits: HistoryLimits) {
-        self.projection.source.set_history_limits(limits);
     }
 
     /// Runs `edits` as one transaction on the document's source, with `selection` the selection
