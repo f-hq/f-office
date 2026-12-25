@@ -4803,8 +4803,13 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
         Some(&crate::props::MathSpaceSize::HalfPoints(28))
     );
     assert_eq!(pair[0].props.math_space_size, pair[1].props.math_space_size);
-    assert!(pair[0].props.joins(&pair[1].props));
-    assert!(!pair[1].props.joins(&pair[0].props));
+    assert_eq!(
+        (
+            pair[0].props.joins(&pair[1].props),
+            pair[1].props.joins(&pair[0].props),
+        ),
+        (true, false)
+    );
 
     // 2. Leading `<m:r><w:sym .../></m:r>` sets the equation's outermost size.
     let sym = runs(
