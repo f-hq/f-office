@@ -208,6 +208,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         display_align: None,
         lead: Length::ZERO,
         operator_break_extra: Length::ZERO,
+        letter_gaps: crate::lines::LetterGaps::Closed,
     }
 }
 

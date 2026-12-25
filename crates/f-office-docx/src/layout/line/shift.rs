@@ -1112,6 +1112,15 @@ fn island_gap_before(line: &Line, index: usize, include_spaces: bool) -> bool {
     false
 }
 
+/// Whether the gap before the piece at `index` of `line` follows a letter and takes a share
+/// ([`crate::lines::LetterGaps::after_letter`]).
+fn after_letter(line: &Line, index: usize) -> bool {
+    index
+        .checked_sub(1)
+        .and_then(|before| line.placed.get(before).zip(line.placed.get(index)))
+        .is_some_and(|(a, b)| line.letter_gaps.after_letter(&a.piece, &b.piece))
+}
+
 /// Whether the gap before the piece at `index` of `line` takes a share of the room of a
 /// justified line without spaces (or in Phase 3 spillover past stretched spaces): it is an inner
 /// gap ([`inner_piece`]), neither side belongs to a list label, and either side is full-width,
@@ -1155,6 +1164,9 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
         .is_some_and(|p| crate::layout::measure::is_space_transparent(&p.piece))
         && prev_non_transparent_index(line, index).is_some_and(|prev| ea_gap_island(line, prev));
     let full_width_at = |i: usize| !already_counted_after_island && full_width(i);
+    if after_letter(line, index) {
+        return true;
+    }
     if include_spaces {
         full_width(index - 1)
             || full_width_at(index)
@@ -1171,22 +1183,24 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
 }
 
 /// Whether `line` contains any non-label full-width glyph, East Asian gap-spread island, or
-/// balanced East Asian space that enables East Asian gap spread on a justified line with spaces.
+/// balanced East Asian space that enables East Asian gap spread on a justified line with spaces, or
+/// a gap after a letter that takes a share.
 fn has_east_asian_spread_piece(line: &Line) -> bool {
-    line.placed.iter().enumerate().any(|(i, p)| {
-        !labeled_glyph(line, i)
-            && matches!(
-                p.piece,
-                Piece::Glyph(g)
-                    if g.gap_island != crate::text::GapIsland::None
-                        || g.is_east_asian_cell()
-                        || matches!(
-                            g.space,
-                            crate::text::SpaceKind::Balanced
-                                | crate::text::SpaceKind::BalancedShrink
-                        )
-            )
-    })
+    (1..line.placed.len()).any(|index| after_letter(line, index))
+        || line.placed.iter().enumerate().any(|(i, p)| {
+            !labeled_glyph(line, i)
+                && matches!(
+                    p.piece,
+                    Piece::Glyph(g)
+                        if g.gap_island != crate::text::GapIsland::None
+                            || g.is_east_asian_cell()
+                            || matches!(
+                                g.space,
+                                crate::text::SpaceKind::Balanced
+                                    | crate::text::SpaceKind::BalancedShrink
+                            )
+                )
+        })
 }
 
 /// Which inner gaps of a line receive Phase-3 gap spread.

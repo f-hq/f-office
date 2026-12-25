@@ -174,6 +174,12 @@ impl Kinsoku {
         Self { char_break, ..self }
     }
 
+    /// Whether a line may break between any two characters ([`CharBreak::Any`]).
+    #[must_use]
+    pub fn breaks_any_word(self) -> bool {
+        self.char_break == CharBreak::Any
+    }
+
     /// Whether per-run East Asian languages enforce their `no_start`/`no_end` sets (`w:kinsoku`).
     #[must_use]
     pub const fn with_restricted(self, restricted: bool) -> Self {

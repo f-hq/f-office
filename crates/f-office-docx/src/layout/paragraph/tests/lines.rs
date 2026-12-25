@@ -6,8 +6,8 @@ use f_office_units::Length;
 
 use crate::grid::DOT;
 use crate::layout::testing::{
-    EAST_ASIAN_FAKE, LETTER, NORMAL, at, base, du, find, lay_out, on_base_with, p, pass_with,
-    rects, table,
+    EAST_ASIAN_FAKE, LETTER, NORMAL, at, base, du, find, find_all, lay_out, on_base_with, p,
+    pass_with, rects, table,
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
@@ -2049,6 +2049,34 @@ fn east_asian_auto_space_applies_negative_extra_pitch_and_clamps_at_zero() {
         (clamped.advance, clamped.extra),
         (Length::ZERO, Length::ZERO)
     );
+}
+
+/// A justified line spreads its room over the gaps between its letters with `w:wordWrap` off beside
+/// an East Asian default font, in every mode.
+#[test]
+fn spreads_room_between_letters_with_word_wrap_off() {
+    let widened = |wrap: &str, fonts: &str, mode| {
+        let body = format!(
+            r#"<w:p><w:pPr>{wrap}<w:jc w:val="both"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+            "a".repeat(100)
+        );
+        let list = lay_out(&body, &run_defaults(fonts), mode);
+        let places = find_all(&list, 'a');
+        let first: Vec<i64> = places
+            .iter()
+            .filter(|place| place.2 == places[0].2)
+            .map(|place| place.1)
+            .collect();
+        let unspread = places[places.len() - 1].1 - places[places.len() - 2].1;
+        (first[first.len() - 1] - first[0]) > unspread * i64::try_from(first.len() - 1).unwrap()
+    };
+    let off = r#"<w:wordWrap w:val="0"/>"#;
+    let named = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#;
+    for mode in [Some(15), Some(14), Some(12)] {
+        assert!(widened(off, named, mode), "{mode:?}");
+        assert!(!widened("", named, mode), "{mode:?}");
+        assert!(!widened(off, "", mode), "{mode:?}");
+    }
 }
 
 /// With `w:wordWrap` off, a word that would fit on the next line breaks from mode 14 on, and in

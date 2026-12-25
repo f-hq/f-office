@@ -336,6 +336,50 @@ pub struct Line {
     /// structure from a breaking operator: half of the breaking operator's space on the line
     /// ending at the break (`HalfBefore`) or on the line starting after it (`HalfAfter`).
     pub(crate) operator_break_extra: Length,
+    /// Whether the gaps between the line's letters take shares of its room.
+    pub(crate) letter_gaps: LetterGaps,
+}
+
+/// Whether the gaps between the letters of a justified line of East Asian text take shares of its
+/// room, as the gaps beside full-width characters do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LetterGaps {
+    /// They stay closed.
+    #[default]
+    Closed,
+    /// They take shares: the paragraph breaks inside words (`w:wordWrap` off,
+    /// [`Kinsoku::breaks_any_word`]).
+    Spread,
+}
+
+impl LetterGaps {
+    /// The gaps of the lines of a paragraph with the line-break sets `kinsoku`.
+    fn of(kinsoku: Option<Kinsoku>) -> Self {
+        if kinsoku.is_some_and(Kinsoku::breaks_any_word) {
+            Self::Spread
+        } else {
+            Self::Closed
+        }
+    }
+
+    /// Whether the gap between the adjacent pieces `left` and `right` takes a share as the gap
+    /// after a letter: after a glyph other than a stretched space, unless the next glyph is a
+    /// part of its ligature or a mark over it, or both join as Arabic letters.
+    pub(crate) fn after_letter(self, left: &Piece, right: &Piece) -> bool {
+        let (Piece::Glyph(a), Piece::Glyph(b)) = (left, right) else {
+            return false;
+        };
+        let arabic = |g: &Glyph| {
+            f_office_fonts::ShapedScript::of(g.ch) == Some(f_office_fonts::ShapedScript::Arabic)
+        };
+        self == Self::Spread
+            && !a.label
+            && !b.label
+            && !stretches(left)
+            && !b.part
+            && b.advance != Length::ZERO
+            && !(arabic(a) && arabic(b))
+    }
 }
 
 /// A hyphen that a line shows at its end where a word breaks, which the text does not hold.
@@ -2215,6 +2259,10 @@ fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) 
         let mut last = std::mem::take(&mut breaker.line);
         breaker.shrink_wp_tab(&mut last, false);
         breaker.lines.push(last);
+    }
+    let letter_gaps = LetterGaps::of(frame.kinsoku);
+    for line in &mut breaker.lines {
+        line.letter_gaps = letter_gaps;
     }
     (breaker.lines, breaker.indent_fit)
 }
@@ -4346,6 +4394,7 @@ impl Breaker<'_> {
             });
         let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
+        let letter_gaps = LetterGaps::of(self.frame.kinsoku);
         let cjk_gaps = i64::try_from(
             placed
                 .windows(2)
@@ -4356,7 +4405,9 @@ impl Breaker<'_> {
                     !labeled(a)
                         && !labeled(b)
                         && !stretches(&a.piece)
-                        && (full_width(a) || full_width(b))
+                        && (full_width(a)
+                            || full_width(b)
+                            || letter_gaps.after_letter(&a.piece, &b.piece))
                 })
                 .count(),
         )
