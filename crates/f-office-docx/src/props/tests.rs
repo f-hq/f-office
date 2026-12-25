@@ -2467,19 +2467,20 @@ fn joins_the_text_of_runs_that_differ_only_in_what_it_does_not_draw() {
         bidi_class: Some(super::BidiLanguageClass::OtherRightToLeft),
         ..marked.clone()
     };
-    assert_ne!(plain, off);
-    assert!(plain.joins(&off));
-    assert!(off.joins(&plain));
-    assert_ne!(plain, marked);
-    assert!(!plain.joins(&marked));
-    assert!(!marked.joins(&plain));
-    assert!(marked.joins(&persian));
-    assert!(persian.joins(&marked));
-    assert!(!read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked));
+    assert_eq!(
+        (
+            plain == off,
+            plain.joins(&off) && off.joins(&plain),
+            plain == marked,
+            plain.joins(&marked) || marked.joins(&plain),
+            marked.joins(&persian) && persian.joins(&marked),
+            read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked),
+        ),
+        (false, true, false, false, true, false)
+    );
     // Legacy text effects that are drawn do not join with plain runs.
     for effect in ["<w:outline/>", "<w:shadow/>", "<w:emboss/>", "<w:imprint/>"] {
-        let with_effect = read(&format!("<w:b/>{effect}"));
-        assert!(!plain.joins(&with_effect));
+        assert!(!plain.joins(&read(&format!("<w:b/>{effect}"))));
     }
 }
 
