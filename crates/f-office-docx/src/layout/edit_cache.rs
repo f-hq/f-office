@@ -2682,7 +2682,11 @@ impl Layout<'_> {
     }
 
     /// The checkpoint of the page that starts now with body block `block_idx` of section
-    /// `section_index`, whose list counters there are `numbering`.
+    /// `section_index`, whose list counters there are `numbering`. A layout resumes from it only
+    /// when the page has no line yet: a resume starts the block at the top of the body, and the
+    /// rest of a block from the page before can take lines on the page without drawing
+    /// anything, such as the empty paragraphs of a table row or merged region that splits over
+    /// the page's start.
     fn page_start_checkpoint(
         &self,
         block_idx: usize,
@@ -2692,7 +2696,7 @@ impl Layout<'_> {
         let local_page = self.output.pages.len();
         let body_area = self.current_body_area(local_page);
         let body_top = self.body_top_of(local_page);
-        let resumable = self.items.is_empty() && self.is_resumable_context();
+        let resumable = self.page_has_no_line() && self.is_resumable_context();
         let (section_first_page, section_title_page, number_start) = resolved_section_origin(
             self.section_origin,
             rec.page_offset,
