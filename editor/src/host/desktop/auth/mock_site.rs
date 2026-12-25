@@ -6,7 +6,9 @@
 //! header so that a test can look for a secret in them. A test can also make the site keep a
 //! save and close its connection with no answer, as a line that breaks on the way back does, and
 //! run a step of its own when the site gets a sign-out. Its Word files have live rooms
-//! ([`super::mock_room`]), which the site's user and the other people that a test adds join.
+//! ([`super::mock_room`]), which the site's user and the other people that a test adds join. When
+//! a test takes the user's access away, the site answers for the files as for files that are not
+//! there, and a test can make the site refuse the next joins of a room.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -91,6 +93,8 @@ struct SiteState {
     /// The role of each person on the files, by user ID: `manager` for the site's user when a
     /// test set none, and empty for a person with no access.
     roles: HashMap<String, String>,
+    /// The number of joins of a room still to refuse as if no such file were there.
+    refused_joins: usize,
 }
 
 impl SiteState {
@@ -109,6 +113,12 @@ impl SiteState {
                 order,
             },
         );
+    }
+
+    /// Whether the site's user holds a role on the files: the site answers for a file that the
+    /// user has no access to as for one that is not there.
+    fn user_has_access(&self) -> bool {
+        self.roles.get(USER_ID).is_none_or(|role| !role.is_empty())
     }
 
     /// The person whose session `token` is, with their role of now.
@@ -271,6 +281,12 @@ impl MockSite {
         self.rooms.lock().expect("lock").revoke(user_id);
     }
 
+    /// Refuses the next `count` joins of a room with 404, as a site that answers wrongly for a
+    /// moment does.
+    pub(crate) fn refuse_room_joins(&self, count: usize) {
+        self.state.lock().expect("lock").refused_joins = count;
+    }
+
     /// Breaks the room connections of the person `user_id`, as a lost network does.
     pub(crate) fn break_room_connections(&self, user_id: &str) {
         self.rooms.lock().expect("lock").break_connections(user_id);
@@ -408,7 +424,9 @@ fn serve_room(
         let person = header(head, "authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
             .and_then(|token| state.room_person(token));
-        match (person, state.files.get(handle)) {
+        let refused = state.refused_joins > 0;
+        state.refused_joins = state.refused_joins.saturating_sub(1);
+        match (person, state.files.get(handle).filter(|_| !refused)) {
             (None, _) => Err(("401 Unauthorized", "no_session")),
             (_, None) => Err(("404 Not Found", "not_found")),
             (Some(person), _) if person.role.is_empty() => Err(("403 Forbidden", "no_access")),
@@ -496,6 +514,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
     let signed_in = bearer
         .as_ref()
         .is_some_and(|token| state.sessions.contains(token));
+    let access = state.user_has_access();
     let not_found = || json_answer("404 Not Found", &json!({ "error": "not_found" }));
     match (method, path) {
         ("POST", "/api/auth/desktop/exchange") => exchange(&mut state, body),
@@ -547,7 +566,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                 .trim_start_matches("/api/files/")
                 .trim_end_matches("/content");
             let base = header(head, "x-base-seq").and_then(|value| value.parse::<u64>().ok());
-            let Some(file) = state.files.get(handle) else {
+            let Some(file) = state.files.get(handle).filter(|_| access) else {
                 return not_found();
             };
             match base {
@@ -572,7 +591,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
         ("PATCH", path) if path.starts_with("/api/nodes/") => {
             let handle = path.trim_start_matches("/api/nodes/");
             let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-            let Some(file) = state.files.get_mut(handle) else {
+            let Some(file) = state.files.get_mut(handle).filter(|_| access) else {
                 return not_found();
             };
             if let Some(name) = request.get("name").and_then(Value::as_str) {
@@ -586,7 +605,7 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                 Some(handle) => (handle, true),
                 None => (rest, false),
             };
-            match state.files.get(handle) {
+            match state.files.get(handle).filter(|_| access) {
                 None => not_found(),
                 Some(file) if content => Answer {
                     status: "200 OK",

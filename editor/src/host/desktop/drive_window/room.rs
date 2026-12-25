@@ -11,21 +11,23 @@
 //! The room's role decides the saves: a role below editor stops them, and the edits stay in the
 //! window, and a role that allows edits again lets them go on. When the person loses access to the
 //! file, the window leaves Drive and keeps its document, with its unsaved edits, as a new document
-//! of this computer, as at a sign-out, and the account says why.
+//! of this computer, as at a sign-out, and the account says why. The room says it while the window
+//! is in it. When the access ended while the connection was away, the room refuses the next join,
+//! and the window asks the site about the file at once: when the site says again that the file is
+//! not available, the window leaves Drive in the same way, and else the room joins again after
+//! its wait.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use gpui::{App, Context, Entity, Window};
 
-use super::AfterSave;
-use crate::chrome::AccountNotice;
 use crate::host::desktop::auth::SessionToken;
 use crate::host::desktop::live_room::{
     PeerName, ROOM_TIMES, RoomEnd, RoomEvent, RoomLink, RoomMessage, RoomPeople, RoomTimes,
     can_edit, presence_message, room_address,
 };
-use crate::host::desktop::{DesktopHost, account, finish_quit_sequence};
+use crate::host::desktop::{DesktopHost, account};
 use crate::host::{HostedView, log_error};
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::latency;
@@ -187,10 +189,16 @@ impl DesktopHost {
         };
         match event {
             RoomEvent::Heard(message) => self.room_heard(message, view, window, cx),
-            RoomEvent::Lost => {
+            RoomEvent::Lost | RoomEvent::Unavailable(_) => {
                 room.greeted = false;
                 room.people.clear();
                 self.show_room_people(view, cx);
+                if let RoomEvent::Unavailable(status) = event {
+                    log_error(&format!(
+                        "the live room said with HTTP {status} that the file is not available"
+                    ));
+                    self.hear_file_unavailable(window, cx);
+                }
             }
             RoomEvent::Ended(end) => self.room_ended(end, view, cx),
         }
@@ -305,22 +313,6 @@ impl DesktopHost {
             }
             RoomEnd::WrongAddress => log_error("the live room's address takes no connection"),
         }
-    }
-
-    /// Ends the window's Drive binding after the person lost access to the file: the saves and
-    /// checks stop, and the window keeps its document, with its unsaved edits, as a new document
-    /// of this computer.
-    fn lose_drive_access(&mut self, cx: &mut Context<HostedView<Self>>) {
-        let Some(binding) = self.drive.take() else {
-            return;
-        };
-        self.cancel_autosave_timer();
-        if matches!(binding.after_save, AfterSave::Quit(_)) {
-            cx.defer(|cx| finish_quit_sequence(cx, false));
-        }
-        account::show_notice(AccountNotice::AccessEnded, cx);
-        crate::chrome::schedule_refresh_native_menus(cx);
-        cx.notify();
     }
 
     /// Gives the view the room's other sessions, with their positions in the version that the
@@ -562,6 +554,11 @@ mod tests {
             .into_iter()
             .find(|caret| caret.session_id == session)
             .map(|caret| caret.flag)
+    }
+
+    /// Whether the window holds a Drive binding.
+    fn on_drive(cx: &mut TestAppContext, win: &Win) -> bool {
+        cx.read(|cx| win.hosted.read(cx).host().drive_handle().is_some())
     }
 
     /// Runs the app, a round of [`ROUND`] at a time, until `done` holds, while the threads of the
@@ -807,6 +804,72 @@ mod tests {
         }
         assert_eq!(site.room_sessions_of(USER_ID), 0);
         assert_eq!(joins(&site), 2, "the window's join and the tab's");
+    }
+
+    #[gpui::test]
+    fn an_access_that_ended_while_the_connection_was_away_ends_the_drive_binding_at_the_join(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        let (win, _) = in_room(cx, &site, false);
+        settle(cx, |_| site.room_sessions_of(USER_ID) == 1);
+        // A commenter's edit becomes their suggestion, which stays in the window because the role
+        // saves none.
+        site.set_room_role(USER_ID, "commenter");
+        settle(cx, |cx| {
+            win.view.read(cx).session().editing_mode() == EditingMode::Suggesting
+        });
+        type_in(cx, &win, "Mine ");
+
+        // The network drops the connection, and the access ends while it is away. The room
+        // refuses the join again, and the check that this starts at once says the same, well
+        // before two checks of the loop could.
+        site.break_room_connections(USER_ID);
+        site.revoke_room_access(USER_ID);
+        let mut rounds = 0;
+        while on_drive(cx, &win) {
+            rounds += 1;
+            assert!(rounds < 100, "the window waited for the checks");
+            std::thread::sleep(Duration::from_millis(5));
+            pass(cx, ROUND);
+        }
+        assert_eq!(notice(cx), Some(AccountNotice::AccessEnded));
+        assert!(shown_text(cx, &win).starts_with("Mine First"));
+        assert_eq!(
+            sync(cx, &win),
+            SyncStatus::Local {
+                path: None,
+                modified: true
+            }
+        );
+
+        // The window joins no more.
+        let after = joins(&site);
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(10));
+            pass(cx, Duration::from_millis(200));
+        }
+        assert_eq!(joins(&site), after);
+        assert_eq!(site.room_sessions_of(USER_ID), 0);
+    }
+
+    #[gpui::test]
+    fn a_refused_join_of_a_file_that_is_there_keeps_the_binding_and_joins_again(
+        cx: &mut TestAppContext,
+    ) {
+        let site = MockSite::start();
+        let (win, _) = in_room(cx, &site, false);
+        settle(cx, |_| site.room_sessions_of(USER_ID) == 1);
+
+        // The site answers one join again with 404 as if the file were gone. The check finds the
+        // file, and the room joins again after its wait.
+        site.refuse_room_joins(1);
+        site.break_room_connections(USER_ID);
+        settle(cx, |_| {
+            joins(&site) == 3 && site.room_sessions_of(USER_ID) == 1
+        });
+        assert!(on_drive(cx, &win));
+        assert_eq!(notice(cx), None);
     }
 
     #[gpui::test]

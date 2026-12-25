@@ -240,6 +240,10 @@ pub(super) struct DriveBinding {
     /// What the save indicator says while the person's role on the file allows no edits, in the
     /// app's language; the saves stop while it is there.
     view_only: Option<String>,
+    /// Whether the site said that the file is not available to the person, in an answer to a
+    /// check, a save or a join of the room: the next check that says it too ends the binding, and
+    /// one that finds the file forgets it.
+    said_unavailable: bool,
     /// The file's live room, which ends with the binding.
     room: Option<room::LiveRoom>,
     /// The loop that asks the site about newer versions, which ends with the binding.
@@ -260,6 +264,7 @@ impl DriveBinding {
             after_save: AfterSave::Stay,
             unanswered: Vec::new(),
             view_only: None,
+            said_unavailable: false,
             room: None,
             _checks: None,
         }
@@ -548,6 +553,14 @@ impl DesktopHost {
                 cx.defer(move |cx| account::end_session_of(&token, cx));
                 false
             }
+            Err(AuthError::FileUnavailable) => {
+                // The site answered and kept nothing; the next check asks whether the person lost
+                // the file.
+                log_error("the site refused the save to Drive: the file is not available");
+                binding.said_unavailable = true;
+                binding.stop(SaveState::Failed, MessageKey::EditorDriveNotSavedFailed, cx);
+                false
+            }
             Err(error) => {
                 log_error(&format!("the document was not saved to Drive: {error}"));
                 binding.stop(SaveState::Failed, MessageKey::EditorDriveNotSavedFailed, cx);
@@ -614,6 +627,33 @@ impl DesktopHost {
             });
         })
         .detach();
+    }
+
+    /// Hears that the site said that the window's Drive file is not available to the person, as
+    /// a join of the room did, and asks the site about the file at once: a check that says it
+    /// too ends the binding.
+    fn hear_file_unavailable(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
+        let Some(binding) = self.drive.as_mut() else {
+            return;
+        };
+        binding.said_unavailable = true;
+        self.check_drive(window, cx);
+    }
+
+    /// Ends the window's Drive binding after the person lost access to the file: the saves and
+    /// checks stop, and the window keeps its document, with its unsaved edits, as a new document
+    /// of this computer.
+    fn lose_drive_access(&mut self, cx: &mut Context<HostedView<Self>>) {
+        let Some(binding) = self.drive.take() else {
+            return;
+        };
+        self.cancel_autosave_timer();
+        if matches!(binding.after_save, AfterSave::Quit(_)) {
+            cx.defer(|cx| finish_quit_sequence(cx, false));
+        }
+        account::show_notice(AccountNotice::AccessEnded, cx);
+        crate::chrome::schedule_refresh_native_menus(cx);
+        cx.notify();
     }
 
     /// Takes the name that the site keeps of the window's Drive file as its title.
@@ -930,6 +970,18 @@ fn checked_drive(
     binding.checking = false;
     if binding.epoch != epoch {
         return;
+    }
+    match &result {
+        Ok(_) => binding.said_unavailable = false,
+        Err(AuthError::FileUnavailable) => {
+            // The site said it before, in a check, a save or a join of the room: the person lost
+            // the file. Else the next check asks again.
+            if std::mem::replace(&mut binding.said_unavailable, true) {
+                host.lose_drive_access(cx);
+            }
+            return;
+        }
+        Err(_) => {}
     }
     if let Ok(Remote::Newer { file, digest }) = &result
         && let Some(earlier) = unanswered_save_of(&binding.unanswered, file.seq, digest)

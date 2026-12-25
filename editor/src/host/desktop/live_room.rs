@@ -446,8 +446,7 @@ pub(super) enum RoomEnd {
     Revoked,
     /// The site refused the account's session.
     SessionEnded,
-    /// The room refused the join with this HTTP status, as for a file that the person cannot
-    /// open or that is no Word document.
+    /// The room refused the join with this HTTP status, as for a file that is no Word document.
     Refused(u16),
     /// The room's address cannot take a connection.
     WrongAddress,
@@ -460,6 +459,10 @@ pub(super) enum RoomEvent {
     Heard(RoomMessage),
     /// The connection broke or could not open; the client joins again after a wait.
     Lost,
+    /// The room refused the join with this HTTP status because the file is not available to the
+    /// person, as when they lost access to it while the connection was away; the client joins
+    /// again after a wait, and the window asks the site whether the file is gone.
+    Unavailable(u16),
     /// The connection stopped for good.
     Ended(RoomEnd),
 }
@@ -506,6 +509,9 @@ enum Stop {
     Dropped,
     /// The connection stopped for good.
     Ended(RoomEnd),
+    /// The room refused the join with this HTTP status, as for a file that is not available to
+    /// the person.
+    Unavailable(u16),
     /// The connection broke, for this reason.
     Lost(String),
 }
@@ -532,26 +538,33 @@ fn run_link(
             .run(),
             Err(error) => stop_of_refusal(error),
         };
-        match stop {
+        let event = match stop {
             Stop::Dropped => return,
             Stop::Ended(end) => {
                 let _ = events.send(RoomEvent::Ended(end));
                 return;
             }
-            Stop::Lost(why) => log_error(&format!("the live room connection stopped: {why}")),
-        }
-        if events.send(RoomEvent::Lost).is_err() || !wait_out(waits.next(), outbox) {
+            Stop::Unavailable(status) => RoomEvent::Unavailable(status),
+            Stop::Lost(why) => {
+                log_error(&format!("the live room connection stopped: {why}"));
+                RoomEvent::Lost
+            }
+        };
+        if events.send(event).is_err() || !wait_out(waits.next(), outbox) {
             return;
         }
     }
 }
 
 /// How a join that failed with `error` stops: for good when the site refused the session or the
-/// room refused the person or the file, and with a join again after a wait for anything else.
+/// room refused the file, and with a join again after a wait for anything else, also when the
+/// room said that the file is not available to the person, which a check of the window confirms
+/// or not.
 fn stop_of_refusal(error: WsError) -> Stop {
     match error {
         WsError::Refused(401) => Stop::Ended(RoomEnd::SessionEnded),
-        WsError::Refused(status @ (400 | 403 | 404)) => Stop::Ended(RoomEnd::Refused(status)),
+        WsError::Refused(400) => Stop::Ended(RoomEnd::Refused(400)),
+        WsError::Refused(status @ (403 | 404)) => Stop::Unavailable(status),
         WsError::Address(_) => Stop::Ended(RoomEnd::WrongAddress),
         error => Stop::Lost(error.to_string()),
     }
@@ -1175,8 +1188,14 @@ mod tests {
         let _link = RoomLink::open(url.clone(), &token(), FAST, events);
         refuse(&listener, "503 Service Unavailable");
         assert_eq!(event(&heard), RoomEvent::Lost);
+        // A file that is not available to the person: the window hears it, and the link joins
+        // again after its wait.
         refuse(&listener, "404 Not Found");
-        assert_eq!(event(&heard), RoomEvent::Ended(RoomEnd::Refused(404)));
+        assert_eq!(event(&heard), RoomEvent::Unavailable(404));
+        refuse(&listener, "403 Forbidden");
+        assert_eq!(event(&heard), RoomEvent::Unavailable(403));
+        refuse(&listener, "400 Bad Request");
+        assert_eq!(event(&heard), RoomEvent::Ended(RoomEnd::Refused(400)));
         ended(&heard);
 
         let (events, heard) = mpsc::channel();
