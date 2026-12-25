@@ -495,6 +495,20 @@ impl ValueAxis {
         }
     }
 
+    /// The axis with a label and a gridline at each `every`th of its units from the lowest value.
+    fn at_each(self, every: i64) -> Option<Self> {
+        let unit = Decimal {
+            digits: self.unit.digits.checked_mul(every)?,
+            ..self.unit
+        };
+        let steps = self.steps.checked_div(every)?;
+        Some(Self {
+            unit,
+            steps,
+            ..self
+        })
+    }
+
     /// The labels' values, from the lowest.
     pub(super) fn labels(&self) -> impl Iterator<Item = Decimal> + '_ {
         (0..=self.steps).map_while(|step| self.label(step))
@@ -6316,6 +6330,7 @@ mod pie;
 mod radar;
 mod scatter;
 mod smooth;
+mod steps;
 mod surface_3d;
 #[cfg(test)]
 mod tests;

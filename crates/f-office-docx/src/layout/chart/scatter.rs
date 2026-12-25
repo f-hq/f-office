@@ -4,18 +4,15 @@
 //! value labels of its line chart twin, the line chart of its y values in the same frame.
 
 use f_office_paint::{GroupClip, Item, Rgb};
-use f_office_units::scale::TENTHS;
 use f_office_units::{Edges, Length};
 
+use super::steps::UnitRoom;
 use super::{LabelLines, ValueAxis, category_props};
 use crate::chart::{
     ChartGroup, Columns, Decimal, LabelFormat, LegendPlace, PlotPlace, SetScale, ValueLabels,
 };
 use crate::layout::Layout;
-use crate::params::{
-    CHART_AXIS_STEPS, CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM, CHART_SCATTER_FRAME_ROOM,
-    CHART_SCATTER_ZERO_SPACING,
-};
+use crate::params::{CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM};
 use crate::props::RunProps;
 
 /// The x values that an x axis runs over for the points' x values `x_values`, and its scale from
@@ -39,6 +36,11 @@ fn filled_across(x_values: &[Vec<Option<Decimal>>], scale: SetScale) -> (Vec<Dec
     (shown, SetScale { max, ..scale })
 }
 
+/// The label format of the x axis of `chart`, General with every digit where it has none.
+fn x_format(chart: &Columns) -> LabelFormat {
+    (chart.x_format.clone()).unwrap_or_else(LabelFormat::all_digits)
+}
+
 impl Layout<'_> {
     /// The x axis of a scatter or bubble chart whose series' x values are `x_values`, in its
     /// frame `frame`, and the adjusted `(plot.left, plot.right)` edges from `plot`, its line
@@ -56,15 +58,10 @@ impl Layout<'_> {
         let props = category_props(chart, chart.label_size);
         let zero = self.chart_text(&props, "0")?.width();
         let manual_inner = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
-        let most = if manual_inner {
-            x_units_in_span(plot.right - plot.left, zero)
-        } else {
-            x_units(
-                frame.right - frame.left - self.beside_legend_room(chart, frame)?,
-                zero,
-            )
-        };
         let (shown, x_scale) = filled_across(x_values, x_scale);
+        let unit = UnitRoom::of(zero, shown.iter().copied());
+        let span = manual_inner.then(|| plot.right - plot.left);
+        let most = self.most_units(chart, frame, (span, unit))?;
         let shown = shown.iter().copied();
         let mut axis = match bubble_scale {
             Some(scale) => ValueAxis::over_bubble(shown, x_scale, most, scale)?,
@@ -73,6 +70,8 @@ impl Layout<'_> {
         axis.apply_cross_between(chart.scatter_cross_between.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
         let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
+        let set = x_scale.major_unit.is_some();
+        let axis = self.spaced_steps(axis, &props, (right - left, set))?;
         Some((axis, left, right))
     }
 
@@ -92,13 +91,10 @@ impl Layout<'_> {
 
     fn x_label_half_width(
         &mut self,
-        chart: &Columns,
         props: &crate::props::RunProps,
-        val: Decimal,
+        label: (&LabelFormat, Decimal),
     ) -> Option<Length> {
-        let general = LabelFormat::all_digits();
-        let format = chart.x_format.as_ref().unwrap_or(&general);
-        let (written, _) = self.written_text(props, (format, val))?;
+        let (written, _) = self.written_text(props, label)?;
         Some(written.room().div_toward_zero(2))
     }
 
@@ -121,7 +117,7 @@ impl Layout<'_> {
             } else {
                 axis.label(axis.steps)?
             };
-            self.x_label_half_width(chart, props, right_val)?
+            self.x_label_half_width(props, (&x_format(chart).of_end_room(), right_val))?
         };
         let y_right =
             if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
@@ -151,7 +147,7 @@ impl Layout<'_> {
             } else {
                 axis.low
             };
-            self.x_label_half_width(chart, props, left_val)?
+            self.x_label_half_width(props, (&x_format(chart), left_val))?
         };
         let label_left =
             frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart, frame)? + first_half;
@@ -238,8 +234,8 @@ impl Layout<'_> {
     /// centered by its width on its value's exact place across, with its baseline
     /// [`LabelLines::category_baseline`] below `anchor` (`plot.bottom` when the horizontal axis
     /// sits at the plot's bottom or uses `tickLblPos="low"`, else the crossing height), as a
-    /// category label stands. When a label is wider than the distance between two labels, which
-    /// these rules do not place, none is drawn.
+    /// category label stands. A label wider than the distance between two labels keeps its one
+    /// line and its place, over the labels beside it.
     pub(super) fn x_labels(
         &mut self,
         (axis, format, props, color): (&ValueAxis, &LabelFormat, &RunProps, Rgb),
@@ -251,38 +247,15 @@ impl Layout<'_> {
         } else {
             anchor + lines.category_baseline()?
         };
-        let spacing = (plot.right - plot.left).div_toward_zero(axis.steps.max(1));
         let mut items = Vec::new();
         for value in axis.labels() {
             let at = axis.along((plot.left, plot.right), value)?;
             items.extend(self.value_label(props, (format, value), color, |room| {
-                (room <= spacing).then(|| (at - room.div_toward_zero(2), baseline))
+                Some((at - room.div_toward_zero(2), baseline))
             })?);
         }
         Some(items)
     }
-}
-
-/// The most units of a scatter chart's x axis in a frame `width` wide whose labels' zero
-/// advances `zero` at their size: as many as the width less [`CHART_SCATTER_FRAME_ROOM`] holds
-/// at [`CHART_SCATTER_ZERO_SPACING`] tenths of the zero each, rounded down, at least one and at
-/// most [`CHART_AXIS_STEPS`].
-pub(super) fn x_units(width: Length, zero: Length) -> i64 {
-    x_units_in_span(width - CHART_SCATTER_FRAME_ROOM, zero)
-}
-
-/// The most units along a horizontal value axis whose plot span is `span` wide and whose labels'
-/// zero advances `zero`: as many as `span` holds at [`CHART_SCATTER_ZERO_SPACING`] tenths of the
-/// zero each, rounded down, at least one and at most [`CHART_AXIS_STEPS`].
-pub(super) fn x_units_in_span(span: Length, zero: Length) -> i64 {
-    let room = i128::from(span.units()) * i128::from(TENTHS);
-    let unit = i128::from(zero.units()) * i128::from(CHART_SCATTER_ZERO_SPACING);
-    if unit <= 0 {
-        return CHART_AXIS_STEPS;
-    }
-    i64::try_from(room.div_euclid(unit))
-        .unwrap_or(CHART_AXIS_STEPS)
-        .clamp(1, CHART_AXIS_STEPS)
 }
 
 #[cfg(test)]

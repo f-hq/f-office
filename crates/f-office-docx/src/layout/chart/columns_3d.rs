@@ -34,7 +34,9 @@ use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, PERCENT};
 use f_office_units::{Edges, Length};
 
-use super::bars::{BarSpans, horizontal_category_max_lines, horizontal_category_skip};
+use super::bars::{
+    BarSpans, bar_unit_room, horizontal_category_max_lines, horizontal_category_skip,
+};
 use super::categories::CategoryForm;
 use super::labels::{
     LabelExtent, LabelPoint, category_name_at, centered_data_label_place, data_label_place,
@@ -42,7 +44,7 @@ use super::labels::{
 };
 use super::leaders::LabelLeader;
 use super::legend::KeyFill;
-use super::scatter::{x_units, x_units_in_span};
+use super::steps::{UnitRoom, x_units, x_units_in_span};
 use super::wrap::WrappedLines;
 use super::{
     BarDirection, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint,
@@ -807,9 +809,10 @@ impl Layout<'_> {
         };
         let props = chart_props(chart, chart.value_label_size);
         let zero = self.chart_text(&props, "0")?.width();
+        let unit = bar_unit_room(chart, zero)?;
         let most = match manual_inner {
-            Some(plot) => x_units_in_span(plot.right - plot.left, zero),
-            None => x_units(frame.right - frame.left, zero),
+            Some(plot) => x_units_in_span(plot.right - plot.left, unit),
+            None => x_units(frame.right - frame.left, unit),
         };
         let axis = ValueAxis::flush_for_chart(chart, most)?;
         let labels_at_left = !chart.axis_forms.category_hidden;
@@ -822,11 +825,11 @@ impl Layout<'_> {
             (manual_inner, widest, labels_at_left),
             frame,
         )?;
-        let (axis, twin, legend_twin) = self.refit_perspective_horizontal_axis(
+        let (axis, twin, legend_twin) = self.refit_horizontal_axis(
             chart,
             shape,
             (axis, twin, legend_twin),
-            (manual_inner, &props, zero, widest, labels_at_left, frame),
+            (manual_inner, &props, unit, widest, labels_at_left, frame),
         )?;
         Some(Twin3d {
             axis,
@@ -854,33 +857,36 @@ impl Layout<'_> {
         }
     }
 
-    /// Refits a perspective horizontal 3-D bar chart's value-axis step count against the
-    /// foreshortened projected front width (`front.right - front.left`) when it holds fewer steps.
-    fn refit_perspective_horizontal_axis(
+    /// Refits a horizontal 3-D bar chart's value axis to the width of the picture's front when it
+    /// holds fewer steps: in perspective the steps of [`x_units_in_span`] in the foreshortened
+    /// front, else those whose labels stand apart ([`Self::units_apart`]).
+    fn refit_horizontal_axis(
         &mut self,
         chart: &Columns,
         shape: Bars3dForm<'_>,
         (axis, twin, legend_twin): (ValueAxis, Edges<Length>, Edges<Length>),
-        (manual_inner, props, zero, widest, labels_at_left, frame): (
+        (manual_inner, props, unit, widest, labels_at_left, frame): (
             Option<Edges<Length>>,
             &crate::props::RunProps,
-            Length,
+            UnitRoom,
             Length,
             bool,
             Edges<Length>,
         ),
     ) -> Option<(ValueAxis, Edges<Length>, Edges<Length>)> {
         let view = shape.view;
-        if view.perspective.is_none() {
-            return Some((axis, twin, legend_twin));
-        }
         let plot = moved(twin);
         let front_h = front_height(chart, view, plot, shape.depth_series)?;
         let front = self
             .column_picture(chart, shape, (&axis, plot))?
             .0
             .front(plot, front_h, view)?;
-        let projected_most = x_units_in_span(front.right - front.left, zero);
+        let width = front.right - front.left;
+        let projected_most = if view.perspective.is_some() {
+            x_units_in_span(width, unit)
+        } else {
+            self.units_apart(&axis, props, width).unwrap_or(1)
+        };
         if axis.steps <= projected_most {
             return Some((axis, twin, legend_twin));
         }

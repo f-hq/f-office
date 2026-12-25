@@ -13,7 +13,7 @@ use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
 use super::categories::UPWARD;
-use super::scatter::{x_units, x_units_in_span};
+use super::steps::UnitRoom;
 use super::wrap::{WrapOutcome, WrapRules, WrappedLines, truncate_with_ellipsis, wrap_text};
 use super::{
     BarDirection, DECIMAL_SCALE_PRECISION, DrawnParts, LabelLines, UnitParts, ValueAxis, ZERO,
@@ -406,12 +406,12 @@ impl Layout<'_> {
     /// The items of a chart of clustered horizontal bars with the gap and overlap
     /// `(gap, overlap)` in its frame `frame`, and which of its text they hold, as
     /// [`Self::columns`] gives them for a column chart. Under an automatic layout, the value axis
-    /// takes at most the units of [`x_units`] for the frame's width and the advance of the labels'
+    /// takes at most the units of [`super::steps::x_units`] for the frame's width and the advance of the labels'
     /// zero; the plot area is the twin's ([`Self::label_plot`]) with the widest category label in
     /// the place of the widest value label, ending half the width of the last value label left of
     /// the twin's right edge (or at the twin's right edge when the value axis is deleted). Under
     /// a manual `inner` layout, the plot area is `layout_edges(frame, layout.edges)` verbatim,
-    /// the value axis takes at most [`x_units_in_span`] for that box's width, and a right legend
+    /// the value axis takes at most [`super::steps::x_units_in_span`] for that box's width, and a right legend
     /// stays beside the automatic plot area's right edge. `None` when a step gives no place, for
     /// an axis that the category axis crosses above its lowest value, or for an `outer`/other
     /// manual layout.
@@ -486,13 +486,8 @@ impl Layout<'_> {
             PlotPlace::Other => return None,
         };
         let zero = self.chart_text(props, "0")?.width();
-        let most = match span_width {
-            Some(width) => x_units_in_span(width, zero),
-            None => x_units(
-                frame.right - frame.left - self.beside_legend_room(chart, frame)?,
-                zero,
-            ),
-        };
+        let unit = bar_unit_room(chart, zero)?;
+        let most = self.most_units(chart, frame, (span_width, unit))?;
         let axis = ValueAxis::for_chart(chart, most)?;
         Some((manual_inner, axis))
     }
@@ -543,6 +538,8 @@ impl Layout<'_> {
                 frame,
             )?,
         };
+        let set = chart.scale.major_unit.is_some();
+        let axis = self.spaced_steps(axis, &props, (plot.right - plot.left, set))?;
         let crossing = self.place(&axis, BarDirection::Right.values(plot), axis.crossing)?;
         let label_anchor = if labels_at_right {
             plot.right
@@ -694,14 +691,15 @@ impl Layout<'_> {
     }
 
     /// Trims `plot.left`/`plot.right` so the first and last horizontal value labels stay inside
-    /// `frame` when the value axis is shown.
+    /// the frame when the value axis is shown: the first one starts no further left than
+    /// `bare_left`, the left edge of the plot area without category labels, where it is known.
     fn trim_horizontal_value_overhang(
         &mut self,
         chart: &Columns,
         axis: &ValueAxis,
         props: &crate::props::RunProps,
-        (labels_at_left, labels_at_right): (bool, bool),
-        mut plot: Edges<Length>,
+        labels_at_right: bool,
+        (mut plot, bare_left): (Edges<Length>, Option<Length>),
     ) -> Option<Edges<Length>> {
         if chart.axis_forms.value_labels.absent() {
             return Some(plot);
@@ -712,12 +710,12 @@ impl Layout<'_> {
         } else {
             (axis.label(0)?, axis.label(axis.steps)?)
         };
-        if !labels_at_left {
+        if let Some(bare_left) = bare_left {
             let (first, _) = self.written_text(props, (format, left_val))?;
-            plot.left += first.room().div_toward_zero(2);
+            plot.left = (plot.left).max(bare_left + first.room().div_toward_zero(2));
         }
         if !labels_at_right {
-            let (last, _) = self.written_text(props, (format, right_val))?;
+            let (last, _) = self.written_text(props, (&format.of_end_room(), right_val))?;
             plot.right -= last.room().div_toward_zero(2);
         }
         Some(plot)
@@ -753,13 +751,24 @@ impl Layout<'_> {
             (labels_below, super::BelowLines::Drawn),
             frame,
         )?;
+        let bare_left = if labels_at_left {
+            self.label_plot(
+                chart,
+                (None, right_room),
+                (labels_below, super::BelowLines::Drawn),
+                frame,
+            )
+            .map(|bare| bare.left)
+        } else {
+            Some(twin.left)
+        };
         twin.top += self.top_value_label_room(chart)?;
         let plot = self.trim_horizontal_value_overhang(
             chart,
             axis,
             props,
-            (labels_at_left, labels_at_right),
-            twin,
+            labels_at_right,
+            (twin, bare_left),
         )?;
         (plot.right > plot.left && plot.bottom > plot.top).then_some((plot, twin))
     }
@@ -1183,6 +1192,13 @@ pub(super) fn horizontal_category_max_lines(
 /// `win_line + label_gap + CHART_MULTI_LEVEL_PAD` (`0.75 pt`).
 fn bar_multilevel_outer_width(lines: LabelLines) -> Option<Length> {
     Some(lines.line + lines.label_gap()? + CHART_MULTI_LEVEL_PAD)
+}
+
+/// The room of a unit of the value axis of the horizontal bars of `chart`, whose labels' zero
+/// advances `zero`: from the values, or the ends of the stacks.
+pub(super) fn bar_unit_room(chart: &Columns, zero: Length) -> Option<UnitRoom> {
+    let stacked = !matches!(chart.group.stacking(), None | Some(BarStacking::Clustered));
+    Some(UnitRoom::of(zero, super::axis_bar_values(chart, stacked)?))
 }
 
 /// Extra left room beyond `widest_inner` reserved for outer multi-level category tiers on a

@@ -1463,6 +1463,14 @@ pub const CHART_SCATTER_FRAME_ROOM: Length = points(22);
 /// - unit: tenths of the zero's advance
 /// - status: measured
 pub const CHART_SCATTER_ZERO_SPACING: i64 = 75;
+
+/// The digits before the decimal point for which [`CHART_SCATTER_ZERO_SPACING`] is the room of a
+/// unit of an axis across the chart; a largest value of more digits needs the same share of it
+/// for each.
+///
+/// - unit: digits
+/// - status: measured
+pub const CHART_STEP_DIGITS: i64 = 6;
 /// How far the clip of a scatter chart's series lines reaches past the plot area's right edge
 /// and bottom before it is rounded down to the layout device's dots: 0.75 pt.
 ///

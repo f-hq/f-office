@@ -126,6 +126,17 @@ impl LabelFormat {
         Self::plain(Form::General(separators, place))
     }
 
+    /// The format whose text sets the room that a horizontal axis leaves at its end: General in
+    /// the characters of a data label, where a value label may write fewer, and any other format
+    /// as it is.
+    #[must_use]
+    pub(crate) fn of_end_room(&self) -> Self {
+        match &self.form {
+            Form::General(separators, _) => Self::general(*separators, LabelPlace::Data),
+            Form::AllDigits | Form::Code(_) | Form::Time(_) => self.clone(),
+        }
+    }
+
     /// The format of the code `code` with the machine's separators `separators`, or `None`
     /// when the code holds a part that F-Office does not write: more than four sections, a
     /// condition, a bracket other than `[Red]`, elapsed-hour `[h]`/`[hh]`, or a currency-locale

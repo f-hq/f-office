@@ -2465,19 +2465,6 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
     );
 }
 
-#[test]
-fn takes_as_many_x_units_as_the_frame_holds_at_seven_and_a_half_zeros() {
-    use super::scatter::x_units;
-    // Zeros of 5 pt need 37.5 pt for a unit: a frame of 172 pt less 22 pt holds exactly 4.
-    let zero = points(5);
-    assert_eq!(x_units(points(172), zero), 4);
-    assert_eq!(x_units(points(171), zero), 3);
-    // At least one unit, at most ten, and ten for a zero without an advance.
-    assert_eq!(x_units(points(10), zero), 1);
-    assert_eq!(x_units(points(1_000), zero), 10);
-    assert_eq!(x_units(points(172), Length::ZERO), 10);
-}
-
 /// One series of the values 3, 5, 1, 8 and 4 in a chart of `group` without a legend or a title.
 fn five_points(group: ChartGroup) -> Columns {
     let one = Series {
@@ -2553,7 +2540,7 @@ fn draws_a_compound_series_line_as_its_bands_with_a_half_disc_at_each_end() {
 
 #[test]
 fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
-    use super::scatter::x_units;
+    use super::steps::{UnitRoom, x_units};
     let scatter = five_points(ChartGroup::Scatter {
         looks: vec![plain_look()],
         x_values: quarter_x_values(),
@@ -2576,6 +2563,7 @@ fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
             };
             let props = super::chart_props(&scatter, scatter.label_size);
             let zero = layout.chart_text(&props, "0").unwrap().width();
+            let unit = UnitRoom::of(zero, [decimal("9")]);
             let (axis, _, right) = layout
                 .x_axis(
                     &scatter,
@@ -2585,7 +2573,7 @@ fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
                 .unwrap();
             // The axis over the quarter-step x values, from zero to the first multiple of its unit
             // at or above 1.05 times 9, in no more units than the frame holds.
-            assert!(axis.steps <= x_units(points(300), zero));
+            assert!(axis.steps <= x_units(points(300), unit));
             assert_eq!(axis.low, decimal("0"));
             assert!(axis.high >= decimal("9.45"));
             let last = all_digits(axis.label(axis.steps).unwrap());
@@ -3194,6 +3182,74 @@ fn draws_the_value_labels_of_horizontal_bars_across_the_bottom_and_the_categorie
     let band = north.2 - south.2;
     assert!(band > lines.line);
     assert_eq!(all_text(&chart, ChartPlotArea::FontLines), Some(true));
+}
+
+#[test]
+fn keeps_wide_value_labels_of_horizontal_bars_on_one_line_inside_the_frame() {
+    let mut chart = three_reds(ChartGroup::Bars {
+        gap: 219,
+        overlap: -27,
+        stacking: crate::chart::BarStacking::Clustered,
+    });
+    let first_of = |chart: &Columns| {
+        let (items, _) = font_line_items(chart);
+        let runs = runs_of(&items);
+        let values: Vec<_> = (runs.iter())
+            .filter(|(text, _, _)| text.starts_with(|ch: char| ch.is_ascii_digit()))
+            .map(|(text, x, y)| ((*text).to_owned(), *x, *y))
+            .collect();
+        let north = run(&runs, "North").1;
+        (values, north)
+    };
+    let (plain, plain_north) = first_of(&chart);
+    let code = "0\" of a very long unit that no step can hold\"";
+    chart.value_format = LabelFormat::code(code, crate::NumberSeparators::default());
+    let (wide, wide_north) = first_of(&chart);
+    // Every value keeps its label on one baseline, over its neighbors, and the first label pushes
+    // the plot area with its category labels to the right.
+    assert_eq!(wide.len(), plain.len());
+    assert!(wide.iter().all(|label| label.2 == wide[0].2));
+    assert!(wide[0].0.ends_with("can hold") && wide_north > plain_north);
+}
+
+#[test]
+fn spaces_the_steps_of_an_axis_by_the_whole_digits_of_its_labels() {
+    let axis = |unit: &str, high: &str| ValueAxis {
+        low: decimal("0"),
+        high: decimal(high),
+        unit: decimal(unit),
+        steps: 5,
+        crossing: decimal("0"),
+        log_base: None,
+        reversed: false,
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let chart = three_reds(ChartGroup::Bars {
+                gap: 219,
+                overlap: -27,
+                stacking: crate::chart::BarStacking::Clustered,
+            });
+            let props = super::chart_props(&chart, chart.value_label_size);
+            let zero = layout.chart_text(&props, "0").unwrap().width();
+            let mut spaced = |axis: ValueAxis, zeros: i64, set: bool| {
+                let span = zero.checked_mul(zeros).unwrap();
+                let spaced = layout.spaced_steps(axis, &props, (span, set)).unwrap();
+                assert_eq!((spaced.low, spaced.high), (axis.low, axis.high));
+                (spaced.label(1).unwrap(), spaced.steps)
+            };
+            let large = axis("20000000", "100000000");
+            // Five labels of nine digits need 45 zeros; a third as many fit at each third unit.
+            assert_eq!(spaced(large, 46, false), (decimal("20000000"), 5));
+            assert_eq!(spaced(large, 40, false), (decimal("40000000"), 2));
+            assert_eq!(spaced(large, 16, false), (decimal("60000000"), 1));
+            assert_eq!(spaced(large, 16, true), (decimal("20000000"), 5));
+            // The digits after the point do not count.
+            let small = axis("0.00002", "0.0001");
+            assert_eq!(spaced(small, 6, false), (decimal("0.00002"), 5));
+        },
+    );
 }
 
 #[test]
