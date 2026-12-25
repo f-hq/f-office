@@ -1606,6 +1606,13 @@ pub const CHART_SIDE_LEGEND_WIDEST: i64 = 3;
 /// - unit: points
 /// - status: measured
 pub const CHART_SIDE_LEGEND_BESIDE: Length = points(9);
+/// The part of the chart's height, one part in so many, up to which the rows of a legend at the top
+/// right take room above the plot area: a third. A taller legend takes room beside the plot
+/// area only.
+///
+/// - unit: parts of the chart's height
+/// - status: measured
+pub const CHART_TOP_RIGHT_LEGEND_TALLEST: i64 = 3;
 /// The share of the legend's line by which a key of a legend with broken names stands above its
 /// row's middle, for each line after the first of the tallest name, halved: 0.990.
 ///

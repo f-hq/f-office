@@ -45,6 +45,7 @@ use crate::params::{
     CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA,
     CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE, CHART_LINES_LEGEND_ROOM,
     CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND, CHART_STYLE_LINE_STYLES,
+    CHART_TOP_RIGHT_LEGEND_TALLEST,
 };
 use crate::quirks::Quirks;
 
@@ -567,35 +568,38 @@ impl Layout<'_> {
                 place,
             ),
             LegendPlace::Right | LegendPlace::Left | LegendPlace::TopRight => {
-                let rows = i64::try_from(names.len()).ok()?;
-                let broken = self.side_names(chart, lines, frame)?;
-                let step = row_step(lines)? + broken.further_lines(lines)?;
-                let height = step.checked_mul(rows)?;
-                let width = self.side_legend(chart, lines, frame)? - CHART_LEGEND_ROW_PAD;
-                let (left, right) = if place == LegendPlace::Left {
-                    (
-                        frame.left + CHART_LEGEND_ROW_PAD,
-                        frame.left + CHART_LEGEND_ROW_PAD + width,
-                    )
-                } else {
-                    (
-                        frame.right - CHART_LEGEND_ROW_PAD - width,
-                        frame.right - CHART_LEGEND_ROW_PAD,
-                    )
-                };
-                let top = if place == LegendPlace::TopRight {
-                    area_top + CHART_LEGEND_ROW_PAD
-                } else {
-                    area_top + (frame.bottom - area_top - height).div_toward_zero(2)
-                };
-                Some(Edges {
-                    left,
-                    top,
-                    right,
-                    bottom: top + height,
-                })
+                self.automatic_side_box(chart, place, lines, frame)
             }
         }
+    }
+
+    /// Bounding box of an automatic legend at the left, the right or the top right.
+    fn automatic_side_box(
+        &mut self,
+        chart: &Columns,
+        place: LegendPlace,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        let height = self.side_legend_height(chart, lines, frame)?;
+        let width = self.side_legend(chart, lines, frame)? - CHART_LEGEND_ROW_PAD;
+        let left = if place == LegendPlace::Left {
+            frame.left + CHART_LEGEND_ROW_PAD
+        } else {
+            frame.right - CHART_LEGEND_ROW_PAD - width
+        };
+        let top = if place == LegendPlace::TopRight {
+            self.top_right_start(chart, lines, frame)?
+        } else {
+            let area_top = self.legend_area_top(chart, frame)?;
+            area_top + (frame.bottom - area_top - height).div_toward_zero(2)
+        };
+        Some(Edges {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        })
     }
 
     /// Number of rows that an automatic bottom or top legend occupies in `frame` (`1` when all
@@ -619,17 +623,47 @@ impl Layout<'_> {
     }
 
     /// Returns `(top_inset, bottom_inset)` reserved by a non-overlaid top-right (`tr`) legend:
-    /// `rows * row_step` from the plot top and `CHART_LEGEND_ROW_PAD` from the plot bottom.
+    /// its rows' height ([`Self::side_legend_height`]) from the plot top and
+    /// `CHART_LEGEND_ROW_PAD` from the plot bottom, or nothing for a tall legend ([`is_tall`]).
     pub(super) fn top_right_legend_room(
         &mut self,
         chart: &Columns,
         lines: LabelLines,
         frame: Edges<Length>,
     ) -> Option<(Length, Length)> {
+        let height = self.side_legend_height(chart, lines, frame)?;
+        if is_tall(height, frame) {
+            return Some((Length::ZERO, Length::ZERO));
+        }
+        Some((height, CHART_LEGEND_ROW_PAD))
+    }
+
+    /// The top of the rows of a legend at the top right of `frame`: [`CHART_LEGEND_ROW_PAD`] below
+    /// the legend's area ([`Self::legend_area_top`]), and one more below it for a tall legend
+    /// ([`is_tall`]).
+    fn top_right_start(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let start = self.legend_area_top(chart, frame)? + CHART_LEGEND_ROW_PAD;
+        if is_tall(self.side_legend_height(chart, lines, frame)?, frame) {
+            return Some(start + CHART_LEGEND_ROW_PAD);
+        }
+        Some(start)
+    }
+
+    /// The height of the rows of a legend at the left, the right or the top right.
+    fn side_legend_height(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
         let rows = i64::try_from(self.legend_names(chart)?.len()).ok()?;
         let further = self.side_names(chart, lines, frame)?.further_lines(lines)?;
-        let top_room = (row_step(lines)? + further).checked_mul(rows)?;
-        Some((top_room, CHART_LEGEND_ROW_PAD))
+        (row_step(lines)? + further).checked_mul(rows)
     }
 
     /// The left edge and the middle of each key of a legend at `place` without a manual layout,
@@ -666,7 +700,8 @@ impl Layout<'_> {
                 right_anchor(self)?,
             ),
             LegendPlace::TopRight => {
-                top_right_keys(names.len(), (lines, further), area_top, right_anchor(self)?)
+                let start = self.top_right_start(chart, lines, frame)?;
+                top_right_keys(names.len(), (lines, further), start, right_anchor(self)?)
             }
             LegendPlace::Left => side_keys(
                 names.len(),
@@ -1732,18 +1767,25 @@ fn side_keys(
         .collect()
 }
 
+/// Whether the rows of a legend at the top right, `height` high, pass a part of the height of
+/// `frame` ([`CHART_TOP_RIGHT_LEGEND_TALLEST`]). Such a legend takes room beside the plot area only,
+/// as one at the right.
+fn is_tall(height: Length, frame: Edges<Length>) -> bool {
+    height > (frame.bottom - frame.top).div_toward_zero(CHART_TOP_RIGHT_LEGEND_TALLEST)
+}
+
 /// The left edge and middle of each key of an automatic top-right (`tr`) legend: `rows` entries
-/// stacked downward from `area_top + CHART_LEGEND_ROW_PAD + step / 2` at `left`, each raised by
-/// half the `further` lines as in [`side_keys`].
+/// stacked downward from `start + step / 2` at `left`, each raised by half the `further` lines as
+/// in [`side_keys`].
 fn top_right_keys(
     rows: usize,
     (lines, further): (LabelLines, Length),
-    area_top: Length,
+    start: Length,
     left: Length,
 ) -> Option<Vec<(Length, Length)>> {
     let step = row_step(lines)? + further;
     let rows = i64::try_from(rows).ok()?;
-    let first = area_top + CHART_LEGEND_ROW_PAD + (step - further).div_toward_zero(2);
+    let first = start + (step - further).div_toward_zero(2);
     (0..rows)
         .map(|row| Some((left, first + step.checked_mul(row)?)))
         .collect()
