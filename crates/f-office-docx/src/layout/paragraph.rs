@@ -3577,7 +3577,7 @@ impl Layout<'_> {
                     (limit, first, had_part, defer_first),
                 )
             } else {
-                self.forecast_over(line, (y, &size, after), first, defer_first)
+                self.forecast_over(line, (y, &size, after), (from + index, first), defer_first)
             };
             if over && !first {
                 return Some(index);
@@ -3629,12 +3629,13 @@ impl Layout<'_> {
     /// Whether a line of the body at `y`, with the box `size` and the space `after`, has no
     /// room above the footnotes of the page, in a forecast: it records the line's footnotes.
     /// A line whose footnote goes on to the next page has room, and the lines after it have
-    /// none. `first` is the first line of a page, which stays in any case.
+    /// none. `index` is the line's index in its paragraph, and `first` is the first line of a
+    /// page, which stays in any case.
     fn forecast_over(
         &mut self,
         line: &Line,
         (y, size, after): (Length, &super::line::height::LineBox, Length),
-        first: bool,
+        (index, first): (usize, bool),
         defer_first: bool,
     ) -> bool {
         let (numbers, room) = self.new_notes(line);
@@ -3642,9 +3643,10 @@ impl Layout<'_> {
             return true;
         }
         let slack = self.note_trailing_slack(&numbers);
-        let over = self.lacks_room_at(y, size, after, room, slack);
+        let bound = self.bound_height(index);
+        let over = self.lacks_room_at(y + bound, size, after, room, slack);
         let part = if over && !first {
-            self.split_part(&numbers, (y, size, after), Length::ZERO, defer_first)
+            self.split_part(&numbers, (y, size, after), bound, defer_first)
         } else {
             None
         };
@@ -3693,12 +3695,47 @@ impl Layout<'_> {
         // control moves that break down: the lines that it binds to the line stay.
         if splits && !whole {
             if let Some(first) = first_break {
-                self.reserve_bound_lines(lines, (props, mark), first);
+                self.reserve_bound_lines(lines, (props, mark), (0, first, first));
             }
             return None;
         }
         let first_break = first_break.filter(|index| *index > 0)?;
-        widow_break_offset(first_break, lines.len(), whole)
+        let moved = widow_break_offset(first_break, lines.len(), whole)?;
+        let bound = if whole { lines.len() } else { first_break };
+        let stays = limit.is_none()
+            && self.splits_note_of_moved(
+                lines,
+                (frame, 0, first_line),
+                (props, mark),
+                (moved, first_break, bound),
+            );
+        (!stays).then_some(moved)
+    }
+
+    /// Whether the lines from `moved` on, which widow control or `w:keepLines` would take to the
+    /// next page because the line `first` has no room, stay: the footnote of the last of them
+    /// that brings one leaves room in part for the lines that must stay with its line, up to the
+    /// line `bound` and those that widow control binds to it. Then it reserves their room, so
+    /// that the footnote goes on to the next page.
+    fn splits_note_of_moved(
+        &mut self,
+        lines: &[Line],
+        (frame, from, first_line): (&Frame, usize, usize),
+        (props, mark): (&ParaProps, Option<FaceIndex>),
+        (moved, first, bound): (usize, usize, usize),
+    ) -> bool {
+        let before = lines.get(moved..first).unwrap_or_default();
+        let Some(at) = self.last_with_note(before) else {
+            return false;
+        };
+        let after = moved + at + 1;
+        let notes = self.page_notes.clone();
+        self.reserve_bound_lines(lines, (props, mark), (from, after, bound));
+        let reserved = self.page_notes.clone();
+        let found = self.first_break(lines, (frame, from, first_line), props, mark, None);
+        let splits = found == Some(after) && self.forecast_splits(&notes);
+        self.page_notes = if splits { reserved } else { notes };
+        splits
     }
 
     /// Forecasts a widow/orphan (or `w:keepLines` when `from == 0`) break for the remaining lines
@@ -3723,12 +3760,20 @@ impl Layout<'_> {
         self.page_notes = notes;
         if splits && !whole {
             if let Some(rel) = first_break {
-                self.reserve_bound_lines(remaining, (props, mark), rel);
+                self.reserve_bound_lines(remaining, (props, mark), (from, rel, rel));
             }
             return None;
         }
         let rel = first_break.filter(|index| *index > 0)?;
-        widow_break_offset(rel, remaining.len(), whole).map(|offset| from + offset)
+        let moved = widow_break_offset(rel, remaining.len(), whole)?;
+        let bound = if whole { remaining.len() } else { rel };
+        let stays = self.splits_note_of_moved(
+            remaining,
+            (frame, from, first_line),
+            (props, mark),
+            (moved, rel, bound),
+        );
+        (!stays).then_some(from + moved)
     }
 
     /// The widow break that a paragraph of the lines `lines` starts with: the forecast of its

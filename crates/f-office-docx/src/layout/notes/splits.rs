@@ -383,11 +383,11 @@ impl Layout<'_> {
             };
         }
         let slack = self.note_trailing_slack(numbers);
-        if !self.lacks_room_at(self.y, size, after, room, slack) {
+        let reserve = self.reserve_at(index);
+        let height = reserve.map_or(Length::ZERO, |r| r.height);
+        if !self.lacks_room_at(self.y + height, size, after, room, slack) {
             return Foot::Stays;
         }
-        let reserve = self.page_notes.reserve.filter(|r| r.index == index);
-        let height = reserve.map_or(Length::ZERO, |r| r.height);
         match self.split_part(numbers, (self.y, size, after), height, defer_first) {
             Some((room, part)) => {
                 let bound = reserve.map_or(0, |r| r.lines);
@@ -426,15 +426,34 @@ impl Layout<'_> {
         self.page_notes.reserve = None;
     }
 
+    /// The room reserved for the lines that widow control binds to the line `index` of the
+    /// paragraph.
+    fn reserve_at(&self, index: usize) -> Option<Reserve> {
+        self.page_notes.reserve.filter(|r| r.index == index)
+    }
+
+    /// The height of the lines that widow control binds to the line `index` of the paragraph.
+    pub(in super::super) fn bound_height(&self, index: usize) -> Length {
+        self.reserve_at(index).map_or(Length::ZERO, |r| r.height)
+    }
+
+    /// The last line of `lines` that brings a new footnote to the page.
+    pub(in super::super) fn last_with_note(&mut self, lines: &[Line]) -> Option<usize> {
+        lines
+            .iter()
+            .rposition(|line| !self.new_notes(line).0.is_empty())
+    }
+
     /// Reserves room for the lines that widow control binds to the line with a reference
-    /// whose footnote goes on to the next page. `first` is the first line after it, where
-    /// the body of the page ends. A first line does not stay alone, so the second line stays
+    /// whose footnote goes on to the next page. `from` is the first line after it among `lines`,
+    /// which start at the line `start` of the paragraph, and `first` is the first line without
+    /// room. A first line does not stay alone, so the second line stays
     /// with it; a last line does not go alone, so it stays too.
     pub(in super::super) fn reserve_bound_lines(
         &mut self,
         lines: &[Line],
         (props, mark): (&ParaProps, Option<FaceIndex>),
-        first: usize,
+        (start, from, first): (usize, usize, usize),
     ) {
         let count = lines.len();
         let mut end = first;
@@ -444,17 +463,17 @@ impl Layout<'_> {
         if end + 1 == count {
             end = count;
         }
-        let bound = lines.get(first..end).unwrap_or_default();
+        let bound = lines.get(from..end).unwrap_or_default();
         let height = bound
             .iter()
             .enumerate()
             .map(|(offset, line)| {
-                let last = first + offset + 1 == count;
+                let last = from + offset + 1 == count;
                 self.line_box_of(line, (mark, last), props).height
             })
             .sum();
-        self.page_notes.reserve = first.checked_sub(1).map(|index| Reserve {
-            index,
+        self.page_notes.reserve = from.checked_sub(1).map(|index| Reserve {
+            index: start + index,
             lines: bound.len(),
             height,
         });
