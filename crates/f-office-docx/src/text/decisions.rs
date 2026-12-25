@@ -404,6 +404,7 @@ impl ShaperSettings {
     /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
     /// units of a font with `em` units per em at `size` on the math axis, falling back to the
     /// exact shift when [`Self::whole_dot_math_axis_shift`] does not apply.
+    #[cfg(test)]
     #[must_use]
     pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
         self.whole_dot_math_axis_shift(size, (low, high), em)

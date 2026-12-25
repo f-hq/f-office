@@ -333,7 +333,7 @@ pub(super) fn math_size_and_rise(
     dot: Dot,
     drawn: DrawnSteps<'_>,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
-    axis: &dyn Fn(char, Length) -> Option<(Length, Length)>,
+    axis: &dyn Fn(char, Length) -> Option<Length>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
     let mut style = script.outermost_style();
@@ -377,12 +377,12 @@ pub(super) fn math_size_and_rise(
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
     // glyph's ink on the math axis.
-    let (axis_shift, exact_axis_shift) = script
+    let axis_shift = script
         .axis_character()
         .and_then(|ch| axis(ch, size))
-        .unwrap_or((Length::ZERO, Length::ZERO));
+        .unwrap_or(Length::ZERO);
     rise += axis_shift;
-    drawn_rise += exact_axis_shift;
+    drawn_rise += axis_shift;
     let position = props.position.unwrap_or(Length::ZERO);
     let drawn = dot.snap(rise);
     let lift = dot.snap(drawn_rise) - drawn;
