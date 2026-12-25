@@ -1081,12 +1081,11 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
     {
         return;
     }
-    if let Some(place) = pid
+    if let Some(adjust) = pid
         .checked_sub(FIRST_ADJUST)
-        .map(usize::from)
-        .filter(|place| *place < ADJUST_COUNT)
+        .and_then(|place| shape.adjusts.get_mut(usize::from(place)))
     {
-        shape.adjusts[place] = Some(i32::from_ne_bytes(val.to_ne_bytes()));
+        *adjust = Some(i32::from_ne_bytes(val.to_ne_bytes()));
         return;
     }
     match pid {
