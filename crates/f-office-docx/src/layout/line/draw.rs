@@ -8904,7 +8904,8 @@ mod tests {
     fn drawn_before_distinguishes_normal_math_from_outside_text() {
         use super::DrawnBefore;
         use crate::props::EquationOuter;
-        use crate::text::{MathFace, MathRole};
+        use crate::text::MathFace;
+        use crate::text::face::MathRole;
 
         let outside = MathFace {
             role: MathRole::Plain,
