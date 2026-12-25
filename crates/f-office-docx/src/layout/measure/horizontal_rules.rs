@@ -218,7 +218,11 @@ mod tests {
             .map(|target| Profile::of(target).unwrap())
             .filter(|profile| profile.quirks().horizontal_rule_room == HorizontalRuleRoom::OwnLine)
             .collect::<Vec<_>>();
-        assert!(!own_line.is_empty());
+        assert_ne!(
+            own_line.len(),
+            0,
+            "no target puts a rule on a line of its own"
+        );
         for profile in &own_line {
             // The rule's fill, below a paragraph of text or at the top of the page, without a
             // compatibility mode or in `mode`: the one path of the page more than a point high.
