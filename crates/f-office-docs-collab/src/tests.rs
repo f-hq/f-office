@@ -397,7 +397,7 @@ fn typed_text_reaches_the_other_copy_and_the_file() {
 }
 
 #[test]
-fn a_copy_hands_over_only_the_operations_that_it_made() {
+fn a_copy_hands_over_each_of_its_operations_once() {
     let docx = document(&["one"], None);
     let mut room = Room::new(&docx, &[1, 2]);
     assert!(
@@ -407,12 +407,24 @@ fn a_copy_hands_over_only_the_operations_that_it_made() {
     type_at(room.client(0), 0, 3, " a");
     assert!(room.client(0).doc().has_new_operations());
     let from_first = room.take(0);
-    assert!(!room.client(0).doc().has_new_operations());
-    assert_eq!(from_first.len(), 1);
+    assert_eq!(
+        (from_first.len(), room.client(0).doc().has_new_operations()),
+        (1, false)
+    );
     assert!(
         room.take(0).is_empty(),
         "a take hands each operation over once"
     );
+    room.deliver(1, &from_first);
+    room.check();
+}
+
+#[test]
+fn a_copy_hands_back_none_of_the_operations_that_it_took() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1, 2]);
+    type_at(room.client(0), 0, 3, " a");
+    let from_first = room.take(0);
     room.deliver(1, &from_first);
     assert!(!room.client(1).doc().has_new_operations());
     assert!(
@@ -455,17 +467,15 @@ fn an_update_waits_for_the_composition_of_an_input_method() {
         range: at,
         text: "\u{3042}".to_owned(),
     };
-    SourceHost::compose(composing, &[edit.clone()]).unwrap();
-    for update in &from_second {
-        assert!(
-            composing.apply_update(update).unwrap().is_none(),
-            "the update waits"
-        );
-    }
-    assert!(composing.holds_updates());
+    SourceHost::compose(composing, std::slice::from_ref(&edit)).unwrap();
+    let applied: Vec<_> = from_second
+        .iter()
+        .map(|update| composing.apply_update(update).unwrap())
+        .collect();
+    assert!(applied.iter().all(Option::is_none), "the update waits");
     assert_eq!(
-        texts(composing.source()),
-        ["one two\u{3042}"],
+        (composing.holds_updates(), texts(composing.source())),
+        (true, vec!["one two\u{3042}".to_owned()]),
         "the composition stays shown"
     );
     assert!(
@@ -473,8 +483,13 @@ fn an_update_waits_for_the_composition_of_an_input_method() {
         "nothing is taken while it is shown"
     );
     SourceHost::apply(composing, &[edit], None, HistoryMode::New).unwrap();
-    assert!(composing.release_held().unwrap().is_some());
-    assert!(!composing.holds_updates());
+    assert_eq!(
+        (
+            composing.release_held().unwrap().is_some(),
+            composing.holds_updates()
+        ),
+        (true, false)
+    );
     room.sync();
     room.check();
     assert_eq!(texts(room.clients[1].source()), ["zero one two\u{3042}"]);

@@ -6,7 +6,6 @@
 //! for each child of its properties, by the child's qualified name. A table cell's story is a
 //! text and a map of paragraphs of the same form in the cell's map.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use loro::cursor::PosType;
@@ -20,7 +19,7 @@ use crate::content::{
     BlockContent, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
     TABLE_MARK,
 };
-use crate::diff::{Change, diff};
+use crate::diff::{Change, diff, differing_stretches};
 
 /// The root text of the body.
 pub(crate) const BODY: &str = "body";
@@ -205,17 +204,38 @@ impl Story {
     ) -> Result<(), CollabError> {
         let length: usize = new.iter().map(BlockContent::story_len).sum();
         let stored = self.char_attributes(start..start + length)?;
-        let mut wanted: Vec<Option<&Marks>> = Vec::with_capacity(length);
-        for block in new {
-            match block {
-                BlockContent::Paragraph(paragraph) => {
-                    wanted.extend(paragraph.char_marks().into_iter().map(Some));
-                    wanted.push(None);
+        let wanted = wanted_marks(new);
+        self.write_ids(start, &stored, ids)?;
+        for key in written_keys(&stored, &wanted) {
+            let target: Vec<Option<Option<&String>>> = wanted
+                .iter()
+                .map(|marks| marks.map(|marks| marks.get(key)))
+                .collect();
+            let current: Vec<Option<Option<&String>>> = target
+                .iter()
+                .zip(&stored)
+                .map(|(target, (_, attributes))| target.map(|_| attributes.get(key)))
+                .collect();
+            for (from, to) in differing_stretches(&current, &target) {
+                let range = start + from..start + to;
+                match target.get(from).copied().flatten().flatten() {
+                    Some(value) => self.text.mark(range, key, value.as_str())?,
+                    None => self.text.unmark(range, key)?,
                 }
-                BlockContent::Table(_) => wanted.push(None),
             }
         }
-        for (index, ((ch, attributes), _)) in stored.iter().zip(&wanted).enumerate() {
+        Ok(())
+    }
+
+    /// Gives each paragraph mark and table character from `start` on, `stored` as the text
+    /// holds them, that has no ID a new one from `ids`.
+    fn write_ids(
+        &self,
+        start: usize,
+        stored: &[(char, Marks)],
+        ids: &mut dyn FnMut() -> String,
+    ) -> Result<(), CollabError> {
+        for (index, (ch, attributes)) in stored.iter().enumerate() {
             let key = match *ch {
                 PARAGRAPH_MARK => PARAGRAPH_ID,
                 TABLE_MARK => TABLE_ID,
@@ -226,71 +246,18 @@ impl Story {
                 self.text.mark(at..at + 1, key, ids())?;
             }
         }
-        let mut keys: Vec<&str> = Vec::new();
-        for (attributes, marks) in stored.iter().map(|(_, a)| a).zip(&wanted) {
-            for key in attributes.keys().map(String::as_str) {
-                if !matches!(key, PARAGRAPH_ID | TABLE_ID) && !keys.contains(&key) {
-                    keys.push(key);
-                }
-            }
-            for key in marks.iter().flat_map(|marks| marks.keys()) {
-                if !keys.contains(&key.as_str()) {
-                    keys.push(key.as_str());
-                }
-            }
-        }
-        for key in keys {
-            let mut index = 0;
-            while index < length {
-                let target = wanted
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .map(|marks| marks.get(key));
-                let current = stored.get(index).and_then(|(_, a)| a.get(key));
-                let Some(target) = target else {
-                    index += 1;
-                    continue;
-                };
-                if target == current {
-                    index += 1;
-                    continue;
-                }
-                let run_start = index;
-                while index < length {
-                    let next = wanted
-                        .get(index)
-                        .copied()
-                        .flatten()
-                        .map(|marks| marks.get(key));
-                    let now = stored.get(index).and_then(|(_, a)| a.get(key));
-                    if next != Some(target) || now == target {
-                        break;
-                    }
-                    index += 1;
-                }
-                let range = start + run_start..start + index;
-                match target {
-                    Some(value) => self.text.mark(range, key, value.as_str())?,
-                    None => self.text.unmark(range, key)?,
-                }
-            }
-        }
         Ok(())
     }
 
     /// Each character of `range` of the text with its marks that have a value.
-    fn char_attributes(
-        &self,
-        range: Range<usize>,
-    ) -> Result<Vec<(char, BTreeMap<String, String>)>, CollabError> {
+    fn char_attributes(&self, range: Range<usize>) -> Result<Vec<(char, Marks)>, CollabError> {
         let mut chars = Vec::with_capacity(range.len());
         for item in self
             .text
             .slice_delta(range.start, range.end, PosType::Unicode)?
         {
             if let TextDelta::Insert { insert, attributes } = item {
-                let marks: BTreeMap<String, String> = attributes
+                let marks: Marks = attributes
                     .unwrap_or_default()
                     .into_iter()
                     .filter_map(|(key, value)| match value {
@@ -327,6 +294,37 @@ impl Story {
         }
         Ok(())
     }
+}
+
+/// The marks that the characters of `new` are to hold, in their order: the marks of each
+/// character of a paragraph's text, and none for each paragraph mark and table character, whose
+/// marks are their IDs.
+fn wanted_marks(new: &[BlockContent]) -> Vec<Option<&Marks>> {
+    let mut wanted = Vec::new();
+    for block in new {
+        if let BlockContent::Paragraph(paragraph) = block {
+            wanted.extend(paragraph.char_marks().into_iter().map(Some));
+        }
+        wanted.push(None);
+    }
+    wanted
+}
+
+/// The keys of the marks that the characters hold, `stored` as the text holds them, or are to
+/// hold, `wanted`, other than the IDs, in the order of their first use.
+fn written_keys<'a>(stored: &'a [(char, Marks)], wanted: &[Option<&'a Marks>]) -> Vec<&'a str> {
+    let mut keys: Vec<&str> = Vec::new();
+    for ((_, attributes), marks) in stored.iter().zip(wanted) {
+        let held = attributes
+            .keys()
+            .filter(|key| !matches!(key.as_str(), PARAGRAPH_ID | TABLE_ID));
+        for key in held.chain(marks.iter().flat_map(|marks| marks.keys())) {
+            if !keys.contains(&key.as_str()) {
+                keys.push(key.as_str());
+            }
+        }
+    }
+    keys
 }
 
 /// The characters of the block `block` as a story's text holds them: a paragraph without an

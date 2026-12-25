@@ -585,17 +585,25 @@ impl Commit {
     /// moves of places of both, and the selection after `later`, else after this one.
     #[must_use]
     pub fn then(self, later: Self) -> Self {
+        let Self {
+            after,
+            revision,
+            changes: later_changes,
+            positions: later_positions,
+            selection,
+            ..
+        } = later;
         let mut changes = Arc::unwrap_or_clone(self.changes);
-        changes.then(&later.changes);
+        changes.then(&later_changes);
         let mut positions = self.positions;
-        positions.then(&later.positions);
+        positions.then(&later_positions);
         Self {
             before: self.before,
-            after: later.after,
-            revision: later.revision,
+            after,
+            revision,
             changes: Arc::new(changes),
             positions,
-            selection: later.selection.or(self.selection),
+            selection: selection.or(self.selection),
         }
     }
 }

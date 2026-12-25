@@ -193,10 +193,10 @@ pub(crate) fn complete(
         last = Some(block.kind());
         completed.push(block);
     }
-    let ends_open = match (last, next) {
-        (Some(BlockKind::Table), None | Some(BlockKind::Table)) | (None, None) => true,
-        _ => false,
-    };
+    let ends_open = matches!(
+        (last, next),
+        (Some(BlockKind::Table), None | Some(BlockKind::Table)) | (None, None)
+    );
     if ends_open {
         completed.push(BlockContent::Paragraph(Paragraph::default()));
     }

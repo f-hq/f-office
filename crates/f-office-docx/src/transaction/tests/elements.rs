@@ -4,8 +4,8 @@
 //! grid of columns and the cells of a row set, and an object inserted in a run of its own.
 
 use super::super::{
-    Block, Edit, EditPosition, EditRange, GridSlot, HistoryMode, PropertyElement, PropertyOwner,
-    Refusal, VerticalMerge,
+    Block, BlockChange, Edit, EditPosition, EditRange, GridSlot, HistoryMode, NodeKey,
+    PropertyElement, PropertyOwner, Refusal, VerticalMerge,
 };
 use super::{body, paragraphs, source};
 use crate::LinkTarget;
@@ -24,9 +24,20 @@ const TABLE: &str = concat!(
 /// Runs `edits` as one transaction of its own.
 fn apply(
     source: &mut super::super::SourceDocument,
-    edits: Vec<Edit>,
+    edits: &[Edit],
 ) -> Result<super::super::Commit, Refusal> {
-    source.apply(&edits, None, HistoryMode::New)
+    source.apply(edits, None, HistoryMode::New)
+}
+
+/// The kind of each of `blocks`: `p` for a paragraph and `tbl` for a table.
+fn kinds(blocks: &[Block]) -> Vec<&'static str> {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Paragraph(_) => "p",
+            Block::Table(_) => "tbl",
+        })
+        .collect()
 }
 
 #[test]
@@ -35,34 +46,35 @@ fn the_blocks_of_the_body_and_of_a_cell_come_in_the_order_of_the_text() {
         "<w:p><w:r><w:t>x</w:t></w:r></w:p>{TABLE}<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>"
     ));
     let blocks = source.body_blocks();
-    assert_eq!(blocks.len(), 3);
-    assert!(matches!(blocks[0], Block::Paragraph(_)));
+    assert_eq!(kinds(&blocks), ["p", "tbl", "p"]);
     let Block::Table(table) = blocks[1] else {
         panic!("the second block is the table");
     };
-    assert!(matches!(blocks[2], Block::Paragraph(_)));
     let elements = source.table_elements(table).unwrap();
     let cell = elements.rows[0].cells[1].cell;
-    let inner = source.cell_blocks(cell).unwrap();
-    assert_eq!(inner.len(), 2);
-    assert!(
-        inner
-            .iter()
-            .all(|block| matches!(block, Block::Paragraph(_)))
-    );
+    assert_eq!(kinds(&source.cell_blocks(cell).unwrap()), ["p", "p"]);
     assert_eq!(source.cell_blocks(table), Err(Refusal::NoSuchElement));
 }
 
-#[test]
-fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
-    let source = source(concat!(
-        r#"<w:p><w:pPr><w:jc w:val="center"/><w:rPr><w:i/></w:rPr></w:pPr>"#,
-        r#"<w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>ab</w:t><w:tab/></w:r>"#,
-        r#"<w:hyperlink w:anchor="here" w:tooltip="tip"><w:r><w:t>cd</w:t></w:r></w:hyperlink>"#,
-        r#"<w:r><w:br w:type="page"/></w:r></w:p>"#,
-    ));
+/// A paragraph of centered text with an italic mark: bold text of 14 points and a tab, a link to
+/// a bookmark with a tip, and a page break.
+const PARAGRAPH: &str = concat!(
+    r#"<w:p><w:pPr><w:jc w:val="center"/><w:rPr><w:i/></w:rPr></w:pPr>"#,
+    r#"<w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>ab</w:t><w:tab/></w:r>"#,
+    r#"<w:hyperlink w:anchor="here" w:tooltip="tip"><w:r><w:t>cd</w:t></w:r></w:hyperlink>"#,
+    r#"<w:r><w:br w:type="page"/></w:r></w:p>"#,
+);
+
+/// The elements of the first paragraph of the body `xml`.
+fn first_paragraph_elements(xml: &str) -> super::super::ParagraphElements {
+    let source = source(xml);
     let paragraph = paragraphs(source.main())[0];
-    let elements = source.paragraph_elements(paragraph).unwrap();
+    source.paragraph_elements(paragraph).unwrap()
+}
+
+#[test]
+fn a_paragraph_reads_as_its_text_with_the_elements_of_its_properties() {
+    let elements = first_paragraph_elements(PARAGRAPH);
     assert_eq!(elements.text, "ab\tcd\n");
     assert_eq!(
         elements.properties,
@@ -75,16 +87,25 @@ fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
         .map(|span| span.range.clone())
         .collect();
     assert_eq!(ranges, [0..2, 2..3, 3..5, 5..6]);
+}
+
+#[test]
+fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
+    let elements = first_paragraph_elements(PARAGRAPH);
     let bold = [
         PropertyElement::new("w:b", "<w:b/>"),
         PropertyElement::new("w:sz", r#"<w:sz w:val="28"/>"#),
     ];
-    assert_eq!(elements.spans[0].run, bold);
-    assert_eq!(elements.spans[1].run, bold);
+    assert_eq!(
+        [&elements.spans[0].run, &elements.spans[1].run],
+        [&bold, &bold]
+    );
     assert_eq!(elements.spans[1].object.as_deref(), Some("<w:tab/>"));
     let link = elements.spans[2].link.as_ref().unwrap();
-    assert_eq!(link.target, LinkTarget::Bookmark("here".to_owned()));
-    assert_eq!(link.tooltip.as_deref(), Some("tip"));
+    assert_eq!(
+        (&link.target, link.tooltip.as_deref()),
+        (&LinkTarget::Bookmark("here".to_owned()), Some("tip"))
+    );
     assert_eq!(
         elements.spans[3].object.as_deref(),
         Some(r#"<w:br w:type="page"/>"#)
@@ -117,7 +138,7 @@ fn a_table_reads_as_its_grid_and_the_elements_of_its_properties() {
         row.properties,
         [PropertyElement::new("w:cantSplit", "<w:cantSplit/>")]
     );
-    assert!(row.exceptions.is_empty());
+    assert_eq!(row.exceptions, Vec::<PropertyElement>::new());
     let places: Vec<_> = row
         .cells
         .iter()
@@ -145,7 +166,7 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
     );
     apply(
         &mut source,
-        vec![Edit::SetPropertyElement {
+        &[Edit::SetPropertyElement {
             owner: PropertyOwner::Runs(range),
             name: "w:i".to_owned(),
             markup: Some("<w:i/>".to_owned()),
@@ -163,7 +184,7 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
     let color = r#"<w:color w:val="0000FF"/>"#;
     apply(
         &mut source,
-        vec![
+        &[
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Mark(paragraph),
                 name: "w:color".to_owned(),
@@ -183,7 +204,7 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
     )));
     apply(
         &mut source,
-        vec![
+        &[
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Mark(paragraph),
                 name: "w:color".to_owned(),
@@ -197,7 +218,7 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
         ],
     )
     .unwrap();
-    assert!(body(&source).starts_with(r#"<w:p><w:r><w:rPr><w:b/>"#));
+    assert!(body(&source).starts_with(r"<w:p><w:r><w:rPr><w:b/>"));
 }
 
 #[test]
@@ -223,7 +244,7 @@ fn a_property_element_of_another_name_or_of_the_mark_in_a_paragraph_is_refused()
     for (name, markup, owner) in refused {
         let result = apply(
             &mut source,
-            vec![Edit::SetPropertyElement {
+            &[Edit::SetPropertyElement {
                 owner,
                 name: name.to_owned(),
                 markup: Some(markup.to_owned()),
@@ -244,7 +265,7 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
     let (row, cell) = (elements.rows[0].row, elements.rows[0].cells[0].cell);
     let commit = apply(
         &mut source,
-        vec![
+        &[
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Cell(cell),
                 name: "w:vAlign".to_owned(),
@@ -272,7 +293,12 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
         ],
     )
     .unwrap();
-    assert!(!commit.changes.blocks.is_empty());
+    assert!(
+        commit
+            .changes
+            .blocks
+            .contains(&BlockChange::Changed { node: table })
+    );
     let elements = source.table_elements(table).unwrap();
     assert_eq!(elements.columns, [1500, 2000, 2500]);
     assert_eq!(
@@ -283,7 +309,7 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
         ]
     );
     let row = &elements.rows[0];
-    assert!(row.properties.is_empty());
+    assert_eq!(row.properties, Vec::<PropertyElement>::new());
     assert_eq!(
         row.exceptions,
         [PropertyElement::new("w:jc", r#"<w:jc w:val="center"/>"#)]
@@ -298,7 +324,7 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
     assert_eq!(
         apply(
             &mut source,
-            vec![Edit::SetGridColumns {
+            &[Edit::SetGridColumns {
                 table,
                 widths: Vec::new(),
             }],
@@ -308,9 +334,12 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
     );
 }
 
-#[test]
-fn a_row_grid_splits_merges_adds_and_removes_cells() {
-    let mut source = source(&format!("{TABLE}<w:p/>"));
+/// The table, its row and the row's two cells of the source of [`TABLE`] after a fourth column
+/// of the grid and a new cell over the last two columns, with the first cell starting a vertical
+/// merge and the second spanning one column.
+fn grid_of_four_columns(
+    source: &mut super::super::SourceDocument,
+) -> (NodeKey, NodeKey, NodeKey, NodeKey) {
     let Block::Table(table) = source.body_blocks()[0] else {
         panic!("the first block is the table");
     };
@@ -321,8 +350,8 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
         elements.rows[0].cells[1].cell,
     );
     apply(
-        &mut source,
-        vec![
+        source,
+        &[
             Edit::SetGridColumns {
                 table,
                 widths: vec![1000, 2000, 3000, 500],
@@ -340,6 +369,13 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
         ],
     )
     .unwrap();
+    (table, row, first, second)
+}
+
+#[test]
+fn a_row_grid_splits_and_adds_cells() {
+    let mut source = source(&format!("{TABLE}<w:p/>"));
+    let (table, _, _, second) = grid_of_four_columns(&mut source);
     let elements = source.table_elements(table).unwrap();
     assert_eq!(elements.columns, [1000, 2000, 3000, 500]);
     let places: Vec<_> = elements.rows[0]
@@ -355,7 +391,10 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
             (2, 2, VerticalMerge::None),
         ]
     );
-    assert!(elements.rows[0].cells[1].properties.is_empty());
+    assert_eq!(
+        elements.rows[0].cells[1].properties,
+        Vec::<PropertyElement>::new()
+    );
     assert_eq!(source.cell_blocks(second).unwrap().len(), 2);
     assert_eq!(
         source
@@ -364,9 +403,15 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
             .len(),
         1
     );
+}
+
+#[test]
+fn a_row_grid_merges_and_removes_cells_and_refuses_slots_that_do_not_fit() {
+    let mut source = source(&format!("{TABLE}<w:p/>"));
+    let (table, row, first, second) = grid_of_four_columns(&mut source);
     apply(
         &mut source,
-        vec![Edit::SetRowGrid {
+        &[Edit::SetRowGrid {
             row,
             before: 1,
             cells: vec![GridSlot::new(Some(second), 2, VerticalMerge::None)],
@@ -400,7 +445,7 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
     for cells in refused {
         let result = apply(
             &mut source,
-            vec![Edit::SetRowGrid {
+            &[Edit::SetRowGrid {
                 row,
                 before: 1,
                 cells,
@@ -414,11 +459,11 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
 
 #[test]
 fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
-    let mut source = source(r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>ab</w:t></w:r></w:p>"#);
+    let mut source = source(r"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>ab</w:t></w:r></w:p>");
     let paragraph = paragraphs(source.main())[0];
     let commit = apply(
         &mut source,
-        vec![Edit::InsertObject {
+        &[Edit::InsertObject {
             at: EditPosition::new(paragraph, 1, Affinity::Before),
             markup: r#"<w:br w:type="page"/>"#.to_owned(),
         }],
@@ -447,7 +492,7 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
     ] {
         let result = apply(
             &mut source,
-            vec![Edit::InsertObject {
+            &[Edit::InsertObject {
                 at: EditPosition::new(paragraph, 0, Affinity::Before),
                 markup: markup.to_owned(),
             }],

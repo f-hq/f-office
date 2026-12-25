@@ -21,7 +21,7 @@ use crate::content::{
     BlockContent, BlockKind, Item, LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_KEY, Paragraph,
     items_of, link_of, paragraph_of,
 };
-use crate::diff::{Change, diff};
+use crate::diff::{Change, diff, differing_stretches};
 
 /// The width in twips of the one column of a table that the bridge adds, before the table takes
 /// the grid of the shared document.
@@ -533,59 +533,63 @@ pub(crate) fn format_edits(
         )
     };
     let (engine_marks, wanted_marks) = (engine.char_marks(), wanted.char_marks());
-    let mut edits = Vec::new();
-    let link_of_char = |marks: &&Marks| marks.get(LINK).cloned();
-    let engine_links: Vec<Option<String>> = engine_marks.iter().map(link_of_char).collect();
-    let wanted_links: Vec<Option<String>> = wanted_marks.iter().map(link_of_char).collect();
-    if engine_links != wanted_links {
-        if engine_links.iter().any(Option::is_some) {
-            edits.push(Edit::RemoveHyperlink {
-                range: range(0, engine.len()),
-                style: None,
-            });
-        }
-        for (from, to, value) in runs_of(&wanted_links) {
-            if let Some((target, tooltip)) = value.as_deref().and_then(link_of) {
-                edits.push(hyperlink(range(from, to), target, tooltip));
-            }
-        }
-    }
-    let mut keys: Vec<&String> = Vec::new();
-    for marks in engine_marks.iter().chain(&wanted_marks) {
-        for key in marks.keys() {
-            if !matches!(key.as_str(), LINK | OBJECT) && !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
-    }
-    for key in keys {
+    let mut edits = link_edits(&engine_marks, &wanted_marks, &range);
+    for key in mark_keys(&engine_marks, &wanted_marks) {
         let current: Vec<Option<&String>> =
             engine_marks.iter().map(|marks| marks.get(key)).collect();
         let target: Vec<Option<&String>> =
             wanted_marks.iter().map(|marks| marks.get(key)).collect();
-        let mut index = 0;
-        while index < target.len() {
-            let wanted_value = target.get(index).copied().flatten();
-            if current.get(index).copied().flatten() == wanted_value {
-                index += 1;
-                continue;
-            }
-            let start = index;
-            while index < target.len()
-                && target.get(index).copied().flatten() == wanted_value
-                && current.get(index).copied().flatten() != wanted_value
-            {
-                index += 1;
-            }
+        for (from, to) in differing_stretches(&current, &target) {
             edits.push(Edit::SetPropertyElement {
-                owner: PropertyOwner::Runs(range(start, index)),
+                owner: PropertyOwner::Runs(range(from, to)),
                 name: key.clone(),
-                markup: wanted_value.cloned(),
+                markup: target.get(from).copied().flatten().cloned(),
             });
         }
     }
     edits.extend(property_edits(node, &engine.properties, &wanted.properties));
     Ok(edits)
+}
+
+/// The edits that make the characters whose marks are `engine` hold the hyperlinks of the
+/// characters whose marks are `wanted`, where `range` is the range of the characters from
+/// one to the end of another.
+fn link_edits(
+    engine: &[&Marks],
+    wanted: &[&Marks],
+    range: &impl Fn(usize, usize) -> EditRange,
+) -> Vec<Edit> {
+    let link_of_char = |marks: &&Marks| marks.get(LINK).cloned();
+    let engine_links: Vec<Option<String>> = engine.iter().map(link_of_char).collect();
+    let wanted_links: Vec<Option<String>> = wanted.iter().map(link_of_char).collect();
+    let mut edits = Vec::new();
+    if engine_links == wanted_links {
+        return edits;
+    }
+    if engine_links.iter().any(Option::is_some) {
+        edits.push(Edit::RemoveHyperlink {
+            range: range(0, engine.len()),
+            style: None,
+        });
+    }
+    for (from, to, value) in runs_of(&wanted_links) {
+        if let Some((target, tooltip)) = value.as_deref().and_then(link_of) {
+            edits.push(hyperlink(range(from, to), target, tooltip));
+        }
+    }
+    edits
+}
+
+/// The keys of the marks of the characters of `engine` and `wanted` that set run properties,
+/// in the order of their first use.
+fn mark_keys<'a>(engine: &[&'a Marks], wanted: &[&'a Marks]) -> Vec<&'a String> {
+    let mut keys: Vec<&String> = Vec::new();
+    for key in engine.iter().chain(wanted).flat_map(|marks| marks.keys()) {
+        if !matches!(key.as_str(), LINK | OBJECT) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
 }
 
 /// The edits that make the properties `current` of the paragraph `node` the properties

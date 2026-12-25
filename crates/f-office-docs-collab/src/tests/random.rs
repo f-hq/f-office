@@ -28,7 +28,7 @@ const STEPS: usize = 90;
 /// The steps between two checkpoints.
 const CHECKPOINT: usize = 30;
 
-/// A generator of random numbers from a seed (SplitMix64).
+/// A generator of random numbers from a seed (`SplitMix64`).
 struct Seeded(u64);
 
 impl Seeded {

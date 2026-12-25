@@ -1,9 +1,33 @@
 //! The shortest edit of one sequence into another, by the greedy algorithm of Myers' "An O(ND)
 //! Difference Algorithm and Its Variations" (1986): the items that the two keep in common stay,
 //! and the others are deleted and inserted. The common ends are cut first, and a middle whose
-//! edit is longer than a limit is replaced whole, so that the work stays small.
+//! edit is longer than a limit is replaced whole, so that the work stays small. The stretches in
+//! which two sequences of the same length differ come from here too.
 
 use std::ops::Range;
+
+/// The stretches of `target`, each from its first item to the end of its last, whose items
+/// differ from the items of `current` at the same index and hold one value.
+pub(crate) fn differing_stretches<T: PartialEq>(
+    current: &[T],
+    target: &[T],
+) -> Vec<(usize, usize)> {
+    let differs = |index: usize| current.get(index) != target.get(index);
+    let mut stretches = Vec::new();
+    let mut index = 0;
+    while index < target.len() {
+        if !differs(index) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < target.len() && target.get(index) == target.get(start) && differs(index) {
+            index += 1;
+        }
+        stretches.push((start, index));
+    }
+    stretches
+}
 
 /// The longest edit, in items deleted and inserted, that the search looks for before it
 /// replaces the middle whole.
@@ -80,64 +104,88 @@ fn moves_down(furthest: &[isize], (k, d): (isize, isize), offset: isize) -> bool
 /// The changes of the shortest edit of `old` into `new`; `None` when it is longer than
 /// [`MAX_EDIT`].
 fn middle<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<Change>> {
-    let n = isize::try_from(old.len()).ok()?;
-    let m = isize::try_from(new.len()).ok()?;
+    let ends = (
+        isize::try_from(old.len()).ok()?,
+        isize::try_from(new.len()).ok()?,
+    );
     let limit = isize::try_from((old.len() + new.len()).min(MAX_EDIT)).ok()?;
     let offset = limit + 1;
     let mut furthest = vec![0isize; usize::try_from(2 * limit + 3).ok()?];
     let mut trace: Vec<Vec<isize>> = Vec::new();
-    for d in 0..=limit {
+    for depth in 0..=limit {
         trace.push(furthest.clone());
-        for k in (-d..=d).step_by(2) {
-            let mut x = if moves_down(&furthest, (k, d), offset) {
-                furthest_on(&furthest, k + 1, offset)
-            } else {
-                furthest_on(&furthest, k - 1, offset) + 1
-            };
-            let mut y = x - k;
-            while x < n
-                && y < m
-                && usize::try_from(x).ok().and_then(|x| old.get(x))
-                    == usize::try_from(y).ok().and_then(|y| new.get(y))
-            {
-                x += 1;
-                y += 1;
-            }
-            if let Some(slot) = usize::try_from(k + offset)
+        for diagonal in (-depth..=depth).step_by(2) {
+            let (old_at, new_at) = reached(old, new, &furthest, (diagonal, depth), offset);
+            if let Some(slot) = usize::try_from(diagonal + offset)
                 .ok()
                 .and_then(|index| furthest.get_mut(index))
             {
-                *slot = x;
+                *slot = old_at;
             }
-            if x >= n && y >= m {
-                return Some(backtrack(&trace, (n, m), d, offset));
+            if old_at >= ends.0 && new_at >= ends.1 {
+                return Some(backtrack(&trace, ends, depth, offset));
             }
         }
     }
     None
 }
 
-/// The changes of the edit that the search found in `d` steps, read back from the furthest
-/// places before each step, `trace`.
-fn backtrack(trace: &[Vec<isize>], (n, m): (isize, isize), d: isize, offset: isize) -> Vec<Change> {
+/// The item `at` of `items`, if it has one.
+fn item<T>(items: &[T], at: isize) -> Option<&T> {
+    usize::try_from(at).ok().and_then(|at| items.get(at))
+}
+
+/// The furthest places of the old and the new sequence that the step `depth` reaches on the
+/// diagonal `diagonal`: one move from the furthest place of the step before, `furthest`, then on
+/// along the items that both sequences share there.
+fn reached<T: PartialEq>(
+    old: &[T],
+    new: &[T],
+    furthest: &[isize],
+    (diagonal, depth): (isize, isize),
+    offset: isize,
+) -> (isize, isize) {
+    let mut old_at = if moves_down(furthest, (diagonal, depth), offset) {
+        furthest_on(furthest, diagonal + 1, offset)
+    } else {
+        furthest_on(furthest, diagonal - 1, offset) + 1
+    };
+    let mut new_at = old_at - diagonal;
+    while item(old, old_at).is_some() && item(old, old_at) == item(new, new_at) {
+        old_at += 1;
+        new_at += 1;
+    }
+    (old_at, new_at)
+}
+
+/// The changes of the edit that the search found in `depth` steps to the ends `ends` of the
+/// old and the new sequence, read back from the furthest places before each step, `trace`.
+fn backtrack(
+    trace: &[Vec<isize>],
+    ends: (isize, isize),
+    depth: isize,
+    offset: isize,
+) -> Vec<Change> {
     // Each step back gives one deleted or inserted item at its place of the old and the new
     // sequence; runs of them become changes.
     let mut moves: Vec<(usize, usize, bool)> = Vec::new();
-    let (mut x, mut y) = (n, m);
-    for step in (1..=d).rev() {
+    let (mut old_at, mut new_at) = ends;
+    for step in (1..=depth).rev() {
         let Some(furthest) = usize::try_from(step).ok().and_then(|step| trace.get(step)) else {
             break;
         };
-        let k = x - y;
-        let down = moves_down(furthest, (k, step), offset);
-        let previous_k = if down { k + 1 } else { k - 1 };
-        let previous_x = furthest_on(furthest, previous_k, offset);
-        let previous_y = previous_x - previous_k;
-        if let (Ok(at_x), Ok(at_y)) = (usize::try_from(previous_x), usize::try_from(previous_y)) {
-            moves.push((at_x, at_y, down));
+        let diagonal = old_at - new_at;
+        let down = moves_down(furthest, (diagonal, step), offset);
+        let previous_diagonal = if down { diagonal + 1 } else { diagonal - 1 };
+        let previous_old = furthest_on(furthest, previous_diagonal, offset);
+        let previous_new = previous_old - previous_diagonal;
+        if let (Ok(at_old), Ok(at_new)) =
+            (usize::try_from(previous_old), usize::try_from(previous_new))
+        {
+            moves.push((at_old, at_new, down));
         }
-        x = previous_x;
-        y = previous_y;
+        old_at = previous_old;
+        new_at = previous_new;
     }
     moves.reverse();
     let mut changes: Vec<Change> = Vec::new();

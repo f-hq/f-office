@@ -8,6 +8,7 @@
 //! there. A copy that joins, and the export of a file, open the first version, find its IDs so,
 //! and make it hold the current version with the few edits that lead there.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -128,9 +129,10 @@ impl CollabDoc {
         if status.pending.is_some() {
             return Err(CollabError::Malformed);
         }
-        let schema = match doc.get_map(META).get(SCHEMA_KEY) {
-            Some(ValueOrContainer::Value(LoroValue::I64(schema))) => schema,
-            _ => return Err(CollabError::Malformed),
+        let Some(ValueOrContainer::Value(LoroValue::I64(schema))) =
+            doc.get_map(META).get(SCHEMA_KEY)
+        else {
+            return Err(CollabError::Malformed);
         };
         if schema != SCHEMA {
             return Err(CollabError::Schema(schema));
@@ -368,7 +370,7 @@ impl CollabDoc {
         let commit =
             self.doc
                 .inner()
-                .undo_internal(span, &mut Default::default(), None, &mut |_| {})?;
+                .undo_internal(span, &mut HashMap::default(), None, &mut |_| {})?;
         drop(commit);
         self.doc
             .commit_with(CommitOptions::new().origin(AGENT_ORIGIN));

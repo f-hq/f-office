@@ -479,6 +479,40 @@ impl Work<'_> {
         {
             return Err(Refusal::InvalidValue);
         }
+        let (first, gone) = self.cells_left_out(row, slots)?;
+        let start = first
+            .and_then(|first| index_in_parent(&self.part, first))
+            .unwrap_or_else(|| self.ordered_index(row, &["tblPrEx", "trPr", "tc"], "tc"));
+        let placed = self.place_slots(row, start, slots)?;
+        let caret = placed
+            .iter()
+            .find_map(|cell| self.first_paragraph_within(*cell))
+            .ok_or(Refusal::NoSuchElement)?;
+        for cell in gone {
+            self.forget_paragraphs(cell, caret);
+            self.remove(cell)?;
+        }
+        for (cell, slot) in placed.iter().zip(slots) {
+            self.set_slot(*cell, slot)?;
+        }
+        let properties = self.row_properties(row)?;
+        for (local, count) in [("gridBefore", before), ("gridAfter", after)] {
+            let value = (count > 0).then(|| count.to_string());
+            self.set_value(properties, ROW_PROPERTIES, local, value.as_deref())?;
+        }
+        self.remove_if_empty(properties)?;
+        self.changes.record(BlockChange::Changed { node: table });
+        Ok(())
+    }
+
+    /// The first cell of the row `row`, and its cells that `slots` does not name, which go.
+    /// Refuses a row whose cells stand in other elements, and slots that name a cell of another
+    /// row or one cell twice.
+    fn cells_left_out(
+        &self,
+        row: NodeKey,
+        slots: &[GridSlot],
+    ) -> Result<(Option<NodeKey>, Vec<NodeKey>), Refusal> {
         let cells = self.wrapped(row, "tc");
         if cells.iter().any(|(cell, slot)| cell != slot) {
             return Err(Refusal::NotEditable);
@@ -499,51 +533,37 @@ impl Work<'_> {
         for cell in &gone {
             check_removable(&self.part, *cell)?;
         }
-        let mut index = existing
-            .first()
-            .and_then(|first| index_in_parent(&self.part, *first))
-            .unwrap_or_else(|| self.ordered_index(row, &["tblPrEx", "trPr", "tc"], "tc"));
+        Ok((existing.first().copied(), gone))
+    }
+
+    /// Puts the cells of `slots` into the row `row` in their order from its child `start`: the
+    /// cell that a slot names moves there, and a new cell with an empty paragraph stands for a
+    /// slot that names none. Gives the cells in the order of `slots`.
+    fn place_slots(
+        &mut self,
+        row: NodeKey,
+        start: usize,
+        slots: &[GridSlot],
+    ) -> Result<Vec<NodeKey>, Refusal> {
         let mut placed = Vec::with_capacity(slots.len());
-        for slot in slots {
-            let cell = match slot.cell {
-                Some(cell) => {
-                    if index_in_parent(&self.part, cell) != Some(index) {
-                        self.part.move_node(cell, row, index)?;
-                    }
-                    cell
+        for (index, slot) in (start..).zip(slots) {
+            let cell = if let Some(cell) = slot.cell {
+                if index_in_parent(&self.part, cell) != Some(index) {
+                    self.part.move_node(cell, row, index)?;
                 }
-                None => {
-                    let (cell_name, paragraph) = (
-                        w_name(&self.part, row, "tc")?,
-                        w_name(&self.part, row, "p")?,
-                    );
-                    let markup = format!("<{cell_name}><{paragraph}/></{cell_name}>");
-                    let keys = self.part.replace_children(row, index..index, &markup)?;
-                    first_key(&keys)?
-                }
+                cell
+            } else {
+                let (cell_name, paragraph) = (
+                    w_name(&self.part, row, "tc")?,
+                    w_name(&self.part, row, "p")?,
+                );
+                let markup = format!("<{cell_name}><{paragraph}/></{cell_name}>");
+                let keys = self.part.replace_children(row, index..index, &markup)?;
+                first_key(&keys)?
             };
             placed.push(cell);
-            index += 1;
         }
-        let caret = placed
-            .iter()
-            .find_map(|cell| self.first_paragraph_within(*cell))
-            .ok_or(Refusal::NoSuchElement)?;
-        for cell in gone {
-            self.forget_paragraphs(cell, caret);
-            self.remove(cell)?;
-        }
-        for (cell, slot) in placed.iter().zip(slots) {
-            self.set_slot(*cell, slot)?;
-        }
-        let properties = self.row_properties(row)?;
-        for (local, count) in [("gridBefore", before), ("gridAfter", after)] {
-            let value = (count > 0).then(|| count.to_string());
-            self.set_value(properties, ROW_PROPERTIES, local, value.as_deref())?;
-        }
-        self.remove_if_empty(properties)?;
-        self.changes.record(BlockChange::Changed { node: table });
-        Ok(())
+        Ok(placed)
     }
 
     /// Sets the span and the vertical merge of the cell `cell` to those of `slot`, and takes

@@ -13,6 +13,7 @@
 //! only the paragraphs that changed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use f_office::transaction::{
     Affinity, Block, BlockChange, ChangeSet, Commit, Edit, EditPosition, GridSlot, NodeKey,
@@ -107,6 +108,24 @@ impl Entry {
     const fn marked_paragraph(&self) -> bool {
         matches!(self.kind, BlockKind::Paragraph) && self.id.is_some()
     }
+
+    /// The number of its characters before its paragraph mark, when the story's text holds
+    /// one.
+    const fn text_len(&self) -> usize {
+        if self.id.is_some() {
+            self.len.saturating_sub(1)
+        } else {
+            self.len
+        }
+    }
+
+    /// The offset in it of the character `index` of the story's text, when it starts at the
+    /// character `start` and the character falls in its text or at the end of it.
+    fn offset_of(&self, start: usize, index: usize) -> Option<usize> {
+        (start..=start + self.text_len())
+            .contains(&index)
+            .then(|| index - start)
+    }
 }
 
 /// A table of the engine as the shared document holds it.
@@ -131,6 +150,13 @@ impl Place {
             Self::Cell(cell) => Ok(source.cell_blocks(cell)?),
         }
     }
+}
+
+/// Whether the part `name` holds relationships.
+fn relationships(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("rels"))
 }
 
 /// Whether the edit `edit` leaves the blocks of its story as they were: text replaced within one
@@ -291,8 +317,7 @@ impl Bridge {
         changes: &ChangeSet,
         ids: Ids<'_>,
     ) -> Result<(), CollabError> {
-        if changes.story != StoryKey::Body
-            || changes.parts.iter().any(|part| !part.ends_with(".rels"))
+        if changes.story != StoryKey::Body || changes.parts.iter().any(|part| !relationships(part))
         {
             return Err(CollabError::NotShared);
         }
@@ -304,12 +329,12 @@ impl Bridge {
             .chain(nodes.iter().copied().filter_map(block_node))
             .collect();
         let mut dirty = Dirty::default();
-        let changed = changes
+        let touched = changes
             .text
             .iter()
             .map(|change| change.paragraph)
             .chain(changes.blocks.iter().copied().map(BlockChange::node));
-        for node in changed {
+        for node in touched {
             self.classify(source, node, &body_nodes, &mut dirty);
         }
         self.write_body(doc, source, &nodes, &dirty.body, ids)?;
@@ -480,8 +505,7 @@ impl Bridge {
             .tables
             .get(id)
             .filter(|known| known.node == node)
-            .map(|known| known.ids.clone())
-            .unwrap_or_default();
+            .map_or_default(|known| known.ids.clone());
         let shared = shared_table(&tables, id);
         let table = table_ids(&engine, &known, shared.as_ref(), ids);
         let returned = write_table(&tables, id, &engine, &table)?;
@@ -697,7 +721,26 @@ impl Bridge {
         if work.all || (work.hull.is_none() && shift != 0) {
             return Some((0, count));
         }
-        let mut starts = Vec::with_capacity(count + 1);
+        let (mut first, mut last) = work
+            .hull
+            .map_or((count, 0), |hull| self.hull_blocks(hull, shift));
+        for index in work
+            .paragraphs
+            .iter()
+            .filter_map(|id| self.paragraph_index(id))
+        {
+            first = first.min(index);
+            last = last.max(index + 1);
+        }
+        (first < last).then(|| self.grown_to_paragraphs(first, last))
+    }
+
+    /// The blocks of the body from the one before the character `from` to the end of the one
+    /// that holds the character `to`, which is in the text after an update that moved the end
+    /// of the body's text by `shift`.
+    fn hull_blocks(&self, (from, to): (usize, usize), shift: isize) -> (usize, usize) {
+        let count = self.body.len();
+        let mut starts = Vec::with_capacity(count);
         let mut at = 0;
         for entry in &self.body {
             starts.push(at);
@@ -711,28 +754,26 @@ impl Bridge {
                     .saturating_sub(1)
             })
         };
-        let (mut first, mut last) = (count, 0);
-        if let Some((from, to)) = work.hull {
-            let to = to.checked_add_signed(-shift).unwrap_or(0);
-            first = match from.checked_sub(1) {
-                Some(before) => block_at(before).unwrap_or(count.saturating_sub(1)),
-                None => 0,
-            };
-            last = block_at(to).map_or(count, |index| index + 1);
-        }
-        for id in &work.paragraphs {
-            if let Some(index) = self
-                .body
-                .iter()
-                .position(|entry| entry.marked_paragraph() && entry.id.as_deref() == Some(id))
-            {
-                first = first.min(index);
-                last = last.max(index + 1);
-            }
-        }
-        if first >= last {
-            return None;
-        }
+        let to = to.checked_add_signed(-shift).unwrap_or(0);
+        let first = from.checked_sub(1).map_or(0, |before| {
+            block_at(before).unwrap_or(count.saturating_sub(1))
+        });
+        let last = block_at(to).map_or(count, |index| index + 1);
+        (first, last)
+    }
+
+    /// The index of the body's block that is the paragraph with the ID `id`.
+    fn paragraph_index(&self, id: &str) -> Option<usize> {
+        self.body
+            .iter()
+            .position(|entry| entry.marked_paragraph() && entry.id.as_deref() == Some(id))
+    }
+
+    /// The blocks from `first` to `last`, grown so that they start at a paragraph after a block
+    /// that the text ends, or at the story's start, and end with a paragraph mark or at the
+    /// story's end.
+    fn grown_to_paragraphs(&self, mut first: usize, mut last: usize) -> (usize, usize) {
+        let count = self.body.len();
         let opens = |index: usize| {
             self.body
                 .get(index)
@@ -745,15 +786,15 @@ impl Bridge {
         while first > 0 && !opens(first) {
             first -= 1;
         }
-        while last < count
-            && !last
-                .checked_sub(1)
+        let closed = |end: usize| {
+            end.checked_sub(1)
                 .and_then(|index| self.body.get(index))
                 .is_some_and(Entry::marked_paragraph)
-        {
+        };
+        while last < count && !closed(last) {
             last += 1;
         }
-        Some((first, last.min(count)))
+        (first, last.min(count))
     }
 
     /// Makes the blocks from `first` to `last` of the engine's story at `place`, whose blocks
@@ -833,8 +874,7 @@ impl Bridge {
             .tables
             .get(id)
             .filter(|known| known.node == node)
-            .map(|known| known.ids.clone())
-            .unwrap_or_default();
+            .map_or_default(|known| known.ids.clone());
         let shared = shared_table(&doc.get_map(TABLES), id)
             .filter(|shared| !shared.rows.is_empty() && !shared.columns.is_empty());
         let Some(shared) = shared else {
@@ -949,48 +989,47 @@ impl Bridge {
         (container, index): (&ContainerID, usize),
         affinity: Affinity,
     ) -> Option<EditPosition> {
-        let body = Story::body(doc);
-        let entries = if *container == body.text.id() {
-            self.body.clone()
-        } else {
-            let keys = path_keys(&doc.get_path_to_container(container)?);
-            let (id, key) = match keys.as_slice() {
-                [tables, id, cells, key, ..]
-                    if tables == TABLES && cells == crate::table::CELLS =>
-                {
-                    (id.clone(), CellKey::parse(key)?)
-                }
-                _ => return None,
-            };
-            let cell = self.cell_node(&id, &key)?;
-            let story = cell_story(&doc.get_map(TABLES), &id, &key)?;
-            cell_entries(source, &story, cell).ok()?
-        };
+        let entries = self.story_entries(doc, source, container)?;
         let mut start = 0;
         let mut after_table = false;
         for entry in &entries {
-            if matches!(entry.kind, BlockKind::Paragraph) {
-                let chars = if entry.id.is_some() {
-                    entry.len.saturating_sub(1)
-                } else {
-                    entry.len
-                };
-                if after_table || (start..=start + chars).contains(&index) {
-                    let offset = if after_table { 0 } else { index - start };
-                    let text = source.text(entry.node).ok()?;
-                    let bytes = text
-                        .text()
-                        .char_indices()
-                        .nth(offset)
-                        .map_or(text.text().len(), |(byte, _)| byte);
-                    return Some(EditPosition::new(entry.node, bytes, affinity));
+            let paragraph = matches!(entry.kind, BlockKind::Paragraph);
+            match (paragraph, entry.offset_of(start, index)) {
+                (true, _) if after_table => {
+                    return paragraph_place(source, entry.node, 0, affinity);
                 }
-            } else if start == index {
-                after_table = true;
+                (true, Some(offset)) => {
+                    return paragraph_place(source, entry.node, offset, affinity);
+                }
+                (true, None) => {}
+                (false, _) => after_table |= start == index,
             }
             start += entry.len;
         }
         None
+    }
+
+    /// The entries of the story whose text is `container`: the body's, or a cell's.
+    fn story_entries(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        container: &ContainerID,
+    ) -> Option<Vec<Entry>> {
+        if *container == Story::body(doc).text.id() {
+            return Some(self.body.clone());
+        }
+        let keys = path_keys(&doc.get_path_to_container(container)?);
+        let [tables, id, cells, key, ..] = keys.as_slice() else {
+            return None;
+        };
+        if tables != TABLES || cells != crate::table::CELLS {
+            return None;
+        }
+        let key = CellKey::parse(key)?;
+        let cell = self.cell_node(id, &key)?;
+        let story = cell_story(&doc.get_map(TABLES), id, &key)?;
+        cell_entries(source, &story, cell).ok()
     }
 
     /// The cell that holds the paragraph `paragraph` of `source`, with its table's ID and its
@@ -1010,6 +1049,23 @@ impl Bridge {
         }
         None
     }
+}
+
+/// The place of `source` after the character `offset` of the paragraph `paragraph`, on the
+/// side `affinity`, or at its end when it holds fewer characters.
+fn paragraph_place(
+    source: &SourceDocument,
+    paragraph: NodeKey,
+    offset: usize,
+    affinity: Affinity,
+) -> Option<EditPosition> {
+    let text = source.text(paragraph).ok()?;
+    let bytes = text
+        .text()
+        .char_indices()
+        .nth(offset)
+        .map_or(text.text().len(), |(byte, _)| byte);
+    Some(EditPosition::new(paragraph, bytes, affinity))
 }
 
 /// The entries of the engine's cell `cell`, whose story in the shared document is `story`.
@@ -1267,7 +1323,7 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
     for (name, markup) in wanted {
         if current.get(name) != Some(markup) {
             edits.push(Edit::SetPropertyElement {
-                owner: owner.clone(),
+                owner,
                 name: name.clone(),
                 markup: Some(markup.clone()),
             });
@@ -1276,7 +1332,7 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
     for name in current.keys() {
         if !wanted.contains_key(name) {
             edits.push(Edit::SetPropertyElement {
-                owner: owner.clone(),
+                owner,
                 name: name.clone(),
                 markup: None,
             });

@@ -14,6 +14,7 @@
 //! out of the same state in the same way, and so writes the same `w:tblGrid`, `w:gridSpan` and
 //! `w:vMerge`.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use f_office::transaction::{NodeKey, PropertyElement, Refusal, SourceDocument, VerticalMerge};
@@ -435,7 +436,7 @@ fn resolve(entries: &[(CellKey, LoroMap)], columns: &Sequence, rows: &Sequence) 
         .enumerate()
         .filter_map(|(index, (_, map))| record_of(map).map(|record| (index, record)))
         .collect();
-    merges.sort_by(|(_, a), (_, b)| (b.clock, b.actor).cmp(&(a.clock, a.actor)));
+    merges.sort_by_key(|(_, record)| Reverse((record.clock, record.actor)));
     for (index, record) in &merges {
         let Some((key, _)) = entries.get(*index) else {
             continue;
@@ -514,9 +515,9 @@ fn row_of(
     (entries, columns): (&[(CellKey, LoroMap)], &Sequence),
 ) -> SharedRow {
     let width = columns.live.len();
-    let owned = grid.owners.get(row_index).cloned().unwrap_or_default();
-    let first = owned.iter().position(Option::is_some).unwrap_or(width);
-    let last = owned
+    let row_owners = grid.owners.get(row_index).cloned().unwrap_or_default();
+    let first = row_owners.iter().position(Option::is_some).unwrap_or(width);
+    let last = row_owners
         .iter()
         .rposition(Option::is_some)
         .map_or(0, |last| last + 1);
@@ -539,7 +540,7 @@ fn row_of(
     let mut slots = Vec::new();
     let mut column = before;
     while column < end {
-        let owner = owned.get(column).copied().flatten();
+        let owner = row_owners.get(column).copied().flatten();
         let placed = owner.and_then(|owner| Some((owner, *grid.areas.get(&owner)?)));
         let (key, span, merge) = match placed {
             Some((owner, area)) if area.row == row_index => {
@@ -973,7 +974,7 @@ mod tests {
         let sequence = Sequence::new(&all, &gone_ids);
         assert_eq!(sequence.live, ids(&["a", "x", "c"]));
         assert_eq!(sequence.live_between("a", "c"), [0, 1, 2]);
-        assert!(sequence.live_between("b", "b").is_empty());
+        assert_eq!(sequence.live_between("b", "b"), Vec::<usize>::new());
         write_sequence(&list, &gone, &ids(&["b", "c"])).unwrap();
         let gone_ids: HashSet<String> = keys(Some(&gone)).into_iter().collect();
         assert_eq!(

@@ -500,7 +500,7 @@ fn d3_a_join_takes_the_second_marks_properties() {
                 b,
                 0,
                 vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
-            )
+            );
         },
         |room, _| {
             assert_eq!(texts(room.clients[2].source()), ["firstsecond"]);
@@ -519,7 +519,7 @@ fn d4_two_paragraph_properties_combine_and_one_property_gets_one_value() {
                 a,
                 0,
                 vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
-            )
+            );
         },
         |b| set_paragraph(b, 0, vec![ParagraphProperty::SpaceAfter(Some(200))]),
         |room, _| {
@@ -545,14 +545,14 @@ fn d4_two_paragraph_properties_combine_and_one_property_gets_one_value() {
                 a,
                 0,
                 vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
-            )
+            );
         },
         |b| {
             set_paragraph(
                 b,
                 0,
                 vec![ParagraphProperty::Alignment(Some(Alignment::End))],
-            )
+            );
         },
         |room, a_lower| {
             let properties = properties(&room.clients[2], 0);

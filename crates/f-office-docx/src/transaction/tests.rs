@@ -671,8 +671,7 @@ fn a_transaction_outside_the_history_ends_its_entries() {
     assert!(source.can_redo());
     type_at_end(&mut source, "z", HistoryMode::Outside);
     assert_eq!(texts(&source), ["abcxz"]);
-    assert!(!source.can_undo());
-    assert!(!source.can_redo());
+    assert_eq!((source.can_undo(), source.can_redo()), (false, false));
     type_at_end(&mut source, "!", HistoryMode::Join);
     assert!(source.undo().is_some());
     assert_eq!(texts(&source), ["abcxz"]);

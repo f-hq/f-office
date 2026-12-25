@@ -312,7 +312,7 @@ impl SourceDocument {
                 .and_then(|link| self.span_link(part, *link));
             spans.push(TextSpan {
                 range: piece.start..piece.end(),
-                run: self.run_elements(part, piece.run),
+                run: Self::run_elements(part, piece.run),
                 link,
                 object: None,
                 contained,
@@ -335,7 +335,7 @@ impl SourceDocument {
                 enclosing(part, stop.node, "hyperlink").and_then(|link| self.span_link(part, link));
             spans.push(TextSpan {
                 range: stop.at..stop.at + stop.width,
-                run: self.run_elements(part, run),
+                run: Self::run_elements(part, run),
                 link,
                 object,
                 contained,
@@ -352,7 +352,7 @@ impl SourceDocument {
     }
 
     /// The children of the properties of the run `run`, if any.
-    fn run_elements(&self, part: &XmlPart, run: Option<NodeKey>) -> Vec<PropertyElement> {
+    fn run_elements(part: &XmlPart, run: Option<NodeKey>) -> Vec<PropertyElement> {
         property_elements(part, run.and_then(|run| w_child(part, run, "rPr")))
     }
 

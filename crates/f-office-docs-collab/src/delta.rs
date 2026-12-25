@@ -196,8 +196,7 @@ mod tests {
             }
         }));
         doc.import(&update).unwrap();
-        let deltas = found.lock().unwrap().clone();
-        deltas
+        found.lock().unwrap().clone()
     }
 
     #[test]

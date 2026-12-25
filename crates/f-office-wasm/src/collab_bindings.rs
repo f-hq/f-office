@@ -226,7 +226,7 @@ mod tests {
 
     use f_office_docs_collab::CollabDoc;
 
-    use super::{JsSharedDocument, loaded};
+    use super::{JsAgentBatch, JsSharedDocument, loaded};
 
     /// The file `docx` with `text` typed at the start of its first paragraph.
     fn typed(docx: &[u8], text: &str) -> Vec<u8> {
@@ -245,24 +245,41 @@ mod tests {
         source.write_package(docx, &Limits::default()).unwrap()
     }
 
-    #[test]
-    fn two_shared_documents_meet_through_their_updates_and_write_the_same_file() {
-        let docx = blank_document(&BlankDocument::default()).unwrap();
-        let mut first = JsSharedDocument::from_docx(&docx).unwrap();
+    /// Two shared documents of a blank file, the second loaded from the first's snapshot, and
+    /// the batch of an agent's edit merged into the first.
+    fn two_with_an_agent_batch(docx: &[u8]) -> (JsSharedDocument, JsSharedDocument, JsAgentBatch) {
+        let mut first = JsSharedDocument::from_docx(docx).unwrap();
         first.set_actor(1).unwrap();
-        let mut second = JsSharedDocument::load(&first.snapshot().unwrap(), &docx).unwrap();
+        let mut second = JsSharedDocument::load(&first.snapshot().unwrap(), docx).unwrap();
         second.set_actor(2).unwrap();
         let read = first.version();
         let agent = first
             .merge_agent_docx(&read, &typed(&first.export_docx().unwrap(), "agent"))
             .unwrap();
-        assert!(agent.counter_end() > agent.counter_start());
-        assert!(!second.holds_batch(agent.actor(), agent.counter_start(), agent.counter_end()));
+        (first, second, agent)
+    }
+
+    #[test]
+    fn two_shared_documents_meet_through_their_updates_and_write_the_same_file() {
+        let docx = blank_document(&BlankDocument::default()).unwrap();
+        let (first, mut second, agent) = two_with_an_agent_batch(&docx);
+        let (actor, start, end) = (agent.actor(), agent.counter_start(), agent.counter_end());
+        assert!(end > start);
+        assert!(!second.holds_batch(actor, start, end));
         let missing = first.missing(&second.state_vector()).unwrap();
         assert!(second.apply(&missing).unwrap());
         assert!(!second.apply(&missing).unwrap());
-        assert!(second.holds_batch(agent.actor(), agent.counter_start(), agent.counter_end()));
+        assert!(second.holds_batch(actor, start, end));
         assert_eq!(second.export_docx().unwrap(), first.export_docx().unwrap());
+    }
+
+    #[test]
+    fn the_undo_of_an_agent_batch_reaches_the_other_shared_document_and_a_join() {
+        let docx = blank_document(&BlankDocument::default()).unwrap();
+        let (mut first, mut second, agent) = two_with_an_agent_batch(&docx);
+        second
+            .apply(&first.missing(&second.state_vector()).unwrap())
+            .unwrap();
         let undo = second
             .undo_agent_batch(agent.actor(), agent.counter_start(), agent.counter_end())
             .unwrap();
