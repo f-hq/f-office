@@ -19,7 +19,8 @@ pub enum CollabError {
     Malformed,
     /// The shared document holds a form that this version does not read.
     Schema(i64),
-    /// The source tracks its changes, which the shared document does not take yet.
+    /// The source tracks its changes, or the person's own edits are to be tracked, as in
+    /// Suggesting mode, which the shared document does not take yet.
     TrackedChanges,
     /// A commit changed what the shared document does not hold, such as a part other than the
     /// main part and its relationships.
@@ -42,7 +43,7 @@ impl fmt::Display for CollabError {
                     "the shared document has the form {version}, which this version does not read"
                 )
             }
-            Self::TrackedChanges => f.write_str("the document tracks its changes"),
+            Self::TrackedChanges => f.write_str("a live room does not take tracked changes yet"),
             Self::NotShared => f.write_str("the change is not one that the shared document holds"),
             Self::Diverged => {
                 f.write_str("the edit engine's document differs from the shared document")

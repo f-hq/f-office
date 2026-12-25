@@ -155,6 +155,20 @@ impl SourceHost for SessionHost {
         }
     }
 
+    fn set_revision_author(&mut self, author: Option<String>) {
+        match self {
+            Self::Solo(host) => host.set_revision_author(author),
+            Self::Room(room) => room.set_revision_author(author),
+        }
+    }
+
+    fn set_own_tracking(&mut self, on: bool) {
+        match self {
+            Self::Solo(host) => host.set_own_tracking(on),
+            Self::Room(room) => room.set_own_tracking(on),
+        }
+    }
+
     fn can_undo(&self) -> bool {
         match self {
             Self::Solo(host) => host.can_undo(),

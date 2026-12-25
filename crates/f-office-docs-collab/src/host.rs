@@ -46,6 +46,11 @@ pub struct CollabHost<H> {
     /// The updates of other copies that came while the source showed a composition, in their
     /// order.
     held: Vec<Vec<u8>>,
+    /// Whether the person's own edits are to be tracked, as in Suggesting mode, which the
+    /// shared document does not hold yet. The source host's own tracking stays off, so that the
+    /// edits of other copies stay untracked, and each edit of the person is refused while it
+    /// is on.
+    tracking: bool,
 }
 
 impl<H: std::fmt::Debug> std::fmt::Debug for CollabHost<H> {
@@ -67,6 +72,7 @@ impl<H: SourceHost> CollabHost<H> {
     /// Returns [`CollabError::Diverged`] when the source is not that first version, and the
     /// engine's refusals.
     pub fn join(mut host: H, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
+        host.set_own_tracking(false);
         let base = doc.base_docx()?;
         let mut bridge = base_bridge(host.source(), &base)?;
         let commits = bridge.apply(doc.loro(), &[CollabDelta::Document], &mut Engine(&mut host))?;
@@ -79,6 +85,7 @@ impl<H: SourceHost> CollabHost<H> {
             undo,
             composing: false,
             held: Vec::new(),
+            tracking: false,
         };
         Ok((client, joined(commits)))
     }
@@ -314,6 +321,9 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         selection: Option<EditRange>,
         mode: HistoryMode,
     ) -> Result<Commit, CollabError> {
+        if self.tracking {
+            return Err(CollabError::TrackedChanges);
+        }
         let commit = self
             .host
             .apply(edits, selection, HistoryMode::New)
@@ -338,6 +348,9 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     }
 
     fn compose(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {
+        if self.tracking {
+            return Err(CollabError::TrackedChanges);
+        }
         let commit = self
             .host
             .compose(edits)
@@ -353,6 +366,16 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
             .map_err(|failure| CollabError::Engine(failure.into()))?;
         self.composing = false;
         Ok(commit)
+    }
+
+    fn set_revision_author(&mut self, author: Option<String>) {
+        self.host.set_revision_author(author);
+    }
+
+    /// Keeps the source host's own tracking off and records the switch: while it is on, each
+    /// edit of the person is refused ([`CollabError::TrackedChanges`]).
+    fn set_own_tracking(&mut self, on: bool) {
+        self.tracking = on;
     }
 
     fn can_undo(&self) -> bool {

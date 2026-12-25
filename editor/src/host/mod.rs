@@ -39,10 +39,11 @@ use crate::chrome::{
     RecentDocument, ReviewItems, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
+use crate::collab::SessionHost;
 use crate::contract::{
     CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
-    EditorViewState, HostAction, HostCapabilities, LayoutHost, MeasurementUnit, NullHost,
-    PageSetup, SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
+    EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, PageSetup,
+    SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -709,7 +710,7 @@ impl<H: AppHost> HostedView<H> {
     /// The comment threads and the tracked changes of the session's current version, with the
     /// person's name: the list that the chrome read last while the version and the name stay,
     /// or else a new one.
-    fn review_items(&self, session: &EditorSession<LayoutHost>) -> Rc<ReviewItems> {
+    fn review_items(&self, session: &EditorSession<SessionHost>) -> Rc<ReviewItems> {
         let source = session.source();
         let version = source.version();
         let author = source.revision_author();

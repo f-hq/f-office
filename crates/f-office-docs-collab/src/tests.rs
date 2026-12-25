@@ -15,7 +15,7 @@ use f_office_docs::editor::SourceHost;
 
 use crate::content::paragraph_of;
 use crate::doc::open_source;
-use crate::{CollabDoc, CollabHost};
+use crate::{CollabDoc, CollabError, CollabHost};
 
 /// A copy of the document in a room.
 pub(super) type Client = CollabHost<SourceDocument>;
@@ -451,6 +451,37 @@ fn a_copy_joins_from_an_update_of_the_whole_document() {
     room.clients.push(join(&whole, 3));
     room.check();
     type_at(room.client(2), 0, 0, "zero ");
+    room.sync();
+    room.check();
+}
+
+#[test]
+fn a_copy_refuses_its_own_edits_while_they_are_to_be_tracked() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1, 2]);
+    let suggesting = room.client(0);
+    SourceHost::set_own_tracking(suggesting, true);
+    let edit = Edit::ReplaceText {
+        range: range(suggesting, (0, 3), (0, 3)),
+        text: " a".to_owned(),
+    };
+    let refused = SourceHost::apply(suggesting, &[edit], None, HistoryMode::New);
+    assert!(matches!(refused, Err(CollabError::TrackedChanges)));
+    type_at(room.client(1), 0, 0, "zero ");
+    room.sync();
+    room.check();
+    let source = room.clients[0].source();
+    assert_eq!(
+        (
+            texts(source),
+            source.own_tracking(),
+            source.tracked_changes().len()
+        ),
+        (vec!["zero one".to_owned()], false, 0),
+        "the other copy's edit comes in untracked"
+    );
+    SourceHost::set_own_tracking(room.client(0), false);
+    type_at(room.client(0), 0, 8, " a");
     room.sync();
     room.check();
 }
