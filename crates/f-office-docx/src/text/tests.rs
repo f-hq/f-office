@@ -11144,3 +11144,85 @@ fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_roundin
     assert_eq!(rise2, dots(11));
     assert_eq!(lift2, Length::ZERO);
 }
+
+#[test]
+fn block_substitute_is_sticky_until_primary_glyph_or_reset() {
+    use crate::props::FontRef;
+    use crate::{ChosenFace, Fonts};
+    struct ShapeFonts(&'static [&'static str]);
+    impl Fonts for ShapeFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+            Only(self.0).face(family, bold, italic)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            let name = self.0.get(font.index() as usize).copied().unwrap_or("");
+            let covered = match name {
+                "Calibri" => matches!(ch, 'A' | '●'),
+                "Cambria Math" => matches!(ch, '◎' | '●'),
+                "MS Gothic" => matches!(ch, '※' | '◎' | '★' | '☆'),
+                "Segoe UI Symbol" => matches!(ch, '※' | '◎' | '●' | '★' | '☆'),
+                _ => false,
+            };
+            covered.then_some(1)
+        }
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            Only(self.0).advance(font, glyph)
+        }
+        fn layout_family(&self, font: f_office_fonts::FontId) -> Option<String> {
+            self.0.get(font.index() as usize).map(|s| (*s).to_owned())
+        }
+        fn classification(
+            &self,
+            font: f_office_fonts::FontId,
+        ) -> Option<f_office_fonts::FaceClassification> {
+            let name = self.0.get(font.index() as usize).copied().unwrap_or("");
+            (name == "Calibri").then_some(f_office_fonts::FaceClassification {
+                panose: [2, 15, 5, 2, 2, 2, 4, 3, 2, 4],
+                east_asian: false,
+            })
+        }
+    }
+    let fonts = ShapeFonts(&["Calibri", "Cambria Math", "MS Gothic", "Segoe UI Symbol"]);
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::SubstituteFaces::ByBlock)
+    });
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Calibri".into())),
+        font_east_asia: Some(Box::new(FontRef::Name("Calibri".into()))),
+        ..RunProps::default()
+    };
+    let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
+    let mut glyphs = Vec::new();
+    // ※ -> MS Gothic; ◎ stays MS Gothic (sticky, overriding Cambria Math);
+    // ● hits Calibri (clears sticky); ★ -> Segoe UI Symbol; ☆ stays Segoe UI Symbol;
+    // A resets, then ◎ goes to Cambria Math.
+    shaper.measure(&props, "※◎●★☆A◎", &mut glyphs);
+    let names: Vec<&str> = glyphs
+        .iter()
+        .map(|g| fonts.0[shaper.faces[g.face.0].font.index() as usize])
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "MS Gothic",
+            "MS Gothic",
+            "Calibri",
+            "Segoe UI Symbol",
+            "Segoe UI Symbol",
+            "Calibri",
+            "Cambria Math",
+        ]
+    );
+    // Explicit reset also clears sticky block substitute.
+    glyphs.clear();
+    shaper.measure(&props, "※", &mut glyphs);
+    shaper.reset_sticky_ea_fallback();
+    glyphs.clear();
+    shaper.measure(&props, "◎", &mut glyphs);
+    let after_reset = fonts.0[shaper.faces[glyphs[0].face.0].font.index() as usize];
+    assert_eq!(after_reset, "Cambria Math");
+}
