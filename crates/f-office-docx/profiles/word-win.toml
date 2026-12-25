@@ -1068,6 +1068,11 @@ value = "TwipHigher"
 [quirks.FloatingTableLeft]
 value = "TwipLeft"
 
+# An offset across of 0, -4, -8, -12 or -16 twips aligns a floating table left, center, right,
+# inside or outside.
+[quirks.FloatingOffsetCodes]
+value = "Alignments"
+
 # Before mode 15, a floating table placed at an offset across starts its first cell's text at
 # its place plus its indent, as an explicit indent there starts a table in the text.
 [quirks.FloatingOffsetText]
@@ -1100,6 +1105,9 @@ value = "LineRoomAdded"
 # A frame placed at an offset across lies one twip left of its offset.
 [quirks.FrameLeft]
 value = "TwipLeft"
+
+[quirks.FrameOffsetCodes]
+value = "Offsets"
 
 # The box of the last paragraph of a frame with a height that its paragraphs do not fill reaches
 # down to the frame's bottom: its bottom line lies on that bottom, and its side lines and fill

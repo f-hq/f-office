@@ -244,8 +244,7 @@ impl Layout<'_> {
             content + decisions::frame_fitted_room(&self.context.quirks)
         };
         let width = frame.width.unwrap_or(fitted);
-        let x_align = frame
-            .x_align
+        let x_align = decisions::frame_across_align(&self.context.quirks, frame.x_align, frame.x)
             .map(|align| align.on_page(self.current_page_is_even()));
         let (left, shift) = match (x_align, frame.x) {
             (Some(Align::Center), _) => (

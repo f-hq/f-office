@@ -51,6 +51,22 @@ impl XAlign {
     }
 }
 
+impl XAlign {
+    /// The alignment that an offset across of `twips` names where small offsets stand for
+    /// alignments: 0 left, -4 center, -8 right, -12 inside and -16 outside. `None` for every
+    /// other offset.
+    pub(crate) const fn of_offset_code(twips: i64) -> Option<Self> {
+        match twips {
+            0 => Some(Self::Left),
+            -4 => Some(Self::Center),
+            -8 => Some(Self::Right),
+            -12 => Some(Self::Inside),
+            -16 => Some(Self::Outside),
+            _ => None,
+        }
+    }
+}
+
 /// `ST_XAlign`: `inside` aligns to the left on odd pages and right on even pages; `outside`
 /// aligns to the right on odd pages and left on even pages.
 pub(crate) const X_ALIGN: &Values<XAlign> = &Values::new(&[

@@ -1156,10 +1156,11 @@ impl<'t> TableGrid<'t> {
     /// fraction of a twip, and not a nested table, whose column's edge is a cell's text edge.
     fn takes_edge_halves(&self, column: &Column) -> bool {
         column.cell.is_none()
-            && self
-                .props
-                .placement
-                .is_none_or(|place| place.x_align.is_none())
+            && self.props.placement.is_none_or(|place| {
+                self.table_rules
+                    .across_align(place.x_align, place.x)
+                    .is_none()
+            })
     }
 
     /// A centered table before mode 15 whose cells run from left to right takes its lines from
@@ -1200,14 +1201,6 @@ impl<'t> TableGrid<'t> {
             return Length::ZERO;
         }
         device.edge_text_gain(self.edge_shift(rules))
-    }
-
-    /// The width of the left line of the first row's first cell, or 0 for a table without
-    /// rows or without that line.
-    pub(super) fn first_left_line(&self) -> Length {
-        self.build_slots(0, PageEdges::default())
-            .first()
-            .map_or(Length::ZERO, |slot| width(slot.borders.left))
     }
 
     /// How far the first grid line of a left-aligned table lies right of its indent.

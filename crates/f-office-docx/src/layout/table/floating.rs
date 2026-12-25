@@ -280,8 +280,8 @@ impl Layout<'_> {
     /// The alignment across of a floating table placed by `place` on the current page, with
     /// inside and outside as the start or the end of the page.
     pub(super) fn align_across(&self, place: TablePlacement) -> Option<Align> {
-        place
-            .x_align
+        decisions::TableRules::of(&self.context.quirks)
+            .across_align(place.x_align, place.x)
             .map(|align| align.on_page(self.current_page_is_even()))
     }
 
@@ -838,11 +838,7 @@ impl Layout<'_> {
             base + probe.align_shift(align, true, edge_rules)
         } else {
             let offset = place.x.map_or(Length::ZERO, |x| {
-                x - decisions::floating_table_shift_left(
-                    &self.context.quirks,
-                    x,
-                    probe.first_left_line(),
-                )
+                x - decisions::floating_table_shift_left(&self.context.quirks)
             });
             left + offset + probe.offset_shift(edge_rules)
         }

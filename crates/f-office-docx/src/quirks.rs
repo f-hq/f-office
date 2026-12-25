@@ -4940,21 +4940,27 @@ pub enum FloatingTableLeft {
     /// - class: undocumented
     /// - status: derived
     TwipLeft,
-    /// One twip left of its offset right of its anchor, except at an offset of 0, where it lies
-    /// as a table placed without an offset across.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TwipLeftUnlessZero,
-    /// One twip left of its offset right of its anchor where the left line of its first row's
-    /// first cell is an even number of twips wide or absent, and at its offset where that line
-    /// is an odd number of twips wide.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TwipLeftEvenLine,
 }
-quirk!(FloatingTableLeft: AtOffset, TwipLeft, TwipLeftUnlessZero, TwipLeftEvenLine);
+quirk!(FloatingTableLeft: AtOffset, TwipLeft);
+
+/// What a floating table's offset across (`w:tblpX`, without `w:tblpXSpec`) of 0, -4, -8, -12
+/// or -16 twips gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingOffsetCodes {
+    /// An offset like every other one. This is F-Office's layout before the rule of the other
+    /// variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Offsets,
+    /// An alignment across: 0 left, -4 center, -8 right, -12 inside and -16 outside, which
+    /// places the table as `w:tblpXSpec` of that value would.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Alignments,
+}
+quirk!(FloatingOffsetCodes: Offsets, Alignments);
 
 /// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
 /// with `w:tblpX` and no alignment across), whose cells run from left to right, starts its first
@@ -5089,6 +5095,25 @@ pub enum FrameLeft {
     TwipLeft,
 }
 quirk!(FrameLeft: AtOffset, TwipLeft);
+
+/// What a frame's offset across (`w:framePr` with `w:x` and no `w:xAlign`) of 0, -4, -8, -12 or
+/// -16 twips gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameOffsetCodes {
+    /// An offset like every other one. This is F-Office's layout before the rule of the other
+    /// variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Offsets,
+    /// An alignment across: 0 left, -4 center, -8 right, -12 inside and -16 outside, which
+    /// places the frame as `w:xAlign` of that value would.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Alignments,
+}
+quirk!(FrameOffsetCodes: Offsets, Alignments);
 
 /// How far down the box of the last paragraph of a frame (`w:framePr`) with a height, exact or
 /// at least, reaches when the frame's paragraphs end above the frame's bottom: the box's bottom
@@ -12103,6 +12128,8 @@ pub struct Quirks {
     pub(crate) floating_table_top: FloatingTableTop,
     /// See [`FloatingTableLeft`].
     pub(crate) floating_table_left: FloatingTableLeft,
+    /// See [`FloatingOffsetCodes`].
+    pub(crate) floating_offset_codes: FloatingOffsetCodes,
     /// See [`FloatingOffsetText`].
     pub(crate) floating_offset_text: FloatingOffsetText,
     /// See [`FloatingTableWrap`].
@@ -12115,6 +12142,8 @@ pub struct Quirks {
     pub(crate) exact_page_row_top: ExactPageRowTop,
     /// See [`FrameLeft`].
     pub(crate) frame_left: FrameLeft,
+    /// See [`FrameOffsetCodes`].
+    pub(crate) frame_offset_codes: FrameOffsetCodes,
     /// See [`FrameLastBox`].
     pub(crate) frame_last_box: FrameLastBox,
     /// See [`FrameTop`].
@@ -12959,12 +12988,14 @@ pub const NAMES: &[&str] = &[
     BandHeight::NAME,
     FloatingTableTop::NAME,
     FloatingTableLeft::NAME,
+    FloatingOffsetCodes::NAME,
     FloatingOffsetText::NAME,
     FloatingTableWrap::NAME,
     FloatingTableUpward::NAME,
     FloatingTableOverlap::NAME,
     ExactPageRowTop::NAME,
     FrameLeft::NAME,
+    FrameOffsetCodes::NAME,
     FrameLastBox::NAME,
     FrameTop::NAME,
     FrameLastLine::NAME,
@@ -13496,12 +13527,14 @@ impl Quirks {
             band_height: one(variant)?,
             floating_table_top: one(variant)?,
             floating_table_left: one(variant)?,
+            floating_offset_codes: one(variant)?,
             floating_offset_text: one(variant)?,
             floating_table_wrap: one(variant)?,
             floating_table_upward: one(variant)?,
             floating_table_overlap: one(variant)?,
             exact_page_row_top: one(variant)?,
             frame_left: one(variant)?,
+            frame_offset_codes: one(variant)?,
             frame_last_box: one(variant)?,
             frame_top: one(variant)?,
             frame_last_line: one(variant)?,
@@ -14001,12 +14034,14 @@ impl Quirks {
             |quirks| chosen(quirks.band_height),
             |quirks| chosen(quirks.floating_table_top),
             |quirks| chosen(quirks.floating_table_left),
+            |quirks| chosen(quirks.floating_offset_codes),
             |quirks| chosen(quirks.floating_offset_text),
             |quirks| chosen(quirks.floating_table_wrap),
             |quirks| chosen(quirks.floating_table_upward),
             |quirks| chosen(quirks.floating_table_overlap),
             |quirks| chosen(quirks.exact_page_row_top),
             |quirks| chosen(quirks.frame_left),
+            |quirks| chosen(quirks.frame_offset_codes),
             |quirks| chosen(quirks.frame_last_box),
             |quirks| chosen(quirks.frame_top),
             |quirks| chosen(quirks.frame_last_line),

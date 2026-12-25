@@ -23,7 +23,8 @@ use crate::lines::{
 use crate::mode::ModeRules;
 use crate::params;
 use crate::props::{
-    Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
+    Align, Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
+    XAlign,
 };
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
@@ -125,23 +126,24 @@ use crate::quirks::{
     ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
     EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
     FaceRoomSpacing, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
-    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
-    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
-    JoinedUnderline, LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak,
-    LeftStopPastEnd, LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots,
-    MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent,
-    MixedRunNumbers, NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces,
-    NoteReferenceBreak, ObjectAscent, ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing,
-    PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround, PagePartJunctions,
-    ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace,
-    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
-    RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox,
-    SpacedTableBreaks, SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders,
-    SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent,
-    TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom,
-    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks,
-    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    FloatingOffsetCodes, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
+    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
+    FrameOffsetCodes, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
+    HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline, LabelAloneRise,
+    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
+    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
+    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
+    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
+    PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
+    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
+    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
+    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedMergeBox, SpacedTableBreaks,
+    SpanLeastWidth, SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
+    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, UnnamedEastAsianBreaks, VmlObjectSize,
+    VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -2160,6 +2162,23 @@ impl TableRules {
         self.0.table_indent.fixes_text_start(spaced).then_some(cell)
     }
 
+    /// The alignment across of a floating table that its alignment across `aligned`
+    /// (`w:tblpXSpec`) or its offset across `offset` (`w:tblpX`) gives: the alignment, else, where
+    /// the target reads an offset of 0, -4, -8, -12 or -16 twips as an alignment
+    /// (`FloatingOffsetCodes::Alignments`), the alignment of that offset. `None` for a table
+    /// placed at an offset.
+    pub(in crate::layout) fn across_align(
+        self,
+        aligned: Option<Align>,
+        offset: Option<Length>,
+    ) -> Option<Align> {
+        aligned.or_else(|| match self.0.floating_offset_codes {
+            FloatingOffsetCodes::Offsets => None,
+            // quirk: FloatingOffsetCodes::Alignments (src/quirks.rs)
+            FloatingOffsetCodes::Alignments => offset.and_then(offset_code_align),
+        })
+    }
+
     /// The indent `indent` of a floating table placed at an offset across, before the
     /// edge-aligned mode, where the target starts the table's first cell's text where an
     /// explicit indent of the place plus that indent would start it
@@ -2768,30 +2787,38 @@ pub(in crate::layout) fn carried_merge_move(
     }
 }
 
-/// How far a floating table placed at the offset across `offset` lies left of that offset, when
-/// the left line of its first row's first cell is `left_line` wide: one twip under
-/// `FloatingTableLeft::TwipLeft`; one twip but none at an offset of 0 under
-/// `FloatingTableLeft::TwipLeftUnlessZero`; one twip but none for a line an odd number of twips
-/// wide under `FloatingTableLeft::TwipLeftEvenLine`; else none.
-pub(in crate::layout) fn floating_table_shift_left(
+/// The alignment that the offset across `offset` names where small offsets stand for alignments
+/// ([`XAlign::of_offset_code`]), for an offset of whole twips; else `None`.
+fn offset_code_align(offset: Length) -> Option<Align> {
+    let whole = offset.units() % Length::UNITS_PER_TWIP == 0;
+    whole
+        .then(|| XAlign::of_offset_code(offset.units() / Length::UNITS_PER_TWIP))
+        .flatten()
+        .map(XAlign::align)
+}
+
+/// The alignment across of a frame that its alignment across `aligned` (`w:xAlign`) or its
+/// offset across `offset` (`w:x`) gives: the alignment, else, where the target reads an offset
+/// of 0, -4, -8, -12 or -16 twips as an alignment (`FrameOffsetCodes::Alignments`), the
+/// alignment of that offset. `None` for a frame placed at an offset or without one.
+pub(in crate::layout) fn frame_across_align(
     quirks: &Quirks,
-    offset: Length,
-    left_line: Length,
-) -> Length {
-    let twip = Length::from_units(Length::UNITS_PER_TWIP);
+    aligned: Option<Align>,
+    offset: Option<Length>,
+) -> Option<Align> {
+    aligned.or_else(|| match quirks.frame_offset_codes {
+        FrameOffsetCodes::Offsets => None,
+        // quirk: FrameOffsetCodes::Alignments (src/quirks.rs)
+        FrameOffsetCodes::Alignments => offset.and_then(offset_code_align),
+    })
+}
+
+/// How far a floating table placed at an offset across lies left of that offset: one twip
+/// under `FloatingTableLeft::TwipLeft`, else none.
+pub(in crate::layout) fn floating_table_shift_left(quirks: &Quirks) -> Length {
     match quirks.floating_table_left {
         // quirk: FloatingTableLeft::TwipLeft (src/quirks.rs)
-        FloatingTableLeft::TwipLeft => twip,
-        // quirk: FloatingTableLeft::TwipLeftUnlessZero (src/quirks.rs)
-        FloatingTableLeft::TwipLeftUnlessZero if offset == Length::ZERO => Length::ZERO,
-        FloatingTableLeft::TwipLeftUnlessZero => twip,
-        // quirk: FloatingTableLeft::TwipLeftEvenLine (src/quirks.rs)
-        FloatingTableLeft::TwipLeftEvenLine
-            if (left_line.units() / Length::UNITS_PER_TWIP) % 2 == 1 =>
-        {
-            Length::ZERO
-        }
-        FloatingTableLeft::TwipLeftEvenLine => twip,
+        FloatingTableLeft::TwipLeft => Length::from_units(Length::UNITS_PER_TWIP),
         FloatingTableLeft::AtOffset => Length::ZERO,
     }
 }
