@@ -253,16 +253,17 @@ impl ShapeProps {
         if color & COLOR_SYS_INDEX == 0 {
             return decode_odraw_color(color).and_then(|hex| hex_rgb(&hex));
         }
-        let fill = || hex_rgb(self.fill_rgb.as_deref().unwrap_or("FFFFFF"));
-        let line = || hex_rgb(self.line_rgb.as_deref().unwrap_or("000000"));
-        let base = match color & 0xFF {
-            0xF0 => fill(),
-            0xF1 if self.stroked != Some(false) => line(),
-            0xF1 => fill(),
-            0xF2 => line(),
-            0xF7 if self.filled != Some(false) => fill(),
-            0xF7 => line(),
-            _ => None,
+        let of_line = match color & 0xFF {
+            0xF0 => false,
+            0xF1 => self.stroked != Some(false),
+            0xF2 => true,
+            0xF7 => self.filled == Some(false),
+            _ => return None,
+        };
+        let base = if of_line {
+            hex_rgb(self.line_rgb.as_deref().unwrap_or("000000"))
+        } else {
+            hex_rgb(self.fill_rgb.as_deref().unwrap_or("FFFFFF"))
         }?;
         let amount = u16::from(color.to_le_bytes()[2]);
         let change = |channel: u8| -> Option<u8> {
@@ -1079,12 +1080,21 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
             };
         }
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
-        0x0200 => shape.shadow.kind = Some(val),
-        0x0201 => shape.shadow.color = Some(val),
-        0x0204 => shape.shadow.opacity_fixed = Some(val),
-        0x0205 => shape.shadow.offset_x_emu = Some(val.cast_signed()),
-        0x0206 => shape.shadow.offset_y_emu = Some(val.cast_signed()),
-        0x023F if (val & 0x0002_0000) != 0 => shape.shadow.on = Some((val & 0x0002) != 0),
+        0x0200..=0x023F => apply_shadow_prop(&mut shape.shadow, pid, val),
+        _ => {}
+    }
+}
+
+/// Reads the shadow property `pid` of the value `val` into
+/// `shadow`: the kind, color, opacity and offsets, and `fShadow` where `fUsefShadow` sets it.
+fn apply_shadow_prop(shadow: &mut ShadowProps, pid: u16, val: u32) {
+    match pid {
+        0x0200 => shadow.kind = Some(val),
+        0x0201 => shadow.color = Some(val),
+        0x0204 => shadow.opacity_fixed = Some(val),
+        0x0205 => shadow.offset_x_emu = Some(val.cast_signed()),
+        0x0206 => shadow.offset_y_emu = Some(val.cast_signed()),
+        0x023F if (val & 0x0002_0000) != 0 => shadow.on = Some((val & 0x0002) != 0),
         _ => {}
     }
 }
