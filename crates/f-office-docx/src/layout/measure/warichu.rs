@@ -122,32 +122,30 @@ fn split_segments(segments: &[WarichuSegment], split_at: usize) -> (Vec<RowSlice
     (top, bot)
 }
 
-/// Half-size copy of `props` with warichu and positioning flags cleared. The half size is
-/// rounded to whole device dots (half-to-even, matching Word's `3.96, 5.04, 5.52, 6.00, 8.04,
-/// 9.96 pt` for `8, 10, 11, 12, 16, 20 pt` at `600 dpi`).
+/// Half-size copy of `props` with warichu flags cleared. The half size rounds `full / 2` to whole
+/// device dots (matching Word's `3.96, 4.56, 5.04, 5.52, 6.00, 6.96, 8.04, 9.00, 9.96 pt` for
+/// `8, 9, 10, 11, 12, 14, 16, 18, 20 pt` at `600 dpi`) while preserving any `w:position` shift.
 fn half_size_props(props: &RunProps, dot: Dot, position: Option<Length>) -> RunProps {
     let full = props.exact_size.unwrap_or_else(|| {
         Length::from_units(
             props.size.unwrap_or(params::DEFAULT_FONT_SIZE) * (Length::UNITS_PER_POINT / 2),
         )
     });
-    let full_dots = dot.count(full, Rounding::HalfUp);
-    let half_dots = match (full_dots / 2, full_dots % 2) {
-        (q, 0) => q,
-        (q, _) if q % 2 != 0 => q + 1,
-        (q, _) => q,
-    };
+    let half_dots = dot.count(Length::from_units(full.units() / 2), Rounding::HalfUp);
     let mut p = props.clone();
-    p.exact_size = Some(dot.dots(half_dots));
-    p.position = position;
+    p.set_exact_size(dot.dots(half_dots));
+    p.position = match (props.position, position) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    };
     p.ruby_raise = None;
-    p.combine = None;
+    p.east_asian_layout = None;
     p
 }
 
 /// Returns the maximum `(ascent, descent)` in whole device dots across the faces used by
-/// `pieces`, rounding `win_top`, `win_descent`, and `east_asian_side` separately (half up)
-/// before summing — matching how Word quantizes a half-size row's box and East Asian padding.
+/// `pieces`, using the font's `VDMX` pixel heights when present (else `win_top` / `win_descent`
+/// rounded half-up to device dots) plus dot-rounded `east_asian_side` padding.
 fn row_extents(shaper: &Shaper, dot: Dot, pieces: &[Piece]) -> (i64, i64) {
     let mut asc = 0i64;
     let mut desc = 0i64;
@@ -155,14 +153,40 @@ fn row_extents(shaper: &Shaper, dot: Dot, pieces: &[Piece]) -> (i64, i64) {
         if let Piece::Glyph(g) = piece
             && let Some(f) = shaper.faces().get(g.face)
         {
+            let pels = u16::try_from(dot.count(f.size, Rounding::HalfUp)).ok();
+            let (base_asc, base_desc) = pels
+                .and_then(|p| shaper.whole_pixel_heights(g.face, p))
+                .unwrap_or_else(|| {
+                    (
+                        dot.count(f.win_top(), Rounding::HalfUp),
+                        dot.count(f.win_descent(), Rounding::HalfUp),
+                    )
+                });
             let pad = f
                 .east_asian_side()
                 .map_or(0, |s| dot.count(s, Rounding::HalfUp));
-            asc = asc.max(dot.count(f.win_top(), Rounding::HalfUp) + pad);
-            desc = desc.max(dot.count(f.win_descent(), Rounding::HalfUp) + pad);
+            asc = asc.max(base_asc + pad);
+            desc = desc.max(base_desc + pad);
         }
     }
     (asc, desc)
+}
+
+/// Full-size East Asian copy of `props` with warichu flags, bold, and positioning cleared, used
+/// for enclosing brackets and unbracketed line-box height struts.
+fn full_ea_props(props: &RunProps, use_east_asia: bool) -> RunProps {
+    let mut bp = props.clone();
+    bp.east_asian_layout = None;
+    bp.position = None;
+    bp.ruby_raise = None;
+    bp.bold = None;
+    bp.vertical = None;
+    if use_east_asia && let Some(ea) = props.font_east_asia.as_deref() {
+        bp.font_ascii = Some(ea.clone());
+        bp.font_hansi = Some(ea.clone());
+        bp.east_asian_hint = Some(true);
+    }
+    bp
 }
 
 /// Shapes a bracket character at full size with the run's font and baseline. When the combined
@@ -175,16 +199,7 @@ fn bracket_glyphs(
     index: u32,
     use_east_asia: bool,
 ) -> Vec<Piece> {
-    let mut bp = props.clone();
-    bp.combine = None;
-    bp.position = None;
-    bp.ruby_raise = None;
-    bp.bold = None;
-    if use_east_asia && let Some(ea) = props.font_east_asia.as_deref() {
-        bp.font_ascii = Some(ea.clone());
-        bp.font_hansi = Some(ea.clone());
-        bp.east_asian_hint = Some(true);
-    }
+    let bp = full_ea_props(props, use_east_asia);
     let mut buf = [0u8; 4];
     let s = ch.encode_utf8(&mut buf);
     let mut glyphs = Vec::new();
@@ -270,6 +285,11 @@ pub(super) fn measure_group(
             first.index,
             use_east_asia,
         ));
+    } else if use_east_asia {
+        let fp = full_ea_props(&first.props, true);
+        if let Some(face) = shaper.face(&fp, true) {
+            pieces.push(Piece::Strut(face));
+        }
     }
     if let Some(split_at) = choose_split(&chars, &flat_advances) {
         let (top_slices, bot_slices) = split_segments(segments, split_at);
@@ -313,7 +333,11 @@ pub(super) fn measure_group(
 mod tests {
     use f_office_units::Length;
 
-    use super::choose_split;
+    use super::{choose_split, half_size_props};
+    use crate::grid::{Device, Rounding};
+    use crate::layout::testing::{find_all, lay_out_as, on_base};
+    use crate::props::RunProps;
+    use crate::quirks::CombineLayout;
 
     fn w(units: i64) -> Length {
         Length::from_units(units * Length::UNITS_PER_POINT)
@@ -340,7 +364,7 @@ mod tests {
 
     #[test]
     fn keeps_unbroken_latin_and_digits_on_one_row() {
-        for s in ["12345", "abcdef", "ABCDEFG", "abcd"] {
+        for s in ["12345", "abcdef", "ABCDEFG", "abcdefgh", "abcd"] {
             let chars: Vec<char> = s.chars().collect();
             let advs = vec![w(3); chars.len()];
             assert_eq!(choose_split(&chars, &advs), None, "{s}");
@@ -356,5 +380,71 @@ mod tests {
             choose_split(&c2, &[w(5), w(5), w(5), w(3), w(3), w(3), w(3), w(3)]),
             Some(3)
         );
+    }
+
+    #[test]
+    fn half_size_rounds_half_full_to_device_dots_and_preserves_position() {
+        let dot = Device::of(600, &on_base().1).unwrap().dot_size();
+        for (half_pt, want_dots) in [
+            (16, 33),
+            (18, 38),
+            (20, 42),
+            (22, 46),
+            (24, 50),
+            (28, 58),
+            (32, 67),
+            (36, 75),
+            (40, 83),
+        ] {
+            let props = RunProps {
+                size: Some(half_pt),
+                position: Some(w(3)),
+                ..RunProps::default()
+            };
+            let hp = half_size_props(&props, dot, Some(w(5)));
+            assert_eq!(
+                dot.count(hp.exact_size.unwrap(), Rounding::HalfUp),
+                want_dots,
+                "half_pt={half_pt}"
+            );
+            assert_eq!(hp.position, Some(w(8)));
+        }
+    }
+
+    #[test]
+    fn clears_tab_prefix_after_warichu_and_places_following_tab_at_its_stop() {
+        let body = concat!(
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/><w:tab w:val="left" w:pos="4320"/></w:tabs></w:pPr>"#,
+            r#"<w:r><w:t>A</w:t><w:tab/></w:r>"#,
+            r#"<w:r><w:rPr><w:eastAsianLayout w:id="1" w:combine="1" w:combineBrackets="round"/></w:rPr><w:t>甲乙丙丁</w:t></w:r>"#,
+            r#"<w:r><w:tab/><w:t>Z</w:t></w:r></w:p>"#,
+        );
+        let list = lay_out_as(body, None, 15, CombineLayout::Stacked);
+        let z_xs = find_all(&list, 'Z');
+        let left_xs = find_all(&list, '(');
+        assert_eq!(
+            left_xs.len(),
+            1,
+            "expected one opening bracket: {left_xs:?}"
+        );
+        assert_eq!(z_xs.len(), 1, "expected one trailing Z: {z_xs:?}");
+        // First tab stop at 1440 twips = 72 pt, second at 4320 twips = 216 pt (delta = 144 pt).
+        let delta_pt = (z_xs[0].1 - left_xs[0].1) / Length::UNITS_PER_POINT;
+        assert!(
+            (143..=145).contains(&delta_pt),
+            "expected Z at second stop 144 pt after '(', got delta={delta_pt} pt ({left_xs:?} -> {z_xs:?})"
+        );
+    }
+
+    #[test]
+    fn combine_takes_precedence_over_vert_and_stacks_two_rows() {
+        let body = r#"<w:p><w:r><w:rPr><w:eastAsianLayout w:id="1" w:combine="1" w:vert="1" w:combineBrackets="none"/></w:rPr><w:t>甲乙丙丁</w:t></w:r></w:p>"#;
+        let list = lay_out_as(body, None, 15, CombineLayout::Stacked);
+        let top = find_all(&list, '甲');
+        let bot = find_all(&list, '丙');
+        assert_eq!(top.len(), 1);
+        assert_eq!(bot.len(), 1);
+        assert_eq!(top[0].1, bot[0].1, "stacked rows share left x");
+        assert!(top[0].2 < bot[0].2, "top row sits above bottom row");
     }
 }

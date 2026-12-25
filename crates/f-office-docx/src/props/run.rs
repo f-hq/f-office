@@ -156,6 +156,35 @@ impl CombineState {
     }
 }
 
+/// Resolved `w:eastAsianLayout` and `w:fitText` properties, boxed inside [`RunProps`] so
+/// `RunProps` stays smaller than before adding warichu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EastAsianLayout {
+    /// Whether `w:vert` is set on `w:eastAsianLayout`.
+    pub(crate) horizontal: Option<bool>,
+    /// Explicit `w:combine` state on `w:eastAsianLayout`.
+    pub(crate) combine: Option<CombineState>,
+    /// Run fit-to-width (`w:rPr/w:fitText`), when explicitly set at this cascade level.
+    pub(crate) fit_text: Option<FitText>,
+}
+
+impl EastAsianLayout {
+    /// Boxes East Asian layout fields, returning `None` when all are unset.
+    fn packed(
+        horizontal: Option<bool>,
+        combine: Option<CombineState>,
+        fit_text: Option<FitText>,
+    ) -> Option<Box<Self>> {
+        (horizontal.is_some() || combine.is_some() || fit_text.is_some()).then(|| {
+            Box::new(Self {
+                horizontal,
+                combine,
+                fit_text,
+            })
+        })
+    }
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -305,14 +334,9 @@ pub struct RunProps {
     pub snap_to_grid: Option<bool>,
     /// Inline character border (`w:rPr/w:bdr`), when explicitly set at this cascade level.
     pub(crate) border: Option<Box<RunBorderSpec>>,
-    /// Run fit-to-width (`w:rPr/w:fitText`), when explicitly set at this cascade level.
-    pub(crate) fit_text: Option<FitText>,
-    /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
-    /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
-    pub(crate) horizontal: Option<bool>,
-    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`), boxed so `RunProps`
-    /// stays compact.
-    pub(crate) combine: Option<Box<CombineState>>,
+    /// East Asian layout (`w:eastAsianLayout` and `w:fitText`), boxed so `RunProps` stays
+    /// compact.
+    pub(crate) east_asian_layout: Option<Box<EastAsianLayout>>,
     /// East Asian emphasis mark (`w:rPr/w:em`, ECMA-376 Part 1, 17.3.2.12).
     pub(crate) emphasis: Option<EmphasisMark>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
@@ -1767,9 +1791,7 @@ impl RunProps {
             bidi_class,
             snap_to_grid,
             border,
-            fit_text,
-            horizontal,
-            combine,
+            east_asian_layout,
             emphasis,
             no_proof,
         );
@@ -1922,23 +1944,24 @@ impl RunProps {
             self.snap_to_grid,
             other.snap_to_grid,
         );
-        let fit = |props: &Self| props.fit_text.filter(|ft| ft.width > Length::ZERO);
+        let fit = |props: &Self| props.fit_text().filter(|ft| ft.width > Length::ZERO);
         let fit_text = if fit(self) == fit(other) {
-            self.fit_text
+            self.fit_text()
         } else {
-            other.fit_text
+            other.fit_text()
         };
         let horizontal = pick(
-            self.horizontal.unwrap_or(false) == other.horizontal.unwrap_or(false),
-            self.horizontal,
-            other.horizontal,
+            self.horizontal().unwrap_or(false) == other.horizontal().unwrap_or(false),
+            self.horizontal(),
+            other.horizontal(),
         );
-        let comb = |props: &Self| props.combine.as_deref().copied().and_then(CombineState::on);
+        let comb = |props: &Self| props.combine().and_then(CombineState::on);
         let combine = if comb(self) == comb(other) {
-            self.combine.clone()
+            self.combine()
         } else {
-            other.combine.clone()
+            other.combine()
         };
+        let east_asian_layout = EastAsianLayout::packed(horizontal, combine, fit_text);
         let em = |props: &Self| props.emphasis.unwrap_or(EmphasisMark::None);
         let emphasis = if em(self) == em(other) {
             self.emphasis
@@ -1951,9 +1974,7 @@ impl RunProps {
             math,
             east_asian_hint,
             snap_to_grid,
-            fit_text,
-            horizontal,
-            combine,
+            east_asian_layout,
             emphasis,
             ..other.clone()
         }
@@ -2077,7 +2098,13 @@ impl RunProps {
             "bdr" => {
                 self.border = Some(Box::new(read_run_border(reader, child)));
             }
-            "fitText" => self.fit_text = read_fit_text(reader, child),
+            "fitText" => {
+                if let Some(ft) = read_fit_text(reader, child) {
+                    self.east_asian_layout
+                        .get_or_insert_with(Default::default)
+                        .fit_text = Some(ft);
+                }
+            }
             "eastAsianLayout" => self.read_east_asian_layout(reader, child),
             "em" => {
                 if let Some(mark) = reader.enumeration(child, "val", EMPHASIS_MARK) {
@@ -2137,15 +2164,24 @@ impl RunProps {
         }
     }
 
+    /// Whether `w:eastAsianLayout w:vert` is set on this run.
+    pub(crate) fn horizontal(&self) -> Option<bool> {
+        self.east_asian_layout.as_deref().and_then(|l| l.horizontal)
+    }
+
+    /// Explicit `w:eastAsianLayout w:combine` state on this run, if set.
+    pub(crate) fn combine(&self) -> Option<CombineState> {
+        self.east_asian_layout.as_deref().and_then(|l| l.combine)
+    }
+
+    /// Run fit-to-width (`w:rPr/w:fitText`), if set.
+    pub(crate) fn fit_text(&self) -> Option<FitText> {
+        self.east_asian_layout.as_deref().and_then(|l| l.fit_text)
+    }
+
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
         let doc = reader.doc;
-        let vert = doc.attribute(node, Some(W), "vert").and_then(on_off::read) == Some(true);
-        self.horizontal = Some(vert);
-        self.unsupported.set(
-            UnsupportedProperty::HorizontalRun,
-            SetIn::read(vert, reader),
-        );
-        match doc
+        let combine = match doc
             .attribute(node, Some(W), "combine")
             .and_then(on_off::read)
         {
@@ -2160,12 +2196,23 @@ impl RunProps {
                     Some("curly") => CombineBrackets::Curly,
                     _ => CombineBrackets::None,
                 };
-                self.combine = Some(Box::new(CombineState::On(Combine { id, brackets })));
+                Some(CombineState::On(Combine { id, brackets }))
             }
-            Some(false) => {
-                self.combine = Some(Box::new(CombineState::Off));
-            }
-            None => {}
+            Some(false) => Some(CombineState::Off),
+            None => None,
+        };
+        // Word renders `combine="1"` as warichu even when `vert="1"` is also present.
+        let combine_on = matches!(combine, Some(CombineState::On(_)));
+        let vert = !combine_on
+            && doc.attribute(node, Some(W), "vert").and_then(on_off::read) == Some(true);
+        self.unsupported.set(
+            UnsupportedProperty::HorizontalRun,
+            SetIn::read(vert, reader),
+        );
+        let layout = self.east_asian_layout.get_or_insert_with(Default::default);
+        layout.horizontal = Some(vert);
+        if let Some(combine) = combine {
+            layout.combine = Some(combine);
         }
     }
 

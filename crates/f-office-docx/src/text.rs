@@ -3331,6 +3331,24 @@ impl<'a> Shaper<'a> {
 
     /// Returns the face of a run for text of `script` with the caller's face `chosen`, which
     /// came from `origin`, at 4/5 of its size for small capitals.
+    fn face_line_size(
+        props: &RunProps,
+        (size, rise, in_fraction, small): (Length, Length, bool, bool),
+    ) -> (Length, Length, Length) {
+        let raised = props.ruby_raise.or(props.position).unwrap_or(Length::ZERO);
+        let (line_size, raised) = if in_fraction {
+            (size, rise)
+        } else {
+            (full_size(props), raised)
+        };
+        let size = if small {
+            small_caps_size(size, props.small_caps_form.unwrap_or_default())
+        } else {
+            size
+        };
+        (size, line_size, raised)
+    }
+
     fn face_of_chosen(
         &mut self,
         props: &RunProps,
@@ -3372,17 +3390,8 @@ impl<'a> Shaper<'a> {
                 let (size, rise) = size_and_rise(props, how, scale);
                 (size, rise, false, (Length::ZERO, Length::ZERO))
             };
-        let raised = props.ruby_raise.or(props.position).unwrap_or(Length::ZERO);
-        let (line_size, raised) = if in_fraction {
-            (size, rise)
-        } else {
-            (full_size(props), raised)
-        };
-        let size = if small {
-            small_caps_size(size, props.small_caps_form.unwrap_or_default())
-        } else {
-            size
-        };
+        let (size, line_size, raised) =
+            Self::face_line_size(props, (size, rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
         let mut face = Face {
@@ -3403,7 +3412,7 @@ impl<'a> Shaper<'a> {
             raised,
             ruby_guide: face::RubyGuide::of_run(
                 props.ruby_raise.is_some(),
-                matches!(self.measure_pass, MeasurePass::WarichuRow),
+                self.measure_pass == MeasurePass::WarichuRow,
             ),
             math: face::MathFace {
                 shift_rest,
@@ -4180,7 +4189,7 @@ impl<'a> Shaper<'a> {
         let scaled = props
             .scale
             .is_some_and(|percent| percent != f_office_units::scale::PERCENT);
-        let fitted = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
+        let fitted = props.fit_text().is_some_and(|ft| ft.width > Length::ZERO);
         if scaled || fitted || self.settings.spacing_on_its_own(spaced) == Some(true) {
             for glyph in measured.iter_mut() {
                 self.keep_own_width(glyph);

@@ -3277,11 +3277,7 @@ impl Layout<'_> {
         if !decisions::stacks_warichu(&self.context.quirks) {
             return None;
         }
-        let combine = props
-            .combine
-            .as_deref()
-            .copied()
-            .and_then(crate::props::CombineState::on)?;
+        let combine = props.combine().and_then(crate::props::CombineState::on)?;
         let run = paragraph.runs.get(place)?;
         let first_text = warichu::run_text(run)?;
         props.unsupported.combine_drawn();
@@ -3299,9 +3295,7 @@ impl Layout<'_> {
             let next_base = super::paragraph::run_base(base_run, lead_bases, end);
             let next_props = self.run_props(next_run, next_base);
             let Some(next_c) = next_props
-                .combine
-                .as_deref()
-                .copied()
+                .combine()
                 .and_then(crate::props::CombineState::on)
             else {
                 break;
@@ -4130,7 +4124,7 @@ impl Layout<'_> {
         };
         let context = ShapeContext::new(&before, &after);
         let start = self.prepare_pending_border(props.math.is_some(), pieces);
-        let is_fit_text = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
+        let is_fit_text = props.fit_text().is_some_and(|ft| ft.width > Length::ZERO);
         if is_fit_text {
             props.spacing = None;
             props.scale = None;
@@ -4236,7 +4230,7 @@ impl Layout<'_> {
     /// upright in a vertical line of the frame, one that stands its East Asian glyphs upright,
     /// on a target whose horizontal runs stand (`HorizontalRuns::Upright`).
     fn stands_horizontal(&self, props: &RunProps) -> bool {
-        props.horizontal == Some(true)
+        props.horizontal() == Some(true)
             && matches!(
                 self.column.within,
                 Within::TurnedFrame(_, _, super::TurnedGlyphs::EastAsianUpright(_))

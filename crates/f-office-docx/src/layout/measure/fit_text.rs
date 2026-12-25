@@ -28,7 +28,7 @@ pub(super) struct FitRun {
 
 /// Records an active `w:fitText` run before shaping strips its `spacing` and `scale`.
 pub(super) fn record_run(fit_runs: &mut Vec<FitRun>, run: u32, props: &crate::props::RunProps) {
-    if let Some(spec) = props.fit_text.filter(|ft| ft.width > Length::ZERO) {
+    if let Some(spec) = props.fit_text().filter(|ft| ft.width > Length::ZERO) {
         fit_runs.push(FitRun {
             run,
             spec,
