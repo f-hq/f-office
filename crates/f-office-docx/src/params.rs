@@ -1375,6 +1375,17 @@ pub const CHART_UNIT_LABEL_END: Length = point_parts(311, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
+/// The part of the win line, one part in so many, by which each 100 of `c:lblOffset` moves the
+/// category labels from their axis: a quarter.
+///
+/// - unit: parts of the win line
+/// - status: measured
+pub const CHART_LABEL_OFFSET_PARTS: i64 = 4;
+/// The least distance by which each 100 of `c:lblOffset` moves the category labels: 3 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_LABEL_OFFSET_LEAST: Length = points(3);
 /// The part in points of the room that a legend takes from the plot area, at the bottom, the
 /// top, the left or the right: 12 pt.
 ///
