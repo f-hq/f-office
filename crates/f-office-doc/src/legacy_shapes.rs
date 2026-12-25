@@ -6,8 +6,10 @@
 //! rounded corners as a rounded rectangle. A legacy adjust value lies on a grid of 21,600 units
 //! across the shape, and the preset takes it in 100,000ths of its own measure: the value itself,
 //! its distance from the middle of the grid, its distance from the far end, or the band that it
-//! leaves between both ends. A shape that sets no adjust value has the default of its type, which
-//! can differ from the preset's own default.
+//! leaves between both ends. The grid stretches across the width and down the height of the shape
+//! separately, so a value that the preset measures by the shape's shorter side takes the ratio of
+//! the grid's length to that side. A shape that sets no adjust value has the default of its type,
+//! which can differ from the preset's own default.
 
 use std::fmt::Write as _;
 
@@ -29,6 +31,18 @@ enum Measure {
     Band,
 }
 
+/// The length of the shape that a legacy adjust value runs along, compared with the length that
+/// the preset measures the same distance by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stretch {
+    /// The preset measures the distance along the same length as the grid.
+    Same,
+    /// The grid runs across the width, and the preset measures by the shorter side (`ss`).
+    Width,
+    /// The grid runs down the height, and the preset measures by the shorter side (`ss`).
+    Height,
+}
+
 /// One adjust value of a preset, filled from one legacy adjust value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Guide {
@@ -39,6 +53,7 @@ struct Guide {
     /// The legacy default of the type, on the grid.
     default: i32,
     measure: Measure,
+    stretch: Stretch,
 }
 
 const fn guide(name: &'static str, place: usize, default: i32, measure: Measure) -> Guide {
@@ -47,6 +62,14 @@ const fn guide(name: &'static str, place: usize, default: i32, measure: Measure)
         place,
         default,
         measure,
+        stretch: Stretch::Same,
+    }
+}
+
+impl Guide {
+    /// The same guide, for a legacy value that runs along `stretch`.
+    const fn stretched(self, stretch: Stretch) -> Self {
+        Self { stretch, ..self }
     }
 }
 
@@ -90,11 +113,17 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
     (6, preset("rtTriangle", &[])),
     (
         7,
-        preset("parallelogram", &[guide("adj", 0, 5400, Measure::Ratio)]),
+        preset(
+            "parallelogram",
+            &[guide("adj", 0, 5400, Measure::Ratio).stretched(Stretch::Width)],
+        ),
     ),
     (
         8,
-        preset("trapezoid", &[guide("adj", 0, 5400, Measure::Ratio)]),
+        preset(
+            "trapezoid",
+            &[guide("adj", 0, 5400, Measure::Ratio).stretched(Stretch::Width)],
+        ),
     ),
     (
         13,
@@ -102,7 +131,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
             "rightArrow",
             &[
                 guide("adj1", 1, 5400, Measure::Band),
-                guide("adj2", 0, 16_200, Measure::End),
+                guide("adj2", 0, 16_200, Measure::End).stretched(Stretch::Width),
             ],
         ),
     ),
@@ -118,7 +147,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
             "leftArrow",
             &[
                 guide("adj1", 1, 5400, Measure::Band),
-                guide("adj2", 0, 5400, Measure::Ratio),
+                guide("adj2", 0, 5400, Measure::Ratio).stretched(Stretch::Width),
             ],
         ),
     ),
@@ -128,7 +157,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
             "downArrow",
             &[
                 guide("adj1", 1, 5400, Measure::Band),
-                guide("adj2", 0, 16_200, Measure::End),
+                guide("adj2", 0, 16_200, Measure::End).stretched(Stretch::Height),
             ],
         ),
     ),
@@ -138,7 +167,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
             "leftRightArrow",
             &[
                 guide("adj1", 1, 5400, Measure::Band),
-                guide("adj2", 0, 4320, Measure::Ratio),
+                guide("adj2", 0, 4320, Measure::Ratio).stretched(Stretch::Width),
             ],
         ),
     ),
@@ -148,7 +177,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
             "upDownArrow",
             &[
                 guide("adj1", 0, 5400, Measure::Band),
-                guide("adj2", 1, 4320, Measure::Ratio),
+                guide("adj2", 1, 4320, Measure::Ratio).stretched(Stretch::Height),
             ],
         ),
     ),
@@ -156,18 +185,24 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
     (72, preset("irregularSeal2", &[])),
     (
         85,
-        preset("leftBracket", &[guide("adj", 0, 1800, Measure::Ratio)]),
+        preset(
+            "leftBracket",
+            &[guide("adj", 0, 1800, Measure::Ratio).stretched(Stretch::Height)],
+        ),
     ),
     (
         86,
-        preset("rightBracket", &[guide("adj", 0, 1800, Measure::Ratio)]),
+        preset(
+            "rightBracket",
+            &[guide("adj", 0, 1800, Measure::Ratio).stretched(Stretch::Height)],
+        ),
     ),
     (
         87,
         preset(
             "leftBrace",
             &[
-                guide("adj1", 0, 1800, Measure::Ratio),
+                guide("adj1", 0, 1800, Measure::Ratio).stretched(Stretch::Height),
                 guide("adj2", 1, 10_800, Measure::Ratio),
             ],
         ),
@@ -177,7 +212,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "rightBrace",
             &[
-                guide("adj1", 0, 1800, Measure::Ratio),
+                guide("adj1", 0, 1800, Measure::Ratio).stretched(Stretch::Height),
                 guide("adj2", 1, 10_800, Measure::Ratio),
             ],
         ),
@@ -243,9 +278,14 @@ pub(crate) fn legacy_preset(shape_type: u16) -> LegacyPreset {
 }
 
 impl LegacyPreset {
-    /// The preset's adjust values for a shape whose legacy adjust values are `adjusts`, from
-    /// `adjustValue`, as (name, value in 100,000ths of the preset's measure).
-    fn adjust_values(self, adjusts: &[Option<i32>]) -> impl Iterator<Item = (&'static str, i64)> {
+    /// The preset's adjust values for a shape of `(width, height)` whose legacy adjust values
+    /// are `adjusts`, from `adjustValue`, as (name, value in 100,000ths of the preset's measure).
+    fn adjust_values(
+        self,
+        adjusts: &[Option<i32>],
+        (width, height): (u64, u64),
+    ) -> impl Iterator<Item = (&'static str, i64)> {
+        let shorter = width.min(height);
         self.guides.iter().map(move |guide| {
             let legacy = i64::from(
                 adjusts
@@ -260,19 +300,33 @@ impl LegacyPreset {
                 Measure::End => GRID - legacy,
                 Measure::Band => GRID - 2 * legacy,
             };
-            (guide.name, rounded_ratio(part * PRESET_WHOLE, GRID))
+            let (length, by) = match guide.stretch {
+                Stretch::Width if shorter > 0 => (width, shorter),
+                Stretch::Height if shorter > 0 => (height, shorter),
+                Stretch::Same | Stretch::Width | Stretch::Height => (1, 1),
+            };
+            let value = rounded_ratio(
+                i128::from(part) * i128::from(PRESET_WHOLE) * i128::from(length),
+                i128::from(GRID) * i128::from(by),
+            );
+            (guide.name, value)
         })
     }
 
-    /// Writes the preset geometry (`a:prstGeom`) of a shape whose legacy adjust values are
-    /// `adjusts` to `xml`.
-    pub(crate) fn write_geometry(self, xml: &mut String, adjusts: &[Option<i32>]) {
+    /// Writes the preset geometry (`a:prstGeom`) of a shape of `size` (width, height) whose
+    /// legacy adjust values are `adjusts` to `xml`.
+    pub(crate) fn write_geometry(
+        self,
+        xml: &mut String,
+        adjusts: &[Option<i32>],
+        size: (u64, u64),
+    ) {
         let _ = write!(xml, "<a:prstGeom prst=\"{}\">", self.name);
         if self.guides.is_empty() {
             xml.push_str("<a:avLst/>");
         } else {
             xml.push_str("<a:avLst>");
-            for (name, value) in self.adjust_values(adjusts) {
+            for (name, value) in self.adjust_values(adjusts, size) {
                 let _ = write!(xml, "<a:gd name=\"{name}\" fmla=\"val {value}\"/>");
             }
             xml.push_str("</a:avLst>");
@@ -282,24 +336,34 @@ impl LegacyPreset {
 }
 
 /// `numerator / denominator` rounded to the nearest whole number, halves away from zero, for a
-/// positive `denominator`.
-fn rounded_ratio(numerator: i64, denominator: i64) -> i64 {
+/// positive `denominator`, held to the range of `i64`.
+fn rounded_ratio(numerator: i128, denominator: i128) -> i64 {
     let half = denominator / 2;
-    if numerator >= 0 {
+    let ratio = if numerator >= 0 {
         (numerator + half) / denominator
     } else {
         -((-numerator + half) / denominator)
-    }
+    };
+    i64::try_from(ratio).unwrap_or(if ratio < 0 { i64::MIN } else { i64::MAX })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn geometry(shape_type: u16, adjusts: &[Option<i32>]) -> String {
+    /// The width and height of a square shape, which no stretch changes.
+    const SQUARE: (u64, u64) = (914_400, 914_400);
+    /// The width and height of a shape 1.6 times as wide as high.
+    const WIDE: (u64, u64) = (1_463_040, 914_400);
+
+    fn sized_geometry(shape_type: u16, adjusts: &[Option<i32>], size: (u64, u64)) -> String {
         let mut xml = String::new();
-        legacy_preset(shape_type).write_geometry(&mut xml, adjusts);
+        legacy_preset(shape_type).write_geometry(&mut xml, adjusts, size);
         xml
+    }
+
+    fn geometry(shape_type: u16, adjusts: &[Option<i32>]) -> String {
+        sized_geometry(shape_type, adjusts, SQUARE)
     }
 
     #[test]
@@ -380,6 +444,53 @@ mod tests {
                 r#"<a:prstGeom prst="rightArrow"><a:avLst>"#,
                 r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 44444"/>"#,
                 "</a:avLst></a:prstGeom>"
+            )
+        );
+    }
+
+    #[test]
+    fn a_value_along_a_stretched_grid_takes_the_ratio_to_the_shorter_side() {
+        assert_eq!(
+            sized_geometry(13, &[], WIDE),
+            concat!(
+                r#"<a:prstGeom prst="rightArrow"><a:avLst>"#,
+                r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 40000"/>"#,
+                "</a:avLst></a:prstGeom>"
+            )
+        );
+        assert_eq!(
+            sized_geometry(67, &[], WIDE),
+            concat!(
+                r#"<a:prstGeom prst="downArrow"><a:avLst>"#,
+                r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 25000"/>"#,
+                "</a:avLst></a:prstGeom>"
+            )
+        );
+        assert_eq!(
+            sized_geometry(67, &[], (WIDE.1, WIDE.0)),
+            concat!(
+                r#"<a:prstGeom prst="downArrow"><a:avLst>"#,
+                r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 40000"/>"#,
+                "</a:avLst></a:prstGeom>"
+            )
+        );
+        assert_eq!(
+            sized_geometry(87, &[], (WIDE.1, WIDE.0)),
+            concat!(
+                r#"<a:prstGeom prst="leftBrace"><a:avLst>"#,
+                r#"<a:gd name="adj1" fmla="val 13333"/><a:gd name="adj2" fmla="val 50000"/>"#,
+                "</a:avLst></a:prstGeom>"
+            )
+        );
+    }
+
+    #[test]
+    fn a_shape_without_size_keeps_the_values_of_the_grid() {
+        assert_eq!(
+            sized_geometry(7, &[], (0, 914_400)),
+            concat!(
+                r#"<a:prstGeom prst="parallelogram"><a:avLst>"#,
+                r#"<a:gd name="adj" fmla="val 25000"/></a:avLst></a:prstGeom>"#
             )
         );
     }

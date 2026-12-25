@@ -654,7 +654,8 @@ fn emit_wsp_element(
         "<wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/><wps:spPr>"
     );
     emit_xfrm(xml, box_rect, shape.rot_60k, shape.flip_flags);
-    legacy_preset(shape.shape_type).write_geometry(xml, &shape.adjusts);
+    let (_, _, width, height) = box_rect;
+    legacy_preset(shape.shape_type).write_geometry(xml, &shape.adjusts, (width, height));
     emit_shape_fill_and_line(xml, shape);
     emit_shadow_effect(xml, shape.cast_shadow().as_ref());
     xml.push_str("</wps:spPr>");
