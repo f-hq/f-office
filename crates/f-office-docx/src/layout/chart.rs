@@ -2861,7 +2861,14 @@ impl Layout<'_> {
             ChartUnits::Whole => (Cow::Borrowed(chart), true),
             ChartUnits::LeftOut => (Cow::Borrowed(chart), !chart.shows_unit_label()),
         };
-        let (items, mut drawn) = self.columns_in_units(&shown, frame)?;
+        let (mut items, mut drawn) = self.columns_in_units(&shown, frame)?;
+        if let Some(fill) = chart
+            .area_picture
+            .as_ref()
+            .and_then(|fill| fill.item(frame))
+        {
+            items.insert(0, fill);
+        }
         drawn.units = UnitParts { values, labels };
         Some((items, drawn))
     }
@@ -5032,7 +5039,8 @@ impl Layout<'_> {
 
     /// The `<c:plotArea><c:spPr>` fill across `plot`, painted before gridlines.
     pub(super) fn plot_area_fill(&self, chart: &Columns, plot: Edges<Length>) -> Vec<Item> {
-        let mut items = Vec::new();
+        let picture = chart.plot_area_picture.as_ref();
+        let mut items = Vec::from_iter(picture.and_then(|picture| picture.item(plot)));
         if let Some(look) = &chart.plot_area_look {
             push_box_fill(
                 look,

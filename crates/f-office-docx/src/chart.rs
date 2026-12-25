@@ -29,8 +29,8 @@ use crate::params::{
     CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{EastAsianLanguage, FontRef, SmallCapsForm};
+use crate::reader::PartReader;
 use crate::reader::settings::PlotRules;
-use crate::reader::{PartReader, picture_fill_warning};
 use crate::smartart::Parts;
 use crate::warnings::{ChartReason, DrawingMlFeature, DrawingMlWarning};
 
@@ -311,6 +311,10 @@ pub struct Columns {
     pub draw_unit_labels: bool,
     /// Plot area fill and border (`c:spPr` of `c:plotArea`), drawn under `ChartStyleLook::StyleTwo`.
     pub plot_area_look: Option<Box<ShapeLook>>,
+    /// The picture that fills the plot area, in place of the fill of [`Self::plot_area_look`].
+    pub plot_area_picture: Option<Box<PictureFill>>,
+    /// The picture that fills the chart's frame.
+    pub area_picture: Option<Box<PictureFill>>,
     /// Legend box fill and border (`c:spPr` of `c:legend`), drawn under `ChartStyleLook::StyleTwo`.
     pub legend_box_look: Option<Box<ShapeLook>>,
     /// Optional explicit `<c:ser><c:spPr><a:ln>` outline for each bar/column series, in series
@@ -6563,17 +6567,13 @@ impl ChartModel {
         let area_props = doc.child(space, C, "spPr");
         let mut warnings = Warnings::new();
         let area = ShapeLook::read(doc, (area_props, None), &mut warnings);
-        // F-Office does not draw a picture fill of a chart area, nor its shadow.
+        // F-Office does not draw the shadow of a chart area.
         let mut extra_warnings = Warnings::new();
         if area.shadow().is_some() {
             extra_warnings.push(DrawingMlWarning::FeatureNotSupported {
                 feature: DrawingMlFeature::Shadow,
             });
         }
-        extra_warnings.extend(
-            picture_fill_warning(doc, area_props),
-            std::convert::identity,
-        );
         let area = ElementLook {
             look: Warned::new(area, warnings),
             source: ElementSource::Props(area_props),
@@ -8067,6 +8067,8 @@ impl Part {
                 unit_label: axis_text.unit_label,
                 draw_unit_labels: false,
                 plot_area_look: box_look_when(axis_lines, plot_area_look),
+                plot_area_picture: None,
+                area_picture: None,
                 legend_box_look: box_look_when(axis_lines, legend.box_look),
                 series_outlines: resolved.series_outlines,
                 series_shadows: resolved.series_shadows,
@@ -11425,6 +11427,8 @@ impl Columns {
             unit_label: None,
             draw_unit_labels: false,
             plot_area_look: None,
+            plot_area_picture: None,
+            area_picture: None,
             legend_box_look: None,
             series_outlines: Vec::new(),
             series_shadows: Vec::new(),
@@ -11451,6 +11455,7 @@ mod date_axis;
 mod error_bars;
 mod label_format;
 mod of_pie;
+pub(crate) mod picture_fill;
 mod pie;
 mod radar;
 mod trendlines;
@@ -11458,6 +11463,7 @@ pub(crate) mod user_shapes;
 
 pub use bubble::{BubbleGroup, BubbleSizeRepresents};
 pub use of_pie::{OfPieGroup, OfPieSplit, OfPieType};
+pub use picture_fill::PictureFill;
 pub use radar::{RadarGroup, RadarStyle};
 
 pub(crate) use columns_3d::{

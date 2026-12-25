@@ -2064,10 +2064,12 @@ fn charts<'a>(
             let saved_colors = override_theme
                 .as_ref()
                 .map(|ovr| std::mem::replace(&mut reading.colors, ovr.shapes.colors));
+            let mut fills = (None, None);
             let chart = parts::read_with(&doc, (&name, root), reading, |reader, space| {
+                fills = chart::picture_fill::read(reader, space);
                 chart::read(reader, space, rules)
             });
-            let part = chart
+            let mut part = chart
                 .inspect_err(|&reason| {
                     reading.warnings.push(warnings::skipped(
                         Drawing::Chart,
@@ -2076,6 +2078,9 @@ fn charts<'a>(
                     ));
                 })
                 .ok();
+            if let Some(part) = &mut part {
+                give_picture_fills(package, image_loader, &name, (fills, part), reading);
+            }
             let shape_theme = override_theme
                 .as_ref()
                 .map_or(&theme.shapes, |ovr| &ovr.shapes);
@@ -2108,6 +2113,39 @@ fn charts<'a>(
             chart::Found::default()
         }
     }
+}
+
+/// Gives the chart `part` of the chart part `chart` the picture fills `fills` of its plot area and
+/// its frame, with the images that the chart part's relationships name.
+fn give_picture_fills(
+    package: &Package,
+    image_loader: &Arc<PackageImageLoader>,
+    chart: &str,
+    ((mut plot, mut area), part): (chart::picture_fill::Fills, &mut chart::Part),
+    reading: &mut Reading<'_>,
+) {
+    if plot.is_none() && area.is_none() {
+        return;
+    }
+    let Ok(relationships) = parts::relationships(package, chart, reading.warnings) else {
+        return;
+    };
+    let inks = reading.settings.ink_conversion();
+    let part_images = (chart, relationships);
+    let mut find = images(
+        package,
+        image_loader,
+        part_images,
+        inks,
+        reading.metafiles,
+        reading.warnings,
+    );
+    for fill in [&mut plot, &mut area].into_iter().flatten() {
+        let image = find(fill.embed());
+        fill.give_image(image);
+    }
+    part.columns.plot_area_picture = plot;
+    part.columns.area_picture = area;
 }
 
 /// Reads a chart part's `themeOverride` relationship (`word/theme/themeOverride*.xml`,

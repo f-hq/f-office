@@ -1127,6 +1127,8 @@ pub(super) fn radial_part(
             unit_label: None,
             draw_unit_labels: false,
             plot_area_look: None,
+            plot_area_picture: None,
+            area_picture: None,
             legend_box_look: style_look
                 .then_some(legend.box_look)
                 .flatten()

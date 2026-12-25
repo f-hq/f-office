@@ -26,7 +26,7 @@ use crate::warnings::{Drawing, Reason};
 
 mod natural;
 
-pub(crate) use natural::{bullet_natural_size, scale_to_original};
+pub(crate) use natural::{bullet_natural_size, scale_to_original, tile_size};
 
 /// Whether a package media part path carries an `.svg` or `.svgz` file extension.
 pub(crate) fn is_svg_part(path: &str) -> bool {
@@ -482,6 +482,13 @@ impl Picture {
         fill: NodeId,
         (width, height): (Length, Length),
     ) -> Option<Self> {
+        let (picture, insets) = Self::of_fill(reader, fill)?;
+        picture.stretched_in((width, height), insets)
+    }
+
+    /// The picture of the fill `fill` (`a:blipFill`) with its crop, in no frame yet, and the
+    /// insets of its fill rectangle. `None` without an embedded image.
+    pub(crate) fn of_fill(reader: &mut PartReader, fill: NodeId) -> Option<(Self, Edges<i64>)> {
         let doc = reader.doc;
         let blip = doc.child(fill, A, "blip")?;
         let embed = doc.attribute(blip, Some(R), "embed")?;
@@ -491,6 +498,18 @@ impl Picture {
             doc.child(fill, A, "stretch")
                 .and_then(|stretch| doc.child(stretch, A, "fillRect")),
         );
+        let picture = Self::new(reader.part(), embed, Edges::default(), crop);
+        Some((picture.with_blip(reader, blip), insets))
+    }
+
+    /// The picture stretched over the fill rectangle with the insets `insets` in a box of
+    /// `width` by `height`, as [`Self::from_fill`] says.
+    pub(crate) fn stretched_in(
+        &self,
+        (width, height): (Length, Length),
+        insets: Edges<i64>,
+    ) -> Option<Self> {
+        let crop = self.crop;
         let (left, width, crop_left, crop_right) =
             stretched(width, (insets.left, insets.right), (crop.left, crop.right))?;
         let (top, height, crop_top, crop_bottom) =
@@ -501,8 +520,14 @@ impl Picture {
             right: crop_right,
             bottom: crop_bottom,
         };
-        let frame = Edges::placed(left, top, width, height)?;
-        Some(Self::new(reader.part(), embed, frame, crop).with_blip(reader, blip))
+        Some(Self {
+            left,
+            top,
+            width,
+            height,
+            crop,
+            ..self.clone()
+        })
     }
 
     /// The image item of the picture when the drawing's box has its top left corner at `x` and

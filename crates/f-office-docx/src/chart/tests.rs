@@ -1189,14 +1189,8 @@ fn warns_of_the_fills_of_a_chart_that_it_does_not_draw() {
     };
     let solid = r#"<a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>"#;
     let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="D9D9D9"/></a:gs></a:gsLst></a:gradFill>"#;
-    let picture = "<a:blipFill><a:blip/></a:blipFill>";
     let ln = |fill: &str| format!(r#"<a:ln w="9525">{fill}</a:ln>"#);
     assert_eq!(kinds(solid, &ln(solid)), []);
-    // The chart area draws no picture fill.
-    assert_eq!(
-        kinds(picture, &ln(solid)),
-        [("drawingml-picture-fill-not-supported", 1)]
-    );
     assert_eq!(
         kinds(gradient, &ln(solid)),
         [("drawingml-gradient-fill-not-supported", 1)]
