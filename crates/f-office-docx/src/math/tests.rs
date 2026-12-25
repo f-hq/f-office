@@ -4791,8 +4791,8 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
 
 #[test]
 fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
-    // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size` so
-    // `RunProps::joins` still merges non-italic math and `<m:nor/>` runs.
+    // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size` while keeping
+    // distinct `math` flags so `RunProps::joins` does not merge `<m:nor/>` with math runs.
     let pair = runs(
         r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>b</m:t></m:r>"#,
     );
@@ -4802,7 +4802,7 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
         Some(&crate::props::MathSpaceSize::HalfPoints(28))
     );
     assert_eq!(pair[0].props.math_space_size, pair[1].props.math_space_size);
-    assert!(pair[0].props.joins(&pair[1].props));
+    assert!(!pair[0].props.joins(&pair[1].props));
 
     // 2. Leading `<m:r><w:sym .../></m:r>` sets the equation's outermost size.
     let sym = runs(

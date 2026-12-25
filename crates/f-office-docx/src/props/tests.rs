@@ -2810,7 +2810,7 @@ fn each_enumeration_table_holds_each_name_of_its_type() {
 }
 
 #[test]
-fn equation_runs_join_only_within_equations_and_unless_one_asks_for_italic() {
+fn equation_runs_do_not_join_normal_text_runs() {
     let math = RunProps {
         math: Some(true),
         ..RunProps::default()
@@ -2820,9 +2820,11 @@ fn equation_runs_join_only_within_equations_and_unless_one_asks_for_italic() {
         ..RunProps::default()
     };
     let plain = RunProps::default();
-    assert!(math.joins(&normal_math) && normal_math.joins(&math));
+    assert!(!math.joins(&normal_math) && !normal_math.joins(&math));
     assert!(!math.joins(&plain) && !plain.joins(&math));
     assert!(!normal_math.joins(&plain) && !plain.joins(&normal_math));
+    assert!(math.joins(&math.clone()));
+    assert!(normal_math.joins(&normal_math.clone()));
     let italic = |props: &RunProps| RunProps {
         italic: Some(true),
         ..props.clone()
