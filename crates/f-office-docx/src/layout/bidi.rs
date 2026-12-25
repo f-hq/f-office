@@ -138,6 +138,29 @@ impl ExplicitSpans {
     }
 }
 
+fn step_explicit_stack(
+    stack: &mut Vec<Option<crate::body::BidiControl>>,
+    piece: &Piece,
+    para_rtl: bool,
+) -> (bool, bool, bool, Option<char>) {
+    use crate::body::BidiControl;
+    let (ctrl, emit, is_pdf) = match piece {
+        Piece::Bidi(BidiControl::Pdf) => {
+            let popped = stack.pop().flatten();
+            (popped, popped.map(|_| BidiControl::Pdf.ch()), true)
+        }
+        Piece::Bidi(ctrl) => {
+            let active = (!(para_rtl && *ctrl == BidiControl::Rlo)).then_some(*ctrl);
+            stack.push(active);
+            (active, active.map(BidiControl::ch), false)
+        }
+        _ => (stack.iter().rev().flatten().next().copied(), None, false),
+    };
+    let in_override = matches!(ctrl, Some(BidiControl::Lro | BidiControl::Rlo));
+    let in_dir_rtl = !is_pdf && ctrl == Some(BidiControl::Rle);
+    (ctrl.is_some(), in_override, in_dir_rtl, emit)
+}
+
 /// Computes explicit `<w:dir>` / `<w:bdo>` span flags for each piece of a line.
 /// Inside a right-to-left paragraph (`para_rtl`), `<w:bdo w:val="rtl">` is ignored to match Word.
 fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSpans {
@@ -148,34 +171,11 @@ fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSp
     let mut in_dir_rtl = Vec::with_capacity(placed.len());
     let mut emit = Vec::with_capacity(placed.len());
     for p in placed {
-        match p.piece {
-            Piece::Bidi(BidiControl::Pdf) => {
-                let popped = stack.pop().flatten();
-                emit.push(popped.map(|_| BidiControl::Pdf.ch()));
-                in_explicit.push(popped.is_some());
-                in_override.push(matches!(popped, Some(BidiControl::Lro | BidiControl::Rlo)));
-                in_dir_rtl.push(false);
-            }
-            Piece::Bidi(ctrl) => {
-                let active = if para_rtl && ctrl == BidiControl::Rlo {
-                    None
-                } else {
-                    Some(ctrl)
-                };
-                stack.push(active);
-                emit.push(active.map(BidiControl::ch));
-                in_explicit.push(active.is_some());
-                in_override.push(matches!(active, Some(BidiControl::Lro | BidiControl::Rlo)));
-                in_dir_rtl.push(active == Some(BidiControl::Rle));
-            }
-            _ => {
-                let top = stack.iter().rev().flatten().next().copied();
-                emit.push(None);
-                in_explicit.push(top.is_some());
-                in_override.push(matches!(top, Some(BidiControl::Lro | BidiControl::Rlo)));
-                in_dir_rtl.push(top == Some(BidiControl::Rle));
-            }
-        }
+        let (exp, ovr, dir_r, ch) = step_explicit_stack(&mut stack, &p.piece, para_rtl);
+        in_explicit.push(exp);
+        in_override.push(ovr);
+        in_dir_rtl.push(dir_r);
+        emit.push(ch);
     }
     let unclosed_rtl = !matches!(placed.first().map(|p| p.piece), Some(Piece::Bidi(_)))
         && matches!(
@@ -436,6 +436,53 @@ fn embedding(before: Option<&Piece>, here: &Piece) -> Option<char> {
 /// two neighbours ([`parted`]), for an embedding character ([`embedding`]), and for a
 /// trailing right-to-left mark when `followed_by_rtl` says a right-to-left letter opens the
 /// next wrapped line.
+fn push_mark(text: &mut String, pieces: &mut Vec<Option<usize>>, ch: char) {
+    text.push(ch);
+    pieces.push(None);
+}
+
+fn push_implicit_marks(
+    (all, index): (&[crate::lines::Placed], usize),
+    (before, here): (Option<(&Piece, Stand)>, (&Piece, Stand)),
+    (rtl, unit): (bool, bool),
+    (arabic, unit_open): (&mut bool, &mut bool),
+    (text, pieces): (&mut String, &mut Vec<Option<usize>>),
+) {
+    if before.is_some_and(|prev| parted(prev, here)) {
+        push_mark(text, pieces, right_mark(*arabic));
+    }
+    if let Some(mark) = embedding(before.map(|(piece, _)| piece), here.0).filter(|_| !rtl) {
+        push_mark(text, pieces, mark);
+    }
+    // In a right-to-left paragraph, a left-to-right unit is a left-to-right embedding: it
+    // has the order that a left-to-right paragraph gives it.
+    if rtl && unit != *unit_open {
+        push_mark(text, pieces, if unit { '\u{202A}' } else { '\u{202C}' });
+        *unit_open = unit;
+    }
+    // A sequence of runs with `w:rtl` whose first number has no letter before it starts
+    // as after an Arabic letter, when the bidi language of the number's run says so.
+    let first = before.and_then(|(piece, _)| run_rtl(piece)) != Some(true);
+    if first && starts_arabic(all.get(index..).unwrap_or_default()) {
+        push_mark(text, pieces, ARABIC_LETTER_MARK);
+        *arabic = true;
+    }
+}
+
+/// Word treats East Asian strong-LTR characters inside `<w:dir w:val="rtl">` as Arabic
+/// number class (`AN`), keeping each word/run together while reordering chunks RTL.
+fn explicit_ordering_char(raw_ch: char, in_dir_rtl: bool, stand: Stand) -> char {
+    if in_dir_rtl
+        && stand == Stand::Own
+        && CharacterClass::EastAsianFont.contains(raw_ch)
+        && bidi_class(raw_ch) == BidiClass::L
+    {
+        '\u{0660}'
+    } else {
+        raw_ch
+    }
+}
+
 fn ordering(
     all: &[crate::lines::Placed],
     rtl: bool,
@@ -453,64 +500,34 @@ fn ordering(
         if matches!(placed.piece, Piece::Bidi(_)) {
             if let Some(ch) = explicit.emit.get(index).copied().flatten() {
                 if rtl && unit_open {
-                    text.push('\u{202C}');
-                    pieces.push(None);
+                    push_mark(&mut text, &mut pieces, '\u{202C}');
                     unit_open = false;
                 }
-                text.push(ch);
-                pieces.push(None);
+                push_mark(&mut text, &mut pieces, ch);
             }
             continue;
         }
         let in_explicit = explicit.in_explicit.get(index).copied().unwrap_or(false);
         let here = (&placed.piece, stand);
-        if !in_explicit && before.is_some_and(|before| parted(before, here)) {
-            text.push(right_mark(arabic));
-            pieces.push(None);
-        }
         if !in_explicit {
-            let mark = embedding(before.map(|(piece, _)| piece), &placed.piece);
-            if let Some(mark) = mark.filter(|_| !rtl) {
-                text.push(mark);
-                pieces.push(None);
-            }
-        }
-        // In a right-to-left paragraph, a left-to-right unit is a left-to-right embedding: it
-        // has the order that a left-to-right paragraph gives it.
-        let unit = !in_explicit && units.get(index).copied().unwrap_or(false);
-        if rtl && unit != unit_open {
-            text.push(if unit { '\u{202A}' } else { '\u{202C}' });
-            pieces.push(None);
-            unit_open = unit;
-        }
-        // A sequence of runs with `w:rtl` whose first number has no letter before it starts
-        // as after an Arabic letter, when the bidi language of the number's run says so.
-        let first = before.and_then(|(piece, _)| run_rtl(piece)) != Some(true);
-        if !in_explicit && first && starts_arabic(all.get(index..).unwrap_or_default()) {
-            text.push(ARABIC_LETTER_MARK);
-            pieces.push(None);
-            arabic = true;
+            let unit = units.get(index).copied().unwrap_or(false);
+            push_implicit_marks(
+                (all, index),
+                (before, here),
+                (rtl, unit),
+                (&mut arabic, &mut unit_open),
+                (&mut text, &mut pieces),
+            );
         }
         let raw_ch = stand.char_of(&placed.piece, arabic);
-        // Word treats East Asian strong-LTR characters inside `<w:dir w:val="rtl">` as Arabic
-        // number class (`AN`), keeping each word/run together while reordering chunks RTL.
-        let ch = if explicit.in_dir_rtl.get(index).copied().unwrap_or(false)
-            && stand == Stand::Own
-            && CharacterClass::EastAsianFont.contains(raw_ch)
-            && bidi_class(raw_ch) == BidiClass::L
-        {
-            '\u{0660}'
-        } else {
-            raw_ch
-        };
+        let in_dir_rtl = explicit.in_dir_rtl.get(index).copied().unwrap_or(false);
         arabic = arabic_after(arabic, raw_ch);
-        text.push(ch);
+        text.push(explicit_ordering_char(raw_ch, in_dir_rtl, stand));
         pieces.push(Some(index));
         before = Some(here);
     }
     if followed_by_rtl {
-        text.push('\u{200F}');
-        pieces.push(None);
+        push_mark(&mut text, &mut pieces, '\u{200F}');
     }
     (text, pieces)
 }
@@ -742,6 +759,59 @@ fn reordered_written_end_spaces(
     }
 }
 
+fn apply_visual_order(
+    line: &Line,
+    order: Vec<usize>,
+    content: usize,
+    mirrors: &[bool],
+) -> (Line, Vec<usize>) {
+    let order: Vec<usize> = order
+        .into_iter()
+        .chain(content..line.placed.len())
+        .collect();
+    let mut x = line.placed.first().map_or(Length::ZERO, |p| p.x);
+    let mut placed = Vec::with_capacity(line.placed.len());
+    for &index in &order {
+        let Some(mut piece) = line.placed.get(index).copied() else {
+            continue;
+        };
+        if mirrors.get(index) == Some(&true) {
+            mirror_bracket(&mut piece.piece);
+        }
+        piece.x = x;
+        x += piece.advance;
+        placed.push(piece);
+    }
+    let written_end_spaces =
+        reordered_written_end_spaces(&placed, &order, content, line.written_end_spaces);
+    // Kept logical end spaces that stay past the last non-space glyph remain written text.
+    let reordered = Line {
+        placed,
+        written_end_spaces,
+        wraps_into_rtl_letter: false,
+        ..line.clone()
+    };
+    (reordered, order)
+}
+
+fn mirrored_in_place(line: &Line, mirrors: &[bool]) -> Cow<'_, Line> {
+    if !mirrors.contains(&true) {
+        return Cow::Borrowed(line);
+    }
+    let mut placed = line.placed.clone();
+    for (piece, _) in placed
+        .iter_mut()
+        .zip(mirrors)
+        .filter(|(_, mirror)| **mirror)
+    {
+        mirror_bracket(&mut piece.piece);
+    }
+    Cow::Owned(Line {
+        placed,
+        ..line.clone()
+    })
+}
+
 /// The pieces of [`visual`] and their directions.
 fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
     let has_bidi = line
@@ -756,18 +826,13 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     if !rtl && !line.placed.iter().any(|p| turns(&p.piece)) {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());
     }
-    let full_explicit = if has_bidi {
-        Some(explicit_spans(&line.placed, rtl))
-    } else {
-        None
-    };
-    let unclosed_rtl = !rtl && full_explicit.as_ref().is_some_and(|e| e.unclosed_rtl);
-    let trailing = if unclosed_rtl {
-        0
-    } else {
-        trailing_spaces(line)
-    };
-    let content = line.placed.len() - trailing;
+    let unclosed_rtl = !rtl && has_bidi && explicit_spans(&line.placed, false).unclosed_rtl;
+    let content = line.placed.len()
+        - if unclosed_rtl {
+            0
+        } else {
+            trailing_spaces(line)
+        };
     let pieces = line.placed.get(..content).unwrap_or_default();
     let explicit = if has_bidi {
         explicit_spans(pieces, rtl)
@@ -788,8 +853,7 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
         &explicit,
         (!rtl && line.wraps_into_rtl_letter) || unclosed_rtl,
     );
-    let base = if rtl { Level::rtl() } else { Level::ltr() };
-    let info = BidiInfo::new(&text, Some(base));
+    let info = BidiInfo::new(&text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
     let Some(paragraph) = info.paragraphs.first() else {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());
     };
@@ -803,15 +867,16 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
         })
         .collect();
     let order: Vec<usize> = visual.iter().map(|&(piece, _)| piece).collect();
+    let tail = content..line.placed.len();
     let directions: Vec<bool> = visual
         .iter()
         .map(|&(_, level)| level % 2 == 1)
-        .chain((content..line.placed.len()).map(|_| false))
+        .chain(tail.clone().map(|_| false))
         .collect();
     let visual_levels: Vec<u8> = visual
         .iter()
         .map(|&(_, level)| level)
-        .chain((content..line.placed.len()).map(|_| 0))
+        .chain(tail.map(|_| 0))
         .collect();
     let visual_rtl: Vec<(usize, bool)> = visual
         .iter()
@@ -819,58 +884,15 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
         .collect();
     let mirrors = unit_mirrors(pieces, &units, &explicit.in_override, &visual_rtl);
     if !has_bidi && order.iter().enumerate().all(|(i, &j)| i == j) {
-        if !mirrors.contains(&true) {
-            return (Cow::Borrowed(line), directions, visual_levels, Vec::new());
-        }
-        let mut placed = line.placed.clone();
-        for (piece, _) in placed
-            .iter_mut()
-            .zip(&mirrors)
-            .filter(|(_, mirror)| **mirror)
-        {
-            mirror_bracket(&mut piece.piece);
-        }
         return (
-            Cow::Owned(Line {
-                placed,
-                ..line.clone()
-            }),
+            mirrored_in_place(line, &mirrors),
             directions,
             visual_levels,
             Vec::new(),
         );
     }
-    let order: Vec<usize> = order
-        .into_iter()
-        .chain(content..line.placed.len())
-        .collect();
-    let mut x = line.placed.first().map_or(Length::ZERO, |p| p.x);
-    let mut placed = Vec::with_capacity(line.placed.len());
-    for &index in &order {
-        let Some(mut piece) = line.placed.get(index).copied() else {
-            continue;
-        };
-        if mirrors.get(index) == Some(&true) {
-            mirror_bracket(&mut piece.piece);
-        }
-        piece.x = x;
-        x += piece.advance;
-        placed.push(piece);
-    }
-    let written_end_spaces =
-        reordered_written_end_spaces(&placed, &order, content, line.written_end_spaces);
-    (
-        // Kept logical end spaces that stay past the last non-space glyph remain written text.
-        Cow::Owned(Line {
-            placed,
-            written_end_spaces,
-            wraps_into_rtl_letter: false,
-            ..line.clone()
-        }),
-        directions,
-        visual_levels,
-        order,
-    )
+    let (reordered, order) = apply_visual_order(line, order, content, &mirrors);
+    (Cow::Owned(reordered), directions, visual_levels, order)
 }
 
 #[cfg(test)]
