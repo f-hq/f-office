@@ -1537,10 +1537,10 @@ fn text_path_shape_type(
 ) -> String {
     let formulas: String = formulas
         .iter()
-        .map(|eqn| format!(r#"<v:f eqn="{eqn}"/>"#))
+        .flat_map(|eqn| [r#"<v:f eqn=""#, eqn, r#""/>"#])
         .collect();
     format!(
-        r##"<v:shapetype id="_x0000_t{spt}" coordsize="21600,21600" o:spt="{spt}" adj="{adj}" path="{path}"><v:formulas>{formulas}</v:formulas><v:path textpathok="t"/><v:textpath on="t" fitshape="t"/><v:handles><v:h {handle}/></v:handles></v:shapetype>"##
+        r#"<v:shapetype id="_x0000_t{spt}" coordsize="21600,21600" o:spt="{spt}" adj="{adj}" path="{path}"><v:formulas>{formulas}</v:formulas><v:path textpathok="t"/><v:textpath on="t" fitshape="t"/><v:handles><v:h {handle}/></v:handles></v:shapetype>"#
     )
 }
 
@@ -1549,7 +1549,7 @@ fn reads_the_rails_and_looks_of_wordart_from_its_shape_type_and_text_path() {
     let shape_type = text_path_shape_type(
         (172, 12_000, "m0@0l21600,m,21600l21600@1e"),
         SLANT_FORMULAS,
-        r##"position="topLeft,#0" yrange="0,15429""##,
+        r#"position="topLeft,#0" yrange="0,15429""#,
     );
     let doc = parse(&format!(
         r##"{shape_type}<v:shape type="#_x0000_t172" adj="20000" style="position:absolute;width:216pt;height:216pt" fillcolor="black" strokecolor="red" strokeweight="2pt"><v:textpath style="font-family:&quot;Arial Black&quot;;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" trim="t" string="A&#xA;B"/></v:shape>"##
@@ -1595,7 +1595,7 @@ fn reads_the_rails_of_slant_down_held_by_its_handle() {
     let shape_type = text_path_shape_type(
         (173, 9_600, "m,l21600@1m,@0l21600,21600e"),
         SLANT_FORMULAS,
-        r##"position="topLeft,#0" yrange="6171,21600""##,
+        r#"position="topLeft,#0" yrange="6171,21600""#,
     );
     let rails = |adjust: &str| {
         let doc = parse(&format!(

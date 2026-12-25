@@ -104,7 +104,21 @@ fn takes_pair_kerning_and_ligatures_from_the_font_store() {
         kerning(KerningTable::KernTable),
         db.kerning_from(carlito, glyph('A'), glyph('V'), KerningSource::KernTable)
     );
-    // A face without a `kern` table, or with a small one, kerns by it as by the `kern` table.
+    let fi = [glyph('f'), glyph('i')];
+    let joined = choice.ligatures(carlito, &fi);
+    assert_eq!(joined, db.ligatures(carlito, &fi));
+    assert_eq!(joined.len(), 1);
+}
+
+#[test]
+fn kerns_by_a_small_kern_table_as_by_the_kern_table() {
+    let mut db = FontDb::new();
+    let carlito = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let environment = FontEnvironment::default();
+    let choice = FontChoice::new(&db, &environment, &with_line(HelveticaLine::TwelveTenthsEm));
+    let glyph = |ch| choice.glyph(carlito, ch).unwrap();
+    let kerning = |table| choice.kerning(carlito, glyph('A'), glyph('V'), table);
+    // Carlito's `kern` table, if it has one, is small, so it kerns by it as by the `kern` table.
     assert!(
         db.kern_table_bytes(carlito)
             .is_none_or(|bytes| u16::try_from(bytes).is_ok())
@@ -113,10 +127,6 @@ fn takes_pair_kerning_and_ligatures_from_the_font_store() {
         kerning(KerningTable::SmallKernTable),
         kerning(KerningTable::KernTable)
     );
-    let fi = [glyph('f'), glyph('i')];
-    let joined = choice.ligatures(carlito, &fi);
-    assert_eq!(joined, db.ligatures(carlito, &fi));
-    assert_eq!(joined.len(), 1);
 }
 
 #[test]
