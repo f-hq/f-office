@@ -3,7 +3,7 @@
 
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
 use f_office_units::{Edges, Length, lowest_terms};
-use f_office_vml::shape_type::TextRect;
+use f_office_vml::shape_type::{COORDINATES, TextRect};
 use f_office_warnings::Name;
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
@@ -389,21 +389,100 @@ impl CellLayout {
     }
 }
 
-/// A line of text that a VML shape draws to fill its box (a `v:textpath` in a shape of the type
-/// 136, plain text), as a watermark is drawn.
+/// The text of a VML shape whose shape type has a text path (`v:textpath`), the text of
+/// `WordArt` or of a watermark: its rows fill the shape's box, or the band between the two rails
+/// of the shape type's path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextPath {
-    /// The text.
+    /// The text, with its rows split by line feeds.
     pub string: String,
     /// The family of the face.
     pub face: f_office_fonts::FamilyName,
+    /// The style of the family's face that the letters take (`font-weight` and `font-style`).
+    pub style: f_office_fonts::FaceStyle,
+    /// Whether the letters move by the kerning of the pairs of the face's `kern` table
+    /// (`v-text-kern`).
+    pub kern: bool,
+    /// How each row lies across the block of rows (`v-text-align`).
+    pub align: TextPathAlign,
+    /// What of the rows fills the band between the rails.
+    pub fit: TextPathFit,
+    /// The rails between which the block of rows lies.
+    pub rails: TextPathRails,
+    /// Whether the letters are filled.
+    pub filled: bool,
     /// The color of the letters' fill.
     pub color: f_office_paint::Rgb,
     /// The opacity of the letters' fill, in Word's steps of it.
     pub opacity: f_office_paint::Opacity,
+    /// The color and width of the line that strokes the letters, or `None` for no line.
+    pub line: Option<(f_office_paint::Rgb, Length)>,
     /// How far the line is turned clockwise about the center of the box, in DrawingML's unit,
     /// 60,000ths of a degree.
     pub rotation: i64,
+}
+
+/// How each row of a text path lies across the block of its rows, the width of its widest row
+/// (`v-text-align` of the text path's style).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextPathAlign {
+    /// In the middle (`center`, the default).
+    #[default]
+    Center,
+    /// At the left (`left`).
+    Left,
+    /// At the right (`right`).
+    Right,
+    /// Stretched across the whole width (`stretch-justify`).
+    Stretch,
+    /// Across the whole width, with an equal share of the missing width between each two
+    /// letters (`letter-justify`).
+    LetterJustify,
+    /// Across the whole width, with an equal share of the missing width at each space
+    /// (`justify`).
+    WordJustify,
+}
+
+/// What of the rows of a text path fills the band between its rails (`trim` of the text path).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextPathFit {
+    /// The letters' advances fill the width and the em the height, as a watermark fills its
+    /// box (no `trim`).
+    #[default]
+    Em,
+    /// The box of the letters' ink fills the band (`trim`).
+    Ink,
+}
+
+/// The two rails of a text path: the lines of its shape type's path between which the block of
+/// its rows lies, each from its left end to its right end, in the units of the shape's
+/// coordinate space, which spans `size` across and down.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPathRails {
+    /// The top rail.
+    pub top: [[i64; 2]; 2],
+    /// The bottom rail.
+    pub bottom: [[i64; 2]; 2],
+    /// The coordinate space's width and height.
+    pub size: [i64; 2],
+}
+
+impl TextPathRails {
+    /// The rails of a shape's whole box: its top edge and its bottom edge, in the default
+    /// coordinate space of a VML shape.
+    pub const BOX: Self = Self {
+        top: [[0, 0], [COORDINATES, 0]],
+        bottom: [[0, COORDINATES], [COORDINATES, COORDINATES]],
+        size: [COORDINATES, COORDINATES],
+    };
+
+    /// The rails `top` and `bottom` in a coordinate space of `size`.
+    pub(crate) const fn new(top: [[i64; 2]; 2], bottom: [[i64; 2]; 2], size: [i64; 2]) -> Self {
+        Self { top, bottom, size }
+    }
 }
 
 impl Floating {

@@ -4581,6 +4581,22 @@ pub const VML_ALIGNED_PIXELS_PER_INCH: i64 = 96;
 /// - status: measured
 pub const VML_TEXT_PATH_ALPHA_STEPS: i64 = 255;
 
+/// How much further the box of the ink of a VML text path's letters reaches to the right of
+/// each row and below the lowest letter, when the path fits its letters' ink to the band between
+/// its rails (`trim` on).
+///
+/// - unit: font units
+/// - status: measured
+pub const VML_TEXT_PATH_INK_PAD: i64 = 1;
+
+/// The parts of a font unit in which a VML text path counts the box of its letters' ink: a
+/// quadratic curve raised to its cubic curve has its control points two thirds of the way from
+/// each end to the quadratic curve's control point, on whole thirds of a font unit.
+///
+/// - unit: parts per font unit
+/// - status: specified
+pub const VML_TEXT_PATH_THIRDS: i64 = 3;
+
 /// The steps of a millimeter in which a target under `WmfForm::ScreenForm` holds the own size
 /// of the WMF file of a VML picture, inline or floating, rounded down, before it rounds that size
 /// to whole pixels of the screen, and the origin of the bounding box of the WMF file of a

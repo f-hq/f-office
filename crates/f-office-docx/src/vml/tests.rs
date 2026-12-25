@@ -4,7 +4,10 @@ use super::{
 };
 use crate::body::{Content, HorizontalRule, RuleAlign, RuleWidth};
 use crate::enumerations::assert_names;
-use crate::floating::{Floating, PageArea, Position, Relative, Wrap, WrapSides};
+use crate::floating::{
+    Floating, PageArea, Position, Relative, TextPathAlign, TextPathFit, TextPathRails, Wrap,
+    WrapSides,
+};
 use crate::ns::{O, R, V, W, W10};
 use crate::picture::turn;
 use crate::props::Align;
@@ -1520,6 +1523,123 @@ fn reads_no_line_of_text_from_a_shape_of_another_type() {
         PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
     let floating = read_floating(&mut reader, doc.root().unwrap()).unwrap();
     assert_eq!(floating.text_path, None);
+}
+
+#[test]
+fn reads_the_rails_and_looks_of_wordart_from_its_shape_type_and_text_path() {
+    let shape_type = concat!(
+        r#"<v:shapetype id="_x0000_t172" coordsize="21600,21600" o:spt="172" adj="12000" path="m0@0l21600,m,21600l21600@1e">"#,
+        r#"<v:formulas><v:f eqn="val #0"/><v:f eqn="sum 21600 0 #0"/></v:formulas>"#,
+        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
+        r##"<v:handles><v:h position="topLeft,#0" yrange="0,15429"/></v:handles></v:shapetype>"##,
+    );
+    let doc = parse(&format!(
+        r##"{shape_type}<v:shape type="#_x0000_t172" adj="20000" style="position:absolute;width:216pt;height:216pt" fillcolor="black" strokecolor="red" strokeweight="2pt"><v:textpath style="font-family:&quot;Arial Black&quot;;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" trim="t" string="A&#xA;B"/></v:shape>"##
+    ));
+    let mut reader =
+        PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+    let path = read_floating(&mut reader, doc.root().unwrap())
+        .and_then(|floating| floating.text_path)
+        .unwrap();
+    // The handle holds the adjust value of 20000 at 15429: the top rail falls from 15429 at
+    // the left to 0, and the bottom one from 21600 to 6171.
+    assert_eq!(
+        path.rails,
+        TextPathRails::new(
+            [[0, 15_429], [21_600, 0]],
+            [[0, 21_600], [21_600, 6_171]],
+            [21_600, 21_600]
+        )
+    );
+    let red = Rgb { r: 255, g: 0, b: 0 };
+    assert_eq!(
+        (
+            path.string.as_str(),
+            path.face.as_str(),
+            (path.style, path.kern),
+            (path.align, path.fit),
+            (path.filled, path.color),
+            path.line,
+        ),
+        (
+            "A\nB",
+            "Arial Black",
+            (f_office_fonts::FaceStyle::BoldItalic, true),
+            (TextPathAlign::LetterJustify, TextPathFit::Ink),
+            (true, Rgb::BLACK),
+            Some((red, points(2_000))),
+        )
+    );
+}
+
+#[test]
+fn reads_the_rails_of_slant_down_held_by_its_handle() {
+    let shape_type = concat!(
+        r#"<v:shapetype id="_x0000_t173" coordsize="21600,21600" o:spt="173" adj="9600" path="m,l21600@1m,@0l21600,21600e">"#,
+        r#"<v:formulas><v:f eqn="val #0"/><v:f eqn="sum 21600 0 #0"/></v:formulas>"#,
+        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
+        r##"<v:handles><v:h position="topLeft,#0" yrange="6171,21600"/></v:handles></v:shapetype>"##,
+    );
+    let rails = |adjust: &str| {
+        let doc = parse(&format!(
+            r##"{shape_type}<v:shape type="#_x0000_t173" {adjust} style="position:absolute;width:100pt;height:50pt"><v:textpath style="font-family:Arial" string="A"/></v:shape>"##
+        ));
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        read_floating(&mut reader, doc.root().unwrap())
+            .and_then(|floating| floating.text_path)
+            .map(|path| path.rails)
+    };
+    let slant = |left: i64| {
+        Some(TextPathRails::new(
+            [[0, 0], [21_600, 21_600 - left]],
+            [[0, left], [21_600, 21_600]],
+            [21_600, 21_600],
+        ))
+    };
+    assert_eq!(rails(""), slant(9_600));
+    assert_eq!(rails(r#"adj="3000""#), slant(6_171));
+}
+
+#[test]
+fn reads_the_rails_of_plain_text_from_its_formulas_and_handle() {
+    let shape_type = concat!(
+        r#"<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">"#,
+        r#"<v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/>"#,
+        r#"<v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/>"#,
+        r#"<v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/></v:formulas>"#,
+        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
+        r##"<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles></v:shapetype>"##,
+    );
+    let rails = |adjust: &str, text_path: &str| {
+        let doc = parse(&format!(
+            r##"{shape_type}<v:shape type="#_x0000_t136" {adjust} style="position:absolute;width:100pt;height:50pt" filled="f"><v:textpath style="font-family:Arial" string="A" {text_path}/></v:shape>"##
+        ));
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        read_floating(&mut reader, doc.root().unwrap())
+            .and_then(|floating| floating.text_path)
+            .map(|path| (path.rails, path.filled, path.line, path.fit))
+    };
+    let hairline = Some((Rgb::BLACK, crate::params::VML_STROKE_WEIGHT));
+    // The default adjust value fills the whole box.
+    assert_eq!(
+        rails("", ""),
+        Some((TextPathRails::BOX, false, hairline, TextPathFit::Em))
+    );
+    // The handle holds 20000 at 14971: the top rail ends at 13258 and the bottom one starts at
+    // 8342.
+    let held = TextPathRails::new(
+        [[0, 0], [13_258, 0]],
+        [[8_342, 21_600], [21_600, 21_600]],
+        [21_600, 21_600],
+    );
+    assert_eq!(
+        rails(r#"adj="20000""#, ""),
+        Some((held, false, hairline, TextPathFit::Em))
+    );
+    // A text path turned off draws no text.
+    assert_eq!(rails("", r#"on="f""#), None);
 }
 
 #[test]

@@ -354,6 +354,8 @@ pub(crate) struct ShapeProps {
     /// `WordArt` text (`gtextUNICODE`, complex `OPID 0x00C0`) and font (`gtextFont`, `OPID 0x00C5`).
     pub(crate) gtext_unicode: Option<String>,
     pub(crate) gtext_font: Option<String>,
+    /// The other `WordArt` properties of the shape.
+    pub(crate) gtext: GtextProps,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
     /// Tight/through wrap polygon vertices from `pWrapPolygonVertices` (complex `OPID 0x0383`),
@@ -366,6 +368,55 @@ pub(crate) struct ShapeProps {
     /// The adjust values of the shape's geometry (`adjustValue` to `adjust10Value`,
     /// `OPID 0x0147..=0x0150`), signed, on the grid of 21,600 units across the shape.
     pub(crate) adjusts: [Option<i32>; ADJUST_COUNT],
+}
+
+/// The `WordArt` properties of a shape besides its text and font:
+/// the alignment of its rows (`gtextAlign`, `OPID 0x00C2`), its size (`gtextSize`, `OPID 0x00C3`,
+/// in 16.16 fixed points) and its booleans (`OPID 0x00FF`), each with the bit that says that the
+/// shape sets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GtextProps {
+    pub(crate) align: Option<u32>,
+    pub(crate) size: Option<u32>,
+    /// The values of the booleans, in their bits of the low 16 bits of `OPID 0x00FF`.
+    pub(crate) flags: u16,
+    /// The booleans that the shape sets: the fUse bits of `OPID 0x00FF`, 16 bits above their
+    /// booleans.
+    pub(crate) set: u16,
+}
+
+impl GtextProps {
+    /// `gtextFItalic`.
+    pub(crate) const ITALIC: u16 = 0x0010;
+    /// `gtextFBold`.
+    pub(crate) const BOLD: u16 = 0x0020;
+    /// `gtextFBestFit`.
+    pub(crate) const BEST_FIT: u16 = 0x0100;
+    /// `gtextFShrinkFit`.
+    pub(crate) const SHRINK_FIT: u16 = 0x0200;
+    /// `gtextFStretch`.
+    pub(crate) const STRETCH: u16 = 0x0400;
+    /// `gtextFKern`.
+    pub(crate) const KERN: u16 = 0x1000;
+    /// `fGtext`.
+    pub(crate) const ON: u16 = 0x4000;
+
+    /// The value of the boolean `bit`, or `None` when the shape does not set it.
+    pub(crate) const fn flag(&self, bit: u16) -> Option<bool> {
+        if self.set & bit == 0 {
+            None
+        } else {
+            Some(self.flags & bit != 0)
+        }
+    }
+
+    /// Takes the booleans of the value `val` of `OPID 0x00FF` that its fUse bits set.
+    fn take_flags(&mut self, val: u32) {
+        let set = u16::try_from(val >> 16).unwrap_or(0);
+        let flags = u16::try_from(val & 0xFFFF).unwrap_or(0);
+        self.flags = (self.flags & !set) | (flags & set);
+        self.set |= set;
+    }
 }
 
 /// The number of adjust values that a shape can set.
@@ -1090,6 +1141,9 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
     }
     match pid {
         0x0004 => shape.rot_60k = Some(fixed16_to_rot60k(val)),
+        0x00C2 => shape.gtext.align = Some(val),
+        0x00C3 => shape.gtext.size = Some(val),
+        0x00FF => shape.gtext.take_flags(val),
         0x0080 => shape.txid = Some(val),
         0x0104 => shape.pib = Some(val),
         0x0181 => shape.fill_rgb = decode_odraw_color(val),

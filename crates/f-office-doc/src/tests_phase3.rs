@@ -2983,6 +2983,111 @@ fn emits_non_136_wordart_msospt_as_vml_textpath_with_escaped_newlines() -> Resul
     Ok(())
 }
 
+/// The `document.xml` of a document whose text holds one floating shape for each of `shapes`,
+/// each a `WordArt` shape of its type with its simple properties, the text "Up" and the face
+/// Arial Black.
+fn wordart_document(shapes: &[(u16, &[(u16, u32)])]) -> Result<String, String> {
+    let text_utf16: Vec<u8> = "Up\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let font_utf16: Vec<u8> = "Arial Black\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut spgr = Vec::new();
+    let mut plcf_spa = Vec::new();
+    for cp in 0..=u32::try_from(shapes.len()).unwrap_or(0) {
+        plcf_spa.extend_from_slice(&cp.to_le_bytes());
+    }
+    for (index, (spt, simple)) in (0u32..).zip(shapes) {
+        let spid = 1026 + index;
+        let mut fsp = [0u8; 8];
+        fsp[0..4].copy_from_slice(&spid.to_le_bytes());
+        fsp[4..8].copy_from_slice(&0x0000_0A00u32.to_le_bytes());
+        let mut sp_body = odraw_record(2, *spt, 0xF00A, &fsp);
+        sp_body.extend_from_slice(&build_fopt_with_complex(
+            simple,
+            &[(0x00C0, &text_utf16), (0x00C5, &font_utf16)],
+        ));
+        spgr.extend_from_slice(&odraw_record(0x0F, 0, 0xF004, &sp_body));
+        let mut fspa = [0u8; 26];
+        fspa[0..4].copy_from_slice(&spid.to_le_bytes());
+        fspa[12..16].copy_from_slice(&2100i32.to_le_bytes());
+        fspa[16..20].copy_from_slice(&1200i32.to_le_bytes());
+        plcf_spa.extend_from_slice(&fspa);
+    }
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &spgr));
+    let mut text = vec![0x08; shapes.len()];
+    text.push(b'\r');
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(40, plcf_spa), (50, dg)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn writes_the_shape_type_rails_and_text_looks_of_wordart() -> Result<(), String> {
+    let doc_xml = wordart_document(&[(
+        172,
+        &[
+            (0x0147, 20_000),      // adjustValue
+            (0x00C2, 4),           // gtextAlign: letter justify
+            (0x00C3, 0x0020_8000), // gtextSize: 32.5 pt
+            (0x00FF, 0xFFFF_5730), // on, kern, stretch, shrink, best fit, bold, italic
+            (0x01BF, 0x0010_0000), // fFilled off
+            (0x01C0, 0x0000_00FF), // red line
+            (0x01CB, 12_700),      // 1 pt
+        ],
+    )])?;
+    for needle in [
+        r#"<v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t172" coordsize="21600,21600" o:spt="172" adj="12000" path="m0@0l21600,m,21600l21600@1e">"#,
+        r#"<v:h position="topLeft,#0" yrange="0,15429"/>"#,
+        r##"type="#_x0000_t172""##,
+        r##" adj="20000" fillcolor="#FFFFFF" filled="f" strokecolor="#FF0000" strokeweight="1.0000pt">"##,
+        r#"<v:textpath style="font-family:&quot;Arial Black&quot;;font-size:32.5pt;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" on="t" fitshape="t" trim="t" fitpath="t" string="Up"/>"#,
+    ] {
+        assert!(doc_xml.contains(needle), "{needle}: {doc_xml}");
+    }
+    Ok(())
+}
+
+#[test]
+fn writes_each_wordart_shape_type_once_in_a_part() -> Result<(), String> {
+    let doc_xml = wordart_document(&[
+        (136, &[(0x01FF, 0x0008_0000)]),
+        (136, &[]),
+        (173, &[]),
+        (150, &[]),
+    ])?;
+    let count = |needle: &str| doc_xml.matches(needle).count();
+    assert_eq!(
+        [
+            count("<v:shapetype "),
+            count(r#"id="_x0000_t136""#),
+            count(r#"id="_x0000_t173""#),
+            count(r#"stroked="f""#),
+            count("font-size:36pt"),
+        ],
+        [2, 1, 1, 1, 4],
+        "{doc_xml}"
+    );
+    // The shape type of plain text is Word's own.
+    assert!(
+        doc_xml.contains(
+            r##"<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>"##
+        ),
+        "{doc_xml}"
+    );
+    Ok(())
+}
+
 fn build_list_with_num_tab(pos: i16) -> (Vec<u8>, Vec<u8>) {
     let mut plf_lst = Vec::new();
     plf_lst.extend_from_slice(&1u16.to_le_bytes()); // cLst = 1

@@ -138,6 +138,8 @@ pub(crate) struct EmitState {
     pub(crate) note_ref_tag: Option<&'static str>,
     /// Suppresses duplicated paragraph `<w:framePr>` inside a floating table (`<w:tblpPr>`).
     pub(crate) suppress_frame_pr: bool,
+    /// The VML shape types written in the part being built, by their numbers.
+    shape_types: Vec<u16>,
 }
 
 struct DocRel {
@@ -186,6 +188,7 @@ impl EmitState {
             field_stack: Vec::new(),
             note_ref_tag: None,
             suppress_frame_pr: false,
+            shape_types: Vec::new(),
         };
         s.add_internal_rel("styles", "styles.xml");
         s.add_internal_rel("fontTable", "fontTable.xml");
@@ -259,6 +262,21 @@ impl EmitState {
         id
     }
 
+    /// Starts a new part, in which no VML shape type is written yet.
+    fn begin_part(&mut self) {
+        self.shape_types.clear();
+    }
+
+    /// Whether the VML shape type `spt` is not yet written in the part being built; it counts as
+    /// written from then on.
+    pub(crate) fn first_shape_type_in_part(&mut self, spt: u16) -> bool {
+        if self.shape_types.contains(&spt) {
+            return false;
+        }
+        self.shape_types.push(spt);
+        true
+    }
+
     /// Allocates the next monotonically increasing `w:id` for `w:ins` / `w:del`.
     pub(crate) fn next_revision_id(&mut self) -> usize {
         let id = self.next_rev_id;
@@ -279,6 +297,7 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
             "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
         ));
         state.part_rels = Some(Vec::new());
+        state.begin_part();
         let num_xml = build_numbering_xml(doc, &mut state);
         if let Some(rels) = state.part_rels.take()
             && !rels.is_empty()
@@ -295,6 +314,7 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
     emit_note_parts(doc, &mut state, &mut extra_parts)?;
     emit_comment_part(doc, &mut state, &mut extra_parts)?;
 
+    state.begin_part();
     let document_xml = build_document_xml(doc, &mut state);
     let styles_xml = build_styles_xml(&doc.styles, &doc.fonts, &doc.numbering);
     let font_table_xml = build_font_table_xml(&doc.fonts);
@@ -374,6 +394,7 @@ fn emit_header_footer_parts(
             rid,
         });
         state.part_rels = Some(Vec::new());
+        state.begin_part();
         let xml = build_story_part_xml(doc, &chars, root_tag, state);
         if let Some(rels) = state.part_rels.take()
             && !rels.is_empty()
@@ -396,6 +417,7 @@ fn emit_note_parts(
             "/word/footnotes.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
         ));
+        state.begin_part();
         let xml = build_notes_xml(doc, &doc.footnotes, ("w:footnotes", "w:footnote"), state)?;
         extra_parts.push(("word/footnotes.xml".to_owned(), xml));
     }
@@ -405,6 +427,7 @@ fn emit_note_parts(
             "/word/endnotes.xml".to_owned(),
             "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
         ));
+        state.begin_part();
         let xml = build_notes_xml(doc, &doc.endnotes, ("w:endnotes", "w:endnote"), state)?;
         extra_parts.push(("word/endnotes.xml".to_owned(), xml));
     }
@@ -424,6 +447,7 @@ fn emit_comment_part(
         "/word/comments.xml".to_owned(),
         "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
     ));
+    state.begin_part();
     let xml = build_comments_xml(doc, &doc.comments, state)?;
     extra_parts.push(("word/comments.xml".to_owned(), xml));
     Ok(())

@@ -10,7 +10,6 @@ use f_office_drawingml::custom::{CustomGeometry, LiteralPath, LiteralStep};
 use f_office_drawingml::effect::{ShadowColor, ShadowOffset};
 use f_office_drawingml::shape::{Geometry, ShapeLook, quarter_turns};
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_fonts::FamilyName;
 use f_office_paint::{ColorEffect, ImageColor, Opacity, Rgb};
 use f_office_units::fixed;
 use f_office_units::scale::{DRAWING_WHOLE, FULL_TURN, PERCENT, QUARTER_TURN};
@@ -792,8 +791,8 @@ fn apply_floating_rotation(
     }
 }
 
-/// What a shape `shape` without a picture draws: its line of text ([`text_path`]) in place of
-/// a shape where the target reads text paths, or else its shape's look.
+/// What a shape `shape` without a picture draws: its text ([`text_path::text_path`]) in place
+/// of a shape where the target reads text paths, or else its shape's look.
 fn drawn(
     reader: &mut PartReader,
     shape: NodeId,
@@ -802,7 +801,7 @@ fn drawn(
 ) -> (Option<ShapeLook>, Option<TextPath>) {
     // quirk: VmlTextPath::InkAligned (src/quirks.rs)
     let path = if reader.vml_sizes().reads_text_paths() {
-        text_path(reader, shape, style)
+        text_path::text_path(reader, shape, style)
     } else {
         None
     };
@@ -810,45 +809,6 @@ fn drawn(
         Some(path) => (None, Some(path)),
         None => (Some(look(reader, shape, box_size)), None),
     }
-}
-
-/// The line of text of a shape `shape` of the type 136 (plain text that fills the shape, as
-/// Word writes a watermark) with a `v:textpath` that gives its `string` and the
-/// `font-family` of its CSS style: the shape's `fillcolor` (white by default) mixed with white
-/// by the `opacity` of its `v:fill` ([`fill_opacity`]), and the `rotation` of the shape's CSS
-/// `style`. The text
-/// path's own size, bold and italic, and the shape's line, are not read. Another shape gives
-/// `None`.
-fn text_path(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<TextPath> {
-    let doc = reader.doc;
-    let kind = doc.attribute(shape, None, "type")?.trim_start_matches('#');
-    if kind != "_x0000_t136" {
-        return None;
-    }
-    let path = doc.child(shape, V, "textpath")?;
-    let string = doc.attribute(path, None, "string")?;
-    let path_style = Style::new(doc.attribute(path, None, "style").unwrap_or(""));
-    let face = path_style
-        .get("font-family")?
-        .trim()
-        .trim_matches(['"', '\'']);
-    let color = reader
-        .or_missing_in(shape, (None, "fillcolor"), css::color)
-        .unwrap_or(Rgb::WHITE);
-    let opacity = doc
-        .child(shape, V, "fill")
-        .and_then(|fill| reader.or_missing_in(fill, (None, "opacity"), css::fixed_fraction))
-        .map_or(Opacity::FULL, fill_opacity);
-    let rotation = reader
-        .style_value(shape, style, "rotation", css::angle)
-        .unwrap_or(0);
-    Some(TextPath {
-        string: string.to_owned(),
-        face: FamilyName::new(face),
-        color,
-        opacity,
-        rotation,
-    })
 }
 
 /// The opacity with which a text path fills its letters for the `opacity` of its fill, `fixed`
@@ -2169,6 +2129,8 @@ fn outlined(doc: &Document, shape: NodeId) -> bool {
         .and_then(|stroke| doc.attribute(stroke, None, "on"));
     on_unless_off(doc.attribute(shape, None, "stroked")) && on_unless_off(stroke_on)
 }
+
+mod text_path;
 
 #[cfg(test)]
 mod tests;

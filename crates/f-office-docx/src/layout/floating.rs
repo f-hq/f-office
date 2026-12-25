@@ -2502,14 +2502,19 @@ impl Layout<'_> {
         let Some(path) = &drawing.text_path else {
             return self.own_aligned_effect(drawing);
         };
-        let Ok((letters, em)) = self.text_path_letters(path) else {
+        let Ok((rows, em)) = self.text_path_letters(path) else {
             return drawing.effect;
         };
         Edges::placed(Length::ZERO, Length::ZERO, size.width, size.height)
             .and_then(|frame| {
-                let items =
-                    text_path::letter_items(&letters, em, frame, (path.rotation, path.color))?;
-                Some(text_path::aligned_extents(&items, frame, path.rotation))
+                let (filled, _) = text_path::letter_items(
+                    &rows,
+                    em,
+                    frame,
+                    text_path_fill(path),
+                    (path.color, None),
+                )?;
+                Some(text_path::aligned_extents(&filled, frame, path.rotation))
             })
             .unwrap_or(drawing.effect)
     }
@@ -2530,39 +2535,61 @@ impl Layout<'_> {
         }
     }
 
-    /// The letters of the line of text `path` and the measures of their face, the face of the
-    /// path's family or the face that Word draws in its place.
+    /// The rows of letters of the text path `path`, split at each line feed, and the measures of
+    /// their face: the face of the path's family, bold and italic as the path asks, or the face
+    /// that Word draws in its place. With the path's kerning on, each letter moves by the
+    /// kerning of the face's `kern` table for it and the letter before it.
     fn text_path_letters(
         &self,
         path: &TextPath,
-    ) -> Result<(Vec<text_path::Letter>, text_path::Em), NoLetters> {
+    ) -> Result<(Vec<Vec<text_path::Letter>>, text_path::Measures), NoLetters> {
         let fonts = self.shaper.fonts();
         let face = fonts
-            .face(&path.face, false, false)
-            .or_else(|| fonts.family_substitute(&path.face, false, false))
+            .face(&path.face, path.style.bold(), path.style.italic())
+            .or_else(|| fonts.family_substitute(&path.face, path.style.bold(), path.style.italic()))
             .ok_or(NoLetters::NoFace)?;
-        let letters = path
+        let rows = path
             .string
-            .chars()
-            .map(|ch| {
-                let glyph = fonts.glyph(face.font, ch).unwrap_or(0);
-                Some(text_path::Letter {
-                    advance: fonts.advance(face.font, glyph).unwrap_or(0),
-                    outline: fonts.outline(face.font, glyph).ok()?,
-                })
+            .split('\n')
+            .map(|row| {
+                let mut before = None;
+                row.chars()
+                    .map(|ch| {
+                        let glyph = fonts.glyph(face.font, ch).unwrap_or(0);
+                        let kerning = match before {
+                            Some(left) if path.kern => fonts.kerning(
+                                face.font,
+                                left,
+                                glyph,
+                                crate::KerningTable::KernTable,
+                            ),
+                            _ => 0,
+                        };
+                        before = Some(glyph);
+                        Some(text_path::Letter {
+                            advance: fonts.advance(face.font, glyph).unwrap_or(0),
+                            kerning,
+                            space: ch == ' ',
+                            outline: fonts.outline(face.font, glyph).ok()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(NoLetters::NoOutline)?;
-        let em = text_path::Em {
-            units_per_em: face.metrics.units_per_em,
-            descent: face.metrics.descent,
+        let metrics = face.metrics;
+        let em = text_path::Measures {
+            units_per_em: metrics.units_per_em,
+            descent: metrics.descent,
+            line: u32::from(metrics.script_top) + u32::from(metrics.descent),
         };
-        Ok((letters, em))
+        Ok((rows, em))
     }
 
-    /// The letters of the line of text `path` of `drawing`, which fills its box of `size` at
-    /// `x` and `y` ([`text_path::letter_items`]), in the face of the path's family or the face
-    /// that Word draws in its place. With no face the line is left out with the warning of text
+    /// The letters of the text path `path` of `drawing`, which fill its box of `size` at `x` and
+    /// `y` ([`text_path::letter_items`]): their fills, when the path fills them, as a translucent
+    /// paint of their own ([`decisions::translucent_paint`]), and then the strokes of their
+    /// outlines over all of the fills. With no face the text is left out with the warning of text
     /// not drawn, and with a glyph whose outline the caller cannot give, with the warning of a
     /// shape left out.
     fn text_path_items(
@@ -2572,14 +2599,13 @@ impl Layout<'_> {
         (x, y): (Length, Length),
         size: Size,
     ) -> Vec<Item> {
-        let (letters, em) = match self.text_path_letters(path) {
+        let (rows, em) = match self.text_path_letters(path) {
             Ok(found) => found,
             Err(NoLetters::NoFace) => {
-                // A text path takes the regular face of its family.
                 self.output.warnings.push(crate::Warning::TextNotDrawn {
                     asked: Some(Name::new(path.face.as_str())),
                     tried: vec![Name::new(path.face.as_str())],
-                    faces: vec![f_office_fonts::FaceStyle::Regular],
+                    faces: vec![path.style],
                 });
                 return Vec::new();
             }
@@ -2588,18 +2614,27 @@ impl Layout<'_> {
                 return Vec::new();
             }
         };
-        // The letters' fill is a translucent paint of its own ([`decisions::translucent_paint`]).
         let paint = decisions::translucent_paint(&self.context.quirks, (path.color, path.opacity));
         let items = Edges::placed(x, y, size.width, size.height).and_then(|frame| {
-            text_path::letter_items(&letters, em, frame, (path.rotation, paint.color))
+            text_path::letter_items(
+                &rows,
+                em,
+                frame,
+                text_path_fill(path),
+                (paint.color, path.line),
+            )
         });
-        items.map_or_else(
-            || {
-                self.skip_out_of_range(crate::Drawing::Shape, drawing);
-                Vec::new()
-            },
-            |items| paint.layered(items),
-        )
+        let Some((filled, stroked)) = items else {
+            self.skip_out_of_range(crate::Drawing::Shape, drawing);
+            return Vec::new();
+        };
+        let mut items = if path.filled {
+            paint.layered(filled)
+        } else {
+            Vec::new()
+        };
+        items.extend(stroked);
+        items
     }
 
     /// Keeps the warning that the layout leaves out `kind`, the whole of `drawing` or a part of
@@ -2616,6 +2651,16 @@ impl Layout<'_> {
             part: drawing.part.clone(),
             reason,
         });
+    }
+}
+
+/// How the letters of the text path `path` fill its box: its fit, alignment, rails and turn.
+const fn text_path_fill(path: &TextPath) -> text_path::Fill {
+    text_path::Fill {
+        fit: path.fit,
+        align: path.align,
+        rails: path.rails,
+        rotation: path.rotation,
     }
 }
 

@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 
-use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::legacy_shapes::legacy_preset;
@@ -20,6 +19,8 @@ const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessi
 const V_NS: &str = "urn:schemas-microsoft-com:vml";
 const W10_NS: &str = "urn:schemas-microsoft-com:office:word";
 const O_NS: &str = "urn:schemas-microsoft-com:office:office";
+
+mod wordart;
 
 /// Emits a bare inline `<w:drawing><wp:inline>...</wp:inline></w:drawing>` element without a
 /// surrounding `<w:r>` wrapper (used by both body inline pictures and `<w:numPicBullet>`).
@@ -152,7 +153,7 @@ pub(crate) fn emit_floating_anchor(
         && (136..=175).contains(&s.shape_type)
         && let Some(ref text) = s.gtext_unicode
     {
-        emit_wordart_vml(xml, (anchor, s, stack), text, rpr);
+        wordart::emit_wordart_vml(xml, (anchor, s, stack), text, rpr, state);
         return;
     }
 
@@ -875,59 +876,6 @@ fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
         }
         _ => {}
     }
-}
-
-fn emit_wordart_vml(
-    xml: &mut String,
-    (anchor, s, stack): (&FloatAnchor, &ShapeProps, usize),
-    text: &str,
-    rpr: &str,
-) {
-    let spt = s.shape_type;
-    let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
-    let font = s.gtext_font.as_deref().unwrap_or("Calibri");
-    let style = vml_floating_style(anchor, s, stack);
-
-    let _ = write!(
-        xml,
-        "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" xmlns:w10=\"{W10_NS}\" \
-         type=\"#_x0000_t{spt}\" style=\"{style}\" fillcolor=\"#{fill_hex}\" stroked=\"f\">"
-    );
-    if let Some(op) = s.fill_opacity_fixed
-        && op < 65_536
-    {
-        let frac = (u64::from(op) * 10_000 + 32_768) / 65_536;
-        let _ = write!(xml, "<v:fill opacity=\"0.{frac:04}\"/>");
-    }
-    emit_vml_shadow(xml, s.cast_shadow().as_ref());
-    let _ = write!(
-        xml,
-        "<v:textpath style=\"font-family:&quot;{}&quot;;font-size:1pt\" string=\"{}\"/>",
-        escaped(font),
-        escape_vml_textpath_string(text)
-    );
-    emit_vml_wrap(xml, anchor.wrap_mode, anchor.wrap_side);
-    xml.push_str("</v:shape></w:pict></w:r>");
-}
-
-fn escape_vml_textpath_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\r' => {
-                let _ = chars.next_if_eq(&'\n');
-                out.push_str("&#xA;");
-            }
-            '\n' => out.push_str("&#xA;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
