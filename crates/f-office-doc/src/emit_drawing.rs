@@ -6,9 +6,10 @@ use std::fmt::Write as _;
 use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
+use crate::legacy_shapes::legacy_preset;
 use crate::odraw::{
     BlipData, BlipEffects, CastShadow, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture,
-    InlineRule, ShapeGroup, ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
+    InlineRule, ShapeGroup, ShapeProps, TextboxBodyProps, TextboxStory,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -643,7 +644,6 @@ fn emit_wsp_element(
     box_rect: (i64, i64, u64, u64),
     state: &mut EmitState,
 ) {
-    let prst = msospt_to_prst(shape.shape_type);
     let tx_attr = if txbx.is_some() || shape.shape_type == 202 {
         " txBox=\"1\""
     } else {
@@ -654,7 +654,7 @@ fn emit_wsp_element(
         "<wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/><wps:spPr>"
     );
     emit_xfrm(xml, box_rect, shape.rot_60k, shape.flip_flags);
-    let _ = write!(xml, "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom>");
+    legacy_preset(shape.shape_type).write_geometry(xml, &shape.adjusts);
     emit_shape_fill_and_line(xml, shape);
     emit_shadow_effect(xml, shape.cast_shadow().as_ref());
     xml.push_str("</wps:spPr>");

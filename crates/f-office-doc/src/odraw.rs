@@ -363,7 +363,15 @@ pub(crate) struct ShapeProps {
     pub(crate) child_anchor: Option<[i32; 4]>,
     /// Blip embedded directly inside this shape container (rare fallback).
     pub(crate) embedded_blip: Option<BlipData>,
+    /// The adjust values of the shape's geometry (`adjustValue` to `adjust10Value`,
+    /// `OPID 0x0147..=0x0150`), signed, on the grid of 21,600 units across the shape.
+    pub(crate) adjusts: [Option<i32>; ADJUST_COUNT],
 }
+
+/// The number of adjust values that a shape can set.
+pub(crate) const ADJUST_COUNT: usize = 10;
+/// The property ID of the first adjust value (`adjustValue`).
+const FIRST_ADJUST: u16 = 0x0147;
 
 /// Decoded `[MS-ODRAW]` shape group (`OfficeArtSpgrContainer` `0xF003`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -711,23 +719,6 @@ pub(crate) fn parse_plc_txbx(data: &[u8], story_base: u32) -> Vec<TextboxStory> 
         }
     }
     out
-}
-
-/// Maps `[MS-ODRAW]` `MSOSPT` shape type to an OOXML `a:prstGeom/@prst` preset name.
-pub(crate) const fn msospt_to_prst(shape_type: u16) -> &'static str {
-    match shape_type {
-        2 => "roundRect",
-        3 => "ellipse",
-        4 => "diamond",
-        5 => "triangle",
-        6 => "rtTriangle",
-        7 => "parallelogram",
-        8 => "trapezoid",
-        13 => "rightArrow",
-        14 => "downArrow",
-        20 | 32 => "line",
-        _ => "rect",
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1088,6 +1079,14 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
         || apply_fopt_crop_prop(&mut shape.src_rect, pid, val)
         || apply_fopt_blip_effect(&mut shape.effects, pid, val)
     {
+        return;
+    }
+    if let Some(place) = pid
+        .checked_sub(FIRST_ADJUST)
+        .map(usize::from)
+        .filter(|place| *place < ADJUST_COUNT)
+    {
+        shape.adjusts[place] = Some(i32::from_ne_bytes(val.to_ne_bytes()));
         return;
     }
     match pid {

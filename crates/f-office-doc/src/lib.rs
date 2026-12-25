@@ -15,6 +15,7 @@ mod emit_table;
 mod fib;
 mod fkp;
 mod fonts;
+mod legacy_shapes;
 mod lists;
 mod odraw;
 mod piece;
