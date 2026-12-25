@@ -2638,13 +2638,14 @@ impl LabelLines {
 
     /// How much farther below the plot area the category labels of `chart` start than
     /// [`Self::category_start`], for the distance that the axis writes (`c:lblOffset`): one part
-    /// in [`CHART_LABEL_OFFSET_PARTS`] of the win line, and at least
+    /// in [`CHART_LABEL_OFFSET_PARTS`] of the face's line without the room of a font made for
+    /// East Asian text ([`Self::taller_line`]), and at least
     /// [`CHART_LABEL_OFFSET_LEAST`], for each 100 beyond the default of 100, and as much nearer
     /// below it.
     fn offset_shift(self, chart: &Columns) -> Option<Length> {
         let written = chart.axis_forms.category_label_offset.unwrap_or(PERCENT);
         Some(
-            self.line
+            self.taller_line
                 .div_toward_zero(CHART_LABEL_OFFSET_PARTS)
                 .max(CHART_LABEL_OFFSET_LEAST)
                 .checked_mul(written - PERCENT)?
