@@ -4361,7 +4361,7 @@ pub enum BarRoomPlace {
     /// rounding to a dot.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Exact,
 }
 quirk!(BarRoomPlace: Snapped, Exact);

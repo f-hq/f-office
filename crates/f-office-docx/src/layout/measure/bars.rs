@@ -282,8 +282,8 @@ mod tests {
         };
         let snapped = top_for(BarStructureDots::Exact, BarRoomPlace::Snapped);
         let exact = top_for(BarStructureDots::GlyphBoxes, BarRoomPlace::Exact);
-        // Under Snapped (word-mac / word-web), the layout top rounds to whole dots (-5 dots).
-        // Under Exact with GlyphBoxes (word-win), the layout top stays at the exact unsnapped
+        // Under Snapped, the layout top rounds to whole dots (-5 dots).
+        // Under Exact with GlyphBoxes, the layout top stays at the exact unsnapped
         // edge (-5.42 dots = -33,020 half-EMUs) while drawn_top stays on whole dots (-5 dots).
         assert_eq!(snapped, Some((device.dots(-5), device.dots(-5))));
         let (Some((exact_top, exact_drawn)), Some((snapped_top, _))) = (exact, snapped) else {
