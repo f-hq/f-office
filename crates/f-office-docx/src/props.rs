@@ -41,7 +41,7 @@ pub use place::{Align, Anchor};
 #[cfg(test)]
 pub(crate) use run::OpenTypeFlags;
 pub(crate) use run::{
-    BidiFallback, Combine, EmphasisMark, FitText, ThemeBidiScript, theme_latin_script,
+    BidiFallback, Combine, CombineState, EmphasisMark, FitText, ThemeBidiScript, theme_latin_script,
 };
 pub use run::{
     BidiLanguageClass, CodeFormat, EastAsianLanguage, EastAsianScript, FontRef, Limit,

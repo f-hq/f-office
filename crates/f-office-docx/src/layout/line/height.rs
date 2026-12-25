@@ -1281,6 +1281,35 @@ impl Layout<'_> {
         }
     }
 
+    /// Returns vertical shift room for text faces, excluding stacked ruby guides and warichu rows
+    /// whose offsets already count as part of their base extent under multiple spacing.
+    fn line_shift_room(&self, text: &[FaceIndex]) -> Length {
+        let metric = |f: fn(&Face) -> Length| {
+            text.iter()
+                .filter_map(|&i| self.shaper.faces().get(i))
+                .map(f)
+                .max()
+                .unwrap_or(Length::ZERO)
+        };
+        let base_ascent = |face: &Face| {
+            if face.ruby_guide.is_stacked() {
+                face.shifted_ascent()
+            } else {
+                face.ascent()
+            }
+        };
+        let base_descent = |face: &Face| {
+            if face.ruby_guide.is_warichu() {
+                face.shifted_descent()
+            } else {
+                face.descent()
+            }
+        };
+        (metric(Face::shifted_ascent) - metric(base_ascent)
+            + (metric(Face::shifted_descent) - metric(base_descent)))
+        .max(Length::ZERO)
+    }
+
     /// The tallest ascent and descent on a line, and how far a list label's ascent rises above
     /// the ascent of the text. The rise of superscripts and subscripts does not count.
     fn line_metrics(
@@ -1352,23 +1381,7 @@ impl Layout<'_> {
         // text already comes on top of the line as the rise. The room of a shadow or of a
         // phonetic guide's raised guide text (`w:ruby/w:rt`) is not a shift: a multiple spacing
         // scales it with the line.
-        let base_ascent = |face: &Face| {
-            if face.ruby_guide.is_stacked() {
-                face.shifted_ascent()
-            } else {
-                face.ascent()
-            }
-        };
-        let base_descent = |face: &Face| {
-            if face.ruby_guide.is_warichu() {
-                face.shifted_descent()
-            } else {
-                face.descent()
-            }
-        };
-        let shift_room = (metric(&text, Face::shifted_ascent) - metric(&text, base_ascent)
-            + (metric(&text, Face::shifted_descent) - metric(&text, base_descent)))
-        .max(Length::ZERO);
+        let shift_room = self.line_shift_room(&text);
         // The room that a part of a fraction needs below the text comes below the line. The
         // parts of a fraction whose face has the room of its ink reach down as far as the ink
         // of their glyphs, as do those of an inline equation in a font without a `MATH` table;

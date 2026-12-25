@@ -137,6 +137,25 @@ pub(crate) struct Combine {
     pub(crate) brackets: CombineBrackets,
 }
 
+/// Explicit state of `w:eastAsianLayout w:combine` so `Off` overrides an inherited `On`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CombineState {
+    /// `w:combine="0"`: explicitly disables stacking.
+    Off,
+    /// `w:combine="1"`: enables stacking with these parameters.
+    On(Combine),
+}
+
+impl CombineState {
+    /// Returns the combined parameters when `self` is [`Self::On`].
+    pub(crate) const fn on(self) -> Option<Combine> {
+        match self {
+            Self::Off => None,
+            Self::On(combine) => Some(combine),
+        }
+    }
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -291,9 +310,8 @@ pub struct RunProps {
     /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
     /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
     pub(crate) horizontal: Option<bool>,
-    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`): `Some(Some(c))` when on,
-    /// `Some(None)` when explicitly off, `None` when unset.
-    pub(crate) combine: Option<Option<Combine>>,
+    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`).
+    pub(crate) combine: Option<CombineState>,
     /// Internal marker set when shaping the stacked half-size rows of a warichu block so line
     /// height uses their shifted extents directly without double-counting `shift_room`.
     pub(crate) warichu_row: bool,
@@ -1883,6 +1901,13 @@ impl RunProps {
     /// against the default hint, which every face choice reads alike.
     #[must_use]
     pub fn joins(&self, other: &Self) -> bool {
+        let other = self.normalized_join_other(other);
+        self.without_bidi_class() == other.without_bidi_class()
+    }
+
+    /// Normalizes the run-joining fields where `self` and `other` measure identically.
+    fn normalized_join_other(&self, other: &Self) -> Self {
+        let pick = |same: bool, a: Option<bool>, b: Option<bool>| if same { a } else { b };
         let italic = |props: &Self| props.italic == Some(true) || props.italic_cs == Some(true);
         let math = if self.math == Some(true)
             && other.math == Some(false)
@@ -1892,31 +1917,28 @@ impl RunProps {
         } else {
             other.math
         };
-        let hint = |props: &Self| props.east_asian_hint.unwrap_or(false);
-        let east_asian_hint = if hint(self) == hint(other) {
-            self.east_asian_hint
-        } else {
-            other.east_asian_hint
-        };
-        let snap = |props: &Self| props.snap_to_grid.unwrap_or(true);
-        let snap_to_grid = if snap(self) == snap(other) {
-            self.snap_to_grid
-        } else {
-            other.snap_to_grid
-        };
+        let east_asian_hint = pick(
+            self.east_asian_hint.unwrap_or(false) == other.east_asian_hint.unwrap_or(false),
+            self.east_asian_hint,
+            other.east_asian_hint,
+        );
+        let snap_to_grid = pick(
+            self.snap_to_grid.unwrap_or(true) == other.snap_to_grid.unwrap_or(true),
+            self.snap_to_grid,
+            other.snap_to_grid,
+        );
         let fit = |props: &Self| props.fit_text.filter(|ft| ft.width > Length::ZERO);
         let fit_text = if fit(self) == fit(other) {
             self.fit_text
         } else {
             other.fit_text
         };
-        let stands = |props: &Self| props.horizontal.unwrap_or(false);
-        let horizontal = if stands(self) == stands(other) {
-            self.horizontal
-        } else {
-            other.horizontal
-        };
-        let comb = |props: &Self| props.combine.flatten();
+        let horizontal = pick(
+            self.horizontal.unwrap_or(false) == other.horizontal.unwrap_or(false),
+            self.horizontal,
+            other.horizontal,
+        );
+        let comb = |props: &Self| props.combine.and_then(CombineState::on);
         let combine = if comb(self) == comb(other) {
             self.combine
         } else {
@@ -1928,19 +1950,7 @@ impl RunProps {
         } else {
             other.emphasis
         };
-        if self.bidi_class == other.bidi_class
-            && self.unsupported == other.unsupported
-            && other.math == math
-            && other.east_asian_hint == east_asian_hint
-            && other.snap_to_grid == snap_to_grid
-            && other.fit_text == fit_text
-            && other.horizontal == horizontal
-            && other.combine == combine
-            && other.emphasis == emphasis
-        {
-            return self == other;
-        }
-        let measured_alike = Self {
+        Self {
             bidi_class: self.bidi_class,
             unsupported: self.unsupported.clone(),
             math,
@@ -1951,8 +1961,18 @@ impl RunProps {
             combine,
             emphasis,
             ..other.clone()
-        };
-        *self == measured_alike
+        }
+    }
+
+    /// Whether a run with the properties `other` is measured together with
+    /// the text of a run with these, so that their letters join: the properties are the
+    /// same, but for the class of the bidi language and the unsupported properties, which change
+    /// no glyph that F-Office draws, for the kind of equation text (`Some(true)` vs `Some(false)`)
+    /// when both are inside an equation and neither asks for italic, and for a missing hint
+    /// against the default hint, which every face choice reads alike.
+    #[must_use]
+    pub fn joins(&self, other: &Self) -> bool {
+        *self == self.normalized_join_other(other)
     }
 
     /// Whether a run with the properties `other` draws the glyphs of its letters as a run with
@@ -2145,10 +2165,10 @@ impl RunProps {
                     Some("curly") => CombineBrackets::Curly,
                     _ => CombineBrackets::None,
                 };
-                self.combine = Some(Some(Combine { id, brackets }));
+                self.combine = Some(CombineState::On(Combine { id, brackets }));
             }
             Some(false) => {
-                self.combine = Some(None);
+                self.combine = Some(CombineState::Off);
             }
             None => {}
         }

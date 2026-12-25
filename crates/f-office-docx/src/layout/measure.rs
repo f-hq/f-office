@@ -3263,10 +3263,109 @@ impl Layout<'_> {
         );
     }
 
+    /// Consumes a stacked two-in-one warichu group starting at `place` and returns the next run
+    /// index after the group if handled.
+    fn try_measure_warichu(
+        &mut self,
+        paragraph: &Paragraph,
+        (place, index): (usize, u32),
+        (base_run, lead_bases): (&RunProps, &[(usize, RunProps)]),
+        behind: Option<[u8; 3]>,
+        (features, props): (&mut RunFeatures, &mut RunProps),
+        (pending, pieces): (&mut Option<Pending>, &mut Vec<Piece>),
+    ) -> Option<usize> {
+        if !decisions::stacks_warichu(&self.context.quirks) {
+            return None;
+        }
+        let combine = props.combine.and_then(crate::props::CombineState::on)?;
+        let run = paragraph.runs.get(place)?;
+        let first_text = warichu::run_text(run)?;
+        props.unsupported.combine_drawn();
+        self.measure_pending(pending.take(), pieces);
+        self.close_math_border(pieces);
+        let mut segments = vec![warichu::WarichuSegment {
+            props: props.clone(),
+            text: first_text,
+            index,
+        }];
+        let mut end = place + 1;
+        while let Some(id) = combine.id
+            && let Some(next_run) = paragraph.runs.get(end)
+        {
+            let next_base = super::paragraph::run_base(base_run, lead_bases, end);
+            let next_props = self.run_props(next_run, next_base);
+            let Some(next_c) = next_props.combine.and_then(crate::props::CombineState::on) else {
+                break;
+            };
+            if next_c.id != Some(id) {
+                break;
+            }
+            let Some(next_text) = warichu::run_text(next_run) else {
+                break;
+            };
+            let mut prepared = self.prepare_run_props(next_run, next_base, behind, features);
+            prepared.unsupported.combine_drawn();
+            segments.push(warichu::WarichuSegment {
+                props: prepared,
+                text: next_text,
+                index: u32::try_from(end).unwrap_or(u32::MAX),
+            });
+            end += 1;
+        }
+        warichu::measure_group(&mut self.shaper, combine, &segments, pieces);
+        Some(end)
+    }
+
+    fn measure_non_text_content(
+        &mut self,
+        content: &Content,
+        (props, para_bidi, first): (&RunProps, bool, &mut bool),
+        (drop_down_start, stacks, grown, structures, drawings): (
+            &mut Option<usize>,
+            &mut Vec<OpenStack>,
+            &mut Grown,
+            &mut OpenStructures,
+            &mut usize,
+        ),
+        (pending, out): (&mut Option<Pending>, &mut MeasuredRuns),
+    ) {
+        match content {
+            Content::DropDownMark(mark) => {
+                self.measure_drop_down_mark(*mark, drop_down_start, (pending, &mut out.pieces));
+                *first = true;
+            }
+            Content::Stack(mark) => {
+                self.measure_pending(pending.take(), &mut out.pieces);
+                self.measure_stack(*mark, props, (stacks, &mut out.pieces));
+            }
+            Content::Grown(mark) => {
+                self.measure_grown(*mark, props, (pending, grown, &mut out.pieces));
+            }
+            Content::Ruby(mark) => self.ruby_mark(pending.take(), out, *mark),
+            Content::Overstrike(mark) => self.overstrike_mark(pending.take(), out, *mark),
+            content if is_math_structure(content) => {
+                self.measure_math_structure(
+                    pending.take(),
+                    (structures, &mut out.pieces),
+                    content,
+                    props,
+                );
+            }
+            Content::Floating(drawing) => {
+                self.measure_floating_anchor(drawing, drawings, (pending, &mut out.pieces));
+            }
+            _ => self.measure_other(
+                content,
+                (props, para_bidi),
+                (pending, &mut out.pieces, &mut out.page_fields),
+            ),
+        }
+    }
+
     fn measure_with_off_grid(
         &mut self,
         paragraph: &Paragraph,
-        (base_run, lead_bases): (&RunProps, &[(usize, RunProps)]),
+        bases: (&RunProps, &[(usize, RunProps)]),
         behind: Option<[u8; 3]>,
         (word_wrap_off_balance, para_bidi): (bool, bool),
         features: &mut RunFeatures,
@@ -3280,52 +3379,19 @@ impl Layout<'_> {
         let (mut drawings, mut named, mut index) = (0, 0, 0);
         let (mut drop_down_start, mut tab_prefix, mut line_display_emitted) = (None, None, None);
         let mut place = 0usize;
-        let stack_warichu = decisions::stacks_warichu(&self.context.quirks);
-        while place < paragraph.runs.len() {
-            let run = &paragraph.runs[place];
+        while let Some(run) = paragraph.runs.get(place) {
             index = u32::try_from(place).unwrap_or(u32::MAX);
-            // The runs of a run-on lead start from the run properties of its paragraph style.
-            let base = super::paragraph::run_base(base_run, lead_bases, place);
+            let base = super::paragraph::run_base(bases.0, bases.1, place);
             let mut props = self.prepare_run_props(run, base, behind, features);
-            if stack_warichu
-                && let Some(Some(combine)) = props.combine
-                && let Some(first_text) = warichu::run_text(run)
-            {
-                props.unsupported.combine_drawn();
-                self.measure_pending(pending.take(), &mut out.pieces);
-                self.close_math_border(&mut out.pieces);
-                let mut segments = vec![warichu::WarichuSegment {
-                    props: props.clone(),
-                    text: first_text,
-                    index,
-                }];
-                let mut end = place + 1;
-                while let Some(id) = combine.id
-                    && end < paragraph.runs.len()
-                {
-                    let next_run = &paragraph.runs[end];
-                    let next_base = super::paragraph::run_base(base_run, lead_bases, end);
-                    let next_props = self.run_props(next_run, next_base);
-                    let Some(Some(next_c)) = next_props.combine else {
-                        break;
-                    };
-                    if next_c.id != Some(id) {
-                        break;
-                    }
-                    let Some(next_text) = warichu::run_text(next_run) else {
-                        break;
-                    };
-                    let mut prepared =
-                        self.prepare_run_props(next_run, next_base, behind, features);
-                    prepared.unsupported.combine_drawn();
-                    segments.push(warichu::WarichuSegment {
-                        props: prepared,
-                        text: next_text,
-                        index: u32::try_from(end).unwrap_or(u32::MAX),
-                    });
-                    end += 1;
-                }
-                warichu::measure_group(&mut self.shaper, combine, &segments, &mut out.pieces);
+            let w_args = (&mut *features, &mut props);
+            if let Some(end) = self.try_measure_warichu(
+                paragraph,
+                (place, index),
+                bases,
+                behind,
+                w_args,
+                (&mut pending, &mut out.pieces),
+            ) {
                 named = out.pieces.len();
                 place = end;
                 continue;
@@ -3349,9 +3415,6 @@ impl Layout<'_> {
                         (&props, run, index, first),
                         (&mut pending, &mut tab_prefix, &mut out.pieces),
                     ),
-                    // A field mark, and on some targets the edge of a hyperlink, of a content
-                    // control or of removed text, starts a text object at the text after it;
-                    // the text on both sides is still one text.
                     (
                         Content::FieldMark
                         | Content::HyperlinkEdge
@@ -3362,46 +3425,17 @@ impl Layout<'_> {
                         joined.field_mark |=
                             decisions::starts_text_object(&self.context.quirks, content);
                     }
-                    (Content::DropDownMark(mark), _) => {
-                        self.measure_drop_down_mark(
-                            *mark,
-                            &mut drop_down_start,
-                            (&mut pending, &mut out.pieces),
-                        );
-                        first = true;
-                    }
-                    (Content::Stack(mark), _) => {
-                        self.measure_pending(pending.take(), &mut out.pieces);
-                        self.measure_stack(*mark, &props, (&mut stacks, &mut out.pieces));
-                    }
-                    (Content::Grown(mark), _) => {
-                        self.measure_grown(
-                            *mark,
-                            &props,
-                            (&mut pending, &mut grown, &mut out.pieces),
-                        );
-                    }
-                    (Content::Ruby(mark), _) => self.ruby_mark(pending.take(), &mut out, *mark),
-                    (Content::Overstrike(mark), _) => {
-                        self.overstrike_mark(pending.take(), &mut out, *mark);
-                    }
-                    (content, _) if is_math_structure(content) => {
-                        self.measure_math_structure(
-                            pending.take(),
-                            (&mut structures, &mut out.pieces),
-                            content,
-                            &props,
-                        );
-                    }
-                    (Content::Floating(drawing), _) => self.measure_floating_anchor(
-                        drawing,
-                        &mut drawings,
-                        (&mut pending, &mut out.pieces),
-                    ),
-                    _ => self.measure_other(
+                    _ => self.measure_non_text_content(
                         content,
-                        (&props, para_bidi),
-                        (&mut pending, &mut out.pieces, &mut out.page_fields),
+                        (&props, para_bidi, &mut first),
+                        (
+                            &mut drop_down_start,
+                            &mut stacks,
+                            &mut grown,
+                            &mut structures,
+                            &mut drawings,
+                        ),
+                        (&mut pending, &mut out),
                     ),
                 }
                 TabPrefix::update(&mut tab_prefix, content, &props, run, &self.context.quirks);

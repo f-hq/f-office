@@ -12,6 +12,8 @@ use crate::params;
 use crate::props::{Combine, RunProps};
 use crate::text::{Glyph, Shaper};
 
+type RowSlice = (RunProps, String, u32);
+
 /// One run's text paired with its resolved properties inside a combined warichu group.
 pub(super) struct WarichuSegment {
     pub(super) props: RunProps,
@@ -62,9 +64,12 @@ pub(super) fn choose_split(chars: &[char], advances: &[Length]) -> Option<usize>
     let total: Length = advances.iter().copied().fold(Length::ZERO, |s, a| s + a);
     let mut best: Option<(usize, Length)> = None;
     let mut left = Length::ZERO;
-    for i in 0..chars.len() - 1 {
-        left += advances[i];
-        if !can_split_between(chars[i], chars[i + 1]) {
+    for (i, (pair, &adv)) in chars.windows(2).zip(advances).enumerate() {
+        let [prev, next] = *pair else {
+            continue;
+        };
+        left += adv;
+        if !can_split_between(prev, next) {
             continue;
         }
         let right = total - left;
@@ -85,10 +90,7 @@ pub(super) fn choose_split(chars: &[char], advances: &[Length]) -> Option<usize>
 }
 
 /// Slices `segments` into two segment lists splitting at global character offset `split_at`.
-fn split_segments(
-    segments: &[WarichuSegment],
-    split_at: usize,
-) -> (Vec<(RunProps, String, u32)>, Vec<(RunProps, String, u32)>) {
+fn split_segments(segments: &[WarichuSegment], split_at: usize) -> (Vec<RowSlice>, Vec<RowSlice>) {
     let mut top = Vec::new();
     let mut bot = Vec::new();
     let mut seen = 0usize;
@@ -198,7 +200,7 @@ fn bracket_glyphs(
 /// `position`, returning its pieces and total advance width.
 fn shape_row(
     shaper: &mut Shaper,
-    slices: &[(RunProps, String, u32)],
+    slices: &[RowSlice],
     position: Option<Length>,
 ) -> (Vec<Piece>, Length) {
     let mut out = Vec::new();
@@ -282,7 +284,7 @@ pub(super) fn measure_group(
         pieces.extend(bot_pieces);
         pieces.push(Piece::Shift(block_w - bot_w));
     } else {
-        let single_slices: Vec<(RunProps, String, u32)> = segments
+        let single_slices: Vec<RowSlice> = segments
             .iter()
             .map(|s| (s.props.clone(), s.text.clone(), s.index))
             .collect();
