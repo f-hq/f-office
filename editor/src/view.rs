@@ -38,9 +38,9 @@ use gpui_component::{
 
 use crate::chrome::browser_keys::KeyHost;
 use crate::clipboard;
-use crate::collab::SessionHost;
 #[cfg(target_family = "wasm")]
 use crate::clipboard::PasteKind;
+use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
     EditorSession, HostAction, Selection, SelectionFormat, ZoomLevel,

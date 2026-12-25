@@ -9,7 +9,9 @@ use f_office_xml::NodeKey;
 use super::super::markup::{check_unlocked, w_child};
 use super::super::{BlockChange, Edit, EditPosition, EditRange, PropertyOwner, Refusal};
 use super::Work;
-use super::order::{CELL, PARAGRAPH, ROW, ROW_PROPERTIES, RUN, TABLE, TABLE_CHILDREN, TABLE_EXCEPTIONS};
+use super::order::{
+    CELL, PARAGRAPH, ROW, ROW_PROPERTIES, RUN, TABLE, TABLE_CHILDREN, TABLE_EXCEPTIONS,
+};
 use crate::ns::W;
 use crate::text_source::Affinity;
 
@@ -45,7 +47,9 @@ impl Work<'_> {
                 before,
                 cells,
                 after,
-            } => self.set_row_grid(*row, (*before, *after), cells).map(|()| None),
+            } => self
+                .set_row_grid(*row, (*before, *after), cells)
+                .map(|()| None),
             Edit::InsertObject { at, markup } => {
                 let at = self.positions.map(*at);
                 self.insert_object(at, markup)
@@ -233,7 +237,10 @@ impl Work<'_> {
             .filter(|child| !self.part.is(*child, W, "rPr"))
             .collect();
         match objects.as_slice() {
-            [object] if !NOT_OBJECTS.iter().any(|local| self.part.is(*object, W, local)) => {}
+            [object]
+                if !NOT_OBJECTS
+                    .iter()
+                    .any(|local| self.part.is(*object, W, local)) => {}
             _ => return Err(Refusal::InvalidValue),
         }
         let width = self

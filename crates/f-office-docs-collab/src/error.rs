@@ -37,11 +37,16 @@ impl fmt::Display for CollabError {
             Self::File(message) => write!(f, "the file could not be read or written: {message}"),
             Self::Malformed => f.write_str("the bytes are no data of a shared document"),
             Self::Schema(version) => {
-                write!(f, "the shared document has the form {version}, which this version does not read")
+                write!(
+                    f,
+                    "the shared document has the form {version}, which this version does not read"
+                )
             }
             Self::TrackedChanges => f.write_str("the document tracks its changes"),
             Self::NotShared => f.write_str("the change is not one that the shared document holds"),
-            Self::Diverged => f.write_str("the edit engine's document differs from the shared document"),
+            Self::Diverged => {
+                f.write_str("the edit engine's document differs from the shared document")
+            }
         }
     }
 }

@@ -204,7 +204,10 @@ pub enum PropertyOwner {
 }
 
 /// The children of the element `properties` of `part`, in their order, as property elements.
-pub(super) fn property_elements(part: &XmlPart, properties: Option<NodeKey>) -> Vec<PropertyElement> {
+pub(super) fn property_elements(
+    part: &XmlPart,
+    properties: Option<NodeKey>,
+) -> Vec<PropertyElement> {
     property_elements_but(part, properties, None)
 }
 
@@ -328,8 +331,8 @@ impl SourceDocument {
             let tracked = TRACKED
                 .iter()
                 .any(|local| enclosing(part, stop.node, local).is_some());
-            let link = enclosing(part, stop.node, "hyperlink")
-                .and_then(|link| self.span_link(part, link));
+            let link =
+                enclosing(part, stop.node, "hyperlink").and_then(|link| self.span_link(part, link));
             spans.push(TextSpan {
                 range: stop.at..stop.at + stop.width,
                 run: self.run_elements(part, run),

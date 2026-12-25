@@ -653,9 +653,7 @@ fn two_commits_join_into_one_that_moves_places_through_both() {
         range: EditRange::caret(at(paragraph, 0, Affinity::Before)),
         text: "yy".to_owned(),
     };
-    let second = source
-        .apply(&[typing], None, HistoryMode::Outside)
-        .unwrap();
+    let second = source.apply(&[typing], None, HistoryMode::Outside).unwrap();
     let joined = first.clone().then(second.clone());
     assert_eq!((joined.before, joined.after), (first.before, second.after));
     assert_eq!(joined.changes.text.len(), 2);

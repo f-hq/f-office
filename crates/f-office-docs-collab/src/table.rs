@@ -118,7 +118,10 @@ pub(crate) struct EngineCell {
 }
 
 /// The table `table` of the source `source`.
-pub(crate) fn engine_table(source: &SourceDocument, table: NodeKey) -> Result<EngineTable, Refusal> {
+pub(crate) fn engine_table(
+    source: &SourceDocument,
+    table: NodeKey,
+) -> Result<EngineTable, Refusal> {
     let elements = source.table_elements(table)?;
     Ok(EngineTable {
         properties: keys_of(&elements.properties, &[]),
@@ -403,7 +406,12 @@ pub(crate) fn shared_table(tables: &LoroMap, id: &str) -> Option<SharedTable> {
         .enumerate()
         .map(|(row_index, row_id)| {
             let data = row_data.as_ref().and_then(|data| map_at(data, row_id));
-            row_of(&grid, row_index, (row_id, data.as_ref()), (&entries, &columns))
+            row_of(
+                &grid,
+                row_index,
+                (row_id, data.as_ref()),
+                (&entries, &columns),
+            )
         })
         .collect();
     Some(SharedTable {
@@ -483,7 +491,11 @@ fn take(grid: &mut Grid, area: Area, owner: usize) {
         return;
     }
     for (row, column) in slots {
-        if let Some(slot) = grid.owners.get_mut(row).and_then(|cells| cells.get_mut(column)) {
+        if let Some(slot) = grid
+            .owners
+            .get_mut(row)
+            .and_then(|cells| cells.get_mut(column))
+        {
             *slot = Some(owner);
         }
     }
@@ -504,7 +516,10 @@ fn row_of(
     let width = columns.live.len();
     let owned = grid.owners.get(row_index).cloned().unwrap_or_default();
     let first = owned.iter().position(Option::is_some).unwrap_or(width);
-    let last = owned.iter().rposition(Option::is_some).map_or(0, |last| last + 1);
+    let last = owned
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |last| last + 1);
     let count = |key: &str| {
         number_at(data, key)
             .and_then(|count| usize::try_from(count).ok())
@@ -785,8 +800,9 @@ pub(crate) fn write_table(
     let live_rows: HashSet<&String> = ids.rows.iter().collect();
     let live_columns: HashSet<&String> = ids.columns.iter().collect();
     for key in held {
-        let live = CellKey::parse(&key)
-            .is_some_and(|cell| live_rows.contains(&cell.row) && live_columns.contains(&cell.column));
+        let live = CellKey::parse(&key).is_some_and(|cell| {
+            live_rows.contains(&cell.row) && live_columns.contains(&cell.column)
+        });
         if live && !written.contains(&key) {
             cells.delete(&key)?;
         }
@@ -904,9 +920,12 @@ fn write_merges(
 /// The area that the cell `key` takes in the resolved table `shared`, if it starts a cell there.
 fn area_of(shared: &SharedTable, key: &CellKey) -> Option<Area> {
     let row_index = shared.rows.iter().position(|row| row.id == key.row)?;
-    let slot = shared.rows.get(row_index)?.slots.iter().find(|slot| {
-        &slot.key == key && slot.merge != VerticalMerge::Continue
-    })?;
+    let slot = shared
+        .rows
+        .get(row_index)?
+        .slots
+        .iter()
+        .find(|slot| &slot.key == key && slot.merge != VerticalMerge::Continue)?;
     let rows = 1 + shared
         .rows
         .iter()
@@ -957,7 +976,10 @@ mod tests {
         assert!(sequence.live_between("b", "b").is_empty());
         write_sequence(&list, &gone, &ids(&["b", "c"])).unwrap();
         let gone_ids: HashSet<String> = keys(Some(&gone)).into_iter().collect();
-        assert_eq!(Sequence::new(&strings(Some(&list)), &gone_ids).live, ids(&["b", "c"]));
+        assert_eq!(
+            Sequence::new(&strings(Some(&list)), &gone_ids).live,
+            ids(&["b", "c"])
+        );
     }
 
     #[test]

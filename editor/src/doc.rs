@@ -17,8 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
-    Affinity, BlockChange, ChangeSet, Commit, EditPosition, EditRange, Fragment, NodeKey,
-    VersionId,
+    Affinity, BlockChange, ChangeSet, Commit, EditPosition, EditRange, Fragment, NodeKey, VersionId,
 };
 use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
@@ -693,9 +692,12 @@ impl DocSession {
     /// that of an empty document when the document is in no room.
     #[must_use]
     pub fn room_state_vector(&self) -> Vec<u8> {
-        self.session.host().room().map_or_else(CollabDoc::empty_state_vector, |room| {
-            room.doc().export_state_vector()
-        })
+        self.session
+            .host()
+            .room()
+            .map_or_else(CollabDoc::empty_state_vector, |room| {
+                room.doc().export_state_vector()
+            })
     }
 
     /// Whether the session made operations in the live room that it has not handed over

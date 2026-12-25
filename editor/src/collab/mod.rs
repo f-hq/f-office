@@ -31,10 +31,7 @@ impl SessionHost {
     ///
     /// The source is not the first version of `doc`, or the engine refuses an edit that leads
     /// to the current version.
-    pub fn join(
-        host: LayoutHost,
-        doc: CollabDoc,
-    ) -> Result<(Self, Option<Commit>), CollabError> {
+    pub fn join(host: LayoutHost, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
         let (room, commit) = CollabHost::join(host, doc)?;
         Ok((Self::Room(Box::new(room)), commit))
     }

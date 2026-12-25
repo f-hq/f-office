@@ -53,7 +53,9 @@ impl Seeded {
 
 /// The byte of the character `chars` of the text `text`.
 fn byte(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map_or(text.len(), |(at, _)| at)
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at)
 }
 
 /// A random place in a random paragraph of `source`, of the body or of a cell.
@@ -129,7 +131,11 @@ fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
         }
         7..=9 => Edit::ReplaceText {
             range: span(seeded, source),
-            text: if seeded.chance(30) { words(seeded) } else { String::new() },
+            text: if seeded.chance(30) {
+                words(seeded)
+            } else {
+                String::new()
+            },
         },
         10 => {
             let (first, second) = neighbors(seeded, source)?;
@@ -232,7 +238,10 @@ struct Session {
 
 impl Session {
     fn new(seed: u64) -> Self {
-        let docx = document(&["first paragraph", "", "third one", "the last"], Some((2, 2)));
+        let docx = document(
+            &["first paragraph", "", "third one", "the last"],
+            Some((2, 2)),
+        );
         Self {
             seeded: Seeded(seed),
             room: Room::new(&docx, &[0x11, 0x22, 0x33]),
@@ -314,7 +323,10 @@ impl Session {
         if self.seeded.chance(5) {
             return;
         }
-        self.room.client(frame.to).apply_update(&frame.update).unwrap();
+        self.room
+            .client(frame.to)
+            .apply_update(&frame.update)
+            .unwrap();
         if self.seeded.chance(10) {
             self.frames.push_back(frame);
         }
@@ -323,7 +335,11 @@ impl Session {
     /// Starts an agent's edit of the room's copy's file, or merges the one that waits.
     fn agent(&mut self) {
         if let Some(job) = self.agent.take() {
-            let (batch, _) = self.room.client(0).merge_agent_docx(&job.version, &job.file).unwrap();
+            let (batch, _) = self
+                .room
+                .client(0)
+                .merge_agent_docx(&job.version, &job.file)
+                .unwrap();
             self.batches.push(batch.id);
             return;
         }
@@ -344,7 +360,11 @@ impl Session {
     fn check_file(&self, copy: usize) {
         let client = &self.room.clients[copy];
         let file = open_source(&client.doc().export_docx().unwrap()).unwrap();
-        assert_eq!(super::dump(&file), super::dump(client.source()), "copy {copy}");
+        assert_eq!(
+            super::dump(&file),
+            super::dump(client.source()),
+            "copy {copy}"
+        );
     }
 
     /// Brings every copy online and gives each the operations that it lacks by its state
@@ -354,7 +374,10 @@ impl Session {
         for to in 0..COPIES {
             for from in (0..COPIES).filter(|&from| from != to) {
                 let known = self.room.clients[to].doc().export_state_vector();
-                let missing = self.room.clients[from].doc().export_updates_since(&known).unwrap();
+                let missing = self.room.clients[from]
+                    .doc()
+                    .export_updates_since(&known)
+                    .unwrap();
                 self.room.client(to).apply_update(&missing).unwrap();
             }
         }
@@ -384,7 +407,11 @@ fn random_sessions_end_with_one_document_on_every_copy() {
                 session.step();
                 if step % CHECKPOINT == 0 {
                     session.checkpoint();
-                    keep_checkpoint(seed, step, &session.room.clients[0].doc().export_docx().unwrap());
+                    keep_checkpoint(
+                        seed,
+                        step,
+                        &session.room.clients[0].doc().export_docx().unwrap(),
+                    );
                 }
             }
         });

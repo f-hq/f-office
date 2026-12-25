@@ -33,7 +33,9 @@ pub(super) fn document(paragraphs: &[&str], table: Option<(usize, usize)>) -> Ve
             let last = body_paragraphs(&source)[index - 1];
             let end = source.text(last).unwrap().text().len();
             let at = EditPosition::new(last, end, Affinity::Before);
-            source.apply(&[Edit::SplitParagraph { at }], None, HistoryMode::New).unwrap();
+            source
+                .apply(&[Edit::SplitParagraph { at }], None, HistoryMode::New)
+                .unwrap();
         }
         let paragraph = body_paragraphs(&source)[index];
         let at = EditRange::caret(typing(&source, paragraph, 0));
@@ -44,7 +46,9 @@ pub(super) fn document(paragraphs: &[&str], table: Option<(usize, usize)>) -> Ve
         let end = source.text(last).unwrap().text().len();
         let at = EditPosition::new(last, end, Affinity::Before);
         let table = NewTable::new(rows, columns, TABLE_WIDTH);
-        source.apply(&[Edit::InsertTable { at, table }], None, HistoryMode::New).unwrap();
+        source
+            .apply(&[Edit::InsertTable { at, table }], None, HistoryMode::New)
+            .unwrap();
         let node = tables(&source)[0];
         let elements = source.table_elements(node).unwrap();
         for (row, cells) in elements.rows.iter().enumerate() {
@@ -129,7 +133,10 @@ pub(super) fn position_on(
 ) -> EditPosition {
     let map = source.text(paragraph).unwrap();
     let text = map.text();
-    let offset = text.char_indices().nth(chars).map_or(text.len(), |(at, _)| at);
+    let offset = text
+        .char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(at, _)| at);
     EditPosition::new(paragraph, offset, affinity)
 }
 
@@ -142,7 +149,11 @@ pub(super) fn chars_before(source: &SourceDocument, position: EditPosition) -> u
 /// The range of the body of `client` from character `from` of its paragraph `first` to
 /// character `to` of its paragraph `last`: the place where text typed there goes when the two
 /// are one.
-pub(super) fn range(client: &Client, (first, from): (usize, usize), (last, to): (usize, usize)) -> EditRange {
+pub(super) fn range(
+    client: &Client,
+    (first, from): (usize, usize),
+    (last, to): (usize, usize),
+) -> EditRange {
     let source = client.source();
     let paragraphs = body_paragraphs(source);
     if (first, from) == (last, to) {
@@ -173,7 +184,13 @@ pub(super) fn type_at(client: &mut Client, paragraph: usize, at: usize, text: &s
 
 /// Types `text` one character after the other at character `at` of paragraph `paragraph`,
 /// each character after the one before it, or before it when `backward`.
-pub(super) fn type_each(client: &mut Client, paragraph: usize, at: usize, text: &str, backward: bool) {
+pub(super) fn type_each(
+    client: &mut Client,
+    paragraph: usize,
+    at: usize,
+    text: &str,
+    backward: bool,
+) {
     for (index, ch) in text.chars().enumerate() {
         let place = if backward { at } else { at + index };
         type_at(client, paragraph, place, &ch.to_string());
@@ -195,7 +212,12 @@ pub(super) fn delete(client: &mut Client, first: (usize, usize), last: (usize, u
 
 /// Sets `properties` on characters `from` to `to` of paragraph `paragraph` of the body of
 /// `client`.
-pub(super) fn format(client: &mut Client, paragraph: usize, (from, to): (usize, usize), properties: Vec<RunProperty>) {
+pub(super) fn format(
+    client: &mut Client,
+    paragraph: usize,
+    (from, to): (usize, usize),
+    properties: Vec<RunProperty>,
+) {
     let range = range(client, (paragraph, from), (paragraph, to));
     edit(client, Edit::SetRunProperties { range, properties });
 }
@@ -215,11 +237,11 @@ impl Room {
     /// A room of the document `docx` with one copy for each of `actors`, each joined from the
     /// snapshot of the shared document.
     pub(super) fn new(docx: &[u8], actors: &[u64]) -> Self {
-        let snapshot = CollabDoc::from_docx(docx).unwrap().export_snapshot().unwrap();
-        let clients = actors
-            .iter()
-            .map(|&actor| join(&snapshot, actor))
-            .collect();
+        let snapshot = CollabDoc::from_docx(docx)
+            .unwrap()
+            .export_snapshot()
+            .unwrap();
+        let clients = actors.iter().map(|&actor| join(&snapshot, actor)).collect();
         Self { clients }
     }
 
@@ -230,7 +252,11 @@ impl Room {
 
     /// The updates that copy `index` made since the last call.
     pub(super) fn take(&mut self, index: usize) -> Vec<Vec<u8>> {
-        self.clients[index].take_update().unwrap().into_iter().collect()
+        self.clients[index]
+            .take_update()
+            .unwrap()
+            .into_iter()
+            .collect()
     }
 
     /// Gives the updates `updates` to copy `index`.
@@ -242,7 +268,9 @@ impl Room {
 
     /// Gives each copy the updates that every other copy made since the last call.
     pub(super) fn sync(&mut self) {
-        let updates: Vec<Vec<Vec<u8>>> = (0..self.clients.len()).map(|index| self.take(index)).collect();
+        let updates: Vec<Vec<Vec<u8>>> = (0..self.clients.len())
+            .map(|index| self.take(index))
+            .collect();
         for (from, sent) in updates.iter().enumerate() {
             for to in 0..self.clients.len() {
                 if to != from {
@@ -263,8 +291,12 @@ impl Room {
             assert_eq!(dump(client.source()), content, "copy {index}");
         }
         let docx = first.doc().export_docx().unwrap();
-        let findings = f_office::package_check::check(&docx, Target::default(), &Limits::default()).unwrap();
-        assert!(findings.is_empty(), "the exported file has findings: {findings:?}");
+        let findings =
+            f_office::package_check::check(&docx, Target::default(), &Limits::default()).unwrap();
+        assert!(
+            findings.is_empty(),
+            "the exported file has findings: {findings:?}"
+        );
         let exported = open_source(&docx).unwrap();
         assert_eq!(dump(&exported), content, "the exported file");
     }
@@ -306,13 +338,22 @@ fn dump_blocks(source: &SourceDocument, blocks: &[Block], depth: usize, out: &mu
                 let properties = sorted(&table.properties);
                 writeln!(out, "{indent}table {properties:?} {:?}", table.columns).unwrap();
                 for row in &table.rows {
-                    let (properties, exceptions) = (sorted(&row.properties), sorted(&row.exceptions));
+                    let (properties, exceptions) =
+                        (sorted(&row.properties), sorted(&row.exceptions));
                     let (before, after) = (row.before, row.after);
-                    writeln!(out, "{indent} row {before} {after} {properties:?} {exceptions:?}").unwrap();
+                    writeln!(
+                        out,
+                        "{indent} row {before} {after} {properties:?} {exceptions:?}"
+                    )
+                    .unwrap();
                     for cell in &row.cells {
                         let properties = sorted(&cell.properties);
                         let (start, span, merge) = (cell.start, cell.span, cell.merge);
-                        writeln!(out, "{indent}  cell {start} {span} {merge:?} {properties:?}").unwrap();
+                        writeln!(
+                            out,
+                            "{indent}  cell {start} {span} {merge:?} {properties:?}"
+                        )
+                        .unwrap();
                         let blocks = source.cell_blocks(cell.cell).unwrap();
                         dump_blocks(source, &blocks, depth + 2, out);
                     }
@@ -349,23 +390,35 @@ fn typed_text_reaches_the_other_copy_and_the_file() {
     type_at(room.client(0), 1, 3, " and a half");
     room.sync();
     room.check();
-    assert_eq!(texts(room.clients[1].source()), ["one", "two and a half three"]);
+    assert_eq!(
+        texts(room.clients[1].source()),
+        ["one", "two and a half three"]
+    );
 }
 
 #[test]
 fn a_copy_hands_over_only_the_operations_that_it_made() {
     let docx = document(&["one"], None);
     let mut room = Room::new(&docx, &[1, 2]);
-    assert!(room.take(0).is_empty(), "a copy that just joined has nothing to hand over");
+    assert!(
+        room.take(0).is_empty(),
+        "a copy that just joined has nothing to hand over"
+    );
     type_at(room.client(0), 0, 3, " a");
     assert!(room.client(0).doc().has_new_operations());
     let from_first = room.take(0);
     assert!(!room.client(0).doc().has_new_operations());
     assert_eq!(from_first.len(), 1);
-    assert!(room.take(0).is_empty(), "a take hands each operation over once");
+    assert!(
+        room.take(0).is_empty(),
+        "a take hands each operation over once"
+    );
     room.deliver(1, &from_first);
     assert!(!room.client(1).doc().has_new_operations());
-    assert!(room.take(1).is_empty(), "a copy hands back nothing that it took");
+    assert!(
+        room.take(1).is_empty(),
+        "a copy hands back nothing that it took"
+    );
     type_at(room.client(1), 0, 0, "b ");
     let from_second = room.take(1);
     assert_eq!(from_second.len(), 1);
@@ -404,11 +457,21 @@ fn an_update_waits_for_the_composition_of_an_input_method() {
     };
     SourceHost::compose(composing, &[edit.clone()]).unwrap();
     for update in &from_second {
-        assert!(composing.apply_update(update).unwrap().is_none(), "the update waits");
+        assert!(
+            composing.apply_update(update).unwrap().is_none(),
+            "the update waits"
+        );
     }
     assert!(composing.holds_updates());
-    assert_eq!(texts(composing.source()), ["one two\u{3042}"], "the composition stays shown");
-    assert!(composing.release_held().unwrap().is_none(), "nothing is taken while it is shown");
+    assert_eq!(
+        texts(composing.source()),
+        ["one two\u{3042}"],
+        "the composition stays shown"
+    );
+    assert!(
+        composing.release_held().unwrap().is_none(),
+        "nothing is taken while it is shown"
+    );
     SourceHost::apply(composing, &[edit], None, HistoryMode::New).unwrap();
     assert!(composing.release_held().unwrap().is_some());
     assert!(!composing.holds_updates());

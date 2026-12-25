@@ -82,7 +82,11 @@ fn with_value(marks: &[Option<String>], value: &str) -> Vec<usize> {
     marks
         .iter()
         .enumerate()
-        .filter_map(|(index, mark)| mark.as_deref().filter(|markup| markup.contains(value)).map(|_| index))
+        .filter_map(|(index, mark)| {
+            mark.as_deref()
+                .filter(|markup| markup.contains(value))
+                .map(|_| index)
+        })
         .collect()
 }
 
@@ -99,7 +103,9 @@ fn properties(client: &Client, paragraph: usize) -> Vec<String> {
 
 /// The place in its run of the start of `run` in `text`, which must hold it unbroken.
 fn unbroken(text: &str, run: &str) -> usize {
-    let at = text.find(run).unwrap_or_else(|| panic!("{run:?} is broken in {text:?}"));
+    let at = text
+        .find(run)
+        .unwrap_or_else(|| panic!("{run:?} is broken in {text:?}"));
     text[..at].chars().count()
 }
 
@@ -116,7 +122,11 @@ fn a1_two_runs_typed_forward_at_one_spot_stay_unbroken() {
         |b| type_each(b, 0, 3, "BBBBBBBB", false),
         |room, a_lower| {
             // Loro puts the run of the lower actor first.
-            let runs = if a_lower { "AAAAAAAABBBBBBBB" } else { "BBBBBBBBAAAAAAAA" };
+            let runs = if a_lower {
+                "AAAAAAAABBBBBBBB"
+            } else {
+                "BBBBBBBBAAAAAAAA"
+            };
             assert_eq!(first_text(room), format!("012{runs}3456789"));
         },
     );
@@ -263,15 +273,26 @@ fn c1_two_formats_on_overlapping_ranges_both_apply() {
         |b| format(b, 0, (20, 40), vec![RunProperty::Italic(Some(true))]),
         |room, _| {
             let client = &room.clients[2];
-            assert_eq!(marked(&marks(client, 0, "w:b")), (10..30).collect::<Vec<_>>());
-            assert_eq!(marked(&marks(client, 0, "w:i")), (20..40).collect::<Vec<_>>());
+            assert_eq!(
+                marked(&marks(client, 0, "w:b")),
+                (10..30).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                marked(&marks(client, 0, "w:i")),
+                (20..40).collect::<Vec<_>>()
+            );
         },
     );
 }
 
 /// Colors characters `from` to `to` of the first paragraph of `client` with `color`.
 fn color(client: &mut Client, (from, to): (usize, usize), color: &str) {
-    format(client, 0, (from, to), vec![RunProperty::Color(Some(color.to_owned()))]);
+    format(
+        client,
+        0,
+        (from, to),
+        vec![RunProperty::Color(Some(color.to_owned()))],
+    );
 }
 
 #[test]
@@ -284,7 +305,11 @@ fn c2_two_colors_of_one_range_give_one_color_on_every_copy() {
         |room, a_lower| {
             let colors = marks(&room.clients[2], 0, "w:color");
             // Of two values set at the same Lamport clock, Loro keeps the higher actor's.
-            let (red, blue) = if a_lower { (10..20, 20..40) } else { (10..30, 30..40) };
+            let (red, blue) = if a_lower {
+                (10..20, 20..40)
+            } else {
+                (10..30, 30..40)
+            };
             assert_eq!(with_value(&colors, "FF0000"), red.collect::<Vec<_>>());
             assert_eq!(with_value(&colors, "0000FF"), blue.collect::<Vec<_>>());
         },
@@ -312,7 +337,12 @@ fn c4_a_format_update_that_arrives_twice_or_late_gives_the_same_result() {
     let docx = document(&[FIFTY], None);
     for actors in ACTORS {
         let mut room = Room::new(&docx, &actors);
-        format(room.client(0), 0, (10, 20), vec![RunProperty::Bold(Some(true))]);
+        format(
+            room.client(0),
+            0,
+            (10, 20),
+            vec![RunProperty::Bold(Some(true))],
+        );
         let from_a = room.take(0);
         type_at(room.client(1), 0, 5, "x");
         let from_b = room.take(1);
@@ -323,7 +353,10 @@ fn c4_a_format_update_that_arrives_twice_or_late_gives_the_same_result() {
         room.deliver(1, &from_a);
         room.deliver(0, &from_b);
         room.check();
-        assert_eq!(marked(&marks(&room.clients[2], 0, "w:b")), (11..21).collect::<Vec<_>>());
+        assert_eq!(
+            marked(&marks(&room.clients[2], 0, "w:b")),
+            (11..21).collect::<Vec<_>>()
+        );
     }
 }
 
@@ -346,7 +379,12 @@ fn c5_text_typed_at_the_end_of_bold_text_a_link_and_a_range() {
     let docx = document(&["hello world and more"], None);
     for actors in ACTORS {
         let mut room = Room::new(&docx, &actors);
-        format(room.client(0), 0, (0, 5), vec![RunProperty::Bold(Some(true))]);
+        format(
+            room.client(0),
+            0,
+            (0, 5),
+            vec![RunProperty::Bold(Some(true))],
+        );
         link(room.client(0), (6, 11));
         let client = room.client(0);
         let paragraph = body_paragraphs(client.source())[0];
@@ -378,7 +416,12 @@ fn c5_text_typed_at_the_end_of_bold_text_a_link_and_a_range() {
         assert_eq!(marked(&marks(client, 0, "k")), (7..12).collect::<Vec<_>>());
         let found: Vec<usize> = [&shared.0, &shared.1]
             .into_iter()
-            .map(|place| chars_before(client.source(), client.resolve_position(place).unwrap().unwrap()))
+            .map(|place| {
+                chars_before(
+                    client.source(),
+                    client.resolve_position(place).unwrap().unwrap(),
+                )
+            })
             .collect();
         assert_eq!(found, [14, 17]);
     }
@@ -412,7 +455,10 @@ fn d1_text_typed_around_a_split_stays_on_its_side() {
             type_at(b, 0, 8, "L");
         },
         |room, _| {
-            assert_eq!(texts(room.clients[2].source()), ["01234567L89", "abRcdefghij"]);
+            assert_eq!(
+                texts(room.clients[2].source()),
+                ["01234567L89", "abRcdefghij"]
+            );
         },
     );
 }
@@ -449,7 +495,13 @@ fn d3_a_join_takes_the_second_marks_properties() {
                 },
             );
         },
-        |b| set_paragraph(b, 0, vec![ParagraphProperty::Alignment(Some(Alignment::Center))]),
+        |b| {
+            set_paragraph(
+                b,
+                0,
+                vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
+            )
+        },
         |room, _| {
             assert_eq!(texts(room.clients[2].source()), ["firstsecond"]);
             assert_eq!(properties(&room.clients[2], 0), Vec::<String>::new());
@@ -462,22 +514,53 @@ fn d4_two_paragraph_properties_combine_and_one_property_gets_one_value() {
     let docx = document(&[DIGITS], None);
     concurrent(
         &docx,
-        |a| set_paragraph(a, 0, vec![ParagraphProperty::Alignment(Some(Alignment::Center))]),
+        |a| {
+            set_paragraph(
+                a,
+                0,
+                vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
+            )
+        },
         |b| set_paragraph(b, 0, vec![ParagraphProperty::SpaceAfter(Some(200))]),
         |room, _| {
             let properties = properties(&room.clients[2], 0);
-            assert!(properties.iter().any(|property| property.starts_with("p:w:jc=")), "{properties:?}");
-            assert!(properties.iter().any(|property| property.starts_with("p:w:spacing=")), "{properties:?}");
+            assert!(
+                properties
+                    .iter()
+                    .any(|property| property.starts_with("p:w:jc=")),
+                "{properties:?}"
+            );
+            assert!(
+                properties
+                    .iter()
+                    .any(|property| property.starts_with("p:w:spacing=")),
+                "{properties:?}"
+            );
         },
     );
     concurrent(
         &docx,
-        |a| set_paragraph(a, 0, vec![ParagraphProperty::Alignment(Some(Alignment::Center))]),
-        |b| set_paragraph(b, 0, vec![ParagraphProperty::Alignment(Some(Alignment::End))]),
+        |a| {
+            set_paragraph(
+                a,
+                0,
+                vec![ParagraphProperty::Alignment(Some(Alignment::Center))],
+            )
+        },
+        |b| {
+            set_paragraph(
+                b,
+                0,
+                vec![ParagraphProperty::Alignment(Some(Alignment::End))],
+            )
+        },
         |room, a_lower| {
             let properties = properties(&room.clients[2], 0);
             let wanted = if a_lower { "right" } else { "center" };
-            assert!(properties.iter().any(|property| property.contains(wanted)), "{properties:?}");
+            assert!(
+                properties.iter().any(|property| property.contains(wanted)),
+                "{properties:?}"
+            );
         },
     );
 }
@@ -517,7 +600,14 @@ fn cell_texts(client: &Client) -> Vec<Vec<String>> {
 /// first cell.
 fn insert_row(client: &mut Client, text: &str) {
     let cell = cell(client, 0, 0);
-    edit(client, Edit::InsertRows { cell, below: true, count: 1 });
+    edit(
+        client,
+        Edit::InsertRows {
+            cell,
+            below: true,
+            count: 1,
+        },
+    );
     type_in_cell(client, 1, 0, text);
 }
 
@@ -560,7 +650,14 @@ fn e2_a_row_inserted_while_a_column_is_inserted_has_a_cell_in_it() {
         &docx,
         |a| {
             let cell = cell(a, 0, 0);
-            edit(a, Edit::InsertColumns { cell, right: true, count: 1 });
+            edit(
+                a,
+                Edit::InsertColumns {
+                    cell,
+                    right: true,
+                    count: 1,
+                },
+            );
         },
         |b| insert_row(b, "B"),
         |room, _| {
@@ -743,7 +840,10 @@ fn f4_an_agents_batch_goes_in_one_step_that_the_actor_can_undo() {
     room.sync();
     room.check();
     let with_agent = texts(room.clients[0].source());
-    assert!(with_agent[0].starts_with("w40 w30 w20 w10 w0 paragraph human 0"), "{with_agent:?}");
+    assert!(
+        with_agent[0].starts_with("w40 w30 w20 w10 w0 paragraph human 0"),
+        "{with_agent:?}"
+    );
     room.client(0).undo_agent_batch(&batch.id).unwrap();
     room.sync();
     room.check();
@@ -764,7 +864,12 @@ fn f5_undoing_every_step_of_one_actor_keeps_every_edit_of_the_other() {
         type_at(room.client(0), 0, 2, "a1");
         type_at(room.client(1), 1, 3, "b1");
         room.sync();
-        format(room.client(1), 0, (0, 4), vec![RunProperty::Bold(Some(true))]);
+        format(
+            room.client(1),
+            0,
+            (0, 4),
+            vec![RunProperty::Bold(Some(true))],
+        );
         enter(room.client(0), 1, 2);
         room.sync();
         type_at(room.client(0), 0, 0, "a2");
@@ -776,7 +881,10 @@ fn f5_undoing_every_step_of_one_actor_keeps_every_edit_of_the_other() {
         room.sync();
         room.check();
         assert_eq!(texts(room.clients[2].source()), ["01234589", "secb1ond"]);
-        assert_eq!(marked(&marks(&room.clients[2], 0, "w:b")), (0..2).collect::<Vec<_>>());
+        assert_eq!(
+            marked(&marks(&room.clients[2], 0, "w:b")),
+            (0..2).collect::<Vec<_>>()
+        );
     }
 }
 

@@ -45,7 +45,11 @@ fn the_blocks_of_the_body_and_of_a_cell_come_in_the_order_of_the_text() {
     let cell = elements.rows[0].cells[1].cell;
     let inner = source.cell_blocks(cell).unwrap();
     assert_eq!(inner.len(), 2);
-    assert!(inner.iter().all(|block| matches!(block, Block::Paragraph(_))));
+    assert!(
+        inner
+            .iter()
+            .all(|block| matches!(block, Block::Paragraph(_)))
+    );
     assert_eq!(source.cell_blocks(table), Err(Refusal::NoSuchElement));
 }
 
@@ -65,7 +69,11 @@ fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
         [PropertyElement::new("w:jc", r#"<w:jc w:val="center"/>"#)]
     );
     assert_eq!(elements.mark, [PropertyElement::new("w:i", "<w:i/>")]);
-    let ranges: Vec<_> = elements.spans.iter().map(|span| span.range.clone()).collect();
+    let ranges: Vec<_> = elements
+        .spans
+        .iter()
+        .map(|span| span.range.clone())
+        .collect();
     assert_eq!(ranges, [0..2, 2..3, 3..5, 5..6]);
     let bold = [
         PropertyElement::new("w:b", "<w:b/>"),
@@ -81,7 +89,12 @@ fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
         elements.spans[3].object.as_deref(),
         Some(r#"<w:br w:type="page"/>"#)
     );
-    assert!(elements.spans.iter().all(|span| !span.contained && !span.tracked));
+    assert!(
+        elements
+            .spans
+            .iter()
+            .all(|span| !span.contained && !span.tracked)
+    );
 }
 
 #[test]
@@ -94,16 +107,29 @@ fn a_table_reads_as_its_grid_and_the_elements_of_its_properties() {
     assert_eq!(elements.columns, [1000, 2000, 3000]);
     assert_eq!(
         elements.properties,
-        [PropertyElement::new("w:tblW", r#"<w:tblW w:w="0" w:type="auto"/>"#)]
+        [PropertyElement::new(
+            "w:tblW",
+            r#"<w:tblW w:w="0" w:type="auto"/>"#
+        )]
     );
     let row = &elements.rows[0];
-    assert_eq!(row.properties, [PropertyElement::new("w:cantSplit", "<w:cantSplit/>")]);
+    assert_eq!(
+        row.properties,
+        [PropertyElement::new("w:cantSplit", "<w:cantSplit/>")]
+    );
     assert!(row.exceptions.is_empty());
-    let places: Vec<_> = row.cells.iter().map(|cell| (cell.start, cell.span)).collect();
+    let places: Vec<_> = row
+        .cells
+        .iter()
+        .map(|cell| (cell.start, cell.span))
+        .collect();
     assert_eq!(places, [(0, 1), (1, 2)]);
     assert_eq!(
         row.cells[1].properties,
-        [PropertyElement::new("w:gridSpan", r#"<w:gridSpan w:val="2"/>"#)]
+        [PropertyElement::new(
+            "w:gridSpan",
+            r#"<w:gridSpan w:val="2"/>"#
+        )]
     );
 }
 
@@ -180,9 +206,17 @@ fn a_property_element_of_another_name_or_of_the_mark_in_a_paragraph_is_refused()
     let paragraph = paragraphs(source.main())[0];
     let before = body(&source);
     let refused = [
-        ("w:jc", r#"<w:ind w:left="1"/>"#, PropertyOwner::Paragraph(paragraph)),
+        (
+            "w:jc",
+            r#"<w:ind w:left="1"/>"#,
+            PropertyOwner::Paragraph(paragraph),
+        ),
         ("w:rPr", "<w:rPr/>", PropertyOwner::Paragraph(paragraph)),
-        ("w:jc", r#"<w:jc w:val="left"/><w:b/>"#, PropertyOwner::Paragraph(paragraph)),
+        (
+            "w:jc",
+            r#"<w:jc w:val="left"/><w:b/>"#,
+            PropertyOwner::Paragraph(paragraph),
+        ),
         ("jc", "<w:jc/>", PropertyOwner::Paragraph(paragraph)),
         ("q:jc", "<w:jc/>", PropertyOwner::Paragraph(paragraph)),
     ];
@@ -282,7 +316,10 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
     };
     let elements = source.table_elements(table).unwrap();
     let row = elements.rows[0].row;
-    let (first, second) = (elements.rows[0].cells[0].cell, elements.rows[0].cells[1].cell);
+    let (first, second) = (
+        elements.rows[0].cells[0].cell,
+        elements.rows[0].cells[1].cell,
+    );
     apply(
         &mut source,
         vec![
@@ -320,7 +357,13 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
     );
     assert!(elements.rows[0].cells[1].properties.is_empty());
     assert_eq!(source.cell_blocks(second).unwrap().len(), 2);
-    assert_eq!(source.cell_blocks(elements.rows[0].cells[2].cell).unwrap().len(), 1);
+    assert_eq!(
+        source
+            .cell_blocks(elements.rows[0].cells[2].cell)
+            .unwrap()
+            .len(),
+        1
+    );
     apply(
         &mut source,
         vec![Edit::SetRowGrid {
@@ -334,7 +377,11 @@ fn a_row_grid_splits_merges_adds_and_removes_cells() {
     let elements = source.table_elements(table).unwrap();
     let only = &elements.rows[0];
     assert_eq!((only.before, only.after), (1, 1));
-    let places: Vec<_> = only.cells.iter().map(|cell| (cell.cell, cell.start, cell.span)).collect();
+    let places: Vec<_> = only
+        .cells
+        .iter()
+        .map(|cell| (cell.cell, cell.start, cell.span))
+        .collect();
     assert_eq!(places, [(second, 1, 2)]);
     assert_eq!(source.cell_blocks(second).unwrap().len(), 2);
     let before = body(&source);
@@ -393,7 +440,11 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
             Affinity::Before
         )))
     );
-    for markup in ["<w:t>x</w:t>", "<w:rPr/>", "<w:bookmarkStart w:id=\"1\" w:name=\"k\"/>"] {
+    for markup in [
+        "<w:t>x</w:t>",
+        "<w:rPr/>",
+        "<w:bookmarkStart w:id=\"1\" w:name=\"k\"/>",
+    ] {
         let result = apply(
             &mut source,
             vec![Edit::InsertObject {

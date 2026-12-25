@@ -119,12 +119,7 @@ fn middle<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<Change>> {
 
 /// The changes of the edit that the search found in `d` steps, read back from the furthest
 /// places before each step, `trace`.
-fn backtrack(
-    trace: &[Vec<isize>],
-    (n, m): (isize, isize),
-    d: isize,
-    offset: isize,
-) -> Vec<Change> {
+fn backtrack(trace: &[Vec<isize>], (n, m): (isize, isize), d: isize, offset: isize) -> Vec<Change> {
     // Each step back gives one deleted or inserted item at its place of the old and the new
     // sequence; runs of them become changes.
     let mut moves: Vec<(usize, usize, bool)> = Vec::new();
@@ -271,7 +266,8 @@ mod tests {
                 &right.chars().collect::<Vec<_>>(),
             );
             assert_eq!(applied(&left, &right, &changes), right);
-            let (old, new): (Vec<char>, Vec<char>) = (left.chars().collect(), right.chars().collect());
+            let (old, new): (Vec<char>, Vec<char>) =
+                (left.chars().collect(), right.chars().collect());
             assert_eq!(size(&changes), shortest(&old, &new), "{left} -> {right}");
         }
     }

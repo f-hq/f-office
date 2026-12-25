@@ -170,7 +170,10 @@ impl<'a> Stretch<'a> {
 /// The text edits that make the blocks `old` of the engine hold the blocks `new`, both in the
 /// form that the engine holds, each story's paragraphs with their ends and with a paragraph
 /// after each table. A new table comes as a table of one cell, which takes its grid after.
-pub(crate) fn text_edits(old: &[EngineBlock], new: &[BlockContent]) -> Result<Vec<Edit>, CollabError> {
+pub(crate) fn text_edits(
+    old: &[EngineBlock],
+    new: &[BlockContent],
+) -> Result<Vec<Edit>, CollabError> {
     let old_items: Vec<Item> = old.iter().flat_map(|block| block.content.items()).collect();
     let new_items = items_of(new);
     let stretch = Stretch::new(old);
@@ -193,10 +196,20 @@ fn changes(old: &[Item], new: &[Item]) -> Vec<Change> {
     let mut changes: Vec<Change> = Vec::new();
     for mut change in diff(old, new) {
         let end = change.old + change.delete;
-        let after_end = change.old.checked_sub(1).is_some_and(|before| is_end(old.get(before)));
-        let removes_ends = change.delete == 0 || is_end(end.checked_sub(1).and_then(|last| old.get(last)));
+        let after_end = change
+            .old
+            .checked_sub(1)
+            .is_some_and(|before| is_end(old.get(before)));
+        let removes_ends =
+            change.delete == 0 || is_end(end.checked_sub(1).and_then(|last| old.get(last)));
         let inserts_ends = change.insert.is_empty()
-            || is_end(change.insert.end.checked_sub(1).and_then(|last| new.get(last)));
+            || is_end(
+                change
+                    .insert
+                    .end
+                    .checked_sub(1)
+                    .and_then(|last| new.get(last)),
+            );
         let blockless = match old.get(end) {
             None => true,
             Some(Item::Table(_)) => change.delete == 0,
@@ -229,7 +242,11 @@ fn change_edits(
     if delete == 0 {
         return match stretch.kind(first) {
             Some(BlockKind::Paragraph) => {
-                insert(stretch.place(first, from, Affinity::After)?, inserted, edits);
+                insert(
+                    stretch.place(first, from, Affinity::After)?,
+                    inserted,
+                    edits,
+                );
                 Ok(())
             }
             _ => insert_before_table(stretch, first, first.checked_sub(1), inserted, edits),
@@ -239,7 +256,11 @@ fn change_edits(
     match (stretch.kind(first), stretch.kind(last)) {
         (Some(BlockKind::Paragraph), Some(BlockKind::Paragraph)) => {
             edits.push(stretch.removal((first, from), (last, to))?);
-            insert(stretch.place(first, from, Affinity::After)?, inserted, edits);
+            insert(
+                stretch.place(first, from, Affinity::After)?,
+                inserted,
+                edits,
+            );
         }
         (Some(BlockKind::Paragraph), _) if from > 0 => {
             let Some((Item::End, body)) = inserted.split_last() else {
@@ -398,7 +419,8 @@ fn insert_before_table(
             Err(CollabError::Diverged)
         };
     };
-    if let Some(before) = before.filter(|index| stretch.kind(*index) == Some(BlockKind::Paragraph)) {
+    if let Some(before) = before.filter(|index| stretch.kind(*index) == Some(BlockKind::Paragraph))
+    {
         let mut items = Vec::with_capacity(inserted.len());
         items.push(Item::End);
         items.extend(body.iter().cloned());
@@ -537,8 +559,10 @@ pub(crate) fn format_edits(
         }
     }
     for key in keys {
-        let current: Vec<Option<&String>> = engine_marks.iter().map(|marks| marks.get(key)).collect();
-        let target: Vec<Option<&String>> = wanted_marks.iter().map(|marks| marks.get(key)).collect();
+        let current: Vec<Option<&String>> =
+            engine_marks.iter().map(|marks| marks.get(key)).collect();
+        let target: Vec<Option<&String>> =
+            wanted_marks.iter().map(|marks| marks.get(key)).collect();
         let mut index = 0;
         while index < target.len() {
             let wanted_value = target.get(index).copied().flatten();

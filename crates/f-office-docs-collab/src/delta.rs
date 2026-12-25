@@ -85,7 +85,17 @@ pub(crate) fn deltas_of(diff: &ContainerDiff<'_>, deltas: &mut Vec<CollabDelta>)
                 .keys()
                 .map(|id| CollabDelta::Table { id: id.to_string() }),
         ),
-        ([TABLES, table, CELLS, cell, STORY_TEXT | STORY_PARAGRAPHS, ..], _) => {
+        (
+            [
+                TABLES,
+                table,
+                CELLS,
+                cell,
+                STORY_TEXT | STORY_PARAGRAPHS,
+                ..,
+            ],
+            _,
+        ) => {
             deltas.extend(cell_delta(table, cell));
         }
         // A cell that comes or goes, or whose own map changes, changes the table's grid and the
@@ -94,7 +104,11 @@ pub(crate) fn deltas_of(diff: &ContainerDiff<'_>, deltas: &mut Vec<CollabDelta>)
             deltas.push(CollabDelta::Table {
                 id: (*table).to_owned(),
             });
-            deltas.extend(map.updated.keys().filter_map(|cell| cell_delta(table, cell)));
+            deltas.extend(
+                map.updated
+                    .keys()
+                    .filter_map(|cell| cell_delta(table, cell)),
+            );
         }
         ([TABLES, table, CELLS, cell], _) => {
             deltas.push(CollabDelta::Table {

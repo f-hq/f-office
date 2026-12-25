@@ -171,7 +171,11 @@ impl Story {
             if delete > 0 {
                 self.text.delete(place, delete)?;
             }
-            let inserted: String = new_chars.get(insert.clone()).unwrap_or_default().iter().collect();
+            let inserted: String = new_chars
+                .get(insert.clone())
+                .unwrap_or_default()
+                .iter()
+                .collect();
             if !inserted.is_empty() {
                 self.text.insert(place, &inserted)?;
             }
@@ -238,7 +242,11 @@ impl Story {
         for key in keys {
             let mut index = 0;
             while index < length {
-                let target = wanted.get(index).copied().flatten().map(|marks| marks.get(key));
+                let target = wanted
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|marks| marks.get(key));
                 let current = stored.get(index).and_then(|(_, a)| a.get(key));
                 let Some(target) = target else {
                     index += 1;
@@ -250,7 +258,11 @@ impl Story {
                 }
                 let run_start = index;
                 while index < length {
-                    let next = wanted.get(index).copied().flatten().map(|marks| marks.get(key));
+                    let next = wanted
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .map(|marks| marks.get(key));
                     let now = stored.get(index).and_then(|(_, a)| a.get(key));
                     if next != Some(target) || now == target {
                         break;
@@ -293,7 +305,12 @@ impl Story {
     }
 
     /// Makes the properties of the paragraph `id`, `stored` as it holds them, `wanted`.
-    fn write_properties(&self, id: &str, stored: &Marks, wanted: &Marks) -> Result<(), CollabError> {
+    fn write_properties(
+        &self,
+        id: &str,
+        stored: &Marks,
+        wanted: &Marks,
+    ) -> Result<(), CollabError> {
         if stored == wanted {
             return Ok(());
         }

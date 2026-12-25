@@ -293,7 +293,9 @@ impl CollabDoc {
     /// refuses.
     pub fn set_actor(&mut self, actor: u64) -> Result<(), CollabError> {
         if actor == BASE_ACTOR {
-            return Err(CollabError::Crdt("the actor of the first version".to_owned()));
+            return Err(CollabError::Crdt(
+                "the actor of the first version".to_owned(),
+            ));
         }
         self.doc.set_peer_id(actor)?;
         self.next_id = 0;
@@ -308,7 +310,11 @@ impl CollabDoc {
     ///
     /// Returns [`CollabError::Malformed`] for bytes that are no version of this document, and
     /// the errors of [`Self::from_docx`].
-    pub fn merge_agent_docx(&mut self, version: &[u8], docx: &[u8]) -> Result<AgentBatch, CollabError> {
+    pub fn merge_agent_docx(
+        &mut self,
+        version: &[u8],
+        docx: &[u8],
+    ) -> Result<AgentBatch, CollabError> {
         let read = Frontiers::decode(version).map_err(|_| CollabError::Malformed)?;
         let fork = self.doc.fork_at(&read)?;
         configure(&fork);
@@ -359,12 +365,13 @@ impl CollabDoc {
         let before = self.doc.oplog_vv();
         let span = IdSpan::new(batch.actor, batch.counters.start, batch.counters.end);
         self.doc.set_next_commit_origin(AGENT_ORIGIN);
-        let commit = self
-            .doc
-            .inner()
-            .undo_internal(span, &mut Default::default(), None, &mut |_| {})?;
+        let commit =
+            self.doc
+                .inner()
+                .undo_internal(span, &mut Default::default(), None, &mut |_| {})?;
         drop(commit);
-        self.doc.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+        self.doc
+            .commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
         Ok(CollabChange {
             update: self.doc.export(ExportMode::updates(&before))?,
             deltas: self.take_deltas(),

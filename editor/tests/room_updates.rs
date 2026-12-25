@@ -85,7 +85,8 @@ fn hand_over(from: &mut DocSession, to: &mut DocSession) -> bool {
         .take_room_update()
         .expect("the copy writes its update")
         .expect("the copy made operations");
-    to.apply_room_update(&update).expect("the copy takes the update")
+    to.apply_room_update(&update)
+        .expect("the copy takes the update")
 }
 
 #[test]
@@ -95,7 +96,10 @@ fn another_copys_edits_reach_the_document_and_an_undo_takes_back_only_its_own() 
     let mut first = join(&state);
     let mut second = join(&state);
     assert!(first.in_room());
-    assert!(!first.room_update_waits(), "a copy that just joined has nothing to hand over");
+    assert!(
+        !first.room_update_waits(),
+        "a copy that just joined has nothing to hand over"
+    );
 
     type_after(&mut first, Anchor::Prose, " first");
     assert!(first.room_update_waits());
@@ -111,8 +115,14 @@ fn another_copys_edits_reach_the_document_and_an_undo_takes_back_only_its_own() 
     first
         .dispatch(EditorCommand::Undo)
         .expect("the copy undoes its own edit");
-    assert!(!text(&first).contains("Proseanchor first"), "the own edit goes");
-    assert!(text(&first).contains("Linkanchor second"), "the other copy's edit stays");
+    assert!(
+        !text(&first).contains("Proseanchor first"),
+        "the own edit goes"
+    );
+    assert!(
+        text(&first).contains("Linkanchor second"),
+        "the other copy's edit stays"
+    );
     assert!(hand_over(&mut first, &mut second));
     assert_eq!(text(&first), text(&second));
 }
@@ -151,7 +161,11 @@ fn a_remote_keystroke_on_fifty_pages_lays_out_within_its_budget() {
             .expect("the copy writes its update")
             .expect("the copy made operations");
         let start = Instant::now();
-        assert!(reader.apply_room_update(&update).expect("the copy takes the update"));
+        assert!(
+            reader
+                .apply_room_update(&update)
+                .expect("the copy takes the update")
+        );
         times.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     assert_eq!(text(&reader), text(&writer));

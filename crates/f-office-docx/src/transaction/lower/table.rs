@@ -389,8 +389,9 @@ impl Work<'_> {
 
     /// The table `table` as its grid and the elements of its properties.
     pub(in super::super) fn table_elements(&self, table: NodeKey) -> TableElements {
-        let child_elements =
-            |node: NodeKey, local: &str| property_elements(&self.part, w_child(&self.part, node, local));
+        let child_elements = |node: NodeKey, local: &str| {
+            property_elements(&self.part, w_child(&self.part, node, local))
+        };
         let rows = self
             .grid(table)
             .into_iter()
@@ -429,7 +430,11 @@ impl Work<'_> {
     }
 
     /// Sets the grid of the table that holds `node` to one column of each width of `widths`.
-    pub(super) fn set_grid_columns(&mut self, node: NodeKey, widths: &[u32]) -> Result<(), Refusal> {
+    pub(super) fn set_grid_columns(
+        &mut self,
+        node: NodeKey,
+        widths: &[u32],
+    ) -> Result<(), Refusal> {
         let table = self.ancestor(node, "tbl").ok_or(Refusal::NoSuchElement)?;
         check_unlocked(&self.part, table)?;
         if widths.is_empty() || widths.len() > MAX_EDIT_TABLE_COLUMNS {
@@ -508,8 +513,10 @@ impl Work<'_> {
                     cell
                 }
                 None => {
-                    let (cell_name, paragraph) =
-                        (w_name(&self.part, row, "tc")?, w_name(&self.part, row, "p")?);
+                    let (cell_name, paragraph) = (
+                        w_name(&self.part, row, "tc")?,
+                        w_name(&self.part, row, "p")?,
+                    );
                     let markup = format!("<{cell_name}><{paragraph}/></{cell_name}>");
                     let keys = self.part.replace_children(row, index..index, &markup)?;
                     first_key(&keys)?

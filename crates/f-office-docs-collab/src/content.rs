@@ -7,9 +7,7 @@
 use std::collections::BTreeMap;
 
 use f_office::LinkTarget;
-use f_office::transaction::{
-    ParagraphElements, PropertyElement, TextSpan,
-};
+use f_office::transaction::{ParagraphElements, PropertyElement, TextSpan};
 
 /// The keys and values of the marks of one character, or of the properties of a paragraph.
 pub(crate) type Marks = BTreeMap<String, String>;
@@ -148,7 +146,9 @@ impl BlockContent {
                     .iter()
                     .flat_map(|run| {
                         let object = run.marks.get(OBJECT);
-                        run.chars.iter().map(move |ch| Item::Char(*ch, object.cloned()))
+                        run.chars
+                            .iter()
+                            .map(move |ch| Item::Char(*ch, object.cloned()))
                     })
                     .collect();
                 items.push(Item::End);

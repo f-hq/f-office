@@ -37,7 +37,9 @@ impl JsSharedDocument {
     /// changes.
     #[wasm_bindgen(js_name = fromDocx)]
     pub fn from_docx(docx: &[u8]) -> Result<Self, JsError> {
-        CollabDoc::from_docx(docx).map(Self).map_err(|error| js(&error))
+        CollabDoc::from_docx(docx)
+            .map(Self)
+            .map_err(|error| js(&error))
     }
 
     /// The shared document that `state` holds, whose first version is the `.docx` file `base`
@@ -140,7 +142,11 @@ impl JsSharedDocument {
     /// Throws for bytes that are no version of this document, and for a file that the engine
     /// does not read.
     #[wasm_bindgen(js_name = mergeAgentDocx)]
-    pub fn merge_agent_docx(&mut self, version: &[u8], docx: &[u8]) -> Result<JsAgentBatch, JsError> {
+    pub fn merge_agent_docx(
+        &mut self,
+        version: &[u8],
+        docx: &[u8],
+    ) -> Result<JsAgentBatch, JsError> {
         self.0
             .merge_agent_docx(version, docx)
             .map(JsAgentBatch)
@@ -271,6 +277,9 @@ mod tests {
 
     /// The file that a shared document of `docx` writes before any edit.
     fn docx_of(docx: &[u8]) -> Vec<u8> {
-        JsSharedDocument::from_docx(docx).unwrap().export_docx().unwrap()
+        JsSharedDocument::from_docx(docx)
+            .unwrap()
+            .export_docx()
+            .unwrap()
     }
 }

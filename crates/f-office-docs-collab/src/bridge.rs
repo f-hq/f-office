@@ -242,8 +242,14 @@ impl Bridge {
         let nodes = source.body_blocks();
         let story = Story::body(doc);
         let stored: &[BlockContent] = &[];
-        let entries =
-            bridge.write_story((doc, source), &story, (0, stored), &nodes, (None, None), ids)?;
+        let entries = bridge.write_story(
+            (doc, source),
+            &story,
+            (0, stored),
+            &nodes,
+            (None, None),
+            ids,
+        )?;
         bridge.body = entries;
         Ok(bridge)
     }
@@ -260,8 +266,14 @@ impl Bridge {
         let story = Story::body(doc);
         let stored = story.read_all()?;
         let nodes = source.body_blocks();
-        let entries =
-            bridge.write_story((doc, source), &story, (0, &stored), &nodes, (None, None), ids)?;
+        let entries = bridge.write_story(
+            (doc, source),
+            &story,
+            (0, &stored),
+            &nodes,
+            (None, None),
+            ids,
+        )?;
         bridge.body = entries;
         Ok(bridge)
     }
@@ -279,7 +291,8 @@ impl Bridge {
         changes: &ChangeSet,
         ids: Ids<'_>,
     ) -> Result<(), CollabError> {
-        if changes.story != StoryKey::Body || changes.parts.iter().any(|part| !part.ends_with(".rels"))
+        if changes.story != StoryKey::Body
+            || changes.parts.iter().any(|part| !part.ends_with(".rels"))
         {
             return Err(CollabError::NotShared);
         }
@@ -402,7 +415,8 @@ impl Bridge {
             self.body.get(old_end).map(|entry| entry.kind),
         );
         let region = nodes.get(first..new_end).ok_or(CollabError::Diverged)?;
-        let entries = self.write_story((doc, source), &story, (start, &stored), region, around, ids)?;
+        let entries =
+            self.write_story((doc, source), &story, (start, &stored), region, around, ids)?;
         self.body.splice(first..old_end, entries);
         Ok(())
     }
@@ -497,14 +511,26 @@ impl Bridge {
         let tables = doc.get_map(TABLES);
         if let Some(known) = self.tables.get(id) {
             let engine = engine_table(source, known.node)?;
-            if let Some(found) = engine.rows.iter().flat_map(|row| &row.cells).find(|other| other.node == cell) {
+            if let Some(found) = engine
+                .rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .find(|other| other.node == cell)
+            {
                 write_cell_entry(&tables, id, key, found)?;
             }
         }
         let story = ensure_cell_story(&tables, id, key)?;
         let stored = story.read_all()?;
         let nodes = source.cell_blocks(cell)?;
-        self.write_story((doc, source), &story, (0, &stored), &nodes, (None, None), ids)?;
+        self.write_story(
+            (doc, source),
+            &story,
+            (0, &stored),
+            &nodes,
+            (None, None),
+            ids,
+        )?;
         Ok(())
     }
 
@@ -586,7 +612,12 @@ impl Bridge {
                 .map(|(_, key)| key.clone())
                 .collect();
             let cells = (!work.all).then_some(&cells);
-            self.sync_table(doc, host, (id, known.node, cells), (&mut commits, &mut synced))?;
+            self.sync_table(
+                doc,
+                host,
+                (id, known.node, cells),
+                (&mut commits, &mut synced),
+            )?;
         }
         for (id, key) in &work.cells {
             if work.tables.contains(id) || synced.contains(id) {
@@ -674,7 +705,11 @@ impl Bridge {
         }
         let total = at;
         let block_at = |place: usize| {
-            (place < total).then(|| starts.partition_point(|start| *start <= place).saturating_sub(1))
+            (place < total).then(|| {
+                starts
+                    .partition_point(|start| *start <= place)
+                    .saturating_sub(1)
+            })
         };
         let (mut first, mut last) = (count, 0);
         if let Some((from, to)) = work.hull {
@@ -734,7 +769,9 @@ impl Bridge {
         (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
     ) -> Result<Vec<Entry>, CollabError> {
         let region = before.get(first..last).ok_or(CollabError::Diverged)?;
-        let old = engine_blocks(host.source(), region, &|node| self.table_of.get(&node).cloned())?;
+        let old = engine_blocks(host.source(), region, &|node| {
+            self.table_of.get(&node).cloned()
+        })?;
         let edits = text_edits(&old, wanted)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
@@ -848,7 +885,13 @@ impl Bridge {
         let wanted = complete(None, content, None);
         let blocks = host.source().cell_blocks(cell)?;
         let count = blocks.len();
-        self.sync_story(doc, host, (Place::Cell(cell), blocks, 0, count), &wanted, done)?;
+        self.sync_story(
+            doc,
+            host,
+            (Place::Cell(cell), blocks, 0, count),
+            &wanted,
+            done,
+        )?;
         Ok(())
     }
 }
@@ -871,8 +914,11 @@ impl Bridge {
         let (text, entries) = if self.body.iter().any(|entry| entry.node == paragraph) {
             (Story::body(doc).text, self.body.clone())
         } else {
-            let (id, key, cell) = self.cell_holding(source, paragraph).ok_or(CollabError::NotShared)?;
-            let story = cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
+            let (id, key, cell) = self
+                .cell_holding(source, paragraph)
+                .ok_or(CollabError::NotShared)?;
+            let story =
+                cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
             let entries = cell_entries(source, &story, cell)?;
             (story.text, entries)
         };
@@ -909,7 +955,9 @@ impl Bridge {
         } else {
             let keys = path_keys(&doc.get_path_to_container(container)?);
             let (id, key) = match keys.as_slice() {
-                [tables, id, cells, key, ..] if tables == TABLES && cells == crate::table::CELLS => {
+                [tables, id, cells, key, ..]
+                    if tables == TABLES && cells == crate::table::CELLS =>
+                {
                     (id.clone(), CellKey::parse(key)?)
                 }
                 _ => return None,
@@ -1039,7 +1087,10 @@ fn shared_ids(doc: &LoroDoc) -> BTreeSet<String> {
 /// blocks of the kinds `around`: all but an empty paragraph without properties where the shared
 /// document reads one without holding it, between two tables, after a table at the end of the
 /// story and alone in a story.
-fn held(blocks: &[EngineBlock], (previous, next): (Option<BlockKind>, Option<BlockKind>)) -> Vec<bool> {
+fn held(
+    blocks: &[EngineBlock],
+    (previous, next): (Option<BlockKind>, Option<BlockKind>),
+) -> Vec<bool> {
     let kinds: Vec<BlockKind> = blocks.iter().map(|block| block.content.kind()).collect();
     blocks
         .iter()
@@ -1079,7 +1130,9 @@ fn row_edits(
     let old: Vec<String> = if known.rows.len() == engine.rows.len() {
         known.rows.clone()
     } else {
-        (0..engine.rows.len()).map(|index| format!("\u{0}{index}")).collect()
+        (0..engine.rows.len())
+            .map(|index| format!("\u{0}{index}"))
+            .collect()
     };
     let wanted: Vec<String> = shared.rows.iter().map(|row| row.id.clone()).collect();
     let first_cell = |index: usize| {
@@ -1181,7 +1234,11 @@ fn grid_ids(engine: &EngineTable, shared: &SharedTable) -> Result<TableIds, Coll
 /// The edits that make the properties of the engine's table `node`, `engine`, of its rows and of
 /// its cells those of `shared`, whose grid it holds.
 fn table_property_edits(node: NodeKey, engine: &EngineTable, shared: &SharedTable) -> Vec<Edit> {
-    let mut edits = owner_edits(PropertyOwner::Table(node), &engine.properties, &shared.properties);
+    let mut edits = owner_edits(
+        PropertyOwner::Table(node),
+        &engine.properties,
+        &shared.properties,
+    );
     for (row, wanted) in engine.rows.iter().zip(&shared.rows) {
         edits.extend(owner_edits(
             PropertyOwner::Row(row.node),

@@ -35,8 +35,8 @@ use crate::contract::EditorCommand;
 use crate::doc::DocSession;
 use crate::host::AppHost as _;
 use crate::host::web::{
-    WebHost, add_hosted_fonts, clear_hosted, hosted_apply_room_update, hosted_docx,
-    hosted_follow, hosted_in_room, hosted_jump, hosted_local_presence, hosted_room_state_vector,
+    WebHost, add_hosted_fonts, clear_hosted, hosted_apply_room_update, hosted_docx, hosted_follow,
+    hosted_in_room, hosted_jump, hosted_local_presence, hosted_room_state_vector,
     hosted_take_room_update, keep_hosted, page_messages, page_theme, page_ui_font_bytes,
     page_ui_font_fallbacks, parse_byte_buffers, parse_messages, parse_string_list,
     replace_hosted_document, set_hosted_presences, start_unit, ui_font, update_host,
