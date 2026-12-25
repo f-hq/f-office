@@ -143,7 +143,7 @@ const MISSING_REFERENCE: &str = "Error! Reference source not found.";
 /// digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spacing {
-    /// A Chinese, Japanese or Korean letter: an ideograph, kana or Hangul
+    /// A Chinese, Japanese or Korean letter: an ideograph, kana, half-width katakana or Hangul
     /// ([`CharacterClass::EastAsianSpacing`]).
     EastAsian,
     /// A digit from 0 to 9.
@@ -6685,6 +6685,10 @@ mod tests {
             ('\u{FFA1}', EastAsian, Spacing::Other),     // ﾡ (halfwidth hangul jamo)
             ('\u{30FC}', EastAsian, Spacing::Other),     // ー
             ('\u{30FB}', EastAsian, Spacing::Other),     // ・
+            ('\u{FF65}', EastAsian, Spacing::Other),     // ･
+            ('\u{FF66}', EastAsian, Spacing::EastAsian), // ｦ
+            ('\u{FF70}', EastAsian, Spacing::EastAsian), // ｰ
+            ('\u{FF9F}', EastAsian, Spacing::EastAsian), // ﾟ
             ('\u{3007}', EastAsian, Spacing::Other),     // 〇
             ('\u{2103}', EastAsian, Spacing::Other),     // ℃
             ('\u{03B2}', Other, Spacing::Latin),         // β unhinted

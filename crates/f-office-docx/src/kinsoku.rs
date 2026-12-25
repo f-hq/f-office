@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 use crate::character_class::CharacterClass;
-use crate::character_class::is_hangul;
+use crate::character_class::{is_halfwidth_japanese, is_hangul};
 use crate::props::{EastAsianLanguage, EastAsianScript};
 
 /// Which adjacent non-space characters may break a line without a space between them.
@@ -281,6 +281,10 @@ pub(crate) fn breaks_between_cells(
     if before == '\u{00A0}' || after == '\u{00A0}' {
         return false;
     }
+    // A half-width form of Japanese fills half a cell, but a line breaks beside it as beside a
+    // full-width one.
+    let before_ea = before_ea || is_halfwidth_japanese(before);
+    let after_ea = after_ea || is_halfwidth_japanese(after);
     // U+2010 HYPHEN and en dash (U+2013) never permit an East Asian line break immediately before
     // them, and em dash (U+2014) does not permit one in compatibility modes from 15 onward.
     let after_allows_before = after_ea
@@ -313,6 +317,12 @@ mod tests {
             ('ㄱ', 'ㄴ', false),
             ('가', 'A', false),
             ('가', '日', true),
+            ('･', '1', true),
+            ('ｱ', 'a', true),
+            ('1', 'ｱ', true),
+            ('1', '･', false),
+            ('a', '｢', true),
+            ('｢', 'a', false),
         ] {
             assert_eq!(breaks_between(before, after, japanese), expected);
         }
