@@ -2453,21 +2453,25 @@ fn joins_the_text_of_runs_whose_bidi_languages_have_different_classes() {
 
 #[test]
 fn joins_the_text_of_runs_that_differ_only_in_what_it_does_not_draw() {
-    // A run with an undrawn combine layout and one without draw the same glyphs: their texts
-    // join, whatever the class of their bidi languages.
+    // A run with `w:combine="0"` and one without draw the same glyphs and join; a run with
+    // `w:combine="1"` stacks into two rows and must not join with a plain run, while still
+    // joining across differing bidi language classes.
     let read = |xml: &str| {
         let doc = parse(xml);
         RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
     };
     let plain = read("<w:b/>");
+    let off = read(r#"<w:b/><w:eastAsianLayout w:id="1" w:combine="0"/>"#);
     let marked = read(r#"<w:b/><w:eastAsianLayout w:id="1" w:combine="1"/>"#);
     let persian = RunProps {
         bidi_class: Some(super::BidiLanguageClass::OtherRightToLeft),
         ..marked.clone()
     };
+    assert_ne!(plain, off);
+    assert!(plain.joins(&off) && off.joins(&plain));
     assert_ne!(plain, marked);
-    assert!(plain.joins(&marked) && marked.joins(&plain));
-    assert!(plain.joins(&persian) && persian.joins(&plain));
+    assert!(!plain.joins(&marked) && !marked.joins(&plain));
+    assert!(marked.joins(&persian) && persian.joins(&marked));
     assert!(!read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked));
     // Legacy text effects that are drawn do not join with plain runs.
     for effect in ["<w:outline/>", "<w:shadow/>", "<w:emboss/>", "<w:imprint/>"] {
