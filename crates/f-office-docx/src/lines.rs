@@ -771,6 +771,8 @@ pub struct Frame {
     pub tabs: Tabs,
     /// How much each space on a justified line may shrink so that one more word fits.
     pub shrink: Shrink,
+    /// Whether the gaps beside full-width characters limit how much the spaces of a line shrink.
+    pub space_shrink: SpaceShrink,
     /// Whether a line that holds a Thai character, with the word that it tests, keeps its
     /// spaces from shrinking ([`Frame::shrink`]).
     pub thai_keeps_spaces: bool,
@@ -913,6 +915,17 @@ impl OverflowPunct {
             Self::HangAlt => Kinsoku::alt_hanging(script).contains(ch),
         }
     }
+}
+
+/// What limits how much the spaces of a justified line shrink for one more word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpaceShrink {
+    /// The stretch of its spaces without the word ([`Shrink::over`]).
+    #[default]
+    BySpaces,
+    /// Also the stretch of its gaps beside full-width characters
+    /// ([`Breaker::space_over_beside_gaps`]).
+    BySpacesAndGaps,
 }
 
 /// Which spaces at the end of a word count in the word's fit on a line.
@@ -1651,7 +1664,8 @@ impl Halves {
 
 /// Stretch geometry of the current line when breaking before the next word: remaining room,
 /// stretched gap count, whether plain ASCII spaces stretch, their Phase-1 half-width capacity,
-/// and the count of East Asian full-width-adjacent gaps.
+/// and the count of East Asian full-width-adjacent gaps, but for a gap right after a plain space
+/// that stretches, whose share the space carries.
 #[derive(Clone, Copy, Debug)]
 struct LineStretch {
     room: Length,
@@ -1659,6 +1673,23 @@ struct LineStretch {
     has_spaces: bool,
     space_cap: Length,
     cjk_gaps: i64,
+}
+
+impl LineStretch {
+    /// How far the line stretches before its gaps outweigh the shrink of one more word, times
+    /// twice `ratio`: half of each plain space, the whole of each automatic space `auto` (their
+    /// sum and count), and for each other gap beside a full-width character the em `em` over
+    /// twice `ratio`.
+    fn elasticity(self, (auto, auto_count): (Length, usize), em: Length, ratio: i64) -> i128 {
+        let (gaps, spaces) = if self.has_spaces {
+            (self.cjk_gaps, self.space_cap)
+        } else {
+            (self.gaps, Length::ZERO)
+        };
+        let other_gaps = (gaps - count_factor(auto_count)).max(0);
+        i128::from((spaces + auto).units()) * i128::from(2 * ratio)
+            + i128::from(other_gaps) * i128::from(em.units())
+    }
 }
 
 impl Compression {
@@ -1694,21 +1725,9 @@ impl Compression {
         if self.ratio <= 0 || stretch.room <= Length::ZERO || shrink_cap <= Length::ZERO {
             return Length::ZERO;
         }
-        let cjk_gaps = if stretch.has_spaces {
-            stretch.cjk_gaps
-        } else {
-            stretch.gaps
-        };
-        let other_gaps = (cjk_gaps - count_factor(auto_short_count)).max(0);
         let scale = i128::from(2 * self.ratio);
-        let phase12 = if stretch.has_spaces {
-            stretch.space_cap + auto_short
-        } else {
-            auto_short
-        };
         let num = i128::from(stretch.room.units()) * i128::from(shrink_cap.units()) * scale;
-        let den =
-            i128::from(phase12.units()) * scale + i128::from(other_gaps) * i128::from(em.units());
+        let den = stretch.elasticity((auto_short, auto_short_count), em, self.ratio);
         if den <= 0 {
             return Length::ZERO;
         }
@@ -3830,14 +3849,7 @@ impl Breaker<'_> {
         let inner_halves = self
             .blank
             .and(Halves::of_with_end(rest, compression.marks, None));
-        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
-            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
-            _ => Length::ZERO,
-        };
-        let auto_short = (self.auto_space - end_gap).max(Length::ZERO);
-        let auto_short_count = self
-            .auto_space_count
-            .saturating_sub(usize::from(end_gap > Length::ZERO));
+        let (auto_short, auto_short_count) = self.auto_space_before_end();
         let (word_auto, _) = word_auto_space(word, compression.cap);
         let auto_cap = (self.auto_space + word_auto).div_toward_zero(2);
         let inner_punct_cap = inner_halves.total_em.div_toward_zero(2);
@@ -4079,14 +4091,7 @@ impl Breaker<'_> {
             compression.marks,
             unshorten_end,
         ));
-        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
-            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
-            _ => Length::ZERO,
-        };
-        let auto_short = (self.auto_space - end_gap).max(Length::ZERO);
-        let auto_short_count = self
-            .auto_space_count
-            .saturating_sub(usize::from(end_gap > Length::ZERO));
+        let (auto_short, auto_short_count) = self.auto_space_before_end();
         let (word_auto, word_auto_count) = word_auto_space(word, compression.cap);
         let auto_long = self.auto_space + word_auto;
         let auto_long_count = self.auto_space_count + word_auto_count;
@@ -4348,7 +4353,10 @@ impl Breaker<'_> {
                     let (Some(a), Some(b)) = (pair.first(), pair.get(1)) else {
                         return false;
                     };
-                    !labeled(a) && !labeled(b) && (full_width(a) || full_width(b))
+                    !labeled(a)
+                        && !labeled(b)
+                        && !stretches(&a.piece)
+                        && (full_width(a) || full_width(b))
                 })
                 .count(),
         )
@@ -4405,6 +4413,9 @@ impl Breaker<'_> {
                 .of_natural(self.first_line_indent() + end)
                 .unwrap_or_else(|| self.shrink_over(&last, (space, word), last_space_count, ends))
         };
+        let over = self
+            .space_over_beside_gaps()
+            .map_or(over, |limit| over.min(limit));
         Fit {
             width: self.width(),
             end,
@@ -4446,6 +4457,45 @@ impl Breaker<'_> {
             FitWidth::Exact => 0,
             FitWidth::NearestPart => whole_twips_gain(length),
         }
+    }
+
+    /// How far the line may run past its width because its spaces shrink, where it also stretches
+    /// gaps beside full-width characters: all that they may shrink, times the room that the line
+    /// without the word leaves over how far that line stretches ([`LineStretch::elasticity`]).
+    /// The marks and the automatic spaces shrink by the same share.
+    fn space_over_beside_gaps(&self) -> Option<Length> {
+        if self.frame.space_shrink != SpaceShrink::BySpacesAndGaps || self.space_count == 0 {
+            return None;
+        }
+        let stretch = self.stretch();
+        if !stretch.has_spaces || stretch.cjk_gaps <= 0 || stretch.room <= Length::ZERO {
+            return None;
+        }
+        let ratio = crate::params::PUNCTUATION_SHRINK_RATIO;
+        let elasticity = stretch.elasticity(
+            self.auto_space_before_end(),
+            self.compression_line_em(&[]),
+            ratio,
+        );
+        let shrink = i128::from(stretch.room.units())
+            * i128::from(self.shrink.units())
+            * i128::from(2 * ratio);
+        (elasticity > 0)
+            .then(|| Length::from_units(i64::try_from(shrink / elasticity).unwrap_or(i64::MAX)))
+    }
+
+    /// The sum and the count of the line's automatic spaces but for one after its last glyph,
+    /// which the line drops when it ends there.
+    fn auto_space_before_end(&self) -> (Length, usize) {
+        let end_gap = match self.line.placed.last().map(|p| &p.piece) {
+            Some(Piece::Glyph(g)) if compressible_auto_space(g) => g.trailing_auto_space,
+            _ => Length::ZERO,
+        };
+        (
+            (self.auto_space - end_gap).max(Length::ZERO),
+            self.auto_space_count
+                .saturating_sub(usize::from(end_gap > Length::ZERO)),
+        )
     }
 
     /// How far the line may run past its width because its spaces shrink ([`Shrink::over`]),
@@ -6618,6 +6668,7 @@ mod tests {
             equations: EquationLines::InText,
             tabs: Tabs::new([], Length::from_units(25), None),
             shrink: Shrink::default(),
+            space_shrink: super::SpaceShrink::BySpaces,
             thai_keeps_spaces: false,
             end_space_fit: EndSpaceFit::WithoutSpaces,
             kinsoku: None,
@@ -10208,6 +10259,48 @@ mod tests {
         let lines = break_lines(&glyphs("aaa bbb cc, next"), &f);
         assert_eq!(texts(&lines), ["aaa bbb cc, ", "next"]);
         assert!(lines[0].hung);
+    }
+
+    #[test]
+    fn gaps_beside_full_width_characters_limit_how_much_the_spaces_shrink() {
+        use super::SpaceShrink::{BySpaces, BySpacesAndGaps};
+        let u = Length::from_units;
+        let text = [
+            "国".repeat(10),
+            "国".repeat(5),
+            "国".repeat(5),
+            "国".repeat(11),
+        ]
+        .join(" ");
+        let pieces: Vec<Piece> = text
+            .chars()
+            .map(|ch| {
+                Piece::Glyph(Glyph {
+                    advance: u(if ch == ' ' { 60 } else { 120 }),
+                    ..Glyph::plain(FaceIndex::nth(0), ch)
+                })
+            })
+            .collect();
+        let whole = |space_shrink, over: i64| {
+            let frame = Frame {
+                kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                    crate::props::EastAsianScript::Japanese,
+                )),
+                shrink: Shrink {
+                    permille: 250,
+                    stretch_permille: 500,
+                    ..Shrink::default()
+                },
+                space_shrink,
+                ..frame(3_900 - over)
+            };
+            break_lines(&pieces, &frame).len() == 1
+        };
+        // Three spaces of 60 shrink by up to 45. Without its last character, the line leaves
+        // 120 - over and stretches by half of its spaces, 90, and 29 gaps of 120 / 64 each:
+        // over / 45 = (120 - over) / 144.375 at 28.5.
+        assert!(whole(BySpacesAndGaps, 28) && !whole(BySpacesAndGaps, 29));
+        assert!(whole(BySpaces, 40));
     }
 
     #[test]

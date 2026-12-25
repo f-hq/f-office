@@ -2691,6 +2691,7 @@ impl Layout<'_> {
             // shrinking its spaces as another justified line does, but the stretch per gap that
             // it would need without the word spreads over its letter joints too.
             shrink: self.frame_shrink(props),
+            space_shrink: self.space_shrink(props),
             thai_keeps_spaces: !props.internal.display_equation()
                 && props.alignment == Some(Alignment::ThaiDistribute),
             end_space_fit: decisions::end_space_fit(&self.context.quirks, props.flags().bidi),
@@ -2745,6 +2746,16 @@ impl Layout<'_> {
             ),
             line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
+        }
+    }
+
+    /// What the spaces of a line of the paragraph whose properties are `props` share a shrink with:
+    /// the line's East Asian gaps too on a justified line of East Asian text from mode 15 on.
+    fn space_shrink(&self, props: &ParaProps) -> crate::lines::SpaceShrink {
+        if self.uses_width_share_mode() && props.justifies_lines() && self.justifies_east_asian() {
+            crate::lines::SpaceShrink::BySpacesAndGaps
+        } else {
+            crate::lines::SpaceShrink::BySpaces
         }
     }
 
