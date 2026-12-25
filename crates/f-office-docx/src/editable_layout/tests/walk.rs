@@ -619,19 +619,31 @@ fn fast_path_succeeds_in_block_content_control() {
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
 }
 
-/// Compares two display-list items, comparing inline images by geometry and decoded bytes.
+/// Compares two display-list items, comparing inline images by geometry and decoded bytes, also
+/// inside groups, such as an inline picture under its cell's clip.
 fn assert_draw_item_matches(inc: &f_office_paint::Item, cold: &f_office_paint::Item) {
-    if let (f_office_paint::Item::Image(a), f_office_paint::Item::Image(b)) = (inc, cold) {
-        assert_eq!(
-            (a.x, a.y, a.width, a.height, a.clip, a.turn, a.image.format),
-            (b.x, b.y, b.width, b.height, b.clip, b.turn, b.image.format),
-        );
-        assert_eq!(
-            a.image.load_bytes().as_deref(),
-            b.image.load_bytes().as_deref()
-        );
-    } else {
-        assert_eq!(inc, cold);
+    match (inc, cold) {
+        (f_office_paint::Item::Image(a), f_office_paint::Item::Image(b)) => {
+            assert_eq!(
+                (a.x, a.y, a.width, a.height, a.clip, a.turn, a.image.format),
+                (b.x, b.y, b.width, b.height, b.clip, b.turn, b.image.format),
+            );
+            assert_eq!(
+                a.image.load_bytes().as_deref(),
+                b.image.load_bytes().as_deref()
+            );
+        }
+        (f_office_paint::Item::Group(a), f_office_paint::Item::Group(b)) => {
+            assert_eq!(
+                (&a.clip, a.places, a.opacity),
+                (&b.clip, b.places, b.opacity)
+            );
+            assert_eq!(a.items.len(), b.items.len());
+            for (inc, cold) in a.items.iter().zip(&b.items) {
+                assert_draw_item_matches(inc, cold);
+            }
+        }
+        _ => assert_eq!(inc, cold),
     }
 }
 
@@ -993,6 +1005,72 @@ fn table_cell_fast_path_preserves_row_end_twips_clipping() {
         .write_package(&bytes, &Limits::default())
         .unwrap();
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Typing in a table cell that holds an inline picture stays on the cell's fast path and gives
+/// the pages of a cold layout: the picture's own clip parts the cell's group on the finished
+/// page into the text before it, the picture and the text after it, and the cell's slot takes
+/// those parts as its places.
+#[test]
+fn table_cell_fast_path_takes_a_cell_parted_by_an_inline_picture() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let left = inline_picture_run(1, "Left", "img1");
+    let right = inline_picture_run(2, "Right", "img1");
+    let border = r#"w:val="single" w:sz="4" w:space="0""#;
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>"#,
+            r#"<w:top {border}/><w:left {border}/><w:bottom {border}/><w:right {border}/>"#,
+            r#"<w:insideH {border}/><w:insideV {border}/></w:tblBorders></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="3516"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{left}</w:p>"#,
+            r#"<w:p/><w:p><w:r><w:t>Left text</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p>{right}</w:p><w:p><w:r><w:t>Right text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:r><w:t>After the table</w:t></w:r></w:p>"#,
+        ),
+        border = border,
+        left = left,
+        right = right,
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .part("word/media/image1.png", TINY_PNG)
+        .relationship("word/document.xml", "img1", "image", "media/image1.png")
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let paras = engine.source().paragraphs();
+    // The text after the left cell's picture, the text before it in its own paragraph, and the
+    // text after the right cell's picture.
+    for (key, offset) in [(paras[2], 4), (paras[0], 2), (paras[4], 5)] {
+        let (_, update) = engine
+            .edit(
+                &[Edit::ReplaceText {
+                    range: EditRange::caret(EditPosition::new(key, offset, Affinity::After)),
+                    text: "s".to_owned(),
+                }],
+                (None, HistoryMode::New),
+                (&fonts, &art),
+            )
+            .unwrap();
+        assert!(
+            update.fast_path,
+            "an edit in a cell with an inline picture must stay on the fast path: {update:?}"
+        );
+        let saved = engine
+            .source()
+            .write_package(&bytes, &Limits::default())
+            .unwrap();
+        assert_all_pages_with_images_match(&engine, &cold_layout_of(&saved, &fonts, &art));
+    }
 }
 
 /// Recutting an open `vMerge` cell across a page break replaces the cell's `TextMap` lines in

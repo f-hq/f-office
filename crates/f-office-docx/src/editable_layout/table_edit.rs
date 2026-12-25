@@ -467,8 +467,8 @@ impl EditableLayoutEngine {
         self.body_line_count = self.body_line_count.saturating_add_signed(lines_delta);
         self.ended_line_count = self.ended_line_count.saturating_add_signed(lines_delta);
         self.fonts = effective;
-        let cell_items = if grouped && new_items == 1 {
-            CellItems::Group(places.start)
+        let cell_items = if grouped {
+            CellItems::Group(places.start..places.start + new_items)
         } else {
             CellItems::Flat(places.start..places.start + new_items)
         };
