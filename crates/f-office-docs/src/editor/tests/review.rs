@@ -2,7 +2,7 @@
 //! suggestion in Suggesting, no change in Viewing, the acceptance and the rejection of the
 //! listed changes, and the comment threads, each as the person's access allows.
 
-use f_office::transaction::TrackedChangeKind;
+use f_office::transaction::{CommentThread, TrackedChange, TrackedChangeKind};
 
 use super::*;
 
@@ -149,8 +149,9 @@ fn the_draft_of_a_comment_selects_the_word_that_it_will_mark() {
     assert!(!session.can_undo());
 }
 
-#[test]
-fn a_comment_on_a_caret_marks_the_word_at_the_caret() {
+/// A session of [`named_session`] with a comment of "Which world?" on its second word, which
+/// the command marks from a caret inside it, and the comment's ID.
+fn commented_session() -> (EditorSession, String) {
     let mut session = named_session();
     select(&mut session, 0, 8, 8);
     run(
@@ -160,13 +161,24 @@ fn a_comment_on_a_caret_marks_the_word_at_the_caret() {
             date: Some("2026-12-25T10:00:00Z".to_owned()),
         },
     );
+    let id = session.comment_threads()[0].comment.id.clone();
+    (session, id)
+}
+
+#[test]
+fn a_comment_on_a_caret_marks_the_word_at_the_caret() {
+    let (session, _) = commented_session();
     let threads = session.comment_threads();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].comment.author, PERSON);
     assert_eq!(threads[0].comment.text, "Which world?");
     let range = threads[0].range.unwrap();
     assert_eq!((range.start.offset, range.end.offset), (6, 11));
-    let id = threads[0].comment.id.clone();
+}
+
+#[test]
+fn a_comment_takes_a_reply_a_resolve_and_a_delete_that_undo_takes_back() {
+    let (mut session, id) = commented_session();
     run(
         &mut session,
         EditorCommand::ReplyToComment {
@@ -186,7 +198,7 @@ fn a_comment_on_a_caret_marks_the_word_at_the_caret() {
     assert_eq!(threads[0].replies.len(), 1);
     assert!(threads[0].resolved);
     run(&mut session, EditorCommand::DeleteComment(id));
-    assert!(session.comment_threads().is_empty());
+    assert_eq!(session.comment_threads(), Vec::<CommentThread>::new());
     run(&mut session, EditorCommand::Undo);
     assert_eq!(session.comment_threads().len(), 1);
 }
@@ -207,7 +219,7 @@ fn a_listed_change_is_accepted_or_rejected_by_its_range() {
     run(&mut session, EditorCommand::RejectChange(listed[0].range));
     let left = session.tracked_changes()[0].range;
     run(&mut session, EditorCommand::AcceptChange(left));
-    assert!(session.tracked_changes().is_empty());
+    assert_eq!(session.tracked_changes(), Vec::<TrackedChange>::new());
     assert_eq!(text(&session), "Hello world!");
 }
 

@@ -114,15 +114,18 @@ fn a_new_comment_writes_its_text_and_its_open_entry() {
 }
 
 #[test]
-fn a_new_comment_makes_the_comments_parts_that_a_reader_reads() {
-    let bytes = commented();
-    let types = part_text(&bytes, "[Content_Types].xml").unwrap();
+fn a_new_comment_makes_the_types_of_the_comments_parts() {
+    let types = part_text(&commented(), "[Content_Types].xml").unwrap();
     assert!(types.contains("wordprocessingml.comments+xml"), "{types}");
     assert!(
         types.contains("wordprocessingml.commentsExtended+xml"),
         "{types}"
     );
-    let read = read_comments(&bytes);
+}
+
+#[test]
+fn a_reader_reads_a_new_comment() {
+    let read = read_comments(&commented());
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].author, AUTHOR);
     assert_eq!(read[0].date.as_deref(), Some(DATE));
