@@ -8564,7 +8564,7 @@ pub enum ChartAxisRoom {
     /// labels and a shorter plot area take fewer and larger units. The height is that of the
     /// plot area whose category labels below take one upright line, before they are wrapped or
     /// turned. A deleted value axis (`c:delete val="1"`), which has no labels, takes at most as
-    /// many as leave room for `CHART_DELETED_AXIS_LINES` more single lines of the chart text in
+    /// many as leave room for `CHART_AXIS_SPARE_LINES` more single lines of the chart text in
     /// the height of the automatic plot area without category labels below it, also where the
     /// plot area has a manual inner box.
     ///

@@ -27,20 +27,20 @@ use crate::chart::{
 };
 use crate::grid::{Device, Rounding};
 use crate::params::{
-    CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_STEP_LIMIT,
-    CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS, CHART_BOTTOM,
-    CHART_BOTTOM_PER_SIZE, CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT,
-    CHART_DATA_TABLE_MANUAL_LEFT, CHART_DELETED_AXIS_LINES, CHART_LABEL_OFFSET_LEAST,
-    CHART_LABEL_OFFSET_PARTS, CHART_LINES_BAND_ASCENT_PARTS, CHART_LINES_BOTTOM,
-    CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE, CHART_LINES_LABEL_START,
-    CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP,
-    CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP,
-    CHART_LINES_VALUE_BASELINE_DESCENTS, CHART_LINES_VALUE_BASELINE_PARTS,
-    CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_SCATTER_CROSS_BETWEEN_TENTHS,
-    CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_LINE_STYLES,
-    CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP,
-    CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP,
-    CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
+    CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_SPARE_LINES,
+    CHART_AXIS_STEP_LIMIT, CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS,
+    CHART_BOTTOM, CHART_BOTTOM_PER_SIZE, CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT,
+    CHART_DATA_TABLE_MANUAL_LEFT, CHART_LABEL_OFFSET_LEAST, CHART_LABEL_OFFSET_PARTS,
+    CHART_LINES_BAND_ASCENT_PARTS, CHART_LINES_BOTTOM, CHART_LINES_CATEGORY_TOP_PARTS,
+    CHART_LINES_LABEL_GAP_LINE, CHART_LINES_LABEL_START, CHART_LINES_LEGEND_PAD,
+    CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP,
+    CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
+    CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
+    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST,
+    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
+    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
+    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
+    MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -1607,14 +1607,15 @@ fn room_units(height: Length, line: Length) -> i64 {
         .clamp(1, CHART_AXIS_STEPS)
 }
 
-/// The most major units of a deleted value axis whose chart text's single line is `line` high,
-/// in a plot area of `height` without category labels below it: as many as leave room for
-/// [`CHART_DELETED_AXIS_LINES`] more lines, at least one, and at most [`CHART_AXIS_STEPS`].
-fn deleted_room_units(height: Length, line: Length) -> i64 {
+/// The most major units of a value axis in `height`, the front of a 3-D figure or, for a deleted
+/// axis, a plot area without category labels below it, where a single line of the axis' labels or
+/// of the chart text is `line` high: as many as leave room for [`CHART_AXIS_SPARE_LINES`] more
+/// lines, at least one, and at most [`CHART_AXIS_STEPS`].
+fn spare_room_units(height: Length, line: Length) -> i64 {
     if line <= Length::ZERO {
         return CHART_AXIS_STEPS;
     }
-    (height.units().div_euclid(line.units()) - CHART_DELETED_AXIS_LINES).clamp(1, CHART_AXIS_STEPS)
+    (height.units().div_euclid(line.units()) - CHART_AXIS_SPARE_LINES).clamp(1, CHART_AXIS_STEPS)
 }
 
 /// The units of `unit` in `span`, rounded up.
@@ -3465,7 +3466,7 @@ impl Layout<'_> {
     /// area whose category labels below take one upright line ([`BelowLines::One`]), since the
     /// target picks the unit before it wraps or turns those labels, and in which every label
     /// takes the value labels' lines ([`Self::unit_side_lines`]). A deleted value axis, which
-    /// has no labels, takes at most as many as [`deleted_room_units`] gives for the chart text's
+    /// has no labels, takes at most as many as [`spare_room_units`] gives for the chart text's
     /// single line and the height of the plot area without category labels below it
     /// ([`BelowLines::Absent`]). The plot area is laid out again when a unit changes, because
     /// the new labels' widths move its left edge.
@@ -3517,7 +3518,7 @@ impl Layout<'_> {
 
     /// The most major units of the primary value axis `axis` in `frame` ([`Self::roomed_axis`]):
     /// [`room_units`] of its labels' single line in the plot area of one line of category
-    /// labels, `height` high, or for a deleted value axis [`deleted_room_units`] of the chart
+    /// labels, `height` high, or for a deleted value axis [`spare_room_units`] of the chart
     /// text's single line in the plot area without category labels below it.
     fn primary_room(
         &mut self,
@@ -3538,7 +3539,7 @@ impl Layout<'_> {
             chart.text_size,
             crate::chart::AxisTextStyle::default(),
         );
-        Some(deleted_room_units(
+        Some(spare_room_units(
             bare.bottom - bare.top,
             self.line_of(&text)?,
         ))

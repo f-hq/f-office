@@ -7,8 +7,8 @@ use f_office_warnings::Warnings;
 use f_office_xml::{Document, Limits};
 
 use super::{
-    BelowLines, Clusters, LabelLines, MarkerPart, Scale, SideLines, ValueAxis, deleted_room_units,
-    layout_edges, legend_props, marker_span, room_units,
+    BelowLines, Clusters, LabelLines, MarkerPart, Scale, SideLines, ValueAxis, layout_edges,
+    legend_props, marker_span, room_units, spare_room_units,
 };
 use crate::chart::{
     AxisForms, ChartGroup, Columns, DataLabelText, Decimal, LabelFormat, LayoutBox, LegendBox,
@@ -1072,7 +1072,7 @@ fn the_labels_lines_limit_the_units_of_an_automatic_axis() {
 
 #[test]
 fn the_chart_texts_lines_limit_the_units_of_a_deleted_axis() {
-    let room = |height, line| deleted_room_units(hundredths(height), hundredths(line));
+    let room = |height, line| spare_room_units(hundredths(height), hundredths(line));
     // Calibri at 10 pt in a plot area of 87.03 pt without category labels: 7 lines fit, so
     // 5 units; in 85.03 pt 6 lines fit, so 4 units.
     assert_eq!(room(8_703, 1_221), 5);
@@ -1083,7 +1083,7 @@ fn the_chart_texts_lines_limit_the_units_of_a_deleted_axis() {
     // A plot area of fewer than three lines still takes one unit, and the limit is ten.
     assert_eq!(room(2_000, 1_221), 1);
     assert_eq!(room(50_000, 1_221), 10);
-    assert_eq!(deleted_room_units(hundredths(8_703), Length::ZERO), 10);
+    assert_eq!(spare_room_units(hundredths(8_703), Length::ZERO), 10);
 }
 
 #[test]
@@ -9495,6 +9495,60 @@ fn draws_a_gradient_on_the_upright_boxes_of_a_right_angle_view_only() {
     }
 }
 
+/// The picture of three series of upright 3-D boxes over two categories, in rows when `rows`, with
+/// gaps of `gap` percent between the columns and the outline `floor` of the floor.
+fn picture_of_3d_columns(
+    rows: bool,
+    gap: i64,
+    floor: Option<ShapeLook>,
+) -> f_office_paint::ImageItem {
+    use crate::chart::{ColumnView, WallLook};
+    let floor = WallLook {
+        line: floor,
+        ..WallLook::default()
+    };
+    let chart = three_reds(ChartGroup::Columns3D {
+        horizontal: false,
+        gap,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: rows,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective: None,
+        },
+        walls: Box::new([floor, WallLook::default(), WallLook::default()]),
+        shapes: Vec::new(),
+    });
+    let (items, _) = font_line_items(&chart);
+    let Some(Item::Image(picture)) = items.into_iter().next() else {
+        panic!("expected the picture of the columns");
+    };
+    picture
+}
+
+#[test]
+fn rows_of_3d_columns_are_as_deep_whatever_the_gap_between_the_columns() {
+    let figure = |rows, gap| {
+        let picture = picture_of_3d_columns(rows, gap, None);
+        (picture.width, picture.height)
+    };
+    assert_eq!(figure(true, 50), figure(true, 300));
+    // Clustered columns are as deep as they are wide, so a wider gap makes a flatter figure.
+    assert_ne!(figure(false, 50), figure(false, 300));
+}
+
+#[test]
+fn draws_3d_columns_whose_floor_line_has_no_style_in_the_theme() {
+    let bare = ShapeLook::plain(Geometry::Line, None, None);
+    let without = picture_of_3d_columns(false, 150, None);
+    let picture = picture_of_3d_columns(false, 150, Some(bare));
+    assert_eq!(picture.image.load_bytes(), without.image.load_bytes());
+}
+
 /// Returns `(item_index, rect)` for every filled rectangle in `items` matching `color`.
 fn rects_of_color(items: &[Item], color: Rgb) -> Vec<(usize, &f_office_paint::Rect)> {
     items
@@ -14835,7 +14889,7 @@ fn scales_3d_depth_series_front_height() {
         shapes: Vec::new(),
     });
     base_chart.categories = 4;
-    // 3-axis height factor max(C - 1, S) / C: C=4, S=1 -> 3/4 * 200 = 150 pt.
+    // The height factor floor((C + S) / 2) / C: C=4, S=3 -> 3/4 * 200 = 150 pt.
     assert_eq!(
         super::columns_3d::front_height(&base_chart, view, plot, true),
         Some(points(150))
@@ -14849,6 +14903,19 @@ fn scales_3d_depth_series_front_height() {
         super::columns_3d::front_height(&base_chart, hp60, plot, true),
         Some(points(180))
     );
+    // Series and categories count alike: with 3 series, C=2 -> 2/2, C=5 -> 4/5, C=7 -> 5/7.
+    for (categories, height) in [
+        (2, points(200)),
+        (5, points(160)),
+        (7, points(1000).div_toward_zero(7)),
+    ] {
+        let mut chart = base_chart.clone();
+        chart.categories = categories;
+        assert_eq!(
+            super::columns_3d::front_height(&chart, view, plot, true),
+            Some(height)
+        );
+    }
     // 2-axis chart keeps full plot height (200 pt) and full hPercent (240 pt).
     assert_eq!(
         super::columns_3d::front_height(&base_chart, view, plot, false),

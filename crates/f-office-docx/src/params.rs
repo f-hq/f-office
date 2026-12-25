@@ -524,14 +524,14 @@ pub const CHART_AXIS_STEPS: i64 = 10;
 /// - status: measured
 pub const CHART_AXIS_LABEL_ROOM: Length = points(10);
 
-/// The single lines of the chart text, beyond one for each major unit, that the plot area must
-/// hold where the count of major units of a deleted value axis is limited: n units fit when
-/// n plus this many lines of the chart text fit the height of the plot area without category
-/// labels below it.
+/// The single lines, beyond one for each major unit, that must fit where the count of major units
+/// is limited on a 3-D chart and on a deleted value axis: n units fit when n plus this many lines
+/// of the axis' labels fit the height of the 3-D figure's front, or of the chart text the height
+/// of the plot area without category labels below it.
 ///
 /// - unit: lines
 /// - status: measured
-pub const CHART_DELETED_AXIS_LINES: i64 = 2;
+pub const CHART_AXIS_SPARE_LINES: i64 = 2;
 
 /// The largest power of ten, up or down, that the digits of a cached chart value may carry. A
 /// value beyond it does not read, so its chart keeps its empty frame. The 17 digits of a double

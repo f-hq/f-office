@@ -49,8 +49,8 @@ use super::pie::effect_stops;
 use super::steps::{UnitRoom, x_units, x_units_in_span};
 use super::wrap::WrappedLines;
 use super::{
-    BarDirection, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint,
-    category_tick_offsets, chart_props, holds_all_data_labels, path, room_units, share,
+    BarDirection, BelowLines, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint,
+    category_tick_offsets, chart_props, holds_all_data_labels, path, share, spare_room_units,
     styled_props, tick_span,
 };
 use crate::chart::{
@@ -195,8 +195,7 @@ impl Layout<'_> {
             let width = plot.right - plot.left;
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
                 .and_then(|c| {
-                    let (_, row_depth, _) =
-                        column_depths(c.thickness, shape.gap_depth, shape.view)?;
+                    let (_, row_depth, _) = shape_depths(chart, shape, (c.thickness, width))?;
                     let depths = super::surface_3d::series_label_depths(
                         chart.bar_series().len(),
                         row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
@@ -374,7 +373,7 @@ impl Layout<'_> {
             1
         };
         let floor_depth = Clusters::of(chart, (shape.gap, overlap), width)
-            .and_then(|clusters| column_depths(clusters.thickness, shape.gap_depth, shape.view))
+            .and_then(|clusters| shape_depths(chart, shape, (clusters.thickness, width)))
             .and_then(|(_, row_d, _)| row_d.checked_mul(i64::try_from(rows).ok()?))
             .unwrap_or(Length::ZERO);
         let axis_depth = if shape.view.looks_from_left() {
@@ -564,7 +563,7 @@ impl Layout<'_> {
             ),
             front_h,
         )
-        .and_then(|clusters| column_depths(clusters.thickness, shape.gap_depth, shape.view))
+        .and_then(|clusters| shape_depths(chart, shape, (clusters.thickness, front_h)))
         .map_or(Length::ZERO, |(_, fd, _)| fd);
         let axis_depth = if shape.view.looks_from_left() {
             floor_depth
@@ -698,8 +697,7 @@ impl Layout<'_> {
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
         let clusters = Clusters::of(chart, (shape.gap, overlap), span)?;
         let spans = column_spans(chart, shape.stacking)?;
-        let (_, row_depth, front_pad) =
-            column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
+        let (_, row_depth, front_pad) = shape_depths(chart, shape, (clusters.thickness, span))?;
         let value_span = if shape.horizontal { width } else { height };
         let mut items = Vec::new();
         for (index, series) in (0_i64..).zip(chart.bar_series()) {
@@ -926,13 +924,13 @@ impl Layout<'_> {
         let (axis, twin) =
             decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
-                let moved = moved(plot);
+                let moved = moved(self.counted_3d_plot(chart, (&axis, plot), frame)?);
                 let front_h = front_height(chart, view, moved, shape.depth_series)?;
                 let front = self
                     .column_picture(chart, shape, (&axis, moved))?
                     .0
                     .front(moved, front_h, view)?;
-                let most = room_units(front.bottom - front.top, line);
+                let most = spare_room_units(front.bottom - front.top, line);
                 if axis.steps <= most {
                     return Some((axis, plot));
                 }
@@ -952,6 +950,23 @@ impl Layout<'_> {
             category_rows: Vec::new(),
             category_cap: None,
         })
+    }
+
+    /// The plot area in which the units of the value axis `axis` are counted, for the plot area
+    /// `plot` of the 2-D twin: an automatic one without category labels below it
+    /// ([`BelowLines::Absent`]) and without the names of a series axis at its right, because the
+    /// target counts the units before it lays the names out. A plot area placed by hand stays as
+    /// it is.
+    pub(super) fn counted_3d_plot(
+        &mut self,
+        chart: &Columns,
+        (axis, plot): (&ValueAxis, Edges<Length>),
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        if chart.plot_place != PlotPlace::Automatic {
+            return Some(plot);
+        }
+        self.font_line_plot_in(chart, (axis, None), frame, BelowLines::Absent)
     }
 
     /// Computes the legend twin edge box for a 3-D chart: restores `ser_room` on automatic plots
@@ -1032,7 +1047,7 @@ impl Layout<'_> {
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
         let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?;
         let (depth, row_depth, front_depth) =
-            column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
+            shape_depths(chart, shape, (clusters.thickness, cluster_span))?;
         let floor_depth = total_floor_depth(chart, row_depth, shape.depth_series)?;
         let mut scene = new_column_scene(shape.view, (width, height), floor_depth)?;
         scene.walls = self.wall_surfaces(shape.walls, shape.horizontal)?;
@@ -1352,9 +1367,9 @@ impl Layout<'_> {
                 }
                 None => None,
             };
-            let border = match &wall.line {
-                Some(look) => {
-                    let (rgb, alpha, width) = look.line(theme)?;
+            let line = wall.line.as_ref().and_then(|look| look.line(theme));
+            let border = match line {
+                Some((rgb, alpha, width)) => {
                     let color = tone(on_white(rgb, alpha), CHART_COLUMN_3D_LINE_TONE);
                     let width = pixels(
                         width
@@ -1524,6 +1539,22 @@ fn column_spans(chart: &Columns, stacking: BarStacking) -> Option<BarSpans> {
     }
 }
 
+/// The depths of [`row_depths`] for columns whose series stand in rows and else of
+/// [`column_depths`], for columns of the form `shape` that are `thickness` thick on a front that
+/// is `span` long along the categories.
+fn shape_depths(
+    chart: &Columns,
+    shape: Bars3dForm<'_>,
+    (thickness, span): (Length, Length),
+) -> Option<(Length, Length, Length)> {
+    if shape.depth_series {
+        let slot = span.div_toward_zero(i64::try_from(chart.categories).ok()?.max(1));
+        row_depths(slot, shape.gap_depth, shape.view)
+    } else {
+        column_depths(thickness, shape.gap_depth, shape.view)
+    }
+}
+
 /// The column depth, total floor depth, and front depth behind the floor's front edge.
 fn column_depths(
     thickness: Length,
@@ -1538,10 +1569,22 @@ fn column_depths(
     Some((depth, floor_depth, front_depth))
 }
 
+/// The column depth, the depth of one row and the front depth behind the row's front edge, of
+/// columns whose series stand in rows: a row is as deep as a category's slot `slot` is wide, times
+/// the view's depth, whatever the gap between the columns is.
+fn row_depths(slot: Length, gap_depth: i64, view: ColumnView) -> Option<(Length, Length, Length)> {
+    let row_depth = slot.checked_mul(view.depth)?.div_toward_zero(PERCENT);
+    let depth = row_depth
+        .checked_mul(PERCENT)?
+        .div_toward_zero(PERCENT + gap_depth);
+    let front_depth = (row_depth - depth).div_toward_zero(2);
+    Some((depth, row_depth, front_depth))
+}
+
 /// The unscaled front height of the 3-D figure over `plot`: `plot_width * hPercent / 100` when
 /// `view.height_percent` is set, else `plot_height`. On 3-axis depth-series charts
-/// (`depth_series`), Word scales the front height by `max(categories - 1, series) / categories`
-/// (both for automatic height and explicit `c:hPercent`).
+/// (`depth_series`), Word scales the front height by half the sum of
+/// the categories and the series, rounded down, over the categories (both for automatic height and explicit `c:hPercent`).
 pub(super) fn front_height(
     chart: &Columns,
     view: ColumnView,
@@ -1557,7 +1600,7 @@ pub(super) fn front_height(
     let height = if depth_series {
         let cats = i64::try_from(chart.categories).ok().filter(|&n| n > 0)?;
         let sers = i64::try_from(chart.series.len()).ok().filter(|&n| n > 0)?;
-        let span = (cats - 1).max(sers).max(1);
+        let span = i64::midpoint(cats, sers).max(1);
         base.checked_mul(span)?.div_toward_zero(cats)
     } else {
         base
