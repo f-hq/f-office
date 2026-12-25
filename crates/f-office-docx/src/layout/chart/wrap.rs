@@ -497,7 +497,8 @@ fn pack_paragraph(
     Some(WrapOutcome::Lines(WrappedLines { lines, widest }))
 }
 
-/// Attempts to append `piece` onto the last line in `rows` if it still fits within `limit`.
+/// Attempts to append `piece` onto the last line in `rows` if it still fits within `limit`, or if
+/// it is empty: a space more at the end of the line.
 fn try_append(
     rows: &mut [(String, Length)],
     piece: &str,
@@ -514,7 +515,8 @@ fn try_append(
         format!("{last}{piece}")
     };
     let joined_w = measure(&joined)?;
-    if joined_w <= limit {
+    // A space that does not fit hangs at the end of its line, which it widens.
+    if joined_w <= limit || piece.is_empty() {
         *last = joined;
         *last_w = joined_w;
         return Some(true);
@@ -930,6 +932,29 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn hangs_the_spaces_at_the_end_of_a_name_on_its_line() {
+        let wrapped = |name: &str, limit| {
+            let outcome = wrap_text(name, pt(limit), WrapRules::VERTICAL_CATEGORY, chars_pt);
+            let Some(WrapOutcome::Lines(lines)) = outcome else {
+                panic!("no lines for {name}")
+            };
+            (lines.lines, lines.widest)
+        };
+        // The name fits, one space more fits or not, and the name stays on one line.
+        for limit in [7, 8, 9] {
+            assert_eq!(
+                wrapped("Kharkiv  ", limit),
+                (vec!["Kharkiv  ".into()], pt(9))
+            );
+        }
+        let lines = vec!["Region of".into(), "north   ".into()];
+        assert_eq!(wrapped("Region of north   ", 9), (lines, pt(9)));
+        // Spaces between two words hang too.
+        let lines = vec!["Lviv   ".into(), "city".into()];
+        assert_eq!(wrapped("Lviv    city", 5), (lines, pt(7)));
     }
 
     #[test]
