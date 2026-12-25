@@ -33,6 +33,7 @@ pub mod channel;
 pub mod chrome;
 pub mod clipboard;
 pub mod contract;
+pub mod dates;
 pub mod doc;
 pub mod export;
 mod flat_json;

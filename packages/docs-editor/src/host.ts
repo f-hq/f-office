@@ -291,6 +291,8 @@ export function stateFields(state: DocsEditorHostState): Record<string, unknown>
   if (state.capabilities !== undefined) fields["capabilities"] = { ...state.capabilities };
   if (state.theme !== undefined) fields["theme"] = state.theme;
   if (state.unit !== undefined) fields["unit"] = state.unit;
+  if (state.author !== undefined) fields["author"] = state.author;
+  if (state.role !== undefined) fields["role"] = state.role;
   return fields;
 }
 

@@ -19,6 +19,7 @@ use super::atomic::write_atomic;
 use crate::channel::Channel;
 pub use crate::chrome::UpdateMode;
 use crate::contract::{MeasurementUnit, ThemeMode, ZoomLevel};
+use crate::dates::civil_from_days;
 use crate::host::log_error;
 
 /// Maximum number of recent `.docx` paths retained in `config.json`.
@@ -322,22 +323,6 @@ pub fn abbreviate_parent_dir(path: &Path, home: Option<&Path>) -> String {
         }
     }
     parent.display().to_string()
-}
-
-/// Converts days since Unix epoch (`1970-01-01`) to `(year, month 1..=12, day 1..=31)` using
-/// Howard Hinnant's civil-from-days algorithm (pure integer math, zero external dependencies).
-const fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    (year, m as u32, d as u32)
 }
 
 /// Converts `(year, month 1..=12, day 1..=31)` to days since the Unix epoch (`1970-01-01`) with

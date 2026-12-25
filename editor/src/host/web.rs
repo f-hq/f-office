@@ -68,11 +68,12 @@ use crate::chrome::command_table::TopMenu;
 use crate::chrome::measure::unit_of_name;
 use crate::chrome::{ChromeConfig, CustomItem};
 use crate::contract::{
-    DocHost, HostAction, HostCapabilities, MeasurementUnit, SelectionFormat, SyncStatus, ThemeMode,
+    DocHost, EditingAccess, HostAction, HostCapabilities, MeasurementUnit, SelectionFormat,
+    SyncStatus, ThemeMode,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob, PdfExportJob};
-use crate::presence::{LocalPresence, Presence};
+use crate::presence::{LocalPresence, Presence, Role};
 use crate::view::EditorView;
 
 /// The host of the editor in a web page.
@@ -84,6 +85,10 @@ pub struct WebHost {
     chrome: ChromeConfig,
     on_action: Function,
     callbacks: PageCallbacks,
+    /// The person's name, which their suggestions and comments record.
+    author: Option<String>,
+    /// What the person may do with the document, from their role in the file's room.
+    access: EditingAccess,
 }
 
 /// The page's callbacks besides `onAction`, each of which it may leave out.
@@ -158,6 +163,8 @@ impl WebHost {
             chrome,
             on_action,
             callbacks: PageCallbacks::default(),
+            author: None,
+            access: EditingAccess::Edit,
         };
         host.apply(options);
         Ok(host)
@@ -177,6 +184,16 @@ impl WebHost {
             ) {
                 Some(sync) => self.sync = sync,
                 None => log_error(&format!("the host gave the unknown save state {name}")),
+            }
+        }
+        if let Some(author) = field(state, "author").as_string() {
+            let author = author.trim();
+            self.author = (!author.is_empty()).then(|| author.to_owned());
+        }
+        if let Some(name) = field(state, "role").as_string() {
+            match Role::parse(&name) {
+                Some(role) => self.access = role.access(),
+                None => log_error(&format!("the host gave the unknown role {name}")),
             }
         }
         if let Some(agents) = field(state, "agents").as_f64() {
@@ -609,6 +626,14 @@ impl WebHost {
 }
 
 impl AppHost for WebHost {
+    fn editing_access(&self) -> EditingAccess {
+        self.access
+    }
+
+    fn revision_author(&self, _: &App) -> Option<String> {
+        self.author.clone()
+    }
+
     fn carry_out(
         &mut self,
         action: &HostAction,
@@ -887,6 +912,7 @@ pub fn update_host(state: &JsValue, cx: &mut App) {
     });
     hosted.update(cx, |hosted, cx| {
         hosted.host_mut().apply(state);
+        hosted.take_person(cx);
         if let Some(theme) = theme {
             hosted.set_theme(theme, cx);
         }

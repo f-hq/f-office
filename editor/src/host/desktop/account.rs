@@ -247,6 +247,15 @@ fn account_mut(cx: &mut App) -> Option<&mut DesktopAccountGlobal> {
     }
 }
 
+/// The name of the signed-in person, as the site has it: none while nobody is signed in or the
+/// site has no name of them.
+pub(super) fn person_name(cx: &App) -> Option<String> {
+    match &cx.try_global::<DesktopAccountGlobal>()?.phase {
+        Phase::SignedIn { profile, .. } => profile.display_name.as_ref().map(ToString::to_string),
+        _ => None,
+    }
+}
+
 /// The account for the header's account control: `None` while the key store is still being
 /// read, and on an app without the account.
 #[must_use]

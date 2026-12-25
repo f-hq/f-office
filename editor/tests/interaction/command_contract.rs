@@ -24,9 +24,9 @@ use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{ChromeConfig, ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditorCommand, HostAction,
-    HostActionKind, HostCapabilities, LineSpacingPreset, MeasurementUnit, NumberingChoice,
-    SyncStatus, ThemeMode, UiDialog, ZoomLevel,
+    Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditingMode, EditorCommand,
+    HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MeasurementUnit,
+    NumberingChoice, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_native_system_fonts;
 use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
@@ -217,6 +217,9 @@ fn prepare_for_command_on_view(
         });
         cx.run_until_parked();
     };
+    // Every row starts in Editing, which a row of the mode menu may have left: the new document
+    // of each row keeps the view's settings, the mode too.
+    dispatch(E::SetEditingMode(EditingMode::Editing), cx);
     match command {
         Command::Paste(_) => {
             cx.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));
@@ -277,6 +280,9 @@ fn prepare_for_command_on_view(
         }
         Command::Editor(E::SetBorderPenColor(None)) => {
             dispatch(E::SetBorderPenColor(Some([0xC0, 0x00, 0x00])), cx);
+        }
+        Command::Editor(E::SetEditingMode(EditingMode::Editing)) => {
+            dispatch(E::SetEditingMode(EditingMode::Suggesting), cx);
         }
         _ => {}
     }

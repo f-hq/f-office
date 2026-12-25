@@ -27,7 +27,8 @@ use super::palette::STANDARD_COLORS;
 use super::{dialogs, find_bar, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    Alignment, BuiltInStyle, EditorCommand, HostAction, TableEdit, ThemeMode, ZoomLevel,
+    Alignment, BuiltInStyle, EditingMode, EditorCommand, HostAction, TableEdit, ThemeMode,
+    ZoomLevel,
 };
 use crate::host::message::kind_name;
 use crate::i18n::{MessageKey, t};
@@ -237,6 +238,7 @@ pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
         "Line style" => Some(MessageKey::EditorMenuLineStyle),
         "Line weight" => Some(MessageKey::EditorMenuLineWeight),
         "Border color" => Some(MessageKey::EditorMenuBorderColor),
+        "Mode" => Some(MessageKey::EditorMenuMode),
         _ => None,
     };
     match key {
@@ -356,6 +358,8 @@ pub fn localized_command_label(
             E::OpenShortcuts => t(cx, MessageKey::CommonKeyboardShortcuts),
             E::SaveNow => t(cx, MessageKey::CommonSave),
             E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
+            E::SetEditingMode(mode) => mode_label_for(*mode, cx),
+            E::OpenCommentDraft => t(cx, MessageKey::EditorCmdComment),
             _ => canonical.clone(),
         },
     }
@@ -392,6 +396,54 @@ pub fn zoom_label_for(level: ZoomLevel, cx: &App) -> SharedString {
 /// Whether two zoom levels show the same zoom: 100% is the actual size.
 pub fn same_zoom(one: ZoomLevel, other: ZoomLevel) -> bool {
     one.percent() == other.percent()
+}
+
+/// The editing modes of View > Mode and the mode menu, in their order.
+pub const EDITING_MODES: [EditingMode; 3] = [
+    EditingMode::Editing,
+    EditingMode::Suggesting,
+    EditingMode::Viewing,
+];
+
+/// The name of an editing mode for a page that embeds the editor, such as `suggesting`.
+pub fn mode_name(mode: EditingMode) -> &'static str {
+    match mode {
+        EditingMode::Suggesting => "suggesting",
+        EditingMode::Viewing => "viewing",
+        _ => "editing",
+    }
+}
+
+/// The name of an editing mode.
+pub fn mode_label(mode: EditingMode) -> &'static str {
+    match mode {
+        EditingMode::Suggesting => "Suggesting",
+        EditingMode::Viewing => "Viewing",
+        _ => "Editing",
+    }
+}
+
+/// The localized name of an editing mode.
+#[must_use]
+pub fn mode_label_for(mode: EditingMode, cx: &App) -> SharedString {
+    t(
+        cx,
+        match mode {
+            EditingMode::Suggesting => MessageKey::EditorModeSuggesting,
+            EditingMode::Viewing => MessageKey::EditorModeViewing,
+            _ => MessageKey::EditorModeEditing,
+        },
+    )
+}
+
+/// The key of an editing mode, as Google Docs binds it: Ctrl+Alt+Shift and Z, X or C (Cmd+Option+
+/// Shift on a Mac).
+fn mode_key(mode: EditingMode) -> &'static [&'static str] {
+    match mode {
+        EditingMode::Suggesting => &["secondary-alt-shift-x"],
+        EditingMode::Viewing => &["secondary-alt-shift-c"],
+        _ => &["secondary-alt-shift-z"],
+    }
 }
 
 /// The name of a theme choice.
@@ -657,6 +709,16 @@ fn build_rows() -> Vec<CommandRow> {
         &["secondary-h"],
     );
 
+    // View > Mode, with Google Docs' keys: Editing, Suggesting and Viewing.
+    r.at(View, &["Mode"], 0, 0);
+    for mode in EDITING_MODES {
+        r.editor(
+            format!("mode:{}", mode_name(mode)),
+            E::SetEditingMode(mode),
+            mode_label(mode),
+            mode_key(mode),
+        );
+    }
     r.at(View, &[], 0, 0);
     r.editor("showRuler", E::ToggleRuler, "Show ruler", &[]);
     r.at(View, &["Zoom"], 1, 0);
@@ -730,6 +792,13 @@ fn build_rows() -> Vec<CommandRow> {
         E::InsertColumnBreak,
         "Column break",
         &["secondary-shift-enter"],
+    );
+    r.at(Insert, &[], 1, 0);
+    r.editor(
+        "comment",
+        E::OpenCommentDraft,
+        "Comment",
+        &["secondary-alt-m"],
     );
 
     r.at(Format, &["Text"], 0, 0);

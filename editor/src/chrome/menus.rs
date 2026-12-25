@@ -38,7 +38,9 @@ use super::command_table::{
 };
 use super::table_picker::TablePicker;
 use super::{ChromeConfig, ChromeState, EditorShell, RecentDocument};
-use crate::contract::{EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus};
+use crate::contract::{
+    EditingMode, EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus,
+};
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
 
@@ -116,6 +118,10 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         ) => state.in_table,
         Command::Editor(EditorCommand::DecreaseIndent) => can_decrease_indent(&state.format),
         Command::Editor(EditorCommand::PasteFormatting) => state.has_copied_formatting,
+        Command::Editor(EditorCommand::SetEditingMode(mode)) => state.access.allows(*mode),
+        Command::Editor(EditorCommand::OpenCommentDraft) => {
+            state.view.editing_mode != EditingMode::Viewing
+        }
         _ => true,
     }
 }
@@ -150,6 +156,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         EditorCommand::TogglePagination(flag) => Some(has_pagination(format, *flag)),
         EditorCommand::SetColumns(columns) => Some(state.page_setup.columns == *columns),
         EditorCommand::TogglePaintFormat => Some(view.paint_format_active),
+        EditorCommand::SetEditingMode(mode) => Some(view.editing_mode == *mode),
         EditorCommand::SetBorderPenStyle(style) => Some(view.border_pen.style == *style),
         EditorCommand::SetBorderPenWidth(width) => {
             Some(view.border_pen.width_eighth_points == *width)

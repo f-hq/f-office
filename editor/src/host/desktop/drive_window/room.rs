@@ -50,6 +50,8 @@ pub(in crate::host::desktop) struct LiveRoom {
     sent_seq: Option<u64>,
     /// The version on which the view last drew the other sessions' positions.
     drawn_seq: Option<u64>,
+    /// The person's role in the room, once the room has said it.
+    role: Option<Role>,
 }
 
 /// The name of the person `name` in the app's language.
@@ -88,6 +90,11 @@ impl DesktopHost {
     /// there.
     fn live_room_mut(&mut self) -> Option<&mut LiveRoom> {
         self.drive.as_mut()?.room.as_mut()
+    }
+
+    /// The person's role in the window's live room, once the room has said it.
+    pub(in crate::host::desktop) fn room_role(&self) -> Option<Role> {
+        self.drive.as_ref()?.room.as_ref()?.role
     }
 
     /// The version that the window shows with nothing unsaved: none for a window of another
@@ -134,6 +141,7 @@ impl DesktopHost {
             greeted: false,
             sent_seq: None,
             drawn_seq: None,
+            role: None,
         });
         // The window reads what the room's thread heard once a frame; the reads end when the
         // thread does, after the binding dropped the room or the room ended for good.
@@ -148,7 +156,10 @@ impl DesktopHost {
                         for event in events {
                             host.room_event(id, event, &view, window, cx);
                         }
-                        host.live_room_mut().is_some_and(|room| room.id == id)
+                        let current = host.live_room_mut().is_some_and(|room| room.id == id);
+                        // The room may have given a new role, or ended with its role.
+                        hosted.take_person(cx);
+                        current
                     });
                     if !matches!(current, Ok(true)) {
                         break;
@@ -242,14 +253,18 @@ impl DesktopHost {
         }
     }
 
-    /// Takes the role `role` that the room gives the person: a role below editor stops the
-    /// window's saves, and a role that allows edits lets them go on and saves what waits.
+    /// Takes the role `role` that the room gives the person: the document's access follows it,
+    /// a role below editor stops the window's saves, and a role that allows edits lets them go
+    /// on and saves what waits.
     fn take_room_role(
         &mut self,
         role: Role,
         view: &Entity<EditorView>,
         cx: &mut Context<HostedView<Self>>,
     ) {
+        if let Some(room) = self.live_room_mut() {
+            room.role = Some(role);
+        }
         let Some(binding) = self.drive.as_mut() else {
             return;
         };
@@ -391,7 +406,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::chrome::AccountNotice;
-    use crate::contract::SyncStatus;
+    use crate::contract::{EditingMode, SyncStatus};
     use crate::host::desktop::AUTOSAVE_DEBOUNCE;
     use crate::host::desktop::account::tests::notice;
     use crate::host::desktop::auth::mock_site::{MockSite, USER_ID, USER_NAME};
@@ -607,11 +622,13 @@ mod tests {
             shown(cx, &win, GRACE).is_some_and(|grace| grace.role == Role::Viewer)
         });
         assert_eq!(cx.read(|cx| caret_of(cx, &win, GRACE)), None);
-        tab.read();
-        assert!(
+        // The room sends the tab its new role on the tab's own connection, which may come after
+        // the window has heard of it.
+        settle(cx, |_| {
+            tab.read();
             tab.heard
                 .contains(&json!({ "type": "access", "role": "viewer" }))
-        );
+        });
 
         // The tab leaves, and the window forgets its session.
         drop(tab);
@@ -691,9 +708,19 @@ mod tests {
             tab.person(USER_ID).is_some()
         });
 
-        // The edit stays in the window while the role allows none, and the access ends.
+        // A viewer only views. A commenter's edit becomes their suggestion, which stays in the
+        // window because the role saves none, and then the access ends.
+        let mode = |cx: &App| win.view.read(cx).session().editing_mode();
         site.set_room_role(USER_ID, "viewer");
         settle(cx, |cx| win.hosted.read(cx).host().view_only());
+        settle(cx, |cx| mode(cx) == EditingMode::Viewing);
+        type_in(cx, &win, "Not ");
+        assert!(
+            shown_text(cx, &win).starts_with("First"),
+            "a viewer types nothing"
+        );
+        site.set_room_role(USER_ID, "commenter");
+        settle(cx, |cx| mode(cx) == EditingMode::Suggesting);
         type_in(cx, &win, "Mine ");
         site.revoke_room_access(USER_ID);
         settle(cx, |cx| win.hosted.read(cx).host().drive_handle().is_none());

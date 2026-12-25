@@ -102,7 +102,7 @@ pub fn avatar_colors(color_rgb: u32, dark: bool) -> (u32, u32) {
 }
 
 /// The first letter of `name`, in upper case, which an avatar without a photo shows.
-fn initial(name: &str) -> SharedString {
+pub(super) fn initial(name: &str) -> SharedString {
     name.chars()
         .find(|ch| ch.is_alphanumeric())
         .map(|ch| ch.to_uppercase().collect::<String>())

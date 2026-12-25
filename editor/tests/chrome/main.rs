@@ -24,9 +24,9 @@ use f_office_editor::chrome::{
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
-    EditorCommand, EditorViewState, HostAction, HostCapabilities, LineStyle, ListKind,
-    MeasurementUnit, PageSetup, SelectionFormat, SyncStatus, TabStop, TabStopKind, ThemeMode,
-    TriState, UiDialog, ZoomLevel,
+    EditingAccess, EditorCommand, EditorViewState, HostAction, HostCapabilities, LineStyle,
+    ListKind, MeasurementUnit, PageSetup, SelectionFormat, SyncStatus, TabStop, TabStopKind,
+    ThemeMode, TriState, UiDialog, ZoomLevel,
 };
 use f_office_editor::theme::ChromeTheme;
 use gpui::{
@@ -124,6 +124,8 @@ fn sample_state() -> ChromeState {
         can_redo: false,
         has_copied_formatting: false,
         view: EditorViewState::default(),
+        access: EditingAccess::Edit,
+        review: Rc::default(),
         fonts: FontChoices {
             headings: "Aptos Display".into(),
             body: "Aptos".into(),
@@ -484,8 +486,11 @@ fn toolbar_collapses_by_rank_at_the_four_widths(cx: &mut TestAppContext) {
         states,
         vec![
             (1600.0, vec![]),
-            (1280.0, vec![]),
-            (1024.0, vec![G::Clear, G::Indent, G::Lists, G::Paragraph]),
+            (1280.0, vec![G::Clear, G::Indent]),
+            (
+                1024.0,
+                vec![G::Clear, G::Indent, G::Lists, G::Paragraph, G::Link],
+            ),
             (
                 768.0,
                 vec![
@@ -917,7 +922,8 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
         UiDialog::CustomSpacing => (DIALOG, Some(UiDialog::WordCount)),
         UiDialog::WordCount => (DIALOG, Some(UiDialog::MenuSearch)),
         UiDialog::MenuSearch => (DIALOG, Some(UiDialog::KeyboardShortcuts)),
-        UiDialog::KeyboardShortcuts => (DIALOG, None),
+        UiDialog::KeyboardShortcuts => (DIALOG, Some(UiDialog::CommentDraft)),
+        UiDialog::CommentDraft => (Closing::OutsideOrEscape("review-draft"), None),
     }
 }
 
@@ -2417,9 +2423,18 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
         prev_left = left;
     }
 
-    // No menu bar row and no collapse chevron on macOS (menu_bar == false).
+    // No menu bar row and no collapse chevron on macOS (menu_bar == false): the right end holds
+    // the mode button alone.
     assert!(vcx.debug_bounds("unified-menu-bar").is_none());
-    assert!(vcx.debug_bounds("toolbar-right-end").is_none());
+    assert!(vcx.debug_bounds("editing-mode").is_some());
+    let right_end = shell.read_with(vcx, |shell, cx| {
+        shell
+            .toolbar_groups(cx)
+            .into_iter()
+            .find(|(group, _)| *group == ToolbarGroup::RightEnd)
+            .map(|(_, width)| width)
+    });
+    assert_eq!(right_end, Some(Control::Mode.width()));
 
     // Toolbar must NOT duplicate Print in Output, and keeps Undo/Redo in History.
     let output_width = shell.read_with(vcx, |shell, cx| {

@@ -109,6 +109,10 @@ pub enum Icon {
     /// A person, a head over shoulders: the Sign in button of the header, as f-office.org's
     /// header draws it.
     Person,
+    /// A speech bubble with a pencil: Suggesting.
+    Suggest,
+    /// An eye: Viewing.
+    Eye,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -697,6 +701,38 @@ const EDIT: &[Shape] = &[stroke(&[
     L(17.0, 10.0),
 ])];
 
+const SUGGEST: &[Shape] = &[
+    round(&[
+        M(4.0, 4.0),
+        L(20.0, 4.0),
+        L(20.0, 16.0),
+        L(8.0, 16.0),
+        L(4.0, 20.0),
+        Z,
+    ]),
+    round(&[
+        M(8.5, 12.5),
+        L(9.0, 10.5),
+        L(13.5, 6.0),
+        L(15.0, 7.5),
+        L(10.5, 12.0),
+        Z,
+    ]),
+];
+
+const EYE: &[Shape] = &[round(&[
+    M(2.0, 12.0),
+    C(4.5, 7.0, 8.0, 5.0, 12.0, 5.0),
+    C(16.0, 5.0, 19.5, 7.0, 22.0, 12.0),
+    C(19.5, 17.0, 16.0, 19.0, 12.0, 19.0),
+    C(8.0, 19.0, 4.5, 17.0, 2.0, 12.0),
+    Z,
+    M(9.0, 12.0),
+    A(3.0, true, true, 15.0, 12.0),
+    A(3.0, true, true, 9.0, 12.0),
+    Z,
+])];
+
 const UNLINK: &[Shape] = &[stroke(&[
     M(10.0, 8.0),
     L(7.0, 8.0),
@@ -730,7 +766,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 46] = [
+    pub const ALL: [Icon; 48] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -777,6 +813,8 @@ impl Icon {
         Icon::WindowMaximize,
         Icon::WindowRestore,
         Icon::Person,
+        Icon::Suggest,
+        Icon::Eye,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -827,6 +865,8 @@ impl Icon {
             Icon::WindowMaximize => WINDOW_MAXIMIZE,
             Icon::WindowRestore => WINDOW_RESTORE,
             Icon::Person => PERSON,
+            Icon::Suggest => SUGGEST,
+            Icon::Eye => EYE,
         }
     }
 

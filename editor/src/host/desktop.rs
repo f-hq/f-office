@@ -44,8 +44,8 @@ pub mod websocket;
 
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use f_office_docx::transaction::VersionId;
@@ -119,8 +119,8 @@ use crate::chrome::{
     RecentDocument, UpdateMode, UpdatePillKind,
 };
 use crate::contract::{
-    DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
-    ZoomLevel,
+    DocHost, EditingAccess, EditorCommand, HostAction, HostCapabilities, MeasurementUnit,
+    SyncStatus, ThemeMode, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{
@@ -128,7 +128,7 @@ use crate::export::{
     outcome_of,
 };
 use crate::latency::now_ms;
-use crate::presence::LocalPresence;
+use crate::presence::{LocalPresence, Role};
 use crate::view::EditorView;
 
 /// Polling cadence for detecting external edits made to the open `.docx` on disk (for example
@@ -348,6 +348,27 @@ fn unit_of_locale_variables(variable: impl Fn(&str) -> Option<String>) -> Measur
 /// The unit of the system's locale for measurements.
 fn system_unit() -> MeasurementUnit {
     unit_of_locale_variables(|name| std::env::var(name).ok())
+}
+
+/// The variables that name the system's user, in the order in which the app reads them: Windows
+/// sets the first, and the other systems the second.
+const USER_VARIABLES: [&str; 2] = ["USERNAME", "USER"];
+
+/// The name of the user that the variables `variable` gives ([`USER_VARIABLES`]): the first that
+/// is set and not blank.
+fn user_of_variables(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    USER_VARIABLES.iter().find_map(|name| {
+        variable(name)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// The name of the system's user, which a person who is not signed in gives their suggestions and
+/// comments, as Word gives them the system's user name until its own user name is set.
+fn system_user_name() -> &'static Option<String> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| user_of_variables(|name| std::env::var(name).ok()))
 }
 
 /// Decision made when a window close is requested.
@@ -2536,6 +2557,14 @@ fn replace_from_bytes(
 }
 
 impl AppHost for DesktopHost {
+    fn editing_access(&self) -> EditingAccess {
+        self.room_role().map_or(EditingAccess::Edit, Role::access)
+    }
+
+    fn revision_author(&self, cx: &App) -> Option<String> {
+        account::person_name(cx).or_else(|| system_user_name().clone())
+    }
+
     fn on_attached(
         &mut self,
         view: &Entity<EditorView>,
@@ -3062,12 +3091,34 @@ mod tests {
     use super::{
         CloseDecision, CloseGuard, ClosePromptChoice, DesktopHost, DiskWatchState, ExternalChange,
         ExternalChangeAction, FileFingerprint, check_disk_change, sanitize_title, title_of,
-        unit_of_locale_variables, write_atomic,
+        unit_of_locale_variables, user_of_variables, write_atomic,
     };
     use crate::contract::{DocHost, HostActionKind, MeasurementUnit, SyncStatus};
     use crate::doc::DocSession;
     use crate::export::{DocumentRevision, DocxExportJob};
     use crate::host::AppHost as _;
+
+    #[test]
+    fn a_person_who_is_not_signed_in_takes_the_name_of_the_systems_user() {
+        let user = |variables: &[(&str, &str)]| {
+            user_of_variables(|name| {
+                variables
+                    .iter()
+                    .find(|(each, _)| *each == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert_eq!(user(&[]), None);
+        assert_eq!(user(&[("USER", "ada")]), Some("ada".to_owned()));
+        assert_eq!(
+            user(&[("USER", "ada"), ("USERNAME", "Grace")]),
+            Some("Grace".to_owned())
+        );
+        assert_eq!(
+            user(&[("USERNAME", "  "), ("USER", "ada")]),
+            Some("ada".to_owned())
+        );
+    }
 
     #[test]
     fn a_window_starts_in_the_unit_of_the_first_locale_variable_that_is_set() {

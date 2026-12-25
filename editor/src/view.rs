@@ -41,8 +41,8 @@ use crate::clipboard;
 #[cfg(target_family = "wasm")]
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditorCommand, EditorSession,
-    HostAction, LayoutHost, Selection, SelectionFormat, ZoomLevel,
+    Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
+    EditorSession, HostAction, LayoutHost, Selection, SelectionFormat, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::FlatText;
@@ -586,6 +586,23 @@ impl EditorView {
     #[must_use]
     pub const fn doc(&self) -> &DocSession {
         &self.doc
+    }
+
+    /// Sets what the person may do in the document, as their role in the document's room gives
+    /// it: a viewer views and a commenter suggests, and the mode moves into that limit.
+    pub fn set_editing_access(&mut self, access: EditingAccess, cx: &mut Context<Self>) {
+        if self.session().editing_access() != access {
+            self.doc.set_editing_access(access);
+            cx.notify();
+        }
+    }
+
+    /// Sets the name that the person's comments and suggestions carry, none for no name.
+    pub fn set_revision_author(&mut self, author: Option<String>, cx: &mut Context<Self>) {
+        if self.session().source().revision_author() != author.as_deref() {
+            self.doc.set_revision_author(author);
+            cx.notify();
+        }
     }
 
     /// Resolved [`SelectionFormat`] at the current caret or selection.

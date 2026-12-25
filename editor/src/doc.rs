@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
     Affinity, BlockChange, ChangeSet, EditPosition, EditRange, Fragment, NodeKey, VersionId,
 };
-use f_office::{Address, Document, OutlineEntry, Page, TextBlock, TextBlockKind};
+use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_docx::{
@@ -34,8 +34,8 @@ use smallvec::smallvec;
 use web_time::Instant;
 
 use crate::contract::{
-    CommandOutcome, EditRefusal, EditorCommand, EditorSession, SelectionFormat, SourceDocument,
-    StoryOffset, TextPlace, TextRange,
+    CommandOutcome, EditRefusal, EditingAccess, EditorCommand, EditorSession, SelectionFormat,
+    SourceDocument, StoryOffset, TextPlace, TextRange,
 };
 use crate::export::PdfExportJob;
 use crate::flat_text::FlatText;
@@ -301,7 +301,7 @@ impl DocSession {
         first_shown_page: Option<usize>,
     ) -> Result<Self> {
         let t0 = Instant::now();
-        let mut options = Options::default();
+        let mut options = editing_options();
         mark_loaded_fonts_installed(&fonts, &mut options.configuration);
         let art = ArtPictures::default();
         let engine =
@@ -497,6 +497,18 @@ impl DocSession {
     /// The editor session.
     pub const fn session(&self) -> &EditorSession<LayoutHost> {
         &self.session
+    }
+
+    /// Sets what the person may do in the document, which limits the editing modes, and moves
+    /// the mode into that limit ([`EditorSession::set_editing_access`]).
+    pub fn set_editing_access(&mut self, access: EditingAccess) {
+        self.session.set_editing_access(access);
+    }
+
+    /// Sets the name that the person's comments and tracked changes carry, none for no name
+    /// ([`EditorSession::set_revision_author`]).
+    pub fn set_revision_author(&mut self, author: Option<String>) {
+        self.session.set_revision_author(author);
     }
 
     /// The place of the pages' text that shows `position` of the document's source, in the
@@ -1364,6 +1376,17 @@ pub(crate) fn lay_out_file(docx: &[u8], fonts: &FontDb) -> Result<Document> {
     Ok(Document::open(docx, fonts, &options)
         .map_err(|err| anyhow!("F-Office cannot lay out the document: {err}"))?
         .value)
+}
+
+/// The options with which the editor lays out a document that it edits: the target's defaults,
+/// with every tracked change and comment drawn as Word's All Markup view draws them, so that the
+/// person sees each suggestion, a deleted text too, as they make it. A whole-file layout for a
+/// PDF or a print keeps the target's own markup.
+#[must_use]
+pub fn editing_options() -> Options {
+    let mut options = Options::default();
+    options.markup_mode = MarkupMode::AllMarkup;
+    options
 }
 
 fn mark_loaded_fonts_installed(fonts: &FontDb, configuration: &mut f_office_docx::Configuration) {

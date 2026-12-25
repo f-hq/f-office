@@ -261,6 +261,12 @@ export interface DocsEditorHostState {
   readonly theme?: DocsEditorTheme;
   /** The unit of the rulers and the dialogs. */
   readonly unit?: DocsEditorUnit;
+  /** The reader's name, which their suggestions and comments record. Without one, the editor
+   * refuses both. */
+  readonly author?: string;
+  /** The reader's role in the document's room: `viewer` locks the editor in Viewing, and
+   * `commenter` in Suggesting and Viewing (default `editor`, every mode). */
+  readonly role?: DocsEditorPresenceRole;
 }
 
 /** A change of the running editor's host: its state and its callbacks. */

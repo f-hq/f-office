@@ -33,6 +33,7 @@ pub mod menus;
 pub mod native_menus;
 mod page_zoom_pill;
 pub mod palette;
+pub mod review_panel;
 pub mod rulers;
 pub mod table_picker;
 mod toast;
@@ -64,8 +65,9 @@ use gpui_component::{
 
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, EditRefusal, EditorCommand, EditorViewState, HostAction, HostCapabilities,
-    PageSetup, Selection, SelectionFormat, SyncStatus, ThemeMode, UiDialog, WordCount,
+    CommandOutcome, CommentThread, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    EditorViewState, HostAction, HostCapabilities, PageSetup, Selection, SelectionFormat,
+    SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog, WordCount,
 };
 use crate::presence::Avatar;
 use crate::theme::{self, ChromeTheme};
@@ -73,6 +75,7 @@ use command::Command;
 use command_table::{
     CONTEXT, ClearRecentFiles, OpenMenu, OpenRecentFile, Quit, RunCommand, TopMenu,
 };
+use review_panel::{ReviewEntry, review_entries};
 
 /// What the chrome draws and offers around the document view. The desktop app draws all of it; a
 /// page that embeds the editor turns off the rows that it draws itself, hides the commands that
@@ -475,6 +478,41 @@ pub struct ChromeState {
     pub collaborators: Vec<Avatar>,
     /// The person whom the view follows.
     pub following: Option<SharedString>,
+    /// What the person may do in the document, which limits the editing modes.
+    pub access: EditingAccess,
+    /// The comment threads and the tracked changes that the review panel shows.
+    pub review: Rc<ReviewItems>,
+}
+
+/// What the review panel shows of the current version: its comment threads and its tracked
+/// changes, and the name of the person, whose own items they may change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewItems {
+    /// The comment threads, in the order of the comments part.
+    pub threads: Vec<CommentThread>,
+    /// The tracked changes of the body, in reading order.
+    pub changes: Vec<TrackedChange>,
+    /// The name that the person's comments and changes carry.
+    pub author: Option<String>,
+    /// The cards of the threads and the changes, in reading order.
+    pub entries: Vec<ReviewEntry>,
+}
+
+impl ReviewItems {
+    /// The comment threads and the tracked changes of the session's current version, with the
+    /// name of its writer and the cards in reading order.
+    pub fn of<H: SourceHost>(session: &EditorSession<H>) -> ReviewItems {
+        let source = session.source();
+        let threads = session.comment_threads();
+        let changes = session.tracked_changes();
+        let entries = review_entries(&threads, &changes, |one, other| source.order(one, other));
+        ReviewItems {
+            threads,
+            changes,
+            author: source.revision_author().map(str::to_owned),
+            entries,
+        }
+    }
 }
 
 /// An action of the avatar stack on the document view.
@@ -993,6 +1031,7 @@ pub struct EditorShell {
     rulers: rulers::RulerState,
     find_bar: find_bar::FindBarState,
     link_popover: link_popover::LinkPopoverState,
+    review_panel: review_panel::ReviewPanelState,
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
@@ -1036,6 +1075,7 @@ impl EditorShell {
         let toolbar = toolbar::ToolbarState::new(&state, window, cx);
         let find_bar = find_bar::FindBarState::new(window, cx);
         let link_popover = link_popover::LinkPopoverState::new(window, cx);
+        let review_panel = review_panel::ReviewPanelState::new(window, cx);
         let shell_weak = cx.entity().downgrade();
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
@@ -1055,6 +1095,7 @@ impl EditorShell {
             rulers: rulers::RulerState::default(),
             find_bar,
             link_popover,
+            review_panel,
             table_picker,
             dialogs,
             documents_panel,
@@ -1082,6 +1123,7 @@ impl EditorShell {
         self.menu_bar.close();
         self.find_bar.refresh_locale(window, cx);
         self.link_popover.refresh_locale(window, cx);
+        self.review_panel.refresh_locale(window, cx);
         self.dialogs.refresh_locale(window, cx);
         self.account_popover.refresh_locale(window, cx);
         self.bars.notify_all(cx);
@@ -1341,6 +1383,7 @@ impl EditorShell {
                 );
             }
             Some(UiDialog::LinkPopover) => self.open_link_popover(state, window, cx),
+            Some(UiDialog::CommentDraft) => self.open_comment_draft(window, cx),
             Some(UiDialog::InsertTable) => self.open_table_picker(window, cx),
             Some(dialog) => self.open_dialog(dialog, state, window, cx),
             // Rename has put the focus in a title field, the header's or the host's, and the
@@ -1418,6 +1461,7 @@ impl EditorShell {
             || self.toolbar.field_has_focus(window, cx)
             || self.find_bar.has_focus(window, cx)
             || self.link_popover.has_focus(window, cx)
+            || self.review_panel.has_focus(window, cx)
             || self.dialogs.has_focus(window, cx)
             || self.documents_panel.popover().has_focus(window, cx)
             || self.connect_agent_popover.popover().has_focus(window, cx)
@@ -1502,7 +1546,12 @@ impl Render for EditorShell {
             Some(_) => {}
         }
         canvas = canvas.children(self.render_toast(cx));
-        root = root.child(body.child(canvas));
+        let panel = if config.paper_only {
+            None
+        } else {
+            self.render_review_panel(&state, window, cx)
+        };
+        root = root.child(body.child(canvas).children(panel));
         if let Some(dialog) = dialog.filter(|dialog| dialogs::is_modal(Some(*dialog))) {
             root = root.child(self.render_dialog(dialog, &state, window, cx));
         }
@@ -1790,5 +1839,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         refusal: None,
         collaborators: Vec::new(),
         following: None,
+        access: EditingAccess::Edit,
+        review: Rc::default(),
     }
 }

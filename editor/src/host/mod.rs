@@ -36,13 +36,13 @@ use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
     ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
-    RecentDocument, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
+    RecentDocument, ReviewItems, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, DocHost, EditRefusal, EditorCommand, EditorViewState, HostAction,
-    HostCapabilities, MeasurementUnit, NullHost, PageSetup, SelectionFormat, ThemeMode, UiDialog,
-    ZoomLevel,
+    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    EditorViewState, HostAction, HostCapabilities, LayoutHost, MeasurementUnit, NullHost,
+    PageSetup, SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -78,6 +78,19 @@ pub const OFFICE_THEME_COLORS: ThemeColors = ThemeColors([
 
 /// What the app needs of a document host beyond [`DocHost`].
 pub trait AppHost: DocHost + 'static {
+    /// What the person may do with the document, as their role in the file's live room says:
+    /// every edit while the host knows no role.
+    fn editing_access(&self) -> EditingAccess {
+        EditingAccess::Edit
+    }
+
+    /// The person's name, which their suggestions and comments record, as Word records its
+    /// user name: none while the host knows no name, and then the session refuses both.
+    fn revision_author(&self, cx: &App) -> Option<String> {
+        let _ = cx;
+        None
+    }
+
     /// Carries out `action` in the app itself, such as a file dialog of the desktop, and says
     /// whether it did; an action that it leaves goes to [`DocHost::send_action`].
     fn carry_out(
@@ -533,6 +546,10 @@ pub struct HostedView<H: AppHost> {
     presence_sent_at: f64,
     /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
     presence_send: Option<Task<()>>,
+    /// The review panel's items of the source's version that the chrome last read, with the
+    /// person's name then, so that a frame lists the threads and the changes again only after
+    /// an edit.
+    review: RefCell<Option<(VersionId, Rc<ReviewItems>)>>,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -676,8 +693,41 @@ impl<H: AppHost> HostedView<H> {
             presence: None,
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
+            review: RefCell::default(),
             _subscriptions: [events, edits],
         }
+    }
+
+    /// The comment threads and the tracked changes of the session's current version, with the
+    /// person's name: the list that the chrome read last while the version and the name stay,
+    /// or else a new one.
+    fn review_items(&self, session: &EditorSession<LayoutHost>) -> Rc<ReviewItems> {
+        let source = session.source();
+        let version = source.version();
+        let author = source.revision_author();
+        let mut cache = self.review.borrow_mut();
+        if let Some((cached, items)) = cache.as_ref()
+            && *cached == version
+            && items.author.as_deref() == author
+        {
+            return Rc::clone(items);
+        }
+        let items = Rc::new(ReviewItems::of(session));
+        *cache = Some((version, Rc::clone(&items)));
+        items
+    }
+
+    /// Gives the session the person's access and name as the host knows them now
+    /// ([`AppHost::editing_access`], [`AppHost::revision_author`]). The host's changes of
+    /// either, such as a role that the live room gives or a new state of the page, call it, and
+    /// each frame calls it for the changes that only redraw the view, such as a sign-in.
+    pub fn take_person(&mut self, cx: &mut Context<Self>) {
+        let access = self.host.editing_access();
+        let author = self.host.revision_author(cx);
+        self.view.update(cx, |view, cx| {
+            view.set_editing_access(access, cx);
+            view.set_revision_author(author, cx);
+        });
     }
 
     /// Puts the edit session `doc` in place of the document, as when the page opens its file
@@ -698,7 +748,11 @@ impl<H: AppHost> HostedView<H> {
             let scroll_anchor = view.scroll_anchor();
             let earlier = Arc::clone(view.doc().flat_text());
             let settings = view.session().view_state().clone();
+            let access = view.session().editing_access();
+            let author = view.session().source().revision_author().map(str::to_owned);
             view.doc = doc;
+            view.doc.set_editing_access(access);
+            view.doc.set_revision_author(author);
             view.start_document_epoch();
             view.begin_open(opened_at);
             let fresh = view.session().view_state().clone();
@@ -1018,6 +1072,9 @@ fn view_setting_commands(
         .into_iter()
         .filter_map(|(differs, command)| differs.then_some(command))
         .collect();
+    if settings.editing_mode != fresh.editing_mode {
+        commands.push(EditorCommand::SetEditingMode(settings.editing_mode));
+    }
     commands.push(EditorCommand::SetZoom(settings.zoom));
     commands.push(EditorCommand::SetTheme(settings.theme));
     commands.push(EditorCommand::SetMeasurementUnit(settings.unit));
@@ -1040,6 +1097,7 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::WordCount => Some(EditorCommand::OpenWordCount),
         UiDialog::MenuSearch => Some(EditorCommand::OpenMenuSearch),
         UiDialog::KeyboardShortcuts => Some(EditorCommand::OpenShortcuts),
+        UiDialog::CommentDraft => Some(EditorCommand::OpenCommentDraft),
     }
 }
 
@@ -1106,6 +1164,7 @@ impl<H: AppHost> Focusable for HostedView<H> {
 
 impl<H: AppHost> Render for HostedView<H> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_person(cx);
         if self.fonts_need_scan {
             self.fonts_need_scan = false;
             if self.host.hears_fonts_needed() {
@@ -1208,6 +1267,8 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             refusal: view.refusal().cloned(),
             collaborators: view.presences().avatars(latency::now_ms()),
             following: view.presences().following().map(SharedString::from),
+            access: session.editing_access(),
+            review: self.review_items(session),
             format,
         }
     }

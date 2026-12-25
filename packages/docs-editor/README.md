@@ -68,6 +68,12 @@ room.onmessage = (event) => void editor.setRemotePresences(JSON.parse(event.data
 
 Each presence names its session and its person (`actorId`, `displayName`, and an optional `email` and `avatarUrl`), with the person's color as `0xRRGGBB`, their role, the milliseconds since their last action and their selection. The selection's offsets, and its `focusLineEnd` that keeps a caret at the end of a wrapped line, are the ones that another editor's `onPresenceChange` gave for the same version of the document, so pass them on unchanged. `jumpToCollaborator` and `setFollowingCollaborator` do what a click on an avatar and the Follow button do.
 
+Give the editor the reader's name as `author` and their role in the room as `role`, at the start or with `setHostState`. The name goes on their comments and on their suggestions, the edits that Suggesting mode records as Word's tracked changes. A `viewer` can only view, a `commenter` suggests and comments, and an `editor` or `owner` also edits and accepts or rejects every suggestion:
+
+```ts
+editor.setHostState({ author: "Ada Lovelace", role: "commenter" });
+```
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.

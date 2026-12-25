@@ -15,6 +15,8 @@
 
 use std::ops::Range;
 
+use crate::contract::EditingAccess;
+
 pub mod view;
 
 pub use view::LocalPresence;
@@ -132,6 +134,17 @@ impl Role {
     #[must_use]
     pub const fn shows_caret(self) -> bool {
         !matches!(self, Self::Viewer)
+    }
+
+    /// What a person with the role may do with the document: an owner and an editor edit, a
+    /// commenter suggests and comments, and a viewer views.
+    #[must_use]
+    pub const fn access(self) -> EditingAccess {
+        match self {
+            Self::Owner | Self::Editor => EditingAccess::Edit,
+            Self::Commenter => EditingAccess::Comment,
+            Self::Viewer => EditingAccess::View,
+        }
     }
 }
 
@@ -841,6 +854,14 @@ pub fn follow_scroll((top, bottom): (f64, f64), height: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_role_gives_its_access() {
+        assert_eq!(Role::Owner.access(), EditingAccess::Edit);
+        assert_eq!(Role::Editor.access(), EditingAccess::Edit);
+        assert_eq!(Role::Commenter.access(), EditingAccess::Comment);
+        assert_eq!(Role::Viewer.access(), EditingAccess::View);
+    }
 
     fn presence(session: &str, actor: &str, focus: Option<usize>) -> Presence {
         Presence {

@@ -289,6 +289,10 @@ await check("the editor's messages read as the package's types", () => {
     sync: "saving",
     agents: 2,
   });
+  assert.deepEqual(host.stateFields({ author: "Ada", role: "commenter" }), {
+    author: "Ada",
+    role: "commenter",
+  });
   assert.equal(host.mimeTypeOf("Report.PDF"), "application/pdf");
 });
 
