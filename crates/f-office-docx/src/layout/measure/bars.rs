@@ -98,7 +98,7 @@ fn end(
         ),
         BarSide::Bottom => (low - rise - lengths.gap, (Length::ZERO, lengths.room)),
     };
-    let top = device.snap(top);
+    let top = device.bar_room_top(top);
     let drawn = decisions::bar_drawn(
         quirks,
         &device,

@@ -1470,6 +1470,11 @@ value = "RoomBelow"
 [quirks.GrownLimitRest]
 value = "Exact"
 
+# The layout place of a bar structure's bar keeps its exact edge before rounding to a dot for
+# the room of its line and for enclosing structures; drawn edges stay on BarStructureDots.
+[quirks.BarRoomPlace]
+value = "Exact"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]

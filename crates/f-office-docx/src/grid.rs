@@ -392,6 +392,19 @@ impl Device {
         }
     }
 
+    /// The top edge of a bar structure's bar (`m:bar`) that the layout keeps for the room of its
+    /// line and for enclosing structures, from its exact edge `top`, by the device's
+    /// `BarRoomPlace`: rounded to the nearest dot, or kept exact.
+    #[must_use]
+    pub fn bar_room_top(self, top: Length) -> Length {
+        match self.quirks.bar_room_place {
+            // quirk: BarRoomPlace::Snapped (src/quirks.rs)
+            crate::quirks::BarRoomPlace::Snapped => self.snap(top),
+            // quirk: BarRoomPlace::Exact (src/quirks.rs)
+            crate::quirks::BarRoomPlace::Exact => top,
+        }
+    }
+
     /// The top and the bottom edge of the bar of a stacked fraction of the size `size` above the
     /// fraction's baseline, whose middle lies at the math axis `axis` and which is the rule
     /// thickness `thickness` thick, each in font units over units per em, by the device's
