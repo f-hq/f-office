@@ -5643,6 +5643,9 @@ impl<'a> Shaper<'a> {
             return (Some(face), None);
         }
         if let Some(substitute) = settings.block_substitute(|| {
+            if props.form_text == Some(true) && substitute::kept_in_form_text(ch) {
+                return None;
+            }
             self.sticky_block_substitute
                 .filter(|&(primary, sub)| primary == face && self.has_glyph(sub, ch))
                 .map(|(_, sub)| sub)
