@@ -3380,7 +3380,7 @@ impl<'a> Shaper<'a> {
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
-        let (size, rise, in_fraction, (shift_rest, base_lift, axis_delta)) =
+        let (size, rise, in_fraction, (shift_rest, drawn_lift)) =
             if let Some(script) = props.math_script {
                 self.math_script_steps(props, script, (math_font, math_em))
             } else {
@@ -3388,24 +3388,8 @@ impl<'a> Shaper<'a> {
                     .settings
                     .script_scale(|| ScriptScale::of_face(&chosen.metrics, props.vertical));
                 let (size, rise) = size_and_rise(props, how, scale);
-                (
-                    size,
-                    rise,
-                    false,
-                    (Length::ZERO, Length::ZERO, Length::ZERO),
-                )
+                (size, rise, false, (Length::ZERO, Length::ZERO))
             };
-        let drawn_lift = if axis_delta == Length::ZERO {
-            base_lift
-        } else {
-            let position = props.position.unwrap_or(Length::ZERO);
-            let shifted = self
-                .settings
-                .dot
-                .snap(rise - position + shift_rest + axis_delta)
-                + position;
-            base_lift + (shifted - rise)
-        };
         let (size, line_size, raised) =
             Self::face_line_size(props, (size, rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
@@ -6087,7 +6071,7 @@ impl<'a> Shaper<'a> {
         props: &RunProps,
         script: crate::props::MathScript,
         (math_font, math_em): (FontId, i64),
-    ) -> (Length, Length, bool, (Length, Length, Length)) {
+    ) -> (Length, Length, bool, (Length, Length)) {
         let limit_font = || self.limit_font(props, (math_font, math_em));
         let limit = |step, base| self.limit_shift(&limit_font, step, base);
         let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size).map(|p| p.1);
@@ -6103,7 +6087,14 @@ impl<'a> Shaper<'a> {
             .axis_character()
             .and_then(|ch| self.axis_shift(math_font, math_em, ch, sz))
             .map_or(Length::ZERO, |(drawn_s, exact_s)| drawn_s - exact_s);
-        (sz, rise, in_frac, (rest, lift, axis_delta))
+        let drawn_lift = if axis_delta == Length::ZERO {
+            lift
+        } else {
+            let position = props.position.unwrap_or(Length::ZERO);
+            let shifted = self.settings.dot.snap(rise - position + rest + axis_delta) + position;
+            lift + (shifted - rise)
+        };
+        (sz, rise, in_frac, (rest, drawn_lift))
     }
 
     /// The font, with its units per em, that places a limit of a display's n-ary operator in a
