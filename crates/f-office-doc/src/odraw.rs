@@ -179,6 +179,114 @@ pub(crate) struct AnchorOverrides {
     pub(crate) pseudo_inline: bool,
 }
 
+/// The shadow properties of a shape, each `None` where the shape
+/// leaves it out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShadowProps {
+    /// The kind of shadow (`shadowType`, `OPID 0x0200`).
+    pub(crate) kind: Option<u32>,
+    /// The shadow's `OfficeArtCOLORREF` (`shadowColor`, `OPID 0x0201`).
+    pub(crate) color: Option<u32>,
+    /// The shadow's opacity in 16.16 fixed point (`shadowOpacity`, `OPID 0x0204`).
+    pub(crate) opacity_fixed: Option<u32>,
+    /// How far the shadow lies right of the shape, in EMUs (`shadowOffsetX`, `OPID 0x0205`).
+    pub(crate) offset_x_emu: Option<i32>,
+    /// How far the shadow lies below the shape, in EMUs (`shadowOffsetY`, `OPID 0x0206`).
+    pub(crate) offset_y_emu: Option<i32>,
+    /// Whether the shape casts its shadow (`fShadow` of the shadow booleans, `OPID 0x023F`).
+    pub(crate) on: Option<bool>,
+}
+
+/// The kind of shadow that lies at an offset from its shape (`msoshadowOffset`).
+const OFFSET_SHADOW: u32 = 0;
+/// The offset of a shadow across and down where the shape sets none: 2 pt.
+const DEFAULT_SHADOW_OFFSET_EMU: i32 = 25_400;
+/// The color of a shadow where the shape sets none, or sets one that names no color.
+const DEFAULT_SHADOW_RGB: [u8; 3] = [0x80, 0x80, 0x80];
+/// The full opacity in 16.16 fixed point.
+const FULL_OPACITY: u32 = 65_536;
+/// The flag of an `OfficeArtCOLORREF` whose low 16 bits name a color of the shape (`fSysIndex`).
+const COLOR_SYS_INDEX: u32 = 0x1000_0000;
+
+/// The shadow that a shape casts: a copy of the shape's fill and line, moved by its offsets, in
+/// its color at its opacity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CastShadow {
+    pub(crate) offset_x_emu: i32,
+    pub(crate) offset_y_emu: i32,
+    pub(crate) rgb: String,
+    pub(crate) opacity_fixed: u32,
+}
+
+impl ShapeProps {
+    /// The shadow that the shape casts: none unless it sets `fShadow` and its shadow lies at an
+    /// offset, the default kind, and otherwise the offsets, color and opacity that it sets, each
+    /// with its default.
+    pub(crate) fn cast_shadow(&self) -> Option<CastShadow> {
+        let shadow = self.shadow;
+        if shadow.on != Some(true) || shadow.kind.is_some_and(|kind| kind != OFFSET_SHADOW) {
+            return None;
+        }
+        let [r, g, b] = shadow
+            .color
+            .and_then(|color| self.shadow_rgb(color))
+            .unwrap_or(DEFAULT_SHADOW_RGB);
+        Some(CastShadow {
+            offset_x_emu: shadow.offset_x_emu.unwrap_or(DEFAULT_SHADOW_OFFSET_EMU),
+            offset_y_emu: shadow.offset_y_emu.unwrap_or(DEFAULT_SHADOW_OFFSET_EMU),
+            rgb: format!("{r:02X}{g:02X}{b:02X}"),
+            opacity_fixed: shadow
+                .opacity_fixed
+                .unwrap_or(FULL_OPACITY)
+                .min(FULL_OPACITY),
+        })
+    }
+
+    /// The color of the `OfficeArtCOLORREF` `color` of the shape's shadow: a direct color as
+    /// it is, or, with `fSysIndex`, the shape's fill color (index
+    /// `0xF0`), its line color (`0xF2`), its line color when it draws a line and else its fill
+    /// color (`0xF1`), or its fill color when it fills and else its line color (`0xF7`), with
+    /// the operation of bits 8 to 15 and the amount `p` of bits 16 to 23: none (0), darkening
+    /// (1), each channel `c` to `c * p / 255`, or lightening (2), to `255 - (255 - c) * p / 255`.
+    /// `None` for any other color or operation.
+    fn shadow_rgb(&self, color: u32) -> Option<[u8; 3]> {
+        if color & COLOR_SYS_INDEX == 0 {
+            return decode_odraw_color(color).and_then(|hex| hex_rgb(&hex));
+        }
+        let fill = || hex_rgb(self.fill_rgb.as_deref().unwrap_or("FFFFFF"));
+        let line = || hex_rgb(self.line_rgb.as_deref().unwrap_or("000000"));
+        let base = match color & 0xFF {
+            0xF0 => fill(),
+            0xF1 if self.stroked != Some(false) => line(),
+            0xF1 => fill(),
+            0xF2 => line(),
+            0xF7 if self.filled != Some(false) => fill(),
+            0xF7 => line(),
+            _ => None,
+        }?;
+        let amount = u16::from(color.to_le_bytes()[2]);
+        let change = |channel: u8| -> Option<u8> {
+            let channel = u16::from(channel);
+            match (color >> 8) & 0xFF {
+                0 => u8::try_from(channel).ok(),
+                1 => u8::try_from(channel * amount / 255).ok(),
+                2 => u8::try_from(255 - (255 - channel) * amount / 255).ok(),
+                _ => None,
+            }
+        };
+        Some([change(base[0])?, change(base[1])?, change(base[2])?])
+    }
+}
+
+/// The channels of the color `hex`, written `RRGGBB`.
+fn hex_rgb(hex: &str) -> Option<[u8; 3]> {
+    let channel = |at: usize| {
+        hex.get(at..at + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+    };
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
 /// Decoded floating shape properties from `OfficeArtSpContainer`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ShapeProps {
@@ -208,6 +316,7 @@ pub(crate) struct ShapeProps {
     /// The ends of the line and of its dashes (`lineEndCapStyle`, `OPID 0x01D7`).
     pub(crate) line_cap: Option<&'static str>,
     pub(crate) stroked: Option<bool>,
+    pub(crate) shadow: ShadowProps,
     /// `WordArt` text (`gtextUNICODE`, complex `OPID 0x00C0`) and font (`gtextFont`, `OPID 0x00C5`).
     pub(crate) gtext_unicode: Option<String>,
     pub(crate) gtext_font: Option<String>,
@@ -970,6 +1079,12 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
             };
         }
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
+        0x0200 => shape.shadow.kind = Some(val),
+        0x0201 => shape.shadow.color = Some(val),
+        0x0204 => shape.shadow.opacity_fixed = Some(val),
+        0x0205 => shape.shadow.offset_x_emu = Some(val.cast_signed()),
+        0x0206 => shape.shadow.offset_y_emu = Some(val.cast_signed()),
+        0x023F if (val & 0x0002_0000) != 0 => shape.shadow.on = Some((val & 0x0002) != 0),
         _ => {}
     }
 }

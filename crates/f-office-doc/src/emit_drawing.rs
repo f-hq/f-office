@@ -7,8 +7,8 @@ use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, BlipEffects, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture, ShapeGroup,
-    ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
+    BlipData, BlipEffects, CastShadow, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture,
+    ShapeGroup, ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -35,12 +35,11 @@ pub(crate) fn emit_inline_drawing(xml: &mut String, pic: &InlinePicture, state: 
     );
     emit_pic_graphic(
         xml,
-        &rid,
-        doc_pr_id,
-        pic.cx_emu,
-        pic.cy_emu,
+        (&rid, doc_pr_id),
+        (pic.cx_emu, pic.cy_emu),
         (pic.src_rect, pic.effects),
         (pic.rot_60k, pic.flip_flags),
+        None,
     );
     xml.push_str("</wp:inline></w:drawing>");
 }
@@ -212,12 +211,11 @@ fn emit_anchor_graphic(
         let rid = state.add_media(blip_data);
         emit_pic_graphic(
             xml,
-            &rid,
-            doc_pr_id,
-            anchor.cx_emu,
-            anchor.cy_emu,
+            (&rid, doc_pr_id),
+            (anchor.cx_emu, anchor.cy_emu),
             (s.src_rect, s.effects),
             (s.rot_60k, s.flip_flags),
+            s.cast_shadow().as_ref(),
         );
     } else {
         let txbx = find_textbox_story(doc, s, in_main_story);
@@ -283,11 +281,11 @@ fn emit_group_child(
                 let id = state.next_doc_pr_id();
                 emit_pic_element(
                     xml,
-                    &rid,
-                    id,
+                    (&rid, id),
                     box_rect,
                     (sp.src_rect, sp.effects),
                     (sp.rot_60k, sp.flip_flags),
+                    sp.cast_shadow().as_ref(),
                 );
             } else {
                 let txbx = find_textbox_story(doc, sp, in_main_story);
@@ -410,28 +408,27 @@ fn emit_wrap_polygon(xml: &mut String, vertices: &[(i32, i32)]) {
 
 fn emit_pic_graphic(
     xml: &mut String,
-    rid: &str,
-    id: usize,
-    cx: u64,
-    cy: u64,
+    (rid, id): (&str, usize),
+    (cx, cy): (u64, u64),
     pic_props: (Option<CropRect>, BlipEffects),
     transform: (Option<i32>, u8),
+    shadow: Option<&CastShadow>,
 ) {
     let _ = write!(
         xml,
         "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{PIC_NS}\">"
     );
-    emit_pic_element(xml, rid, id, (0, 0, cx, cy), pic_props, transform);
+    emit_pic_element(xml, (rid, id), (0, 0, cx, cy), pic_props, transform, shadow);
     xml.push_str("</a:graphicData></a:graphic>");
 }
 
 fn emit_pic_element(
     xml: &mut String,
-    rid: &str,
-    id: usize,
+    (rid, id): (&str, usize),
     box_rect: (i64, i64, u64, u64),
     (src_rect, effects): (Option<CropRect>, BlipEffects),
     (rot_60k, flip_flags): (Option<i32>, u8),
+    shadow: Option<&CastShadow>,
 ) {
     let _ = write!(
         xml,
@@ -449,7 +446,67 @@ fn emit_pic_element(
     }
     xml.push_str("<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>");
     emit_xfrm(xml, box_rect, rot_60k, flip_flags);
-    xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>");
+    xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>");
+    emit_shadow_effect(xml, shadow);
+    xml.push_str("</pic:spPr></pic:pic>");
+}
+
+/// Writes the shadow of a shape or picture as an outer shadow without blur, at the distance and
+/// angle of its offsets, in its color at its opacity (`<a:effectLst>`).
+fn emit_shadow_effect(xml: &mut String, shadow: Option<&CastShadow>) {
+    let Some(shadow) = shadow else {
+        return;
+    };
+    let (dist, dir) = shadow_dist_dir(shadow.offset_x_emu, shadow.offset_y_emu);
+    let _ = write!(
+        xml,
+        "<a:effectLst><a:outerShdw blurRad=\"0\" dist=\"{dist}\" dir=\"{dir}\" \
+         rotWithShape=\"0\">"
+    );
+    emit_srgb_color(xml, &shadow.rgb, Some(shadow.opacity_fixed));
+    xml.push_str("</a:outerShdw></a:effectLst>");
+}
+
+/// The distance in EMUs and the angle in 60,000ths of a degree, clockwise from the right and
+/// from 0 up to a whole turn, of a shadow `dx` EMUs right of its shape and `dy` EMUs below it.
+fn shadow_dist_dir(dx: i32, dy: i32) -> (u64, u32) {
+    let (across, down) = (f64::from(dx), f64::from(dy));
+    let dist = across.hypot(down).round();
+    let dir = if dist == 0.0 {
+        0.0
+    } else {
+        (down.atan2(across).to_degrees() * 60_000.0)
+            .round()
+            .rem_euclid(21_600_000.0)
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the distance is below 2^32 and the angle from 0 below 21,600,000"
+    )]
+    let found = (dist as u64, dir as u32);
+    found
+}
+
+/// Writes the shadow of a VML shape (`<v:shadow>`): on, at its offsets in points, in its color
+/// at its opacity.
+fn emit_vml_shadow(xml: &mut String, shadow: Option<&CastShadow>) {
+    let Some(shadow) = shadow else {
+        return;
+    };
+    let mut offset = String::new();
+    emit_emu_pt(&mut offset, i64::from(shadow.offset_x_emu));
+    offset.push(',');
+    emit_emu_pt(&mut offset, i64::from(shadow.offset_y_emu));
+    let _ = write!(
+        xml,
+        "<v:shadow on=\"t\" color=\"#{}\" offset=\"{offset}\"",
+        shadow.rgb
+    );
+    if shadow.opacity_fixed < 65_536 {
+        let _ = write!(xml, " opacity=\"{}f\"", shadow.opacity_fixed);
+    }
+    xml.push_str("/>");
 }
 
 fn emit_blip_tag(xml: &mut String, rid: &str, effects: BlipEffects) {
@@ -535,6 +592,7 @@ fn emit_wsp_element(
     emit_xfrm(xml, box_rect, shape.rot_60k, shape.flip_flags);
     let _ = write!(xml, "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom>");
     emit_shape_fill_and_line(xml, shape);
+    emit_shadow_effect(xml, shape.cast_shadow().as_ref());
     xml.push_str("</wps:spPr>");
 
     if let Some(story) = txbx
@@ -693,9 +751,10 @@ fn emit_floating_wmf_vml(
     let _ = write!(
         xml,
         "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" xmlns:w10=\"{W10_NS}\" \
-         id=\"Picture {doc_pr_id}\" style=\"{style}\" stroked=\"f\" filled=\"f\">\
-         <v:imagedata r:id=\"{rid}\""
+         id=\"Picture {doc_pr_id}\" style=\"{style}\" stroked=\"f\" filled=\"f\">"
     );
+    emit_vml_shadow(xml, s.cast_shadow().as_ref());
+    let _ = write!(xml, "<v:imagedata r:id=\"{rid}\"");
     if let Some(c) = s.src_rect {
         for (attr, val) in [
             ("cropleft", c.l),
@@ -775,6 +834,7 @@ fn emit_wordart_vml(
         let frac = (u64::from(op) * 10_000 + 32_768) / 65_536;
         let _ = write!(xml, "<v:fill opacity=\"0.{frac:04}\"/>");
     }
+    emit_vml_shadow(xml, s.cast_shadow().as_ref());
     let _ = write!(
         xml,
         "<v:textpath style=\"font-family:&quot;{}&quot;;font-size:1pt\" string=\"{}\"/>",
@@ -842,15 +902,23 @@ fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
 }
 
 fn emit_solid_fill(xml: &mut String, hex: &str, opacity_fixed: Option<u32>) {
+    xml.push_str("<a:solidFill>");
+    emit_srgb_color(xml, hex, opacity_fixed);
+    xml.push_str("</a:solidFill>");
+}
+
+/// Writes the color `hex` (`<a:srgbClr>`), with its opacity `opacity_fixed` in 16.16 fixed point
+/// as an alpha when it is below 1.
+fn emit_srgb_color(xml: &mut String, hex: &str, opacity_fixed: Option<u32>) {
     if let Some(op) = opacity_fixed
         && op < 65_536
     {
         let alpha = (u64::from(op) * 100_000 + 32_768) / 65_536;
         let _ = write!(
             xml,
-            "<a:solidFill><a:srgbClr val=\"{hex}\"><a:alpha val=\"{alpha}\"/></a:srgbClr></a:solidFill>"
+            "<a:srgbClr val=\"{hex}\"><a:alpha val=\"{alpha}\"/></a:srgbClr>"
         );
     } else {
-        let _ = write!(xml, "<a:solidFill><a:srgbClr val=\"{hex}\"/></a:solidFill>");
+        let _ = write!(xml, "<a:srgbClr val=\"{hex}\"/>");
     }
 }

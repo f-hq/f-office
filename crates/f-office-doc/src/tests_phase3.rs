@@ -234,7 +234,17 @@ fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), Str
     let dgg = odraw_record(0x0F, 0, 0xF000, &bstore);
 
     // Floating picture shape (spid=1025, pib=1, cropLeft=10% = 6554/65536).
-    let sp = build_sp_container(1025, 75, &[(0x0104, 1), (0x0102, 6_554)]);
+    let sp = build_sp_container(
+        1025,
+        75,
+        &[
+            (0x0104, 1),
+            (0x0102, 6_554),
+            (0x0204, 0x8000),
+            (0x0205, (-76_200_i32).cast_unsigned()),
+            (0x023F, 0x0002_0002),
+        ],
+    );
     let spgr = odraw_record(0x0F, 0, 0xF003, &sp);
     let dg = odraw_record(0x0F, 0, 0xF002, &spgr);
     let mut dgg_info = dgg;
@@ -266,7 +276,8 @@ fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), Str
         "mso-position-horizontal-relative:margin",
         "mso-position-vertical-relative:margin",
         "z-index:-1\"",
-        "<v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
+        "<v:shadow on=\"t\" color=\"#808080\" offset=\"-6.0000pt,2.0000pt\" \
+         opacity=\"32768f\"/><v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
         "<w10:wrap type=\"square\" side=\"both\"/>",
     ] {
         assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
@@ -1357,6 +1368,64 @@ fn gives_a_line_the_ends_of_its_cap_style() -> Result<(), String> {
         plain.contains("<a:ln w=\"9525\">"),
         "a line without a cap style gave a cap in {plain}"
     );
+    Ok(())
+}
+
+/// The main part of the DOCX file of a document whose one floating rectangle has the
+/// properties `props`.
+fn floating_rectangle_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let rectangle = build_sp_container(1025, 1, props);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &rectangle);
+    let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&odraw_record(0x0F, 0, 0xF002, &spgr));
+    floating_drawing_docx(1025, (1440, 1440, 4320, 2880), dgg_info)
+}
+
+#[test]
+fn casts_the_shadow_of_a_shape_at_its_offsets_in_its_color() -> Result<(), String> {
+    let on = (0x023F, 0x0002_0002);
+    let plain = floating_rectangle_docx(&[on])?;
+    let gray = "<a:effectLst><a:outerShdw blurRad=\"0\" dist=\"35921\" dir=\"2700000\" \
+                rotWithShape=\"0\"><a:srgbClr val=\"808080\"/></a:outerShdw></a:effectLst>\
+                </wps:spPr>";
+    assert!(plain.contains(gray), "missing {gray} in {plain}");
+
+    let moved = floating_rectangle_docx(&[
+        (0x0201, 0x0000_00FF),
+        (0x0204, 0x8000),
+        (0x0205, (-76_200_i32).cast_unsigned()),
+        (0x0206, (-76_200_i32).cast_unsigned()),
+        on,
+    ])?;
+    let red = "<a:outerShdw blurRad=\"0\" dist=\"107763\" dir=\"13500000\" rotWithShape=\"0\">\
+               <a:srgbClr val=\"FF0000\"><a:alpha val=\"50000\"/></a:srgbClr></a:outerShdw>";
+    assert!(moved.contains(red), "missing {red} in {moved}");
+
+    // Colors of the shape itself: its line color lightened and its fill color darkened.
+    for (color, rgb) in [(0x1060_02F2, "FF9F9F"), (0x1060_01F0, "000060")] {
+        let xml = floating_rectangle_docx(&[
+            (0x0181, 0x00FF_0000),
+            (0x01C0, 0x0000_00FF),
+            (0x0201, color),
+            on,
+        ])?;
+        let shadow = format!("rotWithShape=\"0\"><a:srgbClr val=\"{rgb}\"/>");
+        assert!(xml.contains(&shadow), "missing {shadow} in {xml}");
+    }
+
+    for props in [
+        &[(0x023F, 0x0002_0000)][..],
+        &[(0x023F, 0x0000_0002)][..],
+        &[(0x0200, 2), on][..],
+        &[][..],
+    ] {
+        let xml = floating_rectangle_docx(props)?;
+        assert!(
+            !xml.contains("<a:effectLst>"),
+            "a shadow for {props:?} in {xml}"
+        );
+    }
     Ok(())
 }
 
