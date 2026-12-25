@@ -7,9 +7,9 @@ use f_office_xml::escaped;
 
 use crate::bytes::{read_u16, read_u32};
 use crate::emit::{DocModel, EmitState};
-use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture};
+use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture, emit_inline_rule};
 use crate::fonts::FontTable;
-use crate::odraw::parse_inline_picture;
+use crate::odraw::{parse_inline_picture, parse_inline_rule};
 use crate::piece::PieceChar;
 use crate::sprm::{CharProps, ToggleVal, lcid_to_bcp47, ooxml_font_hint, ooxml_underline};
 use crate::stories::decode_dttm;
@@ -1145,11 +1145,15 @@ fn emit_inline_pic_at(
     (opened, pending): (&mut bool, &mut String),
     state: &mut EmitState,
 ) {
-    if let Some(loc) = props.pic_location
-        && let Some(pic) = parse_inline_picture(&doc.data_stream, &doc.word_doc, loc)
-    {
+    let Some(loc) = props.pic_location else {
+        return;
+    };
+    if let Some(pic) = parse_inline_picture(&doc.data_stream, &doc.word_doc, loc) {
         close_open_run(xml, opened, pending);
         emit_inline_picture(xml, &pic, rpr, state);
+    } else if let Some(rule) = parse_inline_rule(&doc.data_stream, loc) {
+        close_open_run(xml, opened, pending);
+        emit_inline_rule(xml, &rule, rpr);
     }
 }
 

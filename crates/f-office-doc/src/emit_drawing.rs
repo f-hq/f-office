@@ -8,7 +8,7 @@ use f_office_xml::escaped;
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
     BlipData, BlipEffects, CastShadow, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture,
-    ShapeGroup, ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
+    InlineRule, ShapeGroup, ShapeProps, TextboxBodyProps, TextboxStory, msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -18,6 +18,7 @@ const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessi
 const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const V_NS: &str = "urn:schemas-microsoft-com:vml";
 const W10_NS: &str = "urn:schemas-microsoft-com:office:word";
+const O_NS: &str = "urn:schemas-microsoft-com:office:office";
 
 /// Emits a bare inline `<w:drawing><wp:inline>...</wp:inline></w:drawing>` element without a
 /// surrounding `<w:r>` wrapper (used by both body inline pictures and `<w:numPicBullet>`).
@@ -54,6 +55,69 @@ pub(crate) fn emit_inline_picture(
     let _ = write!(xml, "<w:r>{rpr}");
     emit_inline_drawing(xml, pic, state);
     xml.push_str("</w:r>");
+}
+
+/// Emits the horizontal rule `rule` of an inline shape as a VML rectangle with `o:hr` in a run
+/// of the properties `rpr`: the shape's size, the rule's share of its room (`o:hrpct`) and place
+/// in it (`o:hralign`) where the shape sets them, `o:hrstd` and `o:hrnoshade` where the shape
+/// sets them on, and the shape's fill and line where it sets them, VML's defaults (a white fill
+/// and a black line of 0.75 pt) being those of the shape's properties.
+pub(crate) fn emit_inline_rule(xml: &mut String, rule: &InlineRule, rpr: &str) {
+    let mut style = String::from("width:");
+    emit_emu_pt(&mut style, i64::try_from(rule.cx_emu).unwrap_or(0));
+    style.push_str(";height:");
+    emit_emu_pt(&mut style, i64::try_from(rule.cy_emu).unwrap_or(0));
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:pict><v:rect xmlns:v=\"{V_NS}\" xmlns:o=\"{O_NS}\" style=\"{style}\""
+    );
+    let props = rule.shape.rule;
+    if let Some(share) = props.share {
+        let _ = write!(xml, " o:hrpct=\"{share}\"");
+    }
+    if let Some(align) = props.align.and_then(rule_align) {
+        let _ = write!(xml, " o:hralign=\"{align}\"");
+    }
+    for (name, on) in [("hrstd", props.standard), ("hrnoshade", props.no_shade)] {
+        if on == Some(true) {
+            let _ = write!(xml, " o:{name}=\"t\"");
+        }
+    }
+    xml.push_str(" o:hr=\"t\"");
+    emit_vml_rule_look(xml, &rule.shape);
+    xml.push_str("/></w:pict></w:r>");
+}
+
+/// The place of a horizontal rule in its room (`o:hralign`) for the shape's `alignHR`.
+const fn rule_align(align: u32) -> Option<&'static str> {
+    match align {
+        0 => Some("left"),
+        1 => Some("center"),
+        2 => Some("right"),
+        _ => None,
+    }
+}
+
+/// Emits the fill and line attributes of the VML rectangle of the shape `s`: no fill or line
+/// where it sets them off, and otherwise the colors and the line width that it sets.
+fn emit_vml_rule_look(xml: &mut String, s: &ShapeProps) {
+    if s.filled == Some(false) {
+        xml.push_str(" filled=\"f\"");
+    } else if let Some(rgb) = &s.fill_rgb {
+        let _ = write!(xml, " fillcolor=\"#{rgb}\"");
+    }
+    if s.stroked == Some(false) {
+        xml.push_str(" stroked=\"f\"");
+        return;
+    }
+    if let Some(rgb) = &s.line_rgb {
+        let _ = write!(xml, " strokecolor=\"#{rgb}\"");
+    }
+    if let Some(emu) = s.line_width_emu {
+        xml.push_str(" strokeweight=\"");
+        emit_emu_pt(xml, i64::from(emu));
+        xml.push('"');
+    }
 }
 
 /// Emits a floating (or `fPseudoInline`) picture, basic shape, group, or textbox anchored at `anchor`.
