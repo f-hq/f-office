@@ -5,7 +5,9 @@
 //! rows that it meets go with it. The review is no tracked change, also while the document
 //! tracks its changes.
 
-use super::super::{Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChangeKind};
+use super::super::{
+    Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChange, TrackedChangeKind,
+};
 use super::package::{Applied, all_paragraphs, apply_checked, body, open, word_package};
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
@@ -409,6 +411,9 @@ fn an_inserted_mark_and_the_inserted_text_after_it_make_one_change() {
             range: source.tracked_changes()[0].range,
         }]
     });
-    assert!(applied.source.tracked_changes().is_empty());
+    assert_eq!(
+        applied.source.tracked_changes(),
+        Vec::<TrackedChange>::new()
+    );
     assert_eq!(texts(&applied), ["old", "new"]);
 }

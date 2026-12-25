@@ -605,7 +605,7 @@ fn a_deletion_across_paragraphs_marks_their_text_and_the_mark_between_deleted() 
     });
     let body = body(&applied.source);
     for markup in [
-        r#"<w:pPr><w:rPr><w:del w:id="#,
+        "<w:pPr><w:rPr><w:del w:id=",
         "<w:delText>one</w:delText>",
         "<w:delText>Part</w:delText>",
         "<w:t>x</w:t></w:r></w:ins>",

@@ -3,6 +3,7 @@
 //! changes (**Tracked change**), each a run of the changes of one kind by one author with its
 //! text and its range, both in reading order.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use f_office_xml::{NodeKey, XmlPart};
@@ -100,12 +101,87 @@ struct Atom {
     text: String,
 }
 
+/// The kind of a mark of a comment in the main part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkKind {
+    /// The start of the comment's range, `w:commentRangeStart`.
+    Start,
+    /// The end of the comment's range, `w:commentRangeEnd`.
+    End,
+    /// The run of the comment's reference, `w:commentReference`.
+    Reference,
+}
+
+impl MarkKind {
+    /// Each kind with the local name of its element.
+    const NAMES: [(Self, &'static str); 3] = [
+        (Self::Start, "commentRangeStart"),
+        (Self::End, "commentRangeEnd"),
+        (Self::Reference, "commentReference"),
+    ];
+
+    /// The side of its place that a mark of this kind holds to: the start of a range holds to
+    /// the text after it, and the other marks to the text before them.
+    const fn affinity(self) -> Affinity {
+        match self {
+            Self::Start => Affinity::After,
+            Self::End | Self::Reference => Affinity::Before,
+        }
+    }
+}
+
 /// The marks of the comments that a walk of the paragraphs finds, each by its comment's ID.
 #[derive(Default)]
 struct Marks {
     starts: HashMap<String, EditPosition>,
     ends: HashMap<String, EditPosition>,
     references: HashMap<String, EditPosition>,
+}
+
+impl Marks {
+    /// The marks of the kind `kind`.
+    const fn of(&self, kind: MarkKind) -> &HashMap<String, EditPosition> {
+        match kind {
+            MarkKind::Start => &self.starts,
+            MarkKind::End => &self.ends,
+            MarkKind::Reference => &self.references,
+        }
+    }
+
+    /// The marks of the kind `kind`, to add to.
+    const fn of_mut(&mut self, kind: MarkKind) -> &mut HashMap<String, EditPosition> {
+        match kind {
+            MarkKind::Start => &mut self.starts,
+            MarkKind::End => &mut self.ends,
+            MarkKind::Reference => &mut self.references,
+        }
+    }
+
+    /// The range of each comment by its ID, which `order` orders the places of: from its start
+    /// to its end, a caret at its start when its end stands before it, or a caret at its
+    /// reference when it has no range.
+    fn ranges(
+        &self,
+        order: impl Fn(EditPosition, EditPosition) -> Ordering,
+    ) -> HashMap<String, EditRange> {
+        let mut ranges: HashMap<String, EditRange> = self
+            .references
+            .iter()
+            .map(|(id, reference)| (id.clone(), EditRange::caret(*reference)))
+            .collect();
+        for (id, start) in &self.starts {
+            let Some(end) = self.ends.get(id) else {
+                continue;
+            };
+            let range = if order(*start, *end).is_le() {
+                EditRange::new(*start, *end)
+            } else {
+                EditRange::caret(*start)
+            };
+            ranges.insert(id.clone(), range);
+        }
+        ranges
+    }
 }
 
 impl SourceDocument {
@@ -277,30 +353,30 @@ impl SourceDocument {
     }
 
     /// The range of each comment of the main part by its ID: from the start of its range to
-    /// its end, or a caret at its reference for a comment without a range. A mark between
-    /// paragraphs stands at the start of the paragraph after it, for the start of a range, or
-    /// at the end of the paragraph before it.
+    /// its end, or a caret at its reference for a comment without a range.
     fn comment_ranges(&self) -> HashMap<String, EditRange> {
-        let part = &self.main;
         let paragraphs = self.paragraphs();
         let mut marks = Marks::default();
         for paragraph in &paragraphs {
-            if let Ok(map) = text_map(part, *paragraph, self.markup_mode) {
-                let segments = segments(part, *paragraph, self.markup_mode);
-                comment_marks(part, &segments, &map, &mut marks);
+            if let Ok(map) = text_map(&self.main, *paragraph, self.markup_mode) {
+                let segments = segments(&self.main, *paragraph, self.markup_mode);
+                comment_marks(&self.main, &segments, &map, &mut marks);
             }
         }
+        self.place_marks_between_paragraphs(&paragraphs, &mut marks);
+        marks.ranges(|start, end| self.order(start, end))
+    }
+
+    /// Places the marks of comments that stand between the paragraphs `paragraphs`, which the
+    /// walk of each paragraph does not reach.
+    fn place_marks_between_paragraphs(&self, paragraphs: &[NodeKey], marks: &mut Marks) {
+        let part = &self.main;
         let mut paths: Option<Vec<(Vec<usize>, NodeKey)>> = None;
         for node in elements(part) {
-            let Some((local, id)) = comment_mark(part, node) else {
+            let Some((kind, id)) = comment_mark(part, node) else {
                 continue;
             };
-            let found = match local {
-                "commentRangeStart" => &marks.starts,
-                "commentRangeEnd" => &marks.ends,
-                _ => &marks.references,
-            };
-            if found.contains_key(id) {
+            if marks.of(kind).contains_key(id) {
                 continue;
             }
             let paths = paths.get_or_insert_with(|| {
@@ -309,60 +385,47 @@ impl SourceDocument {
                     .map(|paragraph| (path(part, *paragraph), *paragraph))
                     .collect()
             });
-            let at = path(part, node);
-            let place = if local == "commentRangeStart" {
-                paths
-                    .iter()
-                    .find(|(paragraph, _)| *paragraph > at)
-                    .map(|(_, paragraph)| EditPosition::new(*paragraph, 0, Affinity::After))
-            } else {
-                paths
-                    .iter()
-                    .rev()
-                    .find(|(paragraph, _)| *paragraph < at)
-                    .and_then(|(_, paragraph)| {
-                        let end = text_map(part, *paragraph, self.markup_mode)
-                            .ok()?
-                            .text()
-                            .len();
-                        Some(EditPosition::new(*paragraph, end, Affinity::Before))
-                    })
-            };
-            if let Some(place) = place {
-                let id = id.to_owned();
-                match local {
-                    "commentRangeStart" => marks.starts.insert(id, place),
-                    "commentRangeEnd" => marks.ends.insert(id, place),
-                    _ => marks.references.insert(id, place),
-                };
+            if let Some(place) = self.place_between(paths, &path(part, node), kind) {
+                marks.of_mut(kind).insert(id.to_owned(), place);
             }
         }
-        let mut ranges = HashMap::new();
-        for (id, reference) in &marks.references {
-            ranges.insert(id.clone(), EditRange::caret(*reference));
+    }
+
+    /// The place of a mark of the kind `kind` at the path `at` between paragraphs, whose paths
+    /// `paths` gives in the order of the document: the start of the paragraph after it for the
+    /// start of a range, else the end of the paragraph before it.
+    fn place_between(
+        &self,
+        paths: &[(Vec<usize>, NodeKey)],
+        at: &[usize],
+        kind: MarkKind,
+    ) -> Option<EditPosition> {
+        match kind {
+            MarkKind::Start => paths
+                .iter()
+                .find(|(paragraph, _)| paragraph.as_slice() > at)
+                .map(|(_, paragraph)| EditPosition::new(*paragraph, 0, Affinity::After)),
+            MarkKind::End | MarkKind::Reference => {
+                let (_, paragraph) = paths
+                    .iter()
+                    .rev()
+                    .find(|(paragraph, _)| paragraph.as_slice() < at)?;
+                let end = text_map(&self.main, *paragraph, self.markup_mode)
+                    .ok()?
+                    .text()
+                    .len();
+                Some(EditPosition::new(*paragraph, end, Affinity::Before))
+            }
         }
-        for (id, start) in &marks.starts {
-            let Some(end) = marks.ends.get(id) else {
-                continue;
-            };
-            let range = if self.order(*start, *end).is_le() {
-                EditRange::new(*start, *end)
-            } else {
-                EditRange::caret(*start)
-            };
-            ranges.insert(id.clone(), range);
-        }
-        ranges
     }
 }
 
-/// The local name and the comment's ID of `node` when it is a mark of a comment in the main
-/// part.
-fn comment_mark(part: &XmlPart, node: NodeKey) -> Option<(&'static str, &str)> {
-    let local = ["commentRangeStart", "commentRangeEnd", "commentReference"]
+/// The kind and the comment's ID of `node` when it is a mark of a comment in the main part.
+fn comment_mark(part: &XmlPart, node: NodeKey) -> Option<(MarkKind, &str)> {
+    let (kind, _) = MarkKind::NAMES
         .into_iter()
-        .find(|local| part.is(node, W, local))?;
-    Some((local, part.attribute(node, Some(W), "id")?))
+        .find(|(_, local)| part.is(node, W, local))?;
+    Some((kind, part.attribute(node, Some(W), "id")?))
 }
 
 /// Records where the marks of comments in `segments`, whose text `map` reads, stand in that
@@ -389,15 +452,11 @@ fn comment_marks(part: &XmlPart, segments: &[NodeKey], map: &TextSourceMap, mark
             if let Some(end) = ends.get(&node) {
                 offset = *end;
             }
-            if let Some((local, id)) = comment_mark(part, node) {
-                let (found, affinity) = match local {
-                    "commentRangeStart" => (&mut marks.starts, Affinity::After),
-                    "commentRangeEnd" => (&mut marks.ends, Affinity::Before),
-                    _ => (&mut marks.references, Affinity::Before),
-                };
-                found
+            if let Some((kind, id)) = comment_mark(part, node) {
+                marks
+                    .of_mut(kind)
                     .entry(id.to_owned())
-                    .or_insert_with(|| EditPosition::new(paragraph, offset, affinity));
+                    .or_insert_with(|| EditPosition::new(paragraph, offset, kind.affinity()));
                 continue;
             }
             let mut children: Vec<NodeKey> = part.children(node).collect();

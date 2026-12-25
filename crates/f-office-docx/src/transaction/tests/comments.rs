@@ -68,12 +68,16 @@ fn comment<'c>(comments: &'c [CommentInfo], id: &str) -> &'c CommentInfo {
     comments.iter().find(|comment| comment.id == id).unwrap()
 }
 
-#[test]
-fn a_new_comment_marks_its_range_and_makes_the_comments_parts() {
-    let bytes = edited(&plain(), |source| {
+/// The package of [`plain`] with a comment of "Check this" on its first word.
+fn commented() -> Vec<u8> {
+    edited(&plain(), |source| {
         vec![comment_on(source, 0..4, "Check this")]
-    });
-    let source = open(&bytes);
+    })
+}
+
+#[test]
+fn a_new_comment_marks_its_range() {
+    let source = open(&commented());
     assert!(
         body(&source).contains(concat!(
             r#"<w:commentRangeStart w:id="0"/><w:r><w:t>Part</w:t></w:r>"#,
@@ -82,6 +86,11 @@ fn a_new_comment_marks_its_range_and_makes_the_comments_parts() {
         "{}",
         body(&source)
     );
+}
+
+#[test]
+fn a_new_comment_writes_its_text_and_its_open_entry() {
+    let bytes = commented();
     let comments = part_text(&bytes, "word/comments.xml").unwrap();
     assert!(
         comments.contains(concat!(
@@ -92,7 +101,7 @@ fn a_new_comment_marks_its_range_and_makes_the_comments_parts() {
     );
     assert!(
         comments.contains(
-            r#"<w:r><w:annotationRef/></w:r><w:r><w:t>Check this</w:t></w:r></w:p></w:comment>"#
+            "<w:r><w:annotationRef/></w:r><w:r><w:t>Check this</w:t></w:r></w:p></w:comment>"
         ),
         "{comments}"
     );
@@ -102,6 +111,11 @@ fn a_new_comment_marks_its_range_and_makes_the_comments_parts() {
         "{extended}"
     );
     assert!(extended.contains(r#"w15:done="0"/>"#), "{extended}");
+}
+
+#[test]
+fn a_new_comment_makes_the_comments_parts_that_a_reader_reads() {
+    let bytes = commented();
     let types = part_text(&bytes, "[Content_Types].xml").unwrap();
     assert!(types.contains("wordprocessingml.comments+xml"), "{types}");
     assert!(
@@ -120,9 +134,7 @@ fn a_new_comment_marks_its_range_and_makes_the_comments_parts() {
 
 #[test]
 fn a_reply_goes_after_the_marks_of_its_comment_and_names_it_as_its_parent() {
-    let commented = edited(&plain(), |source| {
-        vec![comment_on(source, 0..4, "Check this")]
-    });
+    let commented = commented();
     let bytes = edited(&commented, |_| {
         vec![Edit::ReplyToComment {
             comment: "0".to_owned(),
@@ -149,9 +161,7 @@ fn a_reply_goes_after_the_marks_of_its_comment_and_names_it_as_its_parent() {
 
 #[test]
 fn a_resolved_thread_can_be_opened_again() {
-    let commented = edited(&plain(), |source| {
-        vec![comment_on(source, 0..4, "Check this")]
-    });
+    let commented = commented();
     let resolved = edited(&commented, |_| {
         vec![Edit::ResolveComment {
             comment: "0".to_owned(),
@@ -261,12 +271,9 @@ fn comment_edits_stay_untracked_while_the_writer_tracks_their_edits() {
     assert!(!main.contains("<w:ins "), "{main}");
 }
 
-#[test]
-fn a_thread_lists_its_replies_its_state_and_the_range_of_its_marks() {
-    let commented = edited(&plain(), |source| {
-        vec![comment_on(source, 0..4, "Check this")]
-    });
-    let bytes = edited(&commented, |_| {
+/// The package of [`commented`] with a reply of "Done" in its thread, which is resolved.
+fn answered_and_resolved() -> Vec<u8> {
+    edited(&commented(), |_| {
         vec![
             Edit::ReplyToComment {
                 comment: "0".to_owned(),
@@ -278,8 +285,12 @@ fn a_thread_lists_its_replies_its_state_and_the_range_of_its_marks() {
                 resolved: true,
             },
         ]
-    });
-    let source = open(&bytes);
+    })
+}
+
+#[test]
+fn a_thread_lists_its_replies_and_its_state() {
+    let source = open(&answered_and_resolved());
     let threads = source.comment_threads();
     assert_eq!(threads.len(), 1);
     let thread = &threads[0];
@@ -294,7 +305,12 @@ fn a_thread_lists_its_replies_its_state_and_the_range_of_its_marks() {
         .collect();
     assert_eq!(replies, [("1", "Done")]);
     assert!(thread.resolved);
-    let range = thread.range.unwrap();
+}
+
+#[test]
+fn a_thread_takes_the_range_of_its_marks() {
+    let source = open(&answered_and_resolved());
+    let range = source.comment_threads()[0].range.unwrap();
     let paragraph = all_paragraphs(&source)[0];
     assert_eq!((range.start.paragraph, range.start.offset), (paragraph, 0));
     assert_eq!((range.end.paragraph, range.end.offset), (paragraph, 4));

@@ -13,7 +13,7 @@ use crate::comments::CommentExEntry;
 use crate::ns::{MC, W, W14, W15};
 use crate::transaction::lower::revisions::comment_markup;
 use crate::transaction::lower::rewrite::{AttributeName, Place, Rewrite, Side};
-use crate::transaction::lower::tags::start_tag_end;
+use crate::transaction::lower::tags::with_start_tag_attributes;
 
 /// Extended comment entry queued for creation in `word/commentsExtended.xml`.
 #[derive(Clone, Debug)]
@@ -107,20 +107,11 @@ pub(super) fn para_id_rewrite(
             para_id.to_owned(),
         ));
     }
-    let bytes = part.original_bytes();
     let span = part.source_span(key)?;
-    let tag_end = start_tag_end(bytes, span.start);
-    // An empty-element tag ends in `/>`, a start tag in `>`.
-    let at = if bytes.get(tag_end.saturating_sub(2)) == Some(&b'/') {
-        tag_end.saturating_sub(2)
-    } else {
-        tag_end.saturating_sub(1)
-    };
-    let text = |range| String::from_utf8_lossy(bytes.get(range).unwrap_or_default()).into_owned();
-    let xml = format!(
-        r#"{} xmlns:w14="{W14}" xmlns:mc="{MC}" mc:Ignorable="w14" w14:paraId="{para_id}"{}"#,
-        text(span.start..at),
-        text(at..span.end)
+    let xml = with_start_tag_attributes(
+        part.original_bytes(),
+        span,
+        &format!(r#" xmlns:w14="{W14}" xmlns:mc="{MC}" mc:Ignorable="w14" w14:paraId="{para_id}""#),
     );
     Some(Rewrite::node(edit, key, xml))
 }

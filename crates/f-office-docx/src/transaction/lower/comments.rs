@@ -13,7 +13,7 @@ use f_office_xml::NodeKey;
 use super::Work;
 use super::revisions::comment_markup;
 use super::revisions::text::new_text;
-use super::tags::start_tag_end;
+use super::tags::with_start_tag_attributes;
 use crate::kinds;
 use crate::ns::{self, MC, W, W14, W15};
 use crate::text_source::SourcePosition;
@@ -139,18 +139,14 @@ impl Work<'_> {
                 && part.attribute(*node, Some(W15), "paraId") == Some(paragraph_id.as_str())
         });
         let done = if resolved { "1" } else { "0" };
-        match entry {
-            Some(entry) => {
-                part.set_attribute(entry, Some(W15), "done", done)?;
-                Ok(())
-            }
-            None => {
-                let x = prefix_of(part, W15)?;
-                let resolved_entry =
-                    format!(r#"<{x}:commentEx {x}:paraId="{paragraph_id}" {x}:done="{done}"/>"#);
-                append_child(part, &resolved_entry)
-            }
+        if let Some(entry) = entry {
+            part.set_attribute(entry, Some(W15), "done", done)?;
+            return Ok(());
         }
+        let x = prefix_of(part, W15)?;
+        let resolved_entry =
+            format!(r#"<{x}:commentEx {x}:paraId="{paragraph_id}" {x}:done="{done}"/>"#);
+        append_child(part, &resolved_entry)
     }
 
     /// Removes the comment `comment` with every reply of its thread: their text, their marks
@@ -333,24 +329,15 @@ impl Work<'_> {
             return Ok(id);
         }
         let bytes = part.node_bytes(paragraph);
-        let tag_end = start_tag_end(&bytes, 0);
-        // An empty-element tag ends in `/>`, a start tag in `>`.
-        let at = tag_end.saturating_sub(if bytes.get(tag_end.saturating_sub(2)) == Some(&b'/') {
-            2
-        } else {
-            1
-        });
-        let text =
-            |range| String::from_utf8_lossy(bytes.get(range).unwrap_or_default()).into_owned();
         let ignorable = if part.attribute(paragraph, Some(MC), "Ignorable").is_some() {
             String::new()
         } else {
             format!(r#" xmlns:mc="{MC}" mc:Ignorable="w14""#)
         };
-        let xml = format!(
-            r#"{} xmlns:w14="{W14}"{ignorable} w14:paraId="{id}"{}"#,
-            text(0..at),
-            text(at..bytes.len())
+        let xml = with_start_tag_attributes(
+            &bytes,
+            0..bytes.len(),
+            &format!(r#" xmlns:w14="{W14}"{ignorable} w14:paraId="{id}""#),
         );
         let parent = part.parent(paragraph).ok_or(Refusal::NotEditable)?;
         let index = index_in_parent(part, paragraph).ok_or(Refusal::NotEditable)?;
@@ -444,9 +431,7 @@ impl Work<'_> {
         let name = self.extended_part()?;
         let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         let x = prefix_of(part, W15)?;
-        let parent = parent
-            .map(|parent| format!(r#" {x}:paraIdParent="{parent}""#))
-            .unwrap_or_default();
+        let parent = parent.map_or_default(|parent| format!(r#" {x}:paraIdParent="{parent}""#));
         append_child(
             part,
             &format!(r#"<{x}:commentEx {x}:paraId="{paragraph_id}"{parent} {x}:done="0"/>"#),
