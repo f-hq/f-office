@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 
-
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::legacy_shapes::legacy_preset;
 use crate::odraw::{
