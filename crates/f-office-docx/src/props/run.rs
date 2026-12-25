@@ -310,11 +310,9 @@ pub struct RunProps {
     /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
     /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
     pub(crate) horizontal: Option<bool>,
-    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`).
-    pub(crate) combine: Option<CombineState>,
-    /// Internal marker set when shaping the stacked half-size rows of a warichu block so line
-    /// height uses their shifted extents directly without double-counting `shift_room`.
-    pub(crate) warichu_row: bool,
+    /// Two-in-one combined text (`w:eastAsianLayout` with `w:combine`), boxed so `RunProps`
+    /// stays compact.
+    pub(crate) combine: Option<Box<CombineState>>,
     /// East Asian emphasis mark (`w:rPr/w:em`, ECMA-376 Part 1, 17.3.2.12).
     pub(crate) emphasis: Option<EmphasisMark>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
@@ -1703,11 +1701,8 @@ impl RunProps {
     pub fn apply(&mut self, other: &Self) {
         macro_rules! apply_all {
             ($($field:ident),+ $(,)?) => {{
-                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags, warichu_row } = other;
+                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags } = other;
                 $(overlay(&mut self.$field, $field.as_ref());)+
-                if *warichu_row {
-                    self.warichu_row = true;
-                }
                 if shading.is_some() {
                     self.shading = *shading;
                     self.shading_pattern = *shading_pattern;
@@ -1938,11 +1933,11 @@ impl RunProps {
             self.horizontal,
             other.horizontal,
         );
-        let comb = |props: &Self| props.combine.and_then(CombineState::on);
+        let comb = |props: &Self| props.combine.as_deref().copied().and_then(CombineState::on);
         let combine = if comb(self) == comb(other) {
-            self.combine
+            self.combine.clone()
         } else {
-            other.combine
+            other.combine.clone()
         };
         let em = |props: &Self| props.emphasis.unwrap_or(EmphasisMark::None);
         let emphasis = if em(self) == em(other) {
@@ -2165,10 +2160,10 @@ impl RunProps {
                     Some("curly") => CombineBrackets::Curly,
                     _ => CombineBrackets::None,
                 };
-                self.combine = Some(CombineState::On(Combine { id, brackets }));
+                self.combine = Some(Box::new(CombineState::On(Combine { id, brackets })));
             }
             Some(false) => {
-                self.combine = Some(CombineState::Off);
+                self.combine = Some(Box::new(CombineState::Off));
             }
             None => {}
         }

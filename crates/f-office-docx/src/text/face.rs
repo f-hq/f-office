@@ -903,6 +903,9 @@ impl Face {
     /// its text, without the room of its shadow, and none above its room limit.
     #[must_use]
     pub fn shifted_ascent(&self) -> Length {
+        if self.ruby_guide.is_warichu() {
+            return self.ascent();
+        }
         let ascent = self.ascent() + self.raised;
         self.math
             .room_limit
@@ -914,6 +917,9 @@ impl Face {
     /// its text, without the room of its shadow, and none below its room limit.
     #[must_use]
     pub fn shifted_descent(&self) -> Length {
+        if self.ruby_guide.is_warichu() {
+            return self.descent();
+        }
         let descent = self.descent() - self.raised;
         self.math
             .room_limit

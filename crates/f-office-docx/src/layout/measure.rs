@@ -3277,7 +3277,11 @@ impl Layout<'_> {
         if !decisions::stacks_warichu(&self.context.quirks) {
             return None;
         }
-        let combine = props.combine.and_then(crate::props::CombineState::on)?;
+        let combine = props
+            .combine
+            .as_deref()
+            .copied()
+            .and_then(crate::props::CombineState::on)?;
         let run = paragraph.runs.get(place)?;
         let first_text = warichu::run_text(run)?;
         props.unsupported.combine_drawn();
@@ -3294,7 +3298,12 @@ impl Layout<'_> {
         {
             let next_base = super::paragraph::run_base(base_run, lead_bases, end);
             let next_props = self.run_props(next_run, next_base);
-            let Some(next_c) = next_props.combine.and_then(crate::props::CombineState::on) else {
+            let Some(next_c) = next_props
+                .combine
+                .as_deref()
+                .copied()
+                .and_then(crate::props::CombineState::on)
+            else {
                 break;
             };
             if next_c.id != Some(id) {
@@ -3312,7 +3321,13 @@ impl Layout<'_> {
             });
             end += 1;
         }
-        warichu::measure_group(&mut self.shaper, combine, &segments, pieces);
+        warichu::measure_group(
+            &mut self.shaper,
+            self.device.dot_size(),
+            combine,
+            &segments,
+            pieces,
+        );
         Some(end)
     }
 
@@ -3392,6 +3407,7 @@ impl Layout<'_> {
                 w_args,
                 (&mut pending, &mut out.pieces),
             ) {
+                tab_prefix = None;
                 named = out.pieces.len();
                 place = end;
                 continue;

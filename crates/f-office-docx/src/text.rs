@@ -1953,7 +1953,8 @@ pub struct Shaper<'a> {
     settings: ShaperSettings,
     /// Whether the text that the shaper measures is a list label ([`Self::measure_label`]).
     label: bool,
-    /// Whether the shaper is measuring ordinary lines or autofit table cell content.
+    /// Whether the shaper is measuring ordinary lines, autofit table cell content, or a stacked
+    /// warichu row.
     measure_pass: MeasurePass,
     /// Whether the document's default run properties name an East Asian font or East Asian theme
     /// slot in `w:eastAsia` / `w:eastAsiaTheme` ([`Self::names_east_asian_default`]).
@@ -1979,6 +1980,7 @@ enum MeasurePass {
     #[default]
     Line,
     TableAutofit,
+    WarichuRow,
 }
 
 /// Owned, lifetime-free shaper state preserved across incremental layout steps.
@@ -3399,7 +3401,10 @@ impl<'a> Shaper<'a> {
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
-            ruby_guide: face::RubyGuide::of_run(props.ruby_raise.is_some(), props.warichu_row),
+            ruby_guide: face::RubyGuide::of_run(
+                props.ruby_raise.is_some(),
+                matches!(self.measure_pass, MeasurePass::WarichuRow),
+            ),
             math: face::MathFace {
                 shift_rest,
                 drawn_lift,
@@ -3724,6 +3729,21 @@ impl<'a> Shaper<'a> {
         self.measure(props, text, out);
         self.label = false;
         self.reset_sticky_ea_fallback();
+    }
+
+    /// Measures one row of a stacked two-in-one warichu block, tagging its faces with
+    /// [`face::RubyGuide::Warichu`] so line height uses its shifted extents directly without
+    /// adding `shift_room` twice.
+    pub(crate) fn measure_warichu_row(
+        &mut self,
+        props: &RunProps,
+        text: &str,
+        out: &mut Vec<Glyph>,
+    ) {
+        let prev = self.measure_pass;
+        self.measure_pass = MeasurePass::WarichuRow;
+        self.measure(props, text, out);
+        self.measure_pass = prev;
     }
 
     /// Measures text into glyphs. Hidden text has no glyphs.

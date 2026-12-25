@@ -6214,18 +6214,3 @@ pub const EMPHASIS_MINGLIU_X: (i64, i64) = (1, 2);
 /// - unit: share of mark pel size
 /// - status: measured
 pub const EMPHASIS_MINGLIU_Y: (i64, i64) = (-577, 1000);
-
-/// Numerator of the share of a run's full single-line height that each row of a two-in-one
-/// warichu block (`w:eastAsianLayout w:combine="1"`) overhangs past the full-size face's ascent
-/// or descent box. Measured across `SimSun`, `Microsoft YaHei`, `MS Mincho`, and `MingLiU` at
-/// `8` to `20 pt` on Word for Windows (max error `1` dot of `600 dpi`).
-///
-/// - unit: ratio numerator (paired with `WARICHU_OVERHANG_DEN`)
-/// - status: measured
-pub const WARICHU_OVERHANG_NUM: i64 = 1;
-
-/// Denominator paired with `WARICHU_OVERHANG_NUM`.
-///
-/// - unit: ratio denominator
-/// - status: measured
-pub const WARICHU_OVERHANG_DEN: i64 = 14;

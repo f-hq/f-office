@@ -7,6 +7,7 @@ use f_office_units::Length;
 
 use crate::body::{Content, Run};
 use crate::character_class::CharacterClass;
+use crate::grid::{Dot, Rounding};
 use crate::lines::Piece;
 use crate::params;
 use crate::props::{Combine, RunProps};
@@ -121,43 +122,47 @@ fn split_segments(segments: &[WarichuSegment], split_at: usize) -> (Vec<RowSlice
     (top, bot)
 }
 
-/// Half-size copy of `props` with warichu and positioning flags cleared.
-fn half_size_props(props: &RunProps, position: Option<Length>) -> RunProps {
+/// Half-size copy of `props` with warichu and positioning flags cleared. The half size is
+/// rounded to whole device dots (half-to-even, matching Word's `3.96, 5.04, 5.52, 6.00, 8.04,
+/// 9.96 pt` for `8, 10, 11, 12, 16, 20 pt` at `600 dpi`).
+fn half_size_props(props: &RunProps, dot: Dot, position: Option<Length>) -> RunProps {
     let full = props.exact_size.unwrap_or_else(|| {
         Length::from_units(
             props.size.unwrap_or(params::DEFAULT_FONT_SIZE) * (Length::UNITS_PER_POINT / 2),
         )
     });
+    let full_dots = dot.count(full, Rounding::HalfUp);
+    let half_dots = match (full_dots / 2, full_dots % 2) {
+        (q, 0) => q,
+        (q, _) if q % 2 != 0 => q + 1,
+        (q, _) => q,
+    };
     let mut p = props.clone();
-    p.exact_size = Some(full.div_toward_zero(2));
+    p.exact_size = Some(dot.dots(half_dots));
     p.position = position;
     p.ruby_raise = None;
     p.combine = None;
-    p.warichu_row = true;
     p
 }
 
-/// Measures a full-size character to obtain raw `(ascent, descent)` (without East Asian line
-/// padding) and the resolved East Asian font reference for the group's primary face.
-fn face_extents(shaper: &mut Shaper, props: &RunProps, ch: char) -> (Length, Length) {
-    let mut probe = props.clone();
-    probe.combine = None;
-    probe.position = None;
-    probe.ruby_raise = None;
-    probe.warichu_row = false;
-    let mut buf = [0u8; 4];
-    let s = ch.encode_utf8(&mut buf);
-    let mut glyphs = Vec::new();
-    shaper.measure(&probe, s, &mut glyphs);
-    let face = glyphs
-        .first()
-        .and_then(|g| shaper.faces().get(g.face))
-        .map(|f| {
-            let upm = i64::from(f.metrics.units_per_em.max(1));
-            let scale = |v: u16| Length::from_units(i64::from(v) * f.line_size.units() / upm);
-            (scale(f.metrics.script_top), scale(f.metrics.descent))
-        });
-    face.unwrap_or((Length::ZERO, Length::ZERO))
+/// Returns the maximum `(ascent, descent)` in whole device dots across the faces used by
+/// `pieces`, rounding `win_top`, `win_descent`, and `east_asian_side` separately (half up)
+/// before summing — matching how Word quantizes a half-size row's box and East Asian padding.
+fn row_extents(shaper: &Shaper, dot: Dot, pieces: &[Piece]) -> (i64, i64) {
+    let mut asc = 0i64;
+    let mut desc = 0i64;
+    for piece in pieces {
+        if let Piece::Glyph(g) = piece
+            && let Some(f) = shaper.faces().get(g.face)
+        {
+            let pad = f
+                .east_asian_side()
+                .map_or(0, |s| dot.count(s, Rounding::HalfUp));
+            asc = asc.max(dot.count(f.win_top(), Rounding::HalfUp) + pad);
+            desc = desc.max(dot.count(f.win_descent(), Rounding::HalfUp) + pad);
+        }
+    }
+    (asc, desc)
 }
 
 /// Shapes a bracket character at full size with the run's font and baseline. When the combined
@@ -174,7 +179,6 @@ fn bracket_glyphs(
     bp.combine = None;
     bp.position = None;
     bp.ruby_raise = None;
-    bp.warichu_row = false;
     bp.bold = None;
     if use_east_asia && let Some(ea) = props.font_east_asia.as_deref() {
         bp.font_ascii = Some(ea.clone());
@@ -200,15 +204,16 @@ fn bracket_glyphs(
 /// `position`, returning its pieces and total advance width.
 fn shape_row(
     shaper: &mut Shaper,
+    dot: Dot,
     slices: &[RowSlice],
     position: Option<Length>,
 ) -> (Vec<Piece>, Length) {
     let mut out = Vec::new();
     let mut width = Length::ZERO;
     for (props, text, index) in slices {
-        let hp = half_size_props(props, position);
+        let hp = half_size_props(props, dot, position);
         let mut glyphs = Vec::new();
-        shaper.measure(&hp, text, &mut glyphs);
+        shaper.measure_warichu_row(&hp, text, &mut glyphs);
         for (i, mut g) in glyphs.into_iter().enumerate() {
             g.place.run = Some(*index);
             g.starts_run = i == 0;
@@ -223,6 +228,7 @@ fn shape_row(
 /// and half-size row pieces to `pieces`.
 pub(super) fn measure_group(
     shaper: &mut Shaper,
+    dot: Dot,
     combine: Combine,
     segments: &[WarichuSegment],
     pieces: &mut Vec<Piece>,
@@ -232,14 +238,14 @@ pub(super) fn measure_group(
     };
     let all_text: String = segments.iter().map(|s| s.text.as_str()).collect();
     let chars: Vec<char> = all_text.chars().collect();
-    let Some(&first_ch) = chars.first() else {
+    if chars.is_empty() {
         return;
-    };
+    }
     // Measure per-char half-size advances to locate the balanced split opportunity.
     let mut flat_glyphs: Vec<Glyph> = Vec::new();
     let mut flat_advances: Vec<Length> = Vec::with_capacity(chars.len());
     for seg in segments {
-        let hp = half_size_props(&seg.props, None);
+        let hp = half_size_props(&seg.props, dot, None);
         for ch in seg.text.chars() {
             let mut buf = [0u8; 4];
             let s = ch.encode_utf8(&mut buf);
@@ -255,7 +261,6 @@ pub(super) fn measure_group(
     // runs still match the East Asian font's bracket glyphs and line box.
     let cjk_char = chars.iter().copied().find(|&c| is_cjk_wide(c));
     let use_east_asia = cjk_char.is_some();
-    let metric_ch = cjk_char.unwrap_or(first_ch);
     let bracket_pair = combine.brackets.chars();
     if let Some((open, _)) = bracket_pair {
         pieces.extend(bracket_glyphs(
@@ -267,17 +272,18 @@ pub(super) fn measure_group(
         ));
     }
     if let Some(split_at) = choose_split(&chars, &flat_advances) {
-        let (full_asc, full_desc) = face_extents(shaper, &first.props, metric_ch);
-        let single = full_asc + full_desc;
-        let pad =
-            (single * params::WARICHU_OVERHANG_NUM).div_toward_zero(params::WARICHU_OVERHANG_DEN);
-        let half_asc = full_asc.div_toward_zero(2);
-        let half_desc = full_desc.div_toward_zero(2);
-        let raise_top = (full_asc - half_asc) + pad;
-        let lower_bot = -((full_desc - half_desc) + pad);
         let (top_slices, bot_slices) = split_segments(segments, split_at);
-        let (top_pieces, top_w) = shape_row(shaper, &top_slices, Some(raise_top));
-        let (bot_pieces, bot_w) = shape_row(shaper, &bot_slices, Some(lower_bot));
+        let (probe_top, _) = shape_row(shaper, dot, &top_slices, None);
+        let (probe_bot, _) = shape_row(shaper, dot, &bot_slices, None);
+        let (_, top_desc) = row_extents(shaper, dot, &probe_top);
+        let (bot_asc, bot_desc) = row_extents(shaper, dot, &probe_bot);
+        // Bottom row clears the deeper row's descent; top row stacks above it by the top row's
+        // descent plus the bottom row's ascent (each half-size face's win metrics + EA padding,
+        // quantized separately to device dots — zero fitted magic constants).
+        let lower_bot = -top_desc.max(bot_desc);
+        let raise_top = lower_bot + top_desc + bot_asc;
+        let (top_pieces, top_w) = shape_row(shaper, dot, &top_slices, Some(dot.dots(raise_top)));
+        let (bot_pieces, bot_w) = shape_row(shaper, dot, &bot_slices, Some(dot.dots(lower_bot)));
         let block_w = top_w.max(bot_w);
         pieces.extend(top_pieces);
         pieces.push(Piece::Shift(-top_w));
@@ -288,7 +294,7 @@ pub(super) fn measure_group(
             .iter()
             .map(|s| (s.props.clone(), s.text.clone(), s.index))
             .collect();
-        let (row_pieces, _) = shape_row(shaper, &single_slices, None);
+        let (row_pieces, _) = shape_row(shaper, dot, &single_slices, None);
         pieces.extend(row_pieces);
     }
     if let Some((_, close)) = bracket_pair {
