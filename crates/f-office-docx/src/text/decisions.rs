@@ -348,6 +348,17 @@ impl ShaperSettings {
         (low, high): (i64, i64),
         em: i64,
     ) -> Option<(Length, Length)> {
+        let (bottom, top) = self.bar_glyph_box_dots(size, (low, high), em)?;
+        Some((self.dot.dots(bottom), self.dot.dots(top)))
+    }
+
+    #[must_use]
+    fn bar_glyph_box_dots(
+        self,
+        size: Length,
+        (low, high): (i64, i64),
+        em: i64,
+    ) -> Option<(i64, i64)> {
         match self.quirks.bar_structure_dots {
             // quirk: BarStructureDots::Exact (src/quirks.rs)
             crate::quirks::BarStructureDots::Exact => None,
@@ -356,9 +367,37 @@ impl ShaperSettings {
                 let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
                 let top = f_office_units::div_round(high * pixels, em);
                 let height = f_office_units::div_round((high - low) * pixels, em);
-                Some((self.dot.dots(top - height), self.dot.dots(top)))
+                Some((top - height, top))
             }
         }
+    }
+
+    /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
+    /// units of a font with `em` units per em at `size` on the math axis. When both
+    /// `FractionBarEdges::WholeDotsUp` and `BarStructureDots::GlyphBoxes` hold (Word for
+    /// Windows), the math axis sits at `Dot::math_axis_dots` (at `size` rounded up to whole
+    /// dots, plus the `AxisHeight` device-table delta), the glyph takes its whole-dot box at
+    /// `size` rounded to the nearest dot (`Self::bar_glyph_box_dots`), and the larger half of
+    /// the box's height lies below the axis. Otherwise returns the exact shift.
+    #[must_use]
+    pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
+        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
+        if let (crate::quirks::FractionBarEdges::WholeDotsUp, Some((bottom, top))) = (
+            self.quirks.fraction_bar_edges,
+            self.bar_glyph_box_dots(size, (low, high), em),
+        ) {
+            let axis_dots = self.dot.math_axis_dots(
+                size,
+                (
+                    crate::params::MATH_AXIS_HEIGHT,
+                    crate::params::MATH_AXIS_HEIGHT_DEVICE,
+                ),
+            );
+            let height = top - bottom;
+            return self.dot.dots(axis_dots - top + height.div_euclid(2));
+        }
+        let middle = (size * (low + high)).div_round(2 * em);
+        (size * axis).div_round(axis_em) - middle
     }
 
     /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the

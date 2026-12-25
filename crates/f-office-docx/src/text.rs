@@ -6103,9 +6103,10 @@ impl<'a> Shaper<'a> {
     fn axis_shift(&self, font: FontId, em: i64, ch: char, size: Length) -> Option<Length> {
         let glyph = self.fonts.glyph(font, ch)?;
         let (low, high) = self.font_ink(font, glyph)?;
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        Some((size * axis).div_round(axis_em) - middle)
+        Some(
+            self.settings
+                .math_axis_shift(size, (i64::from(low), i64::from(high)), em),
+        )
     }
 
     /// Builds the equation metadata for a resolved run face.
@@ -6350,13 +6351,17 @@ impl<'a> Shaper<'a> {
         let Some((low, high)) = self.font_ink(f.font, id) else {
             return grown;
         };
+        // The glyph stands in whole dots, as a delimiter of base glyphs does, while the line's
+        // ink room keeps the exact axis-centered shift.
+        let by = self
+            .settings
+            .math_axis_shift(f.size, (i64::from(low), i64::from(high)), em);
         let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (f.size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        // The glyph stands in whole dots, as a delimiter of base glyphs does.
-        let by = (f.size * axis).div_round(axis_em) - middle;
+        let exact_middle = (f.size * (i64::from(low) + i64::from(high))).div_round(2 * em);
+        let exact_by = (f.size * axis).div_round(axis_em) - exact_middle;
         let mut drawn = f;
         drawn.rise = self.settings.dot.snap(f.rise + by);
-        drawn.raised = drawn.rise;
+        drawn.raised = self.settings.dot.snap(f.rise + exact_by);
         drawn.math.room = MathRoom::Ink { leading };
         drawn.math.stand_at_own_place(face::MathPlace::Own);
         self.draw_variant(glyph, (f, drawn), id);
@@ -6398,21 +6403,37 @@ impl<'a> Shaper<'a> {
         if variant == base || variant == glyph.id {
             return None;
         }
+        let (v_low, v_high) = self.font_ink(base_face.font, variant)?;
         let leading = self
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        drawn.raised = drawn.rise;
+        let by = self
+            .settings
+            .math_axis_shift(base_face.size, (i64::from(v_low), i64::from(v_high)), em);
+        // Under Word for Windows' whole-dot axis centering, the grown operator stands with its
+        // whole-dot box centered on the axis (larger half below), while its ink room stays at the
+        // operator's unshifted baseline.
+        let op_y = if self.settings.quirks.fraction_bar_edges
+            == crate::quirks::FractionBarEdges::WholeDotsUp
+            && self.settings.quirks.bar_structure_dots
+                == crate::quirks::BarStructureDots::GlyphBoxes
+        {
+            self.settings.dot.snap(base_face.rise + by)
+        } else {
+            base_y
+        };
+        drawn.rise = op_y;
+        drawn.raised = base_face.rise;
         drawn.math.room = MathRoom::Ink { leading };
         self.draw_variant(glyph, (old_face, drawn), variant);
-        let (v_low, v_high) = self.font_ink(base_face.font, variant)?;
         let italic_correction = self
             .fonts
             .italic_correction(base_face.font, variant)
             .map_or(Length::ZERO, |u| base_face.scale(i64::from(u)));
         Some(GrownNary {
-            low: base_y + base_face.scale(i64::from(v_low)),
-            high: base_y + base_face.scale(i64::from(v_high)),
+            low: op_y + base_face.scale(i64::from(v_low)),
+            high: op_y + base_face.scale(i64::from(v_high)),
             upper_rise: base_face.scale(i64::from(limits.upper_limit_baseline_rise_min)),
             lower_drop: base_face.scale(i64::from(limits.lower_limit_baseline_drop_min)),
             sup_drop: base_face.scale(i64::from(limits.superscript_baseline_drop_max)),
