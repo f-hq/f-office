@@ -6402,7 +6402,7 @@ impl<'a> Shaper<'a> {
         };
         if variant == base || variant == glyph.id {
             if display {
-                self.center_ungrown_display_nary(glyph, (old_face, base_face), em);
+                self.center_ungrown_display_nary(glyph, (&old_face, &base_face), em);
             }
             return None;
         }
@@ -6411,7 +6411,7 @@ impl<'a> Shaper<'a> {
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        let op_y = self.nary_operator_y(base_face, (v_low, v_high), em, base_y);
+        let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em, base_y);
         drawn.rise = op_y;
         drawn.raised = base_face.rise;
         drawn.math.room = MathRoom::Ink { leading };
@@ -6434,7 +6434,7 @@ impl<'a> Shaper<'a> {
     fn center_ungrown_display_nary(
         &mut self,
         glyph: &mut Glyph,
-        (old_face, base_face): (Face, Face),
+        (old_face, base_face): (&Face, &Face),
         em: i64,
     ) {
         if !self.settings.uses_whole_dot_math_axis() {
@@ -6450,15 +6450,15 @@ impl<'a> Shaper<'a> {
         );
         let op_y = self.settings.dot.snap(base_face.rise + by);
         if op_y != old_face.rise {
-            let mut drawn = old_face;
+            let mut drawn = *old_face;
             drawn.rise = op_y;
-            self.draw_variant(glyph, (old_face, drawn), glyph.id);
+            self.draw_variant(glyph, (*old_face, drawn), glyph.id);
         }
     }
 
     fn nary_operator_y(
         &self,
-        base_face: Face,
+        base_face: &Face,
         (v_low, v_high): (i32, i32),
         em: i64,
         base_y: Length,
