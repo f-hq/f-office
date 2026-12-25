@@ -1386,13 +1386,13 @@ pub const CHART_LABEL_OFFSET_PARTS: i64 = 4;
 /// - unit: points
 /// - status: measured
 pub const CHART_LABEL_OFFSET_LEAST: Length = points(3);
-/// The part of its length by which the last category label that runs down the page with upright
-/// letters counts right of its category's middle: 15 parts in 16. The right edge of an
+/// The part of its length by which the last category label that its flow (`vert`) turns by 90
+/// degrees counts right of its category's middle: 15 parts in 16. The right edge of an
 /// automatic plot area leaves room for it.
 ///
 /// - unit: parts of the label's length
 /// - status: measured
-pub const CHART_STACKED_LABEL_REACH: (i64, i64) = (15, 16);
+pub const CHART_FLOW_LABEL_REACH: (i64, i64) = (15, 16);
 /// The part in points of the room that a legend takes from the plot area, at the bottom, the
 /// top, the left or the right: 12 pt.
 ///

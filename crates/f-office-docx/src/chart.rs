@@ -732,6 +732,9 @@ pub struct AxisForms {
     pub category_kind: CategoryKind,
     /// Explicit category label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
     pub category_rotation: CategoryRotation,
+    /// Whether the turn of the category labels comes from their flow (`vert` of the
+    /// `<a:bodyPr>`) and not from `rot`.
+    pub category_label_flow: bool,
     /// The distance of the category labels from their axis (`c:lblOffset`), in hundredths of the
     /// default distance, or `None` for the default.
     pub category_label_offset: Option<i64>,
@@ -5705,6 +5708,8 @@ struct Axis {
     label_skip: Option<u32>,
     /// Explicit label rotation (`c:txPr/a:bodyPr/@rot`).
     label_rotation: CategoryRotation,
+    /// Whether the labels' flow (`vert`) gives their rotation.
+    label_flow: bool,
     /// The distance of its labels from the axis (`c:lblOffset`), from 0 to 1000.
     label_offset: Option<i64>,
     /// The size of its labels, as [`text_size`] reads it.
@@ -7661,6 +7666,7 @@ impl Axis {
                 .and_then(|v| u32::try_from(v).ok())
                 .filter(|&n| n >= 1),
             label_rotation: text_rotation(doc, node),
+            label_flow: text_flows(doc, node),
             label_offset: read_value(reader, node, "lblOffset", f_office_drawingml::integer)
                 .filter(|offset| (0..=1_000).contains(offset)),
             label_size: text_size(reader, node),
@@ -10323,6 +10329,7 @@ fn axis_forms(
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
         category_rotation: category.label_rotation,
+        category_label_flow: category.label_flow,
         category_label_offset: category.label_offset,
         category_order: if reversed {
             CategoryOrder::Reversed
@@ -10912,6 +10919,16 @@ fn text_rotation(doc: &Document, node: NodeId) -> CategoryRotation {
         (QUARTER_TURN, _) => CategoryRotation::Downward,
         _ => CategoryRotation::Auto,
     }
+}
+
+/// Whether the text of the axis `node` writes `rot="0"` and a flow (`vert`) that turns it.
+fn text_flows(doc: &Document, node: NodeId) -> bool {
+    let body = doc
+        .child(node, C, "txPr")
+        .and_then(|tx| doc.child(tx, A, "bodyPr"));
+    let written = |name| body.and_then(|body| doc.attribute(body, None, name));
+    written("rot").and_then(f_office_drawingml::integer) == Some(0)
+        && matches!(written("vert"), Some("eaVert" | "vert" | "vert270"))
 }
 
 /// The size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), as written.
