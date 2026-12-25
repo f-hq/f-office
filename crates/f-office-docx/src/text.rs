@@ -3380,7 +3380,7 @@ impl<'a> Shaper<'a> {
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
-        let (size, exact_rise, in_fraction, (shift_rest, drawn_lift, axis_delta)) =
+        let (size, rise, in_fraction, (shift_rest, base_lift, axis_delta)) =
             if let Some(script) = props.math_script {
                 self.math_script_steps(props, script, (math_font, math_em))
             } else {
@@ -3395,17 +3395,19 @@ impl<'a> Shaper<'a> {
                     (Length::ZERO, Length::ZERO, Length::ZERO),
                 )
             };
-        let rise = if axis_delta == Length::ZERO {
-            exact_rise
+        let drawn_lift = if axis_delta == Length::ZERO {
+            base_lift
         } else {
             let position = props.position.unwrap_or(Length::ZERO);
-            self.settings
+            let shifted = self
+                .settings
                 .dot
-                .snap(exact_rise - position + shift_rest + axis_delta)
-                + position
+                .snap(rise - position + shift_rest + axis_delta)
+                + position;
+            base_lift + (shifted - rise)
         };
         let (size, line_size, raised) =
-            Self::face_line_size(props, (size, exact_rise, in_fraction, small));
+            Self::face_line_size(props, (size, rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
         let mut face = Face {
@@ -6389,10 +6391,13 @@ impl<'a> Shaper<'a> {
             .whole_dot_math_axis_shift(f.size, ink, em)
             .unwrap_or(exact_by);
         let mut drawn = f;
-        drawn.rise = self.settings.dot.snap(f.rise + by);
-        drawn.raised = self.settings.dot.snap(f.rise + exact_by);
+        let exact_rise = self.settings.dot.snap(f.rise + exact_by);
+        let drawn_rise = self.settings.dot.snap(f.rise + by);
+        drawn.rise = exact_rise;
+        drawn.raised = exact_rise;
         drawn.math.room = MathRoom::Ink { leading };
         drawn.math.stand_at_own_place(face::MathPlace::Own);
+        drawn.math.drawn_lift = drawn_rise - exact_rise;
         self.draw_variant(glyph, (f, drawn), id);
         grown
     }
@@ -6441,8 +6446,9 @@ impl<'a> Shaper<'a> {
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
         let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em, base_y);
-        drawn.rise = op_y;
+        drawn.rise = base_y;
         drawn.raised = base_face.rise;
+        drawn.math.drawn_lift = op_y - base_y;
         drawn.math.room = MathRoom::Ink { leading };
         self.draw_variant(glyph, (old_face, drawn), variant);
         let italic_correction = self
@@ -6450,8 +6456,8 @@ impl<'a> Shaper<'a> {
             .italic_correction(base_face.font, variant)
             .map_or(Length::ZERO, |u| base_face.scale(i64::from(u)));
         Some(GrownNary {
-            low: op_y + base_face.scale(i64::from(v_low)),
-            high: op_y + base_face.scale(i64::from(v_high)),
+            low: base_y + base_face.scale(i64::from(v_low)),
+            high: base_y + base_face.scale(i64::from(v_high)),
             upper_rise: base_face.scale(i64::from(limits.upper_limit_baseline_rise_min)),
             lower_drop: base_face.scale(i64::from(limits.lower_limit_baseline_drop_min)),
             sup_drop: base_face.scale(i64::from(limits.superscript_baseline_drop_max)),
@@ -6479,7 +6485,7 @@ impl<'a> Shaper<'a> {
         let op_y = self.settings.dot.snap(base_face.rise + by);
         if op_y != old_face.rise {
             let mut drawn = *old_face;
-            drawn.rise = op_y;
+            drawn.math.drawn_lift = op_y - old_face.rise;
             self.draw_variant(glyph, (*old_face, drawn), glyph.id);
         }
     }
