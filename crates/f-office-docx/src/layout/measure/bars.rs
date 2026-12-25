@@ -265,4 +265,32 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn keeps_exact_bar_edge_for_line_room_under_bar_room_place_exact() {
+        use crate::quirks::BarRoomPlace;
+
+        let device = on_base_with(Clone::clone).0;
+        let top_for = |dots: BarStructureDots, place: BarRoomPlace| {
+            let base = format!(
+                r#"<m:r><w:rPr><w:sz w:val="20"/></w:rPr><m:t>{SHALLOW_SHORT}</m:t></m:r>"#
+            );
+            let (drawn, _) = bars_on(&bar("bot", &base), |p| {
+                p.with_variant(dots).with_variant(place)
+            });
+            drawn.first().map(|bar| (bar.top, bar.drawn_top))
+        };
+        let snapped = top_for(BarStructureDots::Exact, BarRoomPlace::Snapped);
+        let exact = top_for(BarStructureDots::GlyphBoxes, BarRoomPlace::Exact);
+        // Under Snapped (word-mac / word-web), the layout top rounds to whole dots (-5 dots).
+        // Under Exact with GlyphBoxes (word-win), the layout top stays at the exact unsnapped
+        // edge (-5.42 dots = -33,020 half-EMUs) while drawn_top stays on whole dots (-5 dots).
+        assert_eq!(snapped, Some((device.dots(-5), device.dots(-5))));
+        let (Some((exact_top, exact_drawn)), Some((snapped_top, _))) = (exact, snapped) else {
+            panic!("missing bars");
+        };
+        assert_eq!(exact_drawn, device.dots(-5));
+        assert_ne!(exact_top, snapped_top);
+        assert!((exact_top - snapped_top).units().abs() < device.dots(1).units());
+    }
 }
