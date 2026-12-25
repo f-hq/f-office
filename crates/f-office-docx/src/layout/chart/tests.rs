@@ -7612,6 +7612,34 @@ fn lay_out_pie(
 }
 
 #[test]
+fn keeps_a_moved_pie_label_of_every_position_inside_the_frame() {
+    use crate::chart::{
+        DataLabelPosition, PieLabelPlace, PointLabelLayout, PointLabelOverride, PointLabelSpec,
+    };
+
+    for position in [
+        DataLabelPosition::Center,
+        DataLabelPosition::InsideEnd,
+        DataLabelPosition::OutsideEnd,
+        DataLabelPosition::BestFit,
+    ] {
+        let mut label = pie_value_label(position);
+        let spec = PointLabelSpec {
+            label: label.clone(),
+            rich_lines: None,
+            layout: PointLabelLayout::Offset {
+                dx: decimal("0"),
+                dy: decimal("-1.0"),
+            },
+        };
+        label.point_overrides = vec![(1, PointLabelOverride::Custom(Box::new(spec)))];
+        let (drawn, glyphs) = lay_out_pie_labels(&[40, 60], label, PieLabelPlace::OuterEnd);
+        // Its baseline stays in the frame's first 20 pt.
+        assert!(drawn && glyphs[1].2 > Length::ZERO && glyphs[1].2 < points(20));
+    }
+}
+
+#[test]
 fn places_unmoved_and_moved_best_fit_and_zero_slice_pie_labels() {
     use crate::chart::{
         DataLabelPosition, PieLabelPlace, PointLabelLayout, PointLabelOverride, PointLabelSpec,
