@@ -10377,3 +10377,73 @@ fn uniform_superscript_title_stays_styled() {
         .unwrap();
     assert_eq!(styled[0].runs[0].baseline, 30_000);
 }
+
+#[test]
+fn reads_the_turn_the_flow_and_the_offset_of_category_labels() {
+    use super::CategoryRotation;
+    let (win_rules, _) = vary_test_rules();
+    let read = |body: &str, offset: &str| {
+        let axis = format!(
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="General" sourceLinked="0"/><c:txPr>{body}</c:txPr>{offset}<c:baseTimeUnit val="days"/>"#
+        );
+        let points =
+            r#"<c:pt idx="0"><c:v>46023</c:v></c:pt><c:pt idx="1"><c:v>46024</c:v></c:pt>"#;
+        let doc = parse(&date_axis_test_xml("", &axis, points));
+        let forms = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
+            .expect("a chart")
+            .columns
+            .axis_forms;
+        (
+            forms.category_rotation,
+            forms.category_label_flow,
+            forms.category_label_offset,
+        )
+    };
+    for (body, rotation, flow) in [
+        (
+            r#"<a:bodyPr rot="0" vert="eaVert"/>"#,
+            CategoryRotation::Stacked,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="vert"/>"#,
+            CategoryRotation::Downward,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="vert270"/>"#,
+            CategoryRotation::Vertical,
+            true,
+        ),
+        (
+            r#"<a:bodyPr rot="5400000" vert="horz"/>"#,
+            CategoryRotation::Downward,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="-5400000"/>"#,
+            CategoryRotation::Vertical,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="0" vert="wordArtVert"/>"#,
+            CategoryRotation::Upright,
+            false,
+        ),
+        (
+            r#"<a:bodyPr rot="-60000000" vert="eaVert"/>"#,
+            CategoryRotation::Auto,
+            false,
+        ),
+        (
+            r#"<a:bodyPr vert="eaVert"/>"#,
+            CategoryRotation::Auto,
+            false,
+        ),
+    ] {
+        assert_eq!(read(body, ""), (rotation, flow, None), "{body}");
+    }
+    let offset = |written: &str| read("<a:bodyPr/>", written).2;
+    assert_eq!(offset(r#"<c:lblOffset val="800"/>"#), Some(800));
+    assert_eq!(offset(r#"<c:lblOffset val="1001"/>"#), None);
+}

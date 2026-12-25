@@ -10143,12 +10143,20 @@ fn shapes_and_paints_multiface_chart_text_continuously_upright_and_turned() {
     let make = || ChartText {
         runs: vec![
             ChartTextRun {
+                cell: super::labels::TextHeights {
+                    top: points(9),
+                    descent: points(2),
+                },
                 font: FontId::from_index(1),
                 size: points(9),
                 glyphs: vec![(10, "A".into())],
                 advances: vec![points(6)],
             },
             ChartTextRun {
+                cell: super::labels::TextHeights {
+                    top: points(9),
+                    descent: points(2),
+                },
                 font: FontId::from_index(2),
                 size: points(9),
                 glyphs: vec![(20, "\u{4E2D}".into())],
@@ -10216,6 +10224,10 @@ fn chart_text_at_45_degrees_shows_no_text_and_quarter_turns_keep_it() {
 
     let make = || ChartText {
         runs: vec![ChartTextRun {
+            cell: super::labels::TextHeights {
+                top: points(9),
+                descent: points(2),
+            },
             font: FontId::from_index(1),
             size: points(9),
             glyphs: vec![(10, "A".into()), (11, "b".into())],
@@ -15402,6 +15414,78 @@ fn breaks_long_names_beside_the_plot_area_at_a_third_of_the_frame() {
             let whole = layout.side_names(&chart, lines, wide).unwrap();
             assert_eq!(whole.most_lines(), 1);
             assert_eq!(whole.further_lines(lines), Some(Length::ZERO));
+        },
+    );
+}
+
+#[test]
+fn draws_downward_category_labels_from_the_axis_and_moves_them_by_their_offset() {
+    use crate::chart::CategoryRotation;
+    use f_office_paint::Item;
+
+    let frame = test_frame();
+    let plot = Edges {
+        left: points(43),
+        top: points(15),
+        right: points(414),
+        bottom: points(166),
+    };
+    let mut upward = manual_category_columns(true, "0.60", &["Harbour", "Quay", "Mill", "Weir"]);
+    upward.axis_forms.category_rotation = CategoryRotation::Vertical;
+    let mut downward = upward.clone();
+    downward.axis_forms.category_rotation = CategoryRotation::Downward;
+    let mut far = downward.clone();
+    far.axis_forms.category_label_offset = Some(300);
+
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&upward).unwrap();
+            let mut first = |chart: &Columns| {
+                let items = layout
+                    .category_labels(chart, (plot, plot.bottom, frame, false), lines)
+                    .unwrap();
+                match items.into_iter().next() {
+                    Some(Item::Glyphs(run)) => (run.turn, run.glyphs[0].x, run.glyphs[0].y),
+                    other => panic!("no glyphs: {other:?}"),
+                }
+            };
+            let (up_turn, up_x, _) = first(&upward);
+            let (down_turn, down_x, down_y) = first(&downward);
+            let (_, far_x, far_y) = first(&far);
+            assert_eq!(up_turn, Some(super::categories::UPWARD));
+            assert_eq!(down_turn, Some(super::categories::DOWNWARD));
+            let middle = plot.left + (plot.right - plot.left).div_toward_zero(8);
+            assert_eq!(up_x - middle, middle - down_x);
+            assert_eq!(down_y, plot.bottom + lines.category_start().unwrap());
+            let step = lines.line.div_toward_zero(4).max(points(3));
+            assert_eq!((far_x, far_y), (down_x, down_y + step * 2));
+        },
+    );
+}
+
+#[test]
+fn leaves_room_at_the_right_for_labels_that_their_flow_turns() {
+    use crate::chart::CategoryRotation;
+
+    let names = ["Mill", "Quay", "Weir", "Harbour office and stores"];
+    let mut chart = manual_category_columns(true, "0.60", &names);
+    chart.plot_place = PlotPlace::Automatic;
+    chart.axis_forms.category_rotation = CategoryRotation::Downward;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&chart).unwrap();
+            let mut overhang = |chart: &Columns| {
+                layout
+                    .below_form(chart, points(200), test_frame())
+                    .unwrap()
+                    .right_overhang(points(50), lines, false)
+                    .unwrap()
+            };
+            assert_eq!(overhang(&chart), Length::ZERO);
+            chart.axis_forms.category_label_flow = true;
+            assert!(overhang(&chart) > points(25));
         },
     );
 }
