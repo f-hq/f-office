@@ -6401,21 +6401,8 @@ impl<'a> Shaper<'a> {
             Some(least) => self.reaching_vertical_variant(&base_face, base, first, least)?,
         };
         if variant == base || variant == glyph.id {
-            if display
-                && self.settings.uses_whole_dot_math_axis()
-                && let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id)
-            {
-                let by = self.settings.math_axis_shift(
-                    base_face.size,
-                    (i64::from(v_low), i64::from(v_high)),
-                    em,
-                );
-                let op_y = self.settings.dot.snap(base_face.rise + by);
-                if op_y != old_face.rise {
-                    let mut drawn = old_face;
-                    drawn.rise = op_y;
-                    self.draw_variant(glyph, (old_face, drawn), glyph.id);
-                }
+            if display {
+                self.center_ungrown_display_nary(glyph, (old_face, base_face), em);
             }
             return None;
         }
@@ -6424,19 +6411,7 @@ impl<'a> Shaper<'a> {
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        let by = self.settings.math_axis_shift(
-            base_face.size,
-            (i64::from(v_low), i64::from(v_high)),
-            em,
-        );
-        // Under Word for Windows' whole-dot axis centering, the grown operator stands with its
-        // whole-dot box centered on the axis (larger half below), while its ink room stays at the
-        // operator's unshifted baseline.
-        let op_y = if self.settings.uses_whole_dot_math_axis() {
-            self.settings.dot.snap(base_face.rise + by)
-        } else {
-            base_y
-        };
+        let op_y = self.nary_operator_y(base_face, (v_low, v_high), em, base_y);
         drawn.rise = op_y;
         drawn.raised = base_face.rise;
         drawn.math.room = MathRoom::Ink { leading };
@@ -6454,6 +6429,49 @@ impl<'a> Shaper<'a> {
             sub_drop: base_face.scale(i64::from(limits.subscript_baseline_drop_min)),
             italic_correction,
         })
+    }
+
+    fn center_ungrown_display_nary(
+        &mut self,
+        glyph: &mut Glyph,
+        (old_face, base_face): (Face, Face),
+        em: i64,
+    ) {
+        if !self.settings.uses_whole_dot_math_axis() {
+            return;
+        }
+        let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id) else {
+            return;
+        };
+        let by = self.settings.math_axis_shift(
+            base_face.size,
+            (i64::from(v_low), i64::from(v_high)),
+            em,
+        );
+        let op_y = self.settings.dot.snap(base_face.rise + by);
+        if op_y != old_face.rise {
+            let mut drawn = old_face;
+            drawn.rise = op_y;
+            self.draw_variant(glyph, (old_face, drawn), glyph.id);
+        }
+    }
+
+    fn nary_operator_y(
+        &self,
+        base_face: Face,
+        (v_low, v_high): (i32, i32),
+        em: i64,
+        base_y: Length,
+    ) -> Length {
+        if !self.settings.uses_whole_dot_math_axis() {
+            return base_y;
+        }
+        let by = self.settings.math_axis_shift(
+            base_face.size,
+            (i64::from(v_low), i64::from(v_high)),
+            em,
+        );
+        self.settings.dot.snap(base_face.rise + by)
     }
 
     /// Smallest vertical variant of `base`, from `first` on when it is given, whose ink at
