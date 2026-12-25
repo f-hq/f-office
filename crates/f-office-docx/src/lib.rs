@@ -320,6 +320,12 @@ pub trait Fonts {
         let _ = (font, glyph);
         None
     }
+    /// Returns the advance height of a glyph in font units (`vmtx`), when the font carries
+    /// vertical metrics; else nothing.
+    fn vertical_advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        let _ = (font, glyph);
+        None
+    }
     /// Returns the vertical alternate of a glyph, the glyph that the font's `vert` feature puts
     /// in its place in a vertical line, when the font gives one; else nothing.
     fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {

@@ -9,6 +9,7 @@ use super::labels::ChartText;
 use crate::character_class::CharacterClass;
 use crate::chart::{CategoryRotation, Columns};
 use crate::layout::{Layout, decisions};
+use crate::props::RunProps;
 
 /// How the East Asian letters of a label that reads downward stand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,9 +42,38 @@ impl DownwardLetters {
 }
 
 impl Layout<'_> {
+    /// The text of a category label of `chart` in the look `props`, with the advances that its
+    /// letters take along its line: an upright letter of a label that reads downward takes the
+    /// advance height of its glyph, where the face has one.
+    pub(super) fn category_text(
+        &mut self,
+        chart: &Columns,
+        props: &RunProps,
+        text: &str,
+    ) -> Option<ChartText> {
+        let mut shaped = self.chart_text(props, text)?;
+        let Some(letters) = DownwardLetters::of(chart) else {
+            return Some(shaped);
+        };
+        let fonts = self.shaper.fonts();
+        for run in &mut shaped.runs {
+            for ((id, shown), advance) in run.glyphs.iter().zip(&mut run.advances) {
+                let heights = fonts.vertical_advance(run.font, *id);
+                let widths = fonts.advance(run.font, *id).filter(|width| *width > 0);
+                if let (true, Some(height), Some(width)) = (letters.stands(shown), heights, widths)
+                {
+                    *advance = advance
+                        .checked_mul(i64::from(height))?
+                        .div_toward_zero(i64::from(width));
+                }
+            }
+        }
+        Some(shaped)
+    }
+
     /// Appends the items of the line `text` that reads downward from `(x, y)`, `x` its turned
     /// baseline and `y` its start, in `color` with its letters as `letters` says. An upright
-    /// letter takes its advance along the line, its left side the face's win descent left of the
+    /// letter takes its advance height along the line ([`Self::category_text`]), its left side the face's win descent left of the
     /// turned baseline and its own baseline the face's win top below its place.
     pub(super) fn push_downward_items(
         &self,

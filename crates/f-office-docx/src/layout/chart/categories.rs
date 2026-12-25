@@ -610,13 +610,15 @@ impl Layout<'_> {
             }
             let WrapOutcome::Lines(mut wrapped) =
                 wrap_text(name, cap, WrapRules::VERTICAL_CATEGORY, |text| {
-                    self.chart_text(&props, text).map(|shaped| shaped.width())
+                    self.category_text(chart, &props, text)
+                        .map(|shaped| shaped.width())
                 })?
             else {
                 return None;
             };
             truncate_with_ellipsis(&mut wrapped, max_lines, cap, |text| {
-                self.chart_text(&props, text).map(|shaped| shaped.width())
+                self.category_text(chart, &props, text)
+                    .map(|shaped| shaped.width())
             })?;
             widest = widest.max(wrapped.widest);
             rows.push(wrapped);
@@ -859,7 +861,7 @@ impl Layout<'_> {
             widths.push(if idx % step != 0 || name.is_empty() {
                 Length::ZERO
             } else {
-                self.chart_text(&props, name)?.width()
+                self.category_text(chart, &props, name)?.width()
             });
         }
         Some(widths)
@@ -1293,7 +1295,7 @@ impl Layout<'_> {
         color: Rgb,
         (middle, bottom, lines): (Length, Length, LabelLines),
     ) -> Option<Vec<Item>> {
-        let shaped = self.chart_text(&category_props(chart, chart.label_size), name)?;
+        let shaped = self.category_text(chart, &category_props(chart, chart.label_size), name)?;
         let half = lines.line.div_toward_zero(2);
         if let Some(letters) = DownwardLetters::of(chart) {
             let start = (
@@ -1337,9 +1339,9 @@ impl Layout<'_> {
         let top = bottom + lines.category_start()?;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
-            let shaped = self.chart_text(&props, text)?;
+            let shaped = self.category_text(chart, &props, text)?;
             let pre_width = match text.strip_suffix('\u{2026}') {
-                Some(bare) if !bare.is_empty() => self.chart_text(&props, bare)?.width(),
+                Some(bare) if !bare.is_empty() => self.category_text(chart, &props, bare)?.width(),
                 Some(_) => Length::ZERO,
                 None => shaped.width(),
             };

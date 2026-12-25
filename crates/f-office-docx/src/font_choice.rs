@@ -259,6 +259,13 @@ impl Fonts for FontChoice<'_> {
             .flatten()
     }
 
+    fn vertical_advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.vertical_advance(font, glyph))
+            .flatten()
+    }
+
     fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {
         self.symbol_face(font)
             .is_none()
