@@ -31,17 +31,16 @@ use crate::params::{
     CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS, CHART_BOTTOM,
     CHART_BOTTOM_PER_SIZE, CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT,
     CHART_DATA_TABLE_MANUAL_LEFT, CHART_DELETED_AXIS_LINES, CHART_LABEL_OFFSET_LEAST,
-    CHART_LABEL_OFFSET_PARTS, CHART_LEGEND_ROW_PAD, CHART_LINES_BAND_ASCENT_PARTS,
-    CHART_LINES_BOTTOM, CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE,
-    CHART_LINES_LABEL_START, CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM,
-    CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP,
-    CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
-    CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
-    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST,
-    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
-    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
-    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
-    MAX_CHART_MINOR_GRIDLINES,
+    CHART_LABEL_OFFSET_PARTS, CHART_LINES_BAND_ASCENT_PARTS, CHART_LINES_BOTTOM,
+    CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE, CHART_LINES_LABEL_START,
+    CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP,
+    CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP,
+    CHART_LINES_VALUE_BASELINE_DESCENTS, CHART_LINES_VALUE_BASELINE_PARTS,
+    CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_SCATTER_CROSS_BETWEEN_TENTHS,
+    CHART_SIDE_LEGEND_BESIDE, CHART_SIDE_LEGEND_WIDEST, CHART_STYLE_LINE_STYLES,
+    CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP,
+    CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP,
+    CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -855,14 +854,16 @@ fn hangs_inside(chart: &Columns) -> bool {
 /// The bottom of the plot area `plot` in `frame` whose category labels hang from the category
 /// axis inside it, where the same labels below the plot area would put its bottom at `full`. With
 /// the part `r` of the plot area below the axis, and distances from the frame's bottom, Word
-/// puts the bottom at `p + (full - p - r × h) / (1 - r)`, `p` [`CHART_LEGEND_ROW_PAD`] and `h`
-/// the frame's height below the plot area's top, but never lower than without the labels.
+/// puts the bottom at `p + (full - p - r × h) / (1 - r)`, `h` the frame's height below the plot
+/// area's top and `p` the untitled `edge` of the plot area ([`SideLines::untitled_edge`]) less
+/// [`CHART_LINES_UNTITLED_LABEL_TOP`], but never lower than without the labels.
 fn bottom_for_inner_labels(
     axis: &ValueAxis,
     plot: Edges<Length>,
-    full: Length,
+    (full, edge): (Length, Length),
     frame: Edges<Length>,
 ) -> Option<Length> {
+    let pad = edge - CHART_LINES_UNTITLED_LABEL_TOP;
     let height = plot.bottom - plot.top;
     let depth = plot.bottom - axis.along((plot.bottom, plot.top), axis.crossing)?;
     let above = height - depth;
@@ -872,10 +873,10 @@ fn bottom_for_inner_labels(
     let taken = (frame.bottom - plot.top)
         .checked_mul(depth.units())?
         .checked_div_round(height.units())?;
-    let beyond = (frame.bottom - full - CHART_LEGEND_ROW_PAD - taken)
+    let beyond = (frame.bottom - full - pad - taken)
         .checked_mul(height.units())?
         .checked_div_round(above.units())?;
-    Some((plot.bottom).min(frame.bottom - CHART_LEGEND_ROW_PAD - beyond))
+    Some((plot.bottom).min(frame.bottom - pad - beyond))
 }
 
 /// Whether a vertical 2-D chart's category labels stand above `plot.top` (`catAx crosses="max"`
@@ -3586,7 +3587,9 @@ impl Layout<'_> {
             self.apply_top_category_room(chart, right_room.is_some(), frame, &mut plot)?;
         } else if below == BelowLines::Drawn && !labels_below && hangs_inside(chart) {
             let full = self.label_plot(chart, (left_widest, right_room), (true, below), frame)?;
-            plot.bottom = bottom_for_inner_labels(axis, plot, full.bottom, frame)?;
+            let lines = self.label_lines(chart)?;
+            let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
+            plot.bottom = bottom_for_inner_labels(axis, plot, (full.bottom, edge), frame)?;
         }
         Some(plot)
     }
