@@ -1525,13 +1525,31 @@ fn reads_no_line_of_text_from_a_shape_of_another_type() {
     assert_eq!(floating.text_path, None);
 }
 
+/// The formulas of the slant shape types: the adjust value, and the height less it.
+const SLANT_FORMULAS: &[&str] = &["val #0", "sum 21600 0 #0"];
+
+/// A shape type with its text path on: the type, the default adjust value and the path of
+/// `(spt, adj, path)`, the formulas `formulas` and the attributes `handle` of its one handle.
+fn text_path_shape_type(
+    (spt, adj, path): (u16, u32, &str),
+    formulas: &[&str],
+    handle: &str,
+) -> String {
+    let formulas: String = formulas
+        .iter()
+        .map(|eqn| format!(r#"<v:f eqn="{eqn}"/>"#))
+        .collect();
+    format!(
+        r##"<v:shapetype id="_x0000_t{spt}" coordsize="21600,21600" o:spt="{spt}" adj="{adj}" path="{path}"><v:formulas>{formulas}</v:formulas><v:path textpathok="t"/><v:textpath on="t" fitshape="t"/><v:handles><v:h {handle}/></v:handles></v:shapetype>"##
+    )
+}
+
 #[test]
 fn reads_the_rails_and_looks_of_wordart_from_its_shape_type_and_text_path() {
-    let shape_type = concat!(
-        r#"<v:shapetype id="_x0000_t172" coordsize="21600,21600" o:spt="172" adj="12000" path="m0@0l21600,m,21600l21600@1e">"#,
-        r#"<v:formulas><v:f eqn="val #0"/><v:f eqn="sum 21600 0 #0"/></v:formulas>"#,
-        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
-        r##"<v:handles><v:h position="topLeft,#0" yrange="0,15429"/></v:handles></v:shapetype>"##,
+    let shape_type = text_path_shape_type(
+        (172, 12_000, "m0@0l21600,m,21600l21600@1e"),
+        SLANT_FORMULAS,
+        r##"position="topLeft,#0" yrange="0,15429""##,
     );
     let doc = parse(&format!(
         r##"{shape_type}<v:shape type="#_x0000_t172" adj="20000" style="position:absolute;width:216pt;height:216pt" fillcolor="black" strokecolor="red" strokeweight="2pt"><v:textpath style="font-family:&quot;Arial Black&quot;;font-weight:bold;font-style:italic;v-text-kern:t;v-text-align:letter-justify" trim="t" string="A&#xA;B"/></v:shape>"##
@@ -1574,11 +1592,10 @@ fn reads_the_rails_and_looks_of_wordart_from_its_shape_type_and_text_path() {
 
 #[test]
 fn reads_the_rails_of_slant_down_held_by_its_handle() {
-    let shape_type = concat!(
-        r#"<v:shapetype id="_x0000_t173" coordsize="21600,21600" o:spt="173" adj="9600" path="m,l21600@1m,@0l21600,21600e">"#,
-        r#"<v:formulas><v:f eqn="val #0"/><v:f eqn="sum 21600 0 #0"/></v:formulas>"#,
-        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
-        r##"<v:handles><v:h position="topLeft,#0" yrange="6171,21600"/></v:handles></v:shapetype>"##,
+    let shape_type = text_path_shape_type(
+        (173, 9_600, "m,l21600@1m,@0l21600,21600e"),
+        SLANT_FORMULAS,
+        r##"position="topLeft,#0" yrange="6171,21600""##,
     );
     let rails = |adjust: &str| {
         let doc = parse(&format!(
@@ -1603,13 +1620,20 @@ fn reads_the_rails_of_slant_down_held_by_its_handle() {
 
 #[test]
 fn reads_the_rails_of_plain_text_from_its_formulas_and_handle() {
-    let shape_type = concat!(
-        r#"<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">"#,
-        r#"<v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/>"#,
-        r#"<v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/>"#,
-        r#"<v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/></v:formulas>"#,
-        r#"<v:path textpathok="t"/><v:textpath on="t" fitshape="t"/>"#,
-        r##"<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles></v:shapetype>"##,
+    let shape_type = text_path_shape_type(
+        (136, 10_800, "m@7,l@8,m@5,21600l@6,21600e"),
+        &[
+            "sum #0 0 10800",
+            "prod #0 2 1",
+            "sum 21600 0 @1",
+            "sum 0 0 @2",
+            "sum 21600 0 @3",
+            "if @0 @3 0",
+            "if @0 21600 @1",
+            "if @0 0 @2",
+            "if @0 @4 21600",
+        ],
+        r##"position="#0,bottomRight" xrange="6629,14971""##,
     );
     let rails = |adjust: &str, text_path: &str| {
         let doc = parse(&format!(
