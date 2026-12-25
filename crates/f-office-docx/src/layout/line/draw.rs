@@ -253,19 +253,10 @@ impl Layout<'_> {
     }
 
     /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, a
-    /// space of it, or a glyph of other text.
+    /// space of it, normal text (`m:nor`) inside an equation, or other text outside an equation.
     fn drawn_kind(&self, glyph: &crate::text::Glyph) -> DrawnBefore {
         let math = self.shaper.faces().get(glyph.face).map(|face| face.math);
-        match (
-            math.is_some_and(crate::text::MathFace::is_equation),
-            math.is_some_and(|m| m.outer != crate::props::EquationOuter::Outside),
-            glyph.ch.is_whitespace(),
-        ) {
-            (true, _, true) => DrawnBefore::EquationSpace,
-            (true, _, false) => DrawnBefore::Equation,
-            (false, true, _) => DrawnBefore::NormalMath,
-            (false, false, _) => DrawnBefore::Text,
-        }
+        DrawnBefore::of(math, glyph.ch.is_whitespace())
     }
 
     /// Ends the equation that the steps go across as one piece of whole dots
@@ -5245,6 +5236,23 @@ enum DrawnBefore {
     EquationSpace,
 }
 
+impl DrawnBefore {
+    /// Classifies a glyph for the steps around an equation from its face's math metadata and
+    /// whether it is whitespace.
+    fn of(math: Option<crate::text::MathFace>, whitespace: bool) -> Self {
+        match (
+            math.is_some_and(crate::text::MathFace::is_equation),
+            math.is_some_and(|m| m.outer != crate::props::EquationOuter::Outside),
+            whitespace,
+        ) {
+            (true, _, true) => Self::EquationSpace,
+            (true, _, false) => Self::Equation,
+            (false, true, _) => Self::NormalMath,
+            (false, false, _) => Self::Text,
+        }
+    }
+}
+
 impl EdgeGlyphs {
     /// The state for the line `line` drawn from `origin`, with the text after its tabs to right
     /// and center stops `tabs`.
@@ -8889,6 +8897,49 @@ mod tests {
                 g: 202,
                 b: 172
             }
+        );
+    }
+
+    #[test]
+    fn drawn_before_distinguishes_normal_math_from_outside_text() {
+        use super::DrawnBefore;
+        use crate::props::EquationOuter;
+        use crate::text::{MathFace, MathRole};
+
+        let outside = MathFace {
+            role: MathRole::Plain,
+            outer: EquationOuter::Outside,
+            ..MathFace::default()
+        };
+        let normal_math = MathFace {
+            role: MathRole::Plain,
+            outer: EquationOuter::Inside,
+            ..MathFace::default()
+        };
+        let equation = MathFace {
+            role: MathRole::Equation,
+            outer: EquationOuter::Inside,
+            ..MathFace::default()
+        };
+
+        assert_eq!(DrawnBefore::of(None, false), DrawnBefore::Text);
+        assert_eq!(DrawnBefore::of(Some(outside), false), DrawnBefore::Text);
+        assert_eq!(DrawnBefore::of(Some(outside), true), DrawnBefore::Text);
+        assert_eq!(
+            DrawnBefore::of(Some(normal_math), false),
+            DrawnBefore::NormalMath
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(normal_math), true),
+            DrawnBefore::NormalMath
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(equation), false),
+            DrawnBefore::Equation
+        );
+        assert_eq!(
+            DrawnBefore::of(Some(equation), true),
+            DrawnBefore::EquationSpace
         );
     }
 }
