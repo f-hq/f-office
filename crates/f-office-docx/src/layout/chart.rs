@@ -3454,7 +3454,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Length> {
         let one_line = self.font_line_plot_in(chart, axes, frame, BelowLines::One)?;
-        Some(one_line.bottom - one_line.top + self.uncounted_title_room(chart)?)
+        Some(one_line.bottom - one_line.top + self.uncounted_title_room(chart, frame)?)
     }
 
     /// The most major units of the primary value axis `axis` in `frame` ([`Self::roomed_axis`]):
@@ -3516,7 +3516,7 @@ impl Layout<'_> {
             let gap = self.value_lines(chart)?.label_gap()?;
             plot.right = plot.right + widest + gap + CHART_LINES_LABEL_START - CHART_PLOT_RIGHT;
         }
-        plot.right += self.secondary_axis_title_room(chart)?;
+        plot.right += self.secondary_axis_title_room(chart, frame)?;
         Some(plot)
     }
 
@@ -3687,8 +3687,8 @@ impl Layout<'_> {
             );
         }
         let title_room = self.title_room(chart, sides, frame)?;
-        let (value_title, category_title) = self.axis_title_rooms(chart)?;
-        let right_title = self.secondary_axis_title_room(chart)?;
+        let (value_title, category_title) = self.axis_title_rooms(chart, frame)?;
+        let right_title = self.secondary_axis_title_room(chart, frame)?;
         let left = labels.map_or(frame.left + CHART_PLOT_RIGHT, |labels| {
             frame.left + CHART_LINES_LABEL_START + labels
         }) + value_title;
@@ -3919,7 +3919,7 @@ impl Layout<'_> {
         let lines = self.label_lines(chart)?;
         let sides = self.plot_side_lines(chart, lines)?;
         let mut top = self.title_room(chart, sides, frame)?;
-        let (_, category_title) = self.axis_title_rooms(chart)?;
+        let (_, category_title) = self.axis_title_rooms(chart, frame)?;
         let mut bottom = sides.untitled_edge() + category_title;
         if let Some(place) = chart.legend.filter(|_| chart.legend_reserves_room()) {
             let legend = self.legend_lines(chart)?;
@@ -6113,8 +6113,10 @@ fn value_axis_looks(
     if let Some(sec) = chart.secondary_axis.as_deref() {
         let props = styled_props(&sec.font, sec.label_size, sec.style);
         written_looks((&props, &sec.format), values, each);
-        let sec_title = sec.title.as_ref().map(|title| &title.title);
-        for title in [sec_title, sec.unit_label.as_deref()].into_iter().flatten() {
+        for title in [sec.title.as_ref(), sec.unit_label.as_deref()]
+            .into_iter()
+            .flatten()
+        {
             title::axis_title_looks(title, each);
         }
     }
@@ -6278,6 +6280,7 @@ pub(super) fn tick_span(
 }
 
 mod areas;
+mod axis_title;
 mod bars;
 mod best_fit;
 mod bubble;

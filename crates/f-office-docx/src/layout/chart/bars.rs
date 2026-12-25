@@ -644,7 +644,7 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
-            let (left_title, _) = self.axis_title_rooms(chart)?;
+            let (left_title, _) = self.axis_title_rooms(chart, frame)?;
             let half = (frame.right - frame.left - side_legend - left_title).div_toward_zero(2);
             let inset = if chart.axis_forms.value_labels.absent() {
                 CHART_PLOT_RIGHT

@@ -1444,6 +1444,12 @@ pub const CHART_TITLE_LINE_SHARE: i64 = 800;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_TITLE_LINE_INSET: Length = point_parts(600, PERCENT);
+/// The share of the chart's width or height that a line of an axis title takes at most where it
+/// runs across its side of the plot area, less the insets of the title's box: 0.2.
+///
+/// - unit: thousandths of the chart's length
+/// - status: measured
+pub const CHART_AXIS_TITLE_ACROSS_SHARE: i64 = 200;
 /// The part of a scatter chart's frame width that its x axis' units leave: 22 pt. The x axis
 /// takes at most as many units as the rest of the width holds at
 /// [`CHART_SCATTER_ZERO_SPACING`].

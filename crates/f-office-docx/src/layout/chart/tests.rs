@@ -2010,6 +2010,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             complex: ComplexText {
                 font: Some(FontRef::Name(TALL.family.to_owned())),
                 lang: None,
+                breaks_as: None,
             },
             bold: false,
             italic: false,
@@ -2422,6 +2423,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
                 )],
             ),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         })),
@@ -2435,6 +2437,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
                 ],
             ),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         })),
@@ -2455,7 +2458,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
                 .unwrap();
             assert_eq!(block, h18 + h10);
             assert_eq!(layout.chart_title(&styled_title, frame).unwrap().len(), 4);
-            let (left_room, bottom_room) = layout.axis_title_rooms(&chart).unwrap();
+            let (left_room, bottom_room) = layout.axis_title_rooms(&chart, frame).unwrap();
             assert!(left_room > h10);
             assert!(bottom_room > layout.chart_line(&chart, half_points(24)).unwrap());
         },
@@ -4550,6 +4553,7 @@ fn axis_title_charts() -> (Columns, Columns, Columns) {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         }))
@@ -4627,8 +4631,8 @@ fn takes_the_room_of_axis_titles_from_the_plot_area() {
             (room, room)
         );
         assert_eq!((after.top, after.right), (before.top, before.right));
-        // A title longer than its side of the plot area is not drawn.
-        assert_eq!(long_items, None);
+        // A title longer than its part of the chart breaks and is drawn.
+        assert!(long_items.is_some());
     }
     // The single line of the face with a gap holds an external leading of 100 units at 10 pt
     // beyond its win line, and the room takes it.
@@ -4732,6 +4736,7 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay: false,
         }))
@@ -5112,6 +5117,7 @@ fn holds_automatic_axis_titles_inside_the_frame_beside_a_manual_plot_area() {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along: crate::chart::TitleAlong::Middle,
             overlay: false,
         }))
@@ -5191,6 +5197,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
                 styled_lines: None,
             },
             corner: Some(c),
+            turn: None,
             along: crate::chart::TitleAlong::Middle,
             overlay: false,
         }))
@@ -6878,7 +6885,11 @@ fn assert_uncounted_title_rooms(
         }),
         ..normal.clone()
     };
-    let mut left_out = |chart| layout.uncounted_title_room(chart).unwrap();
+    let mut left_out = |chart| {
+        layout
+            .uncounted_title_room(chart, axis_title_frame())
+            .unwrap()
+    };
     let insets = crate::params::CHART_TITLE_CORNER_TOP * 2;
     assert_eq!(left_out(overlaid), Length::ZERO);
     assert_eq!(
@@ -6921,6 +6932,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
             size: half_points(20),
             text: title_text("Axis"),
             corner: None,
+            turn: None,
             along: TitleAlong::Middle,
             overlay,
         }))
@@ -6965,8 +6977,8 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
             let u_top = layout.title_room(&untitled, sides, frame).unwrap();
             let o_top = layout.title_room(&overlaid, sides, frame).unwrap();
             let n_top = layout.title_room(&normal, sides, frame).unwrap();
-            let o_ax = layout.axis_title_rooms(&overlaid).unwrap();
-            let n_ax = layout.axis_title_rooms(&normal).unwrap();
+            let o_ax = layout.axis_title_rooms(&overlaid, frame).unwrap();
+            let n_ax = layout.axis_title_rooms(&normal, frame).unwrap();
             assert_uncounted_title_rooms(layout, (&overlaid, &normal), n_ax.1);
             let o_drawn = layout
                 .chart_title(overlaid.title.as_ref().unwrap(), frame)
@@ -8598,7 +8610,7 @@ fn places_top_right_and_overlaid_legends() {
 
 fn combo_with_secondary_title(
     legend: Option<LegendPlace>,
-    title: Option<crate::chart::SecondaryAxisTitle>,
+    title: Option<crate::chart::AxisTitle>,
 ) -> Columns {
     let mut chart = Columns::plain(
         vec![
@@ -8654,26 +8666,29 @@ fn secondary_title(
     lines: &[&str],
     upward: bool,
     corner: Option<crate::chart::LayoutCorner>,
-) -> crate::chart::SecondaryAxisTitle {
-    crate::chart::SecondaryAxisTitle {
-        title: crate::chart::AxisTitle {
-            size: half_points(20),
-            text: crate::chart::TitleText {
-                kern: 0,
-                lines: lines.iter().map(|s| (*s).into()).collect(),
-                font: FontRef::Name("Calibri".into()),
-                complex: crate::chart::ComplexText::default(),
-                bold: false,
-                italic: false,
-                caps: crate::chart::TextCaps::None,
-                fill: None,
-                styled_lines: None,
-            },
-            corner,
-            along: crate::chart::TitleAlong::Middle,
-            overlay: false,
+) -> crate::chart::AxisTitle {
+    use crate::chart::AxisTitleTurn;
+    crate::chart::AxisTitle {
+        size: half_points(20),
+        text: crate::chart::TitleText {
+            kern: 0,
+            lines: lines.iter().map(|s| (*s).into()).collect(),
+            font: FontRef::Name("Calibri".into()),
+            complex: crate::chart::ComplexText::default(),
+            bold: false,
+            italic: false,
+            caps: crate::chart::TextCaps::None,
+            fill: None,
+            styled_lines: None,
         },
-        upward,
+        corner,
+        turn: Some(if upward {
+            AxisTitleTurn::Upward
+        } else {
+            AxisTitleTurn::Downward
+        }),
+        along: crate::chart::TitleAlong::Middle,
+        overlay: false,
     }
 }
 
@@ -10464,6 +10479,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
                     styled_lines: None,
                 },
                 corner: None,
+                turn: None,
                 along: TitleAlong::Middle,
                 overlay: false,
             })),
@@ -10948,6 +10964,7 @@ fn draws_coexisting_primary_and_secondary_display_unit_labels() {
                 styled_lines: None,
             },
             corner: None,
+            turn: None,
             along,
             overlay: false,
         })
@@ -15028,6 +15045,7 @@ fn baseline_axis_title(label: &str, runs: Vec<crate::chart::TitleRun>) -> crate:
         size: half_points(20),
         text: baseline_title_text(&[label], vec![(20, runs)]),
         corner: None,
+        turn: None,
         along: crate::chart::TitleAlong::Middle,
         overlay: false,
     }
@@ -15051,9 +15069,9 @@ fn baseline_secondary_axis(
         ticks: crate::chart::AxisTicks::default(),
         labels_hidden: false,
         display_units: None,
-        title: Some(crate::chart::SecondaryAxisTitle {
-            title,
-            upward: false,
+        title: Some(crate::chart::AxisTitle {
+            turn: Some(crate::chart::AxisTitleTurn::Downward),
+            ..title
         }),
         unit_label: None,
         gridlines: None,
@@ -15365,9 +15383,13 @@ fn reserves_inset_only_room_for_axis_title_without_value_labels() {
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            let (shown_left, _) = layout.axis_title_rooms(&shown).unwrap();
-            let (hidden_left, _) = layout.axis_title_rooms(&hidden).unwrap();
-            let (deleted_left, _) = layout.axis_title_rooms(&deleted).unwrap();
+            let (shown_left, _) = layout.axis_title_rooms(&shown, axis_title_frame()).unwrap();
+            let (hidden_left, _) = layout
+                .axis_title_rooms(&hidden, axis_title_frame())
+                .unwrap();
+            let (deleted_left, _) = layout
+                .axis_title_rooms(&deleted, axis_title_frame())
+                .unwrap();
             let expected_diff =
                 CHART_AXIS_TITLE_GAP - (CHART_TITLE_CORNER_TOP + CHART_TITLE_CORNER_TOP);
             assert_eq!(shown_left - hidden_left, expected_diff);

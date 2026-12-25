@@ -1,4 +1,4 @@
-//! Category labels that read downward: turned 90 degrees clockwise, with their East Asian letters
+//! Category labels and axis titles that read downward: turned 90 degrees clockwise, with their East Asian letters
 //! turned too or upright (`a:bodyPr` with `vert="eaVert"`).
 
 use f_office_paint::{Glyph, GlyphRun, Item, Rgb, Turn};
@@ -51,8 +51,19 @@ impl Layout<'_> {
         props: &RunProps,
         text: &str,
     ) -> Option<ChartText> {
+        self.downward_text(DownwardLetters::of(chart), props, text)
+    }
+
+    /// The text `text` in the look `props` with the advances that its letters take along a line
+    /// that reads downward with its letters as `letters` says, or as they are without it.
+    pub(super) fn downward_text(
+        &mut self,
+        letters: Option<DownwardLetters>,
+        props: &RunProps,
+        text: &str,
+    ) -> Option<ChartText> {
         let mut shaped = self.chart_text(props, text)?;
-        let Some(letters) = DownwardLetters::of(chart) else {
+        let Some(letters) = letters else {
             return Some(shaped);
         };
         let fonts = self.shaper.fonts();

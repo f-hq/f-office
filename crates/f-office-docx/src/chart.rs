@@ -28,7 +28,7 @@ use crate::params::{
     CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX,
     CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
-use crate::props::{FontRef, SmallCapsForm};
+use crate::props::{EastAsianLanguage, FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
 use crate::reader::{PartReader, picture_fill_warning};
 use crate::smartart::Parts;
@@ -601,7 +601,7 @@ pub struct SecondaryValueAxis {
     /// The display units of the secondary axis (`c:dispUnits`), or `None` without them.
     pub display_units: Option<DisplayUnits>,
     /// The title of the secondary right value axis (`c:title`), when drawn.
-    pub title: Option<SecondaryAxisTitle>,
+    pub title: Option<AxisTitle>,
     /// The display unit label of the secondary right value axis (`c:dispUnitsLbl`), when parsed
     /// in a supported form.
     pub unit_label: Option<Box<AxisTitle>>,
@@ -609,16 +609,6 @@ pub struct SecondaryValueAxis {
     pub gridlines: Option<ShapeLook>,
     /// Where the secondary category axis crosses the secondary value axis.
     pub category_crossing: CategoryCrossing,
-}
-
-/// The title of a secondary right value axis (`c:valAx` at `axPos="r"`), with its reading
-/// direction (`upward = true` for `rot="-5400000"` or omitted `rot`, `false` for `rot="5400000"`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SecondaryAxisTitle {
-    /// The resolved title text, size, and optional manual corner.
-    pub title: AxisTitle,
-    /// Whether the title reads upward (`-90°`); `false` reads downward (`+90°`).
-    pub upward: bool,
 }
 
 /// Explicit category-axis label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
@@ -877,11 +867,51 @@ pub struct AxisTitle {
     /// The top-left corner of a manual layout in the edge mode (`c:manualLayout`), or `None` for
     /// the automatic place.
     pub corner: Option<LayoutCorner>,
+    /// How it reads, or `None` when it reads as the title of its side usually does: level below
+    /// the plot area, and upward beside it.
+    pub turn: Option<AxisTitleTurn>,
     /// Where an automatic title stands along its side of the plot area.
     pub along: TitleAlong,
     /// Whether `<c:overlay val="1"/>` (or omitted `<c:overlay>` under `MissingFlags::On`) lays
     /// the axis title over the plot area without reserving plot room.
     pub overlay: bool,
+}
+
+/// How the text of an axis title reads (`rot` and `vert` of `a:bodyPr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisTitleTurn {
+    /// Level.
+    Level,
+    /// Turned a quarter counterclockwise by its rotation.
+    Upward,
+    /// Turned a quarter clockwise by its rotation.
+    Downward,
+    /// Turned a quarter counterclockwise by its flow.
+    FlowUpward,
+    /// Turned a quarter clockwise by its flow.
+    FlowDownward,
+    /// Turned a quarter clockwise by its flow, with its East Asian letters upright.
+    Stacked,
+}
+
+impl AxisTitleTurn {
+    /// Whether the flow of the text turns it, inside a box that stays upright.
+    #[must_use]
+    pub const fn by_flow(self) -> bool {
+        matches!(self, Self::FlowUpward | Self::FlowDownward | Self::Stacked)
+    }
+
+    /// Whether the text reads upward.
+    #[must_use]
+    pub const fn reads_upward(self) -> bool {
+        matches!(self, Self::Upward | Self::FlowUpward)
+    }
+
+    /// Whether the text reads downward.
+    #[must_use]
+    pub const fn reads_downward(self) -> bool {
+        matches!(self, Self::Downward | Self::FlowDownward | Self::Stacked)
+    }
 }
 
 /// Where an automatic title beside the plot area stands along its side.
@@ -3486,13 +3516,17 @@ pub struct TitleText {
 }
 
 /// What the text properties of a chart element's text write of its complex script text: the
-/// face that they name for it (`a:cs`) and the language of the run (`lang` of `a:rPr`).
+/// face that they name for it (`a:cs`) and the language of the run (`lang` of `a:rPr`), and the
+/// script of its East Asian text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ComplexText {
     /// The face that the properties name for complex script text, or `None`.
     pub(crate) font: Option<FontRef>,
     /// The language of the run, or `None` for text without a run, such as a cached text.
     pub(crate) lang: Option<String>,
+    /// The language by which its East Asian letters break: the first East Asian one of the run's
+    /// language and its other language (`altLang`), or `None` for a run that names no language.
+    pub(crate) breaks_as: Option<EastAsianLanguage>,
 }
 
 /// One paragraph (or newline-split line) of a mixed-format chart or axis title.
@@ -4593,6 +4627,7 @@ impl ChartText {
         ComplexText {
             font: self.complex_font(places.iter().find_map(|place| place.complex_font.clone())),
             lang: places.iter().find_map(|place| place.lang.clone()),
+            breaks_as: places.iter().find_map(|place| place.breaks_as),
         }
     }
 }
@@ -4666,13 +4701,9 @@ enum TitleTurn {
     /// No turn: neither `rot` nor `vert`, or `vert="horz"` alone, whose element's default turn
     /// applies.
     Default,
-    /// A quarter turn to read upward (`rot="-5400000"`), with `vert="horz"` or none.
-    Upward,
-    /// A quarter turn to read downward (`rot="5400000"`), with `vert="horz"` or none.
-    Downward,
-    /// No turn (`rot="0"`), with `vert="horz"` or none.
-    Upright,
-    /// Any other turn, vertical text, or a title without rich text.
+    /// The turn that it writes.
+    Written(AxisTitleTurn),
+    /// Any other turn, or a title without rich text.
     Other,
 }
 
@@ -4703,16 +4734,19 @@ impl TitleTurn {
     /// How the text body `body` (`a:bodyPr`) turns its text, `Default` without one.
     fn of_body(doc: &Document, body: Option<NodeId>) -> Self {
         let attribute = |name| body_attribute(doc, body, name);
-        if attribute("vert").is_some_and(|vert| vert != "horz") {
-            return Self::Other;
-        }
-        match attribute("rot").map(f_office_drawingml::integer) {
-            None => Self::Default,
-            Some(Some(TITLE_UPWARD_TURN)) => Self::Upward,
-            Some(Some(TITLE_DOWNWARD_TURN)) => Self::Downward,
-            Some(Some(0)) => Self::Upright,
-            Some(_) => Self::Other,
-        }
+        let rotation = attribute("rot").map(f_office_drawingml::integer);
+        let flow = attribute("vert").filter(|vert| *vert != "horz");
+        let turn = match (rotation, flow) {
+            (None, None) => return Self::Default,
+            (Some(Some(TITLE_UPWARD_TURN)), None) => AxisTitleTurn::Upward,
+            (Some(Some(TITLE_DOWNWARD_TURN)), None) => AxisTitleTurn::Downward,
+            (Some(Some(0)), None) => AxisTitleTurn::Level,
+            (None | Some(Some(0)), Some("vert270")) => AxisTitleTurn::FlowUpward,
+            (None | Some(Some(0)), Some("vert")) => AxisTitleTurn::FlowDownward,
+            (None | Some(Some(0)), Some("eaVert")) => AxisTitleTurn::Stacked,
+            _ => return Self::Other,
+        };
+        Self::Written(turn)
     }
 }
 
@@ -4793,6 +4827,7 @@ fn resolve_styled_lines(
                 complex: ComplexText {
                     font: text.complex_font(run.props.complex_font),
                     lang: run.props.lang,
+                    breaks_as: run.props.breaks_as,
                 },
                 bold: run.props.bold.unwrap_or(default_bold),
                 italic: run.props.italic.unwrap_or(false),
@@ -4836,6 +4871,8 @@ struct TitleProps {
     complex_font: Option<FontRef>,
     /// The language of the run (`lang`).
     lang: Option<String>,
+    /// The language by which its East Asian letters break (`lang`, `altLang`).
+    breaks_as: Option<EastAsianLanguage>,
     /// The fill (`a:solidFill`).
     fill: Option<DrawColor>,
     /// The smallest kerned size (`kern`), as [`PartReader::kerned_size`] reads it.
@@ -4872,6 +4909,11 @@ impl TitleProps {
                 .and_then(|complex| doc.attribute(complex, None, "typeface"))
                 .map(FontRef::of_typeface),
             lang: doc.attribute(props, None, "lang").map(str::to_owned),
+            breaks_as: ["lang", "altLang"]
+                .into_iter()
+                .filter_map(|name| doc.attribute(props, None, name))
+                .map(EastAsianLanguage::of)
+                .reduce(|own, other| if own.script().is_some() { own } else { other }),
             fill: doc
                 .child(props, A, "solidFill")
                 .and_then(|solid| DrawColor::read(doc, solid, warnings)),
@@ -4894,6 +4936,7 @@ impl TitleProps {
             font: self.font.or_else(|| fallback.font.clone()),
             complex_font: self.complex_font.or_else(|| fallback.complex_font.clone()),
             lang: self.lang.or_else(|| fallback.lang.clone()),
+            breaks_as: self.breaks_as.or(fallback.breaks_as),
             fill: self.fill.or_else(|| fallback.fill.clone()),
             kern: self.kern.or(fallback.kern),
             baseline: self.baseline.or(fallback.baseline),
@@ -4970,7 +5013,7 @@ impl OwnTitle {
     }
 
     /// The title as an axis title that F-Office draws in a chart whose text is `text`, whose
-    /// rich text turns as `turn` or not at all, with the warnings of its fills added to
+    /// rich text turns as one of `turns` or not at all, with the warnings of its fills added to
     /// `warnings`; `None` for a title that it does not draw: one with an unsupported manual
     /// layout or that overlaps the plot area, one without text of its own or whose text it does
     /// not draw ([`OwnText::Undrawn`]), one with no non-empty line, or one turned otherwise. Its
@@ -4980,7 +5023,7 @@ impl OwnTitle {
     /// ([`Self::decided`]).
     fn axis_title(
         self,
-        turn: TitleTurn,
+        turns: &[AxisTitleTurn],
         text: &ChartText,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Option<AxisTitle> {
@@ -4993,9 +5036,11 @@ impl OwnTitle {
             overlay,
             warnings: own,
         } = self;
-        if !(written == TitleTurn::Default || written == turn) {
-            return None;
-        }
+        let turn = match written {
+            TitleTurn::Default => None,
+            TitleTurn::Written(turn) if turns.contains(&turn) => Some(turn),
+            TitleTurn::Written(_) | TitleTurn::Other => return None,
+        };
         let (lines, styled_lines) = match shown {
             OwnText::Lines(lines) => (lines, None),
             OwnText::Styled(raw) => resolve_styled_lines(raw, text, text.size(None)),
@@ -5026,6 +5071,7 @@ impl OwnTitle {
                 complex: text.complex_text(&places),
             },
             corner,
+            turn,
             along: TitleAlong::Middle,
             overlay,
         })
@@ -5041,7 +5087,7 @@ impl OwnTitle {
         text: &ChartText,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Option<AxisTitle> {
-        let title = self.axis_title(TitleTurn::Upward, text, warnings)?;
+        let title = self.axis_title(&[AxisTitleTurn::Upward], text, warnings)?;
         if title.text.lines.len() != 1 {
             return None;
         }
@@ -5057,14 +5103,9 @@ impl OwnTitle {
         self,
         text: &ChartText,
         warnings: &mut Warnings<DrawingMlWarning>,
-    ) -> Option<SecondaryAxisTitle> {
-        let (turn, upward) = match self.turn {
-            TitleTurn::Default | TitleTurn::Upward => (TitleTurn::Upward, true),
-            TitleTurn::Downward => (TitleTurn::Downward, false),
-            TitleTurn::Upright | TitleTurn::Other => return None,
-        };
-        let title = self.axis_title(turn, text, warnings)?;
-        Some(SecondaryAxisTitle { title, upward })
+    ) -> Option<AxisTitle> {
+        let turns = [AxisTitleTurn::Upward, AxisTitleTurn::Downward];
+        self.axis_title(&turns, text, warnings)
     }
 }
 
@@ -8533,7 +8574,7 @@ fn fill_default_color(slot: &mut Option<DrawColor>, fallback: &DrawColor) {
 fn apply_dark_secondary_defaults(secondary: &mut SecondaryValueAxis, fallback: &DrawColor) {
     fill_default_color(&mut secondary.label_fill, fallback);
     if let Some(title) = &mut secondary.title {
-        fill_title_text_default(&mut title.title.text, fallback);
+        fill_title_text_default(&mut title.text, fallback);
     }
     if let Some(label) = &mut secondary.unit_label {
         fill_title_text_default(&mut label.text, fallback);
@@ -8799,11 +8840,10 @@ fn drawn_title(
 /// in a chart whose text is `text`, with the warnings of the drawn titles' fills added to
 /// `warnings`. Where the chart takes axis titles (`titled_group`: a chart of columns or lines
 /// on a target that draws them, [`PlotRules::draws_axis_titles`]), each title in a form that
-/// F-Office draws ([`OwnTitle::axis_title`]) is drawn: the value axis' turned upward and the
-/// category axis' upright. Any other title gives [`AxisTitles::Other`].
+/// F-Office draws ([`OwnTitle::axis_title`]) is drawn, in each turn that it writes. Any other title gives [`AxisTitles::Other`].
 fn axis_titles(
     (category, value): (Option<OwnTitle>, Option<OwnTitle>),
-    (titled_group, swapped): (bool, bool),
+    titled_group: bool,
     text: &ChartText,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> AxisTitles {
@@ -8813,18 +8853,21 @@ fn axis_titles(
     if !titled_group {
         return AxisTitles::Other;
     }
-    let mut drawn = |title: Option<OwnTitle>, turn| match title {
+    let turns = [
+        AxisTitleTurn::Level,
+        AxisTitleTurn::Upward,
+        AxisTitleTurn::Downward,
+        AxisTitleTurn::FlowUpward,
+        AxisTitleTurn::FlowDownward,
+        AxisTitleTurn::Stacked,
+    ];
+    let mut drawn = |title: Option<OwnTitle>| match title {
         None => Some(None),
         Some(title) => title
-            .axis_title(turn, text, warnings)
+            .axis_title(&turns, text, warnings)
             .map(|title| Some(Box::new(title))),
     };
-    let (value_turn, category_turn) = if swapped {
-        (TitleTurn::Upright, TitleTurn::Upward)
-    } else {
-        (TitleTurn::Upward, TitleTurn::Upright)
-    };
-    match (drawn(value, value_turn), drawn(category, category_turn)) {
+    match (drawn(value), drawn(category)) {
         (Some(value), Some(category)) => AxisTitles::Drawn { value, category },
         _ => AxisTitles::Other,
     }
@@ -9931,11 +9974,10 @@ fn drawn_axes(
     let category_font = (cat_font != font).then_some(cat_font);
     let category_complex_font = text.complex_font(category_axis.label_complex_font.clone());
     let titled_group = rules.draws_axis_titles() && supports_axis_titles(group);
-    let swapped = group.is_horizontal_bars();
     let mut warnings = Warnings::new();
     let titles = axis_titles(
         (category_axis.title.take(), value_axis.title.take()),
-        (titled_group, swapped),
+        titled_group,
         text,
         &mut warnings,
     );

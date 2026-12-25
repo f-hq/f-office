@@ -755,6 +755,7 @@ fn shown_rich(lines: &[&str], bold: bool) -> super::TitleText {
         complex: super::ComplexText {
             font: None,
             lang: Some("en-US".to_owned()),
+            breaks_as: Some(crate::props::EastAsianLanguage::NonEastAsian),
         },
         ..shown(lines, bold)
     }
@@ -4196,10 +4197,13 @@ fn draws_axis_titles_of_one_line_at_the_automatic_place_where_the_target_does() 
         Ok(Some([drawn(half_points(20), "Amount", true), None]))
     );
     for (name, title) in [
-        ("upright", axis_title(UPRIGHT_BODY, run, "Amount")),
         (
-            "vertical",
-            axis_title(r#"<a:bodyPr vert="vert"/>"#, run, "Amount"),
+            "another angle",
+            axis_title(r#"<a:bodyPr rot="-2700000"/>"#, run, "Amount"),
+        ),
+        (
+            "a flow in a turned box",
+            axis_title(r#"<a:bodyPr rot="5400000" vert="vert"/>"#, run, "Amount"),
         ),
         ("empty", axis_title(UPWARD_BODY, run, "")),
         (
@@ -4267,7 +4271,7 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
             None
         ]))
     );
-    // A legend at the left draws its axis titles; horizontal bars reject an upward valAx title.
+    // A legend at the left draws its axis titles; horizontal bars draw an upward title below.
     let named =
         default_chart("l", TITLE).replaced_all("<c:ser>", "<c:ser><c:tx><c:v>S</c:v></c:tx>");
     let left = with(&named, "<c:valAx>", &value_title);
@@ -4279,9 +4283,12 @@ fn leaves_out_the_axis_titles_of_charts_whose_form_takes_none() {
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
     assert_eq!(
         axis_titles_under(&rows, BesidePlot),
-        Err(ChartReason::AxisTitle)
+        Ok(Some([
+            Some((half_points(20), "Amount".to_owned(), false)),
+            None
+        ]))
     );
-    // Horizontal bars take an upright title on valAx (bottom) and upward on catAx (left).
+    // Horizontal bars take a level title on valAx (bottom) and upward on catAx (left) too.
     let upright = axis_title(UPRIGHT_BODY, r#"sz="1000" b="0""#, "Amount");
     let hbar_ok = with(&default_chart("b", TITLE), "<c:valAx>", &upright)
         .replaced(r#"barDir val="col""#, r#"barDir val="bar""#);
@@ -6597,10 +6604,16 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
         super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
     };
 
-    for (body_pr, expected_upward) in [
-        (r#"<a:bodyPr rot="-5400000"/>"#, true),
-        ("<a:bodyPr/>", true),
-        (r#"<a:bodyPr rot="5400000"/>"#, false),
+    for (body_pr, turn) in [
+        (
+            r#"<a:bodyPr rot="-5400000"/>"#,
+            Some(super::AxisTitleTurn::Upward),
+        ),
+        ("<a:bodyPr/>", None),
+        (
+            r#"<a:bodyPr rot="5400000"/>"#,
+            Some(super::AxisTitleTurn::Downward),
+        ),
     ] {
         let part = read_sec(&combo_xml("0", &rich(body_pr)), beside).unwrap();
         let sec = part
@@ -6609,8 +6622,8 @@ fn reads_secondary_value_axis_title_upward_downward_and_default() {
             .unwrap()
             .title
             .expect("secondary axis title");
-        assert_eq!(sec.upward, expected_upward, "body_pr={body_pr}");
-        assert_eq!(sec.title.text.lines, ["Employees"]);
+        assert_eq!(sec.turn, turn, "body_pr={body_pr}");
+        assert_eq!(sec.text.lines, ["Employees"]);
     }
 
     // Fail closed when target quirk is Unknown, secondary axis is deleted, or rotation is upright.

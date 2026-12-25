@@ -1,7 +1,13 @@
 //! Shared line-wrapping helpers for chart labels (category labels, data labels, legend entries,
 //! and chart / axis titles).
 
+use std::collections::VecDeque;
+
 use f_office_units::Length;
+
+use crate::character_class::CharacterClass;
+use crate::kinsoku::{Kinsoku, breaks_between_cells};
+use crate::props::EastAsianLanguage;
 
 /// How [`wrap_text`] handles an unbreakable token wider than the line limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -632,40 +638,105 @@ fn word_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Greedily packs ASCII-space-delimited words of `text` into lines whose `measure(start, end)` is
-/// at most `limit`, preserving leading spaces on the first line and consecutive spaces between
-/// words on the same line. Returns `(line_start, line_end, next_word_start)` byte indices for each
-/// line, or `None` if `text` has no words, `measure` fails, or any single word exceeds `limit`.
+/// Where [`wrap_word_spans`] breaks a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WordBreaks {
+    /// At spaces only.
+    AtSpaces,
+    /// At spaces, beside an East Asian letter, and inside a word that is wider than a line. The
+    /// marks that may not start or end a line in the text's language keep their letter
+    /// ([`Kinsoku::of_chart_text`]).
+    BesideLetters(Option<EastAsianLanguage>),
+}
+
+/// The pieces of `text` that stay on one line under `breaks`, as byte ranges.
+fn pieces(text: &str, breaks: WordBreaks) -> Vec<(usize, usize)> {
+    let words = word_spans(text);
+    let WordBreaks::BesideLetters(language) = breaks else {
+        return words;
+    };
+    let kinsoku = Kinsoku::of_chart_text(language);
+    let mut pieces = Vec::new();
+    for (mut start, end) in words {
+        let word = text.get(start..end).unwrap_or_default();
+        let base = start;
+        let nexts = word.char_indices().skip(1);
+        for (before, (at, after)) in word.chars().zip(nexts) {
+            if breaks_beside(before, after, kinsoku) {
+                pieces.push((start, base + at));
+                start = base + at;
+            }
+        }
+        pieces.push((start, end));
+    }
+    pieces
+}
+
+/// Whether a line of a title may break between `before` and `after` under the rule `kinsoku`.
+fn breaks_beside(before: char, after: char, kinsoku: Kinsoku) -> bool {
+    let wide = |ch| CharacterClass::FullWidthCell.contains(ch);
+    breaks_between_cells(before, wide(before), after, wide(after), Some(kinsoku))
+}
+
+/// Greedily packs the words of `text`, or their pieces under `breaks`, into lines whose
+/// `measure(start, end)` is at most `limit`, preserving leading spaces on the first line and
+/// consecutive spaces between words on the same line. Returns `(line_start, line_end,
+/// next_start)` byte indices for each line, or `None` if `text` has no words, `measure` fails, or
+/// a word exceeds `limit` and may not break.
 pub(super) fn wrap_word_spans(
     text: &str,
     limit: Length,
+    breaks: WordBreaks,
     mut measure: impl FnMut(usize, usize) -> Option<Length>,
 ) -> Option<Vec<(usize, usize, Option<usize>)>> {
-    let spans = word_spans(text);
-    if spans.is_empty() {
+    let mut left: VecDeque<(usize, usize)> = pieces(text, breaks).into();
+    if left.is_empty() {
         return None;
     }
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < spans.len() {
-        let line_start = if start == 0 { 0 } else { spans.get(start)?.0 };
-        let mut end = start;
-        let mut line_end = spans.get(end)?.1;
-        if measure(line_start, line_end)? > limit {
-            return None;
+    let mut lines: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    while let Some(piece) = left.pop_front() {
+        let line_start = if lines.is_empty() { 0 } else { piece.0 };
+        let mut fits = |end| Some(measure(line_start, end)? <= limit);
+        let mut line_end = first_part(text, piece, breaks, &mut fits)?;
+        if line_end < piece.1 {
+            left.push_front((line_end, piece.1));
         }
-        while let Some(&(_, next_end)) = spans.get(end + 1) {
-            if measure(line_start, next_end)? > limit {
+        while let Some(&(_, next_end)) = left.front() {
+            if !fits(next_end)? {
                 break;
             }
             line_end = next_end;
-            end += 1;
+            left.pop_front();
         }
-        let next_start = spans.get(end + 1).map(|&(s, _)| s);
-        lines.push((line_start, line_end, next_start));
-        start = end + 1;
+        lines.push((line_start, line_end, left.front().map(|&(start, _)| start)));
     }
     Some(lines)
+}
+
+/// The end of the part of the piece `text[start..end]` that opens a line: the whole piece when it
+/// `fits`, else its most characters that do, at least one, or `None` when `breaks` keeps it whole.
+fn first_part(
+    text: &str,
+    (start, end): (usize, usize),
+    breaks: WordBreaks,
+    mut fits: impl FnMut(usize) -> Option<bool>,
+) -> Option<usize> {
+    if fits(end)? {
+        return Some(end);
+    }
+    if breaks == WordBreaks::AtSpaces {
+        return None;
+    }
+    let piece = text.get(start..end)?;
+    let mut ends = piece.char_indices().skip(1).map(|(at, _)| start + at);
+    let mut found = ends.next().unwrap_or(end);
+    for next in ends {
+        if !fits(next)? {
+            break;
+        }
+        found = next;
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -678,6 +749,31 @@ mod tests {
 
     fn chars_pt(text: &str) -> Option<Length> {
         Length::from_points(i64::try_from(text.chars().count()).ok()?)
+    }
+
+    #[test]
+    fn breaks_titles_beside_letters_and_inside_words() {
+        let lines = |text: &str, limit, breaks| {
+            wrap_word_spans(text, pt(limit), breaks, |s, e| chars_pt(&text[s..e]))
+                .unwrap()
+                .into_iter()
+                .map(|(start, end, _)| text[start..end].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let [free, chinese] = ["en-US", "zh-CN"]
+            .map(|lang| WordBreaks::BesideLetters(Some(EastAsianLanguage::of(lang))));
+        assert_eq!(lines("降水（毫米）、气", 5, free), ["降水（毫米", "）、气"]);
+        assert_eq!(
+            lines("降水（毫米）、气", 5, chinese),
+            ["降水（毫", "米）、气"]
+        );
+        assert_eq!(lines("森林面積Ha", 5, free), ["森林面積", "Ha"]);
+        // Small kana start no line in a run without a language, and do in Chinese.
+        let none = WordBreaks::BesideLetters(None);
+        assert_eq!(lines("売上高ァィ", 3, none), ["売上", "高ァィ"]);
+        assert_eq!(lines("売上高ァィ", 3, chinese), ["売上高", "ァィ"]);
+        // A word that is wider alone breaks, and its end takes the words that follow.
+        assert_eq!(lines("a northern b", 7, free), ["a", "norther", "n b"]);
     }
 
     #[test]
@@ -820,13 +916,18 @@ mod tests {
     #[test]
     fn wraps_title_word_spans_preserving_leading_and_internal_spaces() {
         let text = "  Foo  Bar Baz";
-        let spans = wrap_word_spans(text, pt(10), |s, e| chars_pt(&text[s..e])).unwrap();
+        let spans = wrap_word_spans(text, pt(10), WordBreaks::AtSpaces, |s, e| {
+            chars_pt(&text[s..e])
+        })
+        .unwrap();
         let pieces: Vec<&str> = spans.iter().map(|&(s, e, _)| &text[s..e]).collect();
         assert_eq!(pieces, vec!["  Foo  Bar", "Baz"]);
         assert_eq!(spans[0].2, Some(11));
         assert_eq!(spans[1].2, None);
         assert_eq!(
-            wrap_word_spans("Overwide ok", pt(4), |s, e| chars_pt(&"Overwide ok"[s..e])),
+            wrap_word_spans("Overwide ok", pt(4), WordBreaks::AtSpaces, |s, e| chars_pt(
+                &"Overwide ok"[s..e]
+            )),
             None
         );
     }

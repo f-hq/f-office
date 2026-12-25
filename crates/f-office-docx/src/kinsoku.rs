@@ -95,6 +95,40 @@ impl Kinsoku {
         }
     }
 
+    /// The sets of a chart's text whose run names the language `language`, or `None` for a run
+    /// that names none: Japanese text keeps the long mark and the small kana off the start of a
+    /// line too, a run without a language breaks as Japanese text, and one in Korean or in a
+    /// language that is not East Asian breaks beside each East Asian letter and mark.
+    #[must_use]
+    pub const fn of_chart_text(language: Option<EastAsianLanguage>) -> Self {
+        let (no_start, no_end, script) = match language {
+            Some(
+                EastAsianLanguage::NonEastAsian
+                | EastAsianLanguage::Script(EastAsianScript::Korean),
+            ) => return Self::FREE,
+            Some(EastAsianLanguage::Script(script @ EastAsianScript::Simplified)) => (
+                "!%),.:;>?]}¢¨·ˇˉ―—‖’”…‰′″›∶々、。〃〉》」』】〕〗︶︺︾﹀﹄﹚﹜﹞！＂＇），．：；？］｀｜｝～￠",
+                "$([{£¥·‘“〈《「『【〔〖﹙﹛﹝（．［｛",
+                script,
+            ),
+            Some(EastAsianLanguage::Script(script @ EastAsianScript::Traditional)) => (
+                Self::of(script).no_start,
+                "([{£¥‘“‵〈《「『【〔〝︵︷︹︻︽︿﹁﹃﹙﹛﹝（",
+                script,
+            ),
+            Some(EastAsianLanguage::Script(EastAsianScript::Japanese)) | None => (
+                "!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ",
+                Self::of(EastAsianScript::Japanese).no_end,
+                EastAsianScript::Japanese,
+            ),
+        };
+        Self {
+            no_start,
+            no_end,
+            ..Self::of(script)
+        }
+    }
+
     /// Alternate hanging punctuation set used when `w:useAltKinsokuLineBreakRules` is active
     /// in compatibility modes below 15 (Word for Windows).
     #[must_use]

@@ -940,6 +940,7 @@ fn unit_label() -> Box<crate::chart::AxisTitle> {
             styled_lines: None,
         },
         corner: None,
+        turn: None,
         along: crate::chart::TitleAlong::BelowTop,
         overlay: false,
     })

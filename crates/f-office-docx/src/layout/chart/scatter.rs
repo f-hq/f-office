@@ -65,7 +65,7 @@ impl Layout<'_> {
     }
 
     fn scatter_left_chrome(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
-        let value_title = self.left_axis_title_room_without_labels(chart)?;
+        let value_title = self.left_axis_title_room(chart, false, frame)?;
         Some(frame.left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart, frame)?)
     }
 
