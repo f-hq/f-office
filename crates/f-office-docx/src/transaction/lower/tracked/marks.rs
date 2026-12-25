@@ -40,10 +40,10 @@ impl MarkChange {
 }
 
 /// A tracked change of a paragraph's mark as the part writes it: its local name and its
-/// markup.
+/// element as written.
 struct MarkRecord {
     local: &'static str,
-    markup: String,
+    element: String,
 }
 
 impl Work<'_> {
@@ -171,7 +171,7 @@ impl Work<'_> {
         let local = change.local();
         Ok(MarkRecord {
             local,
-            markup: format!("<{w}:{local} {}/>", track_attrs(&w, id, stamp)),
+            element: format!("<{w}:{local} {}/>", track_attrs(&w, id, stamp)),
         })
     }
 
@@ -187,8 +187,8 @@ impl Work<'_> {
         let mut found = Vec::new();
         for local in MARK_CHANGES {
             if let Some(change) = w_child(&self.part, mark, local) {
-                let markup = String::from_utf8_lossy(&self.part.node_bytes(change)).into_owned();
-                found.push(MarkRecord { local, markup });
+                let element = String::from_utf8_lossy(&self.part.node_bytes(change)).into_owned();
+                found.push(MarkRecord { local, element });
                 self.remove(change)?;
             }
         }
@@ -210,13 +210,13 @@ impl Work<'_> {
                     properties,
                     &w,
                     record.local,
-                    &record.markup,
+                    &record.element,
                 );
                 (index..index + 1, xml)
             }
             None => (
                 0..0,
-                format!("<{w}:pPr><{w}:rPr>{}</{w}:rPr></{w}:pPr>", record.markup),
+                format!("<{w}:pPr><{w}:rPr>{}</{w}:rPr></{w}:pPr>", record.element),
             ),
         };
         self.part.replace_children(paragraph, range, &xml)?;
