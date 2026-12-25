@@ -2126,6 +2126,13 @@ value = "FromLineEdge"
 [quirks.SpacedCellText]
 value = "InsideLines"
 
+# In a row with cell spacing, the text edge of a cell is one length past the page column's edge:
+# the edge of the cell's box, its left line and its left margin together, which alone rounds in
+# fixed-point points, so that a text edge on exactly half a dot falls as that length's rounding
+# says.
+[quirks.SpacedCellEdge]
+value = "OneLength"
+
 # A column of a table of fixed layout with cell spacing, also of zero, whose cell gives a width
 # in twips is that width plus twice the spacing, and once more at the table's first and last
 # column.

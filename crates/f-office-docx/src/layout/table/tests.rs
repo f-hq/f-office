@@ -51,6 +51,7 @@ mod plain_rows;
 mod row_breaks;
 mod spaced_box;
 mod spaced_breaks;
+mod spaced_edge;
 mod spaced_order;
 mod spaced_outline;
 mod spaced_sides;

@@ -740,6 +740,11 @@ value = "BelowMargin"
 [quirks.SpacedCellText]
 value = "LineMiddles"
 
+# In a row with cell spacing, the cell's left margin is a part of the sum of its text edge of its
+# own, as in a cell without spacing.
+[quirks.SpacedCellEdge]
+value = "MarginPart"
+
 # The columns of a table with cell spacing are its grid columns.
 [quirks.SpacedColumns]
 value = "Grid"

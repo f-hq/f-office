@@ -7453,6 +7453,28 @@ impl SpacedCellText {
     }
 }
 
+/// How the device sums the text edge of a cell in a row with cell spacing, from which the cell's
+/// lines take their dot (`layout/decisions.rs`, the room of a cell's text): the sum in fixed-point
+/// points decides on which side a text edge that lies exactly half a dot past a whole dot falls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpacedCellEdge {
+    /// As in a cell without spacing: the cell's left margin is a part of its own, after the
+    /// page column's edge and the text edge's distance from it less the margin.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    MarginPart,
+    /// The text edge is one length past the page column's edge: the edge of the cell's box, its
+    /// left line and its left margin together, so that only that one length rounds in
+    /// fixed-point points.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    OneLength,
+}
+quirk!(SpacedCellEdge: MarginPart, OneLength);
+
 /// How wide the columns of a table with cell spacing are (`layout/table/shape.rs`, the column
 /// widths of a table).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12216,6 +12238,8 @@ pub struct Quirks {
     pub(crate) cell_top_band: CellTopBand,
     /// See [`SpacedCellText`].
     pub(crate) spaced_cell_text: SpacedCellText,
+    /// See [`SpacedCellEdge`].
+    pub(crate) spaced_cell_edge: SpacedCellEdge,
     /// See [`SpacedColumns`].
     pub(crate) spaced_columns: SpacedColumns,
     /// See [`OwnRowAlignment`].
@@ -13033,6 +13057,7 @@ pub const NAMES: &[&str] = &[
     CellFillRows::NAME,
     CellTopBand::NAME,
     SpacedCellText::NAME,
+    SpacedCellEdge::NAME,
     SpacedColumns::NAME,
     OwnRowAlignment::NAME,
     OwnRowSpacing::NAME,
@@ -13572,6 +13597,7 @@ impl Quirks {
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
             spaced_cell_text: one(variant)?,
+            spaced_cell_edge: one(variant)?,
             spaced_columns: one(variant)?,
             own_row_alignment: one(variant)?,
             own_row_spacing: one(variant)?,
@@ -14079,6 +14105,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_fill_rows),
             |quirks| chosen(quirks.cell_top_band),
             |quirks| chosen(quirks.spaced_cell_text),
+            |quirks| chosen(quirks.spaced_cell_edge),
             |quirks| chosen(quirks.spaced_columns),
             |quirks| chosen(quirks.own_row_alignment),
             |quirks| chosen(quirks.own_row_spacing),

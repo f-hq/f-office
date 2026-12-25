@@ -94,6 +94,7 @@ use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
+use crate::quirks::SpacedCellEdge;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
@@ -196,7 +197,9 @@ pub(in crate::layout) struct CellGaps {
 pub(in crate::layout) struct CellRoom {
     /// The x where the cell's lines start.
     pub(in crate::layout) left: Length,
-    /// The cell's left margin, or what stands for it.
+    /// The part of the text edge inside the cell's edge that the device sums as a part of its
+    /// own: the cell's left margin, or what stands for it; none in a row with cell spacing where
+    /// the target takes the text edge as one length (`SpacedCellEdge::OneLength`).
     pub(in crate::layout) inner: Length,
     /// The width of the cell's lines.
     pub(in crate::layout) width: Length,
@@ -211,7 +214,9 @@ pub(in crate::layout) struct CellRoom {
 /// line leaves the text half the line right of the exact grid line; before the edge-aligned mode,
 /// upright text takes that half rounded down to a whole twip under `HalfLineText::DownToTwip`.
 /// Only upright text starts from the table's place on a whole twip; turned text keeps the exact
-/// place, and so does the text that starts half the left line right of it.
+/// place, and so does the text that starts half the left line right of it. In a row with cell
+/// spacing, the margin is a part of the text edge's sum of its own, or under
+/// `SpacedCellEdge::OneLength` a share of the one length of the text edge.
 pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> CellRoom {
     let (left_margin, right_margin) = cell.margins;
     let (left_line, right_line) = cell.lines;
@@ -258,9 +263,15 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
     } else {
         Length::ZERO
     };
+    // quirk: SpacedCellEdge::OneLength (src/quirks.rs)
+    let summed = if cell.gaps.is_some() && quirks.spaced_cell_edge == SpacedCellEdge::OneLength {
+        Length::ZERO
+    } else {
+        inner
+    };
     CellRoom {
         left: left + inner + rest,
-        inner,
+        inner: summed,
         width,
     }
 }

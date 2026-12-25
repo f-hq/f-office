@@ -806,7 +806,8 @@ pub struct CellEdgeParts {
     pub table: Length,
     /// The x of the grid line on the cell's left.
     pub grid: Length,
-    /// The part of the text edge inside the cell's edge: the cell's left margin.
+    /// The part of the text edge inside the cell's edge that the device sums as a part of its
+    /// own: the cell's left margin, or none where the text edge is one length.
     pub inner: Length,
     /// The outer edge of a centered table that a target keeps in fixed-point points
     /// (`CenteredTablePlace::FixedPointHalf`), from which the text edge then counts its parts.
