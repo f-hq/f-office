@@ -241,6 +241,8 @@ pub enum UiDialog {
     MenuSearch,
     /// Keyboard shortcuts dialog.
     KeyboardShortcuts,
+    /// The card of a new comment.
+    CommentDraft,
 }
 
 /// The text that an input method composes (**IME composition**): it stands in the document as
@@ -711,6 +713,9 @@ pub enum EditorCommand {
     },
     /// Remove a comment with every reply of its thread.
     DeleteComment(String),
+    /// Open the card of a new comment on the selection, or on the word at the caret, which it
+    /// selects (`Ctrl+Alt+M`); Viewing refuses it.
+    OpenCommentDraft,
 
     // --- View & Dialog Chrome Commands ---
     /// Toggle horizontal and vertical rulers.
@@ -825,7 +830,7 @@ command_kinds! {
     AddTabStop, MoveTabStop, RemoveTabStop, InsertOrEditLink, ApplyLink, RemoveLink, CopyLink,
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
     ReplaceAll, CloseFind, SetEditingMode, AcceptChange, RejectChange, AddComment,
-    ReplyToComment, ResolveComment, DeleteComment, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
+    ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
     ToggleWordCountPill, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,

@@ -65,7 +65,7 @@ fn suggesting_turns_typed_text_into_a_suggestion_of_the_person() {
 }
 
 #[test]
-fn the_access_limits_the_modes_and_moves_the_mode_into_its_limits() {
+fn the_access_limits_the_modes_and_a_new_access_starts_in_its_first_mode() {
     let mut session = named_session();
     session.set_editing_access(EditingAccess::Comment);
     assert_eq!(session.editing_mode(), EditingMode::Suggesting);
@@ -83,11 +83,19 @@ fn the_access_limits_the_modes_and_moves_the_mode_into_its_limits() {
         session.dispatch(EditorCommand::SetEditingMode(EditingMode::Suggesting)),
         Err(EditRefusal::NotAllowed)
     );
+    session.set_editing_access(EditingAccess::Comment);
+    assert_eq!(session.editing_mode(), EditingMode::Suggesting);
     session.set_editing_access(EditingAccess::Edit);
-    assert_eq!(session.editing_mode(), EditingMode::Viewing);
+    assert_eq!(session.editing_mode(), EditingMode::Editing);
     run(
         &mut session,
-        EditorCommand::SetEditingMode(EditingMode::Editing),
+        EditorCommand::SetEditingMode(EditingMode::Viewing),
+    );
+    session.set_editing_access(EditingAccess::Edit);
+    assert_eq!(
+        session.editing_mode(),
+        EditingMode::Viewing,
+        "the same access keeps the chosen mode"
     );
 }
 
@@ -115,7 +123,29 @@ fn viewing_changes_nothing_and_keeps_the_selection_and_the_copy() {
         }),
         Err(EditRefusal::NotAllowed)
     );
+    assert_eq!(
+        session.dispatch(EditorCommand::OpenCommentDraft),
+        Err(EditRefusal::NotAllowed)
+    );
+    assert_eq!(session.view_state().active_dialog, None);
     assert_eq!(text(&session), "Hello world");
+    assert!(!session.can_undo());
+}
+
+#[test]
+fn the_draft_of_a_comment_selects_the_word_that_it_will_mark() {
+    let mut session = named_session();
+    select(&mut session, 0, 8, 8);
+    assert_eq!(
+        session.dispatch(EditorCommand::OpenCommentDraft),
+        Ok(CommandOutcome::SelectionChanged)
+    );
+    assert_eq!(
+        session.view_state().active_dialog,
+        Some(UiDialog::CommentDraft)
+    );
+    let range = session.selection_range();
+    assert_eq!((range.start.offset, range.end.offset), (6, 11));
     assert!(!session.can_undo());
 }
 

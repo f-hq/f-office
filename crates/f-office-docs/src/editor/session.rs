@@ -258,14 +258,16 @@ impl<H: SourceHost> EditorSession<H> {
         self.editing_access
     }
 
-    /// Sets what the person may do with the document, as their role in the room changes, and
-    /// moves the editing mode to the first that the access allows when it allows the mode no
-    /// longer.
+    /// Sets what the person may do with the document, as their role in the room changes. A new
+    /// access starts the person in the first editing mode that it allows, as an open of the
+    /// document with the new role would, and the same access again keeps the mode that the
+    /// person chose.
     pub fn set_editing_access(&mut self, access: EditingAccess) {
-        self.editing_access = access;
-        if !access.allows(self.view_state.editing_mode) {
-            self.switch_mode(access.first_mode());
+        if access == self.editing_access {
+            return;
         }
+        self.editing_access = access;
+        self.switch_mode(access.first_mode());
     }
 
     /// Sets the person's name, which their suggestions and comments record.

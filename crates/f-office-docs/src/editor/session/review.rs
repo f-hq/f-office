@@ -6,8 +6,10 @@ use f_office::transaction::{
 };
 
 use super::EditorSession;
-use crate::editor::commands::{CommandOutcome, EditingAccess, EditingMode, EditorCommand};
-use crate::editor::{EditRefusal, SourceHost};
+use crate::editor::commands::{
+    CommandOutcome, EditingAccess, EditingMode, EditorCommand, UiDialog,
+};
+use crate::editor::{EditRefusal, Selection, SourceHost};
 
 /// Whether the commands of the review run `cmd`.
 pub(super) const fn handles(cmd: &EditorCommand) -> bool {
@@ -20,6 +22,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::ReplyToComment { .. }
             | EditorCommand::ResolveComment { .. }
             | EditorCommand::DeleteComment(_)
+            | EditorCommand::OpenCommentDraft
     )
 }
 
@@ -69,6 +72,13 @@ impl<H: SourceHost> EditorSession<H> {
                     return Err(EditRefusal::NotAllowed);
                 }
                 self.review(Edit::DeleteComment { comment })
+            }
+            EditorCommand::OpenCommentDraft => {
+                let range = self.comment_range()?;
+                self.selection = Selection::of(range);
+                self.pending.clear();
+                self.view_state.active_dialog = Some(UiDialog::CommentDraft);
+                Ok(CommandOutcome::SelectionChanged)
             }
             _ => Ok(CommandOutcome::NoOp),
         }
