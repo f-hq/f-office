@@ -11084,8 +11084,17 @@ fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
         dot.dots(3)
     );
     // 10 pt (ceil = 84, round = 83): '|' base sits at +3 dots, '⟨' base sits at +4 dots.
-    assert_eq!(win.math_axis_shift(pt(10, 1), (-430, 1431), em), dot.dots(3));
-    assert_eq!(win.math_axis_shift(pt(10, 1), (-435, 1436), em), dot.dots(4));
+    assert_eq!(
+        win.math_axis_shift(pt(10, 1), (-430, 1431), em),
+        dot.dots(3)
+    );
+    assert_eq!(
+        win.math_axis_shift(pt(10, 1), (-435, 1436), em),
+        dot.dots(4)
+    );
     // 22 pt (ceil = 184, round = 183): '(' base sits at +9 dots (ceil axis beats round axis).
-    assert_eq!(win.math_axis_shift(pt(22, 1), (-452, 1445), em), dot.dots(9));
+    assert_eq!(
+        win.math_axis_shift(pt(22, 1), (-452, 1445), em),
+        dot.dots(9)
+    );
 }

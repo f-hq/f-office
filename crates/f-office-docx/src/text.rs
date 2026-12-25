@@ -6424,9 +6424,11 @@ impl<'a> Shaper<'a> {
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
-        let by = self
-            .settings
-            .math_axis_shift(base_face.size, (i64::from(v_low), i64::from(v_high)), em);
+        let by = self.settings.math_axis_shift(
+            base_face.size,
+            (i64::from(v_low), i64::from(v_high)),
+            em,
+        );
         // Under Word for Windows' whole-dot axis centering, the grown operator stands with its
         // whole-dot box centered on the axis (larger half below), while its ink room stays at the
         // operator's unshifted baseline.
