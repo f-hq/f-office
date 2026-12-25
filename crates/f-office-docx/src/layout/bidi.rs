@@ -153,10 +153,7 @@ fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSp
                 let popped = stack.pop().flatten();
                 emit.push(popped.map(|_| BidiControl::Pdf.ch()));
                 in_explicit.push(popped.is_some());
-                in_override.push(matches!(
-                    popped,
-                    Some(BidiControl::Lro | BidiControl::Rlo)
-                ));
+                in_override.push(matches!(popped, Some(BidiControl::Lro | BidiControl::Rlo)));
                 in_dir_rtl.push(false);
             }
             Piece::Bidi(ctrl) => {
@@ -168,10 +165,7 @@ fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSp
                 stack.push(active);
                 emit.push(active.map(BidiControl::ch));
                 in_explicit.push(active.is_some());
-                in_override.push(matches!(
-                    active,
-                    Some(BidiControl::Lro | BidiControl::Rlo)
-                ));
+                in_override.push(matches!(active, Some(BidiControl::Lro | BidiControl::Rlo)));
                 in_dir_rtl.push(active == Some(BidiControl::Rle));
             }
             _ => {
@@ -219,11 +213,7 @@ fn stands(placed: &[crate::lines::Placed], units: &[bool], explicit: &[bool]) ->
         }
         start = end;
     }
-    let skip: Vec<bool> = units
-        .iter()
-        .zip(explicit)
-        .map(|(&u, &e)| u || e)
-        .collect();
+    let skip: Vec<bool> = units.iter().zip(explicit).map(|(&u, &e)| u || e).collect();
     numeric_tokens(placed, &mut stands, &skip);
     bracketed_numbers(placed, &mut stands, units);
     stands
@@ -563,7 +553,10 @@ pub(super) fn visual(line: &Line, rtl: bool, units: bool) -> Visual<'_> {
     let orig_written = line.written();
     let end_spaces = if rtl { trailing_spaces(line) } else { 0 };
     let unclosed_rtl = !rtl
-        && line.placed.iter().any(|p| matches!(p.piece, Piece::Bidi(_)))
+        && line
+            .placed
+            .iter()
+            .any(|p| matches!(p.piece, Piece::Bidi(_)))
         && explicit_spans(&line.placed, false).unclosed_rtl;
     let (line, right_to_left, levels, order) = reorder(line, rtl, units);
     let stripped = orig_len.saturating_sub(line.placed.len());
@@ -751,9 +744,14 @@ fn reordered_written_end_spaces(
 
 /// The pieces of [`visual`] and their directions.
 fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
-    let has_bidi = line.placed.iter().any(|p| matches!(p.piece, Piece::Bidi(_)));
+    let has_bidi = line
+        .placed
+        .iter()
+        .any(|p| matches!(p.piece, Piece::Bidi(_)));
     let turns = |piece: &Piece| {
-        right_to_left(char_of(piece)) || run_rtl(piece) == Some(true) || matches!(piece, Piece::Bidi(_))
+        right_to_left(char_of(piece))
+            || run_rtl(piece) == Some(true)
+            || matches!(piece, Piece::Bidi(_))
     };
     if !rtl && !line.placed.iter().any(|p| turns(&p.piece)) {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());

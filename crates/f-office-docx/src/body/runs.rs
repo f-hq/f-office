@@ -800,10 +800,7 @@ fn collect_bidi_control(
     (node, local): (NodeId, &str),
     slots: &mut ParagraphSlots,
 ) {
-    let open = match (
-        local,
-        reader.doc.attribute(node, Some(W), "val"),
-    ) {
+    let open = match (local, reader.doc.attribute(node, Some(W), "val")) {
         ("dir", Some("ltr")) => crate::body::BidiControl::Lre,
         ("dir", Some("rtl")) => crate::body::BidiControl::Rle,
         ("bdo", Some("ltr")) => crate::body::BidiControl::Lro,

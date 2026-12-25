@@ -75,9 +75,7 @@ impl ContentKind {
             Content::RemovedEdge
             | Content::CommentAnchor(_)
             | Content::CommentMark
-            | Content::Bidi(_) => {
-                Some(Self::Mark)
-            }
+            | Content::Bidi(_) => Some(Self::Mark),
             Content::Ruby(_) => Some(Self::Ruby),
             Content::FootnoteMark
             | Content::EndnoteMark
