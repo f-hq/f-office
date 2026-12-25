@@ -1833,10 +1833,20 @@ impl RunProps {
     /// Whether the text of a run with the properties `other` is measured as one text with
     /// the text of a run with these, so that their letters join: the properties are the
     /// same, but for the class of the bidi language and the unsupported properties, which change
-    /// no glyph that F-Office draws, and for a missing hint
+    /// no glyph that F-Office draws, for normal text (`Some(false)`) that follows a math run
+    /// (`Some(true)`) inside an equation when neither asks for italic, and for a missing hint
     /// against the default hint, which every face choice reads alike.
     #[must_use]
     pub fn joins(&self, other: &Self) -> bool {
+        let italic = |props: &Self| props.italic == Some(true) || props.italic_cs == Some(true);
+        let math = if self.math == Some(true)
+            && other.math == Some(false)
+            && !(italic(self) || italic(other))
+        {
+            self.math
+        } else {
+            other.math
+        };
         let hint = |props: &Self| props.east_asian_hint.unwrap_or(false);
         let east_asian_hint = if hint(self) == hint(other) {
             self.east_asian_hint
@@ -1869,6 +1879,7 @@ impl RunProps {
         };
         if self.bidi_class == other.bidi_class
             && self.unsupported == other.unsupported
+            && other.math == math
             && other.east_asian_hint == east_asian_hint
             && other.snap_to_grid == snap_to_grid
             && other.fit_text == fit_text
@@ -1880,6 +1891,7 @@ impl RunProps {
         let measured_alike = Self {
             bidi_class: self.bidi_class,
             unsupported: self.unsupported.clone(),
+            math,
             east_asian_hint,
             snap_to_grid,
             fit_text,

@@ -2825,7 +2825,7 @@ fn equation_runs_do_not_join_normal_text_runs() {
         ..props.clone()
     };
     let cases = [
-        (&math, &normal_math, false),
+        (&math, &normal_math, true),
         (&normal_math, &math, false),
         (&math, &plain, false),
         (&plain, &math, false),
