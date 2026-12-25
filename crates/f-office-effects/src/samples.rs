@@ -24,6 +24,22 @@ pub(crate) enum TriangleFill {
         brightness: f64,
     },
     Lit([CornerLight; 3]),
+    /// The pattern tile at the index `tile` of [`Inks::tiles`], each corner at its place `at` in
+    /// the slice's texture, in pixels across and down.
+    Tile {
+        tile: usize,
+        at: [[f64; 2]; 3],
+        brightness: f64,
+    },
+}
+
+/// What the triangles of a picture take their colors from, by index.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Inks<'a> {
+    /// The stops of the gradients.
+    pub(crate) gradients: Vec<&'a [crate::GradientStop]>,
+    /// The pattern tiles.
+    pub(crate) tiles: Vec<&'a crate::SliceTile>,
 }
 
 /// The light of one corner of a lit triangle, in levels of 0 to 255: the part of its fill that
@@ -82,15 +98,15 @@ struct Sample {
 
 /// The pixels of a picture of `size` that shows `triangles`.
 pub(crate) fn draw(size: (u32, u32), triangles: &[Triangle]) -> Vec<u8> {
-    draw_with_gradients(size, triangles, &[])
+    draw_with_inks(size, triangles, &Inks::default())
 }
 
-/// The pixels of a picture of `size` that shows `triangles`, sampling gradient triangles from
-/// `gradients`.
-pub(crate) fn draw_with_gradients(
+/// The pixels of a picture of `size` that shows `triangles`, which take gradients and patterns
+/// from `inks`.
+pub(crate) fn draw_with_inks(
     (width, height): (u32, u32),
     triangles: &[Triangle],
-    gradients: &[&[crate::GradientStop]],
+    inks: &Inks<'_>,
 ) -> Vec<u8> {
     let columns = usize::try_from(width).unwrap_or(0);
     let rows = usize::try_from(height).unwrap_or(0);
@@ -102,7 +118,7 @@ pub(crate) fn draw_with_gradients(
         columns * rows * PLACES.len()
     ];
     for triangle in triangles {
-        cover(triangle, (columns, rows), gradients, &mut samples);
+        cover(triangle, (columns, rows), inks, &mut samples);
     }
     samples
         .as_chunks::<{ PLACES.len() }>()
@@ -116,7 +132,7 @@ pub(crate) fn draw_with_gradients(
 fn cover(
     triangle: &Triangle,
     (columns, rows): (usize, usize),
-    gradients: &[&[crate::GradientStop]],
+    inks: &Inks<'_>,
     samples: &mut [Sample],
 ) {
     let [a, b, c] = triangle.corners;
@@ -134,7 +150,7 @@ fn cover(
         for column in first..last {
             let first = (row * columns + column) * PLACES.len();
             if let Some(pixel) = samples.get_mut(first..first + PLACES.len()) {
-                cover_pixel(triangle, area, (column, row), gradients, pixel);
+                cover_pixel(triangle, area, (column, row), inks, pixel);
             }
         }
     }
@@ -146,10 +162,18 @@ fn cover_pixel(
     triangle: &Triangle,
     area: f64,
     pixel_at: (usize, usize),
-    gradients: &[&[crate::GradientStop]],
+    inks: &Inks<'_>,
     pixel: &mut [Sample],
 ) {
     let [a, b, c] = triangle.corners;
+    // A pattern gives a pixel one color, that of its center.
+    let middle = matches!(triangle.fill, TriangleFill::Tile { .. }).then(|| {
+        let center = at(pixel_at, (0, 0));
+        let [wa, wb, wc] =
+            [edge(b, c, center), edge(c, a, center), edge(a, b, center)].map(|w| w / area);
+        let inv = [wa / a.depth, wb / b.depth, wc / c.depth];
+        sample_color(triangle.fill, inv, inv[0] + inv[1] + inv[2], inks)
+    });
     for (sample, place) in pixel.iter_mut().zip(PLACES) {
         let point = at(pixel_at, place);
         let [wa, wb, wc] =
@@ -160,7 +184,7 @@ fn cover_pixel(
         let inv = [wa / a.depth, wb / b.depth, wc / c.depth];
         let nearness = inv[0] + inv[1] + inv[2];
         if nearness > sample.nearness {
-            let color = sample_color(triangle.fill, inv, nearness, gradients);
+            let color = middle.unwrap_or_else(|| sample_color(triangle.fill, inv, nearness, inks));
             *sample = Sample {
                 nearness,
                 color: Some(color),
@@ -170,12 +194,7 @@ fn cover_pixel(
 }
 
 /// Evaluates the lit RGB color of `fill` for one covered sample with perspective weights `inv`.
-fn sample_color(
-    fill: TriangleFill,
-    inv: [f64; 3],
-    nearness: f64,
-    gradients: &[&[crate::GradientStop]],
-) -> [u8; 3] {
+fn sample_color(fill: TriangleFill, inv: [f64; 3], nearness: f64, inks: &Inks<'_>) -> [u8; 3] {
     match fill {
         TriangleFill::Solid(rgb) => rgb,
         TriangleFill::Gradient {
@@ -184,9 +203,23 @@ fn sample_color(
             brightness,
         } => {
             let param = (inv[0] * t[0] + inv[1] * t[1] + inv[2] * t[2]) / nearness;
-            let stops = gradients.get(gradient).copied().unwrap_or(&[]);
+            let stops = inks.gradients.get(gradient).copied().unwrap_or(&[]);
             let [r, g, b, _] = crate::gradient::sample_stops(stops, param);
             crate::pie::tone([r, g, b], brightness)
+        }
+        TriangleFill::Tile {
+            tile,
+            at,
+            brightness,
+        } => {
+            let place = |axis: fn(&[f64; 2]) -> f64| -> f64 {
+                let parts = inv.iter().zip(&at).map(|(w, corner)| w * axis(corner));
+                parts.sum::<f64>() / nearness
+            };
+            let place = [place(|p| p[0]), place(|p| p[1])];
+            let color =
+                (inks.tiles.get(tile)).map_or([0.0; 3], |tile| crate::pie::tile_color(tile, place));
+            color.map(|channel| level(channel * brightness))
         }
         TriangleFill::Lit(corners) => {
             let weights = inv.map(|w| w / nearness);

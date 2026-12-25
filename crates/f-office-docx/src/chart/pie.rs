@@ -391,7 +391,7 @@ impl PieGroup {
             &self.point_fills,
         )];
         let fills = pie_slice_fills(
-            (first.fill, first.gradient),
+            (first.fill, first.gradient, first.pattern),
             self.point_fills,
             (slice_count, slice_style, rules.draws_style_look()),
             warnings,
@@ -414,6 +414,7 @@ impl PieGroup {
         let series_fill = match fills.first().ok_or(ChartReason::NoSeries)? {
             SliceFill::Color(color) => SeriesFill::Color(color.clone()),
             SliceFill::Gradient(gradient) => SeriesFill::Gradient(gradient.clone()),
+            SliceFill::Pattern(pattern) => SeriesFill::Pattern(pattern.clone()),
         };
         let series = vec![Series {
             fill: series_fill,
@@ -1190,15 +1191,32 @@ impl SliceStyle {
     }
 }
 
+/// What a pie's series fills its slices with: a solid color, a linear gradient or a pattern.
+type SliceSeriesFill = (
+    Look<Option<DrawColor>>,
+    Option<LinearGradient>,
+    Option<PatternFill>,
+);
+
+/// The slice fill of a point or a series without a solid fill: its gradient, else its pattern.
+fn other_slice_fill(
+    gradient: Option<LinearGradient>,
+    pattern: Option<PatternFill>,
+) -> Option<SliceFill> {
+    gradient
+        .map(SliceFill::Gradient)
+        .or_else(|| pattern.map(SliceFill::Pattern))
+}
+
 /// Resolves the [`SliceFill`] of each of `count` pie slices: its point's own solid or (when
-/// `allow_gradients` holds) linear gradient fill, else the series' solid or linear gradient fill,
-/// else, when the point names no fill, the color that `style` gives it.
+/// `all_fills` holds) linear gradient or pattern fill, else the series' fill of these kinds, else, when the point names no fill, the color that `style` gives it.
 pub(super) fn pie_slice_fills(
-    (own, own_gradient): (Look<Option<DrawColor>>, Option<LinearGradient>),
+    (own, own_gradient, own_pattern): SliceSeriesFill,
     mut point_fills: Vec<PointFill>,
-    (count, style, allow_gradients): (usize, SliceStyle, bool),
+    (count, style, all_fills): (usize, SliceStyle, bool),
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<Vec<SliceFill>, ChartReason> {
+    let own_other = other_slice_fill(own_gradient, own_pattern);
     let mut series_warnings = Some(own.warnings);
     (0..count)
         .map(|index| {
@@ -1212,8 +1230,9 @@ pub(super) fn pie_slice_fills(
                 if let Some(color) = p.fill.value {
                     return Ok(SliceFill::Color(color));
                 }
-                if allow_gradients && let Some(gradient) = p.gradient {
-                    return Ok(SliceFill::Gradient(gradient));
+                let other = other_slice_fill(p.gradient, p.pattern);
+                if let Some(fill) = other.filter(|_| all_fills) {
+                    return Ok(fill);
                 }
                 if written {
                     return Err(ChartReason::SeriesFill);
@@ -1224,8 +1243,8 @@ pub(super) fn pie_slice_fills(
             }
             if let Some(color) = &own.value {
                 Ok(SliceFill::Color(color.clone()))
-            } else if allow_gradients && let Some(gradient) = &own_gradient {
-                Ok(SliceFill::Gradient(gradient.clone()))
+            } else if let Some(fill) = own_other.as_ref().filter(|_| all_fills) {
+                Ok(fill.clone())
             } else {
                 style.color(index, count).map(SliceFill::Color)
             }

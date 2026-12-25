@@ -19,7 +19,7 @@ use super::notes::Foot;
 mod aligned;
 mod aligned_tabs;
 pub(super) mod centered;
-mod color_emoji;
+pub(super) mod color_emoji;
 pub(super) mod draw;
 pub(super) mod height;
 mod kashida;

@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use f_office_drawingml::color::{DrawColor, SchemeColors};
 use f_office_drawingml::custom::circle_arc;
 use f_office_drawingml::gradient::LinearGradient;
+use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::ShapeLook;
 use f_office_effects::{
     Angle, GradientStop, Picture, Pie, PixelLength, Scene, Share, Slice, SliceGradient,
@@ -41,9 +42,9 @@ use crate::chart::{
     Series, SeriesFill, SeriesLabels, SliceFill, SliceOutline, Title,
 };
 use crate::configuration::NumberSeparators;
-use crate::layout::Layout;
 use crate::layout::decisions::{self, SliceStroke, SolidPaint};
 use crate::layout::shadow::{self, ChartShadow};
+use crate::layout::{Layout, pattern_fills};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
     CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_LABEL_UNITS, CHART_PIE_3D_MARGIN,
@@ -60,6 +61,30 @@ type SliceLooks<'a> = (&'a [SliceFill], &'a [Option<SliceOutline>]);
 pub(super) enum SlicePaint<'a> {
     Solid(SolidPaint),
     Gradient(Cow<'a, LinearGradient>),
+    Pattern(&'a PatternFill),
+}
+
+impl SlicePaint<'_> {
+    /// The item that fills the path of `commands` with this paint, a gradient over the box from
+    /// the first to the second of `bounds`, or `None` when a color does not resolve.
+    pub(super) fn item(
+        &self,
+        commands: Vec<PathCommand>,
+        bounds: (Point, Point),
+        scheme: &SchemeColors,
+    ) -> Option<Item> {
+        Some(match self {
+            Self::Solid(paint) => paint.layered_item(path(commands, paint.color)),
+            Self::Gradient(gradient) => {
+                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
+            }
+            Self::Pattern(pattern) => pattern_fills::tiling(
+                commands,
+                FillRule::NonZero,
+                pattern_fills::picture(pattern, scheme)?,
+            ),
+        })
+    }
 }
 
 impl Layout<'_> {
@@ -483,6 +508,7 @@ impl Layout<'_> {
                 SliceFill::Gradient(gradient) => {
                     Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
                 }
+                SliceFill::Pattern(pattern) => Some(SlicePaint::Pattern(pattern)),
             })
             .collect()
     }
@@ -516,6 +542,7 @@ impl Layout<'_> {
                 SliceFill::Gradient(gradient) => {
                     Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
                 }
+                SliceFill::Pattern(pattern) => Some(SlicePaint::Pattern(pattern)),
             })
             .collect()
     }
@@ -1648,13 +1675,8 @@ pub(super) fn pie_slices(
         let mut commands = vec![PathCommand::MoveTo(apex), PathCommand::LineTo(from)];
         commands.extend(curves);
         commands.push(PathCommand::Close);
-        let fill_item = match paint {
-            SlicePaint::Solid(paint) => paint.layered_item(path(commands, paint.color)),
-            SlicePaint::Gradient(gradient) => {
-                let bounds = slice_bounds(apex, radius, (start, swing))?;
-                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
-            }
-        };
+        let bounds = slice_bounds(apex, radius, (start, swing))?;
+        let fill_item = paint.item(commands, bounds, scheme)?;
         let mut items = vec![fill_item];
         // Each slice's outline follows its fill, before the next slice.
         // quirk: ChartSliceOutline::RoundJoins (src/quirks.rs)
@@ -1721,13 +1743,8 @@ fn doughnut_slices(
             continue;
         }
         let commands = annular_wedge_commands((center, inner, outer), (start, swing))?;
-        let fill_item = match paint {
-            SlicePaint::Solid(paint) => paint.layered_item(path(commands, paint.color)),
-            SlicePaint::Gradient(gradient) => {
-                let bounds = slice_bounds(center, outer, (start, swing))?;
-                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
-            }
-        };
+        let bounds = slice_bounds(center, outer, (start, swing))?;
+        let fill_item = paint.item(commands, bounds, scheme)?;
         let mut items = vec![fill_item];
         if let Some(&SliceStroke::Round { paint, width }) = strokes.get(index) {
             let half = width.div_toward_zero(2);
@@ -1912,15 +1929,20 @@ impl PiePicture {
                     }
                     SliceStroke::None | SliceStroke::LeftOut => None,
                 };
-                let (color, gradient) = match paint {
+                let (color, gradient, tile) = match paint {
                     SlicePaint::Solid(paint) => {
                         let c = paint.over_white();
-                        ([c.r, c.g, c.b], None)
+                        ([c.r, c.g, c.b], None, None)
                     }
                     SlicePaint::Gradient(g) => {
                         let (fallback, grad) = pie_3d_gradient(g.as_ref(), (start, swing), scheme)?;
-                        (fallback, Some(grad))
+                        (fallback, Some(grad), None)
                     }
+                    SlicePaint::Pattern(pattern) => (
+                        [0; 3],
+                        None,
+                        Some(pattern_fills::slice_tile(pattern, scheme)?),
+                    ),
                 };
                 Some(Slice {
                     start: Angle::from_sixty_thousandths(start),
@@ -1929,6 +1951,7 @@ impl PiePicture {
                     explosion,
                     outline,
                     gradient,
+                    tile,
                 })
             })
             .collect::<Option<Vec<_>>>()?;

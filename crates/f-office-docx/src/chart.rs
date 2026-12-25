@@ -1435,6 +1435,8 @@ pub enum SliceFill {
     Color(DrawColor),
     /// A linear gradient fill (`a:gradFill` with `a:lin`), evaluated over the slice's tight box.
     Gradient(LinearGradient),
+    /// A preset pattern fill (`a:pattFill`).
+    Pattern(PatternFill),
 }
 
 /// A marker at each point of a line chart's series (`c:marker`).

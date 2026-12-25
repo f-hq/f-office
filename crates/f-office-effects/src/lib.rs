@@ -834,6 +834,26 @@ impl SliceGradient {
     }
 }
 
+/// A square tile of pixels that repeats over the faces of a 3-D pie [`Slice`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SliceTile {
+    /// The pixels of the tile's side.
+    pub side: u32,
+    /// Its pixels, row by row from the top: red, green and blue.
+    pub pixels: Vec<[u8; 3]>,
+}
+
+impl SliceTile {
+    /// The tile of `side` by `side` pixels with the colors `pixels`, or `None` when their number
+    /// is another or the tile is empty.
+    #[must_use]
+    pub fn new(side: u32, pixels: Vec<[u8; 3]>) -> Option<Self> {
+        let count = usize::try_from(side.checked_mul(side)?).ok()?;
+        (count > 0 && pixels.len() == count).then_some(Self { side, pixels })
+    }
+}
+
 /// One slice of a pie: where it starts, how wide it is and its color.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slice {
@@ -851,6 +871,9 @@ pub struct Slice {
     /// Optional linear gradient over the slice's 2-D planar coordinates, replacing `color` when
     /// present.
     pub gradient: Option<SliceGradient>,
+    /// Optional pattern tile that repeats over the slice's faces, replacing `color` when present
+    /// and no gradient does.
+    pub tile: Option<SliceTile>,
 }
 
 /// The shadow of a shape or a picture: the places that any of its outlines or its picture mask

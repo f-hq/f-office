@@ -13,7 +13,7 @@ use crate::{
     ColumnChart, ColumnShape, FillRule, Gradient, GradientKind, GradientStop, InnerShadow,
     LightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, Pie, PixelLength, Pixels,
     Place, Reflection, ReflectionContent, Scene, SceneKind, Segment, Shadow, Share, Slice,
-    SliceGradient, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
+    SliceGradient, SliceTile, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
 };
 
 /// The first bytes of a picture.
@@ -412,6 +412,14 @@ fn write_pie(pie: &Pie, out: &mut Vec<u8>) {
             }
             None => out.push(0),
         }
+        match &slice.tile {
+            Some(tile) => {
+                out.push(1);
+                out.extend(tile.side.to_le_bytes());
+                out.extend(tile.pixels.as_flattened());
+            }
+            None => out.push(0),
+        }
     }
 }
 
@@ -700,6 +708,7 @@ fn read_slice(input: &mut Input) -> Option<Slice> {
         _ => return None,
     };
     let gradient = read_optional_part(input, read_slice_gradient).ok()?;
+    let tile = read_optional_part(input, read_slice_tile).ok()?;
     Some(Slice {
         start,
         swing,
@@ -707,7 +716,16 @@ fn read_slice(input: &mut Input) -> Option<Slice> {
         explosion,
         outline,
         gradient,
+        tile,
     })
+}
+
+/// Reads a [`SliceTile`] payload from `input` after its `1` tag.
+fn read_slice_tile(input: &mut Input) -> Option<SliceTile> {
+    let side = input.u32()?;
+    let count = usize::try_from(side.checked_mul(side)?).ok()?;
+    let bytes = input.slice(count.checked_mul(3)?)?;
+    SliceTile::new(side, bytes.as_chunks::<3>().0.to_vec())
 }
 
 /// Reads a [`SliceGradient`] payload from `input` after its `1` tag.

@@ -1517,6 +1517,7 @@ impl<'a> KeyFill<'a> {
         match fill {
             SliceFill::Color(color) => Self::Color(color),
             SliceFill::Gradient(gradient) => Self::Gradient(gradient),
+            SliceFill::Pattern(pattern) => Self::Pattern(pattern),
         }
     }
 

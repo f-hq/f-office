@@ -7975,6 +7975,40 @@ fn reads_dual_axis_line_charts_primary_before_secondary() {
 }
 
 #[test]
+fn reads_pattern_fills_of_pie_slices_under_word_rules() {
+    use crate::quirks::{ChartPies, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let point = format!(
+        r#"<c:dPt><c:idx val="1"/>{PATTERN_NO_BACKGROUND}</c:dPt><c:dPt><c:idx val="2"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr></c:dPt>"#
+    );
+    let xml = bare_pie(3, "", &format!("{PATTERN_NO_BACKGROUND}{point}"));
+    let doc = parse(&xml);
+    let read = |style| {
+        let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_pies(ChartPies::Inscribed)
+            .with_style_look(style);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+    let columns = read(ChartStyleLook::StyleTwo).unwrap().columns;
+    let ChartGroup::Pie { fills, .. } = columns.group else {
+        panic!("expected a pie");
+    };
+    assert!(matches!(
+        fills[..],
+        [
+            super::SliceFill::Pattern(_),
+            super::SliceFill::Pattern(_),
+            super::SliceFill::Color(_)
+        ]
+    ));
+    assert_eq!(
+        read(ChartStyleLook::Unknown).err(),
+        Some(ChartReason::SeriesFill)
+    );
+}
+
+#[test]
 fn reads_pie_slice_and_line_marker_linear_gradients_under_word_rules() {
     use crate::quirks::{ChartMarkerLooks, ChartPies, ChartStyleLook};
     use crate::reader::settings::PlotRules;
@@ -10046,19 +10080,14 @@ fn reads_of_pie_and_radar_charts() {
 }
 
 #[test]
-fn of_pie_refuses_series_with_written_no_fill_or_pattern_fill() {
+fn of_pie_refuses_series_with_written_no_fill() {
     let cat = chart_2d_cat_xml(&["A", "B", "C", "D"]);
     let val = chart_2d_val_xml(&[40, 30, 20, 10]);
-    for sp_pr in [
-        "<c:spPr><a:noFill/></c:spPr>",
-        r#"<c:spPr><a:pattFill prst="pct20"><a:fgClr><a:srgbClr val="4472C4"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill></c:spPr>"#,
-    ] {
-        let reason = read_2d_chart_test_xml(&format!(
-            r#"<c:ofPieChart><c:ofPieType val="pie"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>{sp_pr}{cat}{val}</c:ser></c:ofPieChart>"#,
-        ))
-        .expect_err("ofPieChart with undrawn series fill must return SeriesFill");
-        assert_eq!(reason, super::ChartReason::SeriesFill);
-    }
+    let reason = read_2d_chart_test_xml(&format!(
+        r#"<c:ofPieChart><c:ofPieType val="pie"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:noFill/></c:spPr>{cat}{val}</c:ser></c:ofPieChart>"#,
+    ))
+    .expect_err("ofPieChart with undrawn series fill must return SeriesFill");
+    assert_eq!(reason, super::ChartReason::SeriesFill);
 }
 
 fn read_3d_chart_test_xml(

@@ -2,17 +2,19 @@
 
 mod camera;
 mod mesh;
+mod texture;
 
 use crate::samples;
 use crate::{Angle, FacePoint, PicturePoint, Pie, Share, WHOLE, trig};
 
 pub(crate) use mesh::tone;
+pub(crate) use texture::color as tile_color;
 
 /// Draws `pie` into RGBA pixels of `size`, or `None` when the pie fits it from no distance.
 pub(crate) fn draw(size: (u32, u32), pie: &Pie) -> Option<Vec<u8>> {
     let camera = camera::Camera::fitted(size, pie)?;
-    let (triangles, gradients) = mesh::triangles(pie, &camera);
-    Some(samples::draw_with_gradients(size, &triangles, &gradients))
+    let (triangles, inks) = mesh::triangles(pie, &camera);
+    Some(samples::draw_with_inks(size, &triangles, &inks))
 }
 
 /// Where the point of a slice's top face at `reach` of its radius from its own apex (which is

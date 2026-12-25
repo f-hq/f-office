@@ -22,6 +22,7 @@ fn picture() -> Picture {
                 explosion: 0,
                 outline: None,
                 gradient: None,
+                tile: None,
             };
             start += swing;
             slice
@@ -1122,6 +1123,30 @@ fn encodes_and_draws_3d_pie_slice_outlines() {
         count_rgb([255, 255, 255]) > 200,
         "white outline pixels missing"
     );
+}
+
+#[test]
+fn encodes_and_draws_3d_pie_slice_tiles() {
+    let mut patterned = picture();
+    let Scene::Pie(pie) = &mut patterned.scene else {
+        panic!("expected Pie");
+    };
+    let checks = [[250, 0, 0], [0, 0, 250], [0, 0, 250], [250, 0, 0]];
+    pie.slices[0].tile = SliceTile::new(2, checks.to_vec());
+    assert_eq!(SliceTile::new(2, vec![[0; 3]; 3]), None);
+    assert_eq!(SliceTile::new(0, Vec::new()), None);
+
+    let bytes = patterned.encode();
+    assert_eq!(bytes::read(&bytes).as_ref(), Some(&patterned));
+
+    let rgba = draw(&bytes, u64::MAX).expect("a patterned 3-D pie should draw");
+    let pixels = rgba.pixels.as_chunks::<4>().0;
+    let count = |red: bool| {
+        (pixels.iter())
+            .filter(|p| p[3] == 255 && p[1] == 0 && (p[0] > 150, p[2] > 150) == (red, !red))
+            .count()
+    };
+    assert!(count(true) > 50 && count(false) > 50);
 }
 
 #[test]
