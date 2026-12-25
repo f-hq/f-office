@@ -623,6 +623,33 @@ fn breaks_a_footnote_with_room_whole_for_the_lines_that_stay_together() {
 }
 
 #[test]
+fn a_kept_heading_goes_with_the_paragraph_whose_footnote_has_no_room() {
+    use crate::layout::testing::find_all;
+
+    let exact = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
+    let note = format!(
+        r#"<w:footnote w:id="1"><w:p><w:pPr>{exact}</w:pPr><w:r>{}</w:r></w:p></w:footnote>"#,
+        ["<w:t>m</w:t>"; 3].join("<w:br/>"),
+    );
+    // The lines "h", "r" and "x" end 2400 twips below the spacer and the page's top. The
+    // separator and the three lines of the footnote need 960 of the 14400 twips above the margin.
+    for (spacer, page) in [(11000, 0), (11100, 1)] {
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:before="{spacer}" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:keepNext/>{exact}</w:pPr><w:r><w:t>h</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:br/><w:t>x</w:t></w:r></w:p>"#,
+            ),
+            spacer = spacer,
+            exact = exact,
+        );
+        let list = laid_out_footnotes(15, &body, &note);
+        let pages = ['h', 'r', 'x', 'm'].map(|letter| find_all(&list, letter)[0].0);
+        assert_eq!(pages, [page; 4], "spacer {spacer}");
+    }
+}
+
+#[test]
 fn moved_cant_split_row_rewinds_footnotes_from_old_page() {
     use crate::layout::testing::find_all;
 

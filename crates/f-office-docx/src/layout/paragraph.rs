@@ -1542,10 +1542,26 @@ impl Layout<'_> {
         &mut self,
         paragraphs: &[&Paragraph],
         resolved: &[Resolved],
+        from: (usize, bool),
+        rest: Rest<'_>,
+    ) -> bool {
+        // The chain records the footnotes that its lines bring, and the page gets its
+        // footnotes back as they were before it.
+        let notes = self.page_notes.clone();
+        let breaks = self.chain_runs_over(paragraphs, resolved, from, rest);
+        self.page_notes = notes;
+        breaks
+    }
+
+    /// As [`Self::chain_breaks_from`]. The footnotes that the lines of the chain bring stay
+    /// recorded on the page.
+    fn chain_runs_over(
+        &mut self,
+        paragraphs: &[&Paragraph],
+        resolved: &[Resolved],
         (index, whole_first): (usize, bool),
         rest: Rest<'_>,
     ) -> bool {
-        let bottom = self.body_end();
         let mut y = self.y;
         let mut previous = self.previous.clone();
         // The chain's first paragraph has the space above it that `space_before` gives it:
@@ -1557,6 +1573,7 @@ impl Layout<'_> {
             .filter(|p| p.next_space == NewPageSpace::Stays);
         let mut at = index;
         while let Some((paragraph, r)) = paragraphs.get(at).zip(resolved.get(at)) {
+            let bottom = self.body_end();
             // A run-on lead lays out with the paragraph after it.
             if r.runs_on() {
                 at += 1;
@@ -1609,7 +1626,7 @@ impl Layout<'_> {
             return false;
         };
         let top = y + previous.map_or(Length::ZERO, |p| p.after);
-        self.table_chain_breaks(table, (top, bottom), after)
+        self.table_chain_breaks(table, (top, self.body_end()), after)
     }
 
     /// Whether the lines that the paragraph `paragraph` needs at the foot of a page fit on this
@@ -1623,13 +1640,15 @@ impl Layout<'_> {
     ) -> bool {
         let gap = gap_parts(None, &r.props);
         let bottom = self.body_end();
-        self.link_end(
+        let notes = self.page_notes.clone();
+        let end = self.link_end(
             paragraph,
             (r, None),
             (top + gap.total(), gap.own()),
             (bottom, false),
-        )
-        .is_some()
+        );
+        self.page_notes = notes;
+        end.is_some()
     }
 
     /// Where the lines end that the paragraph `paragraph` needs on this page as a link of a
@@ -1719,7 +1738,51 @@ impl Layout<'_> {
         // From Word 2013 on, a kept paragraph that may split splits also when all its lines
         // fit, and its first lines end the chain.
         let splits = may_split && self.settings.mode_rules.splits_kept_paragraphs();
-        Some((y, page_break.is_some() || splits))
+        let fits = self.brought_notes_fit((&lines, needed), (y, own), kept(r) && !splits);
+        fits.then_some((y, page_break.is_some() || splits))
+    }
+
+    /// Whether the footnotes that the first `needed` of the lines `lines` of a link bring have room
+    /// on the page below them. The lines end at `y`, and the paragraph's space after `own` follows
+    /// its last line. The last footnote may have room in part, up to an allowed break, unless
+    /// `whole` asks for it whole because more must follow on the page. The footnotes stay
+    /// recorded on the page.
+    fn brought_notes_fit(
+        &mut self,
+        (lines, needed): (&[Line], usize),
+        (y, own): (Length, Length),
+        whole: bool,
+    ) -> bool {
+        if self.column.cell.is_some() || self.story.is_some() {
+            return true;
+        }
+        let after = if needed == lines.len() {
+            own
+        } else {
+            Length::ZERO
+        };
+        let end = y + after;
+        let brought = lines.get(..needed).unwrap_or_default();
+        let Some((last, before)) = self
+            .last_with_note(brought)
+            .and_then(|at| brought.get(..=at)?.split_last())
+        else {
+            return true;
+        };
+        for line in before {
+            let (numbers, room) = self.new_notes(line);
+            self.add_notes(numbers, room);
+        }
+        let (numbers, room) = self.new_notes(last);
+        let limit = self.body_end();
+        let needed = room - self.note_trailing_slack(&numbers);
+        let fits = end + needed <= limit
+            || (!whole
+                && self
+                    .split_part_for_limit(&numbers, end, limit, false)
+                    .is_some());
+        self.add_notes(numbers, room);
+        fits
     }
 
     /// Places wrapped floating drawings of `paragraph` in the current non-last column before a
