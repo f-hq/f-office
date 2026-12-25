@@ -1375,10 +1375,10 @@ pub const CHART_UNIT_LABEL_END: Length = point_parts(311, PERCENT);
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
-/// The part of the face's line, one part in so many, by which each 100 of `c:lblOffset` moves the
+/// The part of the win line, one part in so many, by which each 100 of `c:lblOffset` moves the
 /// category labels from their axis: a quarter.
 ///
-/// - unit: parts of the face's line
+/// - unit: parts of the win line
 /// - status: measured
 pub const CHART_LABEL_OFFSET_PARTS: i64 = 4;
 /// The least distance by which each 100 of `c:lblOffset` moves the category labels: 3 pt.

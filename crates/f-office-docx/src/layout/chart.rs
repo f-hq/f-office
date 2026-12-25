@@ -2636,23 +2636,6 @@ impl LabelLines {
         self.top_part().checked_mul(CHART_LINES_CATEGORY_TOP_PARTS)
     }
 
-    /// How much farther below the plot area the category labels of `chart` start than
-    /// [`Self::category_start`], for the distance that the axis writes (`c:lblOffset`): one part
-    /// in [`CHART_LABEL_OFFSET_PARTS`] of the face's line without the room of a font made for
-    /// East Asian text ([`Self::taller_line`]), and at least
-    /// [`CHART_LABEL_OFFSET_LEAST`], for each 100 beyond the default of 100, and as much nearer
-    /// below it.
-    fn offset_shift(self, chart: &Columns) -> Option<Length> {
-        let written = chart.axis_forms.category_label_offset.unwrap_or(PERCENT);
-        Some(
-            self.taller_line
-                .div_toward_zero(CHART_LABEL_OFFSET_PARTS)
-                .max(CHART_LABEL_OFFSET_LEAST)
-                .checked_mul(written - PERCENT)?
-                .div_toward_zero(PERCENT),
-        )
-    }
-
     /// How far a category label's baseline lies below the plot area: its line's start
     /// ([`Self::category_start`]) and the win top on the layout device's dots.
     fn category_baseline(self) -> Option<Length> {
@@ -3850,10 +3833,26 @@ impl Layout<'_> {
         self.below_base_of(chart, sides.below)
     }
 
+    /// How much farther below the plot area the category labels of `chart` start than
+    /// [`LabelLines::category_start`], for the distance that the axis writes (`c:lblOffset`): one
+    /// part in [`CHART_LABEL_OFFSET_PARTS`] of the win line of the labels' face, and at least
+    /// [`CHART_LABEL_OFFSET_LEAST`], for each 100 beyond the default of 100, and as much nearer
+    /// below it.
+    fn label_offset_shift(&mut self, chart: &Columns) -> Option<Length> {
+        let beyond = chart.axis_forms.category_label_offset.unwrap_or(PERCENT) - PERCENT;
+        if beyond == 0 || chart.group.is_horizontal_bars() {
+            return Some(Length::ZERO);
+        }
+        let step = (self.label_lines(chart)?.line)
+            .div_toward_zero(CHART_LABEL_OFFSET_PARTS)
+            .max(CHART_LABEL_OFFSET_LEAST);
+        Some(step.checked_mul(beyond)?.div_toward_zero(PERCENT))
+    }
+
     /// [`Self::below_base`] with the band and the part of the top of the lines `below`.
     fn below_base_of(&mut self, chart: &Columns, below: LabelLines) -> Option<Length> {
         let lines = self.label_lines(chart)?;
-        let offset = below.offset_shift(chart)?;
+        let offset = self.label_offset_shift(chart)?;
         Some(CHART_LINES_BOTTOM + below.band() + below.top_part() + offset + lines.legend_room()?)
     }
 

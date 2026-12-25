@@ -908,7 +908,7 @@ impl Layout<'_> {
         let anchor = if above {
             anchor
         } else {
-            anchor + lines.offset_shift(chart)?
+            anchor + self.label_offset_shift(chart)?
         };
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {
