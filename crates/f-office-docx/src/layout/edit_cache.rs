@@ -2844,7 +2844,9 @@ impl Layout<'_> {
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
-            section: snap.section_before,
+            // The section as the new page holds it, which the step started: with the side
+            // margins of the page's side, which mirrored margins swap from the page before.
+            section: self.section,
             previous: None,
             section_previous,
             counters: snap.numbering_before.counters().clone(),

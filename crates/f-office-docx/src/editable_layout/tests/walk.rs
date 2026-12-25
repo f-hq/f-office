@@ -4,8 +4,10 @@
 
 use std::fmt::Write as _;
 
+use super::table_rows::assert_each_resume_lays_out_the_full_layout;
 use super::*;
 use crate::testing::{WordParts as _, docx};
+use crate::text_map::TextStory;
 use crate::{LaidOut, LayoutStep};
 
 /// A Letter page with a header and a footer of their own (`h1`, `f1`), as the inside of a
@@ -1202,6 +1204,63 @@ fn moved_paragraph_after_page_wraps_reflows_matching_cold() {
             &[Edit::ReplaceText {
                 range: EditRange::caret(EditPosition::new(last_para, 4, Affinity::After)),
                 text: "\nSplit line".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Pages of mirrored margins (`w:mirrorMargins`) whose left and right margins differ, numbered
+/// from an even number: each page takes the side margins of its page number's side, also where
+/// a reflow resumes from the page's checkpoint and where a typed letter lays out one paragraph
+/// of the page alone, on pages that a paragraph moved to whole starts.
+#[test]
+fn a_page_of_mirrored_margins_keeps_its_side_in_a_reflow_and_a_typed_letter() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let page = concat!(
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1134" w:bottom="1440" w:left="1701" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"<w:pgNumType w:start="72"/>"#,
+    );
+    let bytes = docx(&format!("{}<w:sectPr>{page}</w:sectPr>", lines(0, 150)))
+        .plain_styles()
+        .word_part(
+            "rSettings",
+            "settings",
+            "settings.xml",
+            "settings",
+            "<w:mirrorMargins/>",
+        )
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert_matches_layout_of(&engine, &bytes, &fonts, &art);
+    assert!(engine.pages().len() >= 3, "{} pages", engine.pages().len());
+    assert_each_resume_lays_out_the_full_layout(&mut engine, "mirrored margins", (&fonts, &art));
+    let on_second_page = engine
+        .text_map()
+        .page(1)
+        .iter()
+        .find(|line| line.story == TextStory::Body)
+        .map(|line| line.paragraph)
+        .unwrap();
+    let paragraph = engine.source().paragraphs()[on_second_page + 1];
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paragraph, 4, Affinity::After)),
+                text: "x".to_owned(),
             }],
             (None, HistoryMode::New),
             (&fonts, &art),
