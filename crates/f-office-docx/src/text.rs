@@ -1969,6 +1969,10 @@ pub struct Shaper<'a> {
     /// glyphs missing from the primary face stay in that fallback font until a non-fallback glyph
     /// or line break resets it.
     sticky_ea_fallback: Option<(FaceIndex, &'static str)>,
+    /// Sticky block-substitute face from the immediately preceding glyph missing from its primary
+    /// face (`(primary_face, substitute_face)`), reused for consecutive missing glyphs that it
+    /// covers before consulting the block table again.
+    sticky_block_substitute: Option<(FaceIndex, FaceIndex)>,
     /// Memoized [`Self::find_noted`] lookups keyed by `(asked_family, style, script)`.
     found_faces: std::collections::HashMap<FindKey, FoundFace>,
 }
@@ -2044,6 +2048,7 @@ impl<'a> Shaper<'a> {
             east_asian_default: state.east_asian_default,
             east_asian_default_in_use: state.east_asian_default_in_use,
             sticky_ea_fallback: None,
+            sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
         }
     }
@@ -2227,6 +2232,7 @@ impl<'a> Shaper<'a> {
             east_asian_default: false,
             east_asian_default_in_use: true,
             sticky_ea_fallback: None,
+            sticky_block_substitute: None,
             found_faces: std::collections::HashMap::new(),
         }
     }
@@ -2248,9 +2254,11 @@ impl<'a> Shaper<'a> {
             .keeps_arabic_neutral(ch, complex, east_asia, measuring_table)
     }
 
-    /// Clears the sticky East Asian fallback font (at paragraph boundaries or non-text pieces).
+    /// Clears the sticky East Asian and block-substitute fallback fonts (at paragraph boundaries
+    /// or non-text pieces).
     pub(crate) fn reset_sticky_ea_fallback(&mut self) {
         self.sticky_ea_fallback = None;
+        self.sticky_block_substitute = None;
     }
 
     /// Records whether the document's default run properties name an East Asian font or theme slot
@@ -5566,6 +5574,7 @@ impl<'a> Shaper<'a> {
         let clear_sticky = |shaper: &mut Self| {
             if update_sticky {
                 shaper.sticky_ea_fallback = None;
+                shaper.sticky_block_substitute = None;
             }
         };
         let slot = face_slot(ch, small, (all_complex, faces.hinted));
@@ -5633,10 +5642,16 @@ impl<'a> Shaper<'a> {
             clear_sticky(self);
             return (Some(face), None);
         }
-        if let Some(substitute) =
-            settings.block_substitute(|| self.block_substitute(face, slot, props, ch))
-        {
-            clear_sticky(self);
+        if let Some(substitute) = settings.block_substitute(|| {
+            self.sticky_block_substitute
+                .filter(|&(primary, sub)| primary == face && self.has_glyph(sub, ch))
+                .map(|(_, sub)| sub)
+                .or_else(|| self.block_substitute(face, slot, props, ch))
+        }) {
+            if update_sticky {
+                self.sticky_ea_fallback = None;
+                self.sticky_block_substitute = Some((face, substitute));
+            }
             return (
                 Some(self.with_primary_script_rise(face, substitute, props)),
                 None,
