@@ -287,6 +287,18 @@ impl Fonts for FontChoice<'_> {
                 self.db
                     .kerning_from(font, left, right, KerningSource::KernTable)
             }
+            KerningTable::SmallKernTable => {
+                let small = self
+                    .db
+                    .kern_table_bytes(font)
+                    .is_none_or(|bytes| u16::try_from(bytes).is_ok());
+                if small {
+                    self.db
+                        .kerning_from(font, left, right, KerningSource::KernTable)
+                } else {
+                    0
+                }
+            }
             KerningTable::KernFeature => {
                 self.db.kerning_from(font, left, right, KerningSource::Gpos)
             }

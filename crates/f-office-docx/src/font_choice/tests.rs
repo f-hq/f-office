@@ -104,6 +104,15 @@ fn takes_pair_kerning_and_ligatures_from_the_font_store() {
         kerning(KerningTable::KernTable),
         db.kerning_from(carlito, glyph('A'), glyph('V'), KerningSource::KernTable)
     );
+    // A face without a `kern` table, or with a small one, kerns by it as by the `kern` table.
+    assert!(
+        db.kern_table_bytes(carlito)
+            .is_none_or(|bytes| u16::try_from(bytes).is_ok())
+    );
+    assert_eq!(
+        kerning(KerningTable::SmallKernTable),
+        kerning(KerningTable::KernTable)
+    );
     let fi = [glyph('f'), glyph('i')];
     let joined = choice.ligatures(carlito, &fi);
     assert_eq!(joined, db.ligatures(carlito, &fi));

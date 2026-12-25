@@ -97,21 +97,14 @@ fn set(value: &str) -> bool {
     vml_true_false(&value.trim().to_ascii_lowercase()) == Some(true)
 }
 
-/// Whether the CSS `font-weight` `value` is bold: `bold`, `bolder`, or one of the weights from
-/// 600 up.
+/// Whether the CSS `font-weight` `value` is bold, as CSS reads it in any case.
 fn bold(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "bold" | "bolder" | "600" | "700" | "800" | "900"
-    )
+    f_office_svg::bold_weight(&value.trim().to_ascii_lowercase())
 }
 
-/// Whether the CSS `font-style` `value` is italic: `italic` or `oblique`.
+/// Whether the CSS `font-style` `value` is italic, as CSS reads it in any case.
 fn italic(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "italic" | "oblique"
-    )
+    f_office_svg::italic_style(&value.trim().to_ascii_lowercase())
 }
 
 /// The alignment of the rows that the `v-text-align` `value` names, centered for another.

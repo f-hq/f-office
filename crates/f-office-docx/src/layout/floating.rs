@@ -2538,7 +2538,8 @@ impl Layout<'_> {
     /// The rows of letters of the text path `path`, split at each line feed, and the measures of
     /// their face: the face of the path's family, bold and italic as the path asks, or the face
     /// that Word draws in its place. With the path's kerning on, each letter moves by the
-    /// kerning of the face's `kern` table for it and the letter before it.
+    /// kerning of the face's `kern` table for it and the letter before it, while that table is
+    /// small ([`crate::KerningTable::SmallKernTable`]).
     fn text_path_letters(
         &self,
         path: &TextPath,
@@ -2561,7 +2562,7 @@ impl Layout<'_> {
                                 face.font,
                                 left,
                                 glyph,
-                                crate::KerningTable::KernTable,
+                                crate::KerningTable::SmallKernTable,
                             ),
                             _ => 0,
                         };

@@ -222,6 +222,9 @@ pub enum KerningTable {
     FaceSource,
     /// The face's `kern` table alone: no pair of a face without one.
     KernTable,
+    /// The face's `kern` table alone while it is small, its size in bytes fitting in 16 bits,
+    /// and no pair from a larger one: the kerning of a VML text path.
+    SmallKernTable,
     /// The `kern` feature of `GPOS` alone: no pair of a face without one, whatever its `kern`
     /// table holds.
     KernFeature,

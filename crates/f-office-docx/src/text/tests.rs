@@ -7861,7 +7861,7 @@ impl crate::Fonts for TwoTables {
         match table {
             crate::KerningTable::FaceSource => self.face_source,
             crate::KerningTable::KernFeature => self.kern_feature,
-            crate::KerningTable::KernTable => -50,
+            crate::KerningTable::KernTable | crate::KerningTable::SmallKernTable => -50,
         }
     }
 }
