@@ -2768,12 +2768,30 @@ pub(in crate::layout) fn carried_merge_move(
     }
 }
 
-/// How far a floating table placed at an offset across lies left of that offset: one twip
-/// under `FloatingTableLeft::TwipLeft`, else none.
-pub(in crate::layout) fn floating_table_shift_left(quirks: &Quirks) -> Length {
+/// How far a floating table placed at the offset across `offset` lies left of that offset, when
+/// the left line of its first row's first cell is `left_line` wide: one twip under
+/// `FloatingTableLeft::TwipLeft`; one twip but none at an offset of 0 under
+/// `FloatingTableLeft::TwipLeftUnlessZero`; one twip but none for a line an odd number of twips
+/// wide under `FloatingTableLeft::TwipLeftEvenLine`; else none.
+pub(in crate::layout) fn floating_table_shift_left(
+    quirks: &Quirks,
+    offset: Length,
+    left_line: Length,
+) -> Length {
+    let twip = Length::from_units(Length::UNITS_PER_TWIP);
     match quirks.floating_table_left {
         // quirk: FloatingTableLeft::TwipLeft (src/quirks.rs)
-        FloatingTableLeft::TwipLeft => Length::from_units(Length::UNITS_PER_TWIP),
+        FloatingTableLeft::TwipLeft => twip,
+        // quirk: FloatingTableLeft::TwipLeftUnlessZero (src/quirks.rs)
+        FloatingTableLeft::TwipLeftUnlessZero if offset == Length::ZERO => Length::ZERO,
+        FloatingTableLeft::TwipLeftUnlessZero => twip,
+        // quirk: FloatingTableLeft::TwipLeftEvenLine (src/quirks.rs)
+        FloatingTableLeft::TwipLeftEvenLine
+            if (left_line.units() / Length::UNITS_PER_TWIP) % 2 == 1 =>
+        {
+            Length::ZERO
+        }
+        FloatingTableLeft::TwipLeftEvenLine => twip,
         FloatingTableLeft::AtOffset => Length::ZERO,
     }
 }

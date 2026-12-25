@@ -838,7 +838,11 @@ impl Layout<'_> {
             base + probe.align_shift(align, true, edge_rules)
         } else {
             let offset = place.x.map_or(Length::ZERO, |x| {
-                x - decisions::floating_table_shift_left(&self.context.quirks)
+                x - decisions::floating_table_shift_left(
+                    &self.context.quirks,
+                    x,
+                    probe.first_left_line(),
+                )
             });
             left + offset + probe.offset_shift(edge_rules)
         }

@@ -1202,6 +1202,14 @@ impl<'t> TableGrid<'t> {
         device.edge_text_gain(self.edge_shift(rules))
     }
 
+    /// The width of the left line of the first row's first cell, or 0 for a table without
+    /// rows or without that line.
+    pub(super) fn first_left_line(&self) -> Length {
+        self.build_slots(0, PageEdges::default())
+            .first()
+            .map_or(Length::ZERO, |slot| width(slot.borders.left))
+    }
+
     /// How far the first grid line of a left-aligned table lies right of its indent.
     ///
     /// [`TableGrid::new`] asks for it before the grid lines are set; it reads none of the

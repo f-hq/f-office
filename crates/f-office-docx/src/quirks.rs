@@ -4940,8 +4940,21 @@ pub enum FloatingTableLeft {
     /// - class: undocumented
     /// - status: derived
     TwipLeft,
+    /// One twip left of its offset right of its anchor, except at an offset of 0, where it lies
+    /// as a table placed without an offset across.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipLeftUnlessZero,
+    /// One twip left of its offset right of its anchor where the left line of its first row's
+    /// first cell is an even number of twips wide or absent, and at its offset where that line
+    /// is an odd number of twips wide.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipLeftEvenLine,
 }
-quirk!(FloatingTableLeft: AtOffset, TwipLeft);
+quirk!(FloatingTableLeft: AtOffset, TwipLeft, TwipLeftUnlessZero, TwipLeftEvenLine);
 
 /// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
 /// with `w:tblpX` and no alignment across), whose cells run from left to right, starts its first
