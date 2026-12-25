@@ -6401,6 +6401,22 @@ impl<'a> Shaper<'a> {
             Some(least) => self.reaching_vertical_variant(&base_face, base, first, least)?,
         };
         if variant == base || variant == glyph.id {
+            if display
+                && self.settings.uses_whole_dot_math_axis()
+                && let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id)
+            {
+                let by = self.settings.math_axis_shift(
+                    base_face.size,
+                    (i64::from(v_low), i64::from(v_high)),
+                    em,
+                );
+                let op_y = self.settings.dot.snap(base_face.rise + by);
+                if op_y != old_face.rise {
+                    let mut drawn = old_face;
+                    drawn.rise = op_y;
+                    self.draw_variant(glyph, (old_face, drawn), glyph.id);
+                }
+            }
             return None;
         }
         let (v_low, v_high) = self.font_ink(base_face.font, variant)?;
@@ -6414,11 +6430,7 @@ impl<'a> Shaper<'a> {
         // Under Word for Windows' whole-dot axis centering, the grown operator stands with its
         // whole-dot box centered on the axis (larger half below), while its ink room stays at the
         // operator's unshifted baseline.
-        let op_y = if self.settings.quirks.fraction_bar_edges
-            == crate::quirks::FractionBarEdges::WholeDotsUp
-            && self.settings.quirks.bar_structure_dots
-                == crate::quirks::BarStructureDots::GlyphBoxes
-        {
+        let op_y = if self.settings.uses_whole_dot_math_axis() {
             self.settings.dot.snap(base_face.rise + by)
         } else {
             base_y

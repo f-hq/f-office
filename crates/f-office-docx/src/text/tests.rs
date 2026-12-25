@@ -11040,3 +11040,52 @@ fn off_equation_size_math_runs_take_ink_room() {
     );
     assert_eq!(matched_room, MathRoom::Lines);
 }
+
+#[test]
+fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
+    use crate::quirks::{BarStructureDots, FractionBarEdges};
+    let dot = per_inch(600);
+    let mut win = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+    });
+    win.dot = dot;
+    let mut exact = super::ShaperSettings::base();
+    exact.dot = dot;
+    // Cambria Math grown variants at 11 pt (92 px/em, delta 0): '(' v3 stays at 0 dots,
+    // '[' v3 shifts -1 dot (larger half below axis), '⟨' v2 stays at 0 dots.
+    let em = 2048;
+    let pt = |n: i64, d: i64| Length::from_units(n * Length::UNITS_PER_POINT / d);
+    assert_eq!(
+        win.math_axis_shift(pt(11, 1), (-1438, 2608), em),
+        dot.dots(0)
+    );
+    assert_eq!(
+        win.math_axis_shift(pt(11, 1), (-1452, 2622), em),
+        dot.dots(-1)
+    );
+    assert_eq!(
+        win.math_axis_shift(pt(11, 1), (-1393, 2564), em),
+        dot.dots(0)
+    );
+    // Exact profile leaves '[' v3 unshifted.
+    assert_eq!(
+        exact.math_axis_shift(pt(11, 1), (-1452, 2622), em),
+        Length::ZERO
+    );
+    // 12.5 pt (ceil = 105 px/em, delta +1; round = 104 px/em): '(' v3 moves +1 dot above 0.
+    assert_eq!(
+        win.math_axis_shift(pt(25, 2), (-1438, 2608), em),
+        dot.dots(1)
+    );
+    // 6.5 pt (ceil = 55 px/em, delta 0; round = 54 px/em, delta +1): axis comes from ceil (55).
+    assert_eq!(
+        win.math_axis_shift(pt(13, 2), (-452, 1445), em),
+        dot.dots(3)
+    );
+    // 10 pt (ceil = 84, round = 83): '|' base sits at +3 dots, '⟨' base sits at +4 dots.
+    assert_eq!(win.math_axis_shift(pt(10, 1), (-430, 1431), em), dot.dots(3));
+    assert_eq!(win.math_axis_shift(pt(10, 1), (-435, 1436), em), dot.dots(4));
+    // 22 pt (ceil = 184, round = 183): '(' base sits at +9 dots (ceil axis beats round axis).
+    assert_eq!(win.math_axis_shift(pt(22, 1), (-452, 1445), em), dot.dots(9));
+}

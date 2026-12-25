@@ -372,6 +372,23 @@ impl ShaperSettings {
         }
     }
 
+    /// Whether this target centers math-axis glyphs using the whole-dot math axis at the size
+    /// rounded up (plus the `AxisHeight` device-table delta) and the glyph's whole-dot box at
+    /// the size rounded to the nearest dot, with the larger half of the box below the axis.
+    #[must_use]
+    pub(super) const fn uses_whole_dot_math_axis(self) -> bool {
+        matches!(
+            (
+                self.quirks.fraction_bar_edges,
+                self.quirks.bar_structure_dots
+            ),
+            (
+                crate::quirks::FractionBarEdges::WholeDotsUp,
+                crate::quirks::BarStructureDots::GlyphBoxes,
+            )
+        )
+    }
+
     /// The vertical shift (up positive) that centers a glyph with ink `(low, high)` in font
     /// units of a font with `em` units per em at `size` on the math axis. When both
     /// `FractionBarEdges::WholeDotsUp` and `BarStructureDots::GlyphBoxes` hold (Word for
@@ -382,8 +399,8 @@ impl ShaperSettings {
     #[must_use]
     pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
         let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        if let (crate::quirks::FractionBarEdges::WholeDotsUp, Some((bottom, top))) = (
-            self.quirks.fraction_bar_edges,
+        if let (true, Some((bottom, top))) = (
+            self.uses_whole_dot_math_axis(),
             self.bar_glyph_box_dots(size, (low, high), em),
         ) {
             let axis_dots = self.dot.math_axis_dots(
