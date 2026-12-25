@@ -2820,19 +2820,31 @@ fn equation_runs_do_not_join_normal_text_runs() {
         ..RunProps::default()
     };
     let plain = RunProps::default();
-    assert!(!math.joins(&normal_math) && !normal_math.joins(&math));
-    assert!(!math.joins(&plain) && !plain.joins(&math));
-    assert!(!normal_math.joins(&plain) && !plain.joins(&normal_math));
-    assert!(math.joins(&math.clone()));
-    assert!(normal_math.joins(&normal_math.clone()));
     let italic = |props: &RunProps| RunProps {
         italic: Some(true),
         ..props.clone()
     };
-    assert!(!italic(&math).joins(&italic(&normal_math)));
-    assert!(!italic(&normal_math).joins(&italic(&math)));
-    assert!(italic(&math).joins(&italic(&math)));
-    assert!(italic(&normal_math).joins(&italic(&normal_math)));
+    let cases = [
+        (&math, &normal_math, false),
+        (&normal_math, &math, false),
+        (&math, &plain, false),
+        (&plain, &math, false),
+        (&normal_math, &plain, false),
+        (&plain, &normal_math, false),
+        (&math, &math, true),
+        (&normal_math, &normal_math, true),
+    ];
+    for (left, right, expected) in cases {
+        assert_eq!(left.joins(right), expected);
+    }
+    for (left, right, expected) in [
+        (italic(&math), italic(&normal_math), false),
+        (italic(&normal_math), italic(&math), false),
+        (italic(&math), italic(&math), true),
+        (italic(&normal_math), italic(&normal_math), true),
+    ] {
+        assert_eq!(left.joins(&right), expected);
+    }
 }
 
 #[test]
