@@ -271,7 +271,7 @@ impl Layout<'_> {
         edge_steps.note_equation_start();
         if matches!(
             edge_steps.before,
-            DrawnBefore::Equation | DrawnBefore::EquationSpace
+            DrawnBefore::Equation | DrawnBefore::EquationSpace | DrawnBefore::NormalMath
         ) && self.drawn_kind(glyph) == DrawnBefore::Text
         {
             edge_steps.end_equation(&self.device, x);
