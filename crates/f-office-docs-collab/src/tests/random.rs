@@ -16,7 +16,7 @@ use f_office_docs::editor::SourceHost;
 
 use super::{Room, document, tables};
 use crate::doc::open_source;
-use crate::{AgentBatch, CollabError};
+use crate::{BatchId, CollabError};
 
 /// The copies of a session: the room's copy, which merges the agent's edits, a browser and a
 /// desktop.
@@ -227,7 +227,7 @@ struct Session {
     frames: VecDeque<Frame>,
     offline: [bool; COPIES],
     agent: Option<AgentJob>,
-    batches: Vec<AgentBatch>,
+    batches: Vec<BatchId>,
 }
 
 impl Session {
@@ -324,7 +324,7 @@ impl Session {
     fn agent(&mut self) {
         if let Some(job) = self.agent.take() {
             let (batch, _) = self.room.client(0).merge_agent_docx(&job.version, &job.file).unwrap();
-            self.batches.push(batch);
+            self.batches.push(batch.id);
             return;
         }
         let doc = self.room.clients[0].doc();
@@ -365,6 +365,16 @@ impl Session {
     }
 }
 
+/// Writes the file `docx` of the checkpoint after step `step` of the session of seed `seed`
+/// into the folder that the variable `F_OFFICE_COLLAB_CHECKPOINTS` names, if it names one, so
+/// that Word can open the files of every checkpoint.
+fn keep_checkpoint(seed: u64, step: usize, docx: &[u8]) {
+    if let Some(folder) = std::env::var_os("F_OFFICE_COLLAB_CHECKPOINTS") {
+        let path = std::path::Path::new(&folder).join(format!("room-{seed:02}-{step:03}.docx"));
+        std::fs::write(path, docx).unwrap();
+    }
+}
+
 #[test]
 fn random_sessions_end_with_one_document_on_every_copy() {
     for seed in 0..SESSIONS {
@@ -374,6 +384,7 @@ fn random_sessions_end_with_one_document_on_every_copy() {
                 session.step();
                 if step % CHECKPOINT == 0 {
                     session.checkpoint();
+                    keep_checkpoint(seed, step, &session.room.clients[0].doc().export_docx().unwrap());
                 }
             }
         });

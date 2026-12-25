@@ -10,7 +10,7 @@ use f_office::transaction::{
     Affinity, Block, Commit, Edit, EditPosition, EditRange, HistoryMode, NewTable, NodeKey,
     PropertyElement, RunProperty, SourceDocument,
 };
-use f_office::{BlankDocument, Limits, blank_document};
+use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
 
 use crate::content::paragraph_of;
@@ -230,7 +230,7 @@ impl Room {
 
     /// The updates that copy `index` made since the last call.
     pub(super) fn take(&mut self, index: usize) -> Vec<Vec<u8>> {
-        self.clients[index].take_local_updates()
+        self.clients[index].take_update().unwrap().into_iter().collect()
     }
 
     /// Gives the updates `updates` to copy `index`.
@@ -262,7 +262,10 @@ impl Room {
             assert_eq!(client.doc().loro().get_deep_value(), state, "copy {index}");
             assert_eq!(dump(client.source()), content, "copy {index}");
         }
-        let exported = open_source(&first.doc().export_docx().unwrap()).unwrap();
+        let docx = first.doc().export_docx().unwrap();
+        let findings = f_office::package_check::check(&docx, Target::default(), &Limits::default()).unwrap();
+        assert!(findings.is_empty(), "the exported file has findings: {findings:?}");
+        let exported = open_source(&docx).unwrap();
         assert_eq!(dump(&exported), content, "the exported file");
     }
 }
@@ -270,7 +273,7 @@ impl Room {
 /// The copy of actor `actor` of the shared document of the snapshot `snapshot`, joined with a
 /// source of the document's first version.
 pub(super) fn join(snapshot: &[u8], actor: u64) -> Client {
-    let mut doc = CollabDoc::load_snapshot(snapshot).unwrap();
+    let mut doc = CollabDoc::load(snapshot).unwrap();
     doc.set_actor(actor).unwrap();
     let source = open_source(&doc.base_docx().unwrap()).unwrap();
     let (client, _) = CollabHost::join(source, doc).unwrap();
@@ -347,4 +350,69 @@ fn typed_text_reaches_the_other_copy_and_the_file() {
     room.sync();
     room.check();
     assert_eq!(texts(room.clients[1].source()), ["one", "two and a half three"]);
+}
+
+#[test]
+fn a_copy_hands_over_only_the_operations_that_it_made() {
+    let docx = document(&["one"], None);
+    let mut room = Room::new(&docx, &[1, 2]);
+    assert!(room.take(0).is_empty(), "a copy that just joined has nothing to hand over");
+    type_at(room.client(0), 0, 3, " a");
+    assert!(room.client(0).doc().has_new_operations());
+    let from_first = room.take(0);
+    assert!(!room.client(0).doc().has_new_operations());
+    assert_eq!(from_first.len(), 1);
+    assert!(room.take(0).is_empty(), "a take hands each operation over once");
+    room.deliver(1, &from_first);
+    assert!(!room.client(1).doc().has_new_operations());
+    assert!(room.take(1).is_empty(), "a copy hands back nothing that it took");
+    type_at(room.client(1), 0, 0, "b ");
+    let from_second = room.take(1);
+    assert_eq!(from_second.len(), 1);
+    room.deliver(0, &from_second);
+    room.check();
+}
+
+#[test]
+fn a_copy_joins_from_an_update_of_the_whole_document() {
+    let docx = document(&["one", "two three"], Some((2, 2)));
+    let mut room = Room::new(&docx, &[1, 2]);
+    type_at(room.client(0), 1, 3, " four");
+    room.sync();
+    let whole = room.clients[0]
+        .doc()
+        .export_updates_since(&CollabDoc::empty_state_vector())
+        .unwrap();
+    room.clients.push(join(&whole, 3));
+    room.check();
+    type_at(room.client(2), 0, 0, "zero ");
+    room.sync();
+    room.check();
+}
+
+#[test]
+fn an_update_waits_for_the_composition_of_an_input_method() {
+    let docx = document(&["one two"], None);
+    let mut room = Room::new(&docx, &[1, 2]);
+    type_at(room.client(1), 0, 0, "zero ");
+    let from_second = room.take(1);
+    let composing = room.client(0);
+    let at = range(composing, (0, 7), (0, 7));
+    let edit = Edit::ReplaceText {
+        range: at,
+        text: "\u{3042}".to_owned(),
+    };
+    SourceHost::compose(composing, &[edit.clone()]).unwrap();
+    for update in &from_second {
+        assert!(composing.apply_update(update).unwrap().is_none(), "the update waits");
+    }
+    assert!(composing.holds_updates());
+    assert_eq!(texts(composing.source()), ["one two\u{3042}"], "the composition stays shown");
+    assert!(composing.release_held().unwrap().is_none(), "nothing is taken while it is shown");
+    SourceHost::apply(composing, &[edit], None, HistoryMode::New).unwrap();
+    assert!(composing.release_held().unwrap().is_some());
+    assert!(!composing.holds_updates());
+    room.sync();
+    room.check();
+    assert_eq!(texts(room.clients[1].source()), ["zero one two\u{3042}"]);
 }

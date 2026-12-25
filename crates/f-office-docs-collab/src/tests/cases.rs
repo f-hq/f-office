@@ -744,7 +744,7 @@ fn f4_an_agents_batch_goes_in_one_step_that_the_actor_can_undo() {
     room.check();
     let with_agent = texts(room.clients[0].source());
     assert!(with_agent[0].starts_with("w40 w30 w20 w10 w0 paragraph human 0"), "{with_agent:?}");
-    room.client(0).undo_agent_batch(&batch).unwrap();
+    room.client(0).undo_agent_batch(&batch.id).unwrap();
     room.sync();
     room.check();
     let mut wanted = before;

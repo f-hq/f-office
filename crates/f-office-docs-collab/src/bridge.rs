@@ -133,6 +133,16 @@ impl Place {
     }
 }
 
+/// Whether the edit `edit` leaves the blocks of its story as they were: text replaced within one
+/// paragraph, or an object put into one.
+fn keeps_blocks(edit: &Edit) -> bool {
+    match edit {
+        Edit::ReplaceText { range, .. } => range.start.paragraph == range.end.paragraph,
+        Edit::InsertObject { .. } => true,
+        _ => false,
+    }
+}
+
 /// What a local commit changed: blocks of the body, tables by their own elements, and cells.
 #[derive(Default)]
 struct Dirty {
@@ -641,7 +651,8 @@ impl Bridge {
         if !known {
             return Err(CollabError::Diverged);
         }
-        let entries = self.sync_story(doc, host, (Place::Body, first, last), &wanted, done)?;
+        let entries =
+            self.sync_story(doc, host, (Place::Body, nodes, first, last), &wanted, done)?;
         self.body.splice(first..last, entries);
         Ok(())
     }
@@ -710,27 +721,33 @@ impl Bridge {
         Some((first, last.min(count)))
     }
 
-    /// Makes the blocks from `first` to `last` of the engine's story at `place` hold `wanted`:
-    /// the text edits in one transaction, the formatting edits in a second, then the grid and
-    /// the cells of each table there that the engine did not hold as that table. Gives the
-    /// entries of the blocks.
+    /// Makes the blocks from `first` to `last` of the engine's story at `place`, whose blocks
+    /// are `before`, hold `wanted`: the text edits in one transaction, the formatting edits in a
+    /// second, then the grid and the cells of each table there that the engine did not hold as
+    /// that table. Gives the entries of the blocks.
     fn sync_story(
         &mut self,
         doc: &LoroDoc,
         host: &mut dyn EngineHost,
-        (place, first, last): (Place, usize, usize),
+        (place, before, first, last): (Place, Vec<Block>, usize, usize),
         wanted: &[BlockContent],
         (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
     ) -> Result<Vec<Entry>, CollabError> {
-        let before = place.blocks(host.source())?;
         let region = before.get(first..last).ok_or(CollabError::Diverged)?;
         let old = engine_blocks(host.source(), region, &|node| self.table_of.get(&node).cloned())?;
         let edits = text_edits(&old, wanted)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
         }
-        let after = place.blocks(host.source())?;
-        if after.len() + (last - first) != before.len() + wanted.len() {
+        // Edits within paragraphs leave the story's blocks as they were, so that the story is
+        // read again only after edits that add, split, join or remove blocks.
+        let count = before.len();
+        let after = if edits.iter().all(keeps_blocks) {
+            before
+        } else {
+            place.blocks(host.source())?
+        };
+        if after.len() + (last - first) != count + wanted.len() {
             return Err(CollabError::Diverged);
         }
         let region = after
@@ -829,8 +846,9 @@ impl Bridge {
             None => Vec::new(),
         };
         let wanted = complete(None, content, None);
-        let count = host.source().cell_blocks(cell)?.len();
-        self.sync_story(doc, host, (Place::Cell(cell), 0, count), &wanted, done)?;
+        let blocks = host.source().cell_blocks(cell)?;
+        let count = blocks.len();
+        self.sync_story(doc, host, (Place::Cell(cell), blocks, 0, count), &wanted, done)?;
         Ok(())
     }
 }

@@ -4,19 +4,17 @@
 //! copy's own edits through the shared document, so that an undo never takes back what another
 //! person wrote.
 
-use std::sync::{Arc, Mutex, PoisonError};
-
 use f_office::transaction::{
     Affinity, Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument,
 };
 use f_office_docs::editor::SourceHost;
 use loro::cursor::{Cursor, Side};
-use loro::{Subscription, UndoManager};
+use loro::{LoroDoc, UndoManager};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
 use crate::delta::CollabDelta;
-use crate::doc::{AgentBatch, CollabDoc, base_bridge};
+use crate::doc::{AgentBatch, BatchId, CollabDoc, base_bridge};
 
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
 const SKIPPED_STEPS: usize = 64;
@@ -42,8 +40,12 @@ pub struct CollabHost<H> {
     doc: CollabDoc,
     bridge: Bridge,
     undo: UndoManager,
-    outbox: Arc<Mutex<Vec<Vec<u8>>>>,
-    _local: Subscription,
+    /// Whether the source shows the composition of an input method, which an update of another
+    /// copy waits for.
+    composing: bool,
+    /// The updates of other copies that came while the source showed a composition, in their
+    /// order.
+    held: Vec<Vec<u8>>,
 }
 
 impl<H: std::fmt::Debug> std::fmt::Debug for CollabHost<H> {
@@ -70,21 +72,13 @@ impl<H: SourceHost> CollabHost<H> {
         let commits = bridge.apply(doc.loro(), &[CollabDelta::Document], &mut Engine(&mut host))?;
         let mut undo = UndoManager::new(doc.loro());
         undo.set_merge_interval(0);
-        let outbox = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&outbox);
-        let local = doc.loro().subscribe_local_update(Box::new(move |update| {
-            sink.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(update.clone());
-            true
-        }));
         let client = Self {
             host,
             doc,
             bridge,
             undo,
-            outbox,
-            _local: local,
+            composing: false,
+            held: Vec::new(),
         };
         Ok((client, joined(commits)))
     }
@@ -106,7 +100,9 @@ impl<H: SourceHost> CollabHost<H> {
     }
 
     /// Takes the update `update` of another copy into the shared document and the source, and
-    /// gives the commit that changed the source, if it changed.
+    /// gives the commit that changed the source, if it changed. While the source shows the
+    /// composition of an input method, the update waits, and [`Self::release_held`] takes it
+    /// after the composition.
     ///
     /// # Errors
     ///
@@ -114,19 +110,55 @@ impl<H: SourceHost> CollabHost<H> {
     /// [`CollabError::Diverged`] when the source is not the one that the room client knows, so
     /// that the copy must join again.
     pub fn apply_update(&mut self, update: &[u8]) -> Result<Option<Commit>, CollabError> {
+        if self.composing {
+            LoroDoc::decode_import_blob_meta(update, false).map_err(|_| CollabError::Malformed)?;
+            self.held.push(update.to_vec());
+            return Ok(None);
+        }
         let deltas = self.doc.apply_update(update)?;
         self.follow(&deltas)
     }
 
-    /// The updates of this copy's own operations since the last call, in their order, which
-    /// the room sends to the other copies.
-    pub fn take_local_updates(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut *self.outbox.lock().unwrap_or_else(PoisonError::into_inner))
+    /// Whether updates of other copies wait for the end of a composition.
+    #[must_use]
+    pub fn holds_updates(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Takes the updates of other copies that waited for a composition, once the source shows
+    /// none, into the shared document and the source, in their order, and gives the commit
+    /// that changed the source, if it changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply_update`]; the updates after a refused one are dropped, and the copy
+    /// must join again.
+    pub fn release_held(&mut self) -> Result<Option<Commit>, CollabError> {
+        if self.composing {
+            return Ok(None);
+        }
+        let mut commits = Vec::new();
+        for update in std::mem::take(&mut self.held) {
+            let deltas = self.doc.apply_update(&update)?;
+            commits.extend(self.follow(&deltas)?);
+        }
+        Ok(joined(commits))
+    }
+
+    /// The operations that this copy made since it last handed them over, as one update for
+    /// the room ([`CollabDoc::take_update`]): the person's own edits and undos, and the batches
+    /// of agents that it merged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the CRDT's error.
+    pub fn take_update(&mut self) -> Result<Option<Vec<u8>>, CollabError> {
+        self.doc.take_update()
     }
 
     /// Writes the DOCX file `docx`, which an agent made from the document as it was at the
     /// version `version`, as the agent's change ([`CollabDoc::merge_agent_docx`]), makes the
-    /// source hold it, and sends its update with this copy's own updates. The change is no step
+    /// source hold it, and hands its update over with this copy's own operations ([`Self::take_update`]). The change is no step
     /// of this copy's history: the agent's batch has an undo of its own.
     ///
     /// # Errors
@@ -138,10 +170,6 @@ impl<H: SourceHost> CollabHost<H> {
         docx: &[u8],
     ) -> Result<(AgentBatch, Option<Commit>), CollabError> {
         let batch = self.doc.merge_agent_docx(version, docx)?;
-        self.outbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(batch.change.update.clone());
         let commit = self.follow(&batch.change.deltas)?;
         Ok((batch, commit))
     }
@@ -152,7 +180,7 @@ impl<H: SourceHost> CollabHost<H> {
     /// # Errors
     ///
     /// As [`CollabDoc::undo_agent_batch`] and [`Self::apply_update`].
-    pub fn undo_agent_batch(&mut self, batch: &AgentBatch) -> Result<Option<Commit>, CollabError> {
+    pub fn undo_agent_batch(&mut self, batch: &BatchId) -> Result<Option<Commit>, CollabError> {
         self.undo.group_end();
         let change = self.doc.undo_agent_batch(batch)?;
         self.follow(&change.deltas)
@@ -166,6 +194,8 @@ impl<H: SourceHost> CollabHost<H> {
         let commits = self
             .bridge
             .apply(self.doc.loro(), deltas, &mut Engine(&mut self.host))?;
+        // A transaction of the source takes back the composition that it showed.
+        self.composing &= commits.is_empty();
         Ok(joined(commits))
     }
 
@@ -288,6 +318,7 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
             .host
             .apply(edits, selection, HistoryMode::New)
             .map_err(|failure| CollabError::Engine(failure.into()))?;
+        self.composing = false;
         match self.write(&commit, mode) {
             Ok(()) => Ok(commit),
             Err(CollabError::NotShared) => {
@@ -307,15 +338,21 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     }
 
     fn compose(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {
-        self.host
+        let commit = self
+            .host
             .compose(edits)
-            .map_err(|failure| CollabError::Engine(failure.into()))
+            .map_err(|failure| CollabError::Engine(failure.into()))?;
+        self.composing = true;
+        Ok(commit)
     }
 
     fn end_composition(&mut self) -> Result<Option<Commit>, CollabError> {
-        self.host
+        let commit = self
+            .host
             .end_composition()
-            .map_err(|failure| CollabError::Engine(failure.into()))
+            .map_err(|failure| CollabError::Engine(failure.into()))?;
+        self.composing = false;
+        Ok(commit)
     }
 
     fn can_undo(&self) -> bool {

@@ -17,6 +17,6 @@ mod table;
 mod tests;
 
 pub use delta::CollabDelta;
-pub use doc::{AgentBatch, CollabChange, CollabDoc};
+pub use doc::{AgentBatch, BatchId, CollabChange, CollabDoc};
 pub use error::CollabError;
 pub use host::CollabHost;

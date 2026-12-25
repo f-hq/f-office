@@ -46,16 +46,33 @@ pub struct CollabChange {
 }
 
 /// What an agent wrote into the shared document at once (**Agent batch**): the change, and the
-/// actor and the counters of its operations, which an undo of the batch alone names.
+/// name of its operations, which an undo of the batch alone names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AgentBatch {
     /// The change.
     pub change: CollabChange,
-    /// The actor of its operations, new for each batch.
+    /// The name of its operations.
+    pub id: BatchId,
+}
+
+/// The name of the operations of an **agent batch** (**Batch ID**): their actor, new for each
+/// batch, and their counters, which a room keeps to undo the batch later.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct BatchId {
+    /// The actor of the operations.
     pub actor: u64,
-    /// The counters of its operations.
+    /// The counters of the operations.
     pub counters: Range<i32>,
+}
+
+impl BatchId {
+    /// The name of the operations of the actor `actor` with the counters `counters`.
+    #[must_use]
+    pub const fn new(actor: u64, counters: Range<i32>) -> Self {
+        Self { actor, counters }
+    }
 }
 
 /// The shared document of one document (**Shared document**).
@@ -64,6 +81,8 @@ pub struct CollabDoc {
     deltas: Arc<Mutex<Vec<CollabDelta>>>,
     _events: Subscription,
     next_id: u64,
+    /// The operations that this copy has handed to the room or taken from it, by actor.
+    handed: VersionVector,
 }
 
 impl std::fmt::Debug for CollabDoc {
@@ -93,15 +112,22 @@ impl CollabDoc {
         Ok(Self::around(doc))
     }
 
-    /// The shared document of the snapshot `snapshot`, with a new actor of its own.
+    /// The shared document that `state` holds, with a new actor of its own: a snapshot
+    /// ([`Self::export_snapshot`]), or an update of its whole history, as a room gives a copy
+    /// that joins with an empty state vector ([`Self::empty_state_vector`]). It holds every
+    /// operation of `state` as handed over.
     ///
     /// # Errors
     ///
-    /// Returns [`CollabError::Malformed`] for bytes that are no snapshot, and
+    /// Returns [`CollabError::Malformed`] for bytes that are no such state, and
     /// [`CollabError::Schema`] for a shared document of a form that this version does not read.
-    pub fn load_snapshot(snapshot: &[u8]) -> Result<Self, CollabError> {
-        let doc = LoroDoc::from_snapshot(snapshot).map_err(|_| CollabError::Malformed)?;
+    pub fn load(state: &[u8]) -> Result<Self, CollabError> {
+        let doc = LoroDoc::new();
         configure(&doc);
+        let status = doc.import(state).map_err(|_| CollabError::Malformed)?;
+        if status.pending.is_some() {
+            return Err(CollabError::Malformed);
+        }
         let schema = match doc.get_map(META).get(SCHEMA_KEY) {
             Some(ValueOrContainer::Value(LoroValue::I64(schema))) => schema,
             _ => return Err(CollabError::Malformed),
@@ -125,11 +151,13 @@ impl CollabDoc {
                 deltas_of(diff, &mut deltas);
             }
         }));
+        let handed = doc.oplog_vv();
         Self {
             doc,
             deltas,
             _events: events,
             next_id: 0,
+            handed,
         }
     }
 
@@ -147,6 +175,36 @@ impl CollabDoc {
     #[must_use]
     pub fn export_state_vector(&self) -> Vec<u8> {
         self.doc.oplog_vv().encode()
+    }
+
+    /// The state vector of a copy that holds nothing yet, with which a copy asks a room for
+    /// the whole document before it joins.
+    #[must_use]
+    pub fn empty_state_vector() -> Vec<u8> {
+        VersionVector::new().encode()
+    }
+
+    /// Whether this copy made operations that it has not handed over ([`Self::take_update`]).
+    #[must_use]
+    pub fn has_new_operations(&self) -> bool {
+        self.doc.oplog_vv() != self.handed
+    }
+
+    /// The operations that this copy made since it last handed its operations over, as one
+    /// update for the room: its own and those of the agents' batches that it merged, and none
+    /// that it took from another copy; `None` when there are none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the CRDT's error.
+    pub fn take_update(&mut self) -> Result<Option<Vec<u8>>, CollabError> {
+        let held = self.doc.oplog_vv();
+        if held == self.handed {
+            return Ok(None);
+        }
+        let update = self.doc.export(ExportMode::updates(&self.handed))?;
+        self.handed = held;
+        Ok(Some(update))
     }
 
     /// The update of the operations that this copy holds and the copy of the state vector
@@ -175,9 +233,18 @@ impl CollabDoc {
     ///
     /// Returns [`CollabError::Malformed`] for bytes that are no update.
     pub fn apply_update(&mut self, update: &[u8]) -> Result<Vec<CollabDelta>, CollabError> {
+        let before = self.doc.oplog_vv();
         self.doc
             .import(update)
             .map_err(|_| CollabError::Malformed)?;
+        // What the update brought is the room's: it needs no handing over. An actor whose
+        // operations this copy still has to hand over keeps them.
+        for (actor, counter) in self.doc.oplog_vv().iter() {
+            let handed = self.handed.get(actor).copied().unwrap_or(0);
+            if handed >= before.get(actor).copied().unwrap_or(0) {
+                self.handed.insert(*actor, *counter);
+            }
+        }
         Ok(self.take_deltas())
     }
 
@@ -267,15 +334,14 @@ impl CollabDoc {
                 update,
                 deltas: self.take_deltas(),
             },
-            actor,
-            counters: counter_of(&before)..counter_of(&after),
+            id: BatchId::new(actor, counter_of(&before)..counter_of(&after)),
         })
     }
 
     /// Whether this copy holds every operation of the agent's batch `batch`, which an undo of
     /// the batch needs.
     #[must_use]
-    pub fn holds_batch(&self, batch: &AgentBatch) -> bool {
+    pub fn holds_batch(&self, batch: &BatchId) -> bool {
         self.doc
             .oplog_vv()
             .get(&batch.actor)
@@ -289,7 +355,7 @@ impl CollabDoc {
     ///
     /// Returns the CRDT's error, also for a batch that this copy does not hold
     /// ([`Self::holds_batch`]).
-    pub fn undo_agent_batch(&mut self, batch: &AgentBatch) -> Result<CollabChange, CollabError> {
+    pub fn undo_agent_batch(&mut self, batch: &BatchId) -> Result<CollabChange, CollabError> {
         let before = self.doc.oplog_vv();
         let span = IdSpan::new(batch.actor, batch.counters.start, batch.counters.end);
         self.doc.set_next_commit_origin(AGENT_ORIGIN);
