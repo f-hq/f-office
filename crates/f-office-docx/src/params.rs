@@ -1381,6 +1381,11 @@ pub const CHART_CATEGORY_TITLE_BOTTOM: Length = point_parts(1_245, PERCENT);
 /// - unit: parts of the win line
 /// - status: measured
 pub const CHART_LABEL_OFFSET_PARTS: i64 = 4;
+/// The largest `c:lblOffset`, in hundredths of the default distance (`ST_LblOffset`).
+///
+/// - unit: hundredths of the default distance
+/// - status: specified
+pub const CHART_LABEL_OFFSET_MOST: i64 = 1_000;
 /// The least distance by which each 100 of `c:lblOffset` moves the category labels: 3 pt.
 ///
 /// - unit: points

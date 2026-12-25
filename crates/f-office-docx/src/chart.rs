@@ -21,12 +21,12 @@ use crate::lengths::KernedSize;
 use crate::ns::{A, C, C15, R};
 use crate::params::{
     CHART_DATA_LABEL_INSETS, CHART_DOWN_BAR_FILL, CHART_EXPONENT_LIMIT, CHART_GAP_WIDTH,
-    CHART_LARGEST_GAP, CHART_OVERLAP, CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET,
-    CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT,
-    CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT, CHART_STYLE_ROW4_OUTLINE_SHADE,
-    CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS, CHART_STYLE_ROW5_PLOT_TINT,
-    CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX, CHART_TEXT_SIZE, CHART_TITLE_KERN,
-    CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
+    CHART_LABEL_OFFSET_MOST, CHART_LARGEST_GAP, CHART_OVERLAP, CHART_QUOTIENT_DIGITS,
+    CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS,
+    CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
+    CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS,
+    CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX,
+    CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
@@ -4693,7 +4693,7 @@ impl TitleTurn {
 
     /// How the text body `body` (`a:bodyPr`) turns its text, `Default` without one.
     fn of_body(doc: &Document, body: Option<NodeId>) -> Self {
-        let attribute = |name| body.and_then(|body| doc.attribute(body, None, name));
+        let attribute = |name| body_attribute(doc, body, name);
         if attribute("vert").is_some_and(|vert| vert != "horz") {
             return Self::Other;
         }
@@ -5706,10 +5706,8 @@ struct Axis {
     labels: LabelPosition,
     /// Explicit label skip interval (`c:tickLblSkip`, `>= 1`), or `None` when automatic.
     label_skip: Option<u32>,
-    /// Explicit label rotation (`c:txPr/a:bodyPr/@rot`).
-    label_rotation: CategoryRotation,
-    /// Whether the labels' flow (`vert`) gives their rotation.
-    label_flow: bool,
+    /// How it turns its labels.
+    label_turn: LabelTurn,
     /// The distance of its labels from the axis (`c:lblOffset`), from 0 to 1000.
     label_offset: Option<i64>,
     /// The size of its labels, as [`text_size`] reads it.
@@ -7665,10 +7663,9 @@ impl Axis {
             label_skip: read_value(reader, node, "tickLblSkip", f_office_drawingml::integer)
                 .and_then(|v| u32::try_from(v).ok())
                 .filter(|&n| n >= 1),
-            label_rotation: text_rotation(doc, node),
-            label_flow: text_flows(doc, node),
+            label_turn: text_rotation(doc, node),
             label_offset: read_value(reader, node, "lblOffset", f_office_drawingml::integer)
-                .filter(|offset| (0..=1_000).contains(offset)),
+                .filter(|offset| (0..=CHART_LABEL_OFFSET_MOST).contains(offset)),
             label_size: text_size(reader, node),
             label_font: text_font(doc, node),
             label_complex_font: text_complex_font(doc, node),
@@ -10328,8 +10325,8 @@ fn axis_forms(
         high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
-        category_rotation: category.label_rotation,
-        category_label_flow: category.label_flow,
+        category_rotation: category.label_turn.rotation,
+        category_label_flow: category.label_turn.flow,
         category_label_offset: category.label_offset,
         category_order: if reversed {
             CategoryOrder::Reversed
@@ -10899,36 +10896,38 @@ fn plain_written(written: &WrittenLabel) -> Option<String> {
 /// Explicit category label orientation from `<c:txPr><a:bodyPr rot="..." vert="..."/>`. The flow
 /// `vert` counts beside a written `rot="0"`: Word turns labels of an automatic turn by another
 /// rule.
-fn text_rotation(doc: &Document, node: NodeId) -> CategoryRotation {
+fn text_rotation(doc: &Document, node: NodeId) -> LabelTurn {
     const DIAGONAL: i64 = -QUARTER_TURN / 2;
     const VERTICAL: i64 = -QUARTER_TURN;
     let body = doc
         .child(node, C, "txPr")
         .and_then(|tx| doc.child(tx, A, "bodyPr"));
-    let written = |name| body.and_then(|body| doc.attribute(body, None, name));
-    let Some(rot) = written("rot").and_then(f_office_drawingml::integer) else {
-        return CategoryRotation::Auto;
+    let rot = body_attribute(doc, body, "rot").and_then(f_office_drawingml::integer);
+    let (rotation, flow) = match (rot, body_attribute(doc, body, "vert")) {
+        (Some(0), Some("eaVert")) => (CategoryRotation::Stacked, true),
+        (Some(0), Some("vert")) => (CategoryRotation::Downward, true),
+        (Some(0), Some("vert270")) => (CategoryRotation::Vertical, true),
+        (Some(0), _) => (CategoryRotation::Upright, false),
+        (Some(DIAGONAL), _) => (CategoryRotation::Diagonal, false),
+        (Some(VERTICAL), _) => (CategoryRotation::Vertical, false),
+        (Some(QUARTER_TURN), _) => (CategoryRotation::Downward, false),
+        _ => (CategoryRotation::Auto, false),
     };
-    match (rot, written("vert")) {
-        (0, Some("eaVert")) => CategoryRotation::Stacked,
-        (0, Some("vert")) => CategoryRotation::Downward,
-        (0, Some("vert270")) => CategoryRotation::Vertical,
-        (0, _) => CategoryRotation::Upright,
-        (DIAGONAL, _) => CategoryRotation::Diagonal,
-        (VERTICAL, _) => CategoryRotation::Vertical,
-        (QUARTER_TURN, _) => CategoryRotation::Downward,
-        _ => CategoryRotation::Auto,
-    }
+    LabelTurn { rotation, flow }
 }
 
-/// Whether the text of the axis `node` writes `rot="0"` and a flow (`vert`) that turns it.
-fn text_flows(doc: &Document, node: NodeId) -> bool {
-    let body = doc
-        .child(node, C, "txPr")
-        .and_then(|tx| doc.child(tx, A, "bodyPr"));
-    let written = |name| body.and_then(|body| doc.attribute(body, None, name));
-    written("rot").and_then(f_office_drawingml::integer) == Some(0)
-        && matches!(written("vert"), Some("eaVert" | "vert" | "vert270"))
+/// The attribute `name` of the text body `body` (`a:bodyPr`), or `None` without either.
+fn body_attribute<'a>(doc: &'a Document, body: Option<NodeId>, name: &str) -> Option<&'a str> {
+    doc.attribute(body?, None, name)
+}
+
+/// How an axis turns its labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LabelTurn {
+    /// The labels' orientation (`c:txPr/a:bodyPr/@rot` and `@vert`).
+    rotation: CategoryRotation,
+    /// Whether their flow (`vert`) gives it.
+    flow: bool,
 }
 
 /// The size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), as written.

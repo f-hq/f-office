@@ -10384,7 +10384,7 @@ fn reads_the_turn_the_flow_and_the_offset_of_category_labels() {
     let (win_rules, _) = vary_test_rules();
     let read = |body: &str, offset: &str| {
         let axis = format!(
-            r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:txPr>{body}</c:txPr>{offset}<c:baseTimeUnit val="days"/>"#
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:txPr xmlns:a="{A}">{body}</c:txPr>{offset}<c:baseTimeUnit val="days"/>"#
         );
         let points =
             r#"<c:pt idx="0"><c:v>46023</c:v></c:pt><c:pt idx="1"><c:v>46024</c:v></c:pt>"#;
