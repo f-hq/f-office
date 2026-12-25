@@ -6437,17 +6437,16 @@ impl<'a> Shaper<'a> {
         (old_face, base_face): (&Face, &Face),
         em: i64,
     ) {
-        if !self.settings.uses_whole_dot_math_axis() {
-            return;
-        }
         let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id) else {
             return;
         };
-        let by = self.settings.math_axis_shift(
+        let Some(by) = self.settings.whole_dot_math_axis_shift(
             base_face.size,
             (i64::from(v_low), i64::from(v_high)),
             em,
-        );
+        ) else {
+            return;
+        };
         let op_y = self.settings.dot.snap(base_face.rise + by);
         if op_y != old_face.rise {
             let mut drawn = *old_face;
@@ -6463,15 +6462,9 @@ impl<'a> Shaper<'a> {
         em: i64,
         base_y: Length,
     ) -> Length {
-        if !self.settings.uses_whole_dot_math_axis() {
-            return base_y;
-        }
-        let by = self.settings.math_axis_shift(
-            base_face.size,
-            (i64::from(v_low), i64::from(v_high)),
-            em,
-        );
-        self.settings.dot.snap(base_face.rise + by)
+        self.settings
+            .whole_dot_math_axis_shift(base_face.size, (i64::from(v_low), i64::from(v_high)), em)
+            .map_or(base_y, |by| self.settings.dot.snap(base_face.rise + by))
     }
 
     /// Smallest vertical variant of `base`, from `first` on when it is given, whose ink at
