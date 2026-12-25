@@ -308,8 +308,9 @@ fn equal_faces_have_no_difference() {
         .map(|kind| (kind.kind, kind.compared))
         .filter(|(kind, _)| *kind != ValueKind::LineValues && *kind != ValueKind::Selection)
         .collect();
-    // Four characters, the source of the kerning and the one pair, one ligature, and four
-    // characters at two sizes; the face has no `VDMX`, forms, math or shaped script.
+    // Four characters, the source of the kerning and the one pair, whether the face has a
+    // `kern` table and a small one, one ligature, and four characters at two sizes; the face has
+    // no `VDMX`, forms, math or shaped script.
     assert_eq!(
         compared,
         [
@@ -317,7 +318,7 @@ fn equal_faces_have_no_difference() {
             (ValueKind::Advance, 4),
             (ValueKind::Box, 4),
             (ValueKind::Kerning, 2),
-            (ValueKind::KernTable, 1),
+            (ValueKind::KernTable, 2),
             (ValueKind::PixelHeights, 0),
             (ValueKind::BiLevelAdvance, 8),
             (ValueKind::DeviceWidth, 8),
