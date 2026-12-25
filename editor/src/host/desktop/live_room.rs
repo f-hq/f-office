@@ -321,6 +321,22 @@ pub(super) enum RoomMessage {
     Other,
 }
 
+impl RoomMessage {
+    /// Whether the message is one of the shared document.
+    #[must_use]
+    pub(super) const fn is_shared(&self) -> bool {
+        matches!(
+            self,
+            Self::Synced { .. }
+                | Self::Update { .. }
+                | Self::Saved(_)
+                | Self::Checkpoint { .. }
+                | Self::EpochReset { .. }
+                | Self::NoSharedDocument
+        )
+    }
+}
+
 /// The message of the room's text `text`.
 ///
 /// # Errors
@@ -1012,8 +1028,10 @@ mod tests {
     fn the_shared_documents_messages_carry_their_bytes_in_base64() {
         let read = |value: Value| parse_message(&value.to_string());
         assert_eq!(
-            read(json!({ "type": "sync_step_2", "schema_version": 1, "base_file_revision": 4,
-                "file_revision": 6, "update": "AQID", "state_vector": "" })),
+            read(
+                json!({ "type": "sync_step_2", "schema_version": 1, "base_file_revision": 4,
+                "file_revision": 6, "update": "AQID", "state_vector": "" })
+            ),
             Ok(RoomMessage::Synced {
                 epoch: 4,
                 file_revision: 6,
@@ -1021,8 +1039,10 @@ mod tests {
             })
         );
         assert_eq!(
-            read(json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,
-                "update": "/w==", "actor_type": "human", "actor_id": "user-2" })),
+            read(
+                json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,
+                "update": "/w==", "actor_type": "human", "actor_id": "user-2" })
+            ),
             Ok(RoomMessage::Update {
                 epoch: 4,
                 update: vec![0xff],
@@ -1033,16 +1053,20 @@ mod tests {
             Ok(RoomMessage::Saved(vec!["a".to_owned(), "b".to_owned()]))
         );
         assert_eq!(
-            read(json!({ "type": "checkpoint", "schema_version": 1, "base_file_revision": 4,
-                "file_revision": 7 })),
+            read(
+                json!({ "type": "checkpoint", "schema_version": 1, "base_file_revision": 4,
+                "file_revision": 7 })
+            ),
             Ok(RoomMessage::Checkpoint {
                 epoch: 4,
                 file_revision: 7,
             })
         );
         assert_eq!(
-            read(json!({ "type": "epoch_reset", "schema_version": 1, "base_file_revision": 8,
-                "file_revision": 8 })),
+            read(
+                json!({ "type": "epoch_reset", "schema_version": 1, "base_file_revision": 8,
+                "file_revision": 8 })
+            ),
             Ok(RoomMessage::EpochReset {
                 epoch: 8,
                 file_revision: 8,
@@ -1073,7 +1097,8 @@ mod tests {
             json!({ "type": "sync_step_1", "schema_version": 1, "base_file_revision": null,
                 "state_vector": "AAk=" })
         );
-        let sent: Value = serde_json::from_str(&update_message(4, "id-1", &[1, 2, 3])).expect("JSON");
+        let sent: Value =
+            serde_json::from_str(&update_message(4, "id-1", &[1, 2, 3])).expect("JSON");
         assert_eq!(
             sent,
             json!({ "type": "update", "schema_version": 1, "base_file_revision": 4,

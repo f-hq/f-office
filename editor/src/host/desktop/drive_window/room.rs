@@ -16,12 +16,16 @@
 //! and the window asks the site about the file at once: when the site says again that the file is
 //! not available, the window leaves Drive in the same way, and else the room joins again after
 //! its wait.
+//!
+//! The window's document also joins the room's shared document ([`super::shared`]), whose
+//! messages go to it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use gpui::{App, Context, Entity, Window};
 
+use super::shared::{SharedCopy, shared_heard};
 use crate::host::desktop::auth::SessionToken;
 use crate::host::desktop::live_room::{
     PeerName, ROOM_TIMES, RoomEnd, RoomEvent, RoomLink, RoomMessage, RoomPeople, RoomTimes,
@@ -42,12 +46,17 @@ static LAST_ROOM: AtomicU64 = AtomicU64::new(0);
 pub(in crate::host::desktop) struct LiveRoom {
     /// The room's number among the rooms of this run.
     id: u64,
-    link: RoomLink,
+    pub(super) link: RoomLink,
     /// The session with which the window joined, which a refusal of the session signs out.
     token: SessionToken,
     people: RoomPeople,
-    /// Whether the room greeted the connection of now, so that presences go on it.
-    greeted: bool,
+    /// Whether the room greeted the connection of now, so that presences and updates go on it.
+    pub(super) greeted: bool,
+    /// What the save indicator says while the connection is away and the room has not stored
+    /// each of the window's edits, in the app's language.
+    pub(super) away: Option<String>,
+    /// The window's copy of the room's shared document.
+    pub(super) shared: SharedCopy,
     /// The version that the last presence that the window sent named.
     sent_seq: Option<u64>,
     /// The version on which the view last drew the other sessions' positions.
@@ -87,10 +96,34 @@ fn show_people(view: &Entity<EditorView>, list: Vec<Presence>, cx: &mut App) {
     view.update(cx, |view, cx| view.set_remote_presences(list, true, cx));
 }
 
+/// Takes the event `event` of the room `id` into the Drive window `hosted`, when it is still
+/// the window's room: a message of the shared document goes to the window's copy of it.
+fn hosted_room_event(
+    hosted: &mut HostedView<DesktopHost>,
+    id: u64,
+    event: RoomEvent,
+    view: &Entity<EditorView>,
+    window: &mut Window,
+    cx: &mut Context<HostedView<DesktopHost>>,
+) {
+    match event {
+        RoomEvent::Heard(message) if message.is_shared() => {
+            let current = hosted
+                .host_mut()
+                .live_room_mut()
+                .is_some_and(|room| room.id == id);
+            if current {
+                shared_heard(hosted, message, cx);
+            }
+        }
+        event => hosted.host_mut().room_event(id, event, view, window, cx),
+    }
+}
+
 impl DesktopHost {
     /// The window's live room, none for a window of another document and while no session is
     /// there.
-    fn live_room_mut(&mut self) -> Option<&mut LiveRoom> {
+    pub(super) fn live_room_mut(&mut self) -> Option<&mut LiveRoom> {
         self.drive.as_mut()?.room.as_mut()
     }
 
@@ -141,6 +174,8 @@ impl DesktopHost {
             token,
             people: RoomPeople::default(),
             greeted: false,
+            away: None,
+            shared: SharedCopy::new(),
             sent_seq: None,
             drawn_seq: None,
             role: None,
@@ -154,10 +189,10 @@ impl DesktopHost {
                 if !events.is_empty() {
                     let current = this.update_in(cx, |hosted, window, cx| {
                         let view = hosted.view().clone();
-                        let host = hosted.host_mut();
                         for event in events {
-                            host.room_event(id, event, &view, window, cx);
+                            hosted_room_event(hosted, id, event, &view, window, cx);
                         }
+                        let host = hosted.host_mut();
                         let current = host.live_room_mut().is_some_and(|room| room.id == id);
                         // The room may have given a new role, or ended with its role.
                         hosted.take_person(cx);
@@ -191,6 +226,8 @@ impl DesktopHost {
             RoomEvent::Heard(message) => self.room_heard(message, view, window, cx),
             RoomEvent::Lost | RoomEvent::Unavailable(_) => {
                 room.greeted = false;
+                room.shared.asking = false;
+                room.away = Some(t(cx, MessageKey::EditorDriveNotSavedFailed).to_string());
                 room.people.clear();
                 self.show_room_people(view, cx);
                 if let RoomEvent::Unavailable(status) = event {
@@ -224,6 +261,7 @@ impl DesktopHost {
                 ..
             } => {
                 room.greeted = true;
+                room.away = None;
                 room.people.greet(actor_id);
                 self.take_room_role(role, view, cx);
                 // A reader who did nothing yet shares where the window opened.
@@ -232,6 +270,7 @@ impl DesktopHost {
                 }
                 self.share_room_presence(false);
                 self.room_version(seq, window, cx);
+                self.ask_room(view, cx);
             }
             RoomMessage::Snapshot(peers) => room.people.take_snapshot(peers, now),
             RoomMessage::Presence(peer) => room.people.take(peer, now),
@@ -244,19 +283,30 @@ impl DesktopHost {
                 self.room_version(seq, window, cx);
                 return;
             }
-            RoomMessage::Revoked | RoomMessage::Other => return,
+            // The messages of the shared document go to the window's copy of it.
+            RoomMessage::Synced { .. }
+            | RoomMessage::Update { .. }
+            | RoomMessage::Saved(_)
+            | RoomMessage::Checkpoint { .. }
+            | RoomMessage::EpochReset { .. }
+            | RoomMessage::NoSharedDocument
+            | RoomMessage::Revoked
+            | RoomMessage::Other => return,
         }
         self.show_room_people(view, cx);
     }
 
     /// Hears that the file's newest version is `seq`: a version newer than the window's asks the
-    /// site for it now, without waiting for the next check.
+    /// site for it now, without waiting for the next check. A window that follows the room's
+    /// shared document has that version already, which a checkpoint of the room made.
     fn room_version(&mut self, seq: u64, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
-        if self
-            .drive
-            .as_ref()
-            .is_some_and(|binding| binding.file.seq < seq)
-        {
+        let follows = self.follows_room();
+        let Some(binding) = self.drive.as_mut() else {
+            return;
+        };
+        if follows {
+            binding.file.seq = binding.file.seq.max(seq);
+        } else if binding.file.seq < seq {
             self.check_drive(window, cx);
         }
     }
@@ -391,7 +441,7 @@ impl DesktopHost {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::host::desktop) mod tests {
     use std::time::{Duration, Instant};
 
     use gpui::{App, TestAppContext};
@@ -416,7 +466,7 @@ mod tests {
 
     /// The times of the room in a test: short reads and polls, and waits before a join again
     /// that a test sees.
-    const TEST_TIMES: RoomTimes = RoomTimes {
+    pub(in crate::host::desktop) const TEST_TIMES: RoomTimes = RoomTimes {
         read_wait: Duration::from_millis(5),
         poll: Duration::from_millis(10),
         ping_after: Duration::from_secs(60),
@@ -426,10 +476,10 @@ mod tests {
     };
 
     /// The app's time that each round of [`settle`] lets pass.
-    const ROUND: Duration = Duration::from_millis(20);
+    pub(in crate::host::desktop) const ROUND: Duration = Duration::from_millis(20);
 
     /// The other person of the tests, who joins from a tab of the web app.
-    const GRACE: &str = "user-2";
+    pub(in crate::host::desktop) const GRACE: &str = "user-2";
 
     /// A tab of the web app in the room of a file, as another browser joins it: it shares a
     /// caret and keeps the room's sessions as it hears them.
@@ -563,7 +613,10 @@ mod tests {
 
     /// Runs the app, a round of [`ROUND`] at a time, until `done` holds, while the threads of the
     /// rooms and the site answer, for at most [`WAIT`] of real time.
-    fn settle(cx: &mut TestAppContext, mut done: impl FnMut(&App) -> bool) {
+    pub(in crate::host::desktop) fn settle(
+        cx: &mut TestAppContext,
+        mut done: impl FnMut(&App) -> bool,
+    ) {
         let deadline = Instant::now() + WAIT;
         loop {
             cx.run_until_parked();

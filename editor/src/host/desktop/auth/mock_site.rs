@@ -6,7 +6,9 @@
 //! header so that a test can look for a secret in them. A test can also make the site keep a
 //! save and close its connection with no answer, as a line that breaks on the way back does, and
 //! run a step of its own when the site gets a sign-out. Its Word files have live rooms
-//! ([`super::mock_room`]), which the site's user and the other people that a test adds join. When
+//! ([`super::mock_room`]), which the site's user and the other people that a test adds join, and
+//! which keep each file's shared document when a test asks: the room then saves it as the file's
+//! next version before the site reads or replaces the file's bytes. When
 //! a test takes the user's access away, the site answers for the files as for files that are not
 //! there, and a test can make the site refuse the next joins of a room.
 
@@ -19,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::mock_room::{self, MockRooms, RoomPerson};
+use super::mock_room::{self, MockRooms, RoomFile, RoomPerson};
 use super::{AppOrigin, DOCX_MIME, SessionToken, s256_challenge};
 
 /// The profile of the one user of the site.
@@ -234,13 +236,39 @@ impl MockSite {
     }
 
     /// Changes the file `handle` as someone else does, such as the web app or an agent: its
-    /// bytes become a new version.
+    /// bytes become a new version, after a checkpoint of its room's shared document, and the
+    /// shared document's new epoch begins from it.
     pub(crate) fn change_file(&self, handle: &str, bytes: &[u8]) {
-        let seq = {
+        checkpoint(&self.state, &self.rooms, handle);
+        let (seq, revision) = {
             let mut state = self.state.lock().expect("lock");
-            state.change(handle, bytes).expect("a file of the site").seq
+            let file = state.change(handle, bytes).expect("a file of the site");
+            (file.seq, file.revision)
         };
-        self.rooms.lock().expect("lock").version(handle, seq);
+        let mut rooms = self.rooms.lock().expect("lock");
+        rooms.version(handle, seq);
+        rooms.replaced(handle, bytes, revision);
+    }
+
+    /// Makes the rooms keep each file's shared document, as the site's rooms do.
+    pub(crate) fn keep_shared_documents(&self) {
+        self.rooms.lock().expect("lock").keep_shared();
+    }
+
+    /// Makes the rooms hold back the `saved` of each new update, or send the held ones.
+    pub(crate) fn hold_room_saves(&self, hold: bool) {
+        self.rooms.lock().expect("lock").hold_saves(hold);
+    }
+
+    /// Saves the shared document of the room of the file `handle` as the file's next version,
+    /// when it holds updates that no checkpoint saved, as the room does after a while.
+    pub(crate) fn checkpoint_room(&self, handle: &str) {
+        checkpoint(&self.state, &self.rooms, handle);
+    }
+
+    /// The Word file of the shared document of the room of the file `handle` as it is now.
+    pub(crate) fn shared_document(&self, handle: &str) -> Option<Vec<u8>> {
+        self.rooms.lock().expect("lock").shared_docx(handle)
     }
 
     /// Adds a person other than the site's user, who joins the rooms with the role `role` and
@@ -389,14 +417,50 @@ fn serve(stream: TcpStream, state: &Mutex<SiteState>, rooms: &Arc<Mutex<MockRoom
     }
     let mut body = vec![0_u8; length];
     let _ = reader.read_exact(&mut body);
+    // The room saves its shared document before the file's bytes are read or replaced.
+    if let Some(handle) = content_of(&head) {
+        checkpoint(state, rooms, handle);
+    }
     let answer = route(&head, &body, state);
-    if let Some((handle, seq)) = &answer.changed {
-        rooms.lock().expect("lock").version(handle, *seq);
+    if let Some(changed) = &answer.changed {
+        let mut rooms = rooms.lock().expect("lock");
+        rooms.version(&changed.handle, changed.seq);
+        rooms.replaced(&changed.handle, &changed.bytes, changed.revision);
     }
     if answer.hang_up {
         return;
     }
     write_answer(stream, &answer);
+}
+
+/// The file whose bytes the request `head` reads or replaces: `/api/files/<handle>/content`.
+fn content_of(head: &str) -> Option<&str> {
+    let mut words = head.split_ascii_whitespace();
+    let (method, target) = (words.next()?, words.next()?);
+    let handle = target
+        .strip_prefix("/api/files/")?
+        .strip_suffix("/content")?;
+    matches!(method, "GET" | "PUT").then_some(handle)
+}
+
+/// Saves the shared document of the room of the file `handle` as the file's next version, when
+/// it holds updates that no checkpoint saved, and tells the room's sessions.
+fn checkpoint(state: &Mutex<SiteState>, rooms: &Mutex<MockRooms>, handle: &str) {
+    let Some(bytes) = rooms.lock().expect("lock").checkpoint(handle) else {
+        return;
+    };
+    let saved = {
+        let mut state = state.lock().expect("lock");
+        state
+            .change(handle, &bytes)
+            .map(|file| (file.seq, file.revision))
+    };
+    if let Some((seq, revision)) = saved {
+        rooms
+            .lock()
+            .expect("lock")
+            .checkpointed(handle, revision, seq);
+    }
 }
 
 /// The file whose live room the request `head` joins: a WebSocket upgrade of
@@ -433,13 +497,20 @@ fn serve_room(
             (Some(_), Some(file)) if file.mime != DOCX_MIME => {
                 Err(("400 Bad Request", "not_a_word_file"))
             }
-            (Some(person), Some(file)) => Ok((person, file.seq)),
+            (Some(person), Some(file)) => Ok((
+                person,
+                RoomFile {
+                    bytes: file.bytes.clone(),
+                    seq: file.seq,
+                    revision: file.revision,
+                },
+            )),
         }
     };
     match joined {
-        Ok((person, seq)) => {
+        Ok((person, file)) => {
             let key = header(head, "sec-websocket-key").unwrap_or_default();
-            mock_room::join(rooms, stream, key, handle, person, seq);
+            mock_room::join(rooms, stream, key, handle, person, &file);
         }
         Err((status, error)) => {
             write_answer(stream, &json_answer(status, &json!({ "error": error })))
@@ -474,8 +545,19 @@ struct Answer {
     seq: Option<u64>,
     /// Whether the site closes the connection with no answer.
     hang_up: bool,
-    /// The file that the request changed, with its new version, which its room hears.
-    changed: Option<(String, u64)>,
+    /// The file that the request replaced, which its room hears.
+    changed: Option<Changed>,
+}
+
+/// A file that a request replaced as a whole.
+struct Changed {
+    handle: String,
+    /// Its new version.
+    seq: u64,
+    /// Its new revision.
+    revision: u64,
+    /// Its new bytes.
+    bytes: Vec<u8>,
 }
 
 /// A JSON answer.
@@ -582,7 +664,12 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                     view["seq"] = Value::from(file.seq);
                     Answer {
                         hang_up,
-                        changed: Some((handle.to_owned(), file.seq)),
+                        changed: Some(Changed {
+                            handle: handle.to_owned(),
+                            seq: file.seq,
+                            revision: file.revision,
+                            bytes: body.to_vec(),
+                        }),
                         ..json_answer("200 OK", &view)
                     }
                 }

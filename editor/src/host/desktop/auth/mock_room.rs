@@ -4,12 +4,23 @@
 //! each presence, with the time since that session's last action, and each leave to the other
 //! sessions of the file. A test changes a person's role, takes their access away, names a new
 //! version, or breaks a person's connections.
+//!
+//! When a test asks for it, the rooms also keep each file's shared document, as the site's room
+//! does: a `sync_step_1` gets a `sync_step_2` with what the session's copy lacks, and an update
+//! goes on to the other sessions at once and then gets its `saved`, which a test can hold back.
+//! A checkpoint saves the shared document as the file's next version, and a whole file that
+//! replaces the file begins a new epoch, which every session hears as an `epoch_reset`. Rooms
+//! that keep no shared document answer its messages with the error `crdt_unavailable`.
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use f_office_docs_collab::CollabDoc;
 use serde_json::{Value, json};
 
 use crate::host::desktop::websocket::tests::{ServerReader, server_text};
@@ -85,6 +96,49 @@ fn presence_of(view: Value) -> Value {
     json!({ "type": "presence", "schema_version": 1, "session": view })
 }
 
+/// The room's error of the kind `code`.
+fn error_of(code: &str) -> Value {
+    json!({ "type": "error", "code": code, "message": code })
+}
+
+/// The shared document of a file's room, in one epoch.
+struct SharedDoc {
+    /// The file revision from which the epoch began.
+    base: u64,
+    /// The file's revision now.
+    revision: u64,
+    doc: CollabDoc,
+    /// Whether the document holds updates that no checkpoint saved.
+    waiting: bool,
+}
+
+impl SharedDoc {
+    /// A new epoch, which begins from the file `bytes` at its revision `revision`.
+    fn new(bytes: &[u8], revision: u64) -> Self {
+        Self {
+            base: revision,
+            revision,
+            doc: CollabDoc::from_docx(bytes).expect("a shared document of the file"),
+            waiting: false,
+        }
+    }
+
+    /// The `epoch_reset` that a session of an older epoch gets.
+    fn reset(&self) -> Value {
+        json!({
+            "type": "epoch_reset",
+            "schema_version": 1,
+            "base_file_revision": self.base,
+            "file_revision": self.revision,
+        })
+    }
+}
+
+/// The bytes of the base64 field `name` of `message`.
+fn bytes_of(message: &Value, name: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(message.get(name)?.as_str()?).ok()
+}
+
 /// The sessions of the rooms, and what each sent.
 #[derive(Default)]
 pub(crate) struct MockRooms {
@@ -92,6 +146,12 @@ pub(crate) struct MockRooms {
     made: usize,
     /// Each message that a session sent, with its person's user ID.
     heard: Vec<(String, Value)>,
+    /// The shared document of each file's room, by the file's handle, when the rooms keep them.
+    shared: Option<HashMap<String, SharedDoc>>,
+    /// Whether the rooms hold back the `saved` of each new update.
+    hold_saves: bool,
+    /// The held `saved` messages, each with the session that waits for it.
+    held: Vec<(String, Value)>,
 }
 
 impl MockRooms {
@@ -148,8 +208,199 @@ impl MockRooms {
                 let (view, handle) = (member.view(), member.handle.clone());
                 self.tell_others(session_id, &handle, &presence_of(view));
             }
+            Some("sync_step_1") => {
+                let handle = member.handle.clone();
+                let answer = self.sync_answer(&handle, &message);
+                self.tell(session_id, &answer);
+            }
+            Some("update") => {
+                let (handle, person) = (member.handle.clone(), member.person.clone());
+                if let Some(answer) = self.take_update(session_id, &handle, &person, &message) {
+                    self.tell(session_id, &answer);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Sends `message` to the session `session_id`.
+    fn tell(&mut self, session_id: &str, message: &Value) {
+        if let Some(member) = self
+            .members
+            .iter_mut()
+            .find(|member| member.session_id == session_id)
+        {
+            member.send(message);
+        }
+    }
+
+    /// The answer to the `sync_step_1` `message` in the room of the file `handle`: what the
+    /// session's copy lacks, or the epoch of now for a session of an older one.
+    fn sync_answer(&mut self, handle: &str, message: &Value) -> Value {
+        let Some(shared) = self.shared.as_ref() else {
+            return error_of("crdt_unavailable");
+        };
+        let Some(shared) = shared.get(handle) else {
+            return error_of("not_found");
+        };
+        let asked = message.get("base_file_revision").and_then(Value::as_u64);
+        if asked.is_some_and(|asked| asked != shared.base) {
+            return shared.reset();
+        }
+        let Some(vector) = bytes_of(message, "state_vector") else {
+            return error_of("invalid_update");
+        };
+        let Ok(update) = shared.doc.export_updates_since(&vector) else {
+            return error_of("invalid_update");
+        };
+        json!({
+            "type": "sync_step_2",
+            "schema_version": 1,
+            "base_file_revision": shared.base,
+            "file_revision": shared.revision,
+            "update": STANDARD.encode(update),
+            "state_vector": STANDARD.encode(shared.doc.export_state_vector()),
+        })
+    }
+
+    /// Takes the update `message` of the session `session_id` of `person` in the room of the
+    /// file `handle`: a new one goes on to the other sessions and gets its `saved`, held when a
+    /// test holds them, and one that the room holds already gets its `saved` at once. Gives the
+    /// answer that the session gets now.
+    fn take_update(
+        &mut self,
+        session_id: &str,
+        handle: &str,
+        person: &RoomPerson,
+        message: &Value,
+    ) -> Option<Value> {
+        let Some(shared) = self.shared.as_mut() else {
+            return Some(error_of("crdt_unavailable"));
+        };
+        let Some(shared) = shared.get_mut(handle) else {
+            return Some(error_of("not_found"));
+        };
+        if !matches!(person.role.as_str(), "editor" | "manager") {
+            return Some(error_of("read_only"));
+        }
+        if message.get("base_file_revision").and_then(Value::as_u64) != Some(shared.base) {
+            return Some(shared.reset());
+        }
+        let (Some(update), Some(id)) = (
+            bytes_of(message, "update"),
+            message.get("id").and_then(Value::as_str),
+        ) else {
+            return Some(error_of("invalid_update"));
+        };
+        let saved = json!({ "type": "saved", "schema_version": 1, "ids": [id] });
+        let before = shared.doc.export_state_vector();
+        if shared.doc.apply_update(&update).is_err() {
+            return Some(error_of("invalid_update"));
+        }
+        if shared.doc.export_state_vector() == before {
+            return Some(saved);
+        }
+        shared.waiting = true;
+        let relayed = json!({
+            "type": "update",
+            "schema_version": 1,
+            "base_file_revision": shared.base,
+            "update": message.get("update"),
+            "actor_type": "human",
+            "actor_id": person.user_id,
+        });
+        self.tell_others(session_id, handle, &relayed);
+        if self.hold_saves {
+            self.held.push((session_id.to_owned(), saved));
+            return None;
+        }
+        Some(saved)
+    }
+
+    /// Keeps each file's shared document from now on, as the site's room does.
+    pub(crate) fn keep_shared(&mut self) {
+        self.shared.get_or_insert_with(HashMap::new);
+    }
+
+    /// Opens the shared document of the file `handle` from its bytes `bytes` at its revision
+    /// `revision`, unless the room keeps one already or keeps none.
+    fn open_shared(&mut self, handle: &str, bytes: &[u8], revision: u64) {
+        if let Some(shared) = self.shared.as_mut() {
+            shared
+                .entry(handle.to_owned())
+                .or_insert_with(|| SharedDoc::new(bytes, revision));
+        }
+    }
+
+    /// Holds back the `saved` of each new update from now on, or sends the held ones and holds
+    /// no more.
+    pub(crate) fn hold_saves(&mut self, hold: bool) {
+        self.hold_saves = hold;
+        if !hold {
+            for (session_id, saved) in std::mem::take(&mut self.held) {
+                self.tell(&session_id, &saved);
+            }
+        }
+    }
+
+    /// The Word file of the shared document of the file `handle` for a checkpoint, when it holds
+    /// updates that no checkpoint saved.
+    pub(crate) fn checkpoint(&mut self, handle: &str) -> Option<Vec<u8>> {
+        let shared = self.shared.as_mut()?.get_mut(handle)?;
+        if !shared.waiting {
+            return None;
+        }
+        shared.waiting = false;
+        Some(
+            shared
+                .doc
+                .export_docx()
+                .expect("the shared document's file"),
+        )
+    }
+
+    /// Hears that a checkpoint saved the shared document of the file `handle` as its revision
+    /// `revision` and its version `seq`, and tells the file's sessions.
+    pub(crate) fn checkpointed(&mut self, handle: &str, revision: u64, seq: u64) {
+        let Some(shared) = self
+            .shared
+            .as_mut()
+            .and_then(|shared| shared.get_mut(handle))
+        else {
+            return;
+        };
+        shared.revision = revision;
+        let message = json!({
+            "type": "checkpoint",
+            "schema_version": 1,
+            "base_file_revision": shared.base,
+            "file_revision": revision,
+        });
+        self.tell_others("", handle, &message);
+        self.version(handle, seq);
+    }
+
+    /// Hears that the whole file `bytes` replaced the file `handle` as its revision `revision`:
+    /// a new epoch of its shared document begins from it, and every session hears it.
+    pub(crate) fn replaced(&mut self, handle: &str, bytes: &[u8], revision: u64) {
+        let Some(shared) = self.shared.as_mut() else {
+            return;
+        };
+        let epoch = SharedDoc::new(bytes, revision);
+        let reset = epoch.reset();
+        shared.insert(handle.to_owned(), epoch);
+        self.tell_others("", handle, &reset);
+    }
+
+    /// The Word file of the shared document of the file `handle` as it is now.
+    pub(crate) fn shared_docx(&self, handle: &str) -> Option<Vec<u8>> {
+        let shared = self.shared.as_ref()?.get(handle)?;
+        Some(
+            shared
+                .doc
+                .export_docx()
+                .expect("the shared document's file"),
+        )
     }
 
     /// Gives `role` to the person `user_id` in every room, and tells their sessions and the
@@ -230,15 +481,22 @@ impl MockRooms {
     }
 }
 
+/// The file of a room as a join finds it: its bytes, its version and its revision.
+pub(super) struct RoomFile {
+    pub(super) bytes: Vec<u8>,
+    pub(super) seq: u64,
+    pub(super) revision: u64,
+}
+
 /// Takes the join of `stream`, whose handshake has the key `key`, into the room of the file
-/// `handle` at its version `seq`, for `person`, and reads its messages on a thread of its own.
+/// `handle`, which is `file` now, for `person`, and reads its messages on a thread of its own.
 pub(super) fn join(
     rooms: &Arc<Mutex<MockRooms>>,
     mut stream: TcpStream,
     key: &str,
     handle: &str,
     person: RoomPerson,
-    seq: u64,
+    file: &RoomFile,
 ) {
     let answer = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
@@ -251,6 +509,7 @@ pub(super) fn join(
     };
     let session_id = {
         let mut state = rooms.lock().expect("lock");
+        state.open_shared(handle, &file.bytes, file.revision);
         state.made += 1;
         let session_id = format!("session-{}", state.made);
         let mut member = Member {
@@ -265,7 +524,7 @@ pub(super) fn join(
         member.send(&json!({
             "type": "hello",
             "schema_version": 1,
-            "seq": seq,
+            "seq": file.seq,
             "role": member.person.role,
             "session_id": session_id,
             "actor_id": member.person.user_id,

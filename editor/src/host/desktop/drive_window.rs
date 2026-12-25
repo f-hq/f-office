@@ -23,8 +23,14 @@
 //! A Drive window also joins its file's live room ([`room`]), which shows the other people in the
 //! document and gives the person's role: a role below editor stops the saves, and a person who
 //! loses access to the file leaves Drive as at a sign-out.
+//!
+//! When the room keeps the file's shared document, the window's document joins it ([`shared`]):
+//! each edit goes to the room as an update, the other people's edits come in as they make them,
+//! and the room's checkpoints save the file's versions, so the window saves no whole file and
+//! downloads no newer version while its document follows the shared document.
 
 mod room;
+mod shared;
 
 use std::time::Duration;
 
@@ -319,6 +325,12 @@ impl DesktopHost {
         }
         let binding = self.drive.as_ref()?;
         let unsaved = self.saves.is_dirty() || self.saves.saving().is_some();
+        // The edits of a window that follows the room's shared document wait for the connection.
+        let away = binding
+            .room
+            .as_ref()
+            .filter(|room| room.shared.epoch.is_some())
+            .and_then(|room| room.away.clone());
         Some(match binding.state {
             SaveState::Failed | SaveState::Conflict => SyncStatus::NotSaved {
                 reason: binding.reason.clone(),
@@ -326,6 +338,7 @@ impl DesktopHost {
             SaveState::Going if unsaved && binding.view_only.is_some() => SyncStatus::NotSaved {
                 reason: binding.view_only.clone(),
             },
+            SaveState::Going if unsaved && away.is_some() => SyncStatus::NotSaved { reason: away },
             SaveState::Going if unsaved => SyncStatus::Saving,
             SaveState::Going => SyncStatus::Saved,
         })
@@ -377,12 +390,17 @@ impl DesktopHost {
 
     /// Hears an edit of a Drive window: an edit after a failed save makes the saves go on, and
     /// the save follows a short time after the last edit. An edit during a conflict, or while the
-    /// person's role allows no edits, stays in the window.
+    /// person's role allows no edits, stays in the window. In a window that follows the room's
+    /// shared document, the edit goes to the room instead.
     pub(super) fn drive_edited(
         &mut self,
         view: &Entity<EditorView>,
         cx: &mut Context<HostedView<Self>>,
     ) {
+        if self.follows_room() {
+            self.shared_edited(view, cx);
+            return;
+        }
         let Some(binding) = self.drive.as_mut() else {
             return;
         };
@@ -435,12 +453,17 @@ impl DesktopHost {
     /// document stands, unless a conflict holds the saves; a save that comes while another runs
     /// follows it. Says whether a save runs now: one that this call started, or one that ran
     /// already. None runs when nothing is unsaved, the person's role allows no edits, no session
-    /// is there or the document cannot be written.
+    /// is there or the document cannot be written. A window that follows the room's shared
+    /// document sends its edits to the room now instead, and its save runs while the room has
+    /// not stored them on a connection that it greeted.
     fn save_to_drive(
         &mut self,
         view: &Entity<EditorView>,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
+        if self.follows_room() {
+            return self.take_now(view, cx);
+        }
         let saving = self.saves.saving().is_some();
         let dirty = self.saves.is_dirty();
         let Some(binding) = self.drive.as_mut() else {
@@ -490,6 +513,8 @@ impl DesktopHost {
                 let host = hosted.host_mut();
                 let end = host.saved_to_drive(&view, sent, outcome, token, cx);
                 host.room_moved(&view, cx);
+                // A window that waited with its join for its edits to reach Drive asks now.
+                host.ask_room(&view, cx);
                 end
             });
             if let Ok(end) = end {
@@ -595,8 +620,11 @@ impl DesktopHost {
     }
 
     /// Asks the site whether the window's Drive file has a newer revision, unless a save, a
-    /// check or a conflict is open.
+    /// check or a conflict is open. A window that follows the room's shared document asks only
+    /// for the file's name and revision: the room brings the newer versions' edits, and a read
+    /// of the file's bytes would make the room save its shared document as a version.
     pub(super) fn check_drive(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
+        let follows = self.follows_room();
         let saving = self.saves.saving().is_some() || self.uploading_to_drive;
         let Some(binding) = self.drive.as_mut() else {
             return;
@@ -613,7 +641,7 @@ impl DesktopHost {
         let asked = token.clone();
         let task = cx.background_executor().spawn(async move {
             let item = drive::fetch_item(&origin, &asked, &handle)?;
-            if item.revision <= known {
+            if item.revision <= known || follows {
                 return Ok(Remote::Same(item));
             }
             let file = drive::fetch_cloud_file(&origin, &asked, &handle)?;
@@ -1038,7 +1066,11 @@ fn show_drive_version(
     }
     host.take_drive_name(&file.item.name, window);
     let view = hosted.view().clone();
-    hosted.host_mut().room_moved(&view, cx);
+    let host = hosted.host_mut();
+    host.room_moved(&view, cx);
+    // The window stands on a version with nothing unsaved, so its document may join the room's
+    // shared document.
+    host.ask_room(&view, cx);
 }
 
 /// Takes `file`, a newer version of the Drive file of the window `hosted`, as the window's failed
