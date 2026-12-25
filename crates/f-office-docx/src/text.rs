@@ -6147,18 +6147,6 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// How the line gives a run its room: a display's n-ary operator drawn with the larger
-    /// variant of its glyph, a run in a limit over or under it, a part of a fraction
-    /// (`in_fraction`) of an inline equation, and on a target whose quirk variant is
-    /// `DisplayFractionRoom::Ink` a part of a fraction of a display, the room of their ink with
-    /// the `MathLeading` of the math font `font`, with `em` units per em, at the size of the
-    /// equation above it, when the font has a `MATH` table; a part of a fraction of an inline
-    /// equation in a font without one, the room of its ink below the line; and on a target
-    /// whose quirk variant is `ScriptRoom::Ink` a superscript or a subscript outside a
-    /// fraction, of an inline equation or a display, the room of its font's lines and of its
-    /// ink with the same `MathLeading` above it. A run in a font without a `MATH` table, such
-    /// as a run of normal text, takes the `MathLeading` of the equation's math font where the
-    /// target's `LeadingFont` says.
     /// Whether `props` is a math run whose full size differs from the equation's outermost
     /// control size.
     fn is_off_equation_size(props: &RunProps) -> bool {
@@ -6170,6 +6158,19 @@ impl<'a> Shaper<'a> {
                 .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
     }
 
+    /// How the line gives a run its room: a display's n-ary operator drawn with the larger
+    /// variant of its glyph, a run in a limit over or under it, a part of a fraction
+    /// (`in_fraction`) of an inline equation, and on a target whose quirk variant is
+    /// `DisplayFractionRoom::Ink` a part of a fraction of a display, the room of their ink with
+    /// the `MathLeading` of the math font `font`, with `em` units per em, at the size of the
+    /// equation above it, when the font has a `MATH` table; a part of a fraction of an inline
+    /// equation in a font without one, the room of its ink below the line; on a target
+    /// whose quirk variant is `ScriptRoom::Ink` a superscript or a subscript outside a
+    /// fraction, of an inline equation or a display, the room of its font's lines and of its
+    /// ink with the same `MathLeading` above it; and a math run whose full size differs from
+    /// the equation's outermost control size, the room of its ink with the same `MathLeading`.
+    /// A run in a font without a `MATH` table, such as a run of normal text, takes the
+    /// `MathLeading` of the equation's math font where the target's `LeadingFont` says.
     fn math_room(&self, props: &RunProps, in_fraction: bool, font: FontId, em: i64) -> MathRoom {
         let operator = props
             .math_script

@@ -11007,3 +11007,36 @@ fn typed_math_spaces_keep_run_size_when_off_equation_size() {
         Length::from_units(f_office_units::div_round(run_22.units() * 1024, 2048))
     );
 }
+
+#[test]
+fn off_equation_size_math_runs_take_ink_room() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &super::ShaperSettings::base());
+    let off_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
+        size: Some(44),
+        math: Some(true),
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(22).boxed()),
+        ..RunProps::default()
+    };
+    let matched_props = RunProps {
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(44).boxed()),
+        ..off_props.clone()
+    };
+    let off_face = shaper.face(&off_props, true).unwrap();
+    let matched_face = shaper.face(&matched_props, true).unwrap();
+    let off_room = shaper.faces[off_face.0].math.room;
+    let matched_room = shaper.faces[matched_face.0].math.room;
+    // Operators has MathLeading = 125 / 1000; without math_script, math_leading uses full_size
+    // (22 pt = 44 half-points -> 2.75 pt).
+    assert_eq!(
+        off_room,
+        MathRoom::Ink {
+            leading: hundredths(275)
+        }
+    );
+    assert_eq!(matched_room, MathRoom::Lines);
+}
