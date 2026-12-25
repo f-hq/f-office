@@ -6312,6 +6312,7 @@ pub(super) fn tick_span(
 
 mod areas;
 mod axis_title;
+mod bar_box;
 mod bars;
 mod best_fit;
 mod bubble;

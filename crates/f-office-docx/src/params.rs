@@ -1425,6 +1425,13 @@ pub const CHART_LINES_SIDE_LEGEND: i64 = 900;
 /// - unit: hundredths of a point
 /// - status: measured
 pub const CHART_LINES_OUTER_GAP: Length = point_parts(150, PERCENT);
+
+/// The room between the last value label below horizontal bars and the frame's right edge that a
+/// placed inner box must leave: 6 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_BAR_BOX_END: Length = points(6);
 /// The part of the frame's top above the line of a chart's title: 7.50 pt. The title's first
 /// baseline lies its face's single line, less its win descent, below that line's top.
 ///

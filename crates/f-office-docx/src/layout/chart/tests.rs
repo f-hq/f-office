@@ -3420,6 +3420,59 @@ fn places_manual_inner_horizontal_bars_in_their_box_with_span_ticks_and_automati
 }
 
 #[test]
+fn places_a_box_of_horizontal_bars_again_when_the_value_labels_do_not_fit_below_it() {
+    let mut chart = three_reds(ChartGroup::Bars {
+        gap: 219,
+        overlap: -27,
+        stacking: crate::chart::BarStacking::Clustered,
+    });
+    chart.category_names = Some(vec!["Dnipropetrovska".to_owned(), "South".to_owned()]);
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(340),
+        bottom: points(190),
+    };
+    let plot = |bottom, right| Edges {
+        left: points(54),
+        top: points(10),
+        right: points(right),
+        bottom: points(bottom),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let props = super::chart_props(&chart, chart.value_label_size);
+            let axis = layout.bar_axis(&chart, &props, (None, frame)).unwrap();
+            let broken = points(40);
+            let mut replaced = |plot: Edges<Length>| {
+                let placed =
+                    layout.replaced_bar_box(&chart, (&axis, &props), (plot, broken), frame);
+                placed.map(|(_, placed, names)| (placed, names))
+            };
+            // With room below and at the right, the box stays.
+            assert!(replaced(plot(150, 300)).is_none());
+            // Without room below, the box moves up with its height, each name takes one line, and
+            // the left edge moves by the width that the breaks had saved.
+            let low = plot(180, 300);
+            let (placed, (widest, rows)) = replaced(low).unwrap();
+            assert!(placed.bottom < low.bottom);
+            assert_eq!(placed.bottom - placed.top, low.bottom - low.top);
+            assert_eq!(
+                (placed.left, placed.right),
+                (low.left + widest - broken, low.right)
+            );
+            assert!(rows.iter().all(|row| row.lines.len() == 1));
+            // Without room at the right, the box moves left, and its height stays.
+            let wide = plot(150, 339);
+            let (placed, _) = replaced(wide).unwrap();
+            assert!(placed.right < wide.right);
+            assert_eq!((placed.top, placed.bottom), (wide.top, wide.bottom));
+        },
+    );
+}
+
+#[test]
 fn wraps_long_left_category_labels_of_horizontal_bars_at_spaces_and_hyphens() {
     use crate::chart::BarStacking;
     let group = ChartGroup::Bars {

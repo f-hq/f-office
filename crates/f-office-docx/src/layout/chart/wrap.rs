@@ -99,7 +99,7 @@ impl WrapRules {
         overwide: Overwide::SplitChars,
     };
 
-    /// Vertical (`-90°`) category labels: fast-fit whole text, break at spaces and after internal
+    /// Vertical (`-90°`) category labels, and those beside a placed box of horizontal bars: fast-fit whole text, break at spaces and after internal
     /// hyphens (`'-'`), return no lines for empty text, and split over-wide tokens between
     /// characters.
     pub(super) const VERTICAL_CATEGORY: Self = Self {
