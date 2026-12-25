@@ -794,7 +794,7 @@ fn apply_visual_order(
     (reordered, order)
 }
 
-fn mirrored_in_place(line: &Line, mirrors: &[bool]) -> Cow<'_, Line> {
+fn mirrored_in_place<'a>(line: &'a Line, mirrors: &[bool]) -> Cow<'a, Line> {
     if !mirrors.contains(&true) {
         return Cow::Borrowed(line);
     }

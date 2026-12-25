@@ -4511,6 +4511,18 @@ impl Layout<'_> {
         }
     }
 
+    fn measure_column_break(&mut self, props: &RunProps, pieces: &mut Vec<Piece>) {
+        if let Some(piece) = self.header_footer_break(props) {
+            pieces.push(piece);
+            return;
+        }
+        // The run of a column break sizes the line that the break ends.
+        if self.settings.mode_rules.column_break_line_has_height() {
+            pieces.extend(self.shaper.face(props, true).map(Piece::Strut));
+        }
+        pieces.push(Piece::ColumnBreak);
+    }
+
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
         match content {
             Content::Text(text) => self.measure_text(text, props, pieces),
@@ -4535,17 +4547,7 @@ impl Layout<'_> {
                 let piece = self.header_footer_break(props);
                 pieces.push(piece.unwrap_or(Piece::PageBreak));
             }
-            Content::ColumnBreak => {
-                if let Some(piece) = self.header_footer_break(props) {
-                    pieces.push(piece);
-                } else {
-                    // The run of a column break sizes the line that the break ends.
-                    if self.settings.mode_rules.column_break_line_has_height() {
-                        pieces.extend(self.shaper.face(props, true).map(Piece::Strut));
-                    }
-                    pieces.push(Piece::ColumnBreak);
-                }
-            }
+            Content::ColumnBreak => self.measure_column_break(props, pieces),
             Content::PageNumber
             | Content::PageCount
             | Content::Date(_)
