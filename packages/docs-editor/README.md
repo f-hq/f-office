@@ -74,6 +74,23 @@ Give the editor the reader's name as `author` and their role in the room as `rol
 editor.setHostState({ author: "Ada Lovelace", role: "commenter" });
 ```
 
+## Editing together
+
+The editor can also hold its document in the room's shared document, a CRDT that every copy edits, so that several people type in one document at the same time. Your server keeps the room's state and sends each copy the updates of the others. The page joins with the state that the room gives and applies each update that another copy sends. When `onCollabChange` says that the reader made operations, the page takes them as one update and sends it to the room:
+
+```ts
+const editor = await createDocsEditor(document.getElementById("editor")!, {
+  onCollabChange: async () => {
+    const update = await editor.takeCollabUpdate();
+    if (update) room.send(update);
+  },
+});
+await editor.joinCollab(roomState);
+room.onmessage = (event) => void editor.applyCollabUpdate(new Uint8Array(event.data));
+```
+
+An update of another copy lays out only the paragraphs that it changes, and the reader's selection and scroll position stay at their text. Undo takes back only the reader's own edits. `getCollabStateVector` gives what the copy holds, so that the room can send the operations that it lacks after a reconnect, and `leaveCollab` keeps the document's last version for the reader to edit alone.
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.

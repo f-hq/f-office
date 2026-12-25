@@ -38,14 +38,15 @@ use gpui_component::{
 
 use crate::chrome::browser_keys::KeyHost;
 use crate::clipboard;
+use crate::collab::SessionHost;
 #[cfg(target_family = "wasm")]
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
-    EditorSession, HostAction, LayoutHost, Selection, SelectionFormat, ZoomLevel,
+    EditorSession, HostAction, Selection, SelectionFormat, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
-use crate::flat_text::FlatText;
+use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
 use crate::overlays::{MarkKind, OverlayColors, Overlays};
 use crate::perf::{PerfStats, RasterStart};
@@ -578,8 +579,45 @@ impl EditorView {
     }
 
     /// Underlying pure-Rust [`EditorSession`] backing this view.
-    pub fn session(&self) -> &EditorSession<LayoutHost> {
+    pub fn session(&self) -> &EditorSession<SessionHost> {
         self.doc.session()
+    }
+
+    /// Takes the update `update` of another copy of the live room into the document
+    /// ([`DocSession::apply_room_update`]), and shows the pages that it changed: the reader's
+    /// selection, the other people's carets and the line at the top of the view stay at their
+    /// text. Gives whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSession::apply_room_update`]; the view then stays as it was.
+    pub fn apply_room_update(
+        &mut self,
+        update: &[u8],
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        let earlier = Arc::clone(self.doc.flat_text());
+        let scroll_anchor = self.scroll_anchor();
+        if !self.doc.apply_room_update(update)? {
+            return Ok(false);
+        }
+        let laid_at = self.take_layouts(cx);
+        self.note_layout(laid_at);
+        self.selection_to_core();
+        let change = FlatTextChange::between(&earlier, self.doc.flat_text());
+        self.keep_places_through(change, scroll_anchor);
+        cx.notify();
+        Ok(true)
+    }
+
+    /// The session's operations in the live room since the last take, as one update for the
+    /// room ([`DocSession::take_room_update`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSession::take_room_update`].
+    pub fn take_room_update(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+        self.doc.take_room_update()
     }
 
     /// The edit session with the layout of its display document, which the pages show.

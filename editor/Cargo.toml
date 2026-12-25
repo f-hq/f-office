@@ -61,6 +61,8 @@ f-office = { path = "../crates/f-office", default-features = false }
 # The viewer core: page places, zoom, the drawings to make and drop, the pointer's selection and
 # the search, shared with the Tier 1 viewer. No default features: no embedded hyphenation patterns.
 f-office-docs = { path = "../crates/f-office-docs", default-features = false }
+# The shared document of a live room, which the editor's document joins.
+f-office-docs-collab = { path = "../crates/f-office-docs-collab" }
 f-office-docx = { path = "../crates/f-office-docx", default-features = false }
 f-office-fonts = { path = "../crates/f-office-fonts", default-features = false }
 f-office-opc = { path = "../crates/f-office-opc" }

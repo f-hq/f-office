@@ -241,6 +241,9 @@ export interface DocsEditorCallbacks {
   /** Gets `{ actorId }` each time follow mode starts, and `{ actorId: null }` when it ends, as
    * the avatars, Escape, a scroll, a click or the reader's edit change it. */
   readonly onFollowChange?: (state: { readonly actorId: string | null }) => void;
+  /** Hears, once after each such edit, that the person's edits in the live room made operations
+   * that `takeCollabUpdate` gives; an editor whose document is in no room never calls it. */
+  readonly onCollabChange?: () => void;
 }
 
 /** The host state that the page may change while the editor runs. */
@@ -360,6 +363,22 @@ export interface DocsEditor {
   /** Follows the person `actorId`, or ends follow mode with `null`; resolves to whether follow
    * mode changed. */
   setFollowingCollaborator(actorId: string | null): Promise<boolean>;
+  /** What the editor's document holds of the live room's shared document, as a state vector:
+   * that of an empty document before `joinCollab` and after `leaveCollab`. */
+  getCollabStateVector(): Promise<Uint8Array>;
+  /** Makes the room's shared document of `state`, an update or a snapshot that holds all of it,
+   * the editor's document, and drops what the editor did not hand over before; the view keeps
+   * its zoom, scroll and settings, and the selection its place in the text. */
+  joinCollab(state: Uint8Array): Promise<void>;
+  /** Takes another copy's update into the editor's document: only the paragraphs that it changes
+   * are laid out again, and an undo still takes back only the person's own edits. */
+  applyCollabUpdate(update: Uint8Array): Promise<void>;
+  /** Forgets the shared document after its epoch ended: the editor shows the document's last
+   * version, which the person then edits alone. */
+  leaveCollab(): Promise<void>;
+  /** The person's operations in the live room since the last take, as one update, or `null` for
+   * none. */
+  takeCollabUpdate(): Promise<Uint8Array | null>;
   /** Ends the editor: its canvas leaves the container and its listeners go. */
   destroy(): void;
   /** Whether the editor has ended. */

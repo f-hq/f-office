@@ -104,6 +104,7 @@ struct PageCallbacks {
     fonts_needed: Option<Function>,
     presence_change: Option<Function>,
     follow_change: Option<Function>,
+    collab_change: Option<Function>,
 }
 
 impl PageCallbacks {
@@ -120,6 +121,7 @@ impl PageCallbacks {
             ("onFontsNeeded", &mut self.fonts_needed),
             ("onPresenceChange", &mut self.presence_change),
             ("onFollowChange", &mut self.follow_change),
+            ("onCollabChange", &mut self.collab_change),
         ] {
             if let Ok(callback) = field(state, name).dyn_into::<Function>() {
                 *slot = Some(callback);
@@ -811,6 +813,14 @@ impl AppHost for WebHost {
             log_error(&error);
         }
     }
+
+    fn collab_changed(&mut self) {
+        if let Some(callback) = &self.callbacks.collab_change
+            && let Err(error) = call(callback, "onCollabChange", &JsValue::UNDEFINED)
+        {
+            log_error(&error);
+        }
+    }
 }
 
 /// Live browser `<input type="file">` picker holding its event listeners until resolved.
@@ -951,6 +961,51 @@ pub fn replace_hosted_document(
     let hosted = hosted()?;
     hosted.update(cx, |hosted, cx| hosted.replace_document(doc, opened_at, cx));
     Ok(())
+}
+
+/// What the page editor's document holds of the live room's shared document, as a state vector
+/// ([`DocSession::room_state_vector`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_room_state_vector(cx: &mut App) -> Result<Vec<u8>, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.read(cx).doc().room_state_vector())
+}
+
+/// Whether the page editor's document is in a live room ([`DocSession::in_room`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn hosted_in_room(cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    Ok(view.read(cx).doc().in_room())
+}
+
+/// Takes the update `update` of another copy of the live room into the page editor's document
+/// ([`EditorView::apply_room_update`]), and gives whether the document changed.
+///
+/// # Errors
+///
+/// The editor has not started, or the document cannot take the update.
+pub fn hosted_apply_room_update(update: &[u8], cx: &mut App) -> Result<bool, String> {
+    let view = hosted()?.read(cx).view().clone();
+    view.update(cx, |view, cx| view.apply_room_update(update, cx))
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// The person's operations in the live room since the last take, as one update
+/// ([`EditorView::take_room_update`]).
+///
+/// # Errors
+///
+/// The editor has not started, or the document cannot write the update.
+pub fn hosted_take_room_update(cx: &mut App) -> Result<Option<Vec<u8>>, String> {
+    let view = hosted()?.read(cx).view().clone();
+    view.update(cx, |view, _| view.take_room_update())
+        .map_err(|error| format!("{error:#}"))
 }
 
 /// Adds dynamically loaded font files to the page editor's open document and re-lays out its

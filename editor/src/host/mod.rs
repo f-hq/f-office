@@ -386,6 +386,11 @@ pub trait AppHost: DocHost + 'static {
         let _ = actor_id;
     }
 
+    /// Hears that the person's edits in the live room made operations that the document has
+    /// not handed over yet ([`DocSession::take_room_update`]), once after each such change of
+    /// the document.
+    fn collab_changed(&mut self) {}
+
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
     fn chrome_changed(&mut self, compact: bool) {
@@ -582,6 +587,9 @@ impl<H: AppHost> HostedView<H> {
                 this.revision = revision;
                 this.host
                     .document_version_changed(DocumentRevision(revision), version);
+                if view.doc().room_update_waits() {
+                    this.host.collab_changed();
+                }
             }
             let mut new_characters = false;
             if this.host.hears_fonts_needed() {

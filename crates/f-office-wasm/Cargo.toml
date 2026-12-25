@@ -31,6 +31,7 @@ f-office-fonts = { version = "0.14.0", path = "../f-office-fonts" }
 f-office-paint = { version = "0.14.0", path = "../f-office-paint" }
 f-office-raster = { version = "0.14.0", path = "../f-office-raster" }
 f-office-docs = { version = "0.14.0", path = "../f-office-docs", default-features = false }
+f-office-docs-collab = { version = "0.14.0", path = "../f-office-docs-collab" }
 js-sys = { version = "0.3.107", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

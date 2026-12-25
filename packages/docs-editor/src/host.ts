@@ -328,6 +328,7 @@ export const CALLBACK_NAMES = [
   "onFontsNeeded",
   "onPresenceChange",
   "onFollowChange",
+  "onCollabChange",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];
 
 /** The callbacks that `source` holds; the others are left out. */

@@ -21,6 +21,9 @@
 //!   web page's JavaScript.
 //! - The exports ([`export`]) save and export one committed revision of the document each,
 //!   with the PDF layout away from the UI thread and from the drawing of the pages.
+//! - The live room ([`collab`]) holds the editor's document in the room's shared document: the
+//!   person's edits go into it, and the other copies' updates reach the document as transactions
+//!   outside its history, laid out paragraph by paragraph.
 //! - The presences ([`presence`]) are the other people in the document: their carets, name
 //!   flags and selections on the pages, the avatar stack, jump and follow mode.
 //! - The input ledger ([`latency`]) follows each input from its event to the first canvas update
@@ -32,6 +35,7 @@
 pub mod channel;
 pub mod chrome;
 pub mod clipboard;
+pub mod collab;
 pub mod contract;
 pub mod dates;
 pub mod doc;

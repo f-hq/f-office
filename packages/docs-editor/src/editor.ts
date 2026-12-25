@@ -67,6 +67,11 @@ export const GLUE_FUNCTIONS = [
   "local_presence",
   "jump_to_collaborator",
   "set_following_collaborator",
+  "collab_state_vector",
+  "collab_join",
+  "collab_apply_update",
+  "collab_leave",
+  "collab_take_update",
   "destroy_editor",
 ] as const;
 
@@ -258,6 +263,9 @@ class EditorHandle implements DocsEditor {
         const state = followOf(value);
         if (state !== undefined) this.#callbacks.onFollowChange?.(state);
       },
+      onCollabChange: () => {
+        this.#callbacks.onCollabChange?.();
+      },
     };
     // The editor works out the selection's formatting and the reader's presence only for a
     // host that hears of them.
@@ -416,6 +424,32 @@ class EditorHandle implements DocsEditor {
   async setFollowingCollaborator(actorId: string | null): Promise<boolean> {
     this.#check();
     return settled(this.#glue.set_following_collaborator(actorId));
+  }
+
+  async getCollabStateVector(): Promise<Uint8Array> {
+    this.#check();
+    return settled(this.#glue.collab_state_vector());
+  }
+
+  async joinCollab(state: Uint8Array): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_join(state));
+  }
+
+  async applyCollabUpdate(update: Uint8Array): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_apply_update(update));
+  }
+
+  async leaveCollab(): Promise<void> {
+    this.#check();
+    await settled(this.#glue.collab_leave());
+  }
+
+  async takeCollabUpdate(): Promise<Uint8Array | null> {
+    this.#check();
+    const update = await settled(this.#glue.collab_take_update());
+    return update === undefined || update.length === 0 ? null : update;
   }
 
   destroy(): void {

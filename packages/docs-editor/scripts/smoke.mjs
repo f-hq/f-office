@@ -338,6 +338,14 @@ export async function set_remote_presences(list) { calls.push(["set_remote_prese
 export async function local_presence() { return { selection: { anchor: 3, focus: 7 }, viewTop: 0 }; }
 export async function jump_to_collaborator(actor) { calls.push(["jump_to_collaborator", actor]); return actor === "a"; }
 export async function set_following_collaborator(actor) { calls.push(["set_following_collaborator", actor]); return true; }
+export async function collab_state_vector() { return new Uint8Array(state.joined ? [1, 2] : [0]); }
+export async function collab_join(update) { calls.push(["collab_join", update.length]); state.joined = true; }
+export async function collab_apply_update(update) {
+  if (!state.joined) throw "the document is in no live room";
+  calls.push(["collab_apply_update", update.length]);
+}
+export async function collab_leave() { calls.push(["collab_leave"]); state.joined = false; }
+export async function collab_take_update() { return state.joined ? new Uint8Array([9, 9, 9]) : undefined; }
 export function destroy_editor() { calls.push(["destroy_editor"]); }
 `,
   );
@@ -522,6 +530,23 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(await editor.setFollowingCollaborator("a"), true);
     assert.equal(await editor.setFollowingCollaborator(null), true);
     assert.deepEqual(fake.calls.at(-1), ["set_following_collaborator", null]);
+  });
+
+  await check("the handle carries the live room's shared document both ways", async () => {
+    const changes = [];
+    editor.setHostState({ onCollabChange: () => changes.push("changed") });
+    fake.state.host.onCollabChange();
+    assert.deepEqual(changes, ["changed"]);
+    assert.deepEqual(await editor.getCollabStateVector(), new Uint8Array([0]));
+    assert.equal(await editor.takeCollabUpdate(), null, "no update before the join");
+    await assert.rejects(editor.applyCollabUpdate(new Uint8Array([4])), /no live room/);
+    await editor.joinCollab(new Uint8Array([1, 2, 3, 4]));
+    assert.deepEqual(fake.calls.at(-1), ["collab_join", 4]);
+    await editor.applyCollabUpdate(new Uint8Array([5, 6]));
+    assert.deepEqual(fake.calls.at(-1), ["collab_apply_update", 2]);
+    assert.deepEqual(await editor.takeCollabUpdate(), new Uint8Array([9, 9, 9]));
+    await editor.leaveCollab();
+    assert.deepEqual(await editor.getCollabStateVector(), new Uint8Array([0]));
   });
 
   await check("a new editor ends the one before, and destroy ends it", async () => {

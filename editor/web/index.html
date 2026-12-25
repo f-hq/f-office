@@ -68,7 +68,12 @@
     With ?bench, the page loads the bundle with the editor's benchmark hooks from bench/pkg/
     (?bench=baseline: the baseline's bundle from bench/baseline/pkg/), built with
     `--features bench`, and exposes window.__foffice_latency: report() (the input ledger's report
-    and the editor's memory), reset(), and injectRasterFaults(delayMs, suppress, inFrameDrawing).
+    and the editor's memory), reset(), and injectRasterFaults(delayMs, suppress, inFrameDrawing),
+    and, in a bundle that has them, window.__foffice_room_bench: state() (the shared document of a
+    live room that starts from the editor's document), writer(state, marker) (another copy of it,
+    which types after the first marker of its text) and keystroke(text) (the update of a keystroke
+    of that copy), whose updates window.__foffice_collab_apply_update takes after
+    window.__foffice_collab_join.
     With ?doc=NAME, the editor opens documents/NAME in place of a new document; each ?font=NAME
     adds the font file documents/NAME to the fonts that the editor starts with.
 
@@ -139,6 +144,13 @@
           injectRasterFaults: (delayMs, suppress, inFrameDrawing) =>
             mod.inject_raster_faults(delayMs, suppress, inFrameDrawing),
         };
+        if (mod.bench_room_state) {
+          window.__foffice_room_bench = {
+            state: () => mod.bench_room_state(),
+            writer: (state, marker) => mod.bench_room_writer(state, marker),
+            keystroke: (text) => mod.bench_room_keystroke(text),
+          };
+        }
       }
       let docx;
       if (docName) {
@@ -163,6 +175,8 @@
       window.__foffice_local_presence = mod.local_presence;
       window.__foffice_jump_to_collaborator = mod.jump_to_collaborator;
       window.__foffice_set_following_collaborator = mod.set_following_collaborator;
+      window.__foffice_collab_join = mod.collab_join;
+      window.__foffice_collab_apply_update = mod.collab_apply_update;
 
       // The editor holds no font: it fetches these when it starts, and draws its controls in the
       // family that uiFont names. When /fonts/manifest.json is served, it supplies the host's
