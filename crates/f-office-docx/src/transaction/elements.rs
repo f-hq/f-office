@@ -2,9 +2,10 @@
 //! the body and of a table cell, each paragraph's own properties, its mark's properties and the
 //! properties of the run of each piece of its text, and the properties and the grid of a table.
 //! A copy of the document that shares its edits with other copies reads the source this way, and
-//! writes it back with [`Edit::SetPropertyElement`], [`Edit::SetGridColumns`] and
-//! [`Edit::InsertObject`], so that every property of the file, also one that no other edit
-//! names, reaches every copy as it was written.
+//! writes it back with [`Edit::SetPropertyElement`](super::Edit::SetPropertyElement),
+//! [`Edit::SetGridColumns`](super::Edit::SetGridColumns) and
+//! [`Edit::InsertObject`](super::Edit::InsertObject), so that every property of the file, also
+//! one that no other edit names, reaches every copy as it was written.
 
 use std::ops::Range;
 
