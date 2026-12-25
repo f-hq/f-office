@@ -189,7 +189,8 @@ fn leading_field_indent(runs: &[Run]) -> Option<Box<crate::props::CapturedIndent
                 | Content::CommentAnchor(_)
                 | Content::FieldLock
                 | Content::DropDown(_)
-                | Content::DropDownMark(_) => {}
+                | Content::DropDownMark(_)
+                | Content::Bidi(_) => {}
                 Content::FieldBegin
                 | Content::FieldCode(_)
                 | Content::FieldSeparate
@@ -781,9 +782,8 @@ fn collect_slot_child(
         }
         "bookmarkStart" => slots.extend_runs(bookmark_run(doc, child)),
         "fldSimple" => collect_simple_field(reader, child, slots),
-        // Text in a bidirectional embedding or override is left out with a warning.
         "dir" | "bdo" if doc.is(child, W, local) => {
-            reader.feature_not_supported(Feature::BidirectionalEmbedding);
+            collect_bidi_control(reader, (child, local), slots);
         }
         // The elements that draw nothing are left out: the properties of a paragraph and of
         // the containers above (`w:pPr`, `w:sdtPr`, `w:sdtEndPr`, `w:customXmlPr`,
@@ -793,6 +793,40 @@ fn collect_slot_child(
         // element, such as one of another namespace, is left out without a warning too.
         _ => {}
     }
+}
+
+fn collect_bidi_control(
+    reader: &mut PartReader,
+    (node, local): (NodeId, &str),
+    slots: &mut ParagraphSlots,
+) {
+    let open = match (
+        local,
+        reader.doc.attribute(node, Some(W), "val"),
+    ) {
+        ("dir", Some("ltr")) => crate::body::BidiControl::Lre,
+        ("dir", Some("rtl")) => crate::body::BidiControl::Rle,
+        ("bdo", Some("ltr")) => crate::body::BidiControl::Lro,
+        ("bdo", Some("rtl")) => crate::body::BidiControl::Rlo,
+        _ => {
+            reader.feature_not_supported(Feature::BidirectionalEmbedding);
+            return;
+        }
+    };
+    slots.push_run(Run {
+        content: vec![Content::Bidi(open)],
+        ..Run::default()
+    });
+    collect_slots(
+        reader,
+        node,
+        Equations::AsWritten { has_list: false },
+        slots,
+    );
+    slots.push_run(Run {
+        content: vec![Content::Bidi(crate::body::BidiControl::Pdf)],
+        ..Run::default()
+    });
 }
 
 fn collect_simple_field(reader: &mut PartReader, child: NodeId, slots: &mut ParagraphSlots) {

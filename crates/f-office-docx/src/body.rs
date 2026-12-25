@@ -54,6 +54,36 @@ use crate::source_tree::SourceTree;
 use crate::table::Table;
 use crate::warnings::{Feature, Reason};
 
+/// Unicode Bidirectional Algorithm (UAX #9) explicit embedding and override control marks
+/// emitted by `<w:dir>` and `<w:bdo>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BidiControl {
+    /// Left-to-right embedding (`U+202A`, `<w:dir w:val="ltr">`).
+    Lre,
+    /// Right-to-left embedding (`U+202B`, `<w:dir w:val="rtl">`).
+    Rle,
+    /// Left-to-right override (`U+202D`, `<w:bdo w:val="ltr">`).
+    Lro,
+    /// Right-to-left override (`U+202E`, `<w:bdo w:val="rtl">`).
+    Rlo,
+    /// Pop directional formatting (`U+202C`, closing `</w:dir>` or `</w:bdo>`).
+    Pdf,
+}
+
+impl BidiControl {
+    /// The Unicode formatting character corresponding to this control mark.
+    #[must_use]
+    pub const fn ch(self) -> char {
+        match self {
+            Self::Lre => '\u{202A}',
+            Self::Rle => '\u{202B}',
+            Self::Lro => '\u{202D}',
+            Self::Rlo => '\u{202E}',
+            Self::Pdf => '\u{202C}',
+        }
+    }
+}
+
 /// Boundary of a drop-down form field's shown entry (`FORMDROPDOWN`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropDownMark {
@@ -68,6 +98,8 @@ pub enum DropDownMark {
 pub enum Content {
     /// Text.
     Text(String),
+    /// An explicit UAX #9 bidirectional formatting control from `<w:dir>` or `<w:bdo>`.
+    Bidi(BidiControl),
     /// A tab character.
     Tab,
     /// A positional tab (`w:ptab`): the text after it lines up at the left edge, the middle
@@ -2150,6 +2182,7 @@ fn is_empty_paragraph(paragraph: &Paragraph) -> bool {
             | Content::FieldLock
             | Content::DropDown(_)
             | Content::DropDownMark(_)
+            | Content::Bidi(_)
             | Content::FieldCode(_)
             | Content::FieldSeparate
             | Content::FieldEnd

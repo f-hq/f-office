@@ -72,6 +72,8 @@ pub enum Piece {
     /// A mark without width that draws nothing and sizes its line with this face, such as the
     /// reference mark in a comment's text.
     Strut(FaceIndex),
+    /// A zero-width UAX #9 explicit bidirectional formatting control from `<w:dir>` or `<w:bdo>`.
+    Bidi(crate::body::BidiControl),
     /// A mark without width at the start of a line after a clearing line break: the line
     /// goes below the floating objects.
     Clear,
@@ -1951,11 +1953,16 @@ impl Shrink {
 /// piece after it, or to the last line.
 #[must_use]
 pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
+    let has_bidi = pieces.iter().any(|piece| matches!(piece, Piece::Bidi(_)));
     if !pieces
         .iter()
         .any(|piece| matches!(piece, Piece::Anchor(_) | Piece::DisplayLine(_)))
     {
-        return break_pieces(pieces, frame);
+        let mut lines = break_pieces(pieces, frame);
+        if has_bidi {
+            carry_bidi_controls(&mut lines);
+        }
+        return lines;
     }
     let mut marks = Vec::new();
     let mut display_marks = Vec::new();
@@ -1969,7 +1976,41 @@ pub fn break_lines(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
     }
     let mut lines = break_pieces(&rest, frame);
     give_marks(&mut lines, &rest, &marks, &display_marks);
+    if has_bidi {
+        carry_bidi_controls(&mut lines);
+    }
     lines
+}
+
+/// Prepends any still-open explicit UAX #9 bidirectional formatting controls from earlier lines
+/// onto each wrapped line so `<w:dir>` and `<w:bdo>` spans continue across line breaks.
+fn carry_bidi_controls(lines: &mut [Line]) {
+    let mut open: Vec<crate::body::BidiControl> = Vec::new();
+    for line in lines {
+        let carried = open.clone();
+        for placed in &line.placed {
+            if let Piece::Bidi(ctrl) = placed.piece {
+                if ctrl == crate::body::BidiControl::Pdf {
+                    open.pop();
+                } else {
+                    open.push(ctrl);
+                }
+            }
+        }
+        if !carried.is_empty() {
+            let x = line.placed.first().map_or(Length::ZERO, |p| p.x);
+            let mut placed = Vec::with_capacity(carried.len() + line.placed.len());
+            placed.extend(carried.into_iter().map(|c| Placed {
+                piece: Piece::Bidi(c),
+                x,
+                advance: Length::ZERO,
+                leader: None,
+                tab: None,
+            }));
+            placed.append(&mut line.placed);
+            line.placed = placed;
+        }
+    }
 }
 
 /// Gives each anchor mark of `marks` and each per-line display-equation mark of `display_marks`
@@ -2638,6 +2679,7 @@ impl Breaker<'_> {
                 | Piece::DropDownEnd(_)
                 | Piece::Comment(_)
                 | Piece::Strut(_)
+                | Piece::Bidi(_)
                 | Piece::Clear),
             ) => {
                 self.push(piece, Length::ZERO);
@@ -5573,6 +5615,7 @@ fn segment_has_rtl(after: &[Piece]) -> bool {
             | Piece::PageBreak
             | Piece::ColumnBreak
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear => break,
             _ => {}
         }
@@ -5683,6 +5726,7 @@ fn following_measure(after: &[Piece], decimal: Option<char>) -> (Length, i64) {
             | Piece::PageBreak
             | Piece::ColumnBreak
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear => break,
         }
     }
@@ -5795,6 +5839,7 @@ pub(crate) const fn advance(piece: &Piece) -> Length {
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
         | Piece::Strut(_)
+        | Piece::Bidi(_)
         | Piece::Clear => Length::ZERO,
     }
 }

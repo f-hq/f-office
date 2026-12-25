@@ -116,10 +116,30 @@ fn numeric(class: BidiClass) -> bool {
     )
 }
 
+/// Whether each piece lies inside an explicit `<w:dir>` / `<w:bdo>` control span.
+fn explicit_bidi(placed: &[crate::lines::Placed]) -> Vec<bool> {
+    let mut depth = 0usize;
+    placed
+        .iter()
+        .map(|p| match p.piece {
+            Piece::Bidi(crate::body::BidiControl::Pdf) => {
+                depth = depth.saturating_sub(1);
+                true
+            }
+            Piece::Bidi(_) => {
+                depth += 1;
+                true
+            }
+            _ => depth > 0,
+        })
+        .collect()
+}
+
 /// The stand-in of each piece of a line: the direction that a character without one of its
-/// own takes from its run. A piece of a left-to-right unit (`units`, [`left_units`]) keeps
-/// its own class, but for a European number in brackets ([`bracketed_numbers`]).
-fn stands(placed: &[crate::lines::Placed], units: &[bool]) -> Vec<Stand> {
+/// own takes from its run. A piece of a left-to-right unit (`units`, [`left_units`]) or inside
+/// an explicit `<w:dir>` / `<w:bdo>` span keeps its own class, but for a European number in
+/// brackets ([`bracketed_numbers`]).
+fn stands(placed: &[crate::lines::Placed], units: &[bool], explicit: &[bool]) -> Vec<Stand> {
     let mut stands = vec![Stand::Own; placed.len()];
     let mut start = 0;
     while start < placed.len() {
@@ -127,14 +147,22 @@ fn stands(placed: &[crate::lines::Placed], units: &[bool]) -> Vec<Stand> {
         let run = placed.get(start..end).unwrap_or_default();
         let marks = stands.get_mut(start..end).unwrap_or_default();
         let in_unit = units.get(start).copied().unwrap_or(false);
-        match run.first().and_then(|first| run_rtl(&first.piece)) {
-            Some(false) if !in_unit => left_run(run, marks),
-            Some(true) => right_run(run, marks),
-            _ => {}
+        let in_explicit = explicit.get(start).copied().unwrap_or(false);
+        if !in_explicit {
+            match run.first().and_then(|first| run_rtl(&first.piece)) {
+                Some(false) if !in_unit => left_run(run, marks),
+                Some(true) => right_run(run, marks),
+                _ => {}
+            }
         }
         start = end;
     }
-    numeric_tokens(placed, &mut stands, units);
+    let skip: Vec<bool> = units
+        .iter()
+        .zip(explicit)
+        .map(|(&u, &e)| u || e)
+        .collect();
+    numeric_tokens(placed, &mut stands, &skip);
     bracketed_numbers(placed, &mut stands, units);
     stands
 }
@@ -360,36 +388,51 @@ fn ordering(
     all: &[crate::lines::Placed],
     rtl: bool,
     units: &[bool],
+    explicit: &[bool],
     followed_by_rtl: bool,
 ) -> (String, Vec<Option<usize>>) {
-    let stands = stands(all, units);
+    let stands = stands(all, units, explicit);
     let mut text = String::new();
     let mut pieces = Vec::with_capacity(all.len() + usize::from(followed_by_rtl));
     let mut before: Option<(&Piece, Stand)> = None;
     let mut arabic = false;
+    let mut unit_open = false;
     for (index, (placed, &stand)) in all.iter().zip(&stands).enumerate() {
+        if let Piece::Bidi(ctrl) = placed.piece {
+            if rtl && unit_open {
+                text.push('\u{202C}');
+                pieces.push(None);
+                unit_open = false;
+            }
+            text.push(ctrl.ch());
+            pieces.push(None);
+            continue;
+        }
+        let in_explicit = explicit.get(index).copied().unwrap_or(false);
         let here = (&placed.piece, stand);
-        if before.is_some_and(|before| parted(before, here)) {
+        if !in_explicit && before.is_some_and(|before| parted(before, here)) {
             text.push(right_mark(arabic));
             pieces.push(None);
         }
-        let mark = embedding(before.map(|(piece, _)| piece), &placed.piece);
-        if let Some(mark) = mark.filter(|_| !rtl) {
-            text.push(mark);
-            pieces.push(None);
+        if !in_explicit {
+            let mark = embedding(before.map(|(piece, _)| piece), &placed.piece);
+            if let Some(mark) = mark.filter(|_| !rtl) {
+                text.push(mark);
+                pieces.push(None);
+            }
         }
         // In a right-to-left paragraph, a left-to-right unit is a left-to-right embedding: it
         // has the order that a left-to-right paragraph gives it.
-        let unit = units.get(index).copied().unwrap_or(false);
-        let after_unit = index > 0 && units.get(index - 1).copied().unwrap_or(false);
-        if rtl && unit != after_unit {
+        let unit = !in_explicit && units.get(index).copied().unwrap_or(false);
+        if rtl && unit != unit_open {
             text.push(if unit { '\u{202A}' } else { '\u{202C}' });
             pieces.push(None);
+            unit_open = unit;
         }
         // A sequence of runs with `w:rtl` whose first number has no letter before it starts
         // as after an Arabic letter, when the bidi language of the number's run says so.
         let first = before.and_then(|(piece, _)| run_rtl(piece)) != Some(true);
-        if first && starts_arabic(all.get(index..).unwrap_or_default()) {
+        if !in_explicit && first && starts_arabic(all.get(index..).unwrap_or_default()) {
             text.push(ARABIC_LETTER_MARK);
             pieces.push(None);
             arabic = true;
@@ -441,9 +484,12 @@ pub(super) struct Visual<'a> {
 /// order as the line's other pieces do. With `units`, the runs without `w:rtl` side by side
 /// that hold a right-to-left letter are left-to-right units ([`left_units`]).
 pub(super) fn visual(line: &Line, rtl: bool, units: bool) -> Visual<'_> {
-    let written = line.written();
+    let orig_len = line.placed.len();
+    let orig_written = line.written();
     let end_spaces = if rtl { trailing_spaces(line) } else { 0 };
     let (line, right_to_left, levels, order) = reorder(line, rtl, units);
+    let stripped = orig_len.saturating_sub(line.placed.len());
+    let written = orig_written.saturating_sub(stripped);
     Visual {
         line,
         right_to_left,
@@ -526,7 +572,8 @@ pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool)
     } else {
         vec![false; line.placed.len()]
     };
-    let (text, stood) = ordering(&line.placed, false, &units, true);
+    let explicit = explicit_bidi(&line.placed);
+    let (text, stood) = ordering(&line.placed, false, &units, &explicit, true);
     let info = BidiInfo::new(&text, Some(Level::ltr()));
     let Some(paragraph) = info.paragraphs.first() else {
         return 0;
@@ -561,9 +608,10 @@ pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool)
 fn unit_mirrors(
     pieces: &[crate::lines::Placed],
     units: &[bool],
+    explicit: &[bool],
     visual: &[(usize, bool)],
 ) -> Vec<bool> {
-    if !units.contains(&true) {
+    if !units.contains(&true) && !explicit.contains(&true) {
         return Vec::new();
     }
     let mut mirrors = vec![false; pieces.len()];
@@ -573,7 +621,9 @@ fn unit_mirrors(
             .and_then(|placed| run_glyph(&placed.piece))
             .is_some_and(|glyph| glyph.unit_mirror.is_some());
         if let Some(mirror) = mirrors.get_mut(index) {
-            *mirror = rtl && bracket && units.get(index) == Some(&true);
+            *mirror = rtl
+                && bracket
+                && (units.get(index) == Some(&true) || explicit.get(index) == Some(&true));
         }
     }
     mirrors
@@ -619,13 +669,21 @@ fn reordered_written_end_spaces(
 
 /// The pieces of [`visual`] and their directions.
 fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
-    let turns = |piece: &Piece| right_to_left(char_of(piece)) || run_rtl(piece) == Some(true);
+    let has_bidi = line.placed.iter().any(|p| matches!(p.piece, Piece::Bidi(_)));
+    let turns = |piece: &Piece| {
+        right_to_left(char_of(piece)) || run_rtl(piece) == Some(true) || matches!(piece, Piece::Bidi(_))
+    };
     if !rtl && !line.placed.iter().any(|p| turns(&p.piece)) {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());
     }
     let trailing = trailing_spaces(line);
     let content = line.placed.len() - trailing;
     let pieces = line.placed.get(..content).unwrap_or_default();
+    let explicit = if has_bidi {
+        explicit_bidi(pieces)
+    } else {
+        vec![false; pieces.len()]
+    };
     let units = if units {
         left_units(pieces)
     } else {
@@ -633,7 +691,7 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     };
     // A character without a direction of its own takes one from its run, in a paragraph of
     // either direction.
-    let (text, stood) = ordering(pieces, rtl, &units, !rtl && line.wraps_into_rtl_letter);
+    let (text, stood) = ordering(pieces, rtl, &units, &explicit, !rtl && line.wraps_into_rtl_letter);
     let base = if rtl { Level::rtl() } else { Level::ltr() };
     let info = BidiInfo::new(&text, Some(base));
     let Some(paragraph) = info.paragraphs.first() else {
@@ -663,8 +721,8 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
         .iter()
         .map(|&(piece, level)| (piece, level % 2 == 1))
         .collect();
-    let mirrors = unit_mirrors(pieces, &units, &visual_rtl);
-    if order.iter().enumerate().all(|(i, &j)| i == j) {
+    let mirrors = unit_mirrors(pieces, &units, &explicit, &visual_rtl);
+    if !has_bidi && order.iter().enumerate().all(|(i, &j)| i == j) {
         if !mirrors.contains(&true) {
             return (Cow::Borrowed(line), directions, visual_levels, Vec::new());
         }
@@ -729,7 +787,14 @@ mod tests {
 
     /// The text of a line for the algorithm.
     fn ordering_text(placed: &[Placed]) -> String {
-        super::ordering(placed, true, &vec![false; placed.len()], false).0
+        super::ordering(
+            placed,
+            true,
+            &vec![false; placed.len()],
+            &vec![false; placed.len()],
+            false,
+        )
+        .0
     }
 
     /// A line of glyphs 10 wide each, in logical order.

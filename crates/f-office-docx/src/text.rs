@@ -3985,6 +3985,14 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Populates `glyph.unit_mirror` for brackets inside explicit `<w:dir>` or `<w:bdo>` spans
+    /// so UAX #9 mirroring applies whenever the glyph resolves to an odd (RTL) level.
+    pub(crate) fn fill_bidi_bracket_mirror(&self, glyph: &mut Glyph) {
+        if glyph.unit_mirror.is_none() {
+            glyph.unit_mirror = self.unit_mirror(glyph.face, glyph.ch);
+        }
+    }
+
     /// The mirrored glyph of the bracket `ch` in the face `face`, with the character that the
     /// target writes for it; none for a character that is no bracket or that the face lacks.
     fn unit_mirror(&self, face: FaceIndex, ch: char) -> Option<MirroredGlyph> {

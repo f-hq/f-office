@@ -1899,6 +1899,7 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
         | Piece::Comment(_)
         | Piece::Anchor(_)
         | Piece::DisplayLine(_)
+        | Piece::Bidi(_)
         | Piece::Clear => None,
     }
 }

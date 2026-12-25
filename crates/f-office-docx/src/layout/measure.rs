@@ -452,8 +452,27 @@ const fn is_border_transparent(piece: &Piece) -> bool {
             | Piece::DropDownEnd(_)
             | Piece::Comment(_)
             | Piece::Strut(_)
+            | Piece::Bidi(_)
             | Piece::Clear
     )
+}
+
+fn fill_bidi_mirrors(shaper: &crate::text::Shaper<'_>, pieces: &mut [Piece]) {
+    let mut depth = 0usize;
+    for piece in pieces {
+        match piece {
+            Piece::Bidi(crate::body::BidiControl::Pdf) => {
+                depth = depth.saturating_sub(1);
+            }
+            Piece::Bidi(_) => {
+                depth += 1;
+            }
+            Piece::Glyph(glyph) if depth > 0 => {
+                shaper.fill_bidi_bracket_mirror(glyph);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Script sub-run bucket for character-border vertical-room grouping: `2` for complex-script
@@ -1309,6 +1328,7 @@ fn draws_text(content: &Content) -> bool {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::FieldCode(_)
         | Content::FieldSeparate
         | Content::FieldEnd
@@ -1398,6 +1418,7 @@ fn content_indent_role(content: &Content) -> IndentRunRole {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::Ruby(_)
         | Content::Overstrike(_) => IndentRunRole::Skip,
 
@@ -3343,6 +3364,10 @@ impl Layout<'_> {
                 self.measure_drop_down_mark(*mark, drop_down_start, (pending, &mut out.pieces));
                 *first = true;
             }
+            Content::Bidi(ctrl) => {
+                self.measure_pending(pending.take(), &mut out.pieces);
+                out.pieces.push(Piece::Bidi(*ctrl));
+            }
             Content::Stack(mark) => {
                 self.measure_pending(pending.take(), &mut out.pieces);
                 self.measure_stack(*mark, props, (stacks, &mut out.pieces));
@@ -3462,6 +3487,9 @@ impl Layout<'_> {
             word_wrap_off_balance,
             &mut equation_edges,
         );
+        if out.pieces.iter().any(|p| matches!(p, Piece::Bidi(_))) {
+            fill_bidi_mirrors(&self.shaper, &mut out.pieces);
+        }
         self.last_kern_run = saved_kern_run;
         self.math_border = saved_math_border;
         out
@@ -4583,6 +4611,7 @@ impl Layout<'_> {
             | Content::FieldLock
             | Content::DropDown(_)
             | Content::DropDownMark(_)
+            | Content::Bidi(_)
             | Content::FieldCode(_)
             | Content::FieldSeparate
             | Content::FieldEnd => {}

@@ -289,6 +289,7 @@ pub(super) fn shows_nothing(content: &Content, blank: bool) -> bool {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
+        | Content::Bidi(_)
         | Content::FieldCode(_)
         | Content::FieldSeparate
         | Content::FieldEnd

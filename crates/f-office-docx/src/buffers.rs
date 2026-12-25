@@ -443,7 +443,8 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::Overstrike(_)
         | Content::FieldLock
         | Content::DropDown(_)
-        | Content::DropDownMark(_) => 0,
+        | Content::DropDownMark(_)
+        | Content::Bidi(_) => 0,
         Content::Tab
         | Content::PositionTab { .. }
         | Content::LineBreak

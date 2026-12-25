@@ -3253,22 +3253,27 @@ fn first_content(body: &Body) -> Vec<&Content> {
 }
 
 #[test]
-fn leaves_out_the_text_of_a_bidirectional_embedding_or_override_with_a_warning() {
+fn reads_bidirectional_embedding_and_override_controls_and_warns_without_val() {
     let (body, kinds) = body_warned(
-        r#"<w:p><w:r><w:t>a</w:t></w:r><w:dir w:val="rtl"><w:r><w:t>b</w:t></w:r></w:dir><w:hyperlink><w:bdo w:val="ltr"><w:r><w:t>c</w:t></w:r></w:bdo></w:hyperlink></w:p>"#,
+        r#"<w:p><w:r><w:t>a</w:t></w:r><w:dir w:val="rtl"><w:r><w:t>b</w:t></w:r></w:dir><w:hyperlink><w:bdo w:val="ltr"><w:r><w:t>c</w:t></w:r></w:bdo></w:hyperlink><w:dir><w:r><w:t>d</w:t></w:r></w:dir></w:p>"#,
     );
-    // The hyperlink leaves only the marks of its content's edges.
     assert_eq!(
         first_content(&body),
         [
             &Content::Text("a".into()),
+            &Content::Bidi(super::BidiControl::Rle),
+            &Content::Text("b".into()),
+            &Content::Bidi(super::BidiControl::Pdf),
             &Content::HyperlinkEdge,
-            &Content::HyperlinkEdge
+            &Content::Bidi(super::BidiControl::Lro),
+            &Content::Text("c".into()),
+            &Content::Bidi(super::BidiControl::Pdf),
+            &Content::HyperlinkEdge,
         ]
     );
     assert_eq!(
         kinds,
-        [("bidirectional-embedding-not-supported".to_string(), 2)]
+        [("bidirectional-embedding-not-supported".to_string(), 1)]
     );
 }
 
