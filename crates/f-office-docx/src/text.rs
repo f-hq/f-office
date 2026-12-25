@@ -3380,7 +3380,7 @@ impl<'a> Shaper<'a> {
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
-        let (size, rise, in_fraction, (shift_rest, drawn_lift, raised_delta)) =
+        let (size, exact_rise, in_fraction, (shift_rest, drawn_lift, axis_delta)) =
             if let Some(script) = props.math_script {
                 self.math_script_steps(props, script, (math_font, math_em))
             } else {
@@ -3395,15 +3395,17 @@ impl<'a> Shaper<'a> {
                     (Length::ZERO, Length::ZERO, Length::ZERO),
                 )
             };
-        let (size, line_size, raised) = Self::face_line_size(
-            props,
-            (
-                size,
-                self.settings.dot.snap(rise + raised_delta),
-                in_fraction,
-                small,
-            ),
-        );
+        let rise = if axis_delta == Length::ZERO {
+            exact_rise
+        } else {
+            let position = props.position.unwrap_or(Length::ZERO);
+            self.settings
+                .dot
+                .snap(exact_rise - position + shift_rest + axis_delta)
+                + position
+        };
+        let (size, line_size, raised) =
+            Self::face_line_size(props, (size, exact_rise, in_fraction, small));
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
         let mut face = Face {
@@ -6086,7 +6088,7 @@ impl<'a> Shaper<'a> {
     ) -> (Length, Length, bool, (Length, Length, Length)) {
         let limit_font = || self.limit_font(props, (math_font, math_em));
         let limit = |step, base| self.limit_shift(&limit_font, step, base);
-        let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size).map(|p| p.0);
+        let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size).map(|p| p.1);
         let size = |base| self.settings.math_shift_size(base);
         let round = |shift| self.settings.math_drawn_step(shift);
         let drawn = look::DrawnSteps {
@@ -6095,11 +6097,11 @@ impl<'a> Shaper<'a> {
         };
         let (sz, rise, in_frac, (rest, lift)) =
             math_size_and_rise(props, script, self.settings.dot, drawn, &limit, &axis);
-        let raised_delta = script
+        let axis_delta = script
             .axis_character()
             .and_then(|ch| self.axis_shift(math_font, math_em, ch, sz))
-            .map_or(Length::ZERO, |(drawn_s, exact_s)| exact_s - drawn_s);
-        (sz, rise, in_frac, (rest, lift, raised_delta))
+            .map_or(Length::ZERO, |(drawn_s, exact_s)| drawn_s - exact_s);
+        (sz, rise, in_frac, (rest, lift, axis_delta))
     }
 
     /// The font, with its units per em, that places a limit of a display's n-ary operator in a
