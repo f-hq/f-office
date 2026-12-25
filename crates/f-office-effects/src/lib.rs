@@ -538,6 +538,12 @@ pub struct ColumnChart {
     pub vertical_gridlines: Vec<WallLine>,
     /// The columns, in the order in which they are drawn, each over those before it.
     pub columns: Vec<Column>,
+    /// The gradients of upright box columns in the right-angle projection, each with the index of
+    /// its column in [`Self::columns`], in the order of the indices. A gradient lies on a unit square,
+    /// its axis in 100,000ths from the top left corner, which is stretched over the column's front
+    /// and goes straight back: the side has the colors of the front's right edge and the top those of its
+    /// upper edge. The figure lights them as the column's fill, which any other column keeps.
+    pub gradients: Vec<(usize, SliceGradient)>,
     /// Perspective 3-D camera `(angle_of_view, margin)` when axes are not at right angles
     /// (`c:rAngAx` off), or `None` for the right-angle oblique projection (`c:rAngAx` on).
     /// When `angle_of_view` is zero, the rotated 3-D box is projected orthographically;
@@ -623,6 +629,17 @@ impl WallSurface {
 }
 
 impl ColumnChart {
+    /// The gradient of the column at `index` with its place in [`Self::gradients`], when the
+    /// column is one that takes a gradient: an upright box.
+    pub(crate) fn gradient_of(&self, index: usize) -> Option<(usize, &SliceGradient)> {
+        let column = self.columns.get(index)?;
+        if column.horizontal || column.shape != ColumnShape::Box {
+            return None;
+        }
+        let ink = (self.gradients.binary_search_by_key(&index, |(at, _)| *at)).ok()?;
+        Some((ink, &self.gradients.get(ink)?.1))
+    }
+
     /// A chart seen at `tilt` and `turn`, whose front is `front` wide and high, whose floor is
     /// `floor_depth` deep, and whose figure has `margin` at each side and `room` beyond the
     /// floor's depth, without wall fills, gridlines, or columns.
@@ -645,6 +662,7 @@ impl ColumnChart {
             gridlines: Vec::new(),
             vertical_gridlines: Vec::new(),
             columns: Vec::new(),
+            gradients: Vec::new(),
             perspective: None,
             facets: Vec::new(),
             strokes: Vec::new(),
@@ -1206,10 +1224,7 @@ where
                 Err(DrawError::Unfit)
             })?
         }
-        Scene::Columns(chart) => {
-            let triangles = columns::triangles((width, height), chart).ok_or(DrawError::Unfit)?;
-            samples::draw((width, height), &triangles)
-        }
+        Scene::Columns(chart) => columns::draw((width, height), chart).ok_or(DrawError::Unfit)?,
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
@@ -1262,10 +1277,7 @@ where
         Scene::SurfaceReflection(sr) => {
             reflection::draw_surface((width, height), sr, remaining, decode_rgba)?
         }
-        Scene::Columns(chart) => {
-            let triangles = columns::triangles((width, height), chart).ok_or(DrawError::Unfit)?;
-            samples::draw((width, height), &triangles)
-        }
+        Scene::Columns(chart) => columns::draw((width, height), chart).ok_or(DrawError::Unfit)?,
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
         Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,

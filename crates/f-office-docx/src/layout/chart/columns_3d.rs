@@ -20,18 +20,19 @@
 //! the 2-D outside-end column label gap (`data_label_place`), with per-point `manualLayout`
 //! offsets and legend keys when present.
 
-use f_office_drawingml::color::on_white;
+use f_office_drawingml::color::{SchemeColors, on_white};
+use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::shape::ShapeLook;
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_effects::{
-    Angle, Column, ColumnChart, ColumnShape, Picture, PixelLength, Scene, Share, WallLine,
-    WallSurface,
+    Angle, Column, ColumnChart, ColumnShape, Picture, PixelLength, Scene, Share, SliceGradient,
+    WallLine, WallSurface,
 };
 use f_office_paint::{
     Image, ImageColor, ImageFormat, ImageItem, InkConversion, Item, Opacity, Point, Rgb, stroke,
 };
 use f_office_units::fixed;
-use f_office_units::scale::{DEGREE, PERCENT};
+use f_office_units::scale::{DEGREE, DRAWING_WHOLE, PERCENT};
 use f_office_units::{Edges, Length};
 
 use super::bars::{
@@ -44,6 +45,7 @@ use super::labels::{
 };
 use super::leaders::LabelLeader;
 use super::legend::KeyFill;
+use super::pie::effect_stops;
 use super::steps::{UnitRoom, x_units, x_units_in_span};
 use super::wrap::WrappedLines;
 use super::{
@@ -1046,7 +1048,12 @@ impl Layout<'_> {
             shapes: shape.shapes,
             largest: largest_height(chart, axis, value_span)?,
         };
-        scene.columns = self.solid_columns(chart, shape.stacking, shape.depth_series, &fronts)?;
+        self.stand_columns(
+            chart,
+            (shape.stacking, shape.depth_series),
+            &fronts,
+            &mut scene,
+        )?;
         Some((ColumnPicture::placed(plot, scene)?, floor_depth))
     }
 
@@ -1414,26 +1421,27 @@ impl Layout<'_> {
         Some(())
     }
 
-    /// The columns of `chart`, each series' in its place in each category's cluster or stack, or
-    /// `None` when a value lies below zero or a series' fill is not one color.
-    fn solid_columns(
+    /// Adds to `scene` the columns of `chart`, each series' in its place in each category's
+    /// cluster or stack, or gives `None` when a value lies below zero or a column has a fill that
+    /// is not drawn: a pattern, or a gradient in a perspective view or on another column than an
+    /// upright box.
+    fn stand_columns(
         &self,
         chart: &Columns,
-        stacking: BarStacking,
-        depth_series: bool,
+        (stacking, depth_series): (BarStacking, bool),
         fronts: &ColumnFronts<'_>,
-    ) -> Option<Vec<Column>> {
+        scene: &mut ColumnChart,
+    ) -> Option<()> {
         let theme = &self.shaper.theme().shapes;
         let spans = column_spans(chart, stacking)?;
         let cats = i64::try_from(chart.categories).ok()?;
-        let mut columns = Vec::new();
         let looks = (theme, &self.context.quirks);
         if depth_series {
-            push_depth_series_columns(chart, cats, fronts, (&spans, looks), &mut columns)?;
+            push_depth_series_columns(chart, cats, fronts, (&spans, looks), scene)?;
         } else {
-            push_clustered_columns(chart, cats, fronts, (&spans, looks), &mut columns)?;
+            push_clustered_columns(chart, cats, fronts, (&spans, looks), scene)?;
         }
-        Some(columns)
+        (scene.perspective.is_none() || scene.gradients.is_empty()).then_some(())
     }
 }
 
@@ -1467,12 +1475,12 @@ fn push_depth_series_columns(
     cats: i64,
     fronts: &ColumnFronts<'_>,
     (spans, looks): (&BarSpans, (&ShapeTheme, &crate::quirks::Quirks)),
-    columns: &mut Vec<Column>,
+    scene: &mut ColumnChart,
 ) -> Option<()> {
     for (idx, series) in chart.bar_series().iter().enumerate().rev() {
         let index = i64::try_from(idx).ok()?;
         for category in 0..cats {
-            fronts.push_column(columns, series, (category, index), spans, looks)?;
+            fronts.push_column(scene, series, (category, index), spans, looks)?;
         }
     }
     Some(())
@@ -1484,11 +1492,11 @@ fn push_clustered_columns(
     cats: i64,
     fronts: &ColumnFronts<'_>,
     (spans, looks): (&BarSpans, (&ShapeTheme, &crate::quirks::Quirks)),
-    columns: &mut Vec<Column>,
+    scene: &mut ColumnChart,
 ) -> Option<()> {
     for category in 0..cats {
         for (index, series) in (0_i64..).zip(chart.bar_series()) {
-            fronts.push_column(columns, series, (category, index), spans, looks)?;
+            fronts.push_column(scene, series, (category, index), spans, looks)?;
         }
     }
     Some(())
@@ -1581,12 +1589,13 @@ struct ColumnFronts<'a> {
 }
 
 impl ColumnFronts<'_> {
-    /// Adds to `columns` the column or horizontal bar of `series` in the category `category`, at
+    /// Adds to `scene` the column or horizontal bar of `series` in the category `category`, at
     /// the place `index` of its cluster or stack, when it has a value and a fill; `None` when the
-    /// value lies below zero or the fill is not one color.
+    /// value lies below zero or the fill is not drawn
+    /// on it ([`Layout::stand_columns`]).
     fn push_column(
         &self,
-        columns: &mut Vec<Column>,
+        scene: &mut ColumnChart,
         series: &Series,
         (category, index): (i64, i64),
         spans: &BarSpans,
@@ -1602,11 +1611,6 @@ impl ColumnFronts<'_> {
         let Some(paint) = bar_paint(&series.fill, category, looks) else {
             return Some(());
         };
-        let super::BarPaint::Color(fill) = paint else {
-            return None;
-        };
-        // The picture of a 3-D chart mixes a translucent paint with white itself.
-        let fill = fill.over_white();
         let (from, to) = spans.endpoints((index, category), (ZERO, value))?;
         if from >= self.axis.high && value.digits > 0 {
             return Some(());
@@ -1616,13 +1620,14 @@ impl ColumnFronts<'_> {
             self.column_rect((category, index, stacked || self.depth_series), (from, to))?;
         let (front_pad, depth, row_depth) = self.depths;
         let front = depth_front_offset(self.depth_series, row_depth, front_pad, index)?;
-        let along = if self.horizontal {
-            right - left
-        } else {
-            bar_height
-        };
-        let shape = self.shape(index, along)?;
-        columns.push(
+        let shape = self.shape(index, (right - left, bar_height))?;
+        let fill = column_fill(
+            paint,
+            shape == ColumnShape::Box && !self.horizontal,
+            looks.0,
+            scene,
+        )?;
+        scene.columns.push(
             Column::new(
                 (pixels(left)?, pixels(right)?),
                 pixels(bar_height)?,
@@ -1636,10 +1641,11 @@ impl ColumnFronts<'_> {
         Some(())
     }
 
-    /// The shape of the columns at the place `index` of their cluster, whose front is
-    /// `bar_height` high: a cone or a pyramid has its apex at the column's height, or, cut at
+    /// The shape of the columns at the place `index` of their cluster, whose front has
+    /// the width and the height `front`: a cone or a pyramid has its apex at the column's height, or, cut at
     /// the largest value, at the height of the chart's largest value.
-    fn shape(&self, index: i64, bar_height: Length) -> Option<ColumnShape> {
+    fn shape(&self, index: i64, front: (Length, Length)) -> Option<ColumnShape> {
+        let bar_height = if self.horizontal { front.0 } else { front.1 };
         let shape = self
             .shapes
             .get(usize::try_from(index).ok()?)
@@ -1685,6 +1691,53 @@ impl ColumnFronts<'_> {
             )
         })
     }
+}
+
+/// The color of the next column of `scene` in `paint`. A gradient, which only an upright box
+/// (`upright_box`) takes, goes to the scene's gradients, and the color is that of its first stop.
+/// `None` for a pattern, and for a gradient on another column.
+fn column_fill(
+    paint: super::BarPaint<'_>,
+    upright_box: bool,
+    theme: &ShapeTheme,
+    scene: &mut ColumnChart,
+) -> Option<Rgb> {
+    match paint {
+        // The picture of a 3-D chart mixes a translucent paint with white itself.
+        super::BarPaint::Color(fill) => Some(fill.over_white()),
+        super::BarPaint::Gradient(gradient) if upright_box => {
+            let (first, gradient) = front_gradient(&gradient, &theme.colors)?;
+            scene.gradients.push((scene.columns.len(), gradient));
+            Some(first)
+        }
+        super::BarPaint::Gradient(_) | super::BarPaint::Pattern(_) => None,
+    }
+}
+
+/// `gradient` over a unit square, its axis in 100,000ths of the sides from the top left corner,
+/// with the color of its first stop. Word stretches the square over a column's front, so that the
+/// angle is that of the square, whatever `scaled` says.
+fn front_gradient(
+    gradient: &LinearGradient,
+    scheme: &SchemeColors,
+) -> Option<(Rgb, SliceGradient)> {
+    let corner = |side: i64| Point {
+        x: Length::from_units(side),
+        y: Length::from_units(side),
+    };
+    let item = gradient.item((corner(0), corner(DRAWING_WHOLE)), scheme)?;
+    let units = |at: Point| {
+        Some([
+            i32::try_from(at.x.units()).ok()?,
+            i32::try_from(at.y.units()).ok()?,
+        ])
+    };
+    let first = item.stops.first()?.color;
+    let (start, end) = (units(item.start)?, units(item.end)?);
+    Some((
+        first,
+        SliceGradient::new(start, end, effect_stops(item.stops)),
+    ))
 }
 
 /// The height of `chart`'s largest value on the value axis `axis` over `span`, or zero when no

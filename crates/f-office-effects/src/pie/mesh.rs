@@ -86,6 +86,7 @@ impl SliceAxis {
             gradient: self.gradient,
             t,
             brightness: light,
+            white: 0,
         }
     }
 }

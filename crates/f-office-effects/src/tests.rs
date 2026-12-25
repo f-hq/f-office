@@ -787,6 +787,103 @@ fn reads_the_bytes_of_the_shape_of_each_column_that_it_writes() {
     assert_eq!(bytes::read(&picture.encode()), Some(picture));
 }
 
+/// A gradient from red at the left to blue at the right of a column's front.
+fn red_to_blue() -> SliceGradient {
+    let stop = |place, rgba| GradientStop { place, rgba };
+    let stops = vec![stop(0, [255, 0, 0, 255]), stop(1_000_000, [0, 0, 255, 255])];
+    SliceGradient::new([0, 0], [100_000, 0], stops)
+}
+
+#[test]
+fn reads_the_bytes_of_a_columns_gradient_that_it_writes() {
+    let mut chart = column_chart();
+    chart.gradients = vec![(1, red_to_blue())];
+    let picture = Picture {
+        width: 500,
+        height: 300,
+        scene: Scene::Columns(chart),
+    };
+    assert_eq!(bytes::read(&picture.encode()), Some(picture));
+}
+
+#[test]
+fn a_lying_bar_keeps_its_direction_and_drops_a_gradient() {
+    let mut chart = column_chart();
+    chart.columns[1] = chart.columns[1].with_horizontal(true);
+    let plain = chart.clone();
+    chart.gradients = vec![(1, red_to_blue())];
+    let encoded = |chart| {
+        let picture = Picture {
+            width: 500,
+            height: 300,
+            scene: Scene::Columns(chart),
+        };
+        picture.encode()
+    };
+    assert_eq!(encoded(chart), encoded(plain));
+}
+
+/// Draws the column chart in a picture of the figure's own pixels, 465 across and 265 down, where
+/// the front left corner of the floor is at 5 across and 260 down and a pixel of depth goes half
+/// a pixel to the right and up.
+fn drawn_columns(chart: ColumnChart) -> impl Fn(usize, usize) -> [u8; 3] {
+    let picture = Picture {
+        width: 465,
+        height: 265,
+        scene: Scene::Columns(chart),
+    };
+    let pixels = draw(&picture.encode(), u64::MAX).unwrap().pixels;
+    move |x, y| {
+        let at = (y * 465 + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
+    }
+}
+
+#[test]
+fn a_columns_gradient_goes_straight_back_from_its_front() {
+    let mut chart = column_chart();
+    chart.gradients = vec![(0, red_to_blue())];
+    let at = drawn_columns(chart);
+    // The first column's front runs from 67.5 to 167.5 across and from 97.5 to 247.5 down.
+    let [red, green, blue] = at(117, 170);
+    assert!((125..=131).contains(&red) && green == 0 && (125..=131).contains(&blue));
+    assert_eq!(at(117, 240), at(117, 110));
+    // The side has the front's right edge at every depth and height, in the side's light.
+    let side = at(175, 170);
+    assert!(side[0] <= 1 && side[1] == 0);
+    assert!((160..=168).contains(&side[2]));
+    assert_eq!(at(187, 100), side);
+    // The top, 12 pixels back, has the colors of the front's upper edge 12 pixels to the left.
+    let top = at(129, 85);
+    assert!((94..=101).contains(&top[0]) && top[1] == 0 && (94..=101).contains(&top[2]));
+}
+
+#[test]
+fn a_slanting_gradient_is_stretched_over_the_front() {
+    let mut chart = column_chart();
+    let mut gradient = red_to_blue();
+    gradient.end = [100_000, 100_000];
+    chart.gradients = vec![(0, gradient)];
+    let at = drawn_columns(chart);
+    // Two places on the front's rising diagonal have the middle color, 100 across and 150 down.
+    let (upper, lower) = (at(147, 127), at(87, 217));
+    assert!(upper[0].abs_diff(lower[0]) <= 1 && upper[2].abs_diff(lower[2]) <= 1);
+    assert!((125..=131).contains(&upper[0]));
+    // The corners have the ends of the gradient.
+    assert!(at(69, 99)[0] >= 250 && at(166, 246)[2] >= 250);
+}
+
+#[test]
+fn a_gradient_leaves_the_other_columns_as_they_are() {
+    let plain = drawn_columns(column_chart());
+    let mut chart = column_chart();
+    chart.gradients = vec![(0, red_to_blue())];
+    let painted = drawn_columns(chart);
+    for (x, y) in [(317, 230), (373, 210), (330, 190), (20, 100)] {
+        assert_eq!(painted(x, y), plain(x, y));
+    }
+}
+
 #[test]
 fn fits_the_box_of_the_figure_to_the_front_in_one_direction() {
     let chart = column_chart();

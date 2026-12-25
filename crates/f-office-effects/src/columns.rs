@@ -6,7 +6,7 @@ mod light;
 mod perspective;
 mod shapes;
 
-use crate::samples::{CornerLight, Projected, Triangle, TriangleFill};
+use crate::samples::{self, CornerLight, Inks, Projected, Triangle, TriangleFill};
 use crate::{
     ChartFacet, ChartStroke, ColumnChart, ColumnShape, DEGREE, PicturePoint, PixelLength,
     SUBPIXELS, Share, WHOLE, trig,
@@ -20,6 +20,9 @@ const RIGHT_ANGLE: i64 = 90 * DEGREE;
 /// A point or a direction in the chart before the projection: across to the right, up, and in
 /// depth away from the viewer.
 type Vector = [f64; 3];
+
+/// The width or the height of a column's front in the units of a gradient's axis.
+const WHOLE_FRONT: f64 = 100_000.0;
 
 /// The direction straight up.
 const UP: Vector = [0.0, 1.0, 0.0];
@@ -189,6 +192,20 @@ pub(crate) fn column_point(
     })
 }
 
+/// Draws `chart` into RGBA pixels of `size`, or `None` when the chart has no front.
+pub(crate) fn draw(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<u8>> {
+    let gradients = chart.gradients.iter();
+    let inks = Inks {
+        gradients: gradients.map(|(_, gradient)| &*gradient.stops).collect(),
+        tiles: Vec::new(),
+    };
+    Some(samples::draw_with_inks(
+        size,
+        &triangles(size, chart)?,
+        &inks,
+    ))
+}
+
 /// The triangles of `chart` in a picture of `size`, the later over the earlier, or `None`
 /// when the chart has no front.
 pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Triangle>> {
@@ -227,8 +244,13 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
         faces.line((front_bottom, back_bottom), half, line.color);
         faces.line((back_bottom, back_top), half, line.color);
     }
-    for column in &chart.columns {
-        push_column((&projection, &light), &mut faces, column);
+    for (index, column) in chart.columns.iter().enumerate() {
+        match chart.gradient_of(index) {
+            Some(gradient) => {
+                push_gradient_box((&projection, &light), &mut faces, column, gradient);
+            }
+            None => push_column((&projection, &light), &mut faces, column),
+        }
     }
     if !chart.facets.is_empty() || !chart.strokes.is_empty() {
         push_oblique_mesh(
@@ -464,6 +486,80 @@ fn push_column(
     }
 }
 
+/// Paints the box `column` with `gradient` on its front, whose stops are the ink of the index
+/// `ink`. The front's pixels go straight back, so a point of the side or the top has the color of
+/// the middle of the front's last pixel before it, each face in the light of its direction.
+fn push_gradient_box(
+    (projection, light): (&Projection, &FlatLight),
+    faces: &mut Faces,
+    column: &crate::Column,
+    (ink, gradient): (usize, &crate::SliceGradient),
+) {
+    let (left, right) = (pixels(column.left), pixels(column.right));
+    let (front, back) = (pixels(column.front), pixels(column.back));
+    let bottom = pixels(column.bottom);
+    let top = bottom + pixels(column.height);
+    // The middles of the front's outer pixels lie half a pixel inside its edges.
+    let half = |side: f64, scale: f64| (0.5 / (side * scale).max(1.0)).min(0.5);
+    let edge = (
+        half(right - left, projection.scale.0),
+        half(top - bottom, projection.scale.1),
+    );
+    // Each corner of a face: its place, and its place on the front in shares from the top left,
+    // moved inside by `inner`.
+    let corner = |(across, down): (f64, f64), depth: f64, inner: (f64, f64)| {
+        let place = (
+            left + (right - left) * across,
+            top - (top - bottom) * down,
+            depth,
+        );
+        (
+            projection.project(place),
+            gradient_place(gradient, (across - inner.0, down + inner.1)),
+        )
+    };
+    let (top_left, top_right) = ((0.0, 0.0), (1.0, 0.0));
+    let (foot_left, foot_right) = ((0.0, 1.0), (1.0, 1.0));
+    let side = [
+        corner(foot_right, front, (edge.0, 0.0)),
+        corner(foot_right, back, (edge.0, 0.0)),
+        corner(top_right, back, (edge.0, 0.0)),
+        corner(top_right, front, (edge.0, 0.0)),
+    ];
+    let upper = [
+        corner(top_left, front, (0.0, edge.1)),
+        corner(top_right, front, (0.0, edge.1)),
+        corner(top_right, back, (0.0, edge.1)),
+        corner(top_left, back, (0.0, edge.1)),
+    ];
+    let face = [
+        corner(foot_left, front, (0.0, 0.0)),
+        corner(foot_right, front, (0.0, 0.0)),
+        corner(top_right, front, (0.0, 0.0)),
+        corner(top_left, front, (0.0, 0.0)),
+    ];
+    for (corners, normal) in [(side, SIDE), (upper, TOP), (face, FRONT)] {
+        if top > bottom || normal == TOP {
+            faces.gradient_quad(corners, (ink, light.parts(normal)));
+        }
+    }
+}
+
+/// Where the point `place` of a column's front, in shares of its width and height from its top
+/// left corner, lies along the axis of `gradient`: 0 at its start and 1 at its end. The colors lie
+/// square to the axis on a unit square, which is stretched over the front.
+fn gradient_place(gradient: &crate::SliceGradient, (across, down): (f64, f64)) -> f64 {
+    let [x0, y0] = gradient.start.map(|value| f64::from(value) / WHOLE_FRONT);
+    let [x1, y1] = gradient.end.map(|value| f64::from(value) / WHOLE_FRONT);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let length = dx * dx + dy * dy;
+    if length > 0.0 {
+        ((across - x0) * dx + (down - y0) * dy) / length
+    } else {
+        0.0
+    }
+}
+
 /// The triangles of the faces drawn so far, each face nearer than those before it.
 #[derive(Default)]
 struct Faces {
@@ -479,6 +575,29 @@ impl Faces {
         let [a, b, c, d] = corners.map(|(x, y)| Projected { x, y, depth });
         self.triangles.push(Triangle::solid([a, b, c], color));
         self.triangles.push(Triangle::solid([a, c, d], color));
+    }
+
+    /// Adds the four-cornered face `corners`, each with its place along the gradient of the ink
+    /// `ink`, over the faces before it: the colors keep the share `brightness` and add `white`.
+    fn gradient_quad(
+        &mut self,
+        corners: [((f64, f64), f64); 4],
+        (ink, (brightness, white)): (usize, (f64, u8)),
+    ) {
+        self.count += 1;
+        let depth = 1.0 / f64::from(self.count);
+        let [a, b, c, d] = corners;
+        for half in [[a, b, c], [a, c, d]] {
+            self.triangles.push(Triangle {
+                corners: half.map(|((x, y), _)| Projected { x, y, depth }),
+                fill: TriangleFill::Gradient {
+                    gradient: ink,
+                    t: half.map(|(_, along)| along),
+                    brightness,
+                    white,
+                },
+            });
+        }
     }
 
     /// Adds the face of the triangles `triangles`, each corner a place in the picture with its

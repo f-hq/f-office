@@ -22,6 +22,8 @@ pub(crate) enum TriangleFill {
         gradient: usize,
         t: [f64; 3],
         brightness: f64,
+        /// The white part of the light, added to each channel.
+        white: u8,
     },
     Lit([CornerLight; 3]),
     /// The pattern tile at the index `tile` of [`Inks::tiles`], each corner at its place `at` in
@@ -94,11 +96,6 @@ const ALPHA: [u8; 9] = [0, 32, 64, 96, 127, 159, 191, 223, 255];
 struct Sample {
     nearness: f64,
     color: Option<[u8; 3]>,
-}
-
-/// The pixels of a picture of `size` that shows `triangles`.
-pub(crate) fn draw(size: (u32, u32), triangles: &[Triangle]) -> Vec<u8> {
-    draw_with_inks(size, triangles, &Inks::default())
 }
 
 /// The pixels of a picture of `size` that shows `triangles`, which take gradients and patterns
@@ -201,11 +198,12 @@ fn sample_color(fill: TriangleFill, inv: [f64; 3], nearness: f64, inks: &Inks<'_
             gradient,
             t,
             brightness,
+            white,
         } => {
             let param = (inv[0] * t[0] + inv[1] * t[1] + inv[2] * t[2]) / nearness;
             let stops = inks.gradients.get(gradient).copied().unwrap_or(&[]);
             let [r, g, b, _] = crate::gradient::sample_stops(stops, param);
-            crate::pie::tone([r, g, b], brightness)
+            crate::pie::tone([r, g, b], brightness).map(|channel| channel.saturating_add(white))
         }
         TriangleFill::Tile {
             tile,

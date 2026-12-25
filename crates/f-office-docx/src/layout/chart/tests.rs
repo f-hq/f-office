@@ -9421,6 +9421,80 @@ fn lays_out_stacked_3d_columns_with_reversed_side_legend_centered_labels_walls_a
     assert!(y30 < y20);
 }
 
+/// The items of a chart of three series of 3-D columns, or bars when `horizontal`, of `shape` in a
+/// view with `perspective`, the last series with the fill `fill`; `None` when it is left out.
+fn columns_3d_with_fill(
+    fill: SeriesFill,
+    (horizontal, shape, perspective): (bool, crate::chart::BarShape, Option<i64>),
+) -> Option<Vec<Item>> {
+    use crate::chart::{ColumnView, WallLook};
+    let mut chart = three_reds(ChartGroup::Columns3D {
+        horizontal,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: false,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective,
+        },
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
+        shapes: vec![shape; 3],
+    });
+    chart.series[2].fill = fill;
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let mut out = None;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| out = layout.columns(&chart, frame),
+    );
+    out.map(|(items, _)| items)
+}
+
+#[test]
+fn draws_a_gradient_on_the_upright_boxes_of_a_right_angle_view_only() {
+    use crate::chart::BarShape;
+    let gradient = || SeriesFill::Gradient(upward_gradient());
+    let items = columns_3d_with_fill(gradient(), (false, BarShape::Box, None)).unwrap();
+    let Item::Image(picture) = &items[0] else {
+        panic!("expected the picture of the columns");
+    };
+    let drawn = f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX).unwrap();
+    // The rows of the fronts' brightest red, green and blue: the gradient runs upward.
+    let row_of = |channel: usize| {
+        let at = (drawn.pixels.as_chunks::<4>().0.iter())
+            .position(|pixel| {
+                pixel[3] == 255 && (0..3).all(|c| (pixel[c] > 230) == (c == channel)) && {
+                    pixel[(channel + 1) % 3] < 60 && pixel[(channel + 2) % 3] < 60
+                }
+            })
+            .unwrap();
+        at / usize::try_from(drawn.width).unwrap()
+    };
+    assert!(row_of(2) < row_of(1) && row_of(1) < row_of(0));
+    for form in [
+        (true, BarShape::Box, None),
+        (false, BarShape::Cylinder, None),
+        (false, BarShape::Box, Some(30)),
+    ] {
+        assert!(columns_3d_with_fill(gradient(), form).is_none());
+        let plain = SeriesFill::Color(DrawColor::rgb(Rgb { r: 9, g: 0, b: 0 }));
+        assert!(columns_3d_with_fill(plain, form).is_some());
+    }
+}
+
 /// Returns `(item_index, rect)` for every filled rectangle in `items` matching `color`.
 fn rects_of_color(items: &[Item], color: Rgb) -> Vec<(usize, &f_office_paint::Rect)> {
     items

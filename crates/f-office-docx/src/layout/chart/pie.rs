@@ -1876,18 +1876,22 @@ fn pie_3d_gradient(
         Some([sx, sy])
     };
     let first = item.stops.first()?.color;
-    let stops = item
-        .stops
-        .into_iter()
-        .map(|s| GradientStop {
-            place: s.place,
-            rgba: [s.color.r, s.color.g, s.color.b, u8::MAX],
-        })
-        .collect();
+    let (start, end) = (scale(item.start)?, scale(item.end)?);
     Some((
         [first.r, first.g, first.b],
-        SliceGradient::new(scale(item.start)?, scale(item.end)?, stops),
+        SliceGradient::new(start, end, effect_stops(item.stops)),
     ))
+}
+
+/// The stops of a painted gradient as those of an effect picture's gradient, each opaque.
+pub(super) fn effect_stops(stops: Vec<f_office_paint::GradientStop>) -> Vec<GradientStop> {
+    stops
+        .into_iter()
+        .map(|stop| GradientStop {
+            place: stop.place,
+            rgba: [stop.color.r, stop.color.g, stop.color.b, u8::MAX],
+        })
+        .collect()
 }
 
 impl PiePicture {
