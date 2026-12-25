@@ -4909,6 +4909,36 @@ pub const FLOATING_PART_BODY_MODE: CompatibilityMode = CompatibilityMode::Mode15
 /// - status: measured
 pub const FLOATING_OVERLAP_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// centered in its horizontal anchor (`sprmTDxaAbs` and `sprmPDxaAbs`). Where the
+/// target's quirks `FloatingOffsetCodes` and `FrameOffsetCodes` say so, the same `w:tblpX` or
+/// `w:x` of a DOCX file names that alignment too; the offset 0 names the alignment left.
+///
+/// - unit: twips
+/// - status: specified
+pub const CENTER_OFFSET_CODE: i64 = -4;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned right in its horizontal anchor, read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const RIGHT_OFFSET_CODE: i64 = -8;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned inside (left on odd pages, right on even pages), read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const INSIDE_OFFSET_CODE: i64 = -12;
+
+/// The offset across, in Word's older file format, that names a frame or a floating table
+/// aligned outside (right on odd pages, left on even pages), read as [`CENTER_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const OUTSIDE_OFFSET_CODE: i64 = -16;
+
 /// The compatibility mode of Word 2013, from which a header row (`w:tblHeader`) is kept with
 /// the next row of its table: it moves to the next page with the row below it, and a chain of
 /// kept paragraphs before the table goes on through it. In modes 14 and 12 the header rows stay
