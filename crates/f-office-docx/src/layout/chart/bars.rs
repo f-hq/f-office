@@ -269,16 +269,11 @@ pub(super) fn stacked_line_values(chart: &Columns) -> Option<Vec<Vec<Option<Deci
     }
 }
 
-/// Algebraic cumulative sums for a `stacked` line group.
+/// Algebraic cumulative sums for a `stacked` line group. A point without a value adds zero, also
+/// in a category without any value.
 fn sum_line_values(lines: &[Series], categories: usize) -> Option<Vec<Vec<Option<Decimal>>>> {
     let mut out = vec![vec![None; categories]; lines.len()];
     for category in 0..categories {
-        if lines
-            .iter()
-            .all(|s| s.values.get(category).copied().flatten().is_none())
-        {
-            continue;
-        }
         let mut acc = ZERO;
         for (series, row) in lines.iter().zip(&mut out) {
             if category >= series.values.len() {
@@ -299,8 +294,9 @@ fn sum_line_values(lines: &[Series], categories: usize) -> Option<Vec<Vec<Option
 fn percent_line_values(lines: &[Series], categories: usize) -> Option<Vec<Vec<Option<Decimal>>>> {
     let mut out = vec![vec![None; categories]; lines.len()];
     for category in 0..categories {
-        let ScaledCategory::Values(scaled, total) = scale_percent_category(lines, category)? else {
-            continue;
+        let (scaled, total) = match scale_percent_category(lines, category)? {
+            ScaledCategory::Values(scaled, total) => (scaled, total),
+            ScaledCategory::Empty => (vec![None; lines.len()], 0),
         };
         accumulate_percent_category(lines, &scaled, total, category, &mut out)?;
     }
@@ -443,7 +439,11 @@ impl Layout<'_> {
         items.extend(self.bar_error_bars(chart, (gap, overlap), (&axis, right), plot));
         items.extend(self.value_axis(chart, (&axis, right), plot));
         items.extend(self.chart_upright(&chart.axis, (plot.top, plot.bottom), crossing));
-        items.extend(self.category_ticks(chart, (plot, right), (crossing, axis.crossing_at_end())));
+        items.extend(self.category_ticks(
+            chart,
+            (plot, right),
+            (crossing, super::turns_away_at_end(chart, &axis)),
+        ));
         let context = self.context;
         let data_labels = decisions::chart_data_labels(&context.quirks, || {
             self.data_labels(chart, (gap, overlap), (&axis, right), (plot, frame))
@@ -535,7 +535,7 @@ impl Layout<'_> {
         let (mut manual_inner, mut axis) = self.horizontal_axis(chart, &props, frame)?;
         let labels_at_right = !chart.axis_forms.category_hidden
             && !chart.axis_forms.low_labels
-            && (chart.axis_forms.high_labels || axis.crossing_at_end());
+            && (chart.axis_forms.high_labels || super::turns_away_at_end(chart, &axis));
         let labels_at_left = !chart.axis_forms.category_hidden
             && !labels_at_right
             && (axis.crossing_at_start() || chart.axis_forms.low_labels);

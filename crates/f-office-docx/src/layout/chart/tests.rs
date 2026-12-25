@@ -9550,6 +9550,43 @@ fn draws_stacked_line_drop_and_hi_low_lines() {
 }
 
 #[test]
+fn stacks_a_category_without_any_value_at_zero() {
+    use crate::chart::BarStacking;
+
+    let values = || vec![Some(decimal("15")), None, Some(decimal("20")), None];
+    for stacking in [BarStacking::Stacked, BarStacking::PercentStacked] {
+        let chart = line_extras_chart(stacking, [values(), values()], (Rgb::BLACK, Rgb::BLACK));
+        for line in super::bars::stacked_line_values(&chart).unwrap() {
+            assert_eq!((line[1], line[3]), (Some(decimal("0")), Some(decimal("0"))));
+        }
+    }
+}
+
+#[test]
+fn turns_labels_away_only_from_an_axis_that_the_file_puts_at_the_end() {
+    use crate::chart::CategoryCrossing;
+
+    let below = [decimal("-7"), decimal("-2")];
+    let mut axis = ValueAxis::over(below.into_iter(), SetScale::default(), 10).unwrap();
+    assert!(axis.crossing_at_end());
+    let mut chart = columns(219, -27);
+    for (crossing, away) in [
+        (None, false),
+        (Some(CategoryCrossing::AutoZero), false),
+        (Some(CategoryCrossing::At(decimal("0"))), false),
+        (Some(CategoryCrossing::Max), true),
+    ] {
+        chart.category_crossing = crossing;
+        assert_eq!(super::turns_away_at_end(&chart, &axis), away);
+        assert_eq!(super::category_labels_above(&chart, &axis), away);
+    }
+    // A reversed axis has its lowest value at the top, and the labels stand beside it.
+    chart.category_crossing = Some(CategoryCrossing::AutoZero);
+    (axis.reversed, axis.crossing) = (true, axis.low);
+    assert!(super::turns_away_at_end(&chart, &axis));
+}
+
+#[test]
 fn stops_stacked_and_percent_stacked_lines_at_shorter_series_length() {
     use crate::chart::BarStacking;
 

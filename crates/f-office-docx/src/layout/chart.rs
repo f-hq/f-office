@@ -876,6 +876,21 @@ fn hangs_inside(chart: &Columns) -> bool {
         && !chart.group.is_horizontal_bars()
 }
 
+/// Whether a title of its category axis stands below the plot area of `chart` while the labels of
+/// that axis hang inside. The plot area then keeps [`CHART_LINES_UNTITLED_LABEL_TOP`] beyond the
+/// title's room, without half a line of the value labels.
+fn titled_below_inner_labels(chart: &Columns) -> bool {
+    let titled = chart
+        .axis_titles
+        .sides(&chart.group)
+        .and_then(|(_, bottom)| bottom)
+        .is_some_and(|title| !title.overlay);
+    titled
+        && hangs_inside(chart)
+        && !chart.axis_forms.high_labels
+        && chart.category_crossing != Some(CategoryCrossing::Max)
+}
+
 /// The bottom of the plot area `plot` in `frame` whose category labels hang from the category
 /// axis inside it, where the same labels below the plot area would put its bottom at `full`. With
 /// the part `r` of the plot area below the axis, and distances from the frame's bottom, Word
@@ -904,13 +919,23 @@ fn bottom_for_inner_labels(
     Some((plot.bottom).min(frame.bottom - pad - beyond))
 }
 
+/// Whether the category axis of `chart` turns its labels and ticks away from the plot area at the
+/// far end of the value axis `axis`: where the file crosses the axes at the maximum, or a reversed
+/// axis at its lowest value. An axis that ends at its crossing, such as at zero over values below
+/// it, keeps them on the side of the lower values.
+pub(super) fn turns_away_at_end(chart: &Columns, axis: &ValueAxis) -> bool {
+    axis.crossing_at_end()
+        && (axis.reversed || chart.category_crossing == Some(CategoryCrossing::Max))
+}
+
 /// Whether a vertical 2-D chart's category labels stand above `plot.top` (`catAx crosses="max"`
 /// with `nextTo` labels, or `catAx tickLblPos="high"`).
 pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels) || axis.crossing_at_end())
+        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels)
+            || turns_away_at_end(chart, axis))
 }
 
 /// Exact position of the primary value axis line along the category run of `plot`.
@@ -2920,7 +2945,8 @@ impl Layout<'_> {
             crossing,
         )?;
         items.extend(group);
-        let ticks_up = axis.crossing_at_end() || (axis.reversed && !axis.crossing_at_start());
+        let ticks_up =
+            turns_away_at_end(chart, &axis) || (axis.reversed && !axis.crossing_at_start());
         items.extend(self.ticks_across(chart, across, plot, (crossing, ticks_up)));
         let (tl_strokes, tl_labels) = self.chart_trendlines(
             chart,
@@ -3824,7 +3850,12 @@ impl Layout<'_> {
                 (sides.below, room_of),
             )
         } else {
-            Some((left, right, lines.legend_room()? + sides.untitled_edge()))
+            let edge = if titled_below_inner_labels(chart) {
+                CHART_LINES_UNTITLED_LABEL_TOP
+            } else {
+                sides.untitled_edge()
+            };
+            Some((left, right, lines.legend_room()? + edge))
         }
     }
 
