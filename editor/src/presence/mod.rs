@@ -10,8 +10,11 @@
 //!
 //! The model keeps the people in the order in which they came, so that the **avatar stack**
 //! never jumps, and it notes for each session when its caret or selection last moved, which
-//! times its flag. Everything here is pure and takes the time as an argument in milliseconds
-//! of [`crate::latency::now_ms`], so that tests can step the clock.
+//! times its flag. The page leaves a session's positions out while they are not of the version
+//! that the view shows, as while the reader or that session holds unsaved edits; when they come
+//! back, that is a move only if the session acted in the meantime, so that a save shows no flag
+//! of a person who did nothing. Everything here is pure and takes the time as an argument in
+//! milliseconds of [`crate::latency::now_ms`], so that tests can step the clock.
 
 use std::ops::Range;
 
@@ -36,6 +39,13 @@ pub const FLAG_HOLD_MS: f64 = 1_300.0;
 
 /// How long a flag takes to fade out, in milliseconds; it is gone 1.5 s after the last update.
 pub const FLAG_FADE_OUT_MS: f64 = 200.0;
+
+/// How long before the moment that a session's positions went out of the page's list its last
+/// action may seem to lie and still count as an action in the time without them, in
+/// milliseconds. The page gives the time since each session's last action as the room measured
+/// it when it sent its message, so the time that each message spent on the network moves that
+/// action from one list to the next.
+const ACTION_DRIFT_MS: f64 = 1_000.0;
 
 /// How near the pointer must come to a remote caret to show its flag, in CSS pixels.
 pub const HOVER_REACH: f64 = 6.0;
@@ -238,6 +248,27 @@ struct Session {
     /// When its caret or selection last moved, it came or a jump went to it, which shows its
     /// flag.
     moved_at: f64,
+    /// Since when the page gives no position of the session, which holds while its positions are
+    /// not of the version that the view shows; none while it gives one.
+    away_since: Option<f64>,
+}
+
+impl Session {
+    /// Whether `presence`, of a session that last acted at `active_at`, moves this session: a
+    /// selection or a view top other than the last one, and a position again after a time
+    /// without one only when the session acted in that time. A position that goes is no move.
+    fn moved_by(&self, presence: &Presence, active_at: f64) -> bool {
+        if presence.selection.is_none() && presence.view_top.is_none() {
+            return false;
+        }
+        match self.away_since {
+            Some(since) => active_at + ACTION_DRIFT_MS >= since,
+            None => {
+                self.presence.selection != presence.selection
+                    || self.presence.view_top != presence.view_top
+            }
+        }
+    }
 }
 
 /// A person or an agent of the stack: one or more sessions of one actor.
@@ -347,10 +378,11 @@ impl Presences {
     }
 
     /// Takes the page's list of the other sessions at `now`, in place of the last one. A session
-    /// that comes, or whose caret or selection moved, shows its flag. A person who comes goes to
-    /// the end of the stack; a person whose last session closed leaves the stack
-    /// [`LEAVE_AFTER_MS`] later. Returns whether the followed person left, which stops follow
-    /// mode.
+    /// that comes, or whose caret or selection moved, shows its flag. A session whose positions
+    /// the page left out and gives again shows it only when it acted in that time, so that the
+    /// positions that come back after a save are no move. A person who comes goes to the end of
+    /// the stack; a person whose last session closed leaves the stack [`LEAVE_AFTER_MS`] later.
+    /// Returns whether the followed person left, which stops follow mode.
     pub fn set(&mut self, list: Vec<Presence>, now: f64) -> bool {
         let mut sessions = Vec::with_capacity(list.len());
         for presence in list {
@@ -358,19 +390,23 @@ impl Presences {
                 .sessions
                 .iter()
                 .find(|session| session.presence.session_id == presence.session_id);
-            let moved = earlier.is_none_or(|session| {
-                session.presence.selection != presence.selection
-                    || session.presence.view_top != presence.view_top
-            });
+            let active_at = now - presence.inactive_ms.max(0.0);
+            let moved = earlier.is_none_or(|session| session.moved_by(&presence, active_at));
             let moved_at = match earlier {
                 Some(session) if !moved => session.moved_at,
                 _ => now,
             };
-            let active_at = now - presence.inactive_ms.max(0.0);
+            let placed = presence.selection.is_some() || presence.view_top.is_some();
+            let away_since = (!placed).then(|| {
+                earlier
+                    .and_then(|session| session.away_since)
+                    .unwrap_or(now)
+            });
             sessions.push(Session {
                 presence,
                 active_at,
                 moved_at,
+                away_since,
             });
         }
         self.sessions = sessions;
@@ -910,6 +946,51 @@ mod tests {
         // A move shows it again.
         presences.set(vec![presence("s1", "a", Some(5))], 2_000.0);
         assert!((flag(&presences, 2_050.0) - 0.5).abs() < 1e-6);
+    }
+
+    /// The presence of the session `s1` of `a` at `focus`, which last acted `inactive_ms` ago.
+    fn acted(focus: Option<usize>, inactive_ms: f64) -> Presence {
+        Presence {
+            inactive_ms,
+            ..presence("s1", "a", focus)
+        }
+    }
+
+    #[test]
+    fn a_position_that_comes_back_with_no_action_shows_no_flag() {
+        let mut presences = Presences::new();
+        let flag = |presences: &Presences, now| presences.carets(now, None, no_tops)[0].flag;
+        presences.set(vec![acted(Some(4), 0.0)], 0.0);
+        // The reader types, and the page leaves the position out during the flag's time; the
+        // save gives it back, moved by the reader's text, with no action of the session.
+        presences.set(vec![acted(None, 1_100.0)], 1_100.0);
+        presences.set(vec![acted(Some(9), 1_200.0)], 1_200.0);
+        assert!((flag(&presences, 1_250.0) - 1.0).abs() < 1e-6);
+        assert!(flag(&presences, 1_500.0).abs() < 1e-6);
+        // Later, the same again: the flag stays out.
+        presences.set(vec![acted(None, 5_000.0)], 5_000.0);
+        presences.set(vec![acted(Some(14), 8_000.0)], 8_000.0);
+        assert!(flag(&presences, 8_000.0).abs() < 1e-6);
+        assert!(flag(&presences, 8_050.0).abs() < 1e-6);
+        assert!(flag(&presences, 9_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_session_that_acted_while_its_position_was_away_shows_its_flag_when_it_comes_back() {
+        let mut presences = Presences::new();
+        let flag = |presences: &Presences, now| presences.carets(now, None, no_tops)[0].flag;
+        presences.set(vec![acted(Some(4), 0.0)], 0.0);
+        // The reader's edit leaves the position out, and the session moves meanwhile.
+        presences.set(vec![acted(None, 5_000.0)], 5_000.0);
+        presences.set(vec![acted(None, 0.0)], 6_000.0);
+        presences.set(vec![acted(Some(9), 2_000.0)], 8_000.0);
+        assert!((flag(&presences, 8_050.0) - 0.5).abs() < 1e-6);
+
+        // The session's own typing leaves its position out until its save, and the time of that
+        // action comes 30 ms earlier in a later list, as a faster message gives it.
+        presences.set(vec![acted(None, 0.0)], 20_000.0);
+        presences.set(vec![acted(Some(30), 3_030.0)], 23_000.0);
+        assert!((flag(&presences, 23_050.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]

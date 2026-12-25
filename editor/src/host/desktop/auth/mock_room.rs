@@ -1,12 +1,14 @@
 //! A stand-in for the live rooms of the test site ([`super::mock_site::MockSite`]), as the site's
 //! room of a Word file works: it takes the WebSocket joins of `/api/files/<handle>/ws`, greets
 //! each with a hello and the room's other sessions, tells the others that it came, and relays
-//! each presence and each leave to the other sessions of the file. A test changes a person's
-//! role, takes their access away, names a new version, or breaks a person's connections.
+//! each presence, with the time since that session's last action, and each leave to the other
+//! sessions of the file. A test changes a person's role, takes their access away, names a new
+//! version, or breaks a person's connections.
 
 use std::io::Write as _;
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -34,10 +36,13 @@ struct Member {
     stream: TcpStream,
     /// What the session shares: its version, its selection and its view.
     shared: Value,
+    /// When the session joined or last sent a presence of an action.
+    active_at: Instant,
 }
 
 impl Member {
-    /// The session as the other sessions get it; a viewer's shares no selection.
+    /// The session as the other sessions get it, with the time since its last action as the room
+    /// measures it now; a viewer's shares no selection.
     fn view(&self) -> Value {
         let field = |name: &str| self.shared.get(name).cloned().unwrap_or(Value::Null);
         let selection = if self.person.role == "viewer" {
@@ -57,7 +62,7 @@ impl Member {
             "view_top": field("view_top"),
             "role": self.person.role,
             "is_agent": false,
-            "inactive_ms": 0,
+            "inactive_ms": u64::try_from(self.active_at.elapsed().as_millis()).unwrap_or(u64::MAX),
         })
     }
 
@@ -131,6 +136,10 @@ impl MockRooms {
         match message.get("type").and_then(Value::as_str) {
             Some("ping") => member.send(&json!({ "type": "pong" })),
             Some("presence") => {
+                // A presence is an action unless it says that it is none.
+                if message.get("active") != Some(&Value::Bool(false)) {
+                    member.active_at = Instant::now();
+                }
                 member.shared = json!({
                     "file_seq": message.get("file_seq"),
                     "selection": message.get("selection"),
@@ -251,6 +260,7 @@ pub(super) fn join(
             person,
             stream,
             shared: json!({}),
+            active_at: Instant::now(),
         };
         member.send(&json!({
             "type": "hello",

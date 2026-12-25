@@ -418,7 +418,8 @@ mod tests {
     use crate::host::desktop::ipc::CloudHandle;
     use crate::host::desktop::live_room::{RoomTimes, room_address};
     use crate::host::desktop::websocket::{self, Message, WebSocket};
-    use crate::presence::{Presence, Role};
+    use crate::latency;
+    use crate::presence::{FLAG_FADE_IN_MS, FLAG_HOLD_MS, Presence, Role};
     use f_office_docs::editor::DocHost as _;
 
     /// The times of the room in a test: short reads and polls, and waits before a join again
@@ -463,15 +464,26 @@ mod tests {
             }
         }
 
-        /// Shares the selection from `anchor` to `focus` of the version `seq`.
+        /// Shares the selection from `anchor` to `focus` of the version `seq`, as an action of
+        /// the person.
         fn share(&mut self, seq: u64, anchor: usize, focus: usize) {
+            self.send_presence(seq, (anchor, focus), true);
+        }
+
+        /// Shares the selection from `anchor` to `focus` of the version `seq` with no action, as
+        /// the tab does when it takes a new version.
+        fn share_again(&mut self, seq: u64, anchor: usize, focus: usize) {
+            self.send_presence(seq, (anchor, focus), false);
+        }
+
+        fn send_presence(&mut self, seq: u64, (anchor, focus): (usize, usize), active: bool) {
             let message = json!({
                 "type": "presence",
                 "schema_version": 1,
                 "file_seq": seq,
                 "selection": { "anchor": anchor, "focus": focus, "focus_line_end": false },
                 "view_top": 0,
-                "active": true,
+                "active": active,
             });
             self.socket
                 .send_text(&message.to_string())
@@ -538,6 +550,18 @@ mod tests {
         shown(cx, win, actor)?
             .selection
             .map(|selection| (selection.anchor, selection.focus))
+    }
+
+    /// The opacity at `now` of the name flag of the person `actor` in the window.
+    fn flag_of(cx: &App, win: &Win, actor: &str, now: f64) -> Option<f32> {
+        let session = shown(cx, win, actor)?.session_id;
+        win.view
+            .read(cx)
+            .presences()
+            .carets(now, None, |_| None)
+            .into_iter()
+            .find(|caret| caret.session_id == session)
+            .map(|caret| caret.flag)
     }
 
     /// Runs the app, a round of [`ROUND`] at a time, until `done` holds, while the threads of the
@@ -668,6 +692,43 @@ mod tests {
         assert_eq!(cx.read(|cx| caret_of(cx, &win, GRACE)), None);
         tab.share(1, 3, 3);
         settle(cx, |cx| caret_of(cx, &win, GRACE) == Some((3, 3)));
+    }
+
+    #[gpui::test]
+    fn a_save_of_the_reader_shows_no_flag_of_a_person_who_did_not_act(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let (win, tab) = in_room(cx, &site, true);
+        let mut tab = tab.expect("a tab");
+        let quiet =
+            |cx: &App, at: f64| flag_of(cx, &win, GRACE, at).is_some_and(|flag| flag.abs() < 1e-6);
+        // Grace's move shows her flag, which goes after its time.
+        tab.share(0, 2, 6);
+        settle(cx, |cx| caret_of(cx, &win, GRACE) == Some((2, 6)));
+        settle(cx, |cx| quiet(cx, latency::now_ms()));
+
+        // The reader's edit leaves her position out until its save makes version 1. Her tab takes
+        // that version and says her position in it again, with no action of hers.
+        type_in(cx, &win, "Mine ");
+        settle(cx, |_| {
+            tab.read();
+            tab.sees(USER_ID, 1, 5, 5)
+        });
+        tab.share_again(1, 7, 11);
+        settle(cx, |cx| caret_of(cx, &win, GRACE) == Some((7, 11)));
+        let now = latency::now_ms();
+        for at in [now, now + FLAG_FADE_IN_MS, now + FLAG_HOLD_MS] {
+            assert!(cx.read(|cx| quiet(cx, at)), "a flag at {at}");
+        }
+
+        // A move of hers shows it again.
+        tab.share(1, 8, 8);
+        settle(cx, |cx| caret_of(cx, &win, GRACE) == Some((8, 8)));
+        let at = latency::now_ms() + FLAG_FADE_IN_MS;
+        let flag = cx.read(|cx| flag_of(cx, &win, GRACE, at));
+        assert!(
+            flag.is_some_and(|flag| (flag - 1.0).abs() < 1e-6),
+            "{flag:?}"
+        );
     }
 
     #[gpui::test]
