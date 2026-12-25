@@ -6096,17 +6096,26 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// The shift of the glyph of `ch` in the font `font`, with `em` units per em, at the size
-    /// `size`, up positive, that puts the middle of its ink on the math axis: the axis height
-    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. Nothing when the font
-    /// lacks the character or the glyph has no ink.
-    fn axis_shift(&self, font: FontId, em: i64, ch: char, size: Length) -> Option<Length> {
+    /// The vertical shift (up positive) that centers the glyph of `ch` in the font `font` (with
+    /// `em` units per em, at `size`) on the math axis: the drawn shift (whole-dot box shift on
+    /// Word for Windows) and the exact shift (`axis - middle`) that keeps the line's ink room
+    /// unchanged.
+    fn axis_shift(
+        &self,
+        font: FontId,
+        em: i64,
+        ch: char,
+        size: Length,
+    ) -> Option<(Length, Length)> {
         let glyph = self.fonts.glyph(font, ch)?;
         let (low, high) = self.font_ink(font, glyph)?;
-        Some(
-            self.settings
-                .math_axis_shift(size, (i64::from(low), i64::from(high)), em),
-        )
+        let ink = (i64::from(low), i64::from(high));
+        let exact = crate::text::decisions::exact_math_axis_shift(size, ink, em);
+        let drawn = self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .unwrap_or(exact);
+        Some((drawn, exact))
     }
 
     /// Builds the equation metadata for a resolved run face.
@@ -6353,12 +6362,12 @@ impl<'a> Shaper<'a> {
         };
         // The glyph stands in whole dots, as a delimiter of base glyphs does, while the line's
         // ink room keeps the exact axis-centered shift.
+        let ink = (i64::from(low), i64::from(high));
+        let exact_by = crate::text::decisions::exact_math_axis_shift(f.size, ink, em);
         let by = self
             .settings
-            .math_axis_shift(f.size, (i64::from(low), i64::from(high)), em);
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let exact_middle = (f.size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        let exact_by = (f.size * axis).div_round(axis_em) - exact_middle;
+            .whole_dot_math_axis_shift(f.size, ink, em)
+            .unwrap_or(exact_by);
         let mut drawn = f;
         drawn.rise = self.settings.dot.snap(f.rise + by);
         drawn.raised = self.settings.dot.snap(f.rise + exact_by);

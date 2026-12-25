@@ -406,12 +406,8 @@ impl ShaperSettings {
     /// exact shift when [`Self::whole_dot_math_axis_shift`] does not apply.
     #[must_use]
     pub(super) fn math_axis_shift(self, size: Length, (low, high): (i64, i64), em: i64) -> Length {
-        if let Some(shift) = self.whole_dot_math_axis_shift(size, (low, high), em) {
-            return shift;
-        }
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (size * (low + high)).div_round(2 * em);
-        (size * axis).div_round(axis_em) - middle
+        self.whole_dot_math_axis_shift(size, (low, high), em)
+            .unwrap_or_else(|| exact_math_axis_shift(size, (low, high), em))
     }
 
     /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the
@@ -1900,4 +1896,13 @@ fn by_font_table_fallback(family: &FamilyName, entry: MissingEntry) -> FamilyNam
 /// for Windows counts for the glyph in the edge check and in the line fit.
 fn advance_parts((scaled, per): (i64, i64)) -> i64 {
     (scaled * ADVANCE_PARTS_PER_POINT).div_euclid(per.max(1) * Length::UNITS_PER_POINT)
+}
+
+/// The exact (unrounded) vertical shift (up positive) that puts the middle of a glyph's ink
+/// `(low, high)` in font units of a font with `em` units per em at `size` on the math axis.
+#[must_use]
+pub(super) fn exact_math_axis_shift(size: Length, (low, high): (i64, i64), em: i64) -> Length {
+    let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
+    let middle = (size * (low + high)).div_round(2 * em);
+    (size * axis).div_round(axis_em) - middle
 }
