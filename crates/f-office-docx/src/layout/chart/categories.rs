@@ -1344,11 +1344,7 @@ impl Layout<'_> {
         let top = bottom + lines.category_start()?;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
-            let shaped = self.category_text(chart, &props, text)?;
-            let pre_width = match text.strip_suffix('\u{2026}') {
-                Some(bare) => self.kept_width(chart, &props, bare)?,
-                None => shaped.width(),
-            };
+            let (shaped, pre_width) = self.stack_line(chart, &props, text)?;
             let across = lines
                 .single_line
                 .checked_mul(row.checked_mul(2)? - (count - 1))?
@@ -1375,12 +1371,21 @@ impl Layout<'_> {
 }
 
 impl Layout<'_> {
-    /// The width of the kept start `bare` of a line that Word cuts short, zero for an empty one.
-    fn kept_width(&mut self, chart: &Columns, props: &RunProps, bare: &str) -> Option<Length> {
-        if bare.is_empty() {
-            return Some(Length::ZERO);
-        }
-        Some(self.category_text(chart, props, bare)?.width())
+    /// The line `text` of a wrapped vertical label, and its width without the `'\u{2026}'` that ends
+    /// a line which Word cuts short.
+    fn stack_line(
+        &mut self,
+        chart: &Columns,
+        props: &RunProps,
+        text: &str,
+    ) -> Option<(ChartText, Length)> {
+        let shaped = self.category_text(chart, props, text)?;
+        let width = match text.strip_suffix('\u{2026}') {
+            Some("") => Length::ZERO,
+            Some(bare) => self.category_text(chart, props, bare)?.width(),
+            None => shaped.width(),
+        };
+        Some((shaped, width))
     }
 }
 
