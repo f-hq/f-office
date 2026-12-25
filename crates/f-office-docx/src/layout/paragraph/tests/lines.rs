@@ -2051,6 +2051,31 @@ fn east_asian_auto_space_applies_negative_extra_pitch_and_clamps_at_zero() {
     );
 }
 
+/// With `w:wordWrap` off, a word that would fit on the next line breaks from mode 14 on, and in
+/// every mode beside an East Asian default font of a language other than Korean.
+#[test]
+fn breaks_words_with_word_wrap_off_in_old_modes_only_beside_an_east_asian_default() {
+    let body = format!(
+        r#"<w:p><w:pPr><w:wordWrap w:val="0"/></w:pPr><w:r><w:t>{} b{}</w:t></w:r></w:p>"#,
+        "a".repeat(60),
+        "c".repeat(60)
+    );
+    let breaks = |fonts: &str, mode| {
+        let list = lay_out(&body, &run_defaults(fonts), mode);
+        find(&list, 'a').2 == find(&list, 'b').2
+    };
+    let named = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#;
+    let korean = r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/><w:lang w:eastAsia="ko-KR"/>"#;
+    for mode in [Some(15), Some(14)] {
+        assert!(breaks("", mode) && breaks(named, mode), "{mode:?}");
+        assert!(!breaks(korean, mode), "{mode:?}");
+    }
+    for mode in [Some(12), Some(11), None] {
+        assert!(!breaks("", mode) && !breaks(korean, mode), "{mode:?}");
+        assert!(breaks(named, mode), "{mode:?}");
+    }
+}
+
 #[test]
 fn keeps_trailing_spaces_and_balances_all_spaces_under_east_asian_word_wrap_off() {
     use crate::body::Body;

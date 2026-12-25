@@ -2930,9 +2930,10 @@ impl Layout<'_> {
         measured
     }
 
-    /// Whether `props` and the document's defaults activate Word's East Asian `w:wordWrap w:val="0"`
-    /// space rules: `w:wordWrap` is off, the run defaults name a font made for East Asian text in
-    /// their East Asian slot, and the paragraph's East Asian script is not Korean.
+    /// Whether `props` and the document's defaults activate Word's East Asian `w:wordWrap
+    /// w:val="0"` rules of spaces and of breaks inside words in every mode: `w:wordWrap` is off,
+    /// the run defaults name a font made for East Asian text in their East Asian slot, and the
+    /// paragraph's East Asian script is not Korean.
     pub(super) fn east_asian_word_wrap_off(
         &self,
         props: &ParaProps,
@@ -2996,8 +2997,10 @@ impl Layout<'_> {
         overflow_punct: crate::lines::OverflowPunct,
     ) -> Option<Kinsoku> {
         let flags = props.flags();
-        let break_words =
-            !flags.word_wrap && self.settings.mode_rules.breaks_words_when_word_wrap_off();
+        // Before `WORD_WRAP_MODE`, `w:wordWrap` off breaks words only beside an East Asian default
+        // font.
+        let break_words = self.east_asian_word_wrap_off(props, run_script)
+            || (!flags.word_wrap && self.settings.mode_rules.breaks_words_when_word_wrap_off());
         let sets = |script: EastAsianScript| {
             let full = if overflow_punct == crate::lines::OverflowPunct::HangAlt {
                 Kinsoku::of(script).with_alt_hanging(script)

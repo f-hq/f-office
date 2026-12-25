@@ -146,7 +146,8 @@ impl ModeRules {
         self.holds_from(params::JOINED_SPACE_MODE)
     }
 
-    /// Whether `w:wordWrap` turned off breaks inside words (`WORD_WRAP_MODE`).
+    /// Whether `w:wordWrap` turned off breaks inside words whatever the document's default fonts
+    /// are (`WORD_WRAP_MODE`).
     #[must_use]
     pub fn breaks_words_when_word_wrap_off(self) -> bool {
         self.holds_from(params::WORD_WRAP_MODE)
