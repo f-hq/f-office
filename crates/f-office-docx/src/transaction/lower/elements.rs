@@ -34,11 +34,9 @@ impl Work<'_> {
     /// moves no text.
     pub(super) fn elements(&mut self, edit: &Edit) -> Result<Option<EditRange>, Refusal> {
         match edit {
-            Edit::SetPropertyElement {
-                owner,
-                name,
-                markup,
-            } => self.set_property_element(*owner, name, markup.as_deref()),
+            Edit::SetPropertyElement { owner, name, xml } => {
+                self.set_property_element(*owner, name, xml.as_deref())
+            }
             Edit::SetGridColumns { table, widths } => {
                 self.set_grid_columns(*table, widths).map(|()| None)
             }
@@ -50,9 +48,9 @@ impl Work<'_> {
             } => self
                 .set_row_grid(*row, (*before, *after), cells)
                 .map(|()| None),
-            Edit::InsertObject { at, markup } => {
+            Edit::InsertObject { at, xml } => {
                 let at = self.positions.map(*at);
-                self.insert_object(at, markup)
+                self.insert_object(at, xml)
                     .map(|after| Some(EditRange::caret(after)))
             }
             _ => Err(Refusal::NoSuchElement),

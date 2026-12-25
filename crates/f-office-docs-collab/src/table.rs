@@ -49,10 +49,9 @@ const MERGE: &str = "merge";
 /// The separator of the parts of a cell's key and of a merge record.
 const SEPARATOR: char = '\u{1f}';
 
-/// The children of a cell's properties that the grid gives, by local name.
-const GRID_CELL: [&str; 3] = ["gridSpan", "vMerge", "hMerge"];
-/// The children of a row's properties that the grid gives, by local name.
-const GRID_ROW: [&str; 2] = ["gridBefore", "gridAfter"];
+/// The child of a cell's properties that the shared table leaves out, by local name: the older
+/// merge across (`w:hMerge`), which a cell's place in the grid takes away.
+const MERGE_ACROSS: [&str; 1] = ["hMerge"];
 
 /// The IDs of a cell's row and of its first column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -85,7 +84,7 @@ fn keys_of(elements: &[PropertyElement], left_out: &[&str]) -> Marks {
             let local = element.name.rsplit(':').next().unwrap_or(&element.name);
             !left_out.contains(&local)
         })
-        .map(|element| (element.name.clone(), element.markup.clone()))
+        .map(|element| (element.name.clone(), element.xml.clone()))
         .collect()
 }
 
@@ -134,7 +133,7 @@ pub(crate) fn engine_table(
                 node: row.row,
                 before: row.before,
                 after: row.after,
-                properties: keys_of(&row.properties, &GRID_ROW),
+                properties: keys_of(&row.properties, &[]),
                 exceptions: keys_of(&row.exceptions, &[]),
                 cells: row
                     .cells
@@ -144,7 +143,7 @@ pub(crate) fn engine_table(
                         start: cell.start,
                         span: cell.span,
                         merge: cell.merge,
-                        properties: keys_of(&cell.properties, &GRID_CELL),
+                        properties: keys_of(&cell.properties, &MERGE_ACROSS),
                     })
                     .collect(),
             })

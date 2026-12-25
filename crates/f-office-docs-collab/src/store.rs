@@ -377,7 +377,7 @@ fn offset(at: usize, shift: isize) -> usize {
 }
 
 /// `value` as a signed count.
-fn signed(value: usize) -> isize {
+pub(crate) fn signed(value: usize) -> isize {
     isize::try_from(value).unwrap_or(isize::MAX)
 }
 

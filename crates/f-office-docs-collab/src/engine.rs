@@ -482,7 +482,7 @@ fn insert(at: EditPosition, items: &[Item], edits: &mut Vec<Edit>) {
                 flush(&mut text, edits);
                 edits.push(Edit::InsertObject {
                     at,
-                    markup: markup.clone(),
+                    xml: markup.clone(),
                 });
             }
             Item::End => {
@@ -543,7 +543,7 @@ pub(crate) fn format_edits(
             edits.push(Edit::SetPropertyElement {
                 owner: PropertyOwner::Runs(range(from, to)),
                 name: key.clone(),
-                markup: target.get(from).copied().flatten().cloned(),
+                xml: target.get(from).copied().flatten().cloned(),
             });
         }
     }
@@ -611,7 +611,7 @@ fn property_edits(node: NodeKey, current: &Marks, wanted: &Marks) -> Vec<Edit> {
             edits.push(Edit::SetPropertyElement {
                 owner,
                 name,
-                markup: Some(value.clone()),
+                xml: Some(value.clone()),
             });
         }
     }
@@ -622,7 +622,7 @@ fn property_edits(node: NodeKey, current: &Marks, wanted: &Marks) -> Vec<Edit> {
             edits.push(Edit::SetPropertyElement {
                 owner,
                 name,
-                markup: None,
+                xml: None,
             });
         }
     }

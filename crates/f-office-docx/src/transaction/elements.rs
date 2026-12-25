@@ -35,17 +35,17 @@ pub enum Block {
 pub struct PropertyElement {
     /// The qualified name, such as `w:b`.
     pub name: String,
-    /// The markup of the element.
-    pub markup: String,
+    /// The element as XML text, with all that it holds.
+    pub xml: String,
 }
 
 impl PropertyElement {
-    /// The element `name` written as `markup`.
+    /// The element `name` written as `xml`.
     #[must_use]
-    pub fn new(name: impl Into<String>, markup: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<String>, xml: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            markup: markup.into(),
+            xml: xml.into(),
         }
     }
 }
@@ -145,7 +145,8 @@ pub struct CellElements {
     pub span: usize,
     /// Its vertical merge.
     pub merge: VerticalMerge,
-    /// The children of its properties (`w:tcPr`), in their order.
+    /// The children of its properties (`w:tcPr`), in their order, but its span and its
+    /// vertical merge (`w:gridSpan` and `w:vMerge`), which `span` and `merge` give.
     pub properties: Vec<PropertyElement>,
 }
 
@@ -159,7 +160,8 @@ pub struct RowElements {
     pub before: usize,
     /// The columns of the grid that it leaves out after its cells (`w:gridAfter`).
     pub after: usize,
-    /// The children of its properties (`w:trPr`), in their order.
+    /// The children of its properties (`w:trPr`), in their order, but the columns that it
+    /// leaves out (`w:gridBefore` and `w:gridAfter`), which `before` and `after` give.
     pub properties: Vec<PropertyElement>,
     /// The children of its exceptions of the table's properties (`w:tblPrEx`), in their order.
     pub exceptions: Vec<PropertyElement>,
@@ -208,21 +210,33 @@ pub(super) fn property_elements(
     part: &XmlPart,
     properties: Option<NodeKey>,
 ) -> Vec<PropertyElement> {
-    property_elements_but(part, properties, None)
+    property_elements_where(part, properties, |_| true)
 }
 
-/// The children of the element `properties` of `part` but `left_out`, in their order, as
-/// property elements.
-fn property_elements_but(
+/// The children of the element `properties` of `part`, in their order, as property elements,
+/// but those of WordprocessingML whose local names `left_out` holds.
+pub(super) fn property_elements_without(
     part: &XmlPart,
     properties: Option<NodeKey>,
-    left_out: Option<NodeKey>,
+    left_out: &[&str],
+) -> Vec<PropertyElement> {
+    property_elements_where(part, properties, |child| {
+        !left_out.iter().any(|local| part.is(child, W, local))
+    })
+}
+
+/// The children of the element `properties` of `part` that `keep` keeps, in their order, as
+/// property elements.
+fn property_elements_where(
+    part: &XmlPart,
+    properties: Option<NodeKey>,
+    keep: impl Fn(NodeKey) -> bool,
 ) -> Vec<PropertyElement> {
     let Some(properties) = properties else {
         return Vec::new();
     };
     part.children(properties)
-        .filter(|child| part.name(*child).is_some() && Some(*child) != left_out)
+        .filter(|child| part.name(*child).is_some() && keep(*child))
         .filter_map(|child| {
             let markup = String::from_utf8(part.node_bytes(child)).ok()?;
             Some(PropertyElement::new(written_name(&markup)?, markup))
@@ -292,7 +306,7 @@ impl SourceDocument {
         let part = self.main();
         let own = w_child(part, paragraph, "pPr");
         let mark = own.and_then(|own| w_child(part, own, "rPr"));
-        let properties = property_elements_but(part, own, mark);
+        let properties = property_elements_where(part, own, |child| Some(child) != mark);
         let walk = map.walk();
         let mut spans: Vec<TextSpan> = Vec::new();
         for piece in &walk.pieces {

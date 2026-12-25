@@ -26,7 +26,7 @@ use crate::content::{BlockContent, BlockKind, Marks, complete, paragraph_of};
 use crate::delta::CollabDelta;
 use crate::diff::diff;
 use crate::engine::{EngineBlock, block_node, engine_blocks, format_edits, text_edits};
-use crate::store::{Story, TABLES, stored_chars};
+use crate::store::{Story, TABLES, signed, stored_chars};
 use crate::table::{
     CellKey, EngineTable, SharedTable, TableIds, cell_story, engine_table, ensure_cell_story,
     shared_table, table_ids, write_cell_entry, write_table,
@@ -1109,11 +1109,6 @@ fn lengths(entries: Option<&[Entry]>) -> usize {
     entries.map_or(0, |entries| entries.iter().map(|entry| entry.len).sum())
 }
 
-/// `value` as a signed count.
-fn signed(value: usize) -> isize {
-    isize::try_from(value).unwrap_or(isize::MAX)
-}
-
 /// Whether the element `node` is in the current version of `source`'s main part.
 fn attached(source: &SourceDocument, node: NodeKey) -> bool {
     let part = source.main();
@@ -1325,7 +1320,7 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
             edits.push(Edit::SetPropertyElement {
                 owner,
                 name: name.clone(),
-                markup: Some(markup.clone()),
+                xml: Some(markup.clone()),
             });
         }
     }
@@ -1334,7 +1329,7 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
             edits.push(Edit::SetPropertyElement {
                 owner,
                 name: name.clone(),
-                markup: None,
+                xml: None,
             });
         }
     }

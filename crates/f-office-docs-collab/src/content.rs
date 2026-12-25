@@ -248,7 +248,7 @@ fn span_marks(span: &TextSpan, chars: &[char]) -> Marks {
     let mut marks: Marks = span
         .run
         .iter()
-        .map(|element| (element.name.clone(), element.markup.clone()))
+        .map(|element| (element.name.clone(), element.xml.clone()))
         .collect();
     if let Some(link) = &span.link {
         marks.insert(
@@ -270,7 +270,7 @@ pub(crate) fn property_keys(own: &[PropertyElement], mark: &[PropertyElement]) -
     let keyed = |prefix: &str, elements: &[PropertyElement]| {
         elements
             .iter()
-            .map(|element| (format!("{prefix}{}", element.name), element.markup.clone()))
+            .map(|element| (format!("{prefix}{}", element.name), element.xml.clone()))
             .collect::<Vec<_>>()
     };
     keyed(PARAGRAPH_KEY, own)

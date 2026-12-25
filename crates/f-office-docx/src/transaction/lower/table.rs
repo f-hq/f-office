@@ -17,7 +17,7 @@ use f_office_xml::{NodeKey, escaped};
 
 pub use borders::CellBorderSides;
 
-use super::super::elements::property_elements;
+use super::super::elements::{property_elements, property_elements_without};
 use super::super::markup::{check_removable, check_unlocked, index_in_parent, w_child, w_name};
 use super::super::{
     BlockChange, CellElements, Edit, EditPosition, EditRange, GridSlot, Refusal, RowElements,
@@ -190,6 +190,14 @@ struct CellBlock {
     /// Its first column and the column after its last.
     columns: (usize, usize),
 }
+
+/// The children of a cell's properties that its place in the grid gives: the columns that it
+/// spans and its vertical merge.
+const CELL_GRID: [&str; 2] = ["gridSpan", "vMerge"];
+
+/// The children of a row's properties that the grid gives: the columns that the row leaves out
+/// before and after its cells.
+const ROW_GRID: [&str; 2] = ["gridBefore", "gridAfter"];
 
 /// The children of a cell's properties that a new cell does not copy from its neighbor: the
 /// columns that it spans, its merges and its tracked changes.
@@ -392,6 +400,9 @@ impl Work<'_> {
         let child_elements = |node: NodeKey, local: &str| {
             property_elements(&self.part, w_child(&self.part, node, local))
         };
+        let grid_free = |node: NodeKey, local: &str, grid: &[&str]| {
+            property_elements_without(&self.part, w_child(&self.part, node, local), grid)
+        };
         let rows = self
             .grid(table)
             .into_iter()
@@ -399,7 +410,7 @@ impl Work<'_> {
                 row: row.node,
                 before: row.before,
                 after: row.after,
-                properties: child_elements(row.node, "trPr"),
+                properties: grid_free(row.node, "trPr", &ROW_GRID),
                 exceptions: child_elements(row.node, "tblPrEx"),
                 cells: row
                     .cells
@@ -413,7 +424,7 @@ impl Work<'_> {
                             Merge::Restart => VerticalMerge::Restart,
                             Merge::Continue => VerticalMerge::Continue,
                         },
-                        properties: child_elements(cell.node, "tcPr"),
+                        properties: grid_free(cell.node, "tcPr", &CELL_GRID),
                     })
                     .collect(),
             })

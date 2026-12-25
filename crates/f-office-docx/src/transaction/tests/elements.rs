@@ -147,10 +147,8 @@ fn a_table_reads_as_its_grid_and_the_elements_of_its_properties() {
     assert_eq!(places, [(0, 1), (1, 2)]);
     assert_eq!(
         row.cells[1].properties,
-        [PropertyElement::new(
-            "w:gridSpan",
-            r#"<w:gridSpan w:val="2"/>"#
-        )]
+        Vec::<PropertyElement>::new(),
+        "the span is the cell's own field"
     );
 }
 
@@ -169,7 +167,7 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
         &[Edit::SetPropertyElement {
             owner: PropertyOwner::Runs(range),
             name: "w:i".to_owned(),
-            markup: Some("<w:i/>".to_owned()),
+            xml: Some("<w:i/>".to_owned()),
         }],
     )
     .unwrap();
@@ -188,12 +186,12 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Mark(paragraph),
                 name: "w:color".to_owned(),
-                markup: Some(color.to_owned()),
+                xml: Some(color.to_owned()),
             },
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Paragraph(paragraph),
                 name: "w:jc".to_owned(),
-                markup: Some(r#"<w:jc w:val="right"/>"#.to_owned()),
+                xml: Some(r#"<w:jc w:val="right"/>"#.to_owned()),
             },
         ],
     )
@@ -208,12 +206,12 @@ fn a_property_element_takes_its_place_in_the_order_of_the_schema() {
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Mark(paragraph),
                 name: "w:color".to_owned(),
-                markup: None,
+                xml: None,
             },
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Paragraph(paragraph),
                 name: "w:jc".to_owned(),
-                markup: None,
+                xml: None,
             },
         ],
     )
@@ -247,7 +245,7 @@ fn a_property_element_of_another_name_or_of_the_mark_in_a_paragraph_is_refused()
             &[Edit::SetPropertyElement {
                 owner,
                 name: name.to_owned(),
-                markup: Some(markup.to_owned()),
+                xml: Some(markup.to_owned()),
             }],
         );
         assert!(result.is_err(), "{name} {markup}");
@@ -269,22 +267,22 @@ fn the_properties_of_a_cell_a_row_and_a_table_change_one_element_each() {
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Cell(cell),
                 name: "w:vAlign".to_owned(),
-                markup: Some(r#"<w:vAlign w:val="center"/>"#.to_owned()),
+                xml: Some(r#"<w:vAlign w:val="center"/>"#.to_owned()),
             },
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Row(row),
                 name: "w:cantSplit".to_owned(),
-                markup: None,
+                xml: None,
             },
             Edit::SetPropertyElement {
                 owner: PropertyOwner::RowExceptions(row),
                 name: "w:jc".to_owned(),
-                markup: Some(r#"<w:jc w:val="center"/>"#.to_owned()),
+                xml: Some(r#"<w:jc w:val="center"/>"#.to_owned()),
             },
             Edit::SetPropertyElement {
                 owner: PropertyOwner::Table(table),
                 name: "w:tblStyle".to_owned(),
-                markup: Some(r#"<w:tblStyle w:val="Grid"/>"#.to_owned()),
+                xml: Some(r#"<w:tblStyle w:val="Grid"/>"#.to_owned()),
             },
             Edit::SetGridColumns {
                 table,
@@ -465,7 +463,7 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
         &mut source,
         &[Edit::InsertObject {
             at: EditPosition::new(paragraph, 1, Affinity::Before),
-            markup: r#"<w:br w:type="page"/>"#.to_owned(),
+            xml: r#"<w:br w:type="page"/>"#.to_owned(),
         }],
     )
     .unwrap();
@@ -494,7 +492,7 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
             &mut source,
             &[Edit::InsertObject {
                 at: EditPosition::new(paragraph, 0, Affinity::Before),
-                markup: markup.to_owned(),
+                xml: markup.to_owned(),
             }],
         );
         assert!(result.is_err(), "{markup}");

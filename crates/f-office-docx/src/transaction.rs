@@ -483,7 +483,7 @@ pub enum Edit {
         /// The ID (`w:id`) of the comment to remove.
         comment: String,
     },
-    /// Sets the child `name` of the properties that `owner` names to the element `markup`, or
+    /// Sets the child `name` of the properties that `owner` names to the element `xml`, or
     /// removes it for `None`: the element takes the place of the child of that name, or its
     /// place in the order of the schema, or the end where the schema gives none. The properties
     /// are made when missing, and removed when the edit leaves them empty. Markup that is not
@@ -494,8 +494,8 @@ pub enum Edit {
         owner: PropertyOwner,
         /// The qualified name of the child, such as `w:b`.
         name: String,
-        /// The markup of the child, or none to remove it.
-        markup: Option<String>,
+        /// The child as XML text, or none to remove it.
+        xml: Option<String>,
     },
     /// Sets the grid of the table `table` (`w:tblGrid`) to one column for each width of
     /// `widths`, in twips: the columns of the grid take the widths in their order, new columns
@@ -525,15 +525,15 @@ pub enum Edit {
         /// The columns that it leaves out after its cells.
         after: usize,
     },
-    /// Inserts a run of its own at `at` that holds the element `markup` and the properties of
+    /// Inserts a run of its own at `at` that holds the element `xml` and the properties of
     /// the run of the place, such as a picture in its text line or a page break: an element
     /// that stands in the text as one character. A text element, an element of properties and
     /// markup that is not one element are refused.
     InsertObject {
         /// Where the run goes.
         at: EditPosition,
-        /// The markup of the element.
-        markup: String,
+        /// The element as XML text.
+        xml: String,
     },
 }
 

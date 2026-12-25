@@ -3,13 +3,10 @@
 //! as [`crate::JsRenderer`], so that the room on the server and a page load the CRDT of a
 //! document, exchange its updates and write its checkpoints without a second module.
 
-use f_office_docs_collab::{AgentBatch, BatchId, CollabDoc, CollabError};
+use f_office_docs_collab::{AgentBatch, BatchId, CollabDoc};
 use wasm_bindgen::prelude::*;
 
-/// The error of the shared document as a JavaScript error.
-fn js(error: &CollabError) -> JsError {
-    JsError::new(&error.to_string())
-}
+use crate::docs_bindings::js;
 
 /// The shared document that `state` holds, whose first version is the `.docx` file `base`, or
 /// why it is none.
@@ -37,9 +34,7 @@ impl JsSharedDocument {
     /// changes.
     #[wasm_bindgen(js_name = fromDocx)]
     pub fn from_docx(docx: &[u8]) -> Result<Self, JsError> {
-        CollabDoc::from_docx(docx)
-            .map(Self)
-            .map_err(|error| js(&error))
+        CollabDoc::from_docx(docx).map(Self).map_err(js)
     }
 
     /// The shared document that `state` holds, whose first version is the `.docx` file `base`
@@ -70,7 +65,7 @@ impl JsSharedDocument {
     /// Throws for an actor that the CRDT refuses.
     #[wasm_bindgen(js_name = setActor)]
     pub fn set_actor(&mut self, actor: u64) -> Result<(), JsError> {
-        self.0.set_actor(actor).map_err(|error| js(&error))
+        self.0.set_actor(actor).map_err(js)
     }
 
     /// The operations that this copy holds, by actor (the **state vector**), which another copy
@@ -88,9 +83,7 @@ impl JsSharedDocument {
     ///
     /// Throws for bytes that are no state vector.
     pub fn missing(&self, state_vector: &[u8]) -> Result<Vec<u8>, JsError> {
-        self.0
-            .export_updates_since(state_vector)
-            .map_err(|error| js(&error))
+        self.0.export_updates_since(state_vector).map_err(js)
     }
 
     /// Takes the update `update` of another copy, and gives whether it held an operation that
@@ -101,7 +94,7 @@ impl JsSharedDocument {
     /// Throws for bytes that are no update.
     pub fn apply(&mut self, update: &[u8]) -> Result<bool, JsError> {
         let before = self.0.export_version();
-        self.0.apply_update(update).map_err(|error| js(&error))?;
+        self.0.apply_update(update).map_err(js)?;
         Ok(self.0.export_version() != before)
     }
 
@@ -112,7 +105,7 @@ impl JsSharedDocument {
     ///
     /// Throws the CRDT's error.
     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> {
-        self.0.export_snapshot().map_err(|error| js(&error))
+        self.0.export_snapshot().map_err(js)
     }
 
     /// The `.docx` file of the current version, with every part that the shared document does
@@ -124,7 +117,7 @@ impl JsSharedDocument {
     /// current one.
     #[wasm_bindgen(js_name = exportDocx)]
     pub fn export_docx(&self) -> Result<Vec<u8>, JsError> {
-        self.0.export_docx().map_err(|error| js(&error))
+        self.0.export_docx().map_err(js)
     }
 
     /// The current version (the **shared version**), which an agent names as the version that
@@ -150,7 +143,7 @@ impl JsSharedDocument {
         self.0
             .merge_agent_docx(version, docx)
             .map(JsAgentBatch)
-            .map_err(|error| js(&error))
+            .map_err(js)
     }
 
     /// Whether this copy holds every operation of the agent's batch of the actor `actor` with
@@ -178,7 +171,7 @@ impl JsSharedDocument {
         self.0
             .undo_agent_batch(&BatchId::new(actor, counter_start..counter_end))
             .map(|change| change.update)
-            .map_err(|error| js(&error))
+            .map_err(js)
     }
 }
 

@@ -368,7 +368,7 @@ fn dump_blocks(source: &SourceDocument, blocks: &[Block], depth: usize, out: &mu
 fn sorted(elements: &[PropertyElement]) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = elements
         .iter()
-        .map(|element| (element.name.clone(), element.markup.clone()))
+        .map(|element| (element.name.clone(), element.xml.clone()))
         .collect();
     pairs.sort();
     pairs
