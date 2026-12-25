@@ -468,10 +468,6 @@ value = "Text"
 [quirks.GrownLimitRest]
 value = "Kept"
 
-# The layout place of a bar structure's bar rounds to the nearest dot.
-[quirks.BarRoomPlace]
-value = "Snapped"
-
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

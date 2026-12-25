@@ -4346,26 +4346,6 @@ pub enum GrownLimitRest {
 }
 quirk!(GrownLimitRest: Kept, Exact);
 
-/// The vertical edge of a bar structure's bar (`m:bar`) that the layout keeps for the room of
-/// its line (`operator_ink`) and for bars and delimiters around it, before the rounding of its
-/// drawn place (`BarStructureDots`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BarRoomPlace {
-    /// The edge rounded to the nearest dot of the layout device. This is F-Office's layout
-    /// before the rule.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Snapped,
-    /// The exact edge from the base's ink and the font's bar gap and rule thickness, without
-    /// rounding to a dot.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    Exact,
-}
-quirk!(BarRoomPlace: Snapped, Exact);
-
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12156,8 +12136,6 @@ pub struct Quirks {
     pub(crate) single_box_room: SingleBoxRoom,
     /// See [`GrownLimitRest`].
     pub(crate) grown_limit_rest: GrownLimitRest,
-    /// See [`BarRoomPlace`].
-    pub(crate) bar_room_place: BarRoomPlace,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -13048,7 +13026,6 @@ pub const NAMES: &[&str] = &[
     MatrixRowInk::NAME,
     SingleBoxRoom::NAME,
     GrownLimitRest::NAME,
-    BarRoomPlace::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -13590,7 +13567,6 @@ impl Quirks {
             matrix_row_ink: one(variant)?,
             single_box_room: one(variant)?,
             grown_limit_rest: one(variant)?,
-            bar_room_place: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -14100,7 +14076,6 @@ impl Quirks {
             |quirks| chosen(quirks.matrix_row_ink),
             |quirks| chosen(quirks.single_box_room),
             |quirks| chosen(quirks.grown_limit_rest),
-            |quirks| chosen(quirks.bar_room_place),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),
