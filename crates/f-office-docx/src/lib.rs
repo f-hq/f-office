@@ -326,6 +326,12 @@ pub trait Fonts {
         let _ = (font, glyph);
         None
     }
+    /// Returns the Persian form of a glyph, the glyph that the font's `locl` feature puts in its
+    /// place in Persian text, when the font gives one; else nothing.
+    fn persian_form(&self, font: FontId, glyph: u32) -> Option<u32> {
+        let _ = (font, glyph);
+        None
+    }
     /// Returns the vertical alternate of a glyph, the glyph that the font's `vert` feature puts
     /// in its place in a vertical line, when the font gives one; else nothing.
     fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {

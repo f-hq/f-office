@@ -11469,8 +11469,8 @@ pub(crate) use pie::PieView;
 pub(crate) use trendlines::TrendlineLabelLayout;
 pub(crate) use trendlines::{Trendline, TrendlineLabel, TrendlineRichRun, TrendlineType};
 
-pub(crate) use label_format::all_digits;
 pub use label_format::{LabelFormat, LabelPiece, LabelPlace, WrittenLabel};
+pub(crate) use label_format::{all_digits, without_languages};
 
 #[cfg(test)]
 mod tests;

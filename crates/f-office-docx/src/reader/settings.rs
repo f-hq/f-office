@@ -20,7 +20,7 @@ use crate::body::{BufferOnly, NoteId, ParagraphIds, Section, Updates};
 use crate::chart::{
     AutomaticTitle, BarColorMode, BarStacking, CategoryCrossing, ChartGroup, Columns, ComboSecond,
     Crossing, Decimal, LabelFormat, LabelPlace, MissingFlags, PieExplosion, PlotRule,
-    PointLabelDefaults, ValueCrossing,
+    PointLabelDefaults, ValueCrossing, without_languages,
 };
 use crate::configuration::{NumberSeparators, Region};
 use crate::numbering::{Form, Format};
@@ -1527,22 +1527,25 @@ impl PlotRules {
     /// (`General` where the part writes none), or `None` for a format that it does not write.
     /// Under `ChartLabelFormats::Codes`, with the machine's separators, General writes a value
     /// in the few characters of the label's place `place` ([`LabelFormat::general`]) and each
-    /// other code that [`LabelFormat::code`] reads writes it as the code says. Under `Unknown`,
+    /// other code that [`LabelFormat::code`] reads writes it as the code says, both in the digits
+    /// of the language that the code names ([`without_languages`]). Under `Unknown`,
     /// and without separators, only General is written, with every digit of the value.
     pub(crate) fn label_format(self, code: &str, place: LabelPlace) -> Option<LabelFormat> {
-        let general = code.eq_ignore_ascii_case("General");
+        let general = |code: &str| code.eq_ignore_ascii_case("General");
         match self.label_formats {
             // quirk: ChartLabelFormats::Codes (src/quirks.rs)
             ChartLabelFormats::Codes => {
                 let separators = self.separators?;
-                if general {
-                    Some(LabelFormat::general(separators, place))
+                let (code, digits) = without_languages(code);
+                let format = if general(&code) {
+                    LabelFormat::general(separators, place)
                 } else {
-                    LabelFormat::code(code, separators)
-                }
+                    LabelFormat::code(&code, separators)?
+                };
+                format.in_digits(digits)
             }
             ChartLabelFormats::Unknown => {
-                (general && place != LabelPlace::CategoryAxis).then(LabelFormat::all_digits)
+                (general(code) && place != LabelPlace::CategoryAxis).then(LabelFormat::all_digits)
             }
         }
     }

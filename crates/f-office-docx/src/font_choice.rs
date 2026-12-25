@@ -266,6 +266,13 @@ impl Fonts for FontChoice<'_> {
             .flatten()
     }
 
+    fn persian_form(&self, font: FontId, glyph: u32) -> Option<u32> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.persian_form(font, glyph))
+            .flatten()
+    }
+
     fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {
         self.symbol_face(font)
             .is_none()

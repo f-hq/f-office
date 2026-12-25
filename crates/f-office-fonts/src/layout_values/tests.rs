@@ -490,7 +490,11 @@ fn keeps_the_characters_of_a_range() {
 
 /// The public methods of the database that give no layout value of a face, each with the
 /// reason.
-const NOT_LAYOUT_VALUES: [(&str, &str); 25] = [
+const NOT_LAYOUT_VALUES: [(&str, &str); 26] = [
+    (
+        "persian_form",
+        "reads the Persian forms (locl) of the separators in the numbers of chart labels",
+    ),
     ("new", "makes an empty database"),
     (
         "add_description",

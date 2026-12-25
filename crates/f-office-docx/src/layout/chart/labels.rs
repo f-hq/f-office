@@ -743,7 +743,7 @@ impl Layout<'_> {
                 // The target leaves the room of a space for the blank of any character.
                 LabelPiece::Blank(_) => blank += self.chart_text(props, " ")?.width(),
                 LabelPiece::Text(own) => {
-                    let mut next = self.chart_text(props, own)?;
+                    let mut next = self.number_text(props, own)?;
                     next.lead = blank;
                     blank = Length::ZERO;
                     text = Some(match text {
@@ -756,6 +756,33 @@ impl Layout<'_> {
         let mut text = text?;
         text.trail = blank;
         Some((text, written.color))
+    }
+
+    /// The text `text` that a number format writes, in the look `props`. A number in Persian digits
+    /// stands in its own order with what is beside it on the other side
+    /// ([`order::beside_persian_numbers`]), and its separators and its percent sign take the glyphs
+    /// of the Persian ones, in the face's forms for that language.
+    pub(super) fn number_text(&mut self, props: &RunProps, text: &str) -> Option<ChartText> {
+        if !text.chars().any(order::is_persian_digit) || order::holds_right_to_left(text) {
+            return self.chart_text(props, text);
+        }
+        let shown = order::beside_persian_numbers(text);
+        let mut shaped = self.chart_text(props, &shown)?;
+        let signs = order::persian_signs(&shown);
+        let fonts = self.shaper.fonts();
+        let mut at = 0;
+        for run in &mut shaped.runs {
+            for ((id, own), advance) in run.glyphs.iter_mut().zip(&mut run.advances) {
+                let sign = signs.get(at).copied().flatten();
+                at += own.chars().count();
+                if let Some(taken) =
+                    sign.and_then(|sign| persian_glyph(fonts, (run.font, *id, *advance), sign))
+                {
+                    (*id, *advance) = taken;
+                }
+            }
+        }
+        Some(shaped)
     }
 
     /// A chart text in the look `props`, as [`Self::measured_text`] measures it. A text that
@@ -850,6 +877,23 @@ impl Layout<'_> {
             east_asian: roomy.filter(|_| east_asian),
         })
     }
+}
+
+/// The glyph of the Persian sign `sign` in the face's form for that language, in the place of the
+/// glyph `usual` of `font`, whose advance is `advance`, and its own advance. `None` when the face
+/// has no such glyph.
+fn persian_glyph(
+    fonts: &dyn crate::Fonts,
+    (font, usual, advance): (FontId, u32, Length),
+    sign: char,
+) -> Option<(u32, Length)> {
+    let glyph = fonts.glyph(font, sign)?;
+    let glyph = fonts.persian_form(font, glyph).unwrap_or(glyph);
+    let width = |id| fonts.advance(font, id).filter(|width| *width > 0);
+    let advance = advance
+        .checked_mul(i64::from(width(glyph)?))?
+        .div_toward_zero(i64::from(width(usual)?));
+    Some((glyph, advance))
 }
 
 /// Clearance from a line point's center to its data label's text box: half of the marker size

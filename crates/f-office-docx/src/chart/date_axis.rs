@@ -8,6 +8,7 @@ use f_office_units::scale::TENTHS;
 use f_office_xml::{Document, NodeId};
 
 use super::error_bars::{ErrorBarValue, ErrorBars};
+use super::label_format::{DigitShape, without_languages};
 use super::{
     Axis, AxisKind, CategoryCache, ChartReason, ChartSeries, Decimal, FormatCode, LabelPlace,
     LabelPosition, PlotRules, Series, SeriesFill, SeriesLabels, Values, own, plain_written,
@@ -60,6 +61,7 @@ pub(super) fn axis_num_fmt(doc: &Document, axis: NodeId) -> Option<FormatCode> {
 pub(super) struct DateFormat {
     parts: Vec<DatePart>,
     short_months: ShortMonths,
+    digits: DigitShape,
 }
 
 /// One token in a [`DateFormat`].
@@ -71,6 +73,16 @@ enum DatePart {
     Literal(String),
 }
 
+impl DatePart {
+    /// Whether the part writes the name of a day or a month, not a number or a text.
+    const fn is_name(&self) -> bool {
+        !matches!(
+            self,
+            Self::Day(..=2) | Self::Month(..=2) | Self::Year(_) | Self::Literal(_)
+        )
+    }
+}
+
 impl DateFormat {
     /// Parses a pure Excel date format code (such as `mmm-yy`, `mmm yyyy`, `yyyy-mm`, `m/d/yyyy`,
     /// `d-mmm-yy`, `mm/dd/yyyy`, `[$-409]mmm-yy;@`), returning `None` for non-date, time,
@@ -79,8 +91,9 @@ impl DateFormat {
     /// ([`region_code`]).
     pub(super) fn parse(raw: &str, region: Region) -> Option<Self> {
         let primary = strip_trailing_text_section(raw)?;
-        let (written, language) = strip_date_prefixes(primary)?;
-        let body = region_code(written, language, region).unwrap_or(written);
+        let language = date_language(primary)?;
+        let (written, [digits, ..]) = without_languages(primary);
+        let body = region_code(&written, language, region).unwrap_or(&written);
         let short_months = language.short_months(region);
         let chars: Vec<char> = body.chars().collect();
         let mut parts = Vec::new();
@@ -89,9 +102,11 @@ impl DateFormat {
         while let Some(&ch) = chars.get(i) {
             i = parse_date_token(&chars, i, ch, &mut parts, &mut has_field)?;
         }
-        has_field.then_some(Self {
+        let known = language != DateLanguage::Other || !parts.iter().any(DatePart::is_name);
+        (has_field && known).then_some(Self {
             parts,
             short_months,
+            digits,
         })
     }
 
@@ -108,7 +123,7 @@ impl DateFormat {
         for part in &self.parts {
             write_date_part((dt, self.short_months), part, &mut out);
         }
-        Some(out)
+        Some(self.digits.shaped(out))
     }
 }
 
@@ -137,6 +152,9 @@ enum DateLanguage {
     RegionLongDate,
     /// The English of one country, with the way in which it shortens the month names.
     English(ShortMonths),
+    /// Another language, whose names of months and days F-Office does not know. It changes
+    /// nothing in a date of numbers.
+    Other,
 }
 
 impl DateLanguage {
@@ -144,8 +162,8 @@ impl DateLanguage {
     const fn short_months(self, region: Region) -> ShortMonths {
         match (self, region) {
             (Self::English(short), _) => short,
-            (Self::Region | Self::RegionLongDate, Region::EnUs) => ShortMonths::ThreeLetters,
-            (Self::Region | Self::RegionLongDate, Region::EnSg) => ShortMonths::Sept,
+            (_, Region::EnUs) => ShortMonths::ThreeLetters,
+            (_, Region::EnSg) => ShortMonths::Sept,
         }
     }
 }
@@ -163,19 +181,17 @@ fn region_code(code: &str, language: DateLanguage, region: Region) -> Option<&'s
     }
 }
 
-/// `code` without its leading `[$-...]` brackets, and the language that the last one names.
-fn strip_date_prefixes(mut code: &str) -> Option<(&str, DateLanguage)> {
-    let mut language = DateLanguage::Region;
-    while let Some(rest) = code.strip_prefix('[') {
-        let (token, after) = rest.split_once(']')?;
-        language = date_bracket(token)?;
-        code = after;
-    }
-    Some((code, language))
+/// The language that the last `[$...]` bracket of `code` names, or `None` for a bracket that is no
+/// language.
+fn date_language(code: &str) -> Option<DateLanguage> {
+    let mut brackets = code.split('[').skip(1);
+    brackets.try_fold(DateLanguage::Region, |_, rest| {
+        date_bracket(rest.split_once(']')?.0)
+    })
 }
 
-/// The language of the bracket token `token` inside `[...]`, or `None` for a token that is no
-/// supported English or system date language.
+/// The language of the bracket token `token` inside `[...]`, or `None` for a token that names
+/// none.
 fn date_bracket(token: &str) -> Option<DateLanguage> {
     let rest = token.strip_prefix('$')?;
     if rest.is_empty() {
@@ -188,7 +204,7 @@ fn date_bracket(token: &str) -> Option<DateLanguage> {
         // New Zealand and Ireland.
         "1409" | "1809" => Some(DateLanguage::English(ShortMonths::Sept)),
         "f800" | "x-sysdate" => Some(DateLanguage::RegionLongDate),
-        _ => None,
+        _ => Some(DateLanguage::Other),
     }
 }
 

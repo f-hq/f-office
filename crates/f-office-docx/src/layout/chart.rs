@@ -4173,17 +4173,23 @@ impl Layout<'_> {
     }
 
     /// The room of the written label `written` in the look `props`: its text pieces together
-    /// as [`Self::text_width`] measures them, and each blank as wide as a space.
+    /// as [`Self::text_width`] measures them, a piece in Persian digits by the glyphs that draw it
+    /// ([`Self::number_text`]), and each blank as wide as a space.
     fn written_width(&mut self, props: &RunProps, written: &WrittenLabel) -> Length {
         let mut text = String::new();
-        let mut blanks = Length::ZERO;
+        let mut others = Length::ZERO;
         for piece in &written.pieces {
             match piece {
+                LabelPiece::Text(own) if own.chars().any(order::is_persian_digit) => {
+                    others += self
+                        .number_text(props, own)
+                        .map_or(Length::ZERO, |shaped| shaped.width());
+                }
                 LabelPiece::Text(own) => text.push_str(own),
-                LabelPiece::Blank(_) => blanks += self.text_width(props, " "),
+                LabelPiece::Blank(_) => others += self.text_width(props, " "),
             }
         }
-        self.text_width(props, &text) + blanks
+        self.text_width(props, &text) + others
     }
 
     /// Where `value` lies on the value axis `axis` drawn from `from` to `to`
