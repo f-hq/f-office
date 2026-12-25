@@ -10,6 +10,7 @@ use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 
 use crate::Fonts;
 use crate::body::{BarSide, Content, RubyAlign, Run};
@@ -103,7 +104,7 @@ use crate::quirks::WidenedPercentTwips;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    CellLineTies, ColumnBalanceBefore15, ColumnSeparator, ColumnTopSpace, ColumnWidths,
+    CellLineConflicts, ColumnBalanceBefore15, ColumnSeparator, ColumnTopSpace, ColumnWidths,
     ContinuousSectionEnd, DeletedTableTop, FittedBoxHeight, FootBorderRoom, FrameFittedWidth,
     FrameLastBox, FrameLastLine, FrameLeft, FrameTop, FrameTwips, FromLine, HeaderTwips,
     HiddenHeaderFooterEnd, HiddenMarkBorders, KashidaJustification, LastPageBalance,
@@ -1899,18 +1900,28 @@ pub(in crate::layout) fn spread_from_first(each: Vec<i64>, residual: i64) -> Vec
         .collect()
 }
 
-/// Whether the line `line` comes before `other`, a line of the same width, where two cells meet
-/// under `CellLineTies::SolidThenDarker`: of the same line style, a solid line before a dashed
-/// one, and of the same style and dashes, the darker color by [`darkness`]. Lines that differ
-/// otherwise, or that look the same, come in no order.
-fn tie_first(line: &Border, other: &Border) -> bool {
-    if !line.same_line_style(other) {
-        return false;
-    }
-    match (line.dash, other.dash) {
-        (None, Some(_)) => true,
-        (dash, other_dash) if dash == other_dash => darker(line.color.drawn(), other.color.drawn()),
-        _ => false,
+/// Whether the line `line` wins over `other` where two cells meet under
+/// `CellLineConflicts::Weighed`: the heavier by [`cell_line_weight`], of one weight the style
+/// later in the order of `ST_Border`, and of one style the darker color by [`darkness`]. Lines
+/// that weigh and look the same come in no order.
+fn weighs_more(line: &Border, other: &Border) -> bool {
+    let order = |side: &Border| {
+        (
+            cell_line_weight(side),
+            side.line_style_name(),
+            Reverse(darkness(side.color.drawn())),
+        )
+    };
+    order(line) > order(other)
+}
+
+/// The weight of a line where two cells meet: its width as the file writes it (`w:sz`) times
+/// its style's number (`CELL_LINE_NUMBERS`), and `DASHED_CELL_LINE_WEIGHT` eighths of a point
+/// for a style whose number is 0, `dotted` and `dashed`, whatever its width.
+fn cell_line_weight(line: &Border) -> Length {
+    match line.line_style_name().cell_line_number() {
+        0 => Length::from_eighth_points(params::DASHED_CELL_LINE_WEIGHT).unwrap_or(Length::ZERO),
+        number => line.line_width() * number,
     }
 }
 
@@ -2011,22 +2022,17 @@ impl TableRules {
         Self(*quirks)
     }
 
-    /// Of two lines of one width where two cells meet, `own` of the cell that lays out the line
-    /// and `other` of the cell beside it, the line that the table draws: `other` where the
-    /// target draws a solid side over a dashed one and the darker of two colors
-    /// (`CellLineTies::SolidThenDarker`) and `other` comes first by [`tie_first`]; else `own`.
-    pub(in crate::layout) fn tie_line(self, own: Border, other: Border) -> Border {
-        match self.0.cell_line_ties {
-            CellLineTies::OwnSide => own,
-            // quirk: CellLineTies::SolidThenDarker (src/quirks.rs)
-            CellLineTies::SolidThenDarker => {
-                if tie_first(&other, &own) {
-                    other
-                } else {
-                    own
-                }
-            }
-        }
+    /// Of two lines where two cells meet, `own` of the cell that lays out the line and `other`
+    /// of the cell beside it, the line that the table draws: `other` where it is wider
+    /// (`CellLineConflicts::Wider`), or where it weighs more by [`weighs_more`]
+    /// (`CellLineConflicts::Weighed`); else `own`.
+    pub(in crate::layout) fn meeting_line(self, own: Border, other: Border) -> Border {
+        let other_wins = match self.0.cell_line_conflicts {
+            CellLineConflicts::Wider => other.width > own.width,
+            // quirk: CellLineConflicts::Weighed (src/quirks.rs)
+            CellLineConflicts::Weighed => weighs_more(&other, &own),
+        };
+        if other_wins { other } else { own }
     }
 
     /// The cell spacing `spacing` of a table of fixed layout, where its columns take the widths

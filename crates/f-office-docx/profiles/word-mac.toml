@@ -2060,9 +2060,10 @@ value = "Crossed"
 [quirks.TableJunctionSquares]
 value = "Crossing"
 
-# Of two lines of one width where two cells meet, the cell that lays out the line keeps its own.
-[quirks.CellLineTies]
-value = "OwnSide"
+# Where two cells meet, the wider line, and of two of one width the cell that lays out the line
+# keeps its own.
+[quirks.CellLineConflicts]
+value = "Wider"
 
 # The endnotes' separator stays alone at the foot of a page whenever it fits.
 [quirks.EndnoteSeparatorKeep]

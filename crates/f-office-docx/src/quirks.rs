@@ -11171,29 +11171,33 @@ pub enum TableJunctionSquares {
 }
 quirk!(TableJunctionSquares: Crossing, Owned);
 
-/// Which of two lines of one width a table draws where two cells meet, each cell giving the
-/// line a side of its own or of the table's inside line (`layout/table.rs`).
+/// Which of two lines a table draws where two cells meet, each cell giving the line a side of
+/// its own, of a region of the table's style or of the table's inside line
+/// (`layout/table.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellLineTies {
-    /// The cell that lays out the line keeps its own side: the lower cell's side on a line
-    /// between two rows and the right cell's side, drawn over the left cell's, on a line
-    /// between two cells. This is F-Office's earlier drawing.
+pub enum CellLineConflicts {
+    /// The wider of the two lines, its lines and gaps counted, and of two lines of one width the
+    /// side of the cell that lays out the line: the lower cell's side on a line between two rows
+    /// and the right cell's side on a line between two cells. This is F-Office's earlier
+    /// drawing.
     ///
     /// - class: undocumented
     /// - status: derived
-    OwnSide,
-    /// Of two sides of the same line style, a solid side over a dashed one, and of two sides of
-    /// the same style and dashes, the darker color: the smaller red plus blue plus twice green,
-    /// then the smaller blue plus twice green, then the smaller green, the automatic color as
-    /// black. Whatever cell gives it, and whether it is the cell's own side or the table's
-    /// inside line, the same side is drawn. Two sides that differ otherwise, and two that look
-    /// the same, keep the side of the cell that lays out the line.
+    Wider,
+    /// The heavier of the two lines: each weighs its width, `w:sz` in eighths of a point, times
+    /// its style's number (`CELL_LINE_NUMBERS`), and a `dotted` or `dashed` line weighs
+    /// `DASHED_CELL_LINE_WEIGHT` whatever its width. Of two lines of one weight, the style later
+    /// in the order of `ST_Border`; of two lines of one style, the darker color: the smaller red
+    /// plus blue plus twice green, then the smaller blue plus twice green, then the smaller
+    /// green, the automatic color as black. Whatever cell gives it, and whether it is the cell's
+    /// own side, a region's or the table's inside line, the same side is drawn. Two sides that
+    /// weigh and look the same keep the side of the cell that lays out the line.
     ///
-    /// - class: undocumented
+    /// - class: specification
     /// - status: measured
-    SolidThenDarker,
+    Weighed,
 }
-quirk!(CellLineTies: OwnSide, SolidThenDarker);
+quirk!(CellLineConflicts: Wider, Weighed);
 
 /// Whether the endnotes' separator stays alone at the foot of a page when the first lines of
 /// the first endnote do not fit below it (`layout/endnotes.rs`).
@@ -12633,8 +12637,8 @@ pub struct Quirks {
     pub(crate) dashed_table_joints: DashedTableJoints,
     /// See [`TableJunctionSquares`].
     pub(crate) table_junction_squares: TableJunctionSquares,
-    /// See [`CellLineTies`].
-    pub(crate) cell_line_ties: CellLineTies,
+    /// See [`CellLineConflicts`].
+    pub(crate) cell_line_conflicts: CellLineConflicts,
     /// See [`EndnoteSeparatorKeep`].
     pub(crate) endnote_separator_keep: EndnoteSeparatorKeep,
     /// See [`ClosingDashStart`].
@@ -13261,7 +13265,7 @@ pub const NAMES: &[&str] = &[
     TableJoints::NAME,
     DashedTableJoints::NAME,
     TableJunctionSquares::NAME,
-    CellLineTies::NAME,
+    CellLineConflicts::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
     SmallGapBorders::NAME,
@@ -13801,7 +13805,7 @@ impl Quirks {
             table_joints: one(variant)?,
             dashed_table_joints: one(variant)?,
             table_junction_squares: one(variant)?,
-            cell_line_ties: one(variant)?,
+            cell_line_conflicts: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
             small_gap_borders: one(variant)?,
@@ -14309,7 +14313,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_joints),
             |quirks| chosen(quirks.dashed_table_joints),
             |quirks| chosen(quirks.table_junction_squares),
-            |quirks| chosen(quirks.cell_line_ties),
+            |quirks| chosen(quirks.cell_line_conflicts),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),
             |quirks| chosen(quirks.small_gap_borders),

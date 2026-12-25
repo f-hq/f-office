@@ -1086,10 +1086,10 @@ fn picks_the_wider_line() {
     assert_eq!(heavier(None, None), None);
 }
 
-/// The colors of the filled boxes of the first page of `body` with the quirk `ties`, in the
-/// order drawn, as red, green and blue.
-fn tie_colors(body: &str, ties: crate::quirks::CellLineTies) -> Vec<(u8, u8, u8)> {
-    let target = on_base_with(|p| p.with_variant(ties));
+/// The colors of the filled boxes of the first page of `body` with the quirk `conflicts`, in
+/// the order drawn, as red, green and blue.
+fn line_colors(body: &str, conflicts: crate::quirks::CellLineConflicts) -> Vec<(u8, u8, u8)> {
+    let target = on_base_with(|p| p.with_variant(conflicts));
     let list = pass_with(body, (NORMAL, None), None, Numbering::default(), target).list;
     list.pages()[0]
         .items()
@@ -1101,14 +1101,16 @@ fn tie_colors(body: &str, ties: crate::quirks::CellLineTies) -> Vec<(u8, u8, u8)
         .collect()
 }
 
+/// The table borders of the tests of [`line_colors`]: every side nil, so that only the sides
+/// of the cells where they meet draw.
+const NIL_SIDES: &str = r#"<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>"#;
+
 #[test]
 fn draws_the_darker_of_two_equal_lines_where_cells_meet_on_a_target_that_does() {
     // Every side of the tables is nil but the sides where their two cells meet: black on the
-    // upper or left cell and light blue on the lower or right cell, each 0.5 pt. Under
-    // `OwnSide` the lower cell's light blue is drawn between the rows, and the right cell's
-    // light blue lies over the left cell's black between the cells; under `SolidThenDarker`
-    // only black is drawn.
-    let nil = r#"<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>"#;
+    // upper or left cell and light blue on the lower or right cell, each 0.5 pt. Under `Wider`
+    // the lower cell's light blue is drawn between the rows, and the right cell's light blue
+    // lies over the left cell's black between the cells; under `Weighed` only black is drawn.
     let cell = |side: &str, color: &str| {
         format!(
             r#"<w:tcPr><w:tcBorders><w:{side} {SINGLE} w:color="{color}"/></w:tcBorders></w:tcPr>{}"#,
@@ -1118,16 +1120,58 @@ fn draws_the_darker_of_two_equal_lines_where_cells_meet_on_a_target_that_does() 
     let (upper, lower) = (cell("bottom", "000000"), cell("top", "45B0E1"));
     let (left, right) = (cell("right", "000000"), cell("left", "45B0E1"));
     let rows: [(&str, &[&str]); 2] = [("", &[&upper]), ("", &[&lower])];
-    let across = table(nil, &[3000], &rows);
+    let across = table(NIL_SIDES, &[3000], &rows);
     let row: [(&str, &[&str]); 1] = [("", &[&left, &right])];
-    let down = table(nil, &[1500, 1500], &row);
+    let down = table(NIL_SIDES, &[1500, 1500], &row);
     let blue = (0x45, 0xB0, 0xE1);
     for body in [across, down] {
-        let own = tie_colors(&body, crate::quirks::CellLineTies::OwnSide);
+        let own = line_colors(&body, crate::quirks::CellLineConflicts::Wider);
         assert_eq!(own.last(), Some(&blue), "{own:?}");
-        let darker = tie_colors(&body, crate::quirks::CellLineTies::SolidThenDarker);
+        let darker = line_colors(&body, crate::quirks::CellLineConflicts::Weighed);
         assert!(!darker.is_empty(), "{darker:?}");
         assert!(darker.iter().all(|c| *c == (0, 0, 0)), "{darker:?}");
+    }
+}
+
+#[test]
+fn draws_the_heavier_of_two_lines_where_cells_meet_on_a_target_that_does() {
+    // Each table draws one line, where the black bottom side of its upper cell meets the light
+    // blue top side of its lower cell. Under `Wider` the wider side is drawn. Under `Weighed`
+    // the heavier, its width times its style's number: a single line of 0.5 pt over a dashed one
+    // of 1.5 pt, which weighs as little at every width; a dot-dash line of 0.5 pt over a single
+    // one of 3 pt; of a single and a thick line of one weight, the thick one, which comes later
+    // among the styles; and of two dotted lines, the darker.
+    let (black, blue) = ((0, 0, 0), (0x45, 0xB0, 0xE1));
+    let cases = [
+        (("single", 4), ("dashed", 12), blue, black),
+        (("single", 24), ("dotDash", 4), black, blue),
+        (("single", 8), ("thick", 4), black, blue),
+        (("dotted", 4), ("dotted", 24), blue, black),
+    ];
+    let side = |name: &str, (style, eighths): (&str, u32), color: &str| {
+        format!(
+            r#"<w:tcPr><w:tcBorders><w:{name} w:val="{style}" w:sz="{eighths}" w:space="0" w:color="{color}"/></w:tcBorders></w:tcPr>{}"#,
+            p("a")
+        )
+    };
+    for (upper, lower, wider, weighed) in cases {
+        let (upper, lower) = (
+            side("bottom", upper, "000000"),
+            side("top", lower, "45B0E1"),
+        );
+        let rows: [(&str, &[&str]); 2] = [("", &[&upper]), ("", &[&lower])];
+        let body = table(NIL_SIDES, &[3000], &rows);
+        for (conflicts, drawn) in [
+            (crate::quirks::CellLineConflicts::Wider, wider),
+            (crate::quirks::CellLineConflicts::Weighed, weighed),
+        ] {
+            let colors = line_colors(&body, conflicts);
+            assert!(!colors.is_empty(), "{conflicts:?} {upper} {lower}");
+            assert!(
+                colors.iter().all(|c| *c == drawn),
+                "{conflicts:?} {upper} {lower}: {colors:?}"
+            );
+        }
     }
 }
 

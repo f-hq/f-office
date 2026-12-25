@@ -3187,6 +3187,26 @@ pub const MEDIUM_GAP_PARTS: i64 = 2;
 /// - status: specified
 pub const LINE_STYLE_NAMES: usize = 27;
 
+/// The number of each line style of `ST_Border`, in its order from `nil` to `inset`, that its
+/// width in eighths of a point is multiplied by to weigh a line where two cells of a table meet:
+/// `single` 1, `thick` 2, `double` 3, `dotDash` 8, `dotDotDash` 9, `triple` 10, and one more for
+/// each style after it up to `inset` 27. It is 0 for `nil` and `none`, which draw no line, and
+/// for `dotted` and `dashed`, which weigh [`DASHED_CELL_LINE_WEIGHT`] whatever their width.
+///
+/// - unit: weight for each eighth of a point
+/// - status: specified
+pub const CELL_LINE_NUMBERS: [i64; LINE_STYLE_NAMES] = [
+    0, 0, 1, 2, 3, 0, 0, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27,
+];
+
+/// The weight of a `dotted` or a `dashed` line where two cells of a table meet, whatever its
+/// width: as much as a `single` line of one eighth of a point.
+///
+/// - unit: eighths of a point times a style's number
+/// - status: specified
+pub const DASHED_CELL_LINE_WEIGHT: i64 = 1;
+
 /// The parts of a box in which the caller's art pictures give their points: a point of
 /// `ART_PICTURE_UNIT` lies on the box's right or bottom edge. A value of F-Office's own form of
 /// art pictures.

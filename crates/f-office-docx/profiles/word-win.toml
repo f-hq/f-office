@@ -2493,10 +2493,10 @@ value = "Joined"
 [quirks.TableJunctionSquares]
 value = "Owned"
 
-# Of two lines of one width where two cells meet, a solid side over a dashed one, and of one
-# style the darker color.
-[quirks.CellLineTies]
-value = "SolidThenDarker"
+# Where two cells meet, the heavier line, its width times its style's number; of one weight the
+# later style, and of one style the darker color.
+[quirks.CellLineConflicts]
+value = "Weighed"
 
 # The endnotes' separator goes to the next page with the first endnote when the first lines
 # of the endnote do not fit below it.
