@@ -957,9 +957,10 @@ use decisions::Invisible;
 pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
-    BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GapRowRole,
-    GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide, RunBorder,
-    RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart, TrailingItalic,
+    AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
+    GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide,
+    RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart,
+    TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -2593,6 +2594,19 @@ impl<'a> Shaper<'a> {
                 };
                 (source, stands_in)
             })
+    }
+
+    /// What the automatic space after a glyph of `face` gives to a line that would end there.
+    pub(crate) fn auto_space_at_end(&self, face: FaceIndex) -> AutoSpaceAtEnd {
+        let kerned_by_gpos = self.faces().get(face).is_some_and(|face| {
+            face.kerned
+                && self.fonts.kerning_source(face.font) == f_office_fonts::KerningSource::Gpos
+        });
+        if kerned_by_gpos {
+            AutoSpaceAtEnd::GivesNothing
+        } else {
+            AutoSpaceAtEnd::Shrinks
+        }
     }
 
     /// Whether `face` takes its pair kerning from the legacy `kern` table rather than `GPOS`.
@@ -7538,6 +7552,7 @@ fn text_glyph(
         kerning: Length::ZERO,
         auto_space: Length::ZERO,
         trailing_auto_space: Length::ZERO,
+        auto_space_at_end: crate::text::AutoSpaceAtEnd::Shrinks,
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
         split: None,

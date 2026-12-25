@@ -6277,7 +6277,7 @@ mod tests {
     use super::{EdgeGlyphs, RunBuilder, stop_nudge};
     use crate::grid::{Device, Exact};
     use crate::lines::{Piece, Placed};
-    use crate::text::{FaceIndex, SpaceKind};
+    use crate::text::FaceIndex;
 
     /// The letters a to e, a space after each of the widths `widths` in turn (the last one
     /// trailing), each letter 50 wide.
@@ -6885,52 +6885,8 @@ mod tests {
 
     fn test_glyph(ch: char) -> crate::text::Glyph {
         crate::text::Glyph {
-            face: FaceIndex::nth(0),
-            ch,
-            id: 1,
             advance: Length::from_units(100),
-            offset: (Length::ZERO, Length::ZERO),
-            spacing: Length::ZERO,
-            run_spacing: Length::ZERO,
-            kerning: Length::ZERO,
-            auto_space: Length::ZERO,
-            trailing_auto_space: Length::ZERO,
-            cell_lead: Length::ZERO,
-            cell_trail: Length::ZERO,
-            split: None,
-            ea_space_shrink: Length::ZERO,
-            grid_pitch: Length::ZERO,
-            counted: Length::ZERO,
-            fit_difference: Length::ZERO,
-            fit_rounding: 0,
-            fit_face: None,
-            written: None,
-            part: false,
-            label: false,
-            space: SpaceKind::Free,
-            starts_run: false,
-            no_break_space_width: crate::text::NoBreakSpaceWidth::PlainSpace,
-            left_out_before: crate::text::LeftOutBefore::Nothing,
-            direction: crate::text::RunDirection::default(),
-            side: crate::text::FontSide::Open,
-            place: crate::text::TextPlace::default(),
-            sizing: crate::text::LineSizing::ByFace,
-            punctuation_half: crate::text::PunctuationHalf::Open,
-            east_asian_language: None,
-            unit_mirror: None,
-            trailing_italic: crate::text::TrailingItalic::Pending,
-            math_italic: Length::ZERO,
-            run_border: None,
-            fit_text: None,
-            phonetic_guide: crate::text::PhoneticGuide::Outside,
-            equation_text: crate::text::EquationText::Outside,
-            slash_break: crate::text::SlashBreak::None,
-            shaped_break: crate::text::ShapedBreak::None,
-            gap_island: crate::text::GapIsland::None,
-            symbol_source: None,
-            unsticky_ea_face: None,
-            source: crate::text::GlyphSource::Text,
-            horizontal: None,
+            ..crate::text::Glyph::plain(FaceIndex::nth(0), ch)
         }
     }
 

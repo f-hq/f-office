@@ -10,8 +10,8 @@ use crate::props::{DisplayLineAlign, EastAsianLanguage, EastAsianScript};
 use crate::props::{TabKind, TabStop};
 use crate::tabs::Tabs;
 use crate::text::{
-    AUTOMATIC_HYPHEN, EquationText, FaceIndex, Glyph, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
-    OperatorRank, SOFT_HYPHEN, SlashBreak, SpaceKind,
+    AUTOMATIC_HYPHEN, AutoSpaceAtEnd, EquationText, FaceIndex, Glyph, LINE_END_HYPHEN,
+    NON_BREAKING_HYPHEN, OperatorRank, SOFT_HYPHEN, SlashBreak, SpaceKind,
 };
 
 pub(crate) mod joints;
@@ -1847,14 +1847,18 @@ fn compressible_auto_space(g: &Glyph) -> bool {
 /// Summed width of East Asian automatic spaces inside `word`: under [`ShrinkCap::Line`], only
 /// inner automatic spaces before the last non-space piece; under [`ShrinkCap::EachHalf`], all
 /// compressible automatic spaces carried by pieces of `word`, including the trailing gap of its
-/// last non-space piece.
+/// last non-space piece unless that gap gives nothing ([`AutoSpaceAtEnd::GivesNothing`]).
 fn word_auto_space(word: &[Piece], cap: ShrinkCap) -> (Length, usize) {
     let Some(end) = word.iter().rposition(|piece| !is_trailing_space(piece)) else {
         return (Length::ZERO, 0);
     };
+    let end_gives = matches!(
+        word.get(end),
+        Some(Piece::Glyph(g)) if g.auto_space_at_end == AutoSpaceAtEnd::Shrinks
+    );
     let slice = match cap {
-        ShrinkCap::Line => word.get(..end).unwrap_or(&[]),
-        ShrinkCap::EachHalf => word.get(..=end).unwrap_or(&[]),
+        ShrinkCap::EachHalf if end_gives => word.get(..=end).unwrap_or(&[]),
+        ShrinkCap::EachHalf | ShrinkCap::Line => word.get(..end).unwrap_or(&[]),
     };
     slice
         .iter()
@@ -8503,6 +8507,19 @@ mod tests {
         assert_eq!(
             super::word_auto_space(&word, super::ShrinkCap::EachHalf),
             (u(300), 1)
+        );
+        // A GPOS-kerned end keeps its own gap, and the gap inside the word still counts.
+        let kerned = [('1', 200), ('2', 300)].map(|(ch, auto)| {
+            Piece::Glyph(Glyph {
+                advance: u(700 + auto),
+                trailing_auto_space: u(auto),
+                auto_space_at_end: super::AutoSpaceAtEnd::GivesNothing,
+                ..Glyph::plain(FaceIndex::nth(0), ch)
+            })
+        });
+        assert_eq!(
+            super::word_auto_space(&kerned, super::ShrinkCap::EachHalf),
+            (u(200), 1)
         );
     }
 

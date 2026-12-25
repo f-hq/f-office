@@ -2334,6 +2334,7 @@ impl Layout<'_> {
                 a.advance += advance;
                 a.auto_space += extra;
                 a.trailing_auto_space += advance;
+                a.auto_space_at_end = self.shaper.auto_space_at_end(a.face);
             }
         }
     }

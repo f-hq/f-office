@@ -1067,6 +1067,7 @@ impl Glyph {
             kerning: Length::ZERO,
             auto_space: Length::ZERO,
             trailing_auto_space: Length::ZERO,
+            auto_space_at_end: AutoSpaceAtEnd::Shrinks,
             cell_lead: Length::ZERO,
             cell_trail: Length::ZERO,
             split: None,
@@ -1297,6 +1298,18 @@ pub enum NoBreakSpaceWidth {
     OwnGlyph,
 }
 
+/// What the automatic space after the last glyph of a word gives to a line that would end with
+/// the word, when the line shrinks to take it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AutoSpaceAtEnd {
+    /// Up to half of itself, as an automatic space inside the line does.
+    #[default]
+    Shrinks,
+    /// Nothing: the glyph's run is kerned and its face is GPOS-kerned
+    /// (`f_office_fonts::KerningSource::Gpos`).
+    GivesNothing,
+}
+
 /// One measured glyph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
@@ -1336,6 +1349,8 @@ pub struct Glyph {
     /// The East Asian / Latin or digit auto-space (`w:autoSpaceDE` / `w:autoSpaceDN`) added to
     /// `advance` after this glyph, which is dropped when a line ends at this glyph.
     pub trailing_auto_space: Length,
+    /// What `trailing_auto_space` gives to a line that would end at this glyph.
+    pub auto_space_at_end: AutoSpaceAtEnd,
     /// Space-shrink room under pre-mode-15 `compressPunctuation`: `(advance - scaled_size / 4).max(0)`
     /// for shrinkable spaces when active, else zero.
     pub ea_space_shrink: Length,
