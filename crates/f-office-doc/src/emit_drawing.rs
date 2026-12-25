@@ -58,7 +58,7 @@ pub(crate) fn emit_inline_picture(
 }
 
 /// Emits the horizontal rule `rule` of an inline shape as a VML rectangle with `o:hr` in a run
-/// of the properties `rpr`: the shape's size, the rule's share of its room (`o:hrpct`) and place
+/// of the properties `rpr`: the rule's own size, its share of its room (`o:hrpct`) and place
 /// in it (`o:hralign`) where the shape sets them, `o:hrstd` and `o:hrnoshade` where the shape
 /// sets them on, and the shape's fill and line where it sets them, VML's defaults (a white fill
 /// and a black line of 0.75 pt) being those of the shape's properties.

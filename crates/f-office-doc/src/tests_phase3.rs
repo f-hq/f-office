@@ -1382,6 +1382,63 @@ fn floating_rectangle_docx(props: &[(u16, u32)]) -> Result<String, String> {
     floating_drawing_docx(1025, (1440, 1440, 4320, 2880), dgg_info)
 }
 
+/// The `document.xml` of a document whose one paragraph holds an inline shape of the
+/// properties `props` that holds no picture, behind a `PICF` of 468 by 12 pt.
+fn inline_shape_docx(props: &[(u16, u32)]) -> Result<String, String> {
+    let mut picf = build_picf(9360, 240, &[]);
+    picf.truncate(68);
+    picf.extend_from_slice(&build_sp_container(1025, 1, props));
+    let total = i32::try_from(picf.len()).map_err(|e| e.to_string())?;
+    picf[0..4].copy_from_slice(&total.to_le_bytes());
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x01\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = vec![ChpxSpec {
+        rel_start: 0,
+        rel_end: 1,
+        grpprl: chpx_inline_pic(0),
+    }];
+    b.sections = vec![SectionSpec {
+        cp_end: 2,
+        grpprl: Vec::new(),
+    }];
+    b.extra = ExtraStories {
+        data_stream: picf,
+        ..Default::default()
+    };
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    read_part(&docx, "word/document.xml")
+}
+
+#[test]
+fn writes_an_inline_rule_as_a_vml_rule_of_the_size_of_its_own_properties() -> Result<(), String> {
+    // Word's own gray rule: centered and standard, 1.5 pt high, the fill on and the line off.
+    let gray = inline_shape_docx(&[
+        (0x0181, 0x00A0_A0A0),
+        (0x01BF, 0x0010_0010),
+        (0x01FF, 0x0008_0000),
+        (0x0394, 1),
+        (0x0395, 30),
+        (0x03BF, 0x2800_2800),
+    ])?;
+    let want = "style=\"width:0.0000pt;height:1.5000pt\" o:hralign=\"center\" o:hrstd=\"t\" \
+                o:hr=\"t\" fillcolor=\"#A0A0A0\" stroked=\"f\"/></w:pict>";
+    assert!(gray.contains(want), "missing {want} in {gray}");
+
+    // With `pctHR` 0 the width of `dxWidthHR`, and without `dxHeightHR` a height of 0.
+    let written = inline_shape_docx(&[(0x0393, 0), (0x0396, 4000), (0x03BF, 0x1800_1800)])?;
+    let want = "style=\"width:200.0000pt;height:0.0000pt\" o:hrpct=\"0\" o:hrnoshade=\"t\" \
+                o:hr=\"t\"/></w:pict>";
+    assert!(written.contains(want), "missing {want} in {written}");
+
+    // A shape whose fUse bit sets `fHorizRule` off is no rule.
+    let plain = inline_shape_docx(&[(0x0395, 30), (0x03BF, 0x0800_0000)])?;
+    assert!(!plain.contains("o:hr="), "a rule in {plain}");
+    Ok(())
+}
+
 #[test]
 fn casts_the_shadow_of_a_shape_at_its_offsets_in_its_color() -> Result<(), String> {
     let on = (0x023F, 0x0002_0002);
