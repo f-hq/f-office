@@ -29,26 +29,28 @@ enum Measure {
     Band,
 }
 
-/// One adjust value of a preset, filled from the legacy adjust value of its place.
+/// One adjust value of a preset, filled from one legacy adjust value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Guide {
     /// The name of the preset's adjust value (`a:gd/@name`).
     name: &'static str,
+    /// The place of the legacy adjust value that it takes, from 0 for `adjustValue`.
+    place: usize,
     /// The legacy default of the type, on the grid.
     default: i32,
     measure: Measure,
 }
 
-const fn guide(name: &'static str, default: i32, measure: Measure) -> Guide {
+const fn guide(name: &'static str, place: usize, default: i32, measure: Measure) -> Guide {
     Guide {
         name,
+        place,
         default,
         measure,
     }
 }
 
-/// The preset of a legacy shape type and its adjust values, in the order of the legacy adjust
-/// values from `adjustValue`.
+/// The preset of a legacy shape type and its adjust values, in the preset's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LegacyPreset {
     /// The preset's name (`a:prstGeom/@prst`).
@@ -62,38 +64,38 @@ const fn preset(name: &'static str, guides: &'static [Guide]) -> LegacyPreset {
 
 const RECT: LegacyPreset = preset("rect", &[]);
 const CALLOUT_TAIL: &[Guide] = &[
-    guide("adj1", 1350, Measure::Center),
-    guide("adj2", 25_920, Measure::Center),
+    guide("adj1", 0, 1350, Measure::Center),
+    guide("adj2", 1, 25_920, Measure::Center),
 ];
 
 /// The legacy shape types that Word draws as a preset other than a rectangle.
 const PRESETS: &[(u16, LegacyPreset)] = &[
     (
         2,
-        preset("roundRect", &[guide("adj", 3600, Measure::Ratio)]),
+        preset("roundRect", &[guide("adj", 0, 3600, Measure::Ratio)]),
     ),
     (3, preset("ellipse", &[])),
     (4, preset("diamond", &[])),
     (
         5,
-        preset("triangle", &[guide("adj", 10_800, Measure::Ratio)]),
+        preset("triangle", &[guide("adj", 0, 10_800, Measure::Ratio)]),
     ),
     (6, preset("rtTriangle", &[])),
     (
         7,
-        preset("parallelogram", &[guide("adj", 5400, Measure::Ratio)]),
+        preset("parallelogram", &[guide("adj", 0, 5400, Measure::Ratio)]),
     ),
     (
         8,
-        preset("trapezoid", &[guide("adj", 5400, Measure::Ratio)]),
+        preset("trapezoid", &[guide("adj", 0, 5400, Measure::Ratio)]),
     ),
     (
         13,
         preset(
             "rightArrow",
             &[
-                guide("adj2", 16_200, Measure::End),
-                guide("adj1", 5400, Measure::Band),
+                guide("adj1", 1, 5400, Measure::Band),
+                guide("adj2", 0, 16_200, Measure::End),
             ],
         ),
     ),
@@ -108,8 +110,8 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "leftArrow",
             &[
-                guide("adj2", 5400, Measure::Ratio),
-                guide("adj1", 5400, Measure::Band),
+                guide("adj1", 1, 5400, Measure::Band),
+                guide("adj2", 0, 5400, Measure::Ratio),
             ],
         ),
     ),
@@ -118,8 +120,8 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "downArrow",
             &[
-                guide("adj2", 16_200, Measure::End),
-                guide("adj1", 5400, Measure::Band),
+                guide("adj1", 1, 5400, Measure::Band),
+                guide("adj2", 0, 16_200, Measure::End),
             ],
         ),
     ),
@@ -128,8 +130,8 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "leftRightArrow",
             &[
-                guide("adj2", 4320, Measure::Ratio),
-                guide("adj1", 5400, Measure::Band),
+                guide("adj1", 1, 5400, Measure::Band),
+                guide("adj2", 0, 4320, Measure::Ratio),
             ],
         ),
     ),
@@ -138,8 +140,8 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "upDownArrow",
             &[
-                guide("adj1", 5400, Measure::Band),
-                guide("adj2", 4320, Measure::Ratio),
+                guide("adj1", 0, 5400, Measure::Band),
+                guide("adj2", 1, 4320, Measure::Ratio),
             ],
         ),
     ),
@@ -147,19 +149,19 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
     (72, preset("irregularSeal2", &[])),
     (
         85,
-        preset("leftBracket", &[guide("adj", 1800, Measure::Ratio)]),
+        preset("leftBracket", &[guide("adj", 0, 1800, Measure::Ratio)]),
     ),
     (
         86,
-        preset("rightBracket", &[guide("adj", 1800, Measure::Ratio)]),
+        preset("rightBracket", &[guide("adj", 0, 1800, Measure::Ratio)]),
     ),
     (
         87,
         preset(
             "leftBrace",
             &[
-                guide("adj1", 1800, Measure::Ratio),
-                guide("adj2", 10_800, Measure::Ratio),
+                guide("adj1", 0, 1800, Measure::Ratio),
+                guide("adj2", 1, 10_800, Measure::Ratio),
             ],
         ),
     ),
@@ -168,18 +170,18 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
         preset(
             "rightBrace",
             &[
-                guide("adj1", 1800, Measure::Ratio),
-                guide("adj2", 10_800, Measure::Ratio),
+                guide("adj1", 0, 1800, Measure::Ratio),
+                guide("adj2", 1, 10_800, Measure::Ratio),
             ],
         ),
     ),
     (
         97,
-        preset("verticalScroll", &[guide("adj", 2700, Measure::Ratio)]),
+        preset("verticalScroll", &[guide("adj", 0, 2700, Measure::Ratio)]),
     ),
     (
         98,
-        preset("horizontalScroll", &[guide("adj", 2700, Measure::Ratio)]),
+        preset("horizontalScroll", &[guide("adj", 0, 2700, Measure::Ratio)]),
     ),
     (106, preset("cloudCallout", CALLOUT_TAIL)),
     (109, preset("flowChartProcess", &[])),
@@ -211,16 +213,16 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
     (135, preset("flowChartDelay", &[])),
     (
         176,
-        preset("roundRect", &[guide("adj", 2700, Measure::Ratio)]),
+        preset("roundRect", &[guide("adj", 0, 2700, Measure::Ratio)]),
     ),
     (177, preset("flowChartOffpageConnector", &[])),
     (
         185,
-        preset("bracketPair", &[guide("adj", 3600, Measure::Ratio)]),
+        preset("bracketPair", &[guide("adj", 0, 3600, Measure::Ratio)]),
     ),
     (
         186,
-        preset("bracePair", &[guide("adj", 1800, Measure::Ratio)]),
+        preset("bracePair", &[guide("adj", 0, 1800, Measure::Ratio)]),
     ),
 ];
 
@@ -237,10 +239,10 @@ impl LegacyPreset {
     /// The preset's adjust values for a shape whose legacy adjust values are `adjusts`, from
     /// `adjustValue`, as (name, value in 100,000ths of the preset's measure).
     fn adjust_values(self, adjusts: &[Option<i32>]) -> impl Iterator<Item = (&'static str, i64)> {
-        self.guides.iter().enumerate().map(move |(place, guide)| {
+        self.guides.iter().map(move |guide| {
             let legacy = i64::from(
                 adjusts
-                    .get(place)
+                    .get(guide.place)
                     .copied()
                     .flatten()
                     .unwrap_or(guide.default),
@@ -295,8 +297,14 @@ mod tests {
 
     #[test]
     fn a_type_without_a_preset_of_its_own_is_a_rectangle() {
-        assert_eq!(geometry(1, &[]), r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#);
-        assert_eq!(geometry(201, &[]), r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#);
+        assert_eq!(
+            geometry(1, &[]),
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#
+        );
+        assert_eq!(
+            geometry(201, &[]),
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#
+        );
     }
 
     #[test]
@@ -313,7 +321,7 @@ mod tests {
             geometry(13, &[]),
             concat!(
                 r#"<a:prstGeom prst="rightArrow"><a:avLst>"#,
-                r#"<a:gd name="adj2" fmla="val 25000"/><a:gd name="adj1" fmla="val 50000"/>"#,
+                r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 25000"/>"#,
                 "</a:avLst></a:prstGeom>"
             )
         );
@@ -351,7 +359,7 @@ mod tests {
             geometry(13, &[Some(12_000), None]),
             concat!(
                 r#"<a:prstGeom prst="rightArrow"><a:avLst>"#,
-                r#"<a:gd name="adj2" fmla="val 44444"/><a:gd name="adj1" fmla="val 50000"/>"#,
+                r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 44444"/>"#,
                 "</a:avLst></a:prstGeom>"
             )
         );
