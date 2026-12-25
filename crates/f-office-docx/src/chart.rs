@@ -640,6 +640,16 @@ pub enum CategoryRotation {
     Stacked,
 }
 
+/// Which attribute of the `<a:bodyPr>` of the category labels turns them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelTurnedBy {
+    /// Their rotation (`rot`), or none.
+    #[default]
+    Rotation,
+    /// The flow of their text (`vert`).
+    Flow,
+}
+
 /// Order of categories along the category axis (`<c:catAx><c:scaling><c:orientation>`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CategoryOrder {
@@ -732,9 +742,8 @@ pub struct AxisForms {
     pub category_kind: CategoryKind,
     /// Explicit category label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
     pub category_rotation: CategoryRotation,
-    /// Whether the turn of the category labels comes from their flow (`vert` of the
-    /// `<a:bodyPr>`) and not from `rot`.
-    pub category_label_flow: bool,
+    /// What turns the category labels.
+    pub category_turned_by: LabelTurnedBy,
     /// The distance of the category labels from their axis (`c:lblOffset`), in hundredths of the
     /// default distance, or `None` for the default.
     pub category_label_offset: Option<i64>,
@@ -10326,7 +10335,7 @@ fn axis_forms(
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
         category_rotation: category.label_turn.rotation,
-        category_label_flow: category.label_turn.flow,
+        category_turned_by: category.label_turn.by,
         category_label_offset: category.label_offset,
         category_order: if reversed {
             CategoryOrder::Reversed
@@ -10903,17 +10912,17 @@ fn text_rotation(doc: &Document, node: NodeId) -> LabelTurn {
         .child(node, C, "txPr")
         .and_then(|tx| doc.child(tx, A, "bodyPr"));
     let rot = body_attribute(doc, body, "rot").and_then(f_office_drawingml::integer);
-    let (rotation, flow) = match (rot, body_attribute(doc, body, "vert")) {
-        (Some(0), Some("eaVert")) => (CategoryRotation::Stacked, true),
-        (Some(0), Some("vert")) => (CategoryRotation::Downward, true),
-        (Some(0), Some("vert270")) => (CategoryRotation::Vertical, true),
-        (Some(0), _) => (CategoryRotation::Upright, false),
-        (Some(DIAGONAL), _) => (CategoryRotation::Diagonal, false),
-        (Some(VERTICAL), _) => (CategoryRotation::Vertical, false),
-        (Some(QUARTER_TURN), _) => (CategoryRotation::Downward, false),
-        _ => (CategoryRotation::Auto, false),
+    let (rotation, by) = match (rot, body_attribute(doc, body, "vert")) {
+        (Some(0), Some("eaVert")) => (CategoryRotation::Stacked, LabelTurnedBy::Flow),
+        (Some(0), Some("vert")) => (CategoryRotation::Downward, LabelTurnedBy::Flow),
+        (Some(0), Some("vert270")) => (CategoryRotation::Vertical, LabelTurnedBy::Flow),
+        (Some(0), _) => (CategoryRotation::Upright, LabelTurnedBy::Rotation),
+        (Some(DIAGONAL), _) => (CategoryRotation::Diagonal, LabelTurnedBy::Rotation),
+        (Some(VERTICAL), _) => (CategoryRotation::Vertical, LabelTurnedBy::Rotation),
+        (Some(QUARTER_TURN), _) => (CategoryRotation::Downward, LabelTurnedBy::Rotation),
+        _ => (CategoryRotation::Auto, LabelTurnedBy::Rotation),
     };
-    LabelTurn { rotation, flow }
+    LabelTurn { rotation, by }
 }
 
 /// The attribute `name` of the text body `body` (`a:bodyPr`), or `None` without either.
@@ -10926,8 +10935,8 @@ fn body_attribute<'a>(doc: &'a Document, body: Option<NodeId>, name: &str) -> Op
 struct LabelTurn {
     /// The labels' orientation (`c:txPr/a:bodyPr/@rot` and `@vert`).
     rotation: CategoryRotation,
-    /// Whether their flow (`vert`) gives it.
-    flow: bool,
+    /// What gives it.
+    by: LabelTurnedBy,
 }
 
 /// The size of the text of a chart element (`a:defRPr sz` of its `c:txPr`), as written.

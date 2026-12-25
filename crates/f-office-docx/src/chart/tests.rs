@@ -10395,7 +10395,7 @@ fn reads_the_turn_the_flow_and_the_offset_of_category_labels() {
             .axis_forms;
         (
             forms.category_rotation,
-            forms.category_label_flow,
+            forms.category_turned_by == super::LabelTurnedBy::Flow,
             forms.category_label_offset,
         )
     };

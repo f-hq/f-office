@@ -15484,7 +15484,7 @@ fn leaves_room_at_the_right_for_labels_that_their_flow_turns() {
                     .unwrap()
             };
             assert_eq!(overhang(&chart), Length::ZERO);
-            chart.axis_forms.category_label_flow = true;
+            chart.axis_forms.category_turned_by = crate::chart::LabelTurnedBy::Flow;
             assert!(overhang(&chart) > points(25));
         },
     );

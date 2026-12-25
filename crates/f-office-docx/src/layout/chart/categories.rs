@@ -20,7 +20,8 @@ use super::wrap::{
 };
 use super::{LabelLines, category_props};
 use crate::chart::{
-    CategoryCross, CategoryKind, CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace,
+    CategoryCross, CategoryKind, CategoryLevels, CategoryRotation, ChartGroup, Columns,
+    LabelTurnedBy, PlotPlace,
 };
 use crate::layout::Layout;
 use crate::params::{
@@ -833,7 +834,7 @@ impl Layout<'_> {
             return None;
         }
         let widths = self.measured_category_widths(chart, skip)?;
-        let flows = chart.axis_forms.category_label_flow;
+        let flows = chart.axis_forms.category_turned_by == LabelTurnedBy::Flow;
         let (form, upright_widths) = if vertical {
             let widest = widths.iter().copied().max().unwrap_or(Length::ZERO);
             let lengths = if flows { widths } else { Vec::new() };
@@ -908,11 +909,7 @@ impl Layout<'_> {
             return self.flattened_category_labels(chart, levels, (plot, anchor), (color, lines));
         }
         let (layout, drawn) = self.drawn_form(chart, names, (span, frame, anchor), lines)?;
-        let anchor = if above {
-            anchor
-        } else {
-            anchor + self.label_offset_shift(chart)?
-        };
+        let anchor = self.offset_anchor(chart, anchor, above)?;
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {
             let index = i64::try_from(idx).ok()?;
@@ -935,6 +932,15 @@ impl Layout<'_> {
             )?;
         }
         Some(items)
+    }
+
+    /// Where the category labels of `chart` hang from `anchor`: at the distance that the axis
+    /// writes ([`Self::label_offset_shift`]), but at `anchor` itself for labels `above` it.
+    fn offset_anchor(&mut self, chart: &Columns, anchor: Length, above: bool) -> Option<Length> {
+        if above {
+            return Some(anchor);
+        }
+        Some(anchor + self.label_offset_shift(chart)?)
     }
 
     /// Paints flattened multi-level category labels (`<c:noMultiLvlLbl val="1"/>`): each category
@@ -1331,18 +1337,16 @@ impl Layout<'_> {
         let props = category_props(chart, chart.label_size);
         let half = lines.line.div_toward_zero(2);
         let letters = DownwardLetters::of(chart);
-        let base_x = if letters.is_some() {
-            middle - (lines.top - half)
-        } else {
-            middle + lines.top - half
+        let base_x = match letters {
+            Some(_) => middle - (lines.top - half),
+            None => middle + lines.top - half,
         };
         let top = bottom + lines.category_start()?;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
             let shaped = self.category_text(chart, &props, text)?;
             let pre_width = match text.strip_suffix('\u{2026}') {
-                Some(bare) if !bare.is_empty() => self.category_text(chart, &props, bare)?.width(),
-                Some(_) => Length::ZERO,
+                Some(bare) => self.kept_width(chart, &props, bare)?,
                 None => shaped.width(),
             };
             let across = lines
@@ -1367,6 +1371,16 @@ impl Layout<'_> {
             )?;
         }
         Some(items)
+    }
+}
+
+impl Layout<'_> {
+    /// The width of the kept start `bare` of a line that Word cuts short, zero for an empty one.
+    fn kept_width(&mut self, chart: &Columns, props: &RunProps, bare: &str) -> Option<Length> {
+        if bare.is_empty() {
+            return Some(Length::ZERO);
+        }
+        Some(self.category_text(chart, props, bare)?.width())
     }
 }
 
