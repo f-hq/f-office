@@ -1298,12 +1298,14 @@ impl StoryKind {
     }
 
     /// The part of its story that a layout of the story gives the lines that it places: a
-    /// frame and a text box are each a part of their own, numbered by what `number` gives;
-    /// `None` for the kinds whose lines keep their own part.
+    /// frame and a text box are each a part of their own, numbered by what `number` gives, and
+    /// the continuation notice at the foot of an endnote page is a part of the endnotes, as
+    /// their separator is; `None` for the kinds whose lines keep their own part.
     fn part(&self, number: impl FnOnce() -> u32) -> Option<StoryPart> {
         match self {
             Self::Frame { .. } => Some(StoryPart::Frame(number())),
             Self::TextBox { .. } => Some(StoryPart::TextBox(number())),
+            Self::EndnoteContinuationNotice => Some(StoryPart::Endnotes),
             _ => None,
         }
     }
