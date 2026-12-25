@@ -4964,9 +4964,10 @@ quirk!(FloatingOffsetCodes: Offsets, Alignments);
 
 /// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
 /// with `w:tblpX` and no alignment across), whose cells run from left to right, starts its first
-/// cell's text. A table whose cells run from right to left takes the first variant's place on
-/// every variant. From that mode every variant puts the outer edge of the table's left line at
-/// its place and leaves its indent out.
+/// cell's text; under the second variant also a table aligned at the start of its frame. A table
+/// whose cells run from right to left takes the first variant's place on every variant. From
+/// that mode every variant puts the outer edge of the table's left line at its place and leaves
+/// its indent out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingOffsetText {
     /// An indent that the table, its style or the default table style sets, whatever its value,
@@ -4978,7 +4979,8 @@ pub enum FloatingOffsetText {
     IndentSet,
     /// The place plus the table's indent, which counts as 0 where nothing sets it, is an
     /// explicit indent: the first cell's text starts there, and the first grid line lies the
-    /// room of that text left of it.
+    /// room of that text left of it. A table aligned at the start of its frame takes its indent
+    /// from the frame's start in the same way.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -5110,7 +5112,7 @@ pub enum FrameOffsetCodes {
     /// places the frame as `w:xAlign` of that value would.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: derived
     Alignments,
 }
 quirk!(FrameOffsetCodes: Offsets, Alignments);

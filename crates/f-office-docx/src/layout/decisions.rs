@@ -2165,8 +2165,8 @@ impl TableRules {
     /// The alignment across of a floating table that its alignment across `aligned`
     /// (`w:tblpXSpec`) or its offset across `offset` (`w:tblpX`) gives: the alignment, else, where
     /// the target reads an offset of 0, -4, -8, -12 or -16 twips as an alignment
-    /// (`FloatingOffsetCodes::Alignments`), the alignment of that offset. `None` for a table
-    /// placed at an offset.
+    /// (`FloatingOffsetCodes::Alignments`), the alignment of that offset, an absent offset
+    /// counting as 0. `None` for a table placed at an offset.
     pub(in crate::layout) fn across_align(
         self,
         aligned: Option<Align>,
@@ -2175,13 +2175,13 @@ impl TableRules {
         aligned.or_else(|| match self.0.floating_offset_codes {
             FloatingOffsetCodes::Offsets => None,
             // quirk: FloatingOffsetCodes::Alignments (src/quirks.rs)
-            FloatingOffsetCodes::Alignments => offset.and_then(offset_code_align),
+            FloatingOffsetCodes::Alignments => offset_code_align(offset.unwrap_or(Length::ZERO)),
         })
     }
 
-    /// The indent `indent` of a floating table placed at an offset across, before the
-    /// edge-aligned mode, where the target starts the table's first cell's text where an
-    /// explicit indent of the place plus that indent would start it
+    /// The indent `indent` of a floating table placed at an offset across, or aligned at the
+    /// start of its frame, before the edge-aligned mode, where the target starts the table's
+    /// first cell's text where an explicit indent of the place plus that indent would start it
     /// (`FloatingOffsetText::AtPlace`). `None` where a set indent starts that text at the place
     /// and the first grid line lies there without one (`FloatingOffsetText::IndentSet`).
     pub(in crate::layout) fn offset_indent<T>(self, indent: impl FnOnce() -> T) -> Option<T> {

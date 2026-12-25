@@ -1000,8 +1000,19 @@ impl<'t> TableGrid<'t> {
                     slot.margins.left
                 }
             };
+            // A floating table at its frame's start takes its indent there as a table placed
+            // at an offset does, where the target says so.
+            let start_indent = || {
+                floating
+                    .then(|| {
+                        self.table_rules
+                            .offset_indent(|| self.props.indent.unwrap_or(Length::ZERO))
+                    })
+                    .flatten()
+                    .unwrap_or(Length::ZERO)
+            };
             match align {
-                Align::Start | Align::Inside => -fixed(first, false),
+                Align::Start | Align::Inside => start_indent() - fixed(first, false),
                 Align::Center => Length::ZERO,
                 Align::End | Align::Outside => fixed(last, true),
             }

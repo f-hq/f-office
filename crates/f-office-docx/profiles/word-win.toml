@@ -1106,8 +1106,10 @@ value = "LineRoomAdded"
 [quirks.FrameLeft]
 value = "TwipLeft"
 
+# An offset across of 0, -4, -8, -12 or -16 twips aligns a frame left, center, right, inside or
+# outside.
 [quirks.FrameOffsetCodes]
-value = "Offsets"
+value = "Alignments"
 
 # The box of the last paragraph of a frame with a height that its paragraphs do not fill reaches
 # down to the frame's bottom: its bottom line lies on that bottom, and its side lines and fill
