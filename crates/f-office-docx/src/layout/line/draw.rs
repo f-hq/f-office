@@ -255,15 +255,16 @@ impl Layout<'_> {
     /// What `glyph` is for the steps around an equation: a glyph of an equation's math text, a
     /// space of it, or a glyph of other text.
     fn drawn_kind(&self, glyph: &crate::text::Glyph) -> DrawnBefore {
-        let math = self
-            .shaper
-            .faces()
-            .get(glyph.face)
-            .is_some_and(|face| face.math.is_equation());
-        match (math, glyph.ch.is_whitespace()) {
-            (true, true) => DrawnBefore::EquationSpace,
-            (true, false) => DrawnBefore::Equation,
-            (false, _) => DrawnBefore::Text,
+        let math = self.shaper.faces().get(glyph.face).map(|face| face.math);
+        match (
+            math.is_some_and(crate::text::MathFace::is_equation),
+            math.is_some_and(|m| m.outer != crate::props::EquationOuter::Outside),
+            glyph.ch.is_whitespace(),
+        ) {
+            (true, _, true) => DrawnBefore::EquationSpace,
+            (true, _, false) => DrawnBefore::Equation,
+            (false, true, _) => DrawnBefore::NormalMath,
+            (false, false, _) => DrawnBefore::Text,
         }
     }
 
@@ -5234,8 +5235,10 @@ enum DrawnBefore {
     /// No glyph of the line yet.
     #[default]
     Nothing,
-    /// A glyph of text that is not an equation's math text.
+    /// A glyph of text outside an equation.
     Text,
+    /// A glyph of normal text (`m:nor`) inside an equation.
+    NormalMath,
     /// A glyph of an equation's math text that is not a space.
     Equation,
     /// A space of an equation's math text.
