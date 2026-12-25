@@ -8,7 +8,9 @@
 use super::super::{
     Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChange, TrackedChangeKind,
 };
-use super::package::{Applied, all_paragraphs, apply_checked, body, open, word_package};
+use super::package::{
+    Applied, all_paragraphs, apply_checked, body, open, open_accepted, word_package,
+};
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
 
@@ -416,4 +418,28 @@ fn an_inserted_mark_and_the_inserted_text_after_it_make_one_change() {
         Vec::<TrackedChange>::new()
     );
     assert_eq!(texts(&applied), ["old", "new"]);
+}
+
+#[test]
+fn a_change_in_a_paragraph_that_a_deleted_mark_joins_to_the_next_lists_in_the_next() {
+    // In the view with every change accepted, the first paragraph's deleted mark gives its
+    // text to the second paragraph, which holds no change of its own.
+    let body = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Bob"/></w:rPr></w:pPr>"#,
+        r#"<w:r><w:t>a</w:t></w:r>"#,
+        r#"<w:ins w:id="2" w:author="Bob"><w:r><w:t>bc</w:t></w:r></w:ins></w:p>"#,
+        r#"<w:p><w:r><w:t>d</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>e</w:t></w:r></w:p>"#
+    );
+    let source = open_accepted(&word_package(body, |builder| builder));
+    assert_eq!(
+        listed(&source),
+        [(
+            TrackedChangeKind::Insertion,
+            "Bob".to_owned(),
+            "bc".to_owned(),
+            (1, 1),
+            (1, 3)
+        )]
+    );
 }

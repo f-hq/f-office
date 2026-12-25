@@ -6,18 +6,17 @@
 
 use std::ops::Range;
 
-use f_office_opc::{Limits, Package};
+use f_office_opc::Limits;
 
 use super::super::{
     BreakKind, BuiltInStyle, Edit, EditPosition, EditRange, HistoryMode, Refusal, SourceDocument,
 };
 use super::package::{
-    all_paragraphs, apply_checked, apply_checked_by, body, open, part_text, word_package,
+    all_paragraphs, apply_checked, apply_checked_by, body, open, open_accepted, part_text,
+    word_package,
 };
-use crate::revisions::MarkupMode;
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
-use crate::{Options, PreparedDocx};
 
 /// The revision author of the tests' tracked edits.
 const AUTHOR: &str = "Alice";
@@ -633,17 +632,6 @@ fn enter_in_an_empty_list_item_has_no_tracked_form() {
         source.apply(&[edit], None, HistoryMode::New),
         Err(Refusal::UntrackedEdit)
     );
-}
-
-/// The source of the package `bytes` in the view of the text with every change accepted.
-fn open_accepted(bytes: &[u8]) -> SourceDocument {
-    let package = Package::open(bytes, &Limits::default()).unwrap();
-    let mut options = Options::base();
-    options.markup_mode = MarkupMode::NoMarkup;
-    PreparedDocx::open(package, &options)
-        .unwrap()
-        .source_document()
-        .unwrap()
 }
 
 #[test]

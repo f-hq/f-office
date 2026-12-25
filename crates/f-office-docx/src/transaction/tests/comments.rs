@@ -9,7 +9,9 @@ use std::ops::Range;
 use f_office_opc::{Limits, Package};
 
 use super::super::{Edit, EditPosition, EditRange, HistoryMode, Refusal};
-use super::package::{all_paragraphs, apply_checked_by, body, open, part_text, word_package};
+use super::package::{
+    all_paragraphs, apply_checked_by, body, open, open_accepted, part_text, word_package,
+};
 use crate::comments::CommentInfo;
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
@@ -349,4 +351,36 @@ fn the_marks_of_a_comment_between_paragraphs_take_the_paragraphs_beside_them() {
         (paragraphs[0], 0)
     );
     assert_eq!((range.end.paragraph, range.end.offset), (paragraphs[1], 3));
+}
+
+#[test]
+fn the_marks_of_a_comment_in_a_paragraph_that_a_deleted_mark_joins_to_the_next_take_the_next() {
+    // In the view with every change accepted, the first paragraph's deleted mark gives its
+    // text and the comment's marks to the second paragraph, which holds no mark of its own.
+    let original = word_package(
+        concat!(
+            r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Bob"/></w:rPr></w:pPr>"#,
+            r#"<w:commentRangeStart w:id="5"/><w:r><w:t>ab</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="5"/></w:p>"#,
+            r#"<w:p><w:r><w:t>c</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>d</w:t></w:r></w:p>"#,
+        ),
+        |builder| {
+            builder.word_part(
+                "rIdComments",
+                "comments",
+                "comments.xml",
+                "comments",
+                r#"<w:comment w:id="5" w:author="Bob"><w:p><w:r><w:t>Old</w:t></w:r></w:p></w:comment>"#,
+            )
+        },
+    );
+    let source = open_accepted(&original);
+    let range = source.comment_threads()[0].range.unwrap();
+    let paragraphs = all_paragraphs(&source);
+    assert_eq!(
+        (range.start.paragraph, range.start.offset),
+        (paragraphs[1], 0)
+    );
+    assert_eq!((range.end.paragraph, range.end.offset), (paragraphs[1], 2));
 }

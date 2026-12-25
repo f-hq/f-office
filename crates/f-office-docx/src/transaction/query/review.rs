@@ -120,6 +120,11 @@ impl MarkKind {
         (Self::Reference, "commentReference"),
     ];
 
+    /// Whether `local` is the local name of the element of a mark of a comment.
+    fn is_name(local: &str) -> bool {
+        Self::NAMES.iter().any(|(_, name)| *name == local)
+    }
+
     /// The side of its place that a mark of this kind holds to: the start of a range holds to
     /// the text after it, and the other marks to the text before them.
     const fn affinity(self) -> Affinity {
@@ -256,13 +261,28 @@ impl SourceDocument {
     /// The tracked changes of the body in reading order: of its text, of the elements in its
     /// text and of its paragraphs' marks, and the changes of the properties of its runs, as far
     /// as the text of the source's markup mode shows them, which shows every change in
-    /// `MarkupMode::AllMarkup`.
+    /// `MarkupMode::AllMarkup`. A body without an element of a change costs one walk of its
+    /// nodes, and the list reads the text of a paragraph only when the paragraph holds such an
+    /// element.
     #[must_use]
     pub fn tracked_changes(&self) -> Vec<TrackedChange> {
         let part = &self.main;
+        if !self
+            .body()
+            .is_some_and(|body| holds_element(part, &[body], is_change))
+        {
+            return Vec::new();
+        }
         let paragraphs = self.paragraphs();
         let mut changes: Vec<TrackedChange> = Vec::new();
         for (index, paragraph) in paragraphs.iter().enumerate() {
+            if !holds_element(
+                part,
+                &segments(part, *paragraph, self.markup_mode),
+                is_change,
+            ) {
+                continue;
+            }
             let Ok(map) = text_map(part, *paragraph, self.markup_mode) else {
                 continue;
             };
@@ -353,13 +373,17 @@ impl SourceDocument {
     }
 
     /// The range of each comment of the main part by its ID: from the start of its range to
-    /// its end, or a caret at its reference for a comment without a range.
+    /// its end, or a caret at its reference for a comment without a range. It reads the text
+    /// of a paragraph only when the paragraph holds a mark of a comment.
     fn comment_ranges(&self) -> HashMap<String, EditRange> {
         let paragraphs = self.paragraphs();
         let mut marks = Marks::default();
         for paragraph in &paragraphs {
+            let segments = segments(&self.main, *paragraph, self.markup_mode);
+            if !holds_element(&self.main, &segments, MarkKind::is_name) {
+                continue;
+            }
             if let Ok(map) = text_map(&self.main, *paragraph, self.markup_mode) {
-                let segments = segments(&self.main, *paragraph, self.markup_mode);
                 comment_marks(&self.main, &segments, &map, &mut marks);
             }
         }
@@ -418,6 +442,30 @@ impl SourceDocument {
             }
         }
     }
+}
+
+/// Whether an element of WordprocessingML within the nodes `roots`, such as the body or the
+/// paragraphs whose text a paragraph reads, has a local name that `wanted` takes. The walk reads
+/// the names of the nodes only, which costs far less than their text.
+fn holds_element(part: &XmlPart, roots: &[NodeKey], wanted: fn(&str) -> bool) -> bool {
+    let mut stack = roots.to_vec();
+    while let Some(node) = stack.pop() {
+        let Some(name) = part.name(node) else {
+            continue;
+        };
+        if name.namespace == Some(W) && wanted(name.local) {
+            return true;
+        }
+        stack.extend(part.children(node));
+    }
+    false
+}
+
+/// Whether `local` is the local name of an element that the list of tracked changes reads: a
+/// change of text, of an element in the text or of a paragraph's mark, or the change of the
+/// properties of a run.
+fn is_change(local: &str) -> bool {
+    local == "rPrChange" || REVISIONS.iter().any(|(name, _)| *name == local)
 }
 
 /// The kind and the comment's ID of `node` when it is a mark of a comment in the main part.
