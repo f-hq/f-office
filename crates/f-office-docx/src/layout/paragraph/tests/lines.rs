@@ -2841,6 +2841,26 @@ fn fit_text_groups_by_id_overrides_spacing_and_stays_atomic() {
 }
 
 #[test]
+fn fit_text_counts_negative_spacing_and_refits_a_stale_fit() {
+    let pt = |v: i64| v * 25_400;
+
+    // Negative w:spacing on the last run counts: 4*5 + 3*3 - 3 = 26 pt == w:val="520" -> preserved.
+    let negative = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:spacing w:val="60"/><w:fitText w:val="520" w:id="22"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:spacing w:val="-60"/><w:fitText w:val="520" w:id="22"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(negative[1].1 - negative[0].1, pt(8));
+    assert_eq!(negative[4].1 - negative[0].1, pt(26));
+
+    // Only the last character is spaced and the span misses its width (4*4 + 3 = 19 pt against
+    // 10 pt): w:w and w:spacing are dropped, and the 20 pt of the unscaled glyphs scale to 50%.
+    let stale = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:w w:val="80"/><w:fitText w:val="200" w:id="23"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="60"/><w:fitText w:val="200" w:id="23"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(stale[1].1 - stale[0].1, pt(5) / 2);
+    assert_eq!(stale[4].1 - stale[0].1, pt(10));
+}
+
+#[test]
 fn fit_text_preserves_prefitted_scale_spacing_and_stops_at_tab() {
     let pt = |v: i64| v * 25_400;
 

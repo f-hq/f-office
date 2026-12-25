@@ -253,6 +253,7 @@ fn fit_span(
         })
         .collect();
     let mut has_pos_spacing = false;
+    let mut inner_pos_spacing = false;
     let mut has_neg_spacing = false;
     let mut has_compress_scale = false;
     for &(i, _) in &glyphs {
@@ -264,6 +265,7 @@ fn fit_span(
         };
         if let Some(sp) = entry.original_spacing {
             has_pos_spacing |= sp > Length::ZERO;
+            inner_pos_spacing |= sp > Length::ZERO && i != last_idx;
             has_neg_spacing |= sp < Length::ZERO;
         }
         has_compress_scale |= entry.original_scale.is_some_and(|p| p < PERCENT);
@@ -281,6 +283,19 @@ fn fit_span(
         mark_span_pieces(pieces, span, group_id);
         return;
     }
+    // A span that is fitted again leaves out positive spacing that only its last character has.
+    let prefit = if has_pos_spacing && !inner_pos_spacing {
+        span_natural_width(
+            shaper,
+            pieces,
+            &glyphs,
+            (last_idx, last_ext_auto),
+            fit_runs,
+            false,
+        )
+    } else {
+        prefit
+    };
     let tail_only_residual = has_compress_scale && has_neg_spacing;
     let natural = if tail_only_residual || (has_compress_scale && prefit < span.target) {
         span_current_width(pieces, &glyphs, last_idx, last_ext_auto)
