@@ -1581,9 +1581,8 @@ impl SingleLine {
         if !matches!(self.wp_line, WpLine::Off) && !m.east_asian {
             size + wp_extra
         } else {
-            let em = i64::from(m.units_per_em.max(1)) * f_office_units::scale::PERCENT;
-            let units = self.of_metrics(m) * f_office_units::scale::PERCENT
-                + 2 * self.east_asian_room_hundredths(m);
+            let em = i64::from(m.units_per_em.max(1));
+            let units = self.of_metrics(m) + 2 * self.east_asian_room(m);
             Length::from_units(f_office_units::div_round(units * size.units(), em)) + wp_extra
         }
     }
@@ -1600,11 +1599,8 @@ impl SingleLine {
             let scaled = size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % Length::UNITS_PER_POINT == 0).then_some(scaled / Length::UNITS_PER_POINT)?
         } else {
-            let per_part = i64::from(m.units_per_em)
-                * Length::UNITS_PER_POINT
-                * f_office_units::scale::PERCENT;
-            let scaled = (self.of_metrics(m) * f_office_units::scale::PERCENT
-                + 2 * self.east_asian_room_hundredths(m))
+            let per_part = i64::from(m.units_per_em) * Length::UNITS_PER_POINT;
+            let scaled = (self.of_metrics(m) + 2 * self.east_asian_room(m))
                 * size.units()
                 * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % per_part == 0).then_some(scaled / per_part)?
@@ -1657,17 +1653,6 @@ impl SingleLine {
     /// back to `m.units_per_em` when a stand-in uses a finer em grid), and 0 for another font.
     pub(crate) fn east_asian_room(self, m: &FaceMetrics) -> i64 {
         Self::east_asian_room_of(m, self.of_metrics(m))
-    }
-
-    /// The room that the line of a font of the metrics `m` gets above and below its text, in
-    /// hundredths of a font unit: [`crate::params::EAST_ASIAN_LINE_EXTRA`] of its single line
-    /// each for a font made for East Asian text, not rounded, and 0 for another font.
-    pub(crate) fn east_asian_room_hundredths(self, m: &FaceMetrics) -> i64 {
-        if m.east_asian {
-            self.of_metrics(m) * crate::params::EAST_ASIAN_LINE_EXTRA
-        } else {
-            0
-        }
     }
 
     /// The room that a line of `own_line` font units of a font of the metrics `m` gets above

@@ -690,10 +690,8 @@ impl Face {
     /// The part of the line below the baseline: the face's descent, at the line size.
     #[must_use]
     pub fn descent(&self) -> Length {
-        let em = i64::from(self.metrics.units_per_em.max(1)) * f_office_units::scale::PERCENT;
-        let descent = i64::from(self.metrics.descent) * f_office_units::scale::PERCENT
-            + self.single_line.east_asian_room_hundredths(&self.metrics);
-        Length::from_units(div_round(descent * self.line_size.units(), em))
+        let descent = i64::from(self.metrics.descent) + self.east_asian_extra();
+        self.scale_to(descent, self.line_size)
     }
 
     /// The font's single line in font units, by the target's rule ([`SingleLine::of_metrics`]).
@@ -822,19 +820,15 @@ impl Face {
             return None;
         }
         let per_part = i64::from(self.metrics.units_per_em) * Length::UNITS_PER_POINT;
-        let parts_hundredths = |hundredths: i64| {
+        let parts = |font_units: i64| {
             let scaled =
-                hundredths * self.line_size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
-            let per_part = per_part * f_office_units::scale::PERCENT;
+                font_units * self.line_size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
             (scaled % per_part == 0).then_some(scaled / per_part)
         };
         let line = self
             .single_line
             .whole_line_parts(&self.metrics, self.line_size)?;
-        let descent = parts_hundredths(
-            i64::from(self.metrics.descent) * f_office_units::scale::PERCENT
-                + self.single_line.east_asian_room_hundredths(&self.metrics),
-        )?;
+        let descent = parts(i64::from(self.metrics.descent) + self.east_asian_extra())?;
         Some((line - descent, descent))
     }
 
