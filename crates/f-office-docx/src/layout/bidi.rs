@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use f_office_units::Length;
 use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, bidi_class};
 
+use crate::character_class::CharacterClass;
 use crate::lines::{Line, Piece, is_trailing_space, right_to_left, run_glyph, run_rtl};
 use crate::params::BRACKET_PAIR_DEPTH;
 use crate::props::BidiLanguageClass;
@@ -116,23 +117,84 @@ fn numeric(class: BidiClass) -> bool {
     )
 }
 
-/// Whether each piece lies inside an explicit `<w:dir>` / `<w:bdo>` control span.
-fn explicit_bidi(placed: &[crate::lines::Placed]) -> Vec<bool> {
-    let mut depth = 0usize;
-    placed
-        .iter()
-        .map(|p| match p.piece {
-            Piece::Bidi(crate::body::BidiControl::Pdf) => {
-                depth = depth.saturating_sub(1);
-                true
+/// Per-piece explicit `<w:dir>` / `<w:bdo>` span state along a line.
+struct ExplicitSpans {
+    in_explicit: Vec<bool>,
+    in_override: Vec<bool>,
+    in_dir_rtl: Vec<bool>,
+    emit: Vec<Option<char>>,
+    unclosed_rtl: bool,
+}
+
+impl ExplicitSpans {
+    fn empty(len: usize) -> Self {
+        Self {
+            in_explicit: vec![false; len],
+            in_override: vec![false; len],
+            in_dir_rtl: vec![false; len],
+            emit: vec![None; len],
+            unclosed_rtl: false,
+        }
+    }
+}
+
+/// Computes explicit `<w:dir>` / `<w:bdo>` span flags for each piece of a line.
+/// Inside a right-to-left paragraph (`para_rtl`), `<w:bdo w:val="rtl">` is ignored to match Word.
+fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSpans {
+    use crate::body::BidiControl;
+    let mut stack: Vec<Option<BidiControl>> = Vec::new();
+    let mut in_explicit = Vec::with_capacity(placed.len());
+    let mut in_override = Vec::with_capacity(placed.len());
+    let mut in_dir_rtl = Vec::with_capacity(placed.len());
+    let mut emit = Vec::with_capacity(placed.len());
+    for p in placed {
+        match p.piece {
+            Piece::Bidi(BidiControl::Pdf) => {
+                let popped = stack.pop().flatten();
+                emit.push(popped.map(|_| BidiControl::Pdf.ch()));
+                in_explicit.push(popped.is_some());
+                in_override.push(matches!(
+                    popped,
+                    Some(BidiControl::Lro | BidiControl::Rlo)
+                ));
+                in_dir_rtl.push(false);
             }
-            Piece::Bidi(_) => {
-                depth += 1;
-                true
+            Piece::Bidi(ctrl) => {
+                let active = if para_rtl && ctrl == BidiControl::Rlo {
+                    None
+                } else {
+                    Some(ctrl)
+                };
+                stack.push(active);
+                emit.push(active.map(BidiControl::ch));
+                in_explicit.push(active.is_some());
+                in_override.push(matches!(
+                    active,
+                    Some(BidiControl::Lro | BidiControl::Rlo)
+                ));
+                in_dir_rtl.push(active == Some(BidiControl::Rle));
             }
-            _ => depth > 0,
-        })
-        .collect()
+            _ => {
+                let top = stack.iter().rev().flatten().next().copied();
+                emit.push(None);
+                in_explicit.push(top.is_some());
+                in_override.push(matches!(top, Some(BidiControl::Lro | BidiControl::Rlo)));
+                in_dir_rtl.push(top == Some(BidiControl::Rle));
+            }
+        }
+    }
+    let unclosed_rtl = !matches!(placed.first().map(|p| p.piece), Some(Piece::Bidi(_)))
+        && matches!(
+            stack.iter().rev().flatten().next().copied(),
+            Some(BidiControl::Rle | BidiControl::Rlo)
+        );
+    ExplicitSpans {
+        in_explicit,
+        in_override,
+        in_dir_rtl,
+        emit,
+        unclosed_rtl,
+    }
 }
 
 /// The stand-in of each piece of a line: the direction that a character without one of its
@@ -388,27 +450,29 @@ fn ordering(
     all: &[crate::lines::Placed],
     rtl: bool,
     units: &[bool],
-    explicit: &[bool],
+    explicit: &ExplicitSpans,
     followed_by_rtl: bool,
 ) -> (String, Vec<Option<usize>>) {
-    let stands = stands(all, units, explicit);
+    let stands = stands(all, units, &explicit.in_explicit);
     let mut text = String::new();
     let mut pieces = Vec::with_capacity(all.len() + usize::from(followed_by_rtl));
     let mut before: Option<(&Piece, Stand)> = None;
     let mut arabic = false;
     let mut unit_open = false;
     for (index, (placed, &stand)) in all.iter().zip(&stands).enumerate() {
-        if let Piece::Bidi(ctrl) = placed.piece {
-            if rtl && unit_open {
-                text.push('\u{202C}');
+        if matches!(placed.piece, Piece::Bidi(_)) {
+            if let Some(ch) = explicit.emit.get(index).copied().flatten() {
+                if rtl && unit_open {
+                    text.push('\u{202C}');
+                    pieces.push(None);
+                    unit_open = false;
+                }
+                text.push(ch);
                 pieces.push(None);
-                unit_open = false;
             }
-            text.push(ctrl.ch());
-            pieces.push(None);
             continue;
         }
-        let in_explicit = explicit.get(index).copied().unwrap_or(false);
+        let in_explicit = explicit.in_explicit.get(index).copied().unwrap_or(false);
         let here = (&placed.piece, stand);
         if !in_explicit && before.is_some_and(|before| parted(before, here)) {
             text.push(right_mark(arabic));
@@ -437,8 +501,19 @@ fn ordering(
             pieces.push(None);
             arabic = true;
         }
-        let ch = stand.char_of(&placed.piece, arabic);
-        arabic = arabic_after(arabic, ch);
+        let raw_ch = stand.char_of(&placed.piece, arabic);
+        // Word treats East Asian strong-LTR characters inside `<w:dir w:val="rtl">` as Arabic
+        // number class (`AN`), keeping each word/run together while reordering chunks RTL.
+        let ch = if explicit.in_dir_rtl.get(index).copied().unwrap_or(false)
+            && stand == Stand::Own
+            && CharacterClass::EastAsianFont.contains(raw_ch)
+            && bidi_class(raw_ch) == BidiClass::L
+        {
+            '\u{0660}'
+        } else {
+            raw_ch
+        };
+        arabic = arabic_after(arabic, raw_ch);
         text.push(ch);
         pieces.push(Some(index));
         before = Some(here);
@@ -487,9 +562,16 @@ pub(super) fn visual(line: &Line, rtl: bool, units: bool) -> Visual<'_> {
     let orig_len = line.placed.len();
     let orig_written = line.written();
     let end_spaces = if rtl { trailing_spaces(line) } else { 0 };
+    let unclosed_rtl = !rtl
+        && line.placed.iter().any(|p| matches!(p.piece, Piece::Bidi(_)))
+        && explicit_spans(&line.placed, false).unclosed_rtl;
     let (line, right_to_left, levels, order) = reorder(line, rtl, units);
     let stripped = orig_len.saturating_sub(line.placed.len());
-    let written = orig_written.saturating_sub(stripped);
+    let written = if unclosed_rtl {
+        line.placed.len()
+    } else {
+        orig_written.saturating_sub(stripped)
+    };
     Visual {
         line,
         right_to_left,
@@ -572,7 +654,7 @@ pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool)
     } else {
         vec![false; line.placed.len()]
     };
-    let explicit = explicit_bidi(&line.placed);
+    let explicit = explicit_spans(&line.placed, false);
     let (text, stood) = ordering(&line.placed, false, &units, &explicit, true);
     let info = BidiInfo::new(&text, Some(Level::ltr()));
     let Some(paragraph) = info.paragraphs.first() else {
@@ -608,10 +690,10 @@ pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool)
 fn unit_mirrors(
     pieces: &[crate::lines::Placed],
     units: &[bool],
-    explicit: &[bool],
+    in_override: &[bool],
     visual: &[(usize, bool)],
 ) -> Vec<bool> {
-    if !units.contains(&true) && !explicit.contains(&true) {
+    if !units.contains(&true) && !in_override.contains(&true) {
         return Vec::new();
     }
     let mut mirrors = vec![false; pieces.len()];
@@ -623,7 +705,7 @@ fn unit_mirrors(
         if let Some(mirror) = mirrors.get_mut(index) {
             *mirror = rtl
                 && bracket
-                && (units.get(index) == Some(&true) || explicit.get(index) == Some(&true));
+                && (units.get(index) == Some(&true) || in_override.get(index) == Some(&true));
         }
     }
     mirrors
@@ -676,13 +758,23 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     if !rtl && !line.placed.iter().any(|p| turns(&p.piece)) {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());
     }
-    let trailing = trailing_spaces(line);
+    let full_explicit = if has_bidi {
+        Some(explicit_spans(&line.placed, rtl))
+    } else {
+        None
+    };
+    let unclosed_rtl = !rtl && full_explicit.as_ref().is_some_and(|e| e.unclosed_rtl);
+    let trailing = if unclosed_rtl {
+        0
+    } else {
+        trailing_spaces(line)
+    };
     let content = line.placed.len() - trailing;
     let pieces = line.placed.get(..content).unwrap_or_default();
     let explicit = if has_bidi {
-        explicit_bidi(pieces)
+        explicit_spans(pieces, rtl)
     } else {
-        vec![false; pieces.len()]
+        ExplicitSpans::empty(pieces.len())
     };
     let units = if units {
         left_units(pieces)
@@ -691,7 +783,13 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     };
     // A character without a direction of its own takes one from its run, in a paragraph of
     // either direction.
-    let (text, stood) = ordering(pieces, rtl, &units, &explicit, !rtl && line.wraps_into_rtl_letter);
+    let (text, stood) = ordering(
+        pieces,
+        rtl,
+        &units,
+        &explicit,
+        (!rtl && line.wraps_into_rtl_letter) || unclosed_rtl,
+    );
     let base = if rtl { Level::rtl() } else { Level::ltr() };
     let info = BidiInfo::new(&text, Some(base));
     let Some(paragraph) = info.paragraphs.first() else {
@@ -721,7 +819,7 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
         .iter()
         .map(|&(piece, level)| (piece, level % 2 == 1))
         .collect();
-    let mirrors = unit_mirrors(pieces, &units, &explicit, &visual_rtl);
+    let mirrors = unit_mirrors(pieces, &units, &explicit.in_override, &visual_rtl);
     if !has_bidi && order.iter().enumerate().all(|(i, &j)| i == j) {
         if !mirrors.contains(&true) {
             return (Cow::Borrowed(line), directions, visual_levels, Vec::new());
@@ -791,7 +889,7 @@ mod tests {
             placed,
             true,
             &vec![false; placed.len()],
-            &vec![false; placed.len()],
+            &super::ExplicitSpans::empty(placed.len()),
             false,
         )
         .0
@@ -1417,5 +1515,172 @@ mod tests {
         let vis_inner = visual(&inner_rtl, false, false);
         assert_eq!(shown(&vis_inner.line), format!(" {D1}ef{D2} "));
         assert_eq!((vis_inner.written, vis_inner.line.written()), (8, 7));
+    }
+
+    fn bidi_line(parts: &[Result<crate::body::BidiControl, &str>]) -> Line {
+        use crate::text::{MirroredGlyph, RunDirection};
+        let mut placed = Vec::new();
+        let mut x = Length::ZERO;
+        let step = Length::from_points(1).unwrap();
+        for part in parts {
+            match part {
+                Ok(ctrl) => placed.push(Placed {
+                    piece: Piece::Bidi(*ctrl),
+                    x,
+                    advance: Length::ZERO,
+                    leader: None,
+                    tab: None,
+                }),
+                Err(text) => {
+                    for mut p in line(text).placed {
+                        if let Piece::Glyph(glyph) = &mut p.piece {
+                            glyph.direction = RunDirection::of(false, None);
+                            glyph.unit_mirror = match glyph.ch {
+                                '(' => Some(')'),
+                                ')' => Some('('),
+                                '[' => Some(']'),
+                                ']' => Some('['),
+                                '{' => Some('}'),
+                                '}' => Some('{'),
+                                '<' => Some('>'),
+                                '>' => Some('<'),
+                                _ => None,
+                            }
+                            .map(|mirrored| MirroredGlyph {
+                                id: 1,
+                                ch: mirrored,
+                            });
+                        }
+                        p.x = x;
+                        p.advance = step;
+                        x += step;
+                        placed.push(p);
+                    }
+                }
+            }
+        }
+        Line {
+            placed,
+            ..Line::default()
+        }
+    }
+
+    #[test]
+    fn reorders_explicit_dir_and_bdo_and_strips_control_pieces() {
+        use crate::body::BidiControl::{Pdf, Rle, Rlo};
+        // Mixed LTR and explicit RLE/RLO bidi pattern.
+        let l = bidi_line(&[
+            Err("Start LTR "),
+            Ok(Rle),
+            Err("embedded 123 (test) text"),
+            Ok(Pdf),
+            Err(" and BDO override: "),
+            Ok(Rlo),
+            Err("ABCDEF 1234"),
+            Ok(Pdf),
+            Err(" end."),
+        ]);
+        let vis = visual(&l, false, true);
+        assert_eq!(
+            shown(&vis.line),
+            "Start LTR embedded 123 (test) text and BDO override: 4321 FEDCBA end."
+        );
+        assert!(
+            !vis.line
+                .placed
+                .iter()
+                .any(|p| matches!(p.piece, Piece::Bidi(_)))
+        );
+        assert_eq!(vis.written, vis.line.placed.len());
+    }
+
+    #[test]
+    fn mirrors_brackets_only_in_bdo_not_dir() {
+        use crate::body::BidiControl::{Pdf, Rle, Rlo};
+        let in_dir = bidi_line(&[Err("A "), Ok(Rle), Err("<d>"), Ok(Pdf), Err(" Z")]);
+        assert_eq!(shown(&visual(&in_dir, false, true).line), "A >d< Z");
+
+        let in_bdo = bidi_line(&[Err("A "), Ok(Rlo), Err("<d>"), Ok(Pdf), Err(" Z")]);
+        assert_eq!(shown(&visual(&in_bdo, false, true).line), "A <d> Z");
+
+        let gt_dir = bidi_line(&[Ok(Rle), Err(">"), Ok(Pdf)]);
+        assert_eq!(shown(&visual(&gt_dir, false, true).line), ">");
+
+        let gt_bdo = bidi_line(&[Ok(Rlo), Err(">"), Ok(Pdf)]);
+        assert_eq!(shown(&visual(&gt_bdo, false, true).line), "<");
+    }
+
+    #[test]
+    fn treats_east_asian_as_arabic_number_inside_dir_rtl() {
+        use crate::body::BidiControl::{Pdf, Rle};
+        let words = bidi_line(&[Ok(Rle), Err("\u{4E2D}\u{6587} \u{82F1}\u{6587}"), Ok(Pdf)]);
+        assert_eq!(
+            shown(&visual(&words, false, true).line),
+            "\u{82F1}\u{6587} \u{4E2D}\u{6587}"
+        );
+
+        let mixed = bidi_line(&[
+            Ok(Rle),
+            Err("\u{4E2D}\u{6587} 123 (\u{6D4B}\u{8BD5})"),
+            Ok(Pdf),
+        ]);
+        assert_eq!(
+            shown(&visual(&mixed, false, true).line),
+            ")\u{6D4B}\u{8BD5}( 123 \u{4E2D}\u{6587}"
+        );
+
+        let punc = bidi_line(&[
+            Ok(Rle),
+            Err("\u{4E2D}\u{6587}\u{FF0C}\u{6D4B}\u{8BD5}\u{3002}"),
+            Ok(Pdf),
+        ]);
+        assert_eq!(
+            shown(&visual(&punc, false, true).line),
+            "\u{3002}\u{4E2D}\u{6587}\u{FF0C}\u{6D4B}\u{8BD5}"
+        );
+    }
+
+    #[test]
+    fn ignores_bdo_rtl_inside_rtl_paragraph_but_keeps_bdo_ltr() {
+        use crate::body::BidiControl::{Lro, Pdf, Rlo};
+        let bdo_rtl = bidi_line(&[
+            Err("A "),
+            Ok(Rlo),
+            Err("abc 123 (x) def"),
+            Ok(Pdf),
+            Err(" Z"),
+        ]);
+        assert_eq!(
+            shown(&visual(&bdo_rtl, true, true).line),
+            "A abc 123 (x) def Z"
+        );
+
+        let bdo_ltr = bidi_line(&[
+            Err("A "),
+            Ok(Lro),
+            Err("\u{05E9}\u{05DC}\u{05D5}\u{05DD} 123"),
+            Ok(Pdf),
+            Err(" Z"),
+        ]);
+        assert_eq!(
+            shown(&visual(&bdo_ltr, true, true).line),
+            "A \u{05E9}\u{05DC}\u{05D5}\u{05DD} 123 Z"
+        );
+    }
+
+    #[test]
+    fn keeps_unclosed_rtl_wrap_space_only_when_span_started_after_content() {
+        use crate::body::BidiControl::Rlo;
+        // Line 1: span opens after "[W] ", so the break space moves to the visual left of the span.
+        let line1 = bidi_line(&[Err("[W] "), Ok(Rlo), Err("AB CD ")]);
+        let vis1 = visual(&line1, false, true);
+        assert_eq!(shown(&vis1.line), "[W]  DC BA");
+        assert_eq!(vis1.written, vis1.line.placed.len());
+
+        // Line 2: carried Rlo starts at index 0, so the trailing space stays unkept at visual end.
+        let line2 = bidi_line(&[Ok(Rlo), Err("EF GH ")]);
+        let vis2 = visual(&line2, false, true);
+        assert_eq!(shown(&vis2.line), "HG FE ");
+        assert_eq!(vis2.written, 5);
     }
 }
