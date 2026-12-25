@@ -830,6 +830,10 @@ impl Layout<'_> {
                 runs.push(ChartTextRun {
                     font: face.font,
                     size,
+                    cell: TextHeights {
+                        top: face.win_top(),
+                        descent: face.win_descent(),
+                    },
                     glyphs: Vec::new(),
                     advances: Vec::new(),
                 });
@@ -2014,6 +2018,8 @@ pub(super) struct ChartTextRun {
     pub(super) font: FontId,
     /// The size that the run is drawn at, on the device.
     pub(super) size: Length,
+    /// The face's win top and win descent at the size in the markup.
+    pub(super) cell: TextHeights,
     /// Each glyph and the characters it draws: its own, and those of the parts of a ligature
     /// after it.
     pub(super) glyphs: Vec<(u32, String)>,

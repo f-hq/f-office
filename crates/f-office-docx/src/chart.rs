@@ -631,8 +631,13 @@ pub enum CategoryRotation {
     Upright,
     /// 45 degrees counterclockwise (`rot="-2700000"`).
     Diagonal,
-    /// 90 degrees counterclockwise (`rot="-5400000"`).
+    /// 90 degrees counterclockwise (`rot="-5400000"`, or `rot="0"` with `vert="vert270"`).
     Vertical,
+    /// 90 degrees clockwise (`rot="5400000"`, or `rot="0"` with `vert="vert"`).
+    Downward,
+    /// 90 degrees clockwise with the East Asian letters upright (`rot="0"` with
+    /// `vert="eaVert"`).
+    Stacked,
 }
 
 /// Order of categories along the category axis (`<c:catAx><c:scaling><c:orientation>`).
@@ -727,6 +732,9 @@ pub struct AxisForms {
     pub category_kind: CategoryKind,
     /// Explicit category label orientation from `<c:catAx><c:txPr><a:bodyPr rot="..."/>`.
     pub category_rotation: CategoryRotation,
+    /// The distance of the category labels from their axis (`c:lblOffset`), in hundredths of the
+    /// default distance, or `None` for the default.
+    pub category_label_offset: Option<i64>,
     /// Category axis ordering (`Normal` for `minMax`, `Reversed` for `maxMin`).
     pub category_order: CategoryOrder,
     /// Category alignment at the plot area's start and end edges (`<c:valAx><c:crossBetween>`).
@@ -5697,6 +5705,8 @@ struct Axis {
     label_skip: Option<u32>,
     /// Explicit label rotation (`c:txPr/a:bodyPr/@rot`).
     label_rotation: CategoryRotation,
+    /// The distance of its labels from the axis (`c:lblOffset`), from 0 to 1000.
+    label_offset: Option<i64>,
     /// The size of its labels, as [`text_size`] reads it.
     label_size: Option<Length>,
     /// The font of its labels, as [`text_font`] reads it.
@@ -7651,6 +7661,8 @@ impl Axis {
                 .and_then(|v| u32::try_from(v).ok())
                 .filter(|&n| n >= 1),
             label_rotation: text_rotation(doc, node),
+            label_offset: read_value(reader, node, "lblOffset", f_office_drawingml::integer)
+                .filter(|offset| (0..=1_000).contains(offset)),
             label_size: text_size(reader, node),
             label_font: text_font(doc, node),
             label_complex_font: text_complex_font(doc, node),
@@ -10311,6 +10323,7 @@ fn axis_forms(
         category_label_skip: category.label_skip,
         category_kind: CategoryKind::Other,
         category_rotation: category.label_rotation,
+        category_label_offset: category.label_offset,
         category_order: if reversed {
             CategoryOrder::Reversed
         } else {
@@ -10876,22 +10889,27 @@ fn plain_written(written: &WrittenLabel) -> Option<String> {
     Some(out)
 }
 
-/// Explicit category label orientation from `<c:txPr><a:bodyPr rot="..."/>`.
+/// Explicit category label orientation from `<c:txPr><a:bodyPr rot="..." vert="..."/>`. The flow
+/// `vert` counts beside a written `rot="0"`: Word turns labels of an automatic turn by another
+/// rule.
 fn text_rotation(doc: &Document, node: NodeId) -> CategoryRotation {
     const DIAGONAL: i64 = -QUARTER_TURN / 2;
     const VERTICAL: i64 = -QUARTER_TURN;
-    let Some(rot) = doc
+    let body = doc
         .child(node, C, "txPr")
-        .and_then(|tx| doc.child(tx, A, "bodyPr"))
-        .and_then(|body| doc.attribute(body, None, "rot"))
-        .and_then(f_office_drawingml::integer)
-    else {
+        .and_then(|tx| doc.child(tx, A, "bodyPr"));
+    let written = |name| body.and_then(|body| doc.attribute(body, None, name));
+    let Some(rot) = written("rot").and_then(f_office_drawingml::integer) else {
         return CategoryRotation::Auto;
     };
-    match rot {
-        0 => CategoryRotation::Upright,
-        DIAGONAL => CategoryRotation::Diagonal,
-        VERTICAL => CategoryRotation::Vertical,
+    match (rot, written("vert")) {
+        (0, Some("eaVert")) => CategoryRotation::Stacked,
+        (0, Some("vert")) => CategoryRotation::Downward,
+        (0, Some("vert270")) => CategoryRotation::Vertical,
+        (0, _) => CategoryRotation::Upright,
+        (DIAGONAL, _) => CategoryRotation::Diagonal,
+        (VERTICAL, _) => CategoryRotation::Vertical,
+        (QUARTER_TURN, _) => CategoryRotation::Downward,
         _ => CategoryRotation::Auto,
     }
 }

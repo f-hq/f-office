@@ -2636,6 +2636,19 @@ impl LabelLines {
         self.top_part().checked_mul(CHART_LINES_CATEGORY_TOP_PARTS)
     }
 
+    /// How much farther below the plot area the category labels of `chart` start than
+    /// [`Self::category_start`], for the distance that the axis writes (`c:lblOffset`): a part of
+    /// the win top ([`Self::top_part`]) for each 100 beyond the default of 100, and as much nearer
+    /// below it.
+    fn offset_shift(self, chart: &Columns) -> Option<Length> {
+        let written = chart.axis_forms.category_label_offset.unwrap_or(PERCENT);
+        Some(
+            self.top_part()
+                .checked_mul(written - PERCENT)?
+                .div_toward_zero(PERCENT),
+        )
+    }
+
     /// How far a category label's baseline lies below the plot area: its line's start
     /// ([`Self::category_start`]) and the win top on the layout device's dots.
     fn category_baseline(self) -> Option<Length> {
@@ -3836,7 +3849,8 @@ impl Layout<'_> {
     /// [`Self::below_base`] with the band and the part of the top of the lines `below`.
     fn below_base_of(&mut self, chart: &Columns, below: LabelLines) -> Option<Length> {
         let lines = self.label_lines(chart)?;
-        Some(CHART_LINES_BOTTOM + below.band() + below.top_part() + lines.legend_room()?)
+        let offset = below.offset_shift(chart)?;
+        Some(CHART_LINES_BOTTOM + below.band() + below.top_part() + offset + lines.legend_room()?)
     }
 
     /// The height of `frame` of which the turned line box of labels turned 45 degrees below an
@@ -6215,6 +6229,7 @@ mod bubble;
 mod categories;
 mod columns_3d;
 mod data_table;
+mod downward;
 mod error_bars;
 mod labels;
 mod leaders;

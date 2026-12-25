@@ -11,6 +11,7 @@
 use f_office_paint::{Glyph, GlyphRun, Item, Rgb, Turn};
 use f_office_units::{Edges, Length};
 
+use super::downward::DownwardLetters;
 use super::labels::ChartText;
 use super::order;
 use super::wrap::{
@@ -621,7 +622,7 @@ impl Layout<'_> {
             CategoryRotation::Diagonal => {
                 self.forced_turned_layout(chart, width, line, explicit_skip, false)
             }
-            CategoryRotation::Vertical => {
+            CategoryRotation::Vertical | CategoryRotation::Downward | CategoryRotation::Stacked => {
                 self.forced_turned_layout(chart, width, line, explicit_skip, true)
             }
             CategoryRotation::Auto => self.auto_category_layout(chart, width, line, explicit_skip),
@@ -877,6 +878,11 @@ impl Layout<'_> {
             return self.flattened_category_labels(chart, levels, (plot, anchor), (color, lines));
         }
         let (layout, drawn) = self.drawn_form(chart, names, (span, frame, anchor), lines)?;
+        let anchor = if above {
+            anchor
+        } else {
+            anchor + lines.offset_shift(chart)?
+        };
         let mut items = Vec::new();
         for (idx, name) in layout.shown(names) {
             let index = i64::try_from(idx).ok()?;
@@ -1247,7 +1253,8 @@ impl Layout<'_> {
         })
     }
 
-    /// The category label `name` turned 90 degrees counterclockwise, in `color`: its line box,
+    /// The category label `name` turned 90 degrees, in `color`, to read upward, or downward where
+    /// the axis says so ([`DownwardLetters`]), with its start in place of its end. Its line box,
     /// its width at the label size by a win line of `lines`, is centered across on the
     /// category's `middle`, and its end lies where an upright label's line box starts,
     /// [`LabelLines::category_baseline`] less the top below the plot area's `bottom`.
@@ -1260,6 +1267,15 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let shaped = self.chart_text(&category_props(chart, chart.label_size), name)?;
         let half = lines.line.div_toward_zero(2);
+        if let Some(letters) = DownwardLetters::of(chart) {
+            let start = (
+                middle - (lines.top - half),
+                bottom + lines.category_start()?,
+            );
+            let mut items = Vec::new();
+            self.push_downward_items(shaped, start, (letters, color), &mut items)?;
+            return Some(items);
+        }
         let start = (
             middle + lines.top - half,
             bottom + lines.category_start()? + shaped.width(),
@@ -1272,7 +1288,8 @@ impl Layout<'_> {
     /// Emits the side-by-side wrapped vertical (`-90°`) lines of one category label, stepping
     /// horizontally by `lines.single_line` centered on `middle` and centering narrower lines
     /// vertically inside `rows.widest` below `bottom` (using each line's pre-ellipsis width so
-    /// trailing `'…'` extends upward past `top`, matching Word).
+    /// trailing `'…'` extends upward past `top`, matching Word). Lines that read downward
+    /// ([`DownwardLetters`]) step from the right to the left.
     fn vertical_category_stack(
         &mut self,
         chart: &Columns,
@@ -1283,7 +1300,12 @@ impl Layout<'_> {
         let count = i64::try_from(rows.lines.len()).ok()?;
         let props = category_props(chart, chart.label_size);
         let half = lines.line.div_toward_zero(2);
-        let base_x = middle + lines.top - half;
+        let letters = DownwardLetters::of(chart);
+        let base_x = if letters.is_some() {
+            middle - (lines.top - half)
+        } else {
+            middle + lines.top - half
+        };
         let top = bottom + lines.category_start()?;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
@@ -1293,11 +1315,19 @@ impl Layout<'_> {
                 Some(_) => Length::ZERO,
                 None => shaped.width(),
             };
-            let x = base_x
-                + lines
-                    .single_line
-                    .checked_mul(row.checked_mul(2)? - (count - 1))?
-                    .div_toward_zero(2);
+            let across = lines
+                .single_line
+                .checked_mul(row.checked_mul(2)? - (count - 1))?
+                .div_toward_zero(2);
+            if let Some(letters) = letters {
+                let start = (
+                    base_x - across,
+                    top + (rows.widest - pre_width).div_toward_zero(2),
+                );
+                self.push_downward_items(shaped, start, (letters, color), &mut items)?;
+                continue;
+            }
+            let x = base_x + across;
             let y = top + (rows.widest + pre_width).div_toward_zero(2);
             shaped.push_turned_items(
                 (x, y),
