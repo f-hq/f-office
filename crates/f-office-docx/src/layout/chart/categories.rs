@@ -25,7 +25,7 @@ use crate::chart::{
 use crate::layout::Layout;
 use crate::params::{
     CHART_FIRST_LABEL_SHARE, CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD,
-    CHART_TURNED_LABEL_CUT_SHARE,
+    CHART_STACKED_LABEL_REACH, CHART_TURNED_LABEL_CUT_SHARE,
 };
 use crate::props::RunProps;
 
@@ -37,7 +37,7 @@ pub(super) struct CategoryLayout {
     /// Interval between drawn category labels (`1` = every category, `n` = indices `0, n, 2n, ...`).
     pub(super) skip: usize,
     /// Per-category width of the widest line of an upright label, zero for a category without a
-    /// drawn label; empty when turned.
+    /// drawn label, and of a stacked label its whole length; empty for other turned labels.
     pub(super) upright_widths: Vec<Length>,
     /// Per-category leftward centering shift for upright labels ending in trailing ASCII spaces.
     pub(super) upright_shifts: Vec<Length>,
@@ -86,36 +86,61 @@ impl CategoryLayout {
     /// `share`, the width from the frame's left edge to the plot area's right edge over the number
     /// of categories. It does not count whether that label's category is the last one. Labels
     /// `reversed` from right to left have the first category at the right end. Zero for `skip ==
-    /// 1` (unstepped) and for vertical labels.
+    /// 1` (unstepped) and for vertical labels, except stacked ones ([`Self::stacked_reach`]).
     pub(super) fn right_overhang(
         &self,
         share: Length,
         lines: LabelLines,
         reversed: bool,
     ) -> Option<Length> {
+        if let Some(reach) = self.stacked_reach(reversed)? {
+            return Some((reach - share.div_toward_zero(2)).max(Length::ZERO));
+        }
         if self.skip <= 1 && !self.stepped_date {
             return Some(Length::ZERO);
         }
         let reach = match &self.form {
             CategoryForm::Upright(_) if self.stepped_date => return Some(Length::ZERO),
-            CategoryForm::Upright(_) => {
-                let mut drawn = self
-                    .upright_widths
-                    .iter()
-                    .filter(|width| **width > Length::ZERO);
-                let end = if reversed {
-                    drawn.next()
-                } else {
-                    drawn.next_back()
-                };
-                end.map_or(Length::ZERO, |width| width.div_toward_zero(2))
-            }
+            CategoryForm::Upright(_) => self.end_width(reversed).div_toward_zero(2),
             CategoryForm::Diagonal(_) => diagonal(lines.line)?,
             CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => {
                 return Some(Length::ZERO);
             }
         };
         Some((reach - share.div_toward_zero(2)).max(Length::ZERO))
+    }
+}
+
+impl CategoryLayout {
+    /// The width of the drawn label at the right end, or zero without one.
+    fn end_width(&self, reversed: bool) -> Length {
+        let mut drawn = (self.upright_widths.iter().copied()).filter(|width| *width > Length::ZERO);
+        let end = if reversed {
+            drawn.next()
+        } else {
+            drawn.next_back()
+        };
+        end.unwrap_or(Length::ZERO)
+    }
+
+    /// How far right of its category's middle Word counts the stacked label at the right end:
+    /// [`CHART_STACKED_LABEL_REACH`] of its length, as if it ran across the page from there.
+    /// `Some(None)` for labels of another form, and `None` when a product overflows.
+    #[expect(
+        clippy::option_option,
+        reason = "an overflow is no answer, and another form is one"
+    )]
+    fn stacked_reach(&self, reversed: bool) -> Option<Option<Length>> {
+        let turned = matches!(
+            self.form,
+            CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..)
+        );
+        if !turned || self.upright_widths.is_empty() {
+            return Some(None);
+        }
+        let (part, whole) = CHART_STACKED_LABEL_REACH;
+        let reach = self.end_width(reversed).checked_mul(part)?;
+        Some(Some(reach.div_toward_zero(whole)))
     }
 }
 
@@ -805,16 +830,18 @@ impl Layout<'_> {
             return None;
         }
         let widths = self.measured_category_widths(chart, skip)?;
-        let form = if vertical {
+        let stacked = chart.axis_forms.category_rotation == CategoryRotation::Stacked;
+        let (form, upright_widths) = if vertical {
             let widest = widths.iter().copied().max().unwrap_or(Length::ZERO);
-            CategoryForm::Vertical(widest)
+            let lengths = if stacked { widths } else { Vec::new() };
+            (CategoryForm::Vertical(widest), lengths)
         } else {
-            CategoryForm::Diagonal(widths)
+            (CategoryForm::Diagonal(widths), Vec::new())
         };
         Some(CategoryLayout {
             form,
             skip,
-            upright_widths: Vec::new(),
+            upright_widths,
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
             stepped_date: date_tick_stride(chart).is_some(),
