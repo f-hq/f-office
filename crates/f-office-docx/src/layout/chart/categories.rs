@@ -1342,6 +1342,7 @@ impl Layout<'_> {
             None => middle + lines.top - half,
         };
         let top = bottom + lines.category_start()?;
+        let widest = rows.widest - rows.tail;
         let mut items = Vec::with_capacity(rows.lines.len());
         for (row, text) in (0_i64..).zip(&rows.lines) {
             let (shaped, pre_width) = self.stack_line(chart, &props, text)?;
@@ -1352,13 +1353,13 @@ impl Layout<'_> {
             if let Some(letters) = letters {
                 let start = (
                     base_x - across,
-                    top + (rows.widest - pre_width).div_toward_zero(2),
+                    top + (widest - pre_width).div_toward_zero(2),
                 );
                 self.push_downward_items(shaped, start, (letters, color), &mut items)?;
                 continue;
             }
             let x = base_x + across;
-            let y = top + (rows.widest + pre_width).div_toward_zero(2);
+            let y = top + rows.tail + (widest + pre_width).div_toward_zero(2);
             shaped.push_turned_items(
                 (x, y),
                 (UPWARD, color),

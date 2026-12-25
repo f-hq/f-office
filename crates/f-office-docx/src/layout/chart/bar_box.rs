@@ -56,6 +56,7 @@ impl Layout<'_> {
             Some(WrappedLines {
                 widest: self.chart_text(&props, name)?.width(),
                 lines: vec![name.clone()],
+                tail: Length::ZERO,
             })
         };
         let names = chart.category_names.as_ref()?;

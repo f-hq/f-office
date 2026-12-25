@@ -1139,7 +1139,7 @@ impl Layout<'_> {
     ) -> Option<()> {
         let row_count = i64::try_from(rows.lines.len()).ok()?;
         let first_baseline = center_baseline - step.checked_mul(row_count - 1)?.div_toward_zero(2);
-        let widest_row = rows.widest;
+        let widest_row = rows.widest - rows.tail;
         for (row, text) in (0_i64..).zip(&rows.lines) {
             let baseline = first_baseline + step.checked_mul(row)?;
             items.extend(self.chart_label(chart, text, color, |width| {
@@ -1147,7 +1147,7 @@ impl Layout<'_> {
                 let x = if at_right {
                     edge + (widest_row - aligned).div_toward_zero(2)
                 } else {
-                    edge - widest_row + (widest_row - aligned).div_toward_zero(2)
+                    edge - rows.widest + (widest_row - aligned).div_toward_zero(2)
                 };
                 Some((x, baseline))
             })?);

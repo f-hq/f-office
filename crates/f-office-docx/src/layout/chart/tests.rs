@@ -3449,6 +3449,7 @@ fn places_a_box_of_horizontal_bars_again_when_the_value_labels_do_not_fit_below_
             let stack = |lines| super::wrap::WrappedLines {
                 lines,
                 widest: broken,
+                tail: Length::ZERO,
             };
             let rows = [stack(lines), stack(vec!["South".to_owned()])];
             let mut replaced = |plot: Edges<Length>| {
