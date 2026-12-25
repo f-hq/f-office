@@ -3802,7 +3802,8 @@ impl Layout<'_> {
     /// by any right overhang of skipped category labels ([`categories::CategoryLayout::right_overhang`]);
     /// and the distance is [`Self::below_base`] and the labels' room beyond one line
     /// ([`categories::CategoryLayout::room`] of [`Self::below_form`]), which
-    /// [`BelowLines::One`] leaves out.
+    /// [`BelowLines::One`] leaves out with the labels' written distance
+    /// ([`Self::label_offset_shift`]).
     fn below_room(
         &mut self,
         chart: &Columns,
@@ -3822,7 +3823,13 @@ impl Layout<'_> {
             frame,
             (layout.as_ref(), below),
         );
-        Some((left, right, self.below_base_of(chart, below)? + room))
+        // The target picks a value axis' unit before it counts the labels' distance.
+        let uncounted = match room_of {
+            BelowLines::One => self.label_offset_shift(chart)?,
+            BelowLines::Drawn | BelowLines::Absent => Length::ZERO,
+        };
+        let base = self.below_base_of(chart, below)? - uncounted;
+        Some((left, right, base + room))
     }
 
     /// Adjusts automatic `(plot_left, plot_right)` for category label overhang below the plot:
