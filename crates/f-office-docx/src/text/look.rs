@@ -324,16 +324,16 @@ pub(super) struct DrawnSteps<'a> {
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
-/// and the drawn lift: the sum of the drawn steps, each step's shift taken at the size that
-/// `drawn` gives for its base and rounded as `drawn` rounds it, to the nearest dot, less the
-/// sum's nearest dot.
+/// and the drawn lift: the sum of the drawn steps (each step's shift taken at the size that
+/// `drawn` gives for its base and rounded as `drawn` rounds it, to the nearest dot, plus the
+/// drawn math-axis shift) less the sum's nearest dot.
 pub(super) fn math_size_and_rise(
     props: &RunProps,
     script: MathScript,
     dot: Dot,
     drawn: DrawnSteps<'_>,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
-    axis: &dyn Fn(char, Length) -> Option<Length>,
+    axis: &dyn Fn(char, Length) -> Option<(Length, Length)>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
     let mut style = script.outermost_style();
@@ -377,12 +377,12 @@ pub(super) fn math_size_and_rise(
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
     // glyph's ink on the math axis.
-    let axis_shift = script
+    let (drawn_axis, exact_axis) = script
         .axis_character()
         .and_then(|ch| axis(ch, size))
-        .unwrap_or(Length::ZERO);
-    rise += axis_shift;
-    drawn_rise += axis_shift;
+        .unwrap_or((Length::ZERO, Length::ZERO));
+    rise += exact_axis;
+    drawn_rise += drawn_axis;
     let position = props.position.unwrap_or(Length::ZERO);
     let drawn = dot.snap(rise);
     let lift = dot.snap(drawn_rise) - drawn;

@@ -11078,3 +11078,69 @@ fn math_axis_shift_centers_whole_dot_box_with_device_delta_on_word_win() {
         Length::ZERO
     );
 }
+
+#[test]
+fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_rounding() {
+    use crate::quirks::MathShiftSize;
+    let dot = per_inch(600);
+    let dots = |n: i64| dot.dots(n);
+    let settings = super::ShaperSettings {
+        dot,
+        ..super::ShaperSettings::base_with(|p| p.with_variant(MathShiftSize::WholeDotsUp))
+    };
+    let size = |base| settings.math_shift_size(base);
+    let round = |shift| settings.math_drawn_step(shift);
+    let drawn = super::look::DrawnSteps {
+        size: &size,
+        round: &round,
+    };
+    let run = RunProps {
+        size: Some(20),
+        ..RunProps::default()
+    };
+    // At 10 pt, sup-of-sup has exact steps = 51.88 dots and drawn steps = 53 dots.
+    // With exact_axis = +0.8 dots (exact total 52.68 -> 53 dots) and drawn_axis = +1 dot
+    // (drawn total 53 + 1 = 54 dots), drawn_lift must be +1 dot (not 0 from post-fixup).
+    let up = MathScript::default()
+        .inside(MathStep::Superscript, None)
+        .inside(MathStep::Superscript, None)
+        .on_axis('(');
+    let exact_axis = Length::from_units(dot.dots(4).units() / 5);
+    let drawn_axis = dots(1);
+    let (_, rise, _, (rest, lift)) =
+        super::math_size_and_rise(&run, up, dot, drawn, &|_, _| None, &|_, _| {
+            Some((drawn_axis, exact_axis))
+        });
+    assert_eq!(rise, dots(53));
+    assert_eq!(lift, dots(1));
+    assert_eq!(rise + lift, dots(54));
+    assert_eq!(dot.snap(rise + rest), dots(53));
+
+    // Also cover the case where drawn_steps < exact_steps: exact_steps = 10.4d, drawn_steps = 10d,
+    // exact_axis = 0.2d (total 10.6d -> 11d), drawn_axis = 1d (total 11d -> lift = 0, not -1d).
+    let single = MathScript::default()
+        .inside(
+            MathStep::UpperLimit(crate::props::Limit {
+                operator: '\u{2211}',
+                beside: false,
+            }),
+            None,
+        )
+        .on_axis('(');
+    let exact_10_4 = Length::from_units(dot.dots(10).units() + dot.dots(2).units() / 5);
+    let exact_0_2 = Length::from_units(dot.dots(1).units() / 5);
+    let drawn_fixed = super::look::DrawnSteps {
+        size: &|b| b,
+        round: &|s| dot.snap(s),
+    };
+    let (_, rise2, _, (_, lift2)) = super::math_size_and_rise(
+        &run,
+        single,
+        dot,
+        drawn_fixed,
+        &|_, _| Some(exact_10_4),
+        &|_, _| Some((dots(1), exact_0_2)),
+    );
+    assert_eq!(rise2, dots(11));
+    assert_eq!(lift2, Length::ZERO);
+}

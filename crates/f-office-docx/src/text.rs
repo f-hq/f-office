@@ -6074,27 +6074,14 @@ impl<'a> Shaper<'a> {
     ) -> (Length, Length, bool, (Length, Length)) {
         let limit_font = || self.limit_font(props, (math_font, math_em));
         let limit = |step, base| self.limit_shift(&limit_font, step, base);
-        let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size).map(|p| p.1);
+        let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
         let size = |base| self.settings.math_shift_size(base);
         let round = |shift| self.settings.math_drawn_step(shift);
         let drawn = look::DrawnSteps {
             size: &size,
             round: &round,
         };
-        let (sz, rise, in_frac, (rest, lift)) =
-            math_size_and_rise(props, script, self.settings.dot, drawn, &limit, &axis);
-        let axis_delta = script
-            .axis_character()
-            .and_then(|ch| self.axis_shift(math_font, math_em, ch, sz))
-            .map_or(Length::ZERO, |(drawn_s, exact_s)| drawn_s - exact_s);
-        let drawn_lift = if axis_delta == Length::ZERO {
-            lift
-        } else {
-            let position = props.position.unwrap_or(Length::ZERO);
-            let shifted = self.settings.dot.snap(rise - position + rest + axis_delta) + position;
-            lift + (shifted - rise)
-        };
-        (sz, rise, in_frac, (rest, drawn_lift))
+        math_size_and_rise(props, script, self.settings.dot, drawn, &limit, &axis)
     }
 
     /// The font, with its units per em, that places a limit of a display's n-ary operator in a
