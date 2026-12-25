@@ -67,6 +67,13 @@ const CALLOUT_TAIL: &[Guide] = &[
     guide("adj1", 0, 1350, Measure::Center),
     guide("adj2", 1, 25_920, Measure::Center),
 ];
+/// The tail of a callout and its rounded corners, which the legacy type keeps at 3,600 and
+/// Word needs in the preset's list of adjust values to open the file.
+const ROUNDED_CALLOUT: &[Guide] = &[
+    guide("adj1", 0, 1350, Measure::Center),
+    guide("adj2", 1, 25_920, Measure::Center),
+    guide("adj3", 2, 3600, Measure::Ratio),
+];
 
 /// The legacy shape types that Word draws as a preset other than a rectangle.
 const PRESETS: &[(u16, LegacyPreset)] = &[
@@ -103,7 +110,7 @@ const PRESETS: &[(u16, LegacyPreset)] = &[
     (20, preset("line", &[])),
     (32, preset("line", &[])),
     (61, preset("wedgeRectCallout", CALLOUT_TAIL)),
-    (62, preset("wedgeRoundRectCallout", CALLOUT_TAIL)),
+    (62, preset("wedgeRoundRectCallout", ROUNDED_CALLOUT)),
     (63, preset("wedgeEllipseCallout", CALLOUT_TAIL)),
     (
         66,
@@ -323,6 +330,18 @@ mod tests {
                 r#"<a:prstGeom prst="rightArrow"><a:avLst>"#,
                 r#"<a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 25000"/>"#,
                 "</a:avLst></a:prstGeom>"
+            )
+        );
+    }
+
+    #[test]
+    fn the_rounded_callout_names_every_adjust_value_of_its_preset() {
+        assert_eq!(
+            geometry(62, &[]),
+            concat!(
+                r#"<a:prstGeom prst="wedgeRoundRectCallout"><a:avLst>"#,
+                r#"<a:gd name="adj1" fmla="val -43750"/><a:gd name="adj2" fmla="val 70000"/>"#,
+                r#"<a:gd name="adj3" fmla="val 16667"/></a:avLst></a:prstGeom>"#
             )
         );
     }
