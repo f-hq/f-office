@@ -45,7 +45,7 @@ use crate::params::{
     CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA,
     CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE, CHART_LINES_LEGEND_ROOM,
     CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND, CHART_STYLE_LINE_STYLES,
-    CHART_TOP_RIGHT_LEGEND_TALLEST,
+    CHART_TOP_RIGHT_LEGEND_BESIDE, CHART_TOP_RIGHT_LEGEND_TALLEST,
 };
 use crate::quirks::Quirks;
 
@@ -624,7 +624,8 @@ impl Layout<'_> {
 
     /// Returns `(top_inset, bottom_inset)` reserved by a non-overlaid top-right (`tr`) legend:
     /// its rows' height ([`Self::side_legend_height`]) from the plot top and
-    /// `CHART_LEGEND_ROW_PAD` from the plot bottom, or nothing for a tall legend ([`is_tall`]).
+    /// `CHART_LEGEND_ROW_PAD` from the plot bottom, or only that pad from the plot top for a tall legend
+    /// ([`is_tall`]).
     pub(super) fn top_right_legend_room(
         &mut self,
         chart: &Columns,
@@ -632,8 +633,9 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<(Length, Length)> {
         let height = self.side_legend_height(chart, lines, frame)?;
-        if is_tall(height, frame) {
-            return Some((Length::ZERO, Length::ZERO));
+        let area = frame.bottom - self.legend_area_top(chart, frame)?;
+        if is_tall(height, area) {
+            return Some((CHART_LEGEND_ROW_PAD, Length::ZERO));
         }
         Some((height, CHART_LEGEND_ROW_PAD))
     }
@@ -647,8 +649,10 @@ impl Layout<'_> {
         lines: LabelLines,
         frame: Edges<Length>,
     ) -> Option<Length> {
-        let start = self.legend_area_top(chart, frame)? + CHART_LEGEND_ROW_PAD;
-        if is_tall(self.side_legend_height(chart, lines, frame)?, frame) {
+        let area_top = self.legend_area_top(chart, frame)?;
+        let start = area_top + CHART_LEGEND_ROW_PAD;
+        let height = self.side_legend_height(chart, lines, frame)?;
+        if is_tall(height, frame.bottom - area_top) {
             return Some(start + CHART_LEGEND_ROW_PAD);
         }
         Some(start)
@@ -1767,11 +1771,12 @@ fn side_keys(
         .collect()
 }
 
-/// Whether the rows of a legend at the top right, `height` high, pass a part of the height of
-/// `frame` ([`CHART_TOP_RIGHT_LEGEND_TALLEST`]). Such a legend takes room beside the plot area only,
-/// as one at the right.
-fn is_tall(height: Length, frame: Edges<Length>) -> bool {
-    height > (frame.bottom - frame.top).div_toward_zero(CHART_TOP_RIGHT_LEGEND_TALLEST)
+/// Whether the rows of a legend at the top right, `height` high, and
+/// [`CHART_TOP_RIGHT_LEGEND_BESIDE`] pass a part of the height `area` of the legend's area
+/// ([`CHART_TOP_RIGHT_LEGEND_TALLEST`]). Such a legend stands beside the plot area, as one at the
+/// right, and not above it.
+fn is_tall(height: Length, area: Length) -> bool {
+    height + CHART_TOP_RIGHT_LEGEND_BESIDE > area.div_toward_zero(CHART_TOP_RIGHT_LEGEND_TALLEST)
 }
 
 /// The left edge and middle of each key of an automatic top-right (`tr`) legend: `rows` entries
