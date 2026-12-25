@@ -10467,7 +10467,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
         |layout| {
             let axis = ValueAxis::of(&non_overlay).unwrap();
             let leg_lines = layout.legend_lines(&non_overlay).unwrap();
-            let side = layout.side_legend(&non_overlay, leg_lines).unwrap();
+            let side = layout.side_legend(&non_overlay, leg_lines, frame).unwrap();
 
             let (left_non_overlay, _) = layout
                 .left_axis_title_anchor(
@@ -11243,7 +11243,7 @@ fn takes_the_room_of_a_legend_only_at_a_side_that_it_reserves() {
             let mut room = |legend, overlay| {
                 chart.legend = legend;
                 chart.legend_overlay = overlay;
-                layout.beside_legend_room(&chart).unwrap()
+                layout.beside_legend_room(&chart, test_frame()).unwrap()
             };
             let right = room(Some(LegendPlace::Right), false);
             assert!(right > Length::ZERO);
@@ -15360,6 +15360,48 @@ fn reserves_inset_only_room_for_axis_title_without_value_labels() {
                 CHART_AXIS_TITLE_GAP - (CHART_TITLE_CORNER_TOP + CHART_TITLE_CORNER_TOP);
             assert_eq!(shown_left - hidden_left, expected_diff);
             assert_eq!(hidden_left, deleted_left);
+        },
+    );
+}
+
+#[test]
+fn breaks_long_names_beside_the_plot_area_at_a_third_of_the_frame() {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut chart = columns(150, 0);
+            chart.legend = Some(crate::chart::LegendPlace::Right);
+            for series in &mut chart.series {
+                series.name = Some("One".into());
+            }
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(300),
+                bottom: points(200),
+            };
+            let lines = layout.legend_lines(&chart).unwrap();
+            let short = layout.side_legend(&chart, lines, frame).unwrap();
+            chart.series[0].name = Some("One One One One One One One One One One One".into());
+            let broken = layout.side_names(&chart, lines, frame).unwrap();
+            assert!(broken.most_lines() > 1);
+            assert!(broken.widest < points(100));
+            assert_eq!(
+                broken.further_lines(lines).unwrap(),
+                lines
+                    .of_line(990 * (i64::try_from(broken.most_lines()).unwrap() - 1))
+                    .unwrap()
+            );
+            let long = layout.side_legend(&chart, lines, frame).unwrap();
+            assert!(short < long && long < points(120));
+            // In a chart three times as wide the name stands on one line.
+            let wide = Edges {
+                right: points(1_200),
+                ..frame
+            };
+            let whole = layout.side_names(&chart, lines, wide).unwrap();
+            assert_eq!(whole.most_lines(), 1);
+            assert_eq!(whole.further_lines(lines), Some(Length::ZERO));
         },
     );
 }

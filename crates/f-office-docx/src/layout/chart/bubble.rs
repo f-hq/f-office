@@ -161,11 +161,11 @@ impl Layout<'_> {
                 self.horizontal_legend_room(chart, legend, frame)?,
             ),
             LegendPlace::Left | LegendPlace::Right => {
-                (self.side_legend(chart, legend)?, Length::ZERO)
+                (self.side_legend(chart, legend, frame)?, Length::ZERO)
             }
             LegendPlace::TopRight => {
-                let (top_r, bot_p) = self.top_right_legend_room(chart, legend)?;
-                (self.side_legend(chart, legend)?, top_r + bot_p)
+                let (top_r, bot_p) = self.top_right_legend_room(chart, legend, frame)?;
+                (self.side_legend(chart, legend, frame)?, top_r + bot_p)
             }
         };
         Some(inset)

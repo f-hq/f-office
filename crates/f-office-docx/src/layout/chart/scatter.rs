@@ -39,7 +39,7 @@ impl Layout<'_> {
             x_units_in_span(plot.right - plot.left, zero)
         } else {
             x_units(
-                frame.right - frame.left - self.beside_legend_room(chart)?,
+                frame.right - frame.left - self.beside_legend_room(chart, frame)?,
                 zero,
             )
         };
@@ -55,18 +55,18 @@ impl Layout<'_> {
         Some((axis, left, right))
     }
 
-    fn scatter_left_legend(&mut self, chart: &Columns) -> Option<Length> {
+    fn scatter_left_legend(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
         if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
             let legend = self.legend_lines(chart)?;
-            self.side_legend(chart, legend)
+            self.side_legend(chart, legend, frame)
         } else {
             Some(Length::ZERO)
         }
     }
 
-    fn scatter_left_chrome(&mut self, chart: &Columns, frame_left: Length) -> Option<Length> {
+    fn scatter_left_chrome(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
         let value_title = self.left_axis_title_room_without_labels(chart)?;
-        Some(frame_left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart)?)
+        Some(frame.left + CHART_PLOT_RIGHT + value_title + self.scatter_left_legend(chart, frame)?)
     }
 
     fn x_label_half_width(
@@ -104,7 +104,7 @@ impl Layout<'_> {
         };
         let y_right =
             if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
-                (plot.left - self.scatter_left_chrome(chart, frame.left)?).max(Length::ZERO)
+                (plot.left - self.scatter_left_chrome(chart, frame)?).max(Length::ZERO)
             } else {
                 Length::ZERO
             };
@@ -133,8 +133,8 @@ impl Layout<'_> {
             self.x_label_half_width(chart, props, left_val)?
         };
         let label_left =
-            frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart)? + first_half;
-        let edge_left = self.scatter_left_chrome(chart, frame.left)?.max(label_left);
+            frame.left + CHART_PLOT_RIGHT + self.scatter_left_legend(chart, frame)? + first_half;
+        let edge_left = self.scatter_left_chrome(chart, frame)?.max(label_left);
         if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {

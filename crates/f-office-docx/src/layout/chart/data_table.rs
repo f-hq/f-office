@@ -273,7 +273,7 @@ impl Layout<'_> {
         let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
         {
             let legend_lines = self.legend_lines(chart)?;
-            self.side_legend(chart, legend_lines)?
+            self.side_legend(chart, legend_lines, frame)?
         } else {
             Length::ZERO
         };

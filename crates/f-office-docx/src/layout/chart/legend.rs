@@ -336,8 +336,35 @@ impl Layout<'_> {
             LegendBox::Other => return None,
         };
         let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
-        items.extend(self.legend_items(chart, names, &keys, (kind, side, lines))?);
+        items.extend(self.placed_items(
+            chart,
+            (place, names),
+            &keys,
+            (kind, side, lines),
+            frame,
+        )?);
         Some(items)
+    }
+
+    /// The keys at `keys` and the names of a legend at `place`: at its automatic place at the
+    /// left or the right, a name wider than the legend may be stands on several lines
+    /// ([`Self::side_names`]), and every other name on one ([`Self::legend_items`]).
+    fn placed_items(
+        &mut self,
+        chart: &Columns,
+        (place, names): (LegendPlace, Vec<ChartText>),
+        keys: &[(Length, Length)],
+        numbers: (Keys, Length, LabelLines),
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
+        let below = matches!(place, LegendPlace::Bottom | LegendPlace::Top);
+        if !below && chart.legend_box == LegendBox::Automatic {
+            let broken = self.side_names(chart, numbers.2, frame)?;
+            if broken.most_lines() > 1 {
+                return self.side_legend_items(chart, broken, keys, numbers);
+            }
+        }
+        self.legend_items(chart, names, keys, numbers)
     }
 
     /// Resolves elevation bands and paints a surface chart's legend.
@@ -532,15 +559,19 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Edges<Length>> {
         let area_top = self.legend_area_top(chart, frame)?;
-        let step = row_step(lines)?;
         match place {
-            LegendPlace::Bottom | LegendPlace::Top => {
-                horizontal_legend_box(names, (kind, side, step), (frame, area_top), place)
-            }
+            LegendPlace::Bottom | LegendPlace::Top => horizontal_legend_box(
+                names,
+                (kind, side, row_step(lines)?),
+                (frame, area_top),
+                place,
+            ),
             LegendPlace::Right | LegendPlace::Left | LegendPlace::TopRight => {
                 let rows = i64::try_from(names.len()).ok()?;
+                let broken = self.side_names(chart, lines, frame)?;
+                let step = row_step(lines)? + broken.further_lines(lines)?;
                 let height = step.checked_mul(rows)?;
-                let width = self.side_legend(chart, lines)? - CHART_LEGEND_ROW_PAD;
+                let width = self.side_legend(chart, lines, frame)? - CHART_LEGEND_ROW_PAD;
                 let (left, right) = if place == LegendPlace::Left {
                     (
                         frame.left + CHART_LEGEND_ROW_PAD,
@@ -593,9 +624,11 @@ impl Layout<'_> {
         &mut self,
         chart: &Columns,
         lines: LabelLines,
+        frame: Edges<Length>,
     ) -> Option<(Length, Length)> {
         let rows = i64::try_from(self.legend_names(chart)?.len()).ok()?;
-        let top_room = row_step(lines)?.checked_mul(rows)?;
+        let further = self.side_names(chart, lines, frame)?.further_lines(lines)?;
+        let top_room = (row_step(lines)? + further).checked_mul(rows)?;
         Some((top_room, CHART_LEGEND_ROW_PAD))
     }
 
@@ -612,10 +645,14 @@ impl Layout<'_> {
         (plot, frame): (Edges<Length>, Edges<Length>),
     ) -> Option<Vec<(Length, Length)>> {
         let area_top = self.legend_area_top(chart, frame)?;
+        let further = match place {
+            LegendPlace::Bottom | LegendPlace::Top => Length::ZERO,
+            _ => self.side_names(chart, lines, frame)?.further_lines(lines)?,
+        };
         let keys = (kind, side, lines);
         let right_anchor = |this: &mut Self| -> Option<Length> {
             let edge = if chart.legend_overlay {
-                plot.right - this.side_legend(chart, lines)?
+                plot.right - this.side_legend(chart, lines, frame)?
             } else {
                 plot.right
             };
@@ -624,16 +661,16 @@ impl Layout<'_> {
         match place {
             LegendPlace::Right => side_keys(
                 names.len(),
-                (side, lines),
+                (side, lines, further),
                 (area_top, frame.bottom),
                 right_anchor(self)?,
             ),
             LegendPlace::TopRight => {
-                top_right_keys(names.len(), lines, area_top, right_anchor(self)?)
+                top_right_keys(names.len(), (lines, further), area_top, right_anchor(self)?)
             }
             LegendPlace::Left => side_keys(
                 names.len(),
-                (side, lines),
+                (side, lines, further),
                 (area_top, frame.bottom),
                 frame.left + CHART_LEGEND_LEFT_START + side.div_toward_zero(2),
             ),
@@ -1672,38 +1709,41 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
 
 /// The left edge and the middle of each key of a vertical side legend (left or right) with `rows`
 /// entries anchored horizontally at `left` in the area from `top` to `bottom`: rows step by
-/// [`CHART_LEGEND_ROW_PAD`] and [`CHART_LINES_LEGEND_ROOM`] of the line, and their middle is the
-/// area's middle. `None` when the rows are taller than the area.
+/// [`CHART_LEGEND_ROW_PAD`], [`CHART_LINES_LEGEND_ROOM`] of the line and the `further` lines of
+/// the name of the most lines ([`super::legend_wraps::SideNames::further_lines`]), and their
+/// middle is the area's middle. Each key stands above its row's middle by half the further lines.
+/// `None` when the rows are taller than the area.
 fn side_keys(
     rows: usize,
-    (side, lines): (Length, LabelLines),
+    (side, lines, further): (Length, LabelLines, Length),
     (top, bottom): (Length, Length),
     left: Length,
 ) -> Option<Vec<(Length, Length)>> {
-    let step = row_step(lines)?;
+    let step = row_step(lines)? + further;
     let rows = i64::try_from(rows).ok()?;
     let span = step.checked_mul(rows - 1)?;
     let height = bottom - top;
     if span + side > height {
         return None;
     }
-    let first = top + (height - span).div_toward_zero(2);
+    let first = top + (height - span).div_toward_zero(2) - further.div_toward_zero(2);
     (0..rows)
         .map(|row| Some((left, first + step.checked_mul(row)?)))
         .collect()
 }
 
 /// The left edge and middle of each key of an automatic top-right (`tr`) legend: `rows` entries
-/// stacked downward from `area_top + CHART_LEGEND_ROW_PAD + step / 2` at `left`.
+/// stacked downward from `area_top + CHART_LEGEND_ROW_PAD + step / 2` at `left`, each raised by
+/// half the `further` lines as in [`side_keys`].
 fn top_right_keys(
     rows: usize,
-    lines: LabelLines,
+    (lines, further): (LabelLines, Length),
     area_top: Length,
     left: Length,
 ) -> Option<Vec<(Length, Length)>> {
-    let step = row_step(lines)?;
+    let step = row_step(lines)? + further;
     let rows = i64::try_from(rows).ok()?;
-    let first = area_top + CHART_LEGEND_ROW_PAD + step.div_toward_zero(2);
+    let first = area_top + CHART_LEGEND_ROW_PAD + (step - further).div_toward_zero(2);
     (0..rows)
         .map(|row| Some((left, first + step.checked_mul(row)?)))
         .collect()

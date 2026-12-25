@@ -3463,7 +3463,7 @@ impl Layout<'_> {
             )
         {
             let legend = self.legend_lines(chart)?;
-            plot.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
+            plot.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend, frame)?;
             return Some(plot);
         }
         if let RightLabels::Shown(right_room) = self.right_labels_room(chart, secondary)? {
@@ -3859,7 +3859,8 @@ impl Layout<'_> {
                     bottom += self.horizontal_legend_room(chart, legend, frame)?;
                 }
                 LegendPlace::TopRight => {
-                    let (top_room, bottom_pad) = self.top_right_legend_room(chart, legend)?;
+                    let (top_room, bottom_pad) =
+                        self.top_right_legend_room(chart, legend, frame)?;
                     top += top_room;
                     bottom += bottom_pad;
                 }
@@ -3914,11 +3915,11 @@ impl Layout<'_> {
             Some(LegendPlace::Top) => {
                 plot.top += self.horizontal_legend_room(chart, legend, frame)?;
             }
-            Some(LegendPlace::Left) => plot.left += self.side_legend(chart, legend)?,
-            Some(LegendPlace::Right) => plot.right -= self.side_legend(chart, legend)?,
+            Some(LegendPlace::Left) => plot.left += self.side_legend(chart, legend, frame)?,
+            Some(LegendPlace::Right) => plot.right -= self.side_legend(chart, legend, frame)?,
             Some(LegendPlace::TopRight) => {
-                let (top_room, bottom_pad) = self.top_right_legend_room(chart, legend)?;
-                plot.right -= self.side_legend(chart, legend)?;
+                let (top_room, bottom_pad) = self.top_right_legend_room(chart, legend, frame)?;
+                plot.right -= self.side_legend(chart, legend, frame)?;
                 plot.top += top_room;
                 plot.bottom -= bottom_pad;
             }
@@ -3977,20 +3978,20 @@ impl Layout<'_> {
         Some(single + extra - crate::params::CHART_LEGEND_MULTI_ROW_TRIM)
     }
 
-    /// The width that a legend at the left or the right takes from the plot area: its widest
-    /// entry's name ([`legend::legend_entries`]) in the legend's face ([`legend_props`]),
+    /// The width that a legend at the left or the right takes from the plot area in `frame`: the
+    /// widest line of its entries' names, broken as the legend at its automatic place breaks them
+    /// ([`Self::side_names`]), also when the legend has a box of its own,
     /// [`CHART_LINES_LEGEND_PAD`] and what its keys add ([`legend::Keys::side_room`]:
     /// [`crate::params::CHART_LINES_SIDE_LEGEND`] of the legend's line `lines`, or a line
     /// key's area).
-    fn side_legend(&mut self, chart: &Columns, lines: LabelLines) -> Option<Length> {
-        let entries = legend::legend_entries(chart);
-        let mut widest: Option<Length> = None;
-        for entry in entries {
-            let props = legend_entry_props(chart, entry.style);
-            let width = self.text_width(&props, entry.name.as_deref()?);
-            widest = Some(widest.map_or(width, |best| best.max(width)));
-        }
-        Some(widest? + CHART_LINES_LEGEND_PAD + legend::Keys::of(chart).side_room(lines)?)
+    fn side_legend(
+        &mut self,
+        chart: &Columns,
+        lines: LabelLines,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        let widest = self.side_names(chart, lines, frame)?.widest;
+        Some(widest + CHART_LINES_LEGEND_PAD + legend::Keys::of(chart).side_room(lines)?)
     }
 
     /// The width of the left tick labels and their gap, or zero when the left axis draws no

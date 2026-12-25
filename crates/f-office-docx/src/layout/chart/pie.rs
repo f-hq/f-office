@@ -2477,11 +2477,11 @@ impl Layout<'_> {
                 plot.bottom -= self.horizontal_legend_room(chart, lines, frame)?;
             }
             LegendPlace::Top => plot.top += self.horizontal_legend_room(chart, lines, frame)?,
-            LegendPlace::Left => plot.left += self.side_legend(chart, lines)?,
-            LegendPlace::Right => plot.right -= self.side_legend(chart, lines)?,
+            LegendPlace::Left => plot.left += self.side_legend(chart, lines, frame)?,
+            LegendPlace::Right => plot.right -= self.side_legend(chart, lines, frame)?,
             LegendPlace::TopRight => {
-                let (top_room, bottom_pad) = self.top_right_legend_room(chart, lines)?;
-                plot.right -= self.side_legend(chart, lines)?;
+                let (top_room, bottom_pad) = self.top_right_legend_room(chart, lines, frame)?;
+                plot.right -= self.side_legend(chart, lines, frame)?;
                 plot.top += top_room;
                 plot.bottom -= bottom_pad;
             }

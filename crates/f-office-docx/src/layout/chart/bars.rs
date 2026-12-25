@@ -489,7 +489,7 @@ impl Layout<'_> {
         let most = match span_width {
             Some(width) => x_units_in_span(width, zero),
             None => x_units(
-                frame.right - frame.left - self.beside_legend_room(chart)?,
+                frame.right - frame.left - self.beside_legend_room(chart, frame)?,
                 zero,
             ),
         };
@@ -497,9 +497,13 @@ impl Layout<'_> {
         Some((manual_inner, axis))
     }
 
-    /// The room that a legend at the left or the right takes from the chart's frame, or nothing
+    /// The room that a legend at the left or the right takes from the chart's `frame`, or nothing
     /// for another legend or none.
-    pub(super) fn beside_legend_room(&mut self, chart: &Columns) -> Option<Length> {
+    pub(super) fn beside_legend_room(
+        &mut self,
+        chart: &Columns,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
         let beside = matches!(
             chart.legend,
             Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
@@ -508,7 +512,7 @@ impl Layout<'_> {
             return Some(Length::ZERO);
         }
         let lines = self.legend_lines(chart)?;
-        self.side_legend(chart, lines)
+        self.side_legend(chart, lines, frame)
     }
 
     /// Resolves the value axis, `(plot, twin)`, category-axis crossing, category-label anchor,
@@ -633,7 +637,7 @@ impl Layout<'_> {
                 match chart.legend {
                     Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight) => {
                         let legend = self.legend_lines(chart)?;
-                        self.side_legend(chart, legend)?
+                        self.side_legend(chart, legend, frame)?
                     }
                     _ => Length::ZERO,
                 }
@@ -671,7 +675,7 @@ impl Layout<'_> {
             )
         {
             let legend = self.legend_lines(chart)?;
-            twin.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
+            twin.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend, frame)?;
         }
         Some((plot, twin))
     }

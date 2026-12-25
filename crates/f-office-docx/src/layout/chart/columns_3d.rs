@@ -966,7 +966,8 @@ impl Layout<'_> {
             )
         {
             let legend = self.legend_lines(chart)?;
-            legend_twin.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
+            legend_twin.right =
+                frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend, frame)?;
         }
         Some(legend_twin)
     }

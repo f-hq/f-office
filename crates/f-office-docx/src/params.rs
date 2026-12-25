@@ -1591,6 +1591,14 @@ pub const CHART_LEGEND_BOX_GRID_MARGIN: Length = Length::from_units(38_684);
 /// - unit: thousandths of a point
 /// - status: fitted
 pub const CHART_LEGEND_BOX_WRAP_ROOM: Length = point_parts(1_838, THOUSANDTHS);
+/// The part of the chart's width that a legend at the left or the right takes at most at its
+/// automatic place, one part in so many: a third. A name that does not fit in a box so wide
+/// ([`CHART_LEGEND_BOX_WRAP_ROOM`]) breaks into lines, and the plot area leaves room for the
+/// widest line.
+///
+/// - unit: parts of the chart's width
+/// - status: measured
+pub const CHART_SIDE_LEGEND_WIDEST: i64 = 3;
 /// The share of the legend's line by which a key of a legend with broken names stands above its
 /// row's middle, for each line after the first of the tallest name, halved: 0.990.
 ///

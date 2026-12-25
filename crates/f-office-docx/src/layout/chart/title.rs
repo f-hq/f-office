@@ -305,7 +305,7 @@ impl Layout<'_> {
                         Some(LegendPlace::Right | LegendPlace::TopRight)
                     ) {
                     let leg_lines = self.legend_lines(chart)?;
-                    self.side_legend(chart, leg_lines)?
+                    self.side_legend(chart, leg_lines, frame)?
                 } else {
                     Length::ZERO
                 };
@@ -498,7 +498,7 @@ impl Layout<'_> {
                 let left_legend =
                     if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
                         let leg_lines = self.legend_lines(chart)?;
-                        self.side_legend(chart, leg_lines)?
+                        self.side_legend(chart, leg_lines, frame)?
                     } else {
                         Length::ZERO
                     };
