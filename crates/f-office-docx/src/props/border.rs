@@ -1,5 +1,7 @@
 //! Paragraph borders: the sides of `w:pBdr` and the lines and gaps of each side.
 
+use std::num::NonZeroU8;
+
 use f_office_paint::Rgb;
 use f_office_units::Length;
 use f_office_xml::enumeration::{Case, Values, own};
@@ -730,13 +732,14 @@ impl ArtStyle {
 }
 
 /// A line style of `ST_Border`, from `nil` to `inset`, by its place in the schema's list, which
-/// orders the styles: `single` comes before `thick`, and `inset` last.
+/// orders the styles: `single` comes before `thick`, and `inset` last. It holds the place plus
+/// one, so that a side without a name (`Option<LineStyleName>`) takes no more room than one with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct LineStyleName(u8);
+pub(crate) struct LineStyleName(NonZeroU8);
 
 impl LineStyleName {
-    /// `single`, the third name of the list.
-    pub(crate) const SINGLE: Self = Self(2);
+    /// `single`, the third name of the list (place 2).
+    pub(crate) const SINGLE: Self = Self(NonZeroU8::MIN.saturating_add(2));
 
     /// The line style of the name `name`, as the schema spells it, or `None` for an art style
     /// and for any other text.
@@ -745,14 +748,16 @@ impl LineStyleName {
             .get(..params::LINE_STYLE_NAMES)?
             .iter()
             .position(|line| *line == name)?;
-        u8::try_from(index).ok().map(Self)
+        NonZeroU8::MIN
+            .checked_add(u8::try_from(index).ok()?)
+            .map(Self)
     }
 
     /// The style's number by which its width weighs where two cells of a table meet
     /// (`CELL_LINE_NUMBERS`): 0 for a style that weighs the same at every width.
     pub(crate) fn cell_line_number(self) -> i64 {
         params::CELL_LINE_NUMBERS
-            .get(usize::from(self.0))
+            .get(usize::from(self.0.get() - 1))
             .copied()
             .unwrap_or(0)
     }
