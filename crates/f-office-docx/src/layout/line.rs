@@ -1790,7 +1790,8 @@ impl Layout<'_> {
             );
             return (base - above, base + below);
         }
-        let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
+        let descent = size.descent + size.held_room;
+        let single = size.ascent.max(self.line_object_ascent(line)) + descent;
         let spaced =
             last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
         let around_base = match rule {
@@ -1799,7 +1800,7 @@ impl Layout<'_> {
             LineSpacing::AtLeast(h) => h > single || spaced,
         };
         if around_base {
-            let below = self.device.snap(size.descent);
+            let below = self.device.snap(descent);
             let above = (self.device.snap(single) - below).max(Length::ZERO);
             (base - above, base + below)
         } else {
