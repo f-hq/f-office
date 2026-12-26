@@ -6168,17 +6168,6 @@ impl<'a> Shaper<'a> {
         ))
     }
 
-    /// The `(drawn, exact)` shift of a limit of an n-ary operator that a display draws with the
-    /// larger variant of its glyph (`step`), whose base has the size `base`, up positive, from the
-    /// ink of that variant at the size of the base. A limit over the operator rises from the top
-    /// of the ink by the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the
-    /// bottom by `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the
-    /// ink less `SuperscriptBaselineDropMax`, or drops to the bottom less
-    /// `SubscriptBaselineDropMin`. Under `BarStructureDots::GlyphBoxes`, the drawn shift takes the
-    /// operator edge from its whole-dot glyph box at `base` rounded to the nearest dot plus the
-    /// limit constant rounded to the nearest dot at `MathShiftSize`. Nothing for another step, or
-    /// when the font that places the limit, which `font` gives with its units per em, lacks the
-    /// operator or its `MATH` table.
     /// The exact math-axis shift of a display n-ary operator with ink `(low, high)` in font units
     /// at `size` when the device centers glyphs on the math axis in whole dots; zero otherwise.
     fn display_nary_exact_axis(&self, size: Length, ink: (i64, i64), em: i64) -> Length {
@@ -6193,6 +6182,17 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// The `(drawn, exact)` shift of a limit of an n-ary operator that a display draws with the
+    /// larger variant of its glyph (`step`), whose base has the size `base`, up positive, from the
+    /// ink of that variant at the size of the base. A limit over the operator rises from the top
+    /// of the ink by the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the
+    /// bottom by `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the
+    /// ink less `SuperscriptBaselineDropMax`, or drops to the bottom less
+    /// `SubscriptBaselineDropMin`. Under `BarStructureDots::GlyphBoxes`, the drawn shift takes the
+    /// operator edge from its whole-dot glyph box at `base` rounded to the nearest dot plus the
+    /// limit constant rounded to the nearest dot at `MathShiftSize`. Nothing for another step, or
+    /// when the font that places the limit, which `font` gives with its units per em, lacks the
+    /// operator or its `MATH` table.
     fn limit_shift(
         &self,
         font: &dyn Fn() -> (FontId, i64),
