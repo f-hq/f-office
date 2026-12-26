@@ -5742,6 +5742,48 @@ fn stacks_lines_algebraically_treats_blanks_as_zero_and_reverses_side_legend() {
 }
 
 #[test]
+fn a_side_legend_lists_stacked_columns_and_areas_from_the_top_down() {
+    let columns = |stacking| ChartGroup::Columns {
+        gap: 150,
+        overlap: 100,
+        stacking,
+    };
+    let areas = |stacking| ChartGroup::Areas {
+        stacking,
+        mid_cat: true,
+        outlines: Vec::new(),
+        drop_lines: None,
+    };
+    let order = |group, legend| {
+        let mut chart = three_reds(group);
+        chart.legend = Some(legend);
+        let names = super::bars::legend_order(&chart)
+            .into_iter()
+            .filter_map(|series| series.name.clone());
+        names.collect::<String>()
+    };
+    for stacking in [BarStacking::Stacked, BarStacking::PercentStacked] {
+        for group in [columns(stacking), areas(stacking)] {
+            for (side, names) in [
+                (LegendPlace::Right, "CBA"),
+                (LegendPlace::Left, "CBA"),
+                (LegendPlace::TopRight, "CBA"),
+                (LegendPlace::Top, "ABC"),
+                (LegendPlace::Bottom, "ABC"),
+            ] {
+                assert_eq!(order(group.clone(), side), names);
+            }
+        }
+    }
+    for group in [
+        columns(BarStacking::Clustered),
+        areas(BarStacking::Clustered),
+    ] {
+        assert_eq!(order(group, LegendPlace::Right), "ABC");
+    }
+}
+
+#[test]
 fn lays_out_combo_secondary_right_axis_with_independent_scale_and_right_legend() {
     let chart = combo_with_secondary_title(Some(LegendPlace::Right), None);
 

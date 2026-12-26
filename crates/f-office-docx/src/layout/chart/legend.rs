@@ -22,7 +22,7 @@ use f_office_paint::{Item, Point, Rect, Rgb};
 use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
-use super::bars::{legend_order, reverses_line_legend};
+use super::bars::{legend_order, reverses_stacked_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
@@ -1149,7 +1149,7 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
         }
         _ => {}
     }
-    let reversed = reverses_line_legend(chart)
+    let reversed = reverses_stacked_legend(chart)
         || matches!(
             chart.group,
             ChartGroup::Bars {
@@ -1277,7 +1277,7 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
     }
     match &chart.group {
         ChartGroup::Lines { looks, .. } => {
-            let slot = if reverses_line_legend(chart) {
+            let slot = if reverses_stacked_legend(chart) {
                 looks.len().checked_sub(1 + index)?
             } else {
                 index
@@ -1347,7 +1347,7 @@ fn legend_entry_slot(chart: &Columns, index: usize) -> Option<(usize, Option<usi
     if category_legend_fills(chart).is_some() {
         return Some((0, Some(index)));
     }
-    let reversed = reverses_line_legend(chart)
+    let reversed = reverses_stacked_legend(chart)
         || matches!(
             chart.group,
             ChartGroup::Bars {

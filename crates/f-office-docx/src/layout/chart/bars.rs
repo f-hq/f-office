@@ -1236,13 +1236,19 @@ pub(super) fn bar_multilevel_left_extra(chart: &Columns, lines: LabelLines) -> O
     Some(outer_w.checked_mul(extra_tiers)? - CHART_MULTI_LEVEL_PAD)
 }
 
-/// Whether a stacked or 100%-stacked line or 3-D column chart reverses its legend entries to
-/// match the top-down stacking order in a vertical side legend (`LegendPlace::Left`, `Right`, or
+/// Whether a chart of stacked or 100%-stacked columns, 3-D columns, areas or lines reverses its legend
+/// entries to match the top-down stacking order in a vertical side legend (`LegendPlace::Left`, `Right`, or
 /// `TopRight`).
-pub(super) const fn reverses_line_legend(chart: &Columns) -> bool {
+pub(super) const fn reverses_stacked_legend(chart: &Columns) -> bool {
     matches!(
         chart.group,
         ChartGroup::Lines {
+            stacking: BarStacking::Stacked | BarStacking::PercentStacked,
+            ..
+        } | ChartGroup::Areas {
+            stacking: BarStacking::Stacked | BarStacking::PercentStacked,
+            ..
+        } | ChartGroup::Columns {
             stacking: BarStacking::Stacked | BarStacking::PercentStacked,
             ..
         } | ChartGroup::Columns3D {
@@ -1257,11 +1263,11 @@ pub(super) const fn reverses_line_legend(chart: &Columns) -> bool {
 }
 
 /// The series in the order of the legend's entries: the reverse order for a chart of clustered
-/// horizontal bars (whose first series stands lowest in each band) and for a stacked line chart
-/// with a side legend (whose last series stands highest), and their forward order for every other
+/// horizontal bars (whose first series stands lowest in each band) and for stacked columns, areas or
+/// lines with a side legend (whose last series stands highest), and their forward order for every other
 /// chart.
 pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
-    if reverses_line_legend(chart) {
+    if reverses_stacked_legend(chart) {
         return chart.series.iter().rev().collect();
     }
     match chart.group {
