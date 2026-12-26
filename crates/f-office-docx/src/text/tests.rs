@@ -11142,14 +11142,13 @@ fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_roundin
 
 #[test]
 fn math_size_and_rise_keeps_exact_and_drawn_limit_shifts_distinct() {
-    use crate::props::{MathScript, MathStep};
-    let dot = crate::grid::Dot::at_dpi(600);
+    let dot = per_inch(600);
     let dots = |n: i64| dot.dots(n);
     let run = RunProps {
-        font_size: Length::from_half_points(22),
+        size: Some(20),
         ..RunProps::default()
     };
-    let single = MathScript::DISPLAY
+    let single = MathScript::default()
         .inside(
             MathStep::UpperLimit(crate::props::Limit {
                 operator: '\u{2211}',
