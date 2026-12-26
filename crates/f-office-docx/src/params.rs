@@ -4598,10 +4598,10 @@ pub const VML_TEXT_PATH_INK_PAD: i64 = 1;
 pub const VML_TEXT_PATH_THIRDS: i64 = 3;
 
 /// Default font size of an unstretched VML `v:textpath` (`fitshape` off) when its CSS `style`
-/// omits `font-size` (36 pt default).
+/// omits `font-size`, measured directly on Word for Windows (`36.006 pt`).
 ///
 /// - unit: length
-/// - status: specified
+/// - status: measured
 pub const VML_TEXT_PATH_DEFAULT_SIZE: Length = points(36);
 
 /// The steps of a millimeter in which a target under `WmfForm::ScreenForm` holds the own size
