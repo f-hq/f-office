@@ -6179,6 +6179,20 @@ impl<'a> Shaper<'a> {
     /// limit constant rounded to the nearest dot at `MathShiftSize`. Nothing for another step, or
     /// when the font that places the limit, which `font` gives with its units per em, lacks the
     /// operator or its `MATH` table.
+    /// The exact math-axis shift of a display n-ary operator with ink `(low, high)` in font units
+    /// at `size` when the device centers glyphs on the math axis in whole dots; zero otherwise.
+    fn display_nary_exact_axis(&self, size: Length, ink: (i64, i64), em: i64) -> Length {
+        if self
+            .settings
+            .whole_dot_math_axis_shift(size, ink, em)
+            .is_some()
+        {
+            crate::text::decisions::exact_math_axis_shift(size, ink, em)
+        } else {
+            Length::ZERO
+        }
+    }
+
     fn limit_shift(
         &self,
         font: &dyn Fn() -> (FontId, i64),
@@ -6196,35 +6210,35 @@ impl<'a> Shaper<'a> {
         let glyph = self.fonts.glyph(font, limit.operator)?;
         let glyph = self.fonts.display_variant(font, glyph).unwrap_or(glyph);
         let (low, high) = self.font_ink(font, glyph)?;
+        let ink = (i64::from(low), i64::from(high));
         let (edge, gap) = match (upper, limit.beside) {
             (true, false) => (high, limits.upper_limit_baseline_rise_min),
             (false, false) => (low, -limits.lower_limit_baseline_drop_min),
             (true, true) => (high, -limits.superscript_baseline_drop_max),
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
-        let exact = (base * (i64::from(edge) + i64::from(gap))).div_round(em);
-        let drawn =
-            self.settings
-                .bar_glyph_box(base, (i64::from(low), i64::from(high)), em)
-                .map_or_else(
-                    || self.settings.math_drawn_step(exact),
-                    |(box_low, box_high)| {
-                        let axis_shift = self
-                            .settings
-                            .whole_dot_math_axis_shift(base, (i64::from(low), i64::from(high)), em)
-                            .unwrap_or(Length::ZERO);
-                        let box_edge = if upper { box_high } else { box_low };
-                        let pixels = self.settings.dot.count(
-                            self.settings.math_shift_size(base),
-                            crate::grid::Rounding::HalfUp,
-                        );
-                        let gap_i = i64::from(gap);
-                        let drawn_gap = self.settings.dot.dots(
-                            gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em),
-                        );
-                        axis_shift + box_edge + drawn_gap
-                    },
+        let exact_axis = self.display_nary_exact_axis(base, ink, em);
+        let exact = exact_axis + (base * (i64::from(edge) + i64::from(gap))).div_round(em);
+        let drawn = self.settings.bar_glyph_box(base, ink, em).map_or_else(
+            || self.settings.math_drawn_step(exact),
+            |(box_low, box_high)| {
+                let axis_shift = self
+                    .settings
+                    .whole_dot_math_axis_shift(base, ink, em)
+                    .unwrap_or(Length::ZERO);
+                let box_edge = if upper { box_high } else { box_low };
+                let pixels = self.settings.dot.count(
+                    self.settings.math_shift_size(base),
+                    crate::grid::Rounding::HalfUp,
                 );
+                let gap_i = i64::from(gap);
+                let drawn_gap = self
+                    .settings
+                    .dot
+                    .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
+                axis_shift + box_edge + drawn_gap
+            },
+        );
         Some((drawn, exact))
     }
 
@@ -6237,9 +6251,11 @@ impl<'a> Shaper<'a> {
             .and_then(|i| self.faces().get(i).copied())?;
         let limits = self.fonts.math_limits(base_face.font)?;
         let em = i64::from(base_face.metrics.units_per_em.max(1));
-        let (_, high) = self.font_ink(base_face.font, op.id)?;
+        let (low, high) = self.font_ink(base_face.font, op.id)?;
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(low), i64::from(high)), em);
         let units = i64::from(high) + i64::from(limits.upper_limit_baseline_rise_min);
-        Some(base_face.rise + (base_face.size * units).div_round(em))
+        Some(base_face.rise + exact_axis + (base_face.size * units).div_round(em))
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its
@@ -6603,10 +6619,15 @@ impl<'a> Shaper<'a> {
             .math_leading(props, base_face.font, em)
             .unwrap_or(Length::ZERO);
         let mut drawn = base_face;
+        let exact_axis =
+            self.display_nary_exact_axis(base_face.size, (i64::from(v_low), i64::from(v_high)), em);
+        let exact_op = base_face.rise + exact_axis;
+        let exact_rise = self.settings.dot.snap(exact_op);
         let op_y = self.nary_operator_y(&base_face, (v_low, v_high), em, base_y);
-        drawn.rise = base_y;
-        drawn.raised = base_face.rise;
-        drawn.math.drawn_lift = op_y - base_y;
+        drawn.rise = exact_rise;
+        drawn.raised = exact_rise;
+        drawn.math.shift_rest = exact_op - exact_rise;
+        drawn.math.drawn_lift = op_y - exact_rise;
         drawn.math.room = MathRoom::Ink { leading };
         self.draw_variant(glyph, (old_face, drawn), variant);
         let italic_correction = self
@@ -6616,6 +6637,7 @@ impl<'a> Shaper<'a> {
         Some(GrownNary {
             low: base_y + base_face.scale(i64::from(v_low)),
             high: base_y + base_face.scale(i64::from(v_high)),
+            exact_axis,
             upper_rise: base_face.scale(i64::from(limits.upper_limit_baseline_rise_min)),
             lower_drop: base_face.scale(i64::from(limits.lower_limit_baseline_drop_min)),
             sup_drop: base_face.scale(i64::from(limits.superscript_baseline_drop_max)),
@@ -6633,17 +6655,29 @@ impl<'a> Shaper<'a> {
         let Some((v_low, v_high)) = self.font_ink(base_face.font, glyph.id) else {
             return;
         };
-        let Some(by) = self.settings.whole_dot_math_axis_shift(
-            base_face.size,
-            (i64::from(v_low), i64::from(v_high)),
-            em,
-        ) else {
+        let ink = (i64::from(v_low), i64::from(v_high));
+        let Some(by) = self
+            .settings
+            .whole_dot_math_axis_shift(base_face.size, ink, em)
+        else {
             return;
         };
+        let exact_axis = crate::text::decisions::exact_math_axis_shift(base_face.size, ink, em);
+        let exact_op = base_face.rise + exact_axis;
+        let exact_rise = self.settings.dot.snap(exact_op);
+        let shift_rest = exact_op - exact_rise;
         let op_y = self.settings.dot.snap(base_face.rise + by);
-        if op_y != old_face.rise {
+        let drawn_lift = op_y - exact_rise;
+        if exact_rise != old_face.rise
+            || exact_rise != old_face.raised
+            || shift_rest != old_face.math.shift_rest
+            || drawn_lift != old_face.math.drawn_lift
+        {
             let mut drawn = *old_face;
-            drawn.math.drawn_lift = op_y - old_face.rise;
+            drawn.rise = exact_rise;
+            drawn.raised = exact_rise;
+            drawn.math.shift_rest = shift_rest;
+            drawn.math.drawn_lift = drawn_lift;
             self.draw_variant(glyph, (*old_face, drawn), glyph.id);
         }
     }
@@ -7523,6 +7557,8 @@ pub struct GrownNary {
     pub low: Length,
     /// Top of the grown operator's ink, above the line's baseline.
     pub high: Length,
+    /// Exact math-axis shift of the grown operator variant for line ink room.
+    pub exact_axis: Length,
     /// `UpperLimitBaselineRiseMin` at the operator's size.
     pub upper_rise: Length,
     /// `LowerLimitBaselineDropMin` at the operator's size.

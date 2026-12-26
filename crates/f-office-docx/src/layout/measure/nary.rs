@@ -167,15 +167,25 @@ fn grow_operator(
         (grown.high - grown.sup_drop, grown.low - grown.sub_drop)
     };
     if let Some(sup) = nary.sup.clone() {
-        move_limit((shaper, device), pieces, sup, sup_target);
+        move_limit(
+            (shaper, device),
+            pieces,
+            sup,
+            (sup_target, grown.exact_axis),
+        );
     }
     if let Some(sub) = nary.sub.clone() {
-        move_limit((shaper, device), pieces, sub, sub_target);
+        move_limit(
+            (shaper, device),
+            pieces,
+            sub,
+            (sub_target, grown.exact_axis),
+        );
     }
     if !nary.over_and_under {
         reshift_beside(pieces, nary, &grown);
     }
-    nary.over_and_under.then_some(sup_target)
+    nary.over_and_under.then_some(sup_target + grown.exact_axis)
 }
 
 /// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`,
@@ -184,7 +194,7 @@ fn move_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     range: Range<usize>,
-    target: Length,
+    (target, exact_axis): (Length, Length),
 ) {
     let Some(part) = pieces.get_mut(range) else {
         return;
@@ -204,7 +214,7 @@ fn move_limit(
     // The glyphs move by whole dots; the limit's exact place goes to the target or keeps its
     // rest as the device says. Reset any ungrown drawn_lift computed before the operator grew.
     let by = device.shift_dots(target) - current;
-    let exact = target - (current + rest);
+    let exact = target + exact_axis - (current + rest);
     let kept = device.grown_limit_rest(rest, (by, exact));
     gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, -lift));
 }
