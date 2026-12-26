@@ -23,6 +23,7 @@ use crate::{ChosenFace, Fonts};
 
 mod cell_drawings;
 mod cell_room;
+mod cell_upward;
 mod clips;
 mod dashed_joints;
 mod dashes;

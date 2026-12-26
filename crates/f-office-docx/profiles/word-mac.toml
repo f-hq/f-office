@@ -711,6 +711,11 @@ value = "Unbounded"
 [quirks.OutsideCellDrawings]
 value = "CellFlow"
 
+# A floating drawing that a later paragraph of a table cell anchors keeps the cell's earlier
+# paragraphs out of its wrap only when its place down follows the text.
+[quirks.CellUpwardWraps]
+value = "FollowingText"
+
 # Only a wrap that covers an inline table's top moves the table; a wrap that starts below its
 # top lies over it.
 [quirks.InlineTableWraps]

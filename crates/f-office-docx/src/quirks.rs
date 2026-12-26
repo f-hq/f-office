@@ -7276,6 +7276,29 @@ pub enum OutsideCellDrawings {
 }
 quirk!(OutsideCellDrawings: CellFlow, RowFlow);
 
+/// Which floating drawings that a later paragraph of a table cell anchors keep the cell's
+/// earlier paragraphs out of their wrap, where the wrap reaches above the anchoring paragraph
+/// (`layout::floating`, `layout::table::rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellUpwardWraps {
+    /// Only a drawing whose place down follows the text, from its paragraph or its line. One
+    /// placed down from the page or the margin keeps out only its anchoring paragraph and the
+    /// paragraphs after it, and the earlier lines run under it. This is F-Office's layout before
+    /// the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FollowingText,
+    /// Every drawing that wraps text, wherever its place down counts from: the cell is laid out
+    /// again with the wrap in place, so that every line of the cell whose height meets the wrap
+    /// keeps out of it, as when the cell's first paragraph anchors the drawing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AnyPlace,
+}
+quirk!(CellUpwardWraps: FollowingText, AnyPlace);
+
 /// Which wraps of floating drawings, text boxes and frames move an inline table of the body:
 /// only those that cover the table's top, or also those that start below its top, inside its
 /// height (`layout::table`, `layout::table::row_flow`).
@@ -12263,6 +12286,8 @@ pub struct Quirks {
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
     /// See [`OutsideCellDrawings`].
     pub(crate) outside_cell_drawings: OutsideCellDrawings,
+    /// See [`CellUpwardWraps`].
+    pub(crate) cell_upward_wraps: CellUpwardWraps,
     /// See [`InlineTableWraps`].
     pub(crate) inline_table_wraps: InlineTableWraps,
     /// See [`TurnedWrapBox`].
@@ -13090,6 +13115,7 @@ pub const NAMES: &[&str] = &[
     CellClipStart::NAME,
     CellDrawingBounds::NAME,
     OutsideCellDrawings::NAME,
+    CellUpwardWraps::NAME,
     InlineTableWraps::NAME,
     TurnedWrapBox::NAME,
     GapTableWidths::NAME,
@@ -13631,6 +13657,7 @@ impl Quirks {
             cell_clip_start: one(variant)?,
             cell_drawing_bounds: one(variant)?,
             outside_cell_drawings: one(variant)?,
+            cell_upward_wraps: one(variant)?,
             inline_table_wraps: one(variant)?,
             turned_wrap_box: one(variant)?,
             gap_table_widths: one(variant)?,
@@ -14140,6 +14167,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_clip_start),
             |quirks| chosen(quirks.cell_drawing_bounds),
             |quirks| chosen(quirks.outside_cell_drawings),
+            |quirks| chosen(quirks.cell_upward_wraps),
             |quirks| chosen(quirks.inline_table_wraps),
             |quirks| chosen(quirks.turned_wrap_box),
             |quirks| chosen(quirks.gap_table_widths),

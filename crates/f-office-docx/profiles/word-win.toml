@@ -2091,6 +2091,12 @@ value = "InsideCell"
 [quirks.OutsideCellDrawings]
 value = "RowFlow"
 
+# Word for Windows keeps every line of a table cell out of the wrap of a floating drawing that
+# the cell anchors, also the lines of paragraphs before the anchoring one, wherever the drawing's
+# place down counts from: from its paragraph, the margin or the page.
+[quirks.CellUpwardWraps]
+value = "AnyPlace"
+
 # Word for Windows moves an inline table of the body for a square or top and bottom wrap that
 # starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
 # whole table.

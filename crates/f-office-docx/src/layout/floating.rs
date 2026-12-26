@@ -700,19 +700,36 @@ impl Layout<'_> {
     }
 
     /// Allocates the upward-wrap slot (body, mode-15+ header/footer, or table cell) for a wrapped
-    /// paragraph- or line-anchored drawing and returns any pinned pass-1 placement on the current
-    /// page, story, or cell.
+    /// drawing and returns any pinned pass-1 placement on the current page, story, or cell. In
+    /// the body and in a header or footer, only a drawing whose place down follows the text (from
+    /// its paragraph or its line) takes a slot; one placed from the page or the margin takes the
+    /// early wrap there. In a table cell, the target decides which drawings take one.
     fn upward_wrap_slot(
         &mut self,
         drawing: &Floating,
     ) -> (Option<(bool, usize)>, Option<super::UpwardWrap>) {
-        if !drawing.v.from.follows_text() || drawing.wrap.is_none() {
+        let follows_text = drawing.v.from.follows_text();
+        if drawing.wrap.is_none() {
             return (None, None);
         }
-        let in_body = self.column.cell.is_none() && self.story.is_none() && self.page.is_none();
-        let in_modern_hf = self.column.cell.is_none()
-            && self.is_header_or_footer_story()
-            && self.uses_modern_floating_layout();
+        if self.column.cell.is_some() {
+            if !decisions::cell_upward_wrap(&self.context.quirks, follows_text) {
+                return (None, None);
+            }
+            let ordinal = self.cell_floatings;
+            self.cell_floatings += 1;
+            let pinned = self
+                .cell_upward_earlier
+                .iter()
+                .find(|u| u.ordinal == ordinal)
+                .cloned();
+            return (Some((true, ordinal)), pinned);
+        }
+        if !follows_text {
+            return (None, None);
+        }
+        let in_body = self.story.is_none() && self.page.is_none();
+        let in_modern_hf = self.is_header_or_footer_story() && self.uses_modern_floating_layout();
         if in_body || in_modern_hf {
             let ordinal = self.body_floatings;
             self.body_floatings += 1;
@@ -732,16 +749,6 @@ impl Layout<'_> {
                 })
                 .cloned();
             return (Some((false, ordinal)), pinned);
-        }
-        if self.column.cell.is_some() {
-            let ordinal = self.cell_floatings;
-            self.cell_floatings += 1;
-            let pinned = self
-                .cell_upward_earlier
-                .iter()
-                .find(|u| u.ordinal == ordinal)
-                .cloned();
-            return (Some((true, ordinal)), pinned);
         }
         (None, None)
     }
@@ -860,8 +867,8 @@ impl Layout<'_> {
     }
 
     /// Records the wrap band or box of `drawing`, reusing an upward-wrap already loaded at the
-    /// start of the page/cell when `pinned` is present, and noting any paragraph- or line-anchored
-    /// wrap whose top reaches above its anchor (`paragraph`) for the next pass.
+    /// start of the page/cell when `pinned` is present, and noting any wrap with an upward-wrap
+    /// slot whose top reaches above its anchor (`paragraph`) for the next pass.
     fn record_floating_wrap(
         &mut self,
         drawing: &Floating,
@@ -951,7 +958,7 @@ impl Layout<'_> {
         self.keep_row_wrap(wrap).map(|wrap| (top, wrap))
     }
 
-    /// Notes a paragraph- or line-anchored wrap that reaches above its anchor (`wrap_top <
+    /// Notes a wrap with an upward-wrap slot that reaches above its anchor (`wrap_top <
     /// paragraph`) when earlier content exists in the same column or table cell, and in
     /// compatibility modes below 15 also tracks non-upward body wraps for pinning when a later
     /// or same-paragraph reflow occurs on the same page.

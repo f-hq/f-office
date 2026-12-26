@@ -1816,13 +1816,14 @@ impl Layout<'_> {
             .is_some_and(super::split::Fragment::moved_on)
     }
 
-    /// Lays out `shown` in the current table cell, running a second pass when a wrapped
-    /// paragraph- or line-anchored drawing reaches above its anchor so earlier paragraphs in the
-    /// cell wrap around it. Gives the place among the page items where the cell's first
-    /// paragraph starts, if one is laid out.
+    /// Lays out `shown` in the current table cell, running a second pass when the wrap of a
+    /// drawing with an upward-wrap slot (`upward_wrap_slot`) reaches above its anchor, so that
+    /// earlier paragraphs in the cell wrap around it. Gives the place among the page items where
+    /// the cell's first paragraph starts, if one is laid out.
     fn cell_blocks(&mut self, shown: &[Block], page: usize) -> Option<usize> {
-        let cell_mark =
-            (self.fragment.is_none() && blocks_have_floating(shown)).then(|| self.mark());
+        let cell_mark = (self.fragment.is_none()
+            && blocks_have_floating(shown, &self.context.quirks))
+        .then(|| self.mark());
         let text = self.cell_pass(shown);
         let Some(mark) = cell_mark else {
             return text;
@@ -2111,14 +2112,18 @@ fn last_paragraph_style<'s>(blocks: &'s [Block], styles: &'s Styles) -> Option<&
 }
 
 /// Whether any paragraph or floating nested table directly in `blocks` can place a wrap above its
-/// text anchor, so the cell may need a second pass for earlier lines to wrap around it.
-fn blocks_have_floating(blocks: &[Block]) -> bool {
+/// text anchor, so the cell may need a second pass for earlier lines to wrap around it: a
+/// drawing that wraps text and takes the cell's second pass on the target (`quirks`), or a
+/// floating table that hangs on the text above its anchor.
+fn blocks_have_floating(blocks: &[Block], quirks: &Quirks) -> bool {
     blocks.iter().any(|block| match block {
         Block::Paragraph(p) => p.runs.iter().any(|r| {
             r.content.iter().any(|c| {
                 matches!(
                     c,
-                    crate::body::Content::Floating(f) if f.v.from.follows_text() && f.wrap.is_some()
+                    crate::body::Content::Floating(f)
+                        if f.wrap.is_some()
+                            && decisions::cell_upward_wrap(quirks, f.v.from.follows_text())
                 )
             })
         }),

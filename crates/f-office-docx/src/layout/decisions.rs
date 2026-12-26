@@ -29,6 +29,7 @@ use crate::props::{
 };
 use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
+use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EmDashCompound;
 use crate::quirks::EndnoteSeparatorKeep;
@@ -3016,6 +3017,20 @@ pub(in crate::layout) fn row_wrap<T>(quirks: &Quirks, wrap: T) -> Option<T> {
         OutsideCellDrawings::CellFlow => None,
         // quirk: OutsideCellDrawings::RowFlow (src/quirks.rs)
         OutsideCellDrawings::RowFlow => Some(wrap),
+    }
+}
+
+/// Whether a floating drawing that wraps text and is anchored in a table cell takes the cell's
+/// second pass, which lays the cell out again with the drawing's wrap in place where the wrap
+/// reaches above the anchoring paragraph, so that the cell's earlier lines keep out of it: where
+/// its place down follows the text (`follows_text`, from its paragraph or its line), and on a
+/// target that keeps every line of the cell out (`CellUpwardWraps::AnyPlace`) wherever its place
+/// down counts from.
+pub(in crate::layout) const fn cell_upward_wrap(quirks: &Quirks, follows_text: bool) -> bool {
+    match quirks.cell_upward_wraps {
+        CellUpwardWraps::FollowingText => follows_text,
+        // quirk: CellUpwardWraps::AnyPlace (src/quirks.rs)
+        CellUpwardWraps::AnyPlace => true,
     }
 }
 
