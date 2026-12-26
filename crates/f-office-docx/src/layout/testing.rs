@@ -896,6 +896,7 @@ fn in_passes(
         default: header.map(|blocks| PartStory {
             part: std::rc::Rc::from("word/header1.xml"),
             blocks: std::rc::Rc::from(blocks),
+            list_start: None,
         }),
         ..Stories::default()
     };

@@ -1418,7 +1418,10 @@ fn gives_a_chart_in_a_header_its_part() {
         &crate::body::TEST_PARAGRAPH_IDS,
     );
     let refs = crate::body::References {
-        default: Some("p1".to_owned()),
+        default: Some(crate::body::Reference {
+            id: "p1".to_owned(),
+            inherited: false,
+        }),
         ..crate::body::References::default()
     };
     let header = stories

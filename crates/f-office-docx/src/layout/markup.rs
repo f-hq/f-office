@@ -1294,6 +1294,7 @@ fn text_lines(bottoms: &[Length], inside: Length, end: Length) -> Vec<Length> {
 const BALLOON: super::Story = super::Story {
     kind: super::StoryKind::Balloon,
     numbers: super::StoryNumbers::PAGE_ONE,
+    list_start: None,
 };
 
 /// Connects a comment anchor at the text column's right edge `right` to the balloon's left edge

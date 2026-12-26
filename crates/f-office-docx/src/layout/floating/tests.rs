@@ -3606,6 +3606,7 @@ fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_
         default: Some(PartStory {
             part: std::rc::Rc::from("word/footer1.xml"),
             blocks: std::rc::Rc::from(blocks),
+            list_start: None,
         }),
         ..Stories::default()
     };

@@ -7191,6 +7191,7 @@ mod tests {
                         part: std::rc::Rc::from("word/header1.xml"),
                     },
                     numbers: crate::layout::StoryNumbers::on_page(1, 1),
+                    list_start: None,
                 });
                 layout
                     .measure_with_off_grid(

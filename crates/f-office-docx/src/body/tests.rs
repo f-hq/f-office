@@ -1344,7 +1344,10 @@ fn reads_header_and_footer_references() {
     let body = body(&format!(
         r#"<w:sectPr xmlns:r="{R}"><w:headerReference w:type="default" r:id="h1"/><w:headerReference w:type="first" r:id="h2"/><w:footerReference w:type="even" r:id="f1"/><w:footerReference r:id="f2"/></w:sectPr>"#
     ));
-    let id = |s: &Option<String>| s.clone().unwrap_or_default();
+    let id = |slot: &Option<super::Reference>| {
+        slot.as_ref()
+            .map_or_else(String::new, |reference| reference.id.clone())
+    };
     let last = body.sections.last();
     let headers = [
         &last.headers.default,

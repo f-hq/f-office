@@ -307,6 +307,8 @@ pub struct PartStory {
     pub part: Rc<str>,
     /// Its blocks.
     pub blocks: Rc<[Block]>,
+    /// The counters with which its lists start, in the section that names it.
+    pub(crate) list_start: Option<Rc<crate::numbering::ListCounters>>,
 }
 
 /// Which header and footer a page uses.
@@ -1256,9 +1258,6 @@ enum StoryKind {
         /// Whether this text box does not wrap (`wrap="none"` / `mso-wrap-style:none`), keeping
         /// an overflowing word at line start whole instead of splitting it character by character.
         fits_width: bool,
-        /// The list counters with which the box starts, or `None` to go on from its flow's
-        /// ([`crate::floating::Floating::list_start`]).
-        list_start: Option<Rc<crate::numbering::ListCounters>>,
     },
     /// The text of a comment balloon.
     Balloon,
@@ -1394,6 +1393,9 @@ impl StoryNumbers {
 struct Story {
     kind: StoryKind,
     numbers: StoryNumbers,
+    /// The counters with which its lists start, or `None` for a story whose lists go on from
+    /// the flow that holds it.
+    list_start: Option<Rc<crate::numbering::ListCounters>>,
 }
 
 /// The twips rest of the cursor: the part of a half-EMU, in 1/512 of one, by which the lengths

@@ -284,6 +284,7 @@ fn box_mark_warnings((in_footnote, in_endnote): (bool, bool), frame: bool, mark:
                 id: crate::body::NoteId::of(1),
             },
             numbers: crate::layout::StoryNumbers::PAGE_ONE,
+            list_start: None,
         });
         layout.endnote = in_endnote.then_some(crate::note_setup::NoteLabel::FIRST);
         let paragraphs = crate::body::all_paragraphs(&blocks);

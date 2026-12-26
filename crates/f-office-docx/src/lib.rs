@@ -67,6 +67,7 @@ mod smartart;
 mod source_span;
 mod source_tree;
 mod sources;
+mod story_lists;
 mod styles;
 mod table;
 mod tabs;
@@ -115,7 +116,7 @@ pub use f_office_hyphenate::{
     HyphenationPatterns, Language as HyphenationLanguage, LoadError as HyphenationLoadError,
 };
 
-use crate::body::{Block, Body, ParagraphIds, References, Sections, read_header_story};
+use crate::body::{Block, Body, ParagraphIds, Reference, References, Sections, read_header_story};
 use crate::layout::{Context, EarlierPass, Layout, PartStory, Pass, SectionLayout, Stories};
 use crate::note_setup::NotePosition;
 use crate::numbering::Numbering;
@@ -1148,15 +1149,20 @@ fn build_story_sections(
     )
     .with_math_display(loaded.settings.math_display)
     .with_authors(authors)
-    .with_box_lists(&loaded.numbering)
     .with_trees(std::mem::take(&mut reading.trees))
     .with_metafiles(metafiles);
-    build_sections(
+    let mut sections = build_sections(
         &loaded.body.sections,
         &mut stories,
         &loaded.settings,
         reading.warnings,
-    )
+    )?;
+    story_lists::count_headers_and_footers(
+        &mut sections,
+        &loaded.body.sections,
+        (&loaded.numbering, &loaded.styles),
+    );
+    Ok(sections)
 }
 
 /// Lays out an already-parsed DOCX package with `fonts` for `profile`.
@@ -2394,9 +2400,6 @@ struct StoryParts<'p> {
     read: HashMap<String, Option<PartStory>>,
     /// The fill of Word's shared header/footer story 512-character buffer.
     header_footer_filled: usize,
-    /// The count of the lists through the text boxes of the headers and footers, which is one
-    /// for all their parts.
-    box_lists: Option<box_lists::BoxLists>,
     /// The markup colors of the document's authors.
     authors: Option<&'p authors::AuthorPalette>,
     /// The trees of the headers and the footers that the author order parsed, which the story
@@ -2431,7 +2434,6 @@ impl<'p> StoryParts<'p> {
             ids,
             read: HashMap::new(),
             header_footer_filled: buffers::header_footer_first_fill(),
-            box_lists: None,
             authors: None,
             trees: parts::PartTrees::default(),
             metafiles: None,
@@ -2447,12 +2449,6 @@ impl<'p> StoryParts<'p> {
     /// The story reader with the markup colors of the document's authors.
     const fn with_authors(mut self, authors: &'p authors::AuthorPalette) -> Self {
         self.authors = Some(authors);
-        self
-    }
-
-    /// Counts the lists of the text boxes with the definitions of `numbering`.
-    fn with_box_lists(mut self, numbering: &Numbering) -> Self {
-        self.box_lists = Some(box_lists::BoxLists::of(numbering));
         self
     }
 
@@ -2473,9 +2469,9 @@ impl<'p> StoryParts<'p> {
     #[cfg(test)]
     fn stories(&mut self, refs: &References, warnings: &mut Warnings) -> Result<Stories, Error> {
         Ok(Stories {
-            default: self.story(refs.default.as_deref(), warnings)?,
-            first: self.story(refs.first.as_deref(), warnings)?,
-            even: self.story(refs.even.as_deref(), warnings)?,
+            default: self.story(refs.default.as_ref(), warnings)?,
+            first: self.story(refs.first.as_ref(), warnings)?,
+            even: self.story(refs.even.as_ref(), warnings)?,
         })
     }
 
@@ -2488,12 +2484,12 @@ impl<'p> StoryParts<'p> {
         footer_refs: &References,
         warnings: &mut Warnings,
     ) -> Result<(Stories, Stories), Error> {
-        let even_header = self.story(header_refs.even.as_deref(), warnings)?;
-        let default_header = self.story(header_refs.default.as_deref(), warnings)?;
-        let even_footer = self.story(footer_refs.even.as_deref(), warnings)?;
-        let default_footer = self.story(footer_refs.default.as_deref(), warnings)?;
-        let first_header = self.story(header_refs.first.as_deref(), warnings)?;
-        let first_footer = self.story(footer_refs.first.as_deref(), warnings)?;
+        let even_header = self.story(header_refs.even.as_ref(), warnings)?;
+        let default_header = self.story(header_refs.default.as_ref(), warnings)?;
+        let even_footer = self.story(footer_refs.even.as_ref(), warnings)?;
+        let default_footer = self.story(footer_refs.default.as_ref(), warnings)?;
+        let first_header = self.story(header_refs.first.as_ref(), warnings)?;
+        let first_footer = self.story(footer_refs.first.as_ref(), warnings)?;
         Ok((
             Stories {
                 default: default_header,
@@ -2508,14 +2504,14 @@ impl<'p> StoryParts<'p> {
         ))
     }
 
-    /// The story of the part that a relationship ID names, read on its first use.
+    /// The story of the part that `reference` names, read on its first use.
     fn story(
         &mut self,
-        id: Option<&str>,
+        reference: Option<&Reference>,
         warnings: &mut Warnings,
     ) -> Result<Option<PartStory>, Error> {
-        let Some(target) = id.and_then(|id| {
-            Relationship::by_id(self.relationships, id).map(|rel| rel.target.clone())
+        let Some(target) = reference.and_then(|reference| {
+            Relationship::by_id(self.relationships, &reference.id).map(|rel| rel.target.clone())
         }) else {
             return Ok(None);
         };
@@ -2525,6 +2521,7 @@ impl<'p> StoryParts<'p> {
         let story = self.read_story(&target, warnings)?.map(|blocks| PartStory {
             part: Rc::from(target.as_str()),
             blocks: Rc::from(blocks),
+            list_start: None,
         });
         self.read.insert(target, story.clone());
         Ok(story)
@@ -2580,9 +2577,6 @@ impl<'p> StoryParts<'p> {
                 self.settings,
                 own,
             );
-            if let Some(lists) = &mut self.box_lists {
-                lists.count(paragraphs, self.styles);
-            }
         }
         Ok(story)
     }

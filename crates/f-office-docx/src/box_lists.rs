@@ -9,42 +9,41 @@
 
 use std::rc::Rc;
 
-use crate::body::{Block, Content, Paragraph};
-use crate::cascade::counted_lists;
+use crate::body::{Block, Content};
 use crate::floating::{BoxText, DrawingMarkup, Floating};
 use crate::numbering::{ListCounters, Numbering};
-use crate::props::{ListLevel, ListRef};
-use crate::styles::{Styles, TableStyle};
+use crate::story_lists::ListCount;
+use crate::styles::Styles;
 
-/// The count of the lists through the text boxes of a story.
+/// The markups of the text boxes, in the order in which their boxes count.
+pub(crate) const MARKUPS: [DrawingMarkup; 2] = [DrawingMarkup::Vml, DrawingMarkup::DrawingMl];
+
+/// The count of the lists through the text boxes of the body, or of all headers and footers.
 #[derive(Clone, Debug)]
-pub(crate) struct BoxLists {
-    /// The list definitions, with the counters after the boxes so far.
-    numbering: Numbering,
-    /// Those counters, as the last box that they changed for shares them.
-    shared: Rc<ListCounters>,
-}
+pub(crate) struct BoxLists(ListCount);
 
 impl BoxLists {
     /// The count before the first box of a story, for the list definitions of `numbering`.
     pub(crate) fn of(numbering: &Numbering) -> Self {
-        Self {
-            numbering: numbering.with_counters(ListCounters::default()),
-            shared: Rc::default(),
-        }
+        Self(ListCount::from_start(numbering, Rc::default()))
     }
 
     /// Gives each text box that `blocks` anchor the counters with which it starts, and counts its
     /// paragraphs: first the boxes of the older markup, then the others, each in the order of
     /// the text.
     pub(crate) fn count(&mut self, blocks: &mut [Block], styles: &Styles) {
-        for markup in [DrawingMarkup::Vml, DrawingMarkup::DrawingMl] {
+        for markup in MARKUPS {
             self.count_of(markup, blocks, styles);
         }
     }
 
     /// Counts the text boxes of `markup` that `blocks` anchor.
-    fn count_of(&mut self, markup: DrawingMarkup, blocks: &mut [Block], styles: &Styles) {
+    pub(crate) fn count_of(
+        &mut self,
+        markup: DrawingMarkup,
+        blocks: &mut [Block],
+        styles: &Styles,
+    ) {
         for block in blocks {
             match block {
                 Block::Paragraph(paragraph) => {
@@ -75,40 +74,12 @@ impl BoxLists {
     /// Counts the text box of `drawing`, then those of the parts of its group.
     fn drawing(&mut self, drawing: &mut Floating, styles: &Styles) {
         if drawing.box_text == BoxText::Paragraphs && !drawing.blocks.is_empty() {
-            drawing.list_start = Some(Rc::clone(&self.shared));
-            self.story(&drawing.blocks, styles, None);
-            if self.numbering.counters() != &*self.shared {
-                self.shared = Rc::new(self.numbering.counters().clone());
-            }
+            drawing.list_start = Some(self.0.reached());
+            self.0.count(&drawing.blocks, styles);
         }
         for (_, _, part) in &mut drawing.parts {
             self.drawing(part, styles);
         }
-    }
-
-    /// Counts the paragraphs of `blocks`, in a cell whose table style gives `cell`.
-    fn story(&mut self, blocks: &[Block], styles: &Styles, cell: Option<&TableStyle>) {
-        for block in blocks {
-            match block {
-                Block::Paragraph(paragraph) => self.paragraph(paragraph, styles, cell),
-                Block::Table(table) => {
-                    let style = styles.table(table.props.style.as_deref());
-                    for (_, _, inner, cell_style) in style.cell_styles(table) {
-                        self.story(&inner.blocks, styles, Some(&cell_style));
-                    }
-                }
-            }
-        }
-    }
-
-    /// Counts `paragraph` in its lists.
-    fn paragraph(&mut self, paragraph: &Paragraph, styles: &Styles, cell: Option<&TableStyle>) {
-        let (mut props, _) = styles.paragraph(paragraph.props.style.as_deref(), cell);
-        props.apply(&paragraph.props);
-        let level = props.numbering_level.unwrap_or(ListLevel::FIRST).index();
-        let list = props.numbering.and_then(ListRef::id).zip(level);
-        let (new, original) = counted_lists(styles, paragraph, cell, list);
-        self.numbering.next_label(new, original);
     }
 }
 

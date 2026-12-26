@@ -37,7 +37,7 @@ use runs::bookmark_run;
 pub(crate) use runs::{read_deleted_paragraphs, read_paragraph};
 pub use section::{
     ArtSide, BorderPages, Columns, LineNumberRestart, PageAlign, PageBorders, PageSide, PieceSide,
-    References, Section, SectionPart, SectionStart, Sections,
+    Reference, References, Section, SectionPart, SectionStart, Sections,
 };
 use section::{inherit_references, read_section_part};
 

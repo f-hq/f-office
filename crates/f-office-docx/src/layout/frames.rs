@@ -210,6 +210,7 @@ impl Layout<'_> {
                 note: self.footnote_label(),
                 ..self.inner_numbers()
             },
+            list_start: None,
         }
     }
 

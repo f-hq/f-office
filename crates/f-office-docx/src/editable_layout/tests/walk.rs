@@ -449,6 +449,61 @@ fn an_edit_of_an_older_text_box_numbers_the_boxes_before_it_again() {
     assert_matches_layout_of(&engine, &listed(&body(&edited)), &fonts, &art);
 }
 
+/// The lists of a header and of the footnotes count apart from the body, those of the footnotes
+/// in the order of their references: an edit that adds a list item leaves the header's label,
+/// and one that adds the first reference moves the numbers in the later footnotes.
+#[test]
+fn an_edit_numbers_the_lists_of_the_footnotes_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let note = |id: u32| {
+        format!(
+            r#"<w:footnote w:id="{id}">{}</w:footnote>"#,
+            list_item("note")
+        )
+    };
+    let refer = |id: u32| {
+        para("text").replacen(
+            "</w:p>",
+            &format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r></w:p>"#),
+            1,
+        )
+    };
+    let section = r#"<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#;
+    let document = |first: &str| {
+        docx(&format!("{first}{}{}{section}", refer(1), refer(2)))
+            .plain_styles()
+            .word_part("num", "numbering", "numbering.xml", "numbering", LIST)
+            .word_part("h1", "header", "header1.xml", "hdr", &list_item("head"))
+            .word_part(
+                "notes",
+                "footnotes",
+                "footnotes.xml",
+                "footnotes",
+                &[1, 2, 3].map(note).concat(),
+            )
+            .zip()
+            .unwrap()
+    };
+    let mut engine = EditableLayoutEngine::open_bytes(
+        &document(&para("text")),
+        Options::default(),
+        (&fonts, &art),
+        None,
+    )
+    .unwrap();
+    assert_eq!(labels(&engine), ["1.", "1.", "2."]);
+
+    for (edited, expected) in [
+        (list_item("text"), ["1.", "1.", "1.", "2."]),
+        (refer(3), ["1.", "1.", "2.", "3."]),
+    ] {
+        engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+        assert_eq!(labels(&engine), expected);
+        assert_matches_layout_of(&engine, &document(&edited), &fonts, &art);
+    }
+}
+
 /// A Letter page whose section has a title page: its first page shows the header `h2`, and the
 /// later pages the header `h1`, as the inside of a section's `w:sectPr`.
 const TITLE_PAGE: &str = concat!(
