@@ -740,6 +740,9 @@ pub struct Column {
     /// The width and the color of the line along the visible edges of a box, which other shapes
     /// leave out.
     pub outline: Option<(PixelLength, [u8; 3])>,
+    /// How opaque the faces of a box of one color are with right-angle axes, from 0 to 255. Other
+    /// shapes, gradients and boxes in perspective are opaque.
+    pub opacity: u8,
 }
 
 impl Column {
@@ -763,6 +766,7 @@ impl Column {
             shape: ColumnShape::Box,
             horizontal: false,
             outline: None,
+            opacity: u8::MAX,
         }
     }
 
@@ -791,6 +795,13 @@ impl Column {
     #[must_use]
     pub const fn with_outline(mut self, outline: Option<(PixelLength, [u8; 3])>) -> Self {
         self.outline = outline;
+        self
+    }
+
+    /// Returns this column with faces of the opacity `opacity`.
+    #[must_use]
+    pub const fn with_opacity(mut self, opacity: u8) -> Self {
+        self.opacity = opacity;
         self
     }
 }

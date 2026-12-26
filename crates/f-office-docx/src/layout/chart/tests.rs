@@ -9499,7 +9499,10 @@ fn columns_3d_with_fill(
     };
     let mut out = None;
     with_layout_on(
-        |p| p.with_variant(ChartPlotArea::FontLines),
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::TranslucentPaint::Layered)
+        },
         |layout| out = layout.columns(&chart, frame),
     );
     out.map(|(items, _)| items)
@@ -9583,6 +9586,34 @@ fn rows_of_3d_columns_are_as_deep_whatever_the_gap_between_the_columns() {
     assert_eq!(figure(true, 50), figure(true, 300));
     // Clustered columns are as deep as they are wide, so a wider gap makes a flatter figure.
     assert_ne!(figure(false, 50), figure(false, 300));
+}
+
+#[test]
+fn boxes_of_a_right_angle_view_keep_the_opacity_of_their_fill() {
+    use crate::chart::BarShape;
+    let xml = format!(
+        r#"<a:solidFill xmlns:a="{}"><a:srgbClr val="00C800"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let color = DrawColor::read(&doc, doc.root().unwrap(), &mut Warnings::new()).unwrap();
+    let clear = || SeriesFill::Color(color.clone());
+    let alphas = |form| {
+        let items = columns_3d_with_fill(clear(), form).unwrap();
+        let Item::Image(picture) = &items[0] else {
+            panic!("expected the picture of the columns");
+        };
+        let drawn = f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX);
+        let pixels = drawn.unwrap().pixels;
+        (pixels.as_chunks::<4>().0.iter())
+            .filter(|pixel| pixel[1] > 150 && pixel[0] < 10 && pixel[3] == 128)
+            .count()
+    };
+    assert!(alphas((false, BarShape::Box, None)) > 1_000);
+    assert!(alphas((true, BarShape::Box, None)) > 1_000);
+    // Other shapes and boxes in perspective are opaque.
+    assert_eq!(alphas((false, BarShape::Cylinder, None)), 0);
+    assert_eq!(alphas((false, BarShape::Box, Some(30))), 0);
 }
 
 #[test]

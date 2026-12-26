@@ -43,6 +43,8 @@ const SHAPE_BOX: u8 = 0;
 const COLUMN_GRADIENT: u8 = 2;
 /// The bit of a column with an outline, beside what the mark says otherwise.
 const COLUMN_OUTLINE: u8 = 4;
+/// The bit of a column that is not opaque, beside what the mark says otherwise.
+const COLUMN_OPACITY: u8 = 8;
 const SHAPE_CYLINDER: u8 = 1;
 const SHAPE_CONE: u8 = 2;
 const SHAPE_PYRAMID: u8 = 3;
@@ -233,13 +235,21 @@ fn write_column_entries(chart: &ColumnChart, out: &mut Vec<u8>) {
         } else {
             u8::from(column.horizontal)
         };
-        out.push(mark | column.outline.map_or(0, |_| COLUMN_OUTLINE));
+        let clear = if column.opacity == u8::MAX {
+            0
+        } else {
+            COLUMN_OPACITY
+        };
+        out.push(mark | clear | column.outline.map_or(0, |_| COLUMN_OUTLINE));
         if let Some((_, gradient)) = gradient {
             write_slice_gradient(gradient, out);
         }
         if let Some((width, color)) = column.outline {
             out.extend(width.0.to_le_bytes());
             out.extend(color);
+        }
+        if clear != 0 {
+            out.push(column.opacity);
         }
     }
 }
@@ -835,6 +845,15 @@ fn read_column_outline(column: Column, mark: u8, input: &mut Input) -> Option<Co
     Some(column.with_outline(Some(outline)))
 }
 
+/// `column` with the opacity that `input` holds next when its mark `mark` has the bit for one.
+fn read_column_opacity(column: Column, mark: u8, input: &mut Input) -> Option<Column> {
+    if mark & COLUMN_OPACITY == 0 {
+        return Some(column);
+    }
+    let [opacity] = input.take::<1>()?;
+    Some(column.with_opacity(opacity))
+}
+
 /// Reads the length-prefixed column entries of a column chart from `input`.
 fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
     let mut gradients = Vec::new();
@@ -846,7 +865,7 @@ fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
             let fill = input.take::<3>()?;
             let shape = read_column_shape(input)?;
             let [mark] = input.take::<1>()?;
-            let horizontal = match mark & !COLUMN_OUTLINE {
+            let horizontal = match mark & !(COLUMN_OUTLINE | COLUMN_OPACITY) {
                 0 => false,
                 1 => true,
                 COLUMN_GRADIENT => {
@@ -859,7 +878,7 @@ fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
                 .with_bottom(bottom?)
                 .with_shape(shape)
                 .with_horizontal(horizontal);
-            read_column_outline(column, mark, input)
+            read_column_opacity(read_column_outline(column, mark, input)?, mark, input)
         })
         .collect::<Option<Vec<_>>>()?;
     Some((columns, gradients))

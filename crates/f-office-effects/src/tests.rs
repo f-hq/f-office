@@ -852,6 +852,45 @@ fn an_outline_follows_the_visible_edges_of_a_box() {
 }
 
 #[test]
+fn a_translucent_box_shows_what_lies_behind_it_through_one_face() {
+    let mut chart = column_chart();
+    chart.columns.truncate(1);
+    chart.gridlines = vec![WallLine::new(whole(100), whole(4), [0, 0, 0])];
+    chart.columns[0] = chart.columns[0]
+        .with_opacity(128)
+        .with_outline(Some((whole(4), [200, 0, 0])));
+    let opaque = {
+        let mut chart = chart.clone();
+        chart.columns[0] = chart.columns[0].with_opacity(255);
+        drawn_columns(chart)
+    };
+    let picture = Picture {
+        width: 465,
+        height: 265,
+        scene: Scene::Columns(chart),
+    };
+    assert_eq!(bytes::read(&picture.encode()), Some(picture.clone()));
+    let pixels = draw(&picture.encode(), u64::MAX).unwrap().pixels;
+    let at = |x: usize, y: usize| {
+        let at = (y * 465 + x) * 4;
+        [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+    };
+    // The front has the color of an opaque one at half its opacity, also on its diagonal.
+    let [r, g, b] = opaque(130, 200);
+    for (x, y) in [(130, 200), (110, 170), (117, 172), (80, 220)] {
+        assert_eq!(at(x, y), [r, g, b, 128]);
+    }
+    // The gridline on the back wall, at 110 down, is darkened by the front.
+    let line = at(130, 110);
+    assert_eq!(line[3], 255);
+    assert!(line[0].abs_diff(r / 2) <= 1 && line[2].abs_diff(b / 2) <= 1);
+    // The hidden edge of the back, 92 across, shows through, the visible edges as they are.
+    let hidden = at(92, 200);
+    assert!(hidden[3] == 255 && hidden[0] > 100 && hidden[0] < 200);
+    assert_eq!(at(67, 170), [200, 0, 0, 255]);
+}
+
+#[test]
 fn the_wider_of_a_wall_outline_and_a_gridline_shows() {
     let (outline, line) = ([200, 0, 0], [0, 0, 200]);
     let at_the_top = |outline_width, line_width| {

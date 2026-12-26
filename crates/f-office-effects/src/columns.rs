@@ -227,11 +227,11 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
         (width, height, depth),
     );
     for (index, column) in chart.columns.iter().enumerate() {
-        match chart.gradient_of(index) {
-            Some(gradient) => {
-                push_gradient_box((&projection, &light), &mut faces, column, gradient);
-            }
-            None => push_column((&projection, &light), &mut faces, column),
+        if let Some(gradient) = chart.gradient_of(index) {
+            push_gradient_box((&projection, &light), &mut faces, column, gradient);
+        } else {
+            push_hidden_outline(&projection, &mut faces, column);
+            push_column((&projection, &light), &mut faces, column);
         }
         push_outline(&projection, &mut faces, column);
     }
@@ -523,35 +523,66 @@ fn push_column(
         [FRONT, TOP, SIDE].map(|normal| light.face(normal, column.fill));
     let at = |across, up, depth| projection.project((across, up, depth));
     if height > 0.0 {
-        faces.quad(
+        faces.clear_quad(
             [
                 at(right, bottom, front),
                 at(right, bottom, back),
                 at(right, top, back),
                 at(right, top, front),
             ],
-            side_color,
+            (side_color, column.opacity),
         );
     }
-    faces.quad(
+    faces.clear_quad(
         [
             at(left, top, front),
             at(right, top, front),
             at(right, top, back),
             at(left, top, back),
         ],
-        top_color,
+        (top_color, column.opacity),
     );
     if height > 0.0 {
-        faces.quad(
+        faces.clear_quad(
             [
                 at(left, bottom, front),
                 at(right, bottom, front),
                 at(right, top, front),
                 at(left, top, front),
             ],
-            front_color,
+            (front_color, column.opacity),
         );
+    }
+}
+
+/// Paints the edges of the outline of the translucent box `column` that show through its faces:
+/// those of its back and its foot, before the faces.
+fn push_hidden_outline(projection: &Projection, faces: &mut Faces, column: &crate::Column) {
+    let clear = column.opacity < u8::MAX && column.shape == ColumnShape::Box;
+    let Some((width, color)) = column.outline.filter(|_| clear) else {
+        return;
+    };
+    let half = f64::midpoint(projection.scale.0, projection.scale.1) * pixels(width) / 2.0;
+    let bottom = pixels(column.bottom);
+    let top = bottom + pixels(column.height);
+    let (front, back) = (pixels(column.front), pixels(column.back));
+    let [left, right] = [column.left, column.right].map(pixels);
+    let foot = projection.project((left, bottom, back));
+    let ends = [
+        (foot, projection.project((left, bottom, front))),
+        (foot, projection.project((right, bottom, back))),
+        (foot, projection.project((left, top, back))),
+        (
+            projection.project((left, top, back)),
+            projection.project((right, top, back)),
+        ),
+        (
+            projection.project((right, bottom, back)),
+            projection.project((right, top, back)),
+        ),
+    ];
+    for edge in ends {
+        faces.line(edge, half, color);
     }
 }
 
@@ -702,6 +733,18 @@ impl Faces {
         let [a, b, c, d] = corners.map(|(x, y)| Projected { x, y, depth });
         self.triangles.push(Triangle::solid([a, b, c], color));
         self.triangles.push(Triangle::solid([a, c, d], color));
+    }
+
+    /// Adds the four-cornered face `corners` in the color `color` of the opacity `opacity` over the faces before
+    /// it.
+    fn clear_quad(&mut self, corners: [(f64, f64); 4], (color, opacity): ([u8; 3], u8)) {
+        let first = self.triangles.len();
+        self.quad(corners, color);
+        if opacity < u8::MAX {
+            for triangle in self.triangles.iter_mut().skip(first) {
+                triangle.fill = TriangleFill::Clear(color, opacity);
+            }
+        }
     }
 
     /// Adds the four-cornered face `corners`, each with its place along the gradient of the ink

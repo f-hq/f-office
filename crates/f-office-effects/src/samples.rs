@@ -18,6 +18,9 @@ pub(crate) struct Projected {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TriangleFill {
     Solid([u8; 3]),
+    /// One color of this opacity over what the samples hold. Only for triangles that come after
+    /// all that lie behind them.
+    Clear([u8; 3], u8),
     Gradient {
         gradient: usize,
         t: [f64; 3],
@@ -91,11 +94,45 @@ const REACH: f64 = 7.0 / 16.0;
 /// The alpha of a pixel by how many of its samples the triangles cover.
 const ALPHA: [u8; 9] = [0, 32, 64, 96, 127, 159, 191, 223, 255];
 
+/// How much nearer a translucent triangle must be than what a sample holds. The faces that lie one
+/// over the other are a whole unit of inverse depth apart.
+const HALF_AHEAD: f64 = 0.5;
+
 /// One sample: the inverse depth of the nearest triangle that covers it, and its color.
 #[derive(Clone, Copy)]
 struct Sample {
     nearness: f64,
     color: Option<[u8; 3]>,
+    alpha: u8,
+}
+
+impl Sample {
+    /// The sample under `color` of the opacity `alpha`, at the inverse depth `nearness`.
+    fn under(self, (color, alpha): ([u8; 3], u8), nearness: f64) -> Self {
+        let Some(below) = self.color.filter(|_| alpha < u8::MAX) else {
+            return Self {
+                nearness,
+                color: Some(color),
+                alpha,
+            };
+        };
+        let whole = f64::from(u8::MAX);
+        let (over, rest) = (f64::from(alpha), f64::from(self.alpha));
+        let shown = rest * (whole - over) / whole;
+        let sum = over + shown;
+        let mix = |above: u8, below: u8| {
+            level((f64::from(above) * over + f64::from(below) * shown) / sum.max(1.0))
+        };
+        let mut mixed = color;
+        for (channel, below) in mixed.iter_mut().zip(below) {
+            *channel = mix(*channel, below);
+        }
+        Self {
+            nearness,
+            color: Some(mixed),
+            alpha: level(sum),
+        }
+    }
 }
 
 /// The pixels of a picture of `size` that shows `triangles`, which take gradients and patterns
@@ -110,7 +147,8 @@ pub(crate) fn draw_with_inks(
     let mut samples = vec![
         Sample {
             nearness: 0.0,
-            color: None
+            color: None,
+            alpha: 0,
         };
         columns * rows * PLACES.len()
     ];
@@ -171,6 +209,11 @@ fn cover_pixel(
         let inv = [wa / a.depth, wb / b.depth, wc / c.depth];
         sample_color(triangle.fill, inv, inv[0] + inv[1] + inv[2], inks)
     });
+    // The halves of a translucent face share the samples on their common side, which take it once.
+    let ahead = match triangle.fill {
+        TriangleFill::Clear(..) => HALF_AHEAD,
+        _ => 0.0,
+    };
     for (sample, place) in pixel.iter_mut().zip(PLACES) {
         let point = at(pixel_at, place);
         let [wa, wb, wc] =
@@ -180,12 +223,13 @@ fn cover_pixel(
         }
         let inv = [wa / a.depth, wb / b.depth, wc / c.depth];
         let nearness = inv[0] + inv[1] + inv[2];
-        if nearness > sample.nearness {
+        if nearness > sample.nearness + ahead {
             let color = middle.unwrap_or_else(|| sample_color(triangle.fill, inv, nearness, inks));
-            *sample = Sample {
-                nearness,
-                color: Some(color),
+            let alpha = match triangle.fill {
+                TriangleFill::Clear(_, alpha) => alpha,
+                _ => u8::MAX,
             };
+            *sample = sample.under((color, alpha), nearness);
         }
     }
 }
@@ -193,7 +237,7 @@ fn cover_pixel(
 /// Evaluates the lit RGB color of `fill` for one covered sample with perspective weights `inv`.
 fn sample_color(fill: TriangleFill, inv: [f64; 3], nearness: f64, inks: &Inks<'_>) -> [u8; 3] {
     match fill {
-        TriangleFill::Solid(rgb) => rgb,
+        TriangleFill::Solid(rgb) | TriangleFill::Clear(rgb, _) => rgb,
         TriangleFill::Gradient {
             gradient,
             t,
@@ -340,8 +384,35 @@ fn row_columns(
     (first < last).then_some((first, last))
 }
 
+/// The RGBA pixel of the samples `pixel`, some of which are translucent: each counts by its
+/// opacity.
+fn resolve_clear(pixel: &[Sample]) -> [u8; 4] {
+    let mut sums = [0.0; 3];
+    let mut weight = 0.0;
+    let mut count = 0.0;
+    for sample in pixel {
+        count += 1.0;
+        let Some(color) = sample.color else {
+            continue;
+        };
+        let alpha = f64::from(sample.alpha);
+        weight += alpha;
+        for (sum, channel) in sums.iter_mut().zip(color) {
+            *sum += alpha * f64::from(channel);
+        }
+    }
+    if weight == 0.0 {
+        return [0; 4];
+    }
+    let [r, g, b] = sums.map(|sum| level(sum / weight));
+    [r, g, b, level(weight / count)]
+}
+
 /// The RGBA pixel of the samples `pixel`.
 fn resolve(pixel: &[Sample]) -> [u8; 4] {
+    if (pixel.iter()).any(|sample| sample.color.is_some() && sample.alpha < u8::MAX) {
+        return resolve_clear(pixel);
+    }
     let mut sums = [0_u32; 3];
     let mut covered = 0_u8;
     for color in pixel.iter().filter_map(|s| s.color) {

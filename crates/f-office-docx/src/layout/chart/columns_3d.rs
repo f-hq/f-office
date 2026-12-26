@@ -1666,20 +1666,33 @@ impl ColumnFronts<'_> {
             return Some(());
         }
         let stacked = matches!(spans, BarSpans::Stacked(_));
-        let (left, right, bottom, bar_height) =
-            self.column_rect((category, index, stacked || self.depth_series), (from, to))?;
+        let place = (category, index, stacked || self.depth_series);
+        let column = self.column_in(paint, (place, (from, to)), looks.0, scene)?;
+        scene.columns.push(column);
+        Some(())
+    }
+
+    /// The column in `paint` at the place `place` ([`Self::column_rect`]) between the values
+    /// `ends`, whose gradient goes to `scene`; `None` when the paint is not drawn on it.
+    fn column_in(
+        &self,
+        paint: super::BarPaint<'_>,
+        (place, ends): (
+            (i64, i64, bool),
+            (crate::chart::Decimal, crate::chart::Decimal),
+        ),
+        theme: &ShapeTheme,
+        scene: &mut ColumnChart,
+    ) -> Option<Column> {
+        let index = place.1;
+        let (left, right, bottom, bar_height) = self.column_rect(place, ends)?;
         let (front_pad, depth, row_depth) = self.depths;
         let front = depth_front_offset(self.depth_series, row_depth, front_pad, index)?;
         let shape = self.shape(index, (right - left, bar_height))?;
-        let fill = column_fill(
-            paint,
-            shape == ColumnShape::Box && !self.horizontal,
-            looks.0,
-            scene,
-        )?;
+        let (fill, opacity) = column_fill(paint, (shape, self.horizontal), theme, scene)?;
         let outline = (usize::try_from(index).ok())
             .and_then(|index| self.outlines.get(index).copied().flatten());
-        scene.columns.push(
+        Some(
             Column::new(
                 (pixels(left)?, pixels(right)?),
                 pixels(bar_height)?,
@@ -1689,9 +1702,9 @@ impl ColumnFronts<'_> {
             .with_bottom(pixels(bottom)?)
             .with_shape(shape)
             .with_horizontal(self.horizontal)
-            .with_outline(outline),
-        );
-        Some(())
+            .with_outline(outline)
+            .with_opacity(opacity),
+        )
     }
 
     /// The shape of the columns at the place `index` of their cluster, whose front has
@@ -1746,22 +1759,34 @@ impl ColumnFronts<'_> {
     }
 }
 
-/// The color of the next column of `scene` in `paint`. A gradient, which only an upright box
-/// (`upright_box`) takes, goes to the scene's gradients, and the color is that of its first stop.
+/// `opacity` as a level from 0 to 255, rounded to the nearest.
+fn opacity_level(opacity: Opacity) -> Option<u8> {
+    let level =
+        (opacity.share().checked_mul(i64::from(u8::MAX))? + DRAWING_WHOLE / 2) / DRAWING_WHOLE;
+    u8::try_from(level).ok()
+}
+
+/// The color of the next column of `scene` in `paint`, and its opacity from 0 to 255. The column has
+/// the shape `shape` and lies when `horizontal`. A box with right-angle axes keeps its paint's
+/// opacity; the picture mixes the paint of any other column with white. A gradient, which only an
+/// upright box takes, goes to the scene's gradients, and the color is that of its first stop.
 /// `None` for a pattern, and for a gradient on another column.
 fn column_fill(
     paint: super::BarPaint<'_>,
-    upright_box: bool,
+    (shape, horizontal): (ColumnShape, bool),
     theme: &ShapeTheme,
     scene: &mut ColumnChart,
-) -> Option<Rgb> {
+) -> Option<(Rgb, u8)> {
+    let boxed = shape == ColumnShape::Box;
     match paint {
-        // The picture of a 3-D chart mixes a translucent paint with white itself.
-        super::BarPaint::Color(fill) => Some(fill.over_white()),
-        super::BarPaint::Gradient(gradient) if upright_box => {
+        super::BarPaint::Color(fill) if boxed && scene.perspective.is_none() => {
+            Some((fill.color, opacity_level(fill.opacity)?))
+        }
+        super::BarPaint::Color(fill) => Some((fill.over_white(), u8::MAX)),
+        super::BarPaint::Gradient(gradient) if boxed && !horizontal => {
             let (first, gradient) = front_gradient(&gradient, &theme.colors)?;
             scene.gradients.push((scene.columns.len(), gradient));
-            Some(first)
+            Some((first, u8::MAX))
         }
         super::BarPaint::Gradient(_) | super::BarPaint::Pattern(_) => None,
     }
