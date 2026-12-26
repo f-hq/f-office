@@ -6195,15 +6195,37 @@ impl<'a> Shaper<'a> {
             .map_or_else(
                 || self.settings.math_drawn_step(exact),
                 |(box_low, box_high)| {
+                    let axis_shift = self
+                        .settings
+                        .whole_dot_math_axis_shift(base, (i64::from(low), i64::from(high)), em)
+                        .unwrap_or(Length::ZERO);
                     let box_edge = if upper { box_high } else { box_low };
                     let gap_size = self.settings.math_shift_size(base);
                     let drawn_gap = self
                         .settings
                         .math_drawn_step((gap_size * i64::from(gap)).div_round(em));
-                    box_edge + drawn_gap
+                    axis_shift + box_edge + drawn_gap
                 },
             );
         Some((drawn, exact))
+    }
+
+    /// The exact baseline target of an `undOvr` upper limit above the operator glyph `op` of a
+    /// display n-ary structure with control properties `props`, matching the exact shift computed
+    /// by [`Self::limit_shift`] without the operator's drawn math-axis lift.
+    pub fn display_upper_limit_baseline(
+        &mut self,
+        op: &Glyph,
+        props: &RunProps,
+    ) -> Option<Length> {
+        let base_face = self
+            .face(props, true)
+            .and_then(|i| self.faces().get(i).copied())?;
+        let limits = self.fonts.math_limits(base_face.font)?;
+        let em = i64::from(base_face.metrics.units_per_em.max(1));
+        let (_, high) = self.font_ink(base_face.font, op.id)?;
+        let units = i64::from(high) + i64::from(limits.upper_limit_baseline_rise_min);
+        Some(base_face.rise + (base_face.size * units).div_round(em))
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its

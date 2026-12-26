@@ -98,8 +98,12 @@ fn end(
     };
     let grew = grow_operator((shaper, device), pieces, nary, op_at, props);
     if nary.over_and_under {
-        if let Some(sup) = nary.sup.clone() {
-            clear_upper_limit_descender((shaper, device), pieces, sup);
+        if !grew
+            && let (Some(sup), Some(Piece::Glyph(op_glyph))) =
+                (nary.sup.clone(), pieces.get(op_at).copied())
+            && let Some(exact_baseline) = shaper.display_upper_limit_baseline(&op_glyph, props)
+        {
+            clear_upper_limit_descender((shaper, device), pieces, sup, exact_baseline);
         }
         let ic = match pieces.get(op_at) {
             Some(Piece::Glyph(glyph)) => shaper
@@ -113,23 +117,15 @@ fn end(
     }
 }
 
-/// Raises an `undOvr` upper limit whose ink hangs below its own baseline so that its lowest ink
-/// stands at least at the limit's baseline target (matching `m:limUpp`).
+/// Raises an `undOvr` upper limit whose ink hangs below its own baseline target `exact_baseline`
+/// so that its lowest ink stands at least at `exact_baseline` (matching `m:limUpp`).
 fn clear_upper_limit_descender(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     range: Range<usize>,
+    exact_baseline: Length,
 ) {
     let Some(part) = pieces.get_mut(range) else {
-        return;
-    };
-    let Some(exact_baseline) = part.iter().find_map(|piece| match piece {
-        Piece::Glyph(glyph) if !glyph.part => shaper
-            .faces()
-            .get(glyph.face)
-            .map(|face| face.raised + device.ink_room_rest(face.math.shift_rest)),
-        _ => None,
-    }) else {
         return;
     };
     let Some((exact_low, _)) = gap_minimums::exact_ink(shaper, part) else {
