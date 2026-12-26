@@ -400,6 +400,30 @@ fn widest((low, high): (Length, Length), (l, h): (Length, Length)) -> (Length, L
     (low.min(l), high.max(h))
 }
 
+/// The ink of `glyph` at `place`; none when skipped or without ink.
+fn glyph_extent(
+    shaper: &Shaper,
+    place: Place,
+    glyph: &crate::text::Glyph,
+) -> Option<(FaceIndex, (Length, Length))> {
+    let bounds = match place {
+        Place::BarBase(_) => shaper.bar_ink(glyph)?,
+        Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+            if shaper
+                .faces()
+                .get(glyph.face)
+                .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
+            {
+                return None;
+            }
+            shaper.ink(glyph)?
+        }
+        Place::DrawnDots(_) => shaper.ink_dots(glyph)?,
+        Place::Drawn(_) | Place::Exact => shaper.ink(glyph)?,
+    };
+    Some((glyph.face, bounds))
+}
+
 /// The ink of `piece`, with the white space of the box of its bar that `clear` names, at its
 /// `place`; none for a piece that draws no ink.
 fn piece_extent(
@@ -409,21 +433,7 @@ fn piece_extent(
     clear: Clear,
 ) -> Option<(Length, Length)> {
     let (face, (low, high)) = match piece {
-        Piece::Glyph(glyph) => match place {
-            Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
-            Place::DrawnDots(device) if device.whole_dot_root_sign() => {
-                if shaper
-                    .faces()
-                    .get(glyph.face)
-                    .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
-                {
-                    return None;
-                }
-                (glyph.face, shaper.ink(glyph)?)
-            }
-            Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
-            Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
-        },
+        Piece::Glyph(glyph) => glyph_extent(shaper, place, glyph)?,
         Piece::Vinculum {
             face,
             top,
@@ -453,11 +463,10 @@ fn piece_extent(
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
     let base = match place {
-        Place::Drawn(device) => device.shift_dots(face.rise),
         Place::DrawnDots(device) if device.whole_dot_root_sign() => {
             face.rise + face.math.shift_rest
         }
-        Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
         Place::BarBase(device) => device.face_rise(face),
         Place::Exact => face.rise + face.math.shift_rest,
     };
