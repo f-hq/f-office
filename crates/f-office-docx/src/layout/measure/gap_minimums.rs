@@ -468,6 +468,32 @@ pub(super) fn lift_part_with_leading(
     });
 }
 
+/// As [`lift_part_with_leading`], moving glyphs by `by` (rounded to a dot) while keeping
+/// `exact - by` in their shift rest under `InkRoomShift::Exact`.
+pub(super) fn lift_part_with_leading_exact(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    (by, exact): (Length, Length),
+    leading: Length,
+) {
+    let by = device.snap(by);
+    let rest = device.ink_room_rest(exact - by);
+    if by == Length::ZERO && rest == Length::ZERO {
+        return;
+    }
+    let mut faces = HashMap::new();
+    for face in pieces.iter_mut().filter_map(face_mut) {
+        *face = *faces.entry(*face).or_insert_with(|| {
+            let lifted = shaper.lifted_with_leading(*face, by, leading);
+            if rest == Length::ZERO {
+                lifted
+            } else {
+                shaper.moved_by_gap(lifted, (Length::ZERO, rest), Length::ZERO)
+            }
+        });
+    }
+}
+
 /// Raises `pieces` by `by` whole dots, or lowers them when it is negative, where their exact
 /// places move by `exact`: each glyph, bar of a fraction or a radical and strut among them takes
 /// its face moved by the dots, its shift rest grown by `exact` less them and its drawn lift

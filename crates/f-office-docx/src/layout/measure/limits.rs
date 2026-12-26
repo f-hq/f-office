@@ -15,11 +15,11 @@ use crate::props::RunProps;
 use crate::text::Shaper;
 
 /// A lower- or upper-limit structure whose end is still to come: the side of its limit, the
-/// scaled `(baseline_min, gap_min, base_rise)` of its control face, and the indices of the
-/// shifts before its base and before its limit.
+/// scaled `(baseline_min, gap_min, drawn_baseline_min, drawn_gap_min, base_rise)` of its control
+/// face, and the indices of the shifts before its base and before its limit.
 pub(in crate::layout) struct OpenLimit {
     side: LimitSide,
-    lengths: Option<(Length, Length, Length)>,
+    lengths: Option<(Length, Length, Length, Length, Length)>,
     leading: Length,
     before_base: usize,
     before_limit: Option<usize>,
@@ -72,12 +72,18 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, limit: 
     let base_range = (limit.before_base + 1)..before_limit;
     let lim_range = (before_limit + 1)..end;
 
-    if let Some((baseline_min, gap_min, rise)) = limit.lengths {
+    if let Some((baseline_min, gap_min, drawn_baseline_min, drawn_gap_min, rise)) = limit.lengths {
         shift_limit(
             (shaper, device),
             pieces,
             (base_range.clone(), lim_range.clone()),
-            (limit.side, baseline_min, gap_min, rise, limit.leading),
+            (
+                limit.side,
+                (baseline_min, gap_min),
+                (drawn_baseline_min, drawn_gap_min),
+                rise,
+                limit.leading,
+            ),
         );
     }
 
@@ -122,18 +128,53 @@ fn shift_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     (base_range, lim_range): (std::ops::Range<usize>, std::ops::Range<usize>),
-    (side, baseline_min, gap_min, rise, leading): (LimitSide, Length, Length, Length, Length),
+    (side, (baseline_min, gap_min), (drawn_baseline_min, drawn_gap_min), rise, leading): (
+        LimitSide,
+        (Length, Length),
+        (Length, Length),
+        Length,
+        Length,
+    ),
 ) {
-    let base_ink = gap_minimums::ink(shaper, &device, pieces.get(base_range).unwrap_or(&[]));
-    let lim_ink = gap_minimums::ink(
-        shaper,
-        &device,
-        pieces.get(lim_range.clone()).unwrap_or(&[]),
-    );
-    let (Some((base_low, base_high)), Some((lim_low, lim_high))) = (base_ink, lim_ink) else {
+    let base_span = pieces.get(base_range).unwrap_or(&[]);
+    let lim_span = pieces.get(lim_range.clone()).unwrap_or(&[]);
+    let (Some((base_low, base_high)), Some((lim_low, lim_high))) = (
+        gap_minimums::ink(shaper, &device, base_span),
+        gap_minimums::ink(shaper, &device, lim_span),
+    ) else {
         return;
     };
     let base_rise = device.shift_dots(rise);
+    if shaper.settings().snaps_math_steps() {
+        let (exact_base_low, exact_base_high) =
+            gap_minimums::exact_ink(shaper, base_span).unwrap_or((base_low, base_high));
+        let (exact_lim_low, exact_lim_high) =
+            gap_minimums::exact_ink(shaper, lim_span).unwrap_or((lim_low, lim_high));
+        let (drawn_by, exact_by) = match side {
+            LimitSide::Lower => (
+                (device.snap(exact_base_low)
+                    - device.snap(drawn_baseline_min).max(
+                        (device.snap(exact_lim_high) - base_rise) + device.snap(drawn_gap_min),
+                    ))
+                    - base_rise,
+                (exact_base_low - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
+            ),
+            LimitSide::Upper => (
+                (device.snap(exact_base_high) + device.snap(drawn_baseline_min))
+                    - device.snap(exact_lim_low).min(base_rise),
+                (exact_base_high + baseline_min) - exact_lim_low.min(rise),
+            ),
+        };
+        if let Some(part) = pieces.get_mut(lim_range) {
+            gap_minimums::lift_part_with_leading_exact(
+                (shaper, device),
+                part,
+                (drawn_by, exact_by),
+                leading,
+            );
+        }
+        return;
+    }
     let by = match side {
         LimitSide::Lower => {
             let drop = baseline_min.max((lim_high - base_rise) + gap_min);

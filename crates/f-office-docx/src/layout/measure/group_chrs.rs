@@ -72,6 +72,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
     let base_ic = last_italic_correction(shaper, base_span);
     let base_width = base_adv + base_ic;
     let base_ink = gap_minimums::ink(shaper, &device, base_span);
+    let exact_base_ink = gap_minimums::exact_ink(shaper, base_span);
 
     let Some((drawn, chr_width)) = shaper.stretched_glyph(
         &glyph,
@@ -111,6 +112,32 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
                     lengths.leading,
                 );
             }
+        } else if shaper.settings().snaps_math_steps() {
+            let (exact_base_low, exact_base_high) = exact_base_ink.unwrap_or((base_low, base_high));
+            let (exact_chr_low, exact_chr_high) =
+                gap_minimums::exact_ink(shaper, &chr_pieces).unwrap_or((chr_low, chr_high));
+            let (box_chr_low, box_chr_high) =
+                gap_minimums::bar_base(shaper, &device, &chr_pieces).unwrap_or((chr_low, chr_high));
+            let (drawn_by, exact_by) = match p.position {
+                BarSide::Bottom => (
+                    -((device.snap(box_chr_high) - device.snap(exact_base_low))
+                        + device.snap(lengths.drawn_gap_above_min))
+                    .max(Length::ZERO),
+                    -((exact_chr_high - exact_base_low) + lengths.gap_above_min).max(Length::ZERO),
+                ),
+                BarSide::Top => (
+                    ((device.snap(exact_base_high) - device.snap(box_chr_low))
+                        + device.snap(lengths.drawn_gap_below_min))
+                    .max(Length::ZERO),
+                    ((exact_base_high - exact_chr_low) + lengths.gap_below_min).max(Length::ZERO),
+                ),
+            };
+            gap_minimums::lift_part_with_leading_exact(
+                (shaper, device),
+                &mut chr_pieces,
+                (drawn_by, exact_by),
+                lengths.leading,
+            );
         } else {
             let by = match p.position {
                 BarSide::Bottom => {

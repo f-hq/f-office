@@ -6587,29 +6587,38 @@ impl<'a> Shaper<'a> {
     }
 
     /// The baseline drop/rise and ink gap minimums for a lower or upper limit structure at the
-    /// size of `props`, from the font's `MATH` table: `(baseline_min, gap_min)` and the face's
-    /// baseline rise, or none for a font without `MATH` limit constants.
+    /// size of `props`, from the font's `MATH` table: `(baseline_min, gap_min)`, the same pair at
+    /// the size used for drawn shifts (`MathShiftSize`), and the face's baseline rise, or none for
+    /// a font without `MATH` limit constants.
     pub fn limit_lengths(
         &mut self,
         props: &RunProps,
         lower: bool,
-    ) -> Option<(Length, Length, Length)> {
+    ) -> Option<(Length, Length, Length, Length, Length)> {
         let face = self.face(props, true)?;
         let f = self.faces().get(face).copied()?;
         let limits = self.fonts.math_limits(f.font)?;
         let gaps = self.fonts.math_limit_gaps(f.font);
-        let (baseline_min, gap_min) = if lower {
+        let em = i64::from(f.metrics.units_per_em.max(1));
+        let sized = self.settings.math_shift_size(f.size);
+        let (baseline_units, gap_units) = if lower {
             (
-                f.scale(i64::from(limits.lower_limit_baseline_drop_min)),
-                f.scale(i64::from(gaps.map_or(0, |g| g.lower_limit_gap_min))),
+                i64::from(limits.lower_limit_baseline_drop_min),
+                i64::from(gaps.map_or(0, |g| g.lower_limit_gap_min)),
             )
         } else {
             (
-                f.scale(i64::from(limits.upper_limit_baseline_rise_min)),
-                f.scale(i64::from(gaps.map_or(0, |g| g.upper_limit_gap_min))),
+                i64::from(limits.upper_limit_baseline_rise_min),
+                i64::from(gaps.map_or(0, |g| g.upper_limit_gap_min)),
             )
         };
-        Some((baseline_min, gap_min, f.rise))
+        Some((
+            f.scale(baseline_units),
+            f.scale(gap_units),
+            (sized * baseline_units).div_round(em),
+            (sized * gap_units).div_round(em),
+            f.rise,
+        ))
     }
 
     /// Sizes and places `glyph`, the fraction slash (`U+2044`) of a linear or skewed fraction,
