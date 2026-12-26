@@ -2408,6 +2408,39 @@ fn draws_the_digits_of_a_hebrew_right_to_left_run_with_its_complex_script_font()
 }
 
 #[test]
+fn draws_rtl_digits_after_strong_ltr_letter_with_complex_script_font() {
+    use crate::props::{BidiScript, FontRef};
+    let fonts = Only(&["Latin", "Arial"]);
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let drawn = |text: &str| {
+        let props = RunProps {
+            font_ascii: Some(FontRef::Name("Latin".into())),
+            font_cs: Some(Box::new(FontRef::Name("Arial".into()))),
+            rtl: Some(true),
+            bidi_script: Some(BidiScript::of("ar-SA")),
+            ..RunProps::default()
+        };
+        let mut shaper = super::Shaper::new(&fonts, &theme, &table, &super::ShaperSettings::base());
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, text, &mut glyphs);
+        glyphs
+            .iter()
+            .map(|g| shaper.faces[g.face.0].font.index())
+            .collect::<Vec<_>>()
+    };
+    // After a strong Latin letter (UAX #9 W7), digits (and separators between them) take `w:cs` (1).
+    assert_eq!(drawn("Word 2026"), [1; 9]);
+    assert_eq!(drawn("Word (2026)"), [1; 11]);
+    assert_eq!(drawn("Word 2026 123"), [1; 13]);
+    assert_eq!(drawn("Word 4.7"), [1; 8]);
+    // A subsequent Hebrew letter resets to `w:ascii` (0) for following digits.
+    assert_eq!(drawn("Word 2026 \u{05D0} 123"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0]);
+    // Digits before a Latin letter keep `w:ascii` (0).
+    assert_eq!(drawn("2026 Word"), [0, 0, 0, 0, 1, 1, 1, 1, 1]);
+}
+
+#[test]
 fn draws_the_digits_of_a_right_to_left_run_at_the_complex_script_size_and_bold() {
     use crate::props::FontRef;
     let fonts = Only(&["Latin", "Arial"]);

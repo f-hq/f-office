@@ -319,6 +319,10 @@ pub struct Line {
     /// letter on the next line in a mode before `RTL_WRAP_SPACE_DROP_MODE`, so UAX #9 resolves
     /// trailing neutrals and kept wrap spaces with a following right-to-left letter.
     pub wraps_into_rtl_letter: bool,
+    /// Whether this wrapped line ends with an `ES` separator inside a `w:rtl` run immediately
+    /// followed on the next wrapped line by a European digit (`EN`) in a `w:rtl` run, so UAX #9
+    /// rule W4 keeps the separator attached to the preceding number.
+    pub wraps_into_rtl_en: bool,
     /// Whether the line, a later line of a display equation, stands at the wrap indent.
     pub wrap_indent: WrapIndent,
     /// Per-line display alignment override for an equation standing alone on a `w:br`-delimited

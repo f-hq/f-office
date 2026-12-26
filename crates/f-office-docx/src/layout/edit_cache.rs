@@ -3946,6 +3946,7 @@ fn line_equivalent(
         && a.hyphen == b.hyphen
         && a.written_end_spaces == b.written_end_spaces
         && a.wraps_into_rtl_letter == b.wraps_into_rtl_letter
+        && a.wraps_into_rtl_en == b.wraps_into_rtl_en
         && a.display_align == b.display_align
         && a.placed.len() == b.placed.len()
         && a.placed

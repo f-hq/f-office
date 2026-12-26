@@ -203,6 +203,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         hyphen: None,
         written_end_spaces: 0,
         wraps_into_rtl_letter: false,
+        wraps_into_rtl_en: false,
         wrap_indent: crate::lines::WrapIndent::Kept,
         display_align: None,
         lead: Length::ZERO,

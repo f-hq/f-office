@@ -195,7 +195,12 @@ fn explicit_spans(placed: &[crate::lines::Placed], para_rtl: bool) -> ExplicitSp
 /// own takes from its run. A piece of a left-to-right unit (`units`, [`left_units`]) or inside
 /// an explicit `<w:dir>` / `<w:bdo>` span keeps its own class, but for a European number in
 /// brackets ([`bracketed_numbers`]).
-fn stands(placed: &[crate::lines::Placed], units: &[bool], explicit: &[bool]) -> Vec<Stand> {
+fn stands(
+    placed: &[crate::lines::Placed],
+    units: &[bool],
+    explicit: &[bool],
+    followed_by_en: bool,
+) -> Vec<Stand> {
     let mut stands = vec![Stand::Own; placed.len()];
     let mut start = 0;
     while start < placed.len() {
@@ -207,7 +212,7 @@ fn stands(placed: &[crate::lines::Placed], units: &[bool], explicit: &[bool]) ->
         if !in_explicit {
             match run.first().and_then(|first| run_rtl(&first.piece)) {
                 Some(false) if !in_unit => left_run(run, marks),
-                Some(true) => right_run(run, marks),
+                Some(true) => right_run(run, marks, followed_by_en && end == placed.len()),
                 _ => {}
             }
         }
@@ -351,11 +356,13 @@ fn left_run(run: &[crate::lines::Placed], stands: &mut [Stand]) {
 /// and in a number, they keep their classes. The bidi language of a run decides whether the
 /// sequence starts as after an Arabic letter ([`starts_arabic`]) and whether a slash is a
 /// neutral character ([`sequence_char`]).
-fn right_run(run: &[crate::lines::Placed], stands: &mut [Stand]) {
+fn right_run(run: &[crate::lines::Placed], stands: &mut [Stand], followed_by_en: bool) {
     let lead = starts_arabic(run).then_some(ARABIC_LETTER_MARK);
+    let tail = followed_by_en.then_some('0');
     let text: String = lead
         .into_iter()
         .chain(run.iter().map(|p| sequence_char(&p.piece)))
+        .chain(tail)
         .collect();
     let info = BidiInfo::new(&text, Some(Level::rtl()));
     let levels = text
@@ -483,16 +490,24 @@ fn explicit_ordering_char(raw_ch: char, in_dir_rtl: bool, stand: Stand) -> char 
     }
 }
 
+/// What follows the end of a wrapped line for UAX #9 resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineTail {
+    None,
+    RtlLetter,
+    RtlEn,
+}
+
 fn ordering(
     all: &[crate::lines::Placed],
     rtl: bool,
     units: &[bool],
     explicit: &ExplicitSpans,
-    followed_by_rtl: bool,
+    tail: LineTail,
 ) -> (String, Vec<Option<usize>>) {
-    let stands = stands(all, units, &explicit.in_explicit);
+    let stands = stands(all, units, &explicit.in_explicit, tail == LineTail::RtlEn);
     let mut text = String::new();
-    let mut pieces = Vec::with_capacity(all.len() + usize::from(followed_by_rtl));
+    let mut pieces = Vec::with_capacity(all.len() + usize::from(tail != LineTail::None));
     let mut before: Option<(&Piece, Stand)> = None;
     let mut arabic = false;
     let mut unit_open = false;
@@ -526,8 +541,10 @@ fn ordering(
         pieces.push(Some(index));
         before = Some(here);
     }
-    if followed_by_rtl {
-        push_mark(&mut text, &mut pieces, '\u{200F}');
+    match tail {
+        LineTail::None => {}
+        LineTail::RtlLetter => push_mark(&mut text, &mut pieces, '\u{200F}'),
+        LineTail::RtlEn => push_mark(&mut text, &mut pieces, '0'),
     }
     (text, pieces)
 }
@@ -649,6 +666,35 @@ pub(in crate::layout) fn starts_with_rtl_letter(line: &Line) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the last visible piece of `line` is an `ES` separator (such as `-` or `+`) inside
+/// a `w:rtl` run.
+pub(in crate::layout) fn ends_with_rtl_en_separator(line: &Line) -> bool {
+    line.placed.iter().rev().find_map(|p| match p.piece {
+        Piece::Glyph(g) => Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::ES),
+        Piece::Tab(_)
+        | Piece::LabelTab(_)
+        | Piece::PositionTab(..)
+        | Piece::Object { .. }
+        | Piece::Rule { .. }
+        | Piece::CheckBox { .. } => Some(false),
+        _ => None,
+    }) == Some(true)
+}
+
+/// Whether the first visible piece of `line` is a European digit (`EN`) inside a `w:rtl` run.
+pub(in crate::layout) fn starts_with_rtl_en(line: &Line) -> bool {
+    line.placed.iter().find_map(|p| match p.piece {
+        Piece::Glyph(g) => Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::EN),
+        Piece::Tab(_)
+        | Piece::LabelTab(_)
+        | Piece::PositionTab(..)
+        | Piece::Object { .. }
+        | Piece::Rule { .. }
+        | Piece::CheckBox { .. } => Some(false),
+        _ => None,
+    }) == Some(true)
+}
+
 /// How many trailing spaces at the end of a wrapped `line` in a left-to-right paragraph
 /// resolve to an odd (right-to-left) level and land strictly inside the line (after at least
 /// one level-0 piece) when UAX #9 resolves the line's tail as followed by a right-to-left
@@ -665,7 +711,7 @@ pub(in crate::layout) fn wrapped_rtl_letter_end_spaces(line: &Line, units: bool)
         vec![false; line.placed.len()]
     };
     let explicit = explicit_spans(&line.placed, false);
-    let (text, stood) = ordering(&line.placed, false, &units, &explicit, true);
+    let (text, stood) = ordering(&line.placed, false, &units, &explicit, LineTail::RtlLetter);
     let info = BidiInfo::new(&text, Some(Level::ltr()));
     let Some(paragraph) = info.paragraphs.first() else {
         return 0;
@@ -789,6 +835,7 @@ fn apply_visual_order(
         placed,
         written_end_spaces,
         wraps_into_rtl_letter: false,
+        wraps_into_rtl_en: false,
         ..line.clone()
     };
     (reordered, order)
@@ -846,13 +893,14 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     };
     // A character without a direction of its own takes one from its run, in a paragraph of
     // either direction.
-    let (text, stood) = ordering(
-        pieces,
-        rtl,
-        &units,
-        &explicit,
-        (!rtl && line.wraps_into_rtl_letter) || unclosed_rtl,
-    );
+    let tail_kind = if line.wraps_into_rtl_en {
+        LineTail::RtlEn
+    } else if (!rtl && line.wraps_into_rtl_letter) || unclosed_rtl {
+        LineTail::RtlLetter
+    } else {
+        LineTail::None
+    };
+    let (text, stood) = ordering(pieces, rtl, &units, &explicit, tail_kind);
     let info = BidiInfo::new(&text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
     let Some(paragraph) = info.paragraphs.first() else {
         return (Cow::Borrowed(line), Vec::new(), Vec::new(), Vec::new());
@@ -910,7 +958,7 @@ mod tests {
             true,
             &vec![false; placed.len()],
             &super::ExplicitSpans::empty(placed.len()),
-            false,
+            super::LineTail::None,
         )
         .0
     }
@@ -1702,5 +1750,40 @@ mod tests {
         let vis2 = visual(&line2, false, true);
         assert_eq!(shown(&vis2.line), "HG FE ");
         assert_eq!(vis2.written, 5);
+    }
+
+    #[test]
+    fn keeps_trailing_rtl_es_after_en_when_next_line_starts_with_rtl_en() {
+        let rtl_line = |text: &str, wraps_into_rtl_en: bool| {
+            let mut l = line(text);
+            for p in &mut l.placed {
+                if let Piece::Glyph(ref mut g) = p.piece {
+                    g.direction = crate::text::RunDirection::of(true, None);
+                }
+            }
+            l.wraps_into_rtl_en = wraps_into_rtl_en;
+            l
+        };
+        let next_en = rtl_line("456)", false);
+        let next_letter = rtl_line("abc)", false);
+        let line1 = rtl_line("\u{05D0} (123-", false);
+        assert!(super::ends_with_rtl_en_separator(&line1));
+        assert!(super::starts_with_rtl_en(&next_en));
+        assert!(!super::starts_with_rtl_en(&next_letter));
+
+        // Without the following EN, UAX #9 resolves '-' to R (visual "-123").
+        assert_eq!(shown(&visual(&line1, true, true).line), "-123( \u{05D0}");
+        // With wraps_into_rtl_en, UAX #9 W4 turns '-' into EN (visual "123-").
+        let wrapped = rtl_line("\u{05D0} (123-", true);
+        assert_eq!(shown(&visual(&wrapped, true, true).line), "123-( \u{05D0}");
+
+        // Without a preceding RTL letter under the Arabic class, 123 is AN, so W4 does not fire.
+        let mut arabic_no_letter = rtl_line("123-", true);
+        for p in &mut arabic_no_letter.placed {
+            if let Piece::Glyph(ref mut g) = p.piece {
+                g.direction = crate::text::RunDirection::of(true, Some(BidiLanguageClass::Arabic));
+            }
+        }
+        assert_eq!(shown(&visual(&arabic_no_letter, true, true).line), "-123");
     }
 }

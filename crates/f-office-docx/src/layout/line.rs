@@ -1423,13 +1423,17 @@ impl Layout<'_> {
         } else {
             0
         };
+        let wraps_into_rtl_en = line.wrapped.is_some()
+            && super::bidi::ends_with_rtl_en_separator(line)
+            && next.is_some_and(super::bidi::starts_with_rtl_en);
         let kept = word_wrap_kept.max(bidi_kept).max(wrapped_rtl_kept);
-        if kept == 0 && !wraps_into_rtl_letter {
+        if kept == 0 && !wraps_into_rtl_letter && !wraps_into_rtl_en {
             Cow::Borrowed(line)
         } else {
             Cow::Owned(Line {
                 written_end_spaces: kept,
                 wraps_into_rtl_letter,
+                wraps_into_rtl_en,
                 ..line.clone()
             })
         }
