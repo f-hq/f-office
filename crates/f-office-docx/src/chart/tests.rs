@@ -1577,11 +1577,8 @@ fn reads_each_form_of_a_boolean_element() {
         let doc = parse(&format!(r#"<c:legend xmlns:c="{C}">{child}</c:legend>"#));
         Flag::of(&doc, doc.root().unwrap(), "overlay")
     };
-    for on in [
-        "<c:overlay/>",
-        r#"<c:overlay val="1"/>"#,
-        r#"<c:overlay val="true"/>"#,
-    ] {
+    assert_eq!(read("<c:overlay/>"), Flag::Bare);
+    for on in [r#"<c:overlay val="1"/>"#, r#"<c:overlay val="true"/>"#] {
         assert_eq!(read(on), Flag::On, "{on}");
     }
     for off in [r#"<c:overlay val="0"/>"#, r#"<c:overlay val="false"/>"#] {
@@ -10524,4 +10521,43 @@ fn reads_the_turn_the_flow_and_the_offset_of_category_labels() {
     let offset = |written: &str| read("<a:bodyPr/>", written).2;
     assert_eq!(offset(r#"<c:lblOffset val="800"/>"#), Some(800));
     assert_eq!(offset(r#"<c:lblOffset val="1001"/>"#), None);
+}
+
+/// A chart flag that is written without a value reads as one that is missing, and is on where
+/// the reading of missing flags is not known.
+#[test]
+fn reads_a_chart_flag_without_a_value_as_a_missing_one() {
+    use super::{Flag, MissingFlags};
+    let doc = parse(concat!(
+        r#"<c:x xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">"#,
+        r#"<c:bare/><c:on val="true"/><c:off val="0"/></c:x>"#,
+    ));
+    let read = |name, missing| Flag::of(&doc, doc.root().unwrap(), name).reads_on(missing, false);
+    for (missing, expected) in [
+        (MissingFlags::On, [true, true, false, true]),
+        (MissingFlags::Off, [false, true, false, false]),
+        (MissingFlags::Unknown, [true, true, false, false]),
+    ] {
+        let read = ["bare", "on", "off", "absent"].map(|name| read(name, missing));
+        assert_eq!(read, expected, "{missing:?}");
+    }
+}
+
+/// The round corners of a chart's frame have a radius of 10 pt in a frame of any size.
+#[test]
+fn gives_round_chart_corners_a_fixed_radius() {
+    use super::{Corners, Geometry};
+    let points = |points| Length::from_points(points).unwrap();
+    let frame = |width, height| (points(width), points(height));
+    // 10 pt of 288 pt and of 100 pt, in 100,000ths of the shorter side.
+    assert_eq!(
+        Corners::Round.geometry(frame(432, 288)),
+        Geometry::RoundRect(3_472)
+    );
+    assert_eq!(
+        Corners::Round.geometry(frame(100, 600)),
+        Geometry::RoundRect(10_000)
+    );
+    assert_eq!(Corners::Round.geometry(frame(0, 600)), Geometry::Rect);
+    assert_eq!(Corners::Square.geometry(frame(432, 288)), Geometry::Rect);
 }

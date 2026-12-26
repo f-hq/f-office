@@ -611,6 +611,13 @@ pub const CHART_FORMAT_RED: Rgb = Rgb {
     b: 0,
 };
 
+/// The radius of the round corners of a chart's frame (`c:roundedCorners`), whatever the size of
+/// the frame: 10 pt.
+///
+/// - unit: length
+/// - status: measured
+pub const CHART_CORNER_RADIUS: Length = points(10);
+
 /// The size of a chart's text when neither the element's own text nor the chart space's text
 /// (`c:txPr` of `c:chartSpace`) sets one: 10 pt (ECMA-376 Part 1, 21.2.3.46).
 ///

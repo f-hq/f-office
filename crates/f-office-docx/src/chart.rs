@@ -20,10 +20,10 @@ use crate::floating::{Floating, body_insets};
 use crate::lengths::KernedSize;
 use crate::ns::{A, C, C15, R};
 use crate::params::{
-    CHART_DATA_LABEL_INSETS, CHART_DOWN_BAR_FILL, CHART_EXPONENT_LIMIT, CHART_GAP_WIDTH,
-    CHART_LABEL_OFFSET_MOST, CHART_LARGEST_GAP, CHART_OVERLAP, CHART_QUOTIENT_DIGITS,
-    CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS,
-    CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
+    CHART_CORNER_RADIUS, CHART_DATA_LABEL_INSETS, CHART_DOWN_BAR_FILL, CHART_EXPONENT_LIMIT,
+    CHART_GAP_WIDTH, CHART_LABEL_OFFSET_MOST, CHART_LARGEST_GAP, CHART_OVERLAP,
+    CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS,
+    CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
     CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS,
     CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX,
     CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
@@ -1898,10 +1898,12 @@ const SHOWN_LABEL_PARTS: [&str; 5] = [
 /// as `c:delete`, `c:showVal`, `c:smooth` or `c:varyColors`, as the part writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flag {
-    /// Written without a `val`, or with `1` or `true`.
+    /// Written with `1` or `true`.
     On,
     /// Written with another `val`, such as `0` or `false`.
     Off,
+    /// Written without a value.
+    Bare,
     /// Not written.
     Missing,
 }
@@ -1911,30 +1913,28 @@ impl Flag {
     fn of(doc: &Document, node: NodeId, name: &str) -> Self {
         match doc.child(node, C, name) {
             None => Self::Missing,
-            Some(flag) => {
-                if doc
-                    .attribute(flag, None, "val")
-                    .is_none_or(f_office_drawingml::boolean)
-                {
-                    Self::On
-                } else {
-                    Self::Off
-                }
-            }
+            Some(flag) => match doc.attribute(flag, None, "val") {
+                None => Self::Bare,
+                Some(value) if f_office_drawingml::boolean(value) => Self::On,
+                Some(_) => Self::Off,
+            },
         }
     }
 
-    /// Whether the element is on: written on; a missing element reads as off.
+    /// Whether the element is on: written on or without a value; a missing element reads as off.
     const fn is_on(self) -> bool {
-        matches!(self, Self::On)
+        matches!(self, Self::On | Self::Bare)
     }
 
-    /// Whether the element is on, a missing element read as `missing` says, and as `unknown`
-    /// where that reading is not known: F-Office's earlier reading of the element.
+    /// Whether the element is on, one that is missing or has no value read as `missing` says.
+    /// Where that reading is not known, one without a value is on, and a missing one reads as
+    /// `unknown`: F-Office's earlier reading of the element.
     const fn reads_on(self, missing: MissingFlags, unknown: bool) -> bool {
         match (self, missing) {
-            (Self::On, _) | (Self::Missing, MissingFlags::On) => true,
-            (Self::Off, _) | (Self::Missing, MissingFlags::Off) => false,
+            (Self::On, _)
+            | (Self::Bare | Self::Missing, MissingFlags::On)
+            | (Self::Bare, MissingFlags::Unknown) => true,
+            (Self::Off, _) | (Self::Bare | Self::Missing, MissingFlags::Off) => false,
             (Self::Missing, MissingFlags::Unknown) => unknown,
         }
     }
@@ -2065,10 +2065,10 @@ impl DataLabelPosition {
         let series = Self::own(doc, labels);
         let has_deleted = doc
             .child_elements(labels)
-            .any(|node| doc.is(node, C, "dLbl") && Flag::of(doc, node, "delete") == Flag::On);
+            .any(|node| doc.is(node, C, "dLbl") && Flag::of(doc, node, "delete").is_on());
         let points = doc.child_elements(labels).filter(|&node| {
             doc.is(node, C, "dLbl")
-                && Flag::of(doc, node, "delete") != Flag::On
+                && !Flag::of(doc, node, "delete").is_on()
                 && doc.child(node, C, "dLblPos").is_some()
         });
         let positions: Vec<Self> = std::iter::once(series)
@@ -4467,7 +4467,9 @@ fn attach(floating: &mut Floating, find: &mut dyn FnMut(&str, (Length, Length)) 
         return;
     };
     // The chart area's fill and line frame the chart.
-    floating.look = Some(columns_area(columns.area.clone()));
+    let mut look = columns.area.clone();
+    look.geometry = columns.corners.geometry(frame);
+    floating.look = Some(look);
     chart.columns = Some(Box::new(columns.columns));
 }
 
@@ -4488,8 +4490,46 @@ pub struct Found {
 pub struct Part {
     /// The chart area's fill and line (`c:spPr` of `c:chartSpace`).
     pub area: ShapeLook,
+    /// The corners of the chart's frame.
+    pub corners: Corners,
     /// The chart.
     pub columns: Columns,
+}
+
+/// The corners of a chart's frame (`c:roundedCorners` of `c:chartSpace`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Corners {
+    /// Square.
+    #[default]
+    Square,
+    /// Round, with the radius [`CHART_CORNER_RADIUS`].
+    Round,
+}
+
+impl Corners {
+    /// The corners of the frame of the chart space `space`: square on a target whose reading of
+    /// missing chart flags is not known.
+    fn read(reader: &PartReader, space: NodeId) -> Self {
+        match reader.missing_chart_flags() {
+            MissingFlags::Unknown => Self::Square,
+            missing if Flag::of(reader.doc, space, "roundedCorners").reads_on(missing, false) => {
+                Self::Round
+            }
+            MissingFlags::On | MissingFlags::Off => Self::Square,
+        }
+    }
+
+    /// The outline of a frame of the width and height `frame`.
+    fn geometry(self, (width, height): (Length, Length)) -> Geometry {
+        let shorter = width.min(height).units();
+        match self {
+            Self::Round if shorter > 0 => Geometry::RoundRect(f_office_units::div_round(
+                CHART_CORNER_RADIUS.units() * f_office_units::scale::DRAWING_WHOLE,
+                shorter,
+            )),
+            Self::Round | Self::Square => Geometry::Rect,
+        }
+    }
 }
 
 /// The chart area as a rectangle.
@@ -4509,13 +4549,14 @@ pub(crate) fn read(
 ) -> Result<Part, ChartReason> {
     let mut model = ChartModel::read(reader, space)?;
     model.title = model.title.decided(rules);
-    let drawn = match model.groups.as_slice() {
+    let mut drawn = match model.groups.as_slice() {
         [Group::Pie(_)] => pie::part(reader.doc, model, rules)?,
         [Group::Doughnut(_)] => pie::doughnut_part(reader.doc, model, rules)?,
         [Group::OfPie(_)] => of_pie::part(reader.doc, model, rules)?,
         _ => Part::of(reader.doc, model, rules)?,
     };
     rules.rule(&drawn.value.columns)?;
+    drawn.value.corners = Corners::read(reader, space);
     reader
         .drawing_warnings()
         .extend(drawn.warnings, std::convert::identity);
@@ -8020,6 +8061,7 @@ impl Part {
         );
         let mut part = Self {
             area: lines.area,
+            corners: Corners::Square,
             columns: Columns {
                 other_labels: resolved.other_labels,
                 series: resolved.series,

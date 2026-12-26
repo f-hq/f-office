@@ -1080,6 +1080,7 @@ pub(super) fn radial_part(
     let none = || ShapeLook::plain(Geometry::Line, None, None);
     let mut part = Part {
         area: lines.area,
+        corners: super::Corners::Square,
         columns: Columns {
             series,
             categories,
