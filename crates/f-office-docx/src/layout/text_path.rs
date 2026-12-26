@@ -959,4 +959,28 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn unfit_rail_places_em_block_at_font_size_aligned_on_single_rail() {
+        let mid_rail = TextPathRails::new(
+            [[0, 10_800], [21_600, 10_800]],
+            [[0, 10_800], [21_600, 10_800]],
+            [21_600, 21_600],
+        );
+        let box_at = |align: TextPathAlign| {
+            let fill = Fill {
+                fit: TextPathFit::Em,
+                align,
+                rails: mid_rail,
+                rotation: 0,
+                font_size: Length::from_points(20),
+            };
+            // Frame is x=[100, 500] (w=400), y=[200, 300] (h=100, mid=250).
+            // Two squares of advance 500 each at 20pt/1000upm = 20pt wide, 20pt tall.
+            in_points(bounds(&filled(&[squares(2)], frame(), fill)))
+        };
+        assert_eq!(box_at(TextPathAlign::Center), [290, 240, 310, 260]);
+        assert_eq!(box_at(TextPathAlign::Left), [100, 240, 120, 260]);
+        assert_eq!(box_at(TextPathAlign::Right), [480, 240, 500, 260]);
+    }
 }

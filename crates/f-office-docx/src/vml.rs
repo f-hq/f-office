@@ -300,10 +300,16 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         drawn: (drawn_width, drawn_height),
         room: (width, height),
     } = reader.vml_sizes().inline((width, height), size_kind);
+    let (look, text_path) = if rule {
+        (Some(look(reader, shape, (drawn_width, drawn_height))), None)
+    } else {
+        drawn(reader, shape, style, (drawn_width, drawn_height))
+    };
     let mut floating = Floating {
         width: drawn_width,
         height: drawn_height,
-        look: Some(look(reader, shape, (drawn_width, drawn_height))),
+        look,
+        text_path,
         written_in: DrawingMarkup::Vml,
         ..Floating::in_part(reader.part())
     };
@@ -313,7 +319,11 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     if flip != [false; 2] {
         floating.look = floating.look.take().map(|look| look.flipped(flip));
     }
-    let rotation = rotation_of(reader, shape, style);
+    let rotation = if floating.text_path.is_some() {
+        0
+    } else {
+        rotation_of(reader, shape, style)
+    };
     let rotate_fill = attach_frame_fill(reader, shape, &mut floating);
     if rotate_fill.is_some() {
         apply_frame_fill_rotation(

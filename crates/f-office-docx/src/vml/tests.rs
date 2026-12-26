@@ -1667,6 +1667,51 @@ fn reads_the_rails_of_plain_text_from_its_formulas_and_handle() {
 }
 
 #[test]
+fn reads_inline_single_line_and_unfit_text_paths() {
+    let parse_inline = |xml: &str| {
+        let doc = parse(xml);
+        let mut reader =
+            PartReader::new(&doc).with_vml_sizes(VmlSizes::with_text_path(VmlTextPath::InkAligned));
+        let Some(Content::Drawing(drawing)) = read_inline_shape(&mut reader, doc.root().unwrap())
+        else {
+            panic!("expected inline drawing");
+        };
+        drawing.shape.text_path.clone()
+    };
+    let inline = parse_inline(
+        r##"<v:shape style="width:280pt;height:70pt" coordsize="21600,21600" path="m0,10800l21600,10800e" fillcolor="#2F5597" strokecolor="#1F3864"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial;font-weight:bold;font-size:28pt" string="BANNER"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(inline.font_size, Length::from_points(28));
+    assert_eq!(
+        inline.rails,
+        TextPathRails::new(
+            [[0, 10_800], [21_600, 10_800]],
+            [[0, 10_800], [21_600, 10_800]],
+            [21_600, 21_600],
+        )
+    );
+    let default_sz = parse_inline(
+        r##"<v:shape style="width:280pt;height:60pt" coordsize="21600,21600" path="m0,10800l21600,10800e"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial" string="DEF"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(
+        default_sz.font_size,
+        Some(crate::params::VML_TEXT_PATH_DEFAULT_SIZE)
+    );
+    let t136_unfit = parse_inline(
+        r##"<v:shape type="#_x0000_t136" style="width:280pt;height:60pt"><v:textpath on="t" fitshape="f" style="font-family:Arial;font-size:24pt" string="UNFIT"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(t136_unfit.font_size, Length::from_points(24));
+    let t136_watermark = parse_inline(
+        r##"<v:shape type="#_x0000_t136" style="width:280pt;height:60pt"><v:textpath style="font-family:Arial;font-size:1pt" string="WM"/></v:shape>"##,
+    )
+    .unwrap();
+    assert_eq!(t136_watermark.font_size, None);
+}
+
+#[test]
 fn reads_floating_nested_flipped_and_inline_vml_groups() {
     let pt = |n: i64| Length::from_points(n).unwrap();
     let xml = concat!(
