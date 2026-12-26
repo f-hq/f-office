@@ -3915,7 +3915,11 @@ impl<'a> Shaper<'a> {
         let symbol_font = self.any_symbol_font(props);
         let chars: Vec<char> = text.chars().collect();
         let mut char_offsets = offsets.map(|buf| CharOffsets::new(start, chars.len(), buf));
-        let unit_brackets = !right_to_left && self.mirrors_unit_brackets(props, &chars);
+        let unit_non_default_ea = !right_to_left && self.has_non_default_east_asia(props);
+        let unit_brackets = !right_to_left
+            && !unit_non_default_ea
+            && chars.iter().any(|&ch| mirror(ch) != ch)
+            && chars.iter().any(|&ch| crate::lines::right_to_left(ch));
         // A stretch of characters of a shaped script takes its glyphs from the font's layout
         // tables; every other character takes the glyph of the font's character map. The
         // stretches are in the order of the text and do not overlap, so one walk over them
@@ -3986,6 +3990,7 @@ impl<'a> Shaper<'a> {
                         numeric,
                         right_to_left,
                         unit_brackets,
+                        unit_non_default_ea,
                     ),
                     (symbol_font, measure, start),
                     out,
@@ -4012,8 +4017,9 @@ impl<'a> Shaper<'a> {
         &mut self,
         faces: &RunFaces,
         props: &RunProps,
-        (ch, small, all_complex, numeric, right_to_left, unit_brackets): (
+        (ch, small, all_complex, numeric, right_to_left, unit_brackets, unit_non_default_ea): (
             char,
+            bool,
             bool,
             bool,
             bool,
@@ -4028,6 +4034,7 @@ impl<'a> Shaper<'a> {
         let measured = face.filter(|_| measure == Measure::Glyphs || out.len() == start);
         if let Some(mut glyph) = measured.and_then(|f| self.glyph(f, ch)) {
             glyph.unsticky_ea_face = unsticky_ea_face;
+            glyph.unit_non_default_ea = unit_non_default_ea;
             glyph.sizing = self.line_sizing(faces, (ch, small, all_complex), glyph.face);
             let mapped = self.settings.symbol_text(ch, symbol_font, glyph.id);
             if mapped != ch {
@@ -4058,22 +4065,10 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// Whether the brackets of the text `chars` of a run without `w:rtl` take a mirrored glyph
-    /// where they resolve right to left in a left-to-right unit: when the text holds a bracket
-    /// and a right-to-left letter, and the run's East Asian font is Times New Roman, by its name
-    /// or because no level of the run's chain names one, so that Word's default font stands.
-    /// With any other East Asian font, a missing one too, the brackets keep their own glyphs.
-    // quirk: MixedRunNumbers::UnitOrder (src/quirks.rs)
-    fn mirrors_unit_brackets(&self, props: &RunProps, chars: &[char]) -> bool {
-        chars.iter().any(|&ch| mirror(ch) != ch)
-            && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
-            && !self.has_non_default_east_asia(props)
-    }
-
     /// Gives a glyph of a run what its bracket asks: in a run with `w:rtl`, whose text is
     /// mirrored already, the character that the target writes for it, and with `unit_brackets`
-    /// ([`Self::mirrors_unit_brackets`]) the mirrored glyph that it takes where it resolves
-    /// right to left in a left-to-right unit. Another glyph stays as it is.
+    /// the mirrored glyph that it takes where it resolves right to left in a left-to-right unit.
+    /// Another glyph stays as it is.
     fn mark_bracket(&self, glyph: &mut Glyph, right_to_left: bool, unit_brackets: bool) {
         if right_to_left {
             glyph.ch = self.settings.bracket_text(glyph.ch);
@@ -7627,6 +7622,7 @@ fn text_glyph(
         symbol_source: None,
         unsticky_ea_face: None,
         source: face::GlyphSource::Text,
+        unit_non_default_ea: false,
         horizontal: None,
     }
 }

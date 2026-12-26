@@ -863,6 +863,94 @@ fn mirrored_in_place<'a>(line: &'a Line, mirrors: &[bool]) -> Cow<'a, Line> {
     })
 }
 
+/// Whether `piece` is a non-dash ASCII punctuation or symbol glyph inside a left-to-right unit
+/// whose run has a non-default `w:eastAsia` font (`Times New Roman` excluded).
+fn is_unit_non_dash_ascii_punct(piece: &crate::lines::Placed, in_unit: bool) -> bool {
+    in_unit
+        && matches!(
+            piece.piece,
+            Piece::Glyph(g)
+                if g.unit_non_default_ea
+                    && g.ch.is_ascii_punctuation()
+                    && !matches!(g.ch, '-' | '\u{2013}' | '\u{2014}')
+        )
+}
+
+/// Whether `piece` is an ASCII space glyph inside a left-to-right unit whose run has a
+/// non-default `w:eastAsia` font.
+fn is_unit_non_default_space(piece: &crate::lines::Placed, in_unit: bool) -> bool {
+    in_unit && matches!(piece.piece, Piece::Glyph(g) if g.unit_non_default_ea && g.ch == ' ')
+}
+
+/// Inside a `left_unit` whose resolved `w:eastAsia` font is not Word's default (`Times New
+/// Roman`), Word emits each RTL-resolved run of non-dash ASCII punctuation together with its
+/// immediately following logical spaces in left-to-right order (placing the spaces on the visual
+/// right of the punctuation instead of the visual left).
+fn reorder_unit_punct_spaces(
+    pieces: &[crate::lines::Placed],
+    units: &[bool],
+    visual: &mut [(usize, u8)],
+) {
+    if !units.contains(&true) {
+        return;
+    }
+    let mut at = 0;
+    while at < visual.len() {
+        let (first_idx, level) = visual[at];
+        let in_unit = units.get(first_idx).copied().unwrap_or(false);
+        if level % 2 == 0
+            || pieces
+                .get(first_idx)
+                .is_none_or(|p| !is_unit_non_default_space(p, in_unit))
+        {
+            at += 1;
+            continue;
+        }
+        // In visual order of an RTL run, logical `[punct+, space+]` appears reversed as
+        // `[space+, punct+]`, with strictly decreasing logical indices.
+        let mut end = at;
+        let mut prev_logical = first_idx;
+        while end < visual.len() {
+            let (idx, lv) = visual[end];
+            let ok_unit = units.get(idx).copied().unwrap_or(false);
+            if lv != level
+                || (end > at && idx + 1 != prev_logical)
+                || pieces
+                    .get(idx)
+                    .is_none_or(|p| !is_unit_non_default_space(p, ok_unit))
+            {
+                break;
+            }
+            prev_logical = idx;
+            end += 1;
+        }
+        let punct_start = end;
+        while end < visual.len() {
+            let (idx, lv) = visual[end];
+            let ok_unit = units.get(idx).copied().unwrap_or(false);
+            if lv != level
+                || idx + 1 != prev_logical
+                || pieces
+                    .get(idx)
+                    .is_none_or(|p| !is_unit_non_dash_ascii_punct(p, ok_unit))
+            {
+                break;
+            }
+            prev_logical = idx;
+            end += 1;
+        }
+        if end > punct_start {
+            visual[at..end].reverse();
+            for (_, lv) in &mut visual[at..end] {
+                *lv += 1;
+            }
+            at = end;
+        } else {
+            at = punct_start.max(at + 1);
+        }
+    }
+}
+
 /// The pieces of [`visual`] and their directions.
 fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Vec<u8>, Vec<usize>) {
     let has_bidi = line
@@ -911,13 +999,14 @@ fn reorder(line: &Line, rtl: bool, units: bool) -> (Cow<'_, Line>, Vec<bool>, Ve
     };
     let levels = info.reordered_levels_per_char(paragraph, 0..text.len());
     // The marks between neighbours take part in the order and are no pieces of the line.
-    let visual: Vec<(usize, u8)> = BidiInfo::reorder_visual(&levels)
+    let mut visual: Vec<(usize, u8)> = BidiInfo::reorder_visual(&levels)
         .into_iter()
         .filter_map(|at| {
             let piece = stood.get(at).copied().flatten()?;
             Some((piece, levels.get(at).map_or(0, Level::number)))
         })
         .collect();
+    reorder_unit_punct_spaces(pieces, &units, &mut visual);
     let order: Vec<usize> = visual.iter().map(|&(piece, _)| piece).collect();
     let tail = content..line.placed.len();
     let directions: Vec<bool> = visual
@@ -1791,5 +1880,48 @@ mod tests {
         let arabic = crate::text::RunDirection::of(true, Some(BidiLanguageClass::Arabic));
         let arabic_no_letter = rtl_direction_line("123-", arabic, true);
         assert_eq!(shown(&visual(&arabic_no_letter, true, true).line), "-123");
+    }
+
+    #[test]
+    fn reorders_unit_non_dash_ascii_punct_with_following_spaces() {
+        let unit_line = |text: &str, non_default_ea: bool| {
+            let mut l = line(text);
+            for p in &mut l.placed {
+                if let Piece::Glyph(ref mut g) = p.piece {
+                    g.unit_non_default_ea = non_default_ea;
+                }
+            }
+            l
+        };
+        // Non-default eastAsia: "+ " emits LTR so all spaces land on the visual right of "+".
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} + \u{05D1}", true), false, true).line),
+            "\u{05D1}+  \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0}  +  \u{05D1}", true), false, true).line),
+            "\u{05D1}+    \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0}+ \u{05D1}", true), false, true).line),
+            "\u{05D1}+ \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} +\u{05D1}", true), false, true).line),
+            "\u{05D1}+ \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} + 2026", true), false, true).line),
+            "2026+  \u{05D0}"
+        );
+        // Dash stays symmetric, and default eastAsia (Times New Roman) stays symmetric.
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} - \u{05D1}", true), false, true).line),
+            "\u{05D1} - \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} + \u{05D1}", false), false, true).line),
+            "\u{05D1} + \u{05D0}"
+        );
     }
 }

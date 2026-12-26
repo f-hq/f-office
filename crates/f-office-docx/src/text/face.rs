@@ -1104,6 +1104,7 @@ impl Glyph {
             unsticky_ea_face: None,
             source: GlyphSource::Text,
             horizontal: None,
+            unit_non_default_ea: false,
         }
     }
 }
@@ -1487,6 +1488,9 @@ pub struct Glyph {
     /// Original source character before symbol-font text remapping (`SymbolText`), when it
     /// differs from `ch`, so East Asian auto-space classifies the glyph by its source codepoint.
     pub(crate) symbol_source: Option<char>,
+    /// Whether this glyph comes from a run without `w:rtl` whose resolved `w:eastAsia` font is
+    /// not Word's default (`Times New Roman`), used for Word's RTL-unit punctuation/space order.
+    pub(crate) unit_non_default_ea: bool,
     /// Fresh (non-sticky) East Asian fallback face when this glyph inherited a sticky fallback
     /// face from the preceding glyph that differs from the top-of-chain fallback; used to reset
     /// sticky fallback at the start of a wrapped line.
