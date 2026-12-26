@@ -319,18 +319,6 @@ impl ShaperSettings {
         }
     }
 
-    /// Whether each step of a part of an equation rounds on its own to whole dots at its base's
-    /// size rounded up to whole dots (`MathShiftSize::WholeDotsUp`).
-    #[must_use]
-    pub(crate) const fn snaps_math_steps(self) -> bool {
-        match self.quirks.math_shift_size {
-            // quirk: MathShiftSize::Exact (src/quirks.rs)
-            crate::quirks::MathShiftSize::Exact => false,
-            // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp => true,
-        }
-    }
-
     /// The size at which the device draws the bar of a bar structure (`m:bar`) of the size
     /// `size` with its gap and its thickness: the size itself, or with
     /// `BarStructureDots::GlyphBoxes` that size rounded up to whole dots of the layout device.
@@ -516,7 +504,7 @@ impl ShaperSettings {
     /// itself, or the shift to the nearest dot of the layout device, so that each part stands at
     /// whole dots from its base's drawn place.
     #[must_use]
-    pub(super) fn math_drawn_step(self, shift: Length) -> Length {
+    pub(crate) fn math_drawn_step(self, shift: Length) -> Length {
         match self.quirks.math_shift_size {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => shift,

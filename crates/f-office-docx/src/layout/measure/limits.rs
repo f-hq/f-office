@@ -145,45 +145,31 @@ fn shift_limit(
         return;
     };
     let base_rise = device.shift_dots(rise);
-    if shaper.settings().snaps_math_steps() {
-        let (exact_base_low, exact_base_high) =
-            gap_minimums::exact_ink(shaper, base_span).unwrap_or((base_low, base_high));
-        let (exact_lim_low, exact_lim_high) =
-            gap_minimums::exact_ink(shaper, lim_span).unwrap_or((lim_low, lim_high));
-        let (drawn_by, exact_by) = match side {
-            LimitSide::Lower => (
-                (device.snap(exact_base_low)
-                    - device.snap(drawn_baseline_min).max(
-                        (device.snap(exact_lim_high) - base_rise) + device.snap(drawn_gap_min),
-                    ))
-                    - base_rise,
-                (exact_base_low - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
-            ),
-            LimitSide::Upper => (
-                (device.snap(exact_base_high) + device.snap(drawn_baseline_min))
-                    - device.snap(exact_lim_low).min(base_rise),
-                (exact_base_high + baseline_min) - exact_lim_low.min(rise),
-            ),
-        };
-        if let Some(part) = pieces.get_mut(lim_range) {
-            gap_minimums::lift_part_with_leading_exact(
-                (shaper, device),
-                part,
-                (drawn_by, exact_by),
-                leading,
-            );
-        }
-        return;
-    }
-    let by = match side {
-        LimitSide::Lower => {
-            let drop = baseline_min.max((lim_high - base_rise) + gap_min);
-            (base_low - drop) - base_rise
-        }
-        LimitSide::Upper => (base_high + baseline_min) - lim_low.min(base_rise),
+    let step = |value| shaper.settings().math_drawn_step(value);
+    let (exact_base_low, exact_base_high) =
+        gap_minimums::exact_ink(shaper, base_span).unwrap_or((base_low, base_high));
+    let (exact_lim_low, exact_lim_high) =
+        gap_minimums::exact_ink(shaper, lim_span).unwrap_or((lim_low, lim_high));
+    let (drawn_by, exact_by) = match side {
+        LimitSide::Lower => (
+            (step(exact_base_low)
+                - step(drawn_baseline_min)
+                    .max((step(exact_lim_high) - base_rise) + step(drawn_gap_min)))
+                - base_rise,
+            (exact_base_low - baseline_min.max((exact_lim_high - rise) + gap_min)) - rise,
+        ),
+        LimitSide::Upper => (
+            (step(exact_base_high) + step(drawn_baseline_min)) - step(exact_lim_low).min(base_rise),
+            (exact_base_high + baseline_min) - exact_lim_low.min(rise),
+        ),
     };
     if let Some(part) = pieces.get_mut(lim_range) {
-        gap_minimums::lift_part_with_leading((shaper, device), part, by, leading);
+        gap_minimums::lift_part_with_leading_exact(
+            (shaper, device),
+            part,
+            (drawn_by, exact_by),
+            leading,
+        );
     }
 }
 

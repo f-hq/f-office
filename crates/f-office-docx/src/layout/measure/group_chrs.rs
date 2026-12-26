@@ -137,6 +137,9 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, group: 
 }
 
 /// Shifts a non-baseline grouping character (`m:pos != m:vertJc`) away from its base's ink.
+/// Each term rounds with `math_drawn_step` (`WholeDotsUp` on Windows, identity on exact targets),
+/// while `chr` uses `bar_base` (`GlyphBoxes` on Windows, exact ink otherwise) and `shift_rest`
+/// keeps `exact_by - drawn_by` under `InkRoomShift::Exact`.
 fn shift_chr(
     (shaper, device): (&mut Shaper, Device),
     chr_pieces: &mut [Piece],
@@ -144,39 +147,31 @@ fn shift_chr(
     ((base_low, base_high), exact_base_ink): ((Length, Length), Option<(Length, Length)>),
     (chr_low, chr_high): (Length, Length),
 ) {
-    if shaper.settings().snaps_math_steps() {
-        let (exact_base_low, exact_base_high) = exact_base_ink.unwrap_or((base_low, base_high));
-        let (exact_chr_low, exact_chr_high) =
-            gap_minimums::exact_ink(shaper, chr_pieces).unwrap_or((chr_low, chr_high));
-        let (box_chr_low, box_chr_high) =
-            gap_minimums::bar_base(shaper, &device, chr_pieces).unwrap_or((chr_low, chr_high));
-        let (drawn_by, exact_by) = match side {
-            BarSide::Bottom => (
-                -((device.snap(box_chr_high) - device.snap(exact_base_low))
-                    + device.snap(lengths.drawn_gap_above_min))
+    let settings = shaper.settings();
+    let step = |value| settings.math_drawn_step(value);
+    let (exact_base_low, exact_base_high) = exact_base_ink.unwrap_or((base_low, base_high));
+    let (exact_chr_low, exact_chr_high) =
+        gap_minimums::exact_ink(shaper, chr_pieces).unwrap_or((chr_low, chr_high));
+    let (box_chr_low, box_chr_high) =
+        gap_minimums::bar_base(shaper, &device, chr_pieces).unwrap_or((chr_low, chr_high));
+    let (drawn_by, exact_by) = match side {
+        BarSide::Bottom => (
+            -((step(box_chr_high) - step(exact_base_low)) + step(lengths.drawn_gap_above_min))
                 .max(Length::ZERO),
-                -((exact_chr_high - exact_base_low) + lengths.gap_above_min).max(Length::ZERO),
-            ),
-            BarSide::Top => (
-                ((device.snap(exact_base_high) - device.snap(box_chr_low))
-                    + device.snap(lengths.drawn_gap_below_min))
+            -((exact_chr_high - exact_base_low) + lengths.gap_above_min).max(Length::ZERO),
+        ),
+        BarSide::Top => (
+            ((step(exact_base_high) - step(box_chr_low)) + step(lengths.drawn_gap_below_min))
                 .max(Length::ZERO),
-                ((exact_base_high - exact_chr_low) + lengths.gap_below_min).max(Length::ZERO),
-            ),
-        };
-        gap_minimums::lift_part_with_leading_exact(
-            (shaper, device),
-            chr_pieces,
-            (drawn_by, exact_by),
-            lengths.leading,
-        );
-        return;
-    }
-    let by = match side {
-        BarSide::Bottom => -((chr_high - base_low) + lengths.gap_above_min).max(Length::ZERO),
-        BarSide::Top => ((base_high - chr_low) + lengths.gap_below_min).max(Length::ZERO),
+            ((exact_base_high - exact_chr_low) + lengths.gap_below_min).max(Length::ZERO),
+        ),
     };
-    gap_minimums::lift_part_with_leading((shaper, device), chr_pieces, by, lengths.leading);
+    gap_minimums::lift_part_with_leading_exact(
+        (shaper, device),
+        chr_pieces,
+        (drawn_by, exact_by),
+        lengths.leading,
+    );
 }
 
 #[cfg(test)]
