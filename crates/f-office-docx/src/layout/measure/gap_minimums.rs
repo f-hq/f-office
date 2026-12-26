@@ -411,6 +411,16 @@ fn piece_extent(
     let (face, (low, high)) = match piece {
         Piece::Glyph(glyph) => match place {
             Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
+            Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+                if shaper
+                    .faces()
+                    .get(glyph.face)
+                    .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
+                {
+                    return None;
+                }
+                (glyph.face, shaper.ink(glyph)?)
+            }
             Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
             Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
         },
@@ -421,22 +431,33 @@ fn piece_extent(
             drawn,
             beyond: (_, below),
             clear: above,
+            exact_box,
             of,
             ..
         } if *thickness > Length::ZERO => {
             let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
-            let (top, thickness) = match place {
-                Place::BarBase(_) => *drawn,
-                Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => (*top, *thickness),
+            let (low, high) = match place {
+                Place::BarBase(_) => (drawn.0 - drawn.1 - below, drawn.0 + above),
+                Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+                    let (bot, top) = exact_box.unwrap_or((*top - *thickness, *top));
+                    (bot - below, top + above)
+                }
+                Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => {
+                    (*top - *thickness - below, *top + above)
+                }
             };
-            (*face, (top - thickness - below, top + above))
+            (*face, (low, high))
         }
         _ => return None,
     };
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
     let base = match place {
-        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::Drawn(device) => device.shift_dots(face.rise),
+        Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+            face.rise + face.math.shift_rest
+        }
+        Place::DrawnDots(device) => device.shift_dots(face.rise),
         Place::BarBase(device) => device.face_rise(face),
         Place::Exact => face.rise + face.math.shift_rest,
     };

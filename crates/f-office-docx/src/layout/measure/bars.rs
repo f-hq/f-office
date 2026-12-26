@@ -53,6 +53,7 @@ pub(in crate::layout) fn mark(
                         drawn: (Length::ZERO, Length::ZERO),
                         beyond: (Length::ZERO, Length::ZERO),
                         clear: Length::ZERO,
+                        exact_box: None,
                         of: VinculumOf::Bar,
                     });
                     Some(pieces.len() - 1)
@@ -115,6 +116,7 @@ fn end(
             drawn,
             beyond,
             clear: lengths.clear,
+            exact_box: None,
             of: VinculumOf::Bar,
         };
     }

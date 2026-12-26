@@ -1020,6 +1020,7 @@ pub use face::{
     OperatorRank, PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom,
     SpaceKind, Standing, TextPlace, TextRelief,
 };
+pub(crate) use face::MathPlace;
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
     math_ink_below, math_size_and_rise, outline, scale, size_and_rise, spread, superscript_cap,

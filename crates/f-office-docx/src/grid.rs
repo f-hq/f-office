@@ -365,6 +365,18 @@ impl Device {
         }
     }
 
+    /// Whether the device places a radical's root sign and bar in whole dots
+    /// (`RootSignPlace::WholeDots`).
+    #[must_use]
+    pub(crate) const fn whole_dot_root_sign(self) -> bool {
+        match self.quirks.root_sign_place {
+            // quirk: RootSignPlace::Nearest (src/quirks.rs)
+            crate::quirks::RootSignPlace::Nearest => false,
+            // quirk: RootSignPlace::WholeDots (src/quirks.rs)
+            crate::quirks::RootSignPlace::WholeDots => true,
+        }
+    }
+
     /// The shift rest of a script that a gap rule of scripts moves, from its rest `rest` before
     /// the move, by the device's `ScriptMoveRest`: the rule moves its glyphs by `by`, whole
     /// dots, and its exact place by `exact`.

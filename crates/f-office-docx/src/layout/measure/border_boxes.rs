@@ -187,6 +187,7 @@ fn vinculum(
         drawn,
         beyond: (above_room, Length::ZERO),
         clear: Length::ZERO,
+        exact_box: None,
         of: VinculumOf::BorderBox,
     }
 }

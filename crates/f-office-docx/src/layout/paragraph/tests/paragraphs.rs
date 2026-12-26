@@ -5869,6 +5869,54 @@ fn draws_a_root_sign_in_whole_dots_and_keeps_the_room_of_its_line() {
 }
 
 #[test]
+fn nested_radicals_propagate_exact_box_under_whole_dots() {
+    use crate::quirks::RootSignPlace;
+    // Under RootSignPlace::WholeDots, each inner radical passes its unrounded exact_box (derived
+    // from box_dots, not snapped rise or drawn_rise) to its enclosing radical. Here three nested
+    // radicals at 10 pt with FakeMath keep exact whole-dot places on both variants and keep the
+    // baseline unchanged between RootSignPlace::Nearest and RootSignPlace::WholeDots.
+    let inner = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
+    let middle = format!("<m:rad><m:e>{inner}</m:e></m:rad>");
+    let outer = format!("<m:rad><m:e>{middle}</m:e></m:rad>");
+    let body = format!(
+        r#"<w:p><m:oMathPara xmlns:m="{MATH}"><m:oMath>{outer}</m:oMath></m:oMathPara></w:p>"#
+    );
+    let run = |variant: RootSignPlace| {
+        let profile = crate::profile::Profile::base().with_variant(variant);
+        let target = (
+            profile.device(),
+            profile.quirks(),
+            crate::layout::EarlierPass::default(),
+        );
+        let fonts = (
+            &FakeMath as &dyn crate::Fonts,
+            ShaperSettings::base_with(|_| profile.clone()),
+        );
+        testing::pass_on(
+            &body,
+            ("", None),
+            None,
+            Numbering::default(),
+            target,
+            &fonts,
+        )
+        .list
+    };
+    let (nearest, whole) = (run(RootSignPlace::Nearest), run(RootSignPlace::WholeDots));
+    let rises = |list: &DisplayList| {
+        let signs = find_all(list, '\u{221A}');
+        let [(_, _, out_y), (_, _, mid_y), (_, _, in_y)] = signs[..] else {
+            panic!("{signs:?}");
+        };
+        let baseline = find(list, '\u{1D465}').2;
+        (baseline - out_y, baseline - mid_y, baseline - in_y)
+    };
+    assert_eq!(find(&nearest, '\u{1D465}').2, find(&whole, '\u{1D465}').2);
+    assert_eq!(rises(&nearest), (29, 8, 4));
+    assert_eq!(rises(&whole), (29, 8, 4));
+}
+
+#[test]
 fn measures_a_bar_structure_in_a_radical_by_the_box_of_the_structure_or_the_bar_ink() {
     use crate::quirks::RadicalBarStructures;
     use testing::FakeScripts;

@@ -87,6 +87,7 @@ pub(in crate::layout) fn mark(
                     drawn: (Length::ZERO, Length::ZERO),
                     beyond: (Length::ZERO, Length::ZERO),
                     clear: Length::ZERO,
+                    exact_box: None,
                     of: VinculumOf::Radical,
                 });
             }
@@ -137,6 +138,7 @@ fn end(
             drawn: (drawn.drawn_bar_top, lengths.rule),
             beyond: (Length::ZERO, Length::ZERO),
             clear: lengths.extra_ascender,
+            exact_box: drawn.exact_box,
             of: VinculumOf::Radical,
         };
     }

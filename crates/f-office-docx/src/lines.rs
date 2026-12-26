@@ -134,6 +134,10 @@ pub enum Piece {
         /// The white space above its top that the box of its structure holds: a radical's
         /// `RadicalExtraAscender`, an overbar's `OverbarExtraAscender`; none for an underbar.
         clear: Length,
+        /// For a radical under `RootSignPlace::WholeDots`, the unrounded bottom and top of the
+        /// sign's ink relative to the drawn sign's baseline, passed to an enclosing radical
+        /// without premature rounding.
+        exact_box: Option<(Length, Length)>,
         /// The structure whose line it draws, which decides how its thickness takes whole dots.
         of: VinculumOf,
     },

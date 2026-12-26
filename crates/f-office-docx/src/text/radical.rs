@@ -79,6 +79,9 @@ pub struct RootSign {
     pub bar_top: Length,
     /// The top of the bar above the drawn sign's baseline as the device draws it, on a dot.
     pub drawn_bar_top: Length,
+    /// Under `RootSignPlace::WholeDots`, the unrounded bottom and top of the sign's ink
+    /// relative to the drawn sign's baseline, for an enclosing radical's box.
+    pub exact_box: Option<(Length, Length)>,
 }
 
 impl Shaper<'_> {
@@ -177,6 +180,23 @@ impl Shaper<'_> {
         let bar_top = dot.snap(at(i64::from(summit)));
         let (drawn_rise, drawn_bar_top) =
             whole.map_or((rise, bar_top), |(above, own)| (baseline + above, own.1));
+        let exact_box = whole.map(|_| {
+            // Under RootSignPlace::WholeDots, box_dots carries the unrounded exact extent of
+            // inner radicals and glyphs, so computing exact_rise from box_dots prevents rounding
+            // error from accumulating across nesting depths 3+.
+            let (ex_low, ex_high) = box_dots.unwrap_or((baseline, baseline));
+            let ex_top = ex_high.max(baseline + lengths.least_top);
+            let ex_centered = (ex_low + ex_top).div_round(2) + lengths.rule - own_middle;
+            let ex_rise = if lengths.display {
+                ex_centered.max(ex_top + lengths.gap + lengths.rule - at(i64::from(summit)))
+            } else {
+                ex_centered
+            };
+            (
+                ex_rise + at(i64::from(bottom)) - drawn_rise,
+                ex_rise + at(i64::from(summit)) - drawn_rise,
+            )
+        });
         let mut drawn = f;
         drawn.rise = drawn_rise;
         drawn.raised = rise;
@@ -192,6 +212,7 @@ impl Shaper<'_> {
             high: rise + at(i64::from(summit)),
             bar_top: rise + bar_top - drawn_rise,
             drawn_bar_top,
+            exact_box,
         })
     }
 }
