@@ -243,7 +243,7 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
     Drawn(&'a Device),
-    DrawnDots(&'a Device),
+    DrawnDots,
     BarBase(&'a Device),
     Exact,
 }
@@ -408,7 +408,7 @@ fn glyph_extent(
 ) -> Option<(FaceIndex, (Length, Length))> {
     let bounds = match place {
         Place::BarBase(_) => shaper.bar_ink(glyph)?,
-        Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+        Place::DrawnDots => {
             if shaper
                 .faces()
                 .get(glyph.face)
@@ -418,7 +418,6 @@ fn glyph_extent(
             }
             shaper.ink(glyph)?
         }
-        Place::DrawnDots(_) => shaper.ink_dots(glyph)?,
         Place::Drawn(_) | Place::Exact => shaper.ink(glyph)?,
     };
     Some((glyph.face, bounds))
@@ -448,13 +447,11 @@ fn piece_extent(
             let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
             let (low, high) = match place {
                 Place::BarBase(_) => (drawn.0 - drawn.1 - below, drawn.0 + above),
-                Place::DrawnDots(device) if device.whole_dot_root_sign() => {
+                Place::DrawnDots => {
                     let (bot, top) = exact_box.unwrap_or((*top - *thickness, *top));
                     (bot - below, top + above)
                 }
-                Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => {
-                    (*top - *thickness - below, *top + above)
-                }
+                Place::Drawn(_) | Place::Exact => (*top - *thickness - below, *top + above),
             };
             (*face, (low, high))
         }
@@ -463,12 +460,9 @@ fn piece_extent(
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
     let base = match place {
-        Place::DrawnDots(device) if device.whole_dot_root_sign() => {
-            face.rise + face.math.shift_rest
-        }
-        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::Drawn(device) => device.shift_dots(face.rise),
         Place::BarBase(device) => device.face_rise(face),
-        Place::Exact => face.rise + face.math.shift_rest,
+        Place::DrawnDots | Place::Exact => face.rise + face.math.shift_rest,
     };
     Some((base + low, base + high))
 }

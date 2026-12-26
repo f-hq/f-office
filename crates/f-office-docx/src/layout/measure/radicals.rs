@@ -117,7 +117,7 @@ fn end(
     let bars = decisions::radical_bar_structures(quirks);
     let measured = RadicalElement {
         extent: with_radical_boxes(shaper, Place::Drawn(&device), element, bars),
-        box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element, bars),
+        box_dots: with_radical_boxes(shaper, Place::DrawnDots, element, bars),
     };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;
