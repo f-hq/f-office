@@ -6204,10 +6204,11 @@ impl<'a> Shaper<'a> {
                         self.settings.math_shift_size(base),
                         crate::grid::Rounding::HalfUp,
                     );
+                    let gap_i = i64::from(gap);
                     let drawn_gap = self
                         .settings
                         .dot
-                        .dots(f_office_units::div_round(i64::from(gap) * pixels, em));
+                        .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
                     axis_shift + box_edge + drawn_gap
                 },
             );

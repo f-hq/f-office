@@ -96,14 +96,18 @@ fn end(
     let Some(op_at) = nary.operator else {
         return;
     };
-    let grew = grow_operator((shaper, device), pieces, nary, op_at, props);
+    let grown_sup = grow_operator((shaper, device), pieces, nary, op_at, props);
     if nary.over_and_under {
-        if !grew
-            && let (Some(sup), Some(Piece::Glyph(op_glyph))) =
-                (nary.sup.clone(), pieces.get(op_at).copied())
-            && let Some(exact_baseline) = shaper.display_upper_limit_baseline(&op_glyph, props)
-        {
-            clear_upper_limit_descender((shaper, device), pieces, sup, exact_baseline);
+        if let Some(sup) = nary.sup.clone() {
+            let exact_baseline = grown_sup.or_else(|| {
+                let Piece::Glyph(op_glyph) = pieces.get(op_at).copied()? else {
+                    return None;
+                };
+                shaper.display_upper_limit_baseline(&op_glyph, props)
+            });
+            if let Some(exact_baseline) = exact_baseline {
+                clear_upper_limit_descender((shaper, device), pieces, sup, exact_baseline);
+            }
         }
         let ic = match pieces.get(op_at) {
             Some(Piece::Glyph(glyph)) => shaper
@@ -111,7 +115,7 @@ fn end(
                 .unwrap_or(Length::ZERO),
             _ => Length::ZERO,
         };
-        if grew || ic != Length::ZERO {
+        if grown_sup.is_some() || ic != Length::ZERO {
             recenter_over_and_under(pieces, nary, op_at, ic);
         }
     }
@@ -141,26 +145,22 @@ fn clear_upper_limit_descender(
 }
 
 /// Grows the n-ary operator at `op_at` when `m:grow` is on and shifts its limits to match.
+/// Returns the grown `undOvr` upper-limit baseline target when the operator grew.
 fn grow_operator(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     nary: &OpenNary,
     op_at: usize,
     props: &RunProps,
-) -> bool {
+) -> Option<Length> {
     let (true, Some(elem_start)) = (nary.grows, nary.element) else {
-        return false;
+        return None;
     };
-    let Some(ink) = gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))
-    else {
-        return false;
+    let ink = gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))?;
+    let Piece::Glyph(glyph) = pieces.get_mut(op_at)? else {
+        return None;
     };
-    let Some(Piece::Glyph(glyph)) = pieces.get_mut(op_at) else {
-        return false;
-    };
-    let Some(grown) = shaper.grow_nary_operator(glyph, props, ink, nary.display) else {
-        return false;
-    };
+    let grown = shaper.grow_nary_operator(glyph, props, ink, nary.display)?;
     let (sup_target, sub_target) = if nary.over_and_under {
         (grown.high + grown.upper_rise, grown.low - grown.lower_drop)
     } else {
@@ -175,7 +175,7 @@ fn grow_operator(
     if !nary.over_and_under {
         reshift_beside(pieces, nary, &grown);
     }
-    true
+    nary.over_and_under.then_some(sup_target)
 }
 
 /// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`,
@@ -458,12 +458,12 @@ mod tests {
                         }
                         _ => None,
                     })
-                    .unwrap()
+                    .unwrap_or_else(|| panic!("missing {target:?} in {pieces:?}"))
             })
         };
-        let plain_sup = glyph_rise(&xml_num, 'i');
-        let frac_den = glyph_rise(&xml_frac, 'b');
-        let frac_num = glyph_rise(&xml_frac, 'a');
+        let plain_sup = glyph_rise(&xml_num, '𝑖');
+        let frac_den = glyph_rise(&xml_frac, '𝑏');
+        let frac_num = glyph_rise(&xml_frac, '𝑎');
         assert_eq!(frac_den, plain_sup, "denominator bottom clears limit target");
         assert!(frac_num > frac_den, "numerator remains above denominator");
     }
