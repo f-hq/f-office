@@ -2923,16 +2923,9 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// The lowest and the highest point of a glyph's ink from the face's baseline, up positive,
-    /// within the room limit of its face, each on the nearest dot of its exact place at the
-    /// face's size, from the ink in font units, as the device places a radical's root sign in
-    /// whole dots from the ink of its element.
-    #[must_use]
-    pub fn ink_dots(&self, glyph: &Glyph) -> Option<(Length, Length)> {
-        self.glyph_ink_dots(glyph.face, glyph.id)
-    }
-
-    /// As [`Self::ink_dots`], looked up directly by resolved [`FaceIndex`] and glyph ID.
+    /// As [`Self::glyph_ink_dots`], for the lowest and highest point of a glyph's ink from the
+    /// face's baseline, up positive, within the room limit of its face, each on the nearest dot of
+    /// its exact place at the face's size, from the ink in font units.
     #[must_use]
     pub(crate) fn glyph_ink_dots(
         &self,

@@ -235,11 +235,11 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 }
 
 /// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, each
-/// glyph by its ink and each bar at its place in the layout; the same with each glyph's ink on
-/// the nearest dot of its exact place ([`Shaper::ink_dots`]); or as the device draws the bar of
-/// a bar structure over or under them, each glyph by its ink as that bar takes it
-/// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
-/// baseline with its shift rest.
+/// glyph by its ink and each bar at its place in the layout; for a radical's box in whole dots,
+/// each ordinary glyph at its exact place and each inner radical by its unrounded `exact_box`; or
+/// as the device draws the bar of a bar structure over or under them, each glyph by its ink as
+/// that bar takes it ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift,
+/// the drawn baseline with its shift rest.
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
     Drawn(&'a Device),
@@ -302,9 +302,9 @@ pub(super) fn boxed(
 /// them measures its element, each piece taken at `place`: their ink ([`ink`]), with the white
 /// space that the box of each radical among them holds above its bar, and the bar of each bar
 /// structure by what `bars` says, at its place in the layout; none when nothing among them has
-/// ink. [`Place::DrawnDots`] takes each glyph's ink on the nearest dot of its exact place
-/// ([`Shaper::ink_dots`]), as the device places a radical's root sign in whole dots from its
-/// element's box.
+/// ink. [`Place::DrawnDots`] takes each ordinary glyph and bar at its exact place and each inner
+/// radical by its unrounded `exact_box` (skipping its `DrawnOwn` sign glyph), as the device places
+/// a radical's root sign in whole dots from its element's box.
 pub(super) fn with_radical_boxes(
     shaper: &Shaper,
     place: Place<'_>,
