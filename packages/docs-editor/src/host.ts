@@ -210,20 +210,50 @@ function positionOf(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-/** The selection `{ anchor, focus, focusLineEnd }` of the editor's message, or null. */
+/** The most characters of a shared position's base64 text. */
+const SHARED_POSITION_BASE64_MOST = 256;
+
+/** A shared position of the editor's message: standard base64 of at most 256 characters, or
+ * undefined. */
+function sharedPositionOf(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= SHARED_POSITION_BASE64_MOST &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ? value
+    : undefined;
+}
+
+/** The selection `{ anchor, focus, focusLineEnd }` of the editor's message, with the shared
+ * positions `anchorCursor` and `focusCursor` that it holds, or null. */
 function selectionOf(value: unknown): DocsEditorSelection | null {
   if (!isRecord(value)) return null;
   const anchor = positionOf(value["anchor"]);
   const focus = positionOf(value["focus"]);
   if (anchor === null || focus === null) return null;
-  return { anchor, focus, focusLineEnd: value["focusLineEnd"] === true };
+  const anchorCursor = sharedPositionOf(value["anchorCursor"]);
+  const focusCursor = sharedPositionOf(value["focusCursor"]);
+  return {
+    anchor,
+    focus,
+    focusLineEnd: value["focusLineEnd"] === true,
+    ...(anchorCursor === undefined ? {} : { anchorCursor }),
+    ...(focusCursor === undefined ? {} : { focusCursor }),
+  };
 }
 
 /** The reader's presence of the editor's `onPresenceChange` message or `local_presence`
- * answer, or null where it does not read. */
+ * answer, with the shared position of its view's top when it holds one, or null where it does
+ * not read. */
 export function localPresenceOf(value: unknown): DocsEditorLocalPresence | null {
   if (!isRecord(value)) return null;
-  return { selection: selectionOf(value["selection"]), viewTop: positionOf(value["viewTop"]) };
+  const viewTop = positionOf(value["viewTop"]);
+  const viewTopCursor = viewTop === null ? undefined : sharedPositionOf(value["viewTopCursor"]);
+  return {
+    selection: selectionOf(value["selection"]),
+    viewTop,
+    ...(viewTopCursor === undefined ? {} : { viewTopCursor }),
+  };
 }
 
 /** The `actorId` of the editor's `onFollowChange` message: the followed person, null when
@@ -256,9 +286,16 @@ export function presenceFields(presence: DocsEditorPresence): Record<string, unk
             anchor: presence.selection.anchor,
             focus: presence.selection.focus,
             focusLineEnd: presence.selection.focusLineEnd === true,
+            ...(presence.selection.anchorCursor === undefined
+              ? {}
+              : { anchorCursor: presence.selection.anchorCursor }),
+            ...(presence.selection.focusCursor === undefined
+              ? {}
+              : { focusCursor: presence.selection.focusCursor }),
           };
   }
   if (presence.viewTop !== undefined) fields["viewTop"] = presence.viewTop;
+  if (presence.viewTopCursor !== undefined) fields["viewTopCursor"] = presence.viewTopCursor;
   return fields;
 }
 

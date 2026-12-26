@@ -25,7 +25,11 @@
 //!
 //! A position is a byte offset of the body's flat text of one version of the file, and it travels
 //! with the number of that version. The window shares positions, and draws the other sessions'
-//! positions, only of the version that it shows with nothing unsaved.
+//! positions, only of the version that it shows with nothing unsaved. Each position may also
+//! carry its **shared position** in the room's shared document, in standard base64
+//! (`anchor_cursor` and `focus_cursor` of a selection, and `view_top_cursor`), which the window
+//! draws where it names in its own copy; a room or a client that gives none leaves the offset
+//! alone.
 //!
 //! The connection runs on a thread of its own ([`RoomLink`]), so that a slow network never holds
 //! the window. The thread reads with a wait of one frame, 16 ms, and sends what the window queued
@@ -51,7 +55,7 @@ use super::auth::{AppOrigin, SessionToken};
 use super::ipc::CloudHandle;
 use super::websocket::{self, CLOSE_NORMAL, Message, WebSocket, WsError};
 use crate::host::log_error;
-use crate::presence::{ActorKind, LocalPresence, Presence, Role, SharedSelection};
+use crate::presence::{ActorKind, LocalPresence, Presence, Role, SharedPosition, SharedSelection};
 
 /// The version of the room's messages of presence that this client speaks.
 pub(super) const SCHEMA_VERSION: u64 = 1;
@@ -164,6 +168,8 @@ pub(super) struct Peer {
     pub(super) selection: Option<SharedSelection>,
     /// The byte at the start of the first line of the session's view.
     pub(super) view_top: Option<usize>,
+    /// The shared position of that place.
+    pub(super) view_top_cursor: Option<SharedPosition>,
     /// The milliseconds since its last action, when the room sent it.
     pub(super) inactive_ms: f64,
 }
@@ -184,6 +190,8 @@ struct WireSelection {
     focus: usize,
     #[serde(default)]
     focus_line_end: bool,
+    anchor_cursor: Option<String>,
+    focus_cursor: Option<String>,
 }
 
 /// A session as the room sends it.
@@ -198,6 +206,7 @@ struct WirePeer {
     file_seq: Option<u64>,
     selection: Option<WireSelection>,
     view_top: Option<usize>,
+    view_top_cursor: Option<String>,
     role: String,
     #[serde(default)]
     is_agent: bool,
@@ -234,10 +243,21 @@ fn peer_of(value: Value) -> Result<Peer, String> {
             anchor: selection.anchor,
             focus: selection.focus,
             focus_line_end: selection.focus_line_end,
+            anchor_cursor: shared_of(selection.anchor_cursor.as_deref()),
+            focus_cursor: shared_of(selection.focus_cursor.as_deref()),
         }),
         view_top: wire.view_top,
+        view_top_cursor: wire
+            .view_top
+            .and(shared_of(wire.view_top_cursor.as_deref())),
         inactive_ms: wire.inactive_ms,
     })
+}
+
+/// The shared position of the base64 `text`; none for none, and for a text that is no shared
+/// position ([`SharedPosition::from_base64`]), whose place then has its offset alone.
+fn shared_of(text: Option<&str>) -> Option<SharedPosition> {
+    SharedPosition::from_base64(text?)
 }
 
 /// The sessions of the list `value`; a session that the client cannot read is left out.
@@ -272,8 +292,8 @@ pub(super) enum RoomMessage {
     },
     /// The other sessions of the room at the join.
     Snapshot(Vec<Peer>),
-    /// A session came or changed.
-    Presence(Peer),
+    /// A session came or changed; boxed, as its shared positions make it the largest message.
+    Presence(Box<Peer>),
     /// The session of this ID left.
     Leave(String),
     /// The room gave the person this role.
@@ -377,9 +397,9 @@ pub(super) fn parse_message(text: &str) -> Result<RoomMessage, String> {
             }
         }
         "presence_snapshot" => RoomMessage::Snapshot(peers_of(take("sessions"))),
-        "presence" => RoomMessage::Presence(
+        "presence" => RoomMessage::Presence(Box::new(
             peer_of(take("session")).map_err(|error| format!("a wrong session: {error}"))?,
-        ),
+        )),
         "presence_leave" => RoomMessage::Leave(text_of(&value, "session_id")?),
         "access" => RoomMessage::Access(room_role(&text_of(&value, "role")?)),
         "revoked" => RoomMessage::Revoked,
@@ -489,26 +509,36 @@ pub(super) fn update_message(epoch: u64, id: &str, update: &[u8]) -> String {
 }
 
 /// The client's `presence` message: the reader's selection and the first line of the view
-/// `local` as positions of the version `seq`, none of them with no version, and whether the
-/// person acted (`active`) or the window only says its version again.
+/// `local` as positions of the version `seq`, each with its shared position or `null`, none of
+/// them with no version, and whether the person acted (`active`) or the window only says its
+/// version again.
 #[must_use]
 pub(super) fn presence_message(seq: Option<u64>, local: &LocalPresence, active: bool) -> String {
-    let selection = seq.and(local.selection).map(|selection| {
+    let selection = seq.and(local.selection.as_ref()).map(|selection| {
         json!({
             "anchor": selection.anchor,
             "focus": selection.focus,
             "focus_line_end": selection.focus_line_end,
+            "anchor_cursor": base64_of(selection.anchor_cursor.as_ref()),
+            "focus_cursor": base64_of(selection.focus_cursor.as_ref()),
         })
     });
+    let view_top = seq.and(local.view_top);
     json!({
         "type": "presence",
         "schema_version": SCHEMA_VERSION,
         "file_seq": seq,
         "selection": selection,
-        "view_top": seq.and(local.view_top),
+        "view_top": view_top,
+        "view_top_cursor": view_top.and(base64_of(local.view_top_cursor.as_ref())),
         "active": active,
     })
     .to_string()
+}
+
+/// A shared position as its standard base64, none for none.
+fn base64_of(shared: Option<&SharedPosition>) -> Option<String> {
+    shared.map(SharedPosition::to_base64)
 }
 
 /// The other sessions of the room as the window knows them, in the order in which they came,
@@ -588,8 +618,9 @@ impl RoomPeople {
                     color_rgb: peer.color_rgb,
                     role: peer.role,
                     kind: peer.kind,
-                    selection: peer.selection.filter(|_| located),
+                    selection: peer.selection.clone().filter(|_| located),
                     view_top: peer.view_top.filter(|_| located),
+                    view_top_cursor: peer.view_top_cursor.clone().filter(|_| located),
                     inactive_ms: now - active_at,
                 }
             })
@@ -890,7 +921,10 @@ mod tests {
         ServerReader, accept_handshake, read_request_head, server_text,
     };
     use crate::host::desktop::websocket::{Opcode, close_of, encode_frame};
-    use crate::presence::{ActorKind, LocalPresence, Role, SharedSelection};
+    use crate::presence::{
+        ActorKind, LocalPresence, Role, SHARED_POSITION_BASE64_MOST, SharedPosition,
+        SharedSelection,
+    };
 
     /// The times of a test: short reads, waits that a test sees, and no ping or break unless a
     /// test asks for one.
@@ -947,7 +981,7 @@ mod tests {
             "session": session(id, actor, seq) })
             .to_string(),
         ) {
-            Ok(RoomMessage::Presence(peer)) => peer,
+            Ok(RoomMessage::Presence(peer)) => *peer,
             other => panic!("{other:?}"),
         }
     }
@@ -973,10 +1007,13 @@ mod tests {
             Some(SharedSelection {
                 anchor: 2,
                 focus: 5,
-                focus_line_end: true
+                focus_line_end: true,
+                anchor_cursor: None,
+                focus_cursor: None,
             })
         );
         assert_eq!((grace.file_seq, grace.view_top), (Some(3), Some(1)));
+        assert_eq!(grace.view_top_cursor, None);
 
         // A snapshot leaves out a session that the client cannot read.
         let snapshot = json!({ "type": "presence_snapshot", "schema_version": 1,
@@ -1164,30 +1201,113 @@ mod tests {
         );
     }
 
+    /// A session's places carry their shared positions in base64; a text that is no shared
+    /// position leaves its place the offset alone, and a view top's shared position goes with
+    /// the view top.
+    #[test]
+    fn a_session_carries_the_shared_positions_of_its_places() {
+        let read = |session: Value| match parse_message(
+            &json!({ "type": "presence", "schema_version": 1, "session": session }).to_string(),
+        ) {
+            Ok(RoomMessage::Presence(peer)) => *peer,
+            other => panic!("{other:?}"),
+        };
+        let mut value = session("session-2", "user-2", Some(3));
+        value["selection"]["anchor_cursor"] = json!("AAEC");
+        value["selection"]["focus_cursor"] = json!("BAUG");
+        value["view_top_cursor"] = json!("Bwg=");
+        let grace = read(value.clone());
+        let selection = grace.selection.expect("a selection");
+        assert_eq!(
+            selection.anchor_cursor,
+            Some(SharedPosition::new(vec![0, 1, 2]))
+        );
+        assert_eq!(
+            selection.focus_cursor,
+            Some(SharedPosition::new(vec![4, 5, 6]))
+        );
+        assert_eq!(grace.view_top_cursor, Some(SharedPosition::new(vec![7, 8])));
+
+        value["selection"]["anchor_cursor"] = json!("not base64!");
+        value["selection"]["focus_cursor"] = json!("A".repeat(SHARED_POSITION_BASE64_MOST + 4));
+        value["view_top"] = Value::Null;
+        let lost = read(value.clone());
+        let selection = lost.selection.expect("the selection stays");
+        assert_eq!((selection.anchor, selection.focus), (2, 5));
+        assert_eq!(
+            (selection.anchor_cursor, selection.focus_cursor),
+            (None, None)
+        );
+        assert_eq!((lost.view_top, lost.view_top_cursor), (None, None));
+
+        // A shared position that is no text is a wrong session, which the client leaves out.
+        value["view_top_cursor"] = json!(7);
+        let snapshot = json!({ "type": "presence_snapshot", "schema_version": 1,
+            "sessions": [value] });
+        assert_eq!(
+            parse_message(&snapshot.to_string()),
+            Ok(RoomMessage::Snapshot(Vec::new()))
+        );
+    }
+
     #[test]
     fn a_presence_carries_positions_only_with_a_version() {
-        let local = LocalPresence {
+        let mut local = LocalPresence {
             selection: Some(SharedSelection {
-                anchor: 4,
                 focus: 9,
                 focus_line_end: true,
+                ..SharedSelection::caret(4)
             }),
             view_top: Some(2),
+            view_top_cursor: None,
         };
         let sent: Value =
             serde_json::from_str(&presence_message(Some(6), &local, true)).expect("JSON");
         assert_eq!(
             sent,
             json!({ "type": "presence", "schema_version": 1, "file_seq": 6,
-                "selection": { "anchor": 4, "focus": 9, "focus_line_end": true },
-                "view_top": 2, "active": true })
+                "selection": { "anchor": 4, "focus": 9, "focus_line_end": true,
+                    "anchor_cursor": null, "focus_cursor": null },
+                "view_top": 2, "view_top_cursor": null, "active": true })
+        );
+        // In a room that keeps a shared document, each place carries its shared position.
+        if let Some(selection) = &mut local.selection {
+            selection.anchor_cursor = Some(SharedPosition::new(vec![0, 1, 2]));
+            selection.focus_cursor = Some(SharedPosition::new(vec![4, 5, 6]));
+        }
+        local.view_top_cursor = Some(SharedPosition::new(vec![7, 8]));
+        let shared: Value =
+            serde_json::from_str(&presence_message(Some(6), &local, true)).expect("JSON");
+        assert_eq!(
+            shared,
+            json!({ "type": "presence", "schema_version": 1, "file_seq": 6,
+                "selection": { "anchor": 4, "focus": 9, "focus_line_end": true,
+                    "anchor_cursor": "AAEC", "focus_cursor": "BAUG" },
+                "view_top": 2, "view_top_cursor": "Bwg=", "active": true })
         );
         let away: Value =
             serde_json::from_str(&presence_message(None, &local, false)).expect("JSON");
         assert_eq!(
             away,
             json!({ "type": "presence", "schema_version": 1, "file_seq": null,
-                "selection": null, "view_top": null, "active": false })
+                "selection": null, "view_top": null, "view_top_cursor": null,
+                "active": false })
+        );
+        // The room's own message of the session reads back as the places that the window gave.
+        let mut session = session("session-2", "user-2", Some(6));
+        session["selection"] = shared["selection"].clone();
+        session["view_top"] = shared["view_top"].clone();
+        session["view_top_cursor"] = shared["view_top_cursor"].clone();
+        let back = match parse_message(
+            &json!({ "type": "presence", "schema_version": 1, "session": session }).to_string(),
+        ) {
+            Ok(RoomMessage::Presence(peer)) => *peer,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(back.selection, local.selection);
+        assert_eq!(
+            (back.view_top, back.view_top_cursor),
+            (local.view_top, local.view_top_cursor)
         );
     }
 

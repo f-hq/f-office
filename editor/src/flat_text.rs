@@ -381,11 +381,15 @@ impl FlatText {
     /// a position of no paragraph of it.
     #[must_use]
     pub fn offset(&self, position: EditPosition) -> usize {
-        (self.index.get(&position.paragraph))
-            .and_then(|&at| self.paragraphs.get(at))
-            .map_or(self.len(), |paragraph| {
-                paragraph.start + position.offset.min(paragraph.text.len())
-            })
+        self.held_offset(position).unwrap_or_else(|| self.len())
+    }
+
+    /// The byte of the text at the position `position` of the body's text; none for a position
+    /// of no paragraph of it.
+    #[must_use]
+    pub fn held_offset(&self, position: EditPosition) -> Option<usize> {
+        let paragraph = self.paragraphs.get(*self.index.get(&position.paragraph)?)?;
+        Some(paragraph.start + position.offset.min(paragraph.text.len()))
     }
 
     /// The UTF-16 offset of the byte `byte`, at the start of the character that holds it.

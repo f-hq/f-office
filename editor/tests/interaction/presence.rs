@@ -35,6 +35,7 @@ fn presence(session_id: &str, actor_id: &str, caret: usize) -> Presence {
         kind: ActorKind::Person,
         selection: Some(SharedSelection::caret(caret)),
         view_top: None,
+        view_top_cursor: None,
         inactive_ms: 0.0,
     }
 }
@@ -237,7 +238,7 @@ impl AppHost for PresenceHost {
     }
 
     fn presence_changed(&mut self, presence: &LocalPresence) {
-        self.shared.borrow_mut().push(*presence);
+        self.shared.borrow_mut().push(presence.clone());
     }
 
     fn following_changed(&mut self, actor_id: Option<&str>) {
@@ -297,7 +298,7 @@ fn the_host_hears_the_readers_presence_and_follow_mode(cx: &mut TestAppContext) 
     let last = shared
         .borrow()
         .last()
-        .copied()
+        .cloned()
         .expect("the host heard a presence");
     assert_eq!(last.selection, Some(SharedSelection::caret(at)));
     assert!(

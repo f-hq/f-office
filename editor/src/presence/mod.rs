@@ -3,10 +3,15 @@
 //! the collaborative UX spec gives them from its live measurement of Google Docs.
 //!
 //! The page gives the whole list of the other sessions at each change ([`Presences::set`]), as
-//! its live room relays it, without the reader's own sessions. In Phase 4a of the collaboration
-//! plan, before the CRDT, a **shared position** is a byte offset of the body's flat text of the
-//! version of the document that the view shows. The page gives only positions of that version,
-//! and the view draws nothing for a position that its text does not hold.
+//! its live room relays it, without the reader's own sessions. Each place of a session, an end
+//! of its selection or the top of its view, is a byte offset of the body's flat text of the
+//! version of the document that the view shows, and in a live room that keeps the document's
+//! **shared document** also the place's **shared position** ([`SharedPosition`]), which names a
+//! character beside the place in every copy. The view keeps the offsets of the text that it
+//! shows: it reads each shared position in its own copy of the shared document when a list comes
+//! and after each edit, the reader's or another writer's, and it moves a place that has none, or
+//! whose character its copy does not hold yet, by the **flat text change** of the edit. The view
+//! draws nothing for a position that its text does not hold.
 //!
 //! The model keeps the people in the order in which they came, so that the **avatar stack**
 //! never jumps, and it notes for each session when its caret or selection last moved, which
@@ -17,6 +22,10 @@
 //! milliseconds of [`crate::latency::now_ms`], so that tests can step the clock.
 
 use std::ops::Range;
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 use crate::contract::EditingAccess;
 
@@ -167,10 +176,54 @@ pub enum ActorKind {
     Agent,
 }
 
-/// The selection of a session as a **shared position**: the place where it started and the
-/// place that moves, in either order, byte offsets of the body's flat text, and the side of the
-/// focus at a wrap. The caret is at the focus, and a collapsed selection is the caret alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The most characters of a shared position in base64 that the hosts take from a page or a
+/// room, several times the length of a real one.
+pub const SHARED_POSITION_BASE64_MOST: usize = 256;
+
+/// A **shared position** of the live room's shared document, as its bytes
+/// (`CollabHost::encode_position`): a character of the shared document's text and a side of it,
+/// which every copy that holds the character reads as the same place, also after the other
+/// copies edited around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedPosition(Arc<[u8]>);
+
+impl SharedPosition {
+    /// The shared position of the bytes `bytes`.
+    #[must_use]
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(Arc::from(bytes))
+    }
+
+    /// Its bytes.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The shared position of `text`, standard base64 with padding, as the borders of the hosts
+    /// carry it; none for a text longer than [`SHARED_POSITION_BASE64_MOST`] or that is no
+    /// base64 of some bytes.
+    #[must_use]
+    pub fn from_base64(text: &str) -> Option<Self> {
+        if text.len() > SHARED_POSITION_BASE64_MOST {
+            return None;
+        }
+        let bytes = STANDARD.decode(text).ok()?;
+        (!bytes.is_empty()).then(|| Self::new(bytes))
+    }
+
+    /// The shared position in standard base64 with padding.
+    #[must_use]
+    pub fn to_base64(&self) -> String {
+        STANDARD.encode(&self.0)
+    }
+}
+
+/// The selection of a session: the place where it started and the place that moves, in either
+/// order, as byte offsets of the body's flat text with their **shared positions** in a live
+/// room's shared document, and the side of the focus at a wrap. The caret is at the focus, and a
+/// collapsed selection is the caret alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharedSelection {
     /// Where the selection started.
     pub anchor: usize,
@@ -180,33 +233,39 @@ pub struct SharedSelection {
     /// caret belongs to the end of the line before, as after the End key, and not to the start
     /// of the next.
     pub focus_line_end: bool,
+    /// The shared position of the anchor; none outside a live room that keeps a shared
+    /// document, and from a session that gives none.
+    pub anchor_cursor: Option<SharedPosition>,
+    /// The shared position of the focus, as of the anchor.
+    pub focus_cursor: Option<SharedPosition>,
 }
 
 impl SharedSelection {
-    /// A caret alone at the byte `at`, at the start of its line at a wrap.
+    /// A caret alone at the byte `at`, at the start of its line at a wrap, with no shared
+    /// position.
     #[must_use]
     pub const fn caret(at: usize) -> Self {
         Self {
             anchor: at,
             focus: at,
             focus_line_end: false,
+            anchor_cursor: None,
+            focus_cursor: None,
         }
     }
 
     /// The selected bytes in the order of the text, empty for a caret.
     #[must_use]
-    pub fn range(self) -> Range<usize> {
+    pub fn range(&self) -> Range<usize> {
         self.anchor.min(self.focus)..self.anchor.max(self.focus)
     }
 
-    /// The selection with each end moved by `map`.
+    /// Whether `other` selects the same bytes with its focus on the same side, by whatever
+    /// shared positions.
     #[must_use]
-    pub fn map(self, map: impl Fn(usize) -> usize) -> Self {
-        Self {
-            anchor: map(self.anchor),
-            focus: map(self.focus),
-            focus_line_end: self.focus_line_end,
-        }
+    pub fn same_place(&self, other: &Self) -> bool {
+        (self.anchor, self.focus, self.focus_line_end)
+            == (other.anchor, other.focus, other.focus_line_end)
     }
 }
 
@@ -235,8 +294,35 @@ pub struct Presence {
     /// The byte of the body's flat text at the start of the first line of the session's view,
     /// which jump and follow go to for a viewer.
     pub view_top: Option<usize>,
+    /// The shared position of the view's top, as of the selection's ends.
+    pub view_top_cursor: Option<SharedPosition>,
     /// The milliseconds since the session's last action, when the page gave the presence.
     pub inactive_ms: f64,
+}
+
+impl Presence {
+    /// Moves each place of the session by `map`, which takes the place's byte offset and its
+    /// shared position, if the session gave one.
+    pub fn map_positions(&mut self, map: impl Fn(usize, Option<&SharedPosition>) -> usize) {
+        if let Some(selection) = &mut self.selection {
+            selection.anchor = map(selection.anchor, selection.anchor_cursor.as_ref());
+            selection.focus = map(selection.focus, selection.focus_cursor.as_ref());
+        }
+        if let Some(top) = self.view_top {
+            self.view_top = Some(map(top, self.view_top_cursor.as_ref()));
+        }
+    }
+
+    /// Whether `other` puts the session's selection and the top of its view at the same places,
+    /// by whatever shared positions: a shared position that the session gives again for its
+    /// place, after an edit around it, is no move.
+    fn same_places(&self, other: &Self) -> bool {
+        let selections = match (&self.selection, &other.selection) {
+            (Some(one), Some(two)) => one.same_place(two),
+            (one, two) => one.is_none() && two.is_none(),
+        };
+        selections && self.view_top == other.view_top
+    }
 }
 
 /// A session that the model keeps: its presence and its times.
@@ -255,18 +341,16 @@ struct Session {
 
 impl Session {
     /// Whether `presence`, of a session that last acted at `active_at`, moves this session: a
-    /// selection or a view top other than the last one, and a position again after a time
-    /// without one only when the session acted in that time. A position that goes is no move.
+    /// selection or a view top at other places than the last one, and a position again after a
+    /// time without one only when the session acted in that time. A position that goes is no
+    /// move.
     fn moved_by(&self, presence: &Presence, active_at: f64) -> bool {
         if presence.selection.is_none() && presence.view_top.is_none() {
             return false;
         }
         match self.away_since {
             Some(since) => active_at + ACTION_DRIFT_MS >= since,
-            None => {
-                self.presence.selection != presence.selection
-                    || self.presence.view_top != presence.view_top
-            }
+            None => !self.presence.same_places(presence),
         }
     }
 }
@@ -465,13 +549,13 @@ impl Presences {
         self.sessions.is_empty() && self.people.is_empty()
     }
 
-    /// Moves every shared position by `map`, as when the view takes a new version of the
-    /// document before the page gives the positions of that version.
-    pub fn map_positions(&mut self, map: impl Fn(usize) -> usize) {
+    /// Moves every place of the sessions by `map`, which takes the place's byte offset and its
+    /// shared position, if the session gave one, as when the reader's edit or another writer's
+    /// version changes the text before the page gives the places in the new text. A move of
+    /// the places is no move of the sessions: it shows no flag.
+    pub fn map_positions(&mut self, map: impl Fn(usize, Option<&SharedPosition>) -> usize) {
         for session in &mut self.sessions {
-            let presence = &mut session.presence;
-            presence.selection = presence.selection.map(|selection| selection.map(&map));
-            presence.view_top = presence.view_top.map(&map);
+            session.presence.map_positions(&map);
         }
     }
 
@@ -514,7 +598,7 @@ impl Presences {
         &self,
         now: f64,
         reader: Option<ReaderTyping>,
-        caret_tops: impl Fn(SharedSelection) -> Option<(f64, f64)>,
+        caret_tops: impl Fn(&SharedSelection) -> Option<(f64, f64)>,
     ) -> Vec<ShownCaret> {
         let mut shown: Vec<ShownCaret> = self
             .sessions
@@ -523,7 +607,7 @@ impl Presences {
                 session.presence.role.shows_caret() && now - session.active_at < IDLE_AFTER_MS
             })
             .filter_map(|session| {
-                let selection = session.presence.selection?;
+                let selection = session.presence.selection.as_ref()?;
                 let mut flag = self.flag_opacity(session, now);
                 if let (Some(reader), Some((top, bottom))) = (reader, caret_tops(selection))
                     && reader_types_near(reader, (top, bottom), now)
@@ -534,7 +618,7 @@ impl Presences {
                     session_id: session.presence.session_id.clone(),
                     display_name: session.presence.display_name.clone(),
                     color_rgb: session.presence.color_rgb,
-                    selection,
+                    selection: selection.clone(),
                     flag,
                     active_at: session.active_at,
                 })
@@ -911,11 +995,12 @@ mod tests {
             kind: ActorKind::Person,
             selection: focus.map(SharedSelection::caret),
             view_top: None,
+            view_top_cursor: None,
             inactive_ms: 0.0,
         }
     }
 
-    fn no_tops(_: SharedSelection) -> Option<(f64, f64)> {
+    fn no_tops(_: &SharedSelection) -> Option<(f64, f64)> {
         None
     }
 
@@ -1068,7 +1153,7 @@ mod tests {
             caret: (130.0, 150.0),
             typed_at: 400.0,
         };
-        let line = |_: SharedSelection| Some((100.0, 120.0));
+        let line = |_: &SharedSelection| Some((100.0, 120.0));
         assert!(presences.carets(500.0, Some(near), line)[0].flag.abs() < 1e-6);
         let far = ReaderTyping {
             caret: (200.0, 220.0),
@@ -1165,7 +1250,85 @@ mod tests {
     fn a_new_version_moves_the_shared_positions() {
         let mut presences = Presences::new();
         presences.set(vec![presence("s1", "a", Some(10))], 0.0);
-        presences.map_positions(|at| at + 5);
+        presences.map_positions(|at, _| at + 5);
         assert_eq!(presences.carets(0.0, None, no_tops)[0].selection.focus, 15);
+    }
+
+    #[test]
+    fn the_readers_typing_before_a_caret_moves_it_and_its_echo_shows_no_flag() {
+        let flag = |presences: &Presences, now| presences.carets(now, None, no_tops)[0].flag;
+        let mut typed = Presences::new();
+        typed.set(vec![presence("s1", "a", Some(10))], 0.0);
+        // The reader types one byte before the caret: the caret stays on its character.
+        typed.map_positions(|at, _| at + 1);
+        assert_eq!(typed.carets(0.0, None, no_tops)[0].selection.focus, 11);
+        // The session's next presence gives the place in the new text, which is no move.
+        typed.set(vec![presence("s1", "a", Some(11))], 2_000.0);
+        assert!(flag(&typed, 2_050.0).abs() < 1e-6);
+        // Without the reader's move, the same presence is a move, which shows the flag.
+        let mut still = Presences::new();
+        still.set(vec![presence("s1", "a", Some(10))], 0.0);
+        still.set(vec![presence("s1", "a", Some(11))], 2_000.0);
+        assert!((flag(&still, 2_050.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_new_shared_position_of_the_same_place_is_no_move() {
+        let at = |focus: usize, cursor: u8| {
+            let mut one = presence("s1", "a", Some(focus));
+            if let Some(selection) = &mut one.selection {
+                selection.focus_cursor = Some(SharedPosition::new(vec![cursor]));
+            }
+            one
+        };
+        let mut presences = Presences::new();
+        presences.set(vec![at(10, 1)], 0.0);
+        presences.set(vec![at(10, 2)], 2_000.0);
+        let carets = presences.carets(2_050.0, None, no_tops);
+        assert!(carets[0].flag.abs() < 1e-6);
+        assert_eq!(
+            carets[0].selection.focus_cursor,
+            Some(SharedPosition::new(vec![2]))
+        );
+    }
+
+    #[test]
+    fn the_places_move_with_their_shared_positions() {
+        let mut presences = Presences::new();
+        let mut one = presence("s1", "a", Some(4));
+        if let Some(selection) = &mut one.selection {
+            selection.anchor = 2;
+            selection.focus_cursor = Some(SharedPosition::new(vec![7]));
+        }
+        one.view_top = Some(1);
+        one.view_top_cursor = Some(SharedPosition::new(vec![8]));
+        presences.set(vec![one], 0.0);
+        // A place with a shared position goes where it names, and one without moves by the
+        // change.
+        presences.map_positions(|at, cursor| match cursor.map(SharedPosition::bytes) {
+            Some([7]) => 40,
+            Some([8]) => 30,
+            _ => at + 100,
+        });
+        let caret = &presences.carets(0.0, None, no_tops)[0];
+        assert_eq!((caret.selection.anchor, caret.selection.focus), (102, 40));
+        assert_eq!(
+            presences.last_of("a").and_then(|one| one.view_top),
+            Some(30)
+        );
+    }
+
+    #[test]
+    fn a_shared_position_reads_from_base64_within_its_limit() {
+        let shared = SharedPosition::new(vec![0, 1, 2, 250, 255]);
+        let text = shared.to_base64();
+        assert_eq!(text, "AAEC+v8=");
+        assert_eq!(SharedPosition::from_base64(&text), Some(shared));
+        assert_eq!(SharedPosition::from_base64(""), None);
+        assert_eq!(SharedPosition::from_base64("not base64!"), None);
+        let longest = "A".repeat(SHARED_POSITION_BASE64_MOST);
+        assert!(SharedPosition::from_base64(&longest).is_some());
+        let longer = "A".repeat(SHARED_POSITION_BASE64_MOST + 4);
+        assert_eq!(SharedPosition::from_base64(&longer), None);
     }
 }

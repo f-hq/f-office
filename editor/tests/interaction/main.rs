@@ -21,6 +21,7 @@ mod pointer_and_caret;
 mod pointer_shapes;
 mod presence;
 mod refusals;
+mod room_presence;
 mod shell_sync;
 mod stateful_fuzzer;
 mod support;

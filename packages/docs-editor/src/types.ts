@@ -170,6 +170,12 @@ export interface DocsEditorSelection {
   /** At a wrap, where one line ends and the next starts at the byte `focus`, whether the caret
    * is at the end of the line before, as after the End key; false when left out. */
   readonly focusLineEnd?: boolean;
+  /** The shared position of `anchor` in the live room's shared document, as standard base64 of
+   * at most 256 characters, which the page passes on unchanged; the other editors of the room
+   * place the end by it, also in a version of the document that differs from the sender's. */
+  readonly anchorCursor?: string | null;
+  /** The shared position of `focus`, as of `anchor`. */
+  readonly focusCursor?: string | null;
 }
 
 /** Another session of the document, as the live room gives it: one for each tab or window of a
@@ -196,6 +202,8 @@ export interface DocsEditorPresence {
   /** The shared position at the start of the first line of the session's view, which a jump to
    * a viewer goes to. */
   readonly viewTop?: number | null;
+  /** The shared position of `viewTop`, as of the selection's ends. */
+  readonly viewTopCursor?: string | null;
   /** The milliseconds since the session's last action; after 10 minutes the person is idle. */
   readonly inactiveMs: number;
 }
@@ -206,6 +214,8 @@ export interface DocsEditorLocalPresence {
   readonly selection: DocsEditorSelection | null;
   /** The shared position on the first line of the reader's view. */
   readonly viewTop: number | null;
+  /** The shared position of `viewTop` in a live room that keeps a shared document. */
+  readonly viewTopCursor?: string;
 }
 
 /** The callbacks of the editor, each of which the page may leave out. */

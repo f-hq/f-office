@@ -756,6 +756,39 @@ impl DocSession {
         Ok(true)
     }
 
+    /// The **shared position** of `position` in the live room's shared document
+    /// ([`f_office_docs_collab::CollabHost::encode_position`]): the bytes that name the
+    /// character beside the place in every copy, the one before it for a place on the side
+    /// before it and else the one after it, so that text that others type at the place goes on
+    /// the place's other side, as it does in the document's own session. None when the document
+    /// is in no room, no longer follows the room's shared document, or the place is in a
+    /// paragraph that the shared document does not hold.
+    #[must_use]
+    pub fn encode_position(&self, position: EditPosition) -> Option<Vec<u8>> {
+        if self.room_failure.is_some() {
+            return None;
+        }
+        self.session.host().room()?.encode_position(position).ok()
+    }
+
+    /// The position of the document's source that the shared position `shared` names now
+    /// ([`f_office_docs_collab::CollabHost::resolve_position`]), the place of its character
+    /// when that is deleted. None when the document is in no room or no longer follows the
+    /// room's shared document, when `shared` is no shared position, and when the document's copy
+    /// does not hold its character, as before the update that wrote it came.
+    #[must_use]
+    pub fn resolve_position(&self, shared: &[u8]) -> Option<EditPosition> {
+        if self.room_failure.is_some() {
+            return None;
+        }
+        self.session
+            .host()
+            .room()?
+            .resolve_position(shared)
+            .ok()
+            .flatten()
+    }
+
     /// Fails when the document no longer follows the live room's shared document.
     fn check_room(&self) -> Result<()> {
         match &self.room_failure {

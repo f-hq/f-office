@@ -273,7 +273,7 @@ impl DesktopHost {
                 self.ask_room(view, cx);
             }
             RoomMessage::Snapshot(peers) => room.people.take_snapshot(peers, now),
-            RoomMessage::Presence(peer) => room.people.take(peer, now),
+            RoomMessage::Presence(peer) => room.people.take(*peer, now),
             RoomMessage::Leave(session_id) => room.people.leave(&session_id),
             RoomMessage::Access(role) => {
                 self.take_room_role(role, view, cx);
@@ -383,7 +383,7 @@ impl DesktopHost {
     /// window shows; `active` says that the person acted.
     fn share_room_presence(&mut self, active: bool) {
         let shown = self.shown_seq();
-        let Some(local) = self.local_presence else {
+        let Some(local) = self.local_presence.clone() else {
             return;
         };
         let Some(room) = self.live_room_mut().filter(|room| room.greeted) else {
@@ -572,12 +572,16 @@ pub(in crate::host::desktop) mod tests {
                 .find(|session| session["actor_id"] == actor)
         }
 
-        /// Whether the person `actor` shares the selection from `anchor` to `focus` of `seq`.
+        /// Whether the person `actor` shares the selection from `anchor` to `focus` of `seq`,
+        /// with the caret at the start of the next line at a wrap; the shared positions beside
+        /// the offsets do not count.
         fn sees(&self, actor: &str, seq: u64, anchor: usize, focus: usize) -> bool {
             self.person(actor).is_some_and(|session| {
+                let selection = &session["selection"];
                 session["file_seq"] == json!(seq)
-                    && session["selection"]
-                        == json!({ "anchor": anchor, "focus": focus, "focus_line_end": false })
+                    && selection["anchor"] == json!(anchor)
+                    && selection["focus"] == json!(focus)
+                    && selection["focus_line_end"] == json!(false)
             })
         }
     }

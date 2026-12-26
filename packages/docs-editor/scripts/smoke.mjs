@@ -493,10 +493,26 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(typeof fields.onPresenceChange, "function");
     fields.onPresenceChange({ selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 });
     fields.onPresenceChange({ selection: { anchor: -1, focus: 5 }, viewTop: null });
+    fields.onPresenceChange({
+      selection: { anchor: 2, focus: 5, anchorCursor: "AAEC", focusCursor: "not base64!" },
+      viewTop: 1,
+      viewTopCursor: "Bwg=",
+    });
+    fields.onPresenceChange({
+      selection: { anchor: 2, focus: 5, anchorCursor: "A".repeat(260), focusCursor: null },
+      viewTop: null,
+      viewTopCursor: "Bwg=",
+    });
     fields.onPresenceChange("nothing");
     assert.deepEqual(presences, [
       { selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 },
       { selection: null, viewTop: null },
+      {
+        selection: { anchor: 2, focus: 5, focusLineEnd: false, anchorCursor: "AAEC" },
+        viewTop: 1,
+        viewTopCursor: "Bwg=",
+      },
+      { selection: { anchor: 2, focus: 5, focusLineEnd: false }, viewTop: null },
     ]);
     const given = fake.state.host;
     given.onFollowChange({ actorId: "a" });
@@ -520,6 +536,17 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
         { ...presence, selection: { anchor: 1, focus: 4, focusLineEnd: false } },
         { ...presence, sessionId: "s2", selection: null, isAgent: true },
       ],
+    ]);
+    const placed = {
+      ...presence,
+      selection: { anchor: 1, focus: 4, anchorCursor: "AAEC", focusCursor: null },
+      viewTop: 0,
+      viewTopCursor: "Bwg=",
+    };
+    await editor.setRemotePresences([placed]);
+    assert.deepEqual(fake.calls.at(-1), [
+      "set_remote_presences",
+      [{ ...placed, selection: { ...placed.selection, focusLineEnd: false } }],
     ]);
     assert.deepEqual(await editor.getLocalPresence(), {
       selection: { anchor: 3, focus: 7, focusLineEnd: false },

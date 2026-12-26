@@ -777,7 +777,7 @@ impl<H: AppHost> HostedView<H> {
             view.clear_refusal(cx);
             let change = FlatTextChange::between(&earlier, view.doc().flat_text());
             view.set_selection(change.map(anchor), change.map(focus), cx);
-            view.keep_places_through(change, scroll_anchor);
+            view.keep_places_through(&earlier, change, scroll_anchor);
         });
         self.revision = self.view.read(cx).session().revision();
         let version = self.view.read(cx).doc().source().version();
@@ -804,7 +804,7 @@ impl<H: AppHost> HostedView<H> {
     /// then, so that the last state always goes.
     fn share_presence(&mut self, cx: &mut Context<Self>) {
         let presence = self.view.read(cx).local_presence();
-        if self.presence == Some(presence) {
+        if self.presence.as_ref() == Some(&presence) {
             return;
         }
         let now = latency::now_ms();
@@ -812,8 +812,8 @@ impl<H: AppHost> HostedView<H> {
         if wait_ms <= 0.0 {
             self.presence_send = None;
             self.presence_sent_at = now;
-            self.presence = Some(presence);
             self.host.presence_changed(&presence);
+            self.presence = Some(presence);
         } else if self.presence_send.is_none() {
             let delay = Duration::from_secs_f64(wait_ms / 1000.0);
             self.presence_send = Some(cx.spawn(async move |this, cx| {

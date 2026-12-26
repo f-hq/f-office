@@ -3,6 +3,9 @@
 //! **scroll anchor** that keeps the reader's text in place when another writer's version of the
 //! document comes.
 
+use std::cell::OnceCell;
+use std::sync::Arc;
+
 use f_office_docs::{Rect, TextPlace, TextRange};
 use f_office_docx::TextStory;
 use gpui::{
@@ -12,23 +15,28 @@ use gpui::{
 
 use super::{
     FLAG_CORNER, FLAG_HEIGHT, FLAG_NAME_WIDTH, FLAG_PADDING, FLAG_TEXT_SIZE, FlagCaret, FlagLabel,
-    HOVER_REACH, NextChange, PlacedFlag, Presence, ReaderTyping, SharedSelection, ShownCaret,
-    follow_scroll, jump_scroll, place_flags,
+    HOVER_REACH, NextChange, PlacedFlag, Presence, ReaderTyping, SharedPosition, SharedSelection,
+    ShownCaret, follow_scroll, jump_scroll, place_flags,
 };
-use crate::contract::EditRange;
-use crate::flat_text::FlatTextChange;
+use crate::contract::{EditPosition, EditRange};
+use crate::doc::DocSession;
+use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency;
 use crate::overlays::{MarkKind, RemoteCaret};
 use crate::view::EditorView;
 
 /// What the reader's own session shares with the live room: its selection and the top of its
-/// view, as **shared positions**.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// view, as byte offsets of the body's flat text with their **shared positions** in the room's
+/// shared document.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalPresence {
     /// The selection, a caret when collapsed.
     pub selection: Option<SharedSelection>,
     /// The byte of the body's flat text on the first line of the view.
     pub view_top: Option<usize>,
+    /// The shared position of that place; none outside a live room that keeps a shared
+    /// document.
+    pub view_top_cursor: Option<SharedPosition>,
 }
 
 /// The other people's carets, selections and flags of one frame.
@@ -52,8 +60,11 @@ pub(crate) struct ScrollAnchor {
 
 impl EditorView {
     /// Takes the page's list of the other sessions in the document, in place of the last one,
-    /// and keeps the followed person's caret in view. With `fades` off, as for reduced motion,
-    /// the flags show and go at once.
+    /// and keeps the followed person's caret in view. Each place that a session gives with a
+    /// shared position goes where that names in the document's copy of the room's shared
+    /// document, also when the session gave it before an edit that the view shows already, and
+    /// a place that the session moved only by such an edit is no move of it. With `fades` off,
+    /// as for reduced motion, the flags show and go at once.
     pub fn set_remote_presences(
         &mut self,
         list: Vec<Presence>,
@@ -61,6 +72,14 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let now = latency::now_ms();
+        self.follow_presences(None);
+        let list = list
+            .into_iter()
+            .map(|mut presence| {
+                presence.map_positions(|at, shared| shared_offset(&self.doc, shared).unwrap_or(at));
+                presence
+            })
+            .collect();
         self.presences.set_fades(fades);
         if self.presences.set(list, now) {
             self.following_changed = true;
@@ -76,7 +95,12 @@ impl EditorView {
     }
 
     /// What the reader's session shares now: its selection, with the side of its focus at a
-    /// wrap as the reader's own caret shows it, and the first line of its view.
+    /// wrap as the reader's own caret shows it, and the first line of its view, each with its
+    /// shared position in a live room that keeps a shared document. Each shared position names
+    /// the character on the side of the place that the session's own place keeps, so that
+    /// another person who types at the reader's caret moves it in every copy as in the reader's
+    /// own. While an input method composes, the text that it shows is not in the shared document
+    /// yet, and the presence holds no shared position.
     #[must_use]
     pub fn local_presence(&self) -> LocalPresence {
         let (anchor, focus) = self.flat_selection();
@@ -84,13 +108,23 @@ impl EditorView {
             .viewport
             .selection()
             .is_some_and(|(_, focus)| focus.line_end);
+        let composing = self.doc.session().ime_composition().is_some();
+        let shared = |position: EditPosition| {
+            let bytes = (!composing).then(|| self.doc.encode_position(position))??;
+            Some(SharedPosition::new(bytes))
+        };
+        let selection = self.doc.session().selection();
+        let top = self.first_body_line();
         LocalPresence {
             selection: Some(SharedSelection {
                 anchor,
                 focus,
                 focus_line_end,
+                anchor_cursor: shared(selection.anchor),
+                focus_cursor: shared(selection.focus),
             }),
-            view_top: self.scroll_anchor().map(|anchor| anchor.at),
+            view_top: top.map(|(position, _)| self.flat_offset(position)),
+            view_top_cursor: top.and_then(|(position, _)| shared(position)),
         }
     }
 
@@ -99,6 +133,7 @@ impl EditorView {
     /// goes to the canvas's top. Their flag shows as after an update; the reader's caret stays.
     /// Returns whether the view had a place to go to.
     pub fn jump_to_collaborator(&mut self, actor_id: &str, cx: &mut Context<Self>) -> bool {
+        self.follow_presences(None);
         let Some(presence) = self.presences.jump(actor_id, latency::now_ms()) else {
             return false;
         };
@@ -138,6 +173,7 @@ impl EditorView {
     /// Scrolls so that the followed person's caret stays in the middle 60% of the canvas, or
     /// for a viewer so that their view top is the canvas's top.
     fn keep_followed_in_view(&mut self) {
+        self.follow_presences(None);
         let Some(presence) = self
             .presences
             .following()
@@ -158,7 +194,7 @@ impl EditorView {
         let caret = presence
             .role
             .shows_caret()
-            .then_some(presence.selection)
+            .then_some(presence.selection.as_ref())
             .flatten();
         let before = self.viewport.scroll().1;
         if let Some(selection) = caret
@@ -228,7 +264,7 @@ impl EditorView {
 
     /// The text place of the focus of `selection`, on its side at a wrap; none for a byte past
     /// the text's end.
-    fn focus_place(&self, selection: SharedSelection) -> Option<TextPlace> {
+    fn focus_place(&self, selection: &SharedSelection) -> Option<TextPlace> {
         Some(TextPlace {
             line_end: selection.focus_line_end,
             ..self.body_place(selection.focus)?
@@ -237,33 +273,41 @@ impl EditorView {
 
     /// The caret box in the viewport of the focus of `selection`, on a page near the viewport
     /// whose text the core has.
-    fn remote_caret_box(&self, selection: SharedSelection) -> Option<Rect> {
+    fn remote_caret_box(&self, selection: &SharedSelection) -> Option<Rect> {
         self.viewport.caret_box_at(self.focus_place(selection)?)
     }
 
     /// The **scroll anchor**: the first line of the body on the screen, by a byte of the body's
     /// flat text on it, and that line's top in the viewport.
     pub(crate) fn scroll_anchor(&self) -> Option<ScrollAnchor> {
-        let (place, top) = self.viewport.first_line(|place| {
-            place.story == TextStory::Body && self.doc.edit_position_of(place).is_some()
-        })?;
-        let position = self.doc.edit_position_of(place)?;
+        let (position, top) = self.first_body_line()?;
         Some(ScrollAnchor {
             at: self.flat_offset(position),
             top,
         })
     }
 
-    /// Moves the places that the view keeps of the earlier version through `change`, as when
-    /// another writer's version of the document came: the other people's shared positions, and
-    /// the scroll so that the line of `anchor` stays at its height. The reader's selection moves
-    /// with its text in [`crate::host::HostedView::replace_document`].
+    /// The first line of the body on the screen, by a position of the body's text on it, and
+    /// that line's top in the viewport.
+    fn first_body_line(&self) -> Option<(EditPosition, f64)> {
+        let (place, top) = self.viewport.first_line(|place| {
+            place.story == TextStory::Body && self.doc.edit_position_of(place).is_some()
+        })?;
+        Some((self.doc.edit_position_of(place)?, top))
+    }
+
+    /// Moves the places that the view keeps of the earlier version `earlier` through `change`,
+    /// the change from it to the body's text now, as when another writer's version of the
+    /// document came: the other people's places, and the scroll so that the line of `anchor`
+    /// stays at its height. The reader's selection moves with its text in
+    /// [`crate::host::HostedView::replace_document`].
     pub(crate) fn keep_places_through(
         &mut self,
+        earlier: &Arc<FlatText>,
         change: FlatTextChange,
         anchor: Option<ScrollAnchor>,
     ) {
-        self.presences.map_positions(|at| change.map(at));
+        self.follow_presences(Some((earlier, change)));
         self.viewport.ensure_near_text(&self.doc);
         self.viewport.update();
         let Some(anchor) = anchor else {
@@ -274,6 +318,31 @@ impl EditorView {
         {
             self.scroll_view_by(line.top - anchor.top);
         }
+    }
+
+    /// Moves the other people's places from the body's text whose offsets they are to the text
+    /// that the view shows now, as after the reader's edit or another writer's version: a place
+    /// with a shared position goes where that names in the document's copy of the room's shared
+    /// document, and any other place by the flat text change between the two texts, which
+    /// `known` gives with the earlier text when the caller found it. The move is no move of the
+    /// sessions, so it shows no flag.
+    pub(crate) fn follow_presences(&mut self, known: Option<(&Arc<FlatText>, FlatTextChange)>) {
+        let text = Arc::clone(self.doc.flat_text());
+        let earlier = std::mem::replace(&mut self.presence_text, Arc::clone(&text));
+        if Arc::ptr_eq(&earlier, &text) {
+            return;
+        }
+        let change = OnceCell::new();
+        let doc = &self.doc;
+        self.presences.map_positions(|at, shared| {
+            shared_offset(doc, shared).unwrap_or_else(|| {
+                let change = change.get_or_init(|| match known {
+                    Some((from, change)) if Arc::ptr_eq(from, &earlier) => change,
+                    _ => FlatTextChange::between(&earlier, &text),
+                });
+                change.map(at)
+            })
+        });
     }
 
     /// Notes that the pointer moved to `at` of the viewport: a remote caret within
@@ -289,11 +358,12 @@ impl EditorView {
             .into_iter()
             .rev()
             .find(|caret| {
-                self.remote_caret_box(caret.selection).is_some_and(|caret| {
-                    (at.0 - caret.left).abs() <= HOVER_REACH
-                        && at.1 >= caret.top - HOVER_REACH
-                        && at.1 <= caret.bottom() + HOVER_REACH
-                })
+                self.remote_caret_box(&caret.selection)
+                    .is_some_and(|caret| {
+                        (at.0 - caret.left).abs() <= HOVER_REACH
+                            && at.1 >= caret.top - HOVER_REACH
+                            && at.1 <= caret.bottom() + HOVER_REACH
+                    })
             })
             .map(|caret| caret.session_id);
         if self.presences.hover(near.as_deref(), now) {
@@ -324,6 +394,7 @@ impl EditorView {
         if self.presences.is_empty() {
             return RemoteDrawing::default();
         }
+        self.follow_presences(None);
         let reader = self.reader_typing();
         let shown: Vec<ShownCaret> = self.presences.carets(now, reader, |selection| {
             self.remote_caret_box(selection)
@@ -351,7 +422,7 @@ impl EditorView {
             .collect();
         let boxes: Vec<Option<Rect>> = shown
             .iter()
-            .map(|caret| self.remote_caret_box(caret.selection))
+            .map(|caret| self.remote_caret_box(&caret.selection))
             .collect();
         let carets = shown
             .iter()
@@ -443,6 +514,14 @@ impl EditorView {
             None => {}
         }
     }
+}
+
+/// The byte of the body's flat text of `doc` at the place that `shared` names in the document's
+/// copy of the live room's shared document; none for no shared position, for a document in no
+/// such room, and for a character that the copy does not hold yet.
+fn shared_offset(doc: &DocSession, shared: Option<&SharedPosition>) -> Option<usize> {
+    let position = doc.resolve_position(shared?.bytes())?;
+    doc.flat_text().held_offset(position)
 }
 
 /// The label of the flag that stands for `rest` more carets at one spot.

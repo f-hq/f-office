@@ -71,6 +71,7 @@ impl Member {
             "file_seq": field("file_seq"),
             "selection": selection,
             "view_top": field("view_top"),
+            "view_top_cursor": field("view_top_cursor"),
             "role": self.person.role,
             "is_agent": false,
             "inactive_ms": u64::try_from(self.active_at.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -204,6 +205,7 @@ impl MockRooms {
                     "file_seq": message.get("file_seq"),
                     "selection": message.get("selection"),
                     "view_top": message.get("view_top"),
+                    "view_top_cursor": message.get("view_top_cursor"),
                 });
                 let (view, handle) = (member.view(), member.handle.clone());
                 self.tell_others(session_id, &handle, &presence_of(view));

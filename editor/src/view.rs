@@ -171,6 +171,9 @@ pub struct EditorView {
     pub(crate) drop_listener: Option<crate::clipboard::web::DropListener>,
     /// The other sessions in the document.
     pub(crate) presences: Presences,
+    /// The body's text whose byte offsets the places of the other sessions are, which follows
+    /// the text that the view shows at each edit.
+    pub(crate) presence_text: Arc<FlatText>,
     /// Whether follow mode changed since the host last heard of it.
     pub(crate) following_changed: bool,
     /// When the reader last typed or edited, on the input ledger's clock.
@@ -212,6 +215,7 @@ impl EditorView {
         let ledger = Rc::new(RefCell::new(InputLedger::default()));
         #[cfg(feature = "bench")]
         latency::bench::keep_ledger(&ledger);
+        let presence_text = Arc::clone(doc.flat_text());
         let mut view = Self {
             doc,
             viewport,
@@ -240,6 +244,7 @@ impl EditorView {
             #[cfg(target_family = "wasm")]
             drop_listener: None,
             presences: Presences::new(),
+            presence_text,
             following_changed: false,
             reader_typed_at: None,
             presence_wake: None,
@@ -370,8 +375,11 @@ impl EditorView {
 
     /// Gives the input ledger the source's version after an edit of the open input, when the
     /// source's version was `before` and the edit changed it, and the layout that the viewport
-    /// took at `laid_at` after it, when one ran.
+    /// took at `laid_at` after it, when one ran. The other people's carets keep their text
+    /// through the edit, so that the reader's typing before one does not move it off its
+    /// character.
     pub(crate) fn note_edit(&mut self, before: VersionId, laid_at: Option<f64>) {
+        self.follow_presences(None);
         let version = self.doc.source().version();
         if version != before {
             self.ledger.borrow_mut().changed(version);
@@ -605,7 +613,7 @@ impl EditorView {
         self.note_layout(laid_at);
         self.selection_to_core();
         let change = FlatTextChange::between(&earlier, self.doc.flat_text());
-        self.keep_places_through(change, scroll_anchor);
+        self.keep_places_through(&earlier, change, scroll_anchor);
         cx.notify();
         Ok(true)
     }

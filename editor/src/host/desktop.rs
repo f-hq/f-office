@@ -2645,7 +2645,7 @@ impl AppHost for DesktopHost {
     }
 
     fn presence_changed(&mut self, presence: &LocalPresence) {
-        self.local_presence_changed(*presence);
+        self.local_presence_changed(presence.clone());
     }
 
     fn first_frame(&mut self) {

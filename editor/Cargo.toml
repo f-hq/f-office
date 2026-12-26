@@ -54,6 +54,10 @@ work-counters = ["f-office-docx/work-counters", "f-office-opc/work-counters"]
 
 [dependencies]
 anyhow = "1.0"
+# Standard base64 of the shared positions that the presences carry at both hosts' borders, and
+# base64url of the desktop's PKCE/OAuth state; already present in `editor/Cargo.lock` (MIT OR
+# Apache-2.0).
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 # Zero-bake rule for WebAssembly: default-features = false keeps extended hyphenation, SEA LSTM
 # models, and embedded Compatifont packs out of the WASM bundle. Native desktop adds the open
 # Compatifont fallback faces strictly under `[target.'cfg(not(target_family = "wasm"))'.dependencies]`.
@@ -125,9 +129,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # The system's random bytes for the PKCE verifier and the state of the desktop sign-in; GPUI's
 # `rand` already builds this version, so it adds no crate (MIT or Apache-2.0).
 getrandom = "0.3"
-# Base64url encoding and constant-time comparison for desktop PKCE/OAuth state; already present
-# in `editor/Cargo.lock` (MIT OR Apache-2.0, BSD-3-Clause).
-base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+# Constant-time comparison for desktop PKCE/OAuth state; already present in `editor/Cargo.lock`
+# (BSD-3-Clause).
 subtle = { version = "2.6", default-features = false }
 # Native-only synchronous HTTP client backed by rustls (ring) + OS certificate store
 # (`rustls-native-certs`) so the desktop app needs no `curl` subprocess, no OpenSSL C library,

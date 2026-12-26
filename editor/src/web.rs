@@ -988,7 +988,7 @@ pub async fn set_remote_presences(presences: JsValue) -> Result<(), JsValue> {
 }
 
 /// What the reader's session shares with the live room now, as `onPresenceChange` gives it:
-/// `{ selection, viewTop }`.
+/// `{ selection, viewTop, viewTopCursor }`.
 ///
 /// # Errors
 ///
