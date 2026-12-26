@@ -863,25 +863,51 @@ fn mirrored_in_place<'a>(line: &'a Line, mirrors: &[bool]) -> Cow<'a, Line> {
     })
 }
 
-/// Whether `piece` is a non-dash punctuation or symbol glyph that Word groups with following
-/// spaces inside a left-to-right unit whose run has a non-default `w:eastAsia` font (`Times New
-/// Roman` excluded): ASCII punctuation plus `U+2015` (horizontal bar) and `U+2212` (minus sign),
-/// excluding `-` (`U+002D`) and `U+2010..=U+2014` (hyphens/dashes).
-fn is_unit_shifted_punct(piece: &crate::lines::Placed, in_unit: bool) -> bool {
-    in_unit
-        && matches!(
-            piece.piece,
-            Piece::Glyph(g)
-                if g.unit_non_default_ea
-                    && ((g.ch.is_ascii_punctuation() && g.ch != '-')
-                        || matches!(g.ch, '\u{2015}' | '\u{2212}'))
-        )
+/// Classifies a piece inside a `left_unit` with a non-default `w:eastAsia` font as a space,
+/// a shifted punctuation/symbol (ASCII punctuation except `-`, plus `U+2015` and `U+2212`;
+/// excluding `-` and `U+2010..=U+2014`), or neither.
+fn unit_punct_space_kind(piece: &crate::lines::Placed, in_unit: bool) -> (bool, bool) {
+    if !in_unit {
+        return (false, false);
+    }
+    match piece.piece {
+        Piece::Glyph(g) if g.unit_east_asia == crate::text::face::UnitEastAsia::NonDefault => {
+            let is_sp = g.ch == ' ';
+            let is_pu = (g.ch.is_ascii_punctuation() && g.ch != '-')
+                || matches!(g.ch, '\u{2015}' | '\u{2212}');
+            (is_sp, is_pu)
+        }
+        _ => (false, false),
+    }
 }
 
-/// Whether `piece` is an ASCII space glyph inside a left-to-right unit whose run has a
-/// non-default `w:eastAsia` font.
-fn is_unit_non_default_space(piece: &crate::lines::Placed, in_unit: bool) -> bool {
-    in_unit && matches!(piece.piece, Piece::Glyph(g) if g.unit_non_default_ea && g.ch == ' ')
+/// Scans an RTL-resolved reversed `[space, (punct | space)*, punct]` span starting at `at`,
+/// returning `(scan_end, last_punct_end)`.
+fn unit_punct_space_span(
+    pieces: &[crate::lines::Placed],
+    units: &[bool],
+    visual: &[(usize, u8)],
+    (at, first_idx, level): (usize, usize, u8),
+) -> (usize, usize) {
+    let mut end = at;
+    let mut last_punct_end = 0;
+    let mut prev_logical = first_idx;
+    while let Some(&(idx, lv)) = visual.get(end) {
+        let in_unit = units.get(idx).copied().unwrap_or(false);
+        let Some(p) = pieces.get(idx) else {
+            break;
+        };
+        let (is_sp, is_pu) = unit_punct_space_kind(p, in_unit);
+        if lv != level || (end > at && idx + 1 != prev_logical) || (!is_sp && !is_pu) {
+            break;
+        }
+        if is_pu {
+            last_punct_end = end + 1;
+        }
+        prev_logical = idx;
+        end += 1;
+    }
+    (end, last_punct_end)
 }
 
 /// Inside a `left_unit` whose resolved `w:eastAsia` font is not Word's default (`Times New
@@ -897,42 +923,22 @@ fn reorder_unit_punct_spaces(
         return;
     }
     let mut at = 0;
-    while at < visual.len() {
-        let (first_idx, level) = visual[at];
+    while let Some(&(first_idx, level)) = visual.get(at) {
         let in_unit = units.get(first_idx).copied().unwrap_or(false);
-        if level % 2 == 0
-            || pieces
-                .get(first_idx)
-                .is_none_or(|p| !is_unit_non_default_space(p, in_unit))
-        {
+        let is_sp = pieces
+            .get(first_idx)
+            .is_some_and(|p| unit_punct_space_kind(p, in_unit).0);
+        if level % 2 == 0 || !is_sp {
             at += 1;
             continue;
         }
-        // In visual order of an RTL run, logical `[punct, (punct | space)*, space]` appears
-        // reversed as `[space, (punct | space)*, punct]`, with strictly decreasing logical indices.
-        let mut end = at;
-        let mut last_punct_end = 0;
-        let mut prev_logical = first_idx;
-        while end < visual.len() {
-            let (idx, lv) = visual[end];
-            let ok_unit = units.get(idx).copied().unwrap_or(false);
-            let Some(p) = pieces.get(idx) else {
-                break;
-            };
-            let is_sp = is_unit_non_default_space(p, ok_unit);
-            let is_pu = is_unit_shifted_punct(p, ok_unit);
-            if lv != level || (end > at && idx + 1 != prev_logical) || (!is_sp && !is_pu) {
-                break;
-            }
-            if is_pu {
-                last_punct_end = end + 1;
-            }
-            prev_logical = idx;
-            end += 1;
-        }
-        if last_punct_end > at {
-            visual[at..last_punct_end].reverse();
-            for (_, lv) in &mut visual[at..last_punct_end] {
+        let (end, last_punct_end) =
+            unit_punct_space_span(pieces, units, visual, (at, first_idx, level));
+        if last_punct_end > at
+            && let Some(span) = visual.get_mut(at..last_punct_end)
+        {
+            span.reverse();
+            for (_, lv) in span {
                 *lv += 1;
             }
             at = last_punct_end;
@@ -1875,60 +1881,45 @@ mod tests {
 
     #[test]
     fn reorders_unit_non_dash_ascii_punct_with_following_spaces() {
-        let unit_line = |text: &str, non_default_ea: bool| {
-            let mut l = line(text);
+        use crate::text::face::UnitEastAsia;
+        let cases = [
+            ("\u{05D0} + \u{05D1}", true, "\u{05D1}+  \u{05D0}"),
+            ("\u{05D0}  +  \u{05D1}", true, "\u{05D1}+    \u{05D0}"),
+            ("\u{05D0}+ \u{05D1}", true, "\u{05D1}+ \u{05D0}"),
+            ("\u{05D0} +\u{05D1}", true, "\u{05D1}+ \u{05D0}"),
+            ("\u{05D0} + 2026", true, "2026+  \u{05D0}"),
+            ("\u{05D0} - \u{05D1}", true, "\u{05D1} - \u{05D0}"),
+            (
+                "\u{05D0} \u{2012} \u{05D1}",
+                true,
+                "\u{05D1} \u{2012} \u{05D0}",
+            ),
+            (
+                "\u{05D0} \u{2015} \u{05D1}",
+                true,
+                "\u{05D1}\u{2015}  \u{05D0}",
+            ),
+            (
+                "\u{05D0} \u{2212} \u{05D1}",
+                true,
+                "\u{05D1}\u{2212}  \u{05D0}",
+            ),
+            ("\u{05D0} ( ) \u{05D1}", true, "\u{05D1}( )  \u{05D0}"),
+            ("\u{05D0} + \u{05D1}", false, "\u{05D1} + \u{05D0}"),
+        ];
+        for (input, non_default_ea, expected) in cases {
+            let mut l = line(input);
+            let ea = if non_default_ea {
+                UnitEastAsia::NonDefault
+            } else {
+                UnitEastAsia::Default
+            };
             for p in &mut l.placed {
                 if let Piece::Glyph(ref mut g) = p.piece {
-                    g.unit_non_default_ea = non_default_ea;
+                    g.unit_east_asia = ea;
                 }
             }
-            l
-        };
-        // Non-default eastAsia: "+ " emits LTR so all spaces land on the visual right of "+".
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} + \u{05D1}", true), false, true).line),
-            "\u{05D1}+  \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0}  +  \u{05D1}", true), false, true).line),
-            "\u{05D1}+    \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0}+ \u{05D1}", true), false, true).line),
-            "\u{05D1}+ \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} +\u{05D1}", true), false, true).line),
-            "\u{05D1}+ \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} + 2026", true), false, true).line),
-            "2026+  \u{05D0}"
-        );
-        // Dash stays symmetric, and default eastAsia (Times New Roman) stays symmetric.
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} - \u{05D1}", true), false, true).line),
-            "\u{05D1} - \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} \u{2012} \u{05D1}", true), false, true).line),
-            "\u{05D1} \u{2012} \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} \u{2015} \u{05D1}", true), false, true).line),
-            "\u{05D1}\u{2015}  \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} \u{2212} \u{05D1}", true), false, true).line),
-            "\u{05D1}\u{2212}  \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} ( ) \u{05D1}", true), false, true).line),
-            "\u{05D1}( )  \u{05D0}"
-        );
-        assert_eq!(
-            shown(&visual(&unit_line("\u{05D0} + \u{05D1}", false), false, true).line),
-            "\u{05D1} + \u{05D0}"
-        );
+            assert_eq!(shown(&visual(&l, false, true).line), expected, "{input}");
+        }
     }
 }

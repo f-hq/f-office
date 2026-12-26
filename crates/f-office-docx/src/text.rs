@@ -2028,6 +2028,15 @@ pub(crate) struct ShaperState {
     east_asian_default_in_use: bool,
 }
 
+/// Whether a run without `w:rtl` using Word's default East Asian font mirrors brackets inside
+/// a left-to-right unit.
+fn mirrors_unit_brackets(non_default_ea: bool, right_to_left: bool, chars: &[char]) -> bool {
+    !right_to_left
+        && !non_default_ea
+        && chars.iter().any(|&ch| mirror(ch) != ch)
+        && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
+}
+
 /// Updates whether the nearest strong bidi character seen so far is left-to-right (`L`).
 fn update_strong_ltr(ch: char, ltr: &mut bool) {
     match unicode_bidi::bidi_class(ch) {
@@ -3915,11 +3924,16 @@ impl<'a> Shaper<'a> {
         let symbol_font = self.any_symbol_font(props);
         let chars: Vec<char> = text.chars().collect();
         let mut char_offsets = offsets.map(|buf| CharOffsets::new(start, chars.len(), buf));
-        let unit_non_default_ea = !right_to_left && self.has_non_default_east_asia(props);
-        let unit_brackets = !right_to_left
-            && !unit_non_default_ea
-            && chars.iter().any(|&ch| mirror(ch) != ch)
-            && chars.iter().any(|&ch| crate::lines::right_to_left(ch));
+        let unit_east_asia = if !right_to_left && self.has_non_default_east_asia(props) {
+            face::UnitEastAsia::NonDefault
+        } else {
+            face::UnitEastAsia::Default
+        };
+        let unit_brackets = mirrors_unit_brackets(
+            unit_east_asia == face::UnitEastAsia::NonDefault,
+            right_to_left,
+            &chars,
+        );
         // A stretch of characters of a shaped script takes its glyphs from the font's layout
         // tables; every other character takes the glyph of the font's character map. The
         // stretches are in the order of the text and do not overlap, so one walk over them
@@ -3990,7 +4004,7 @@ impl<'a> Shaper<'a> {
                         numeric,
                         right_to_left,
                         unit_brackets,
-                        unit_non_default_ea,
+                        unit_east_asia,
                     ),
                     (symbol_font, measure, start),
                     out,
@@ -4017,14 +4031,14 @@ impl<'a> Shaper<'a> {
         &mut self,
         faces: &RunFaces,
         props: &RunProps,
-        (ch, small, all_complex, numeric, right_to_left, unit_brackets, unit_non_default_ea): (
+        (ch, small, all_complex, numeric, right_to_left, unit_brackets, unit_east_asia): (
             char,
             bool,
             bool,
             bool,
             bool,
             bool,
-            bool,
+            face::UnitEastAsia,
         ),
         (symbol_font, measure, start): (Option<f_office_fonts::SymbolFont>, Measure, usize),
         out: &mut Vec<Glyph>,
@@ -4034,7 +4048,7 @@ impl<'a> Shaper<'a> {
         let measured = face.filter(|_| measure == Measure::Glyphs || out.len() == start);
         if let Some(mut glyph) = measured.and_then(|f| self.glyph(f, ch)) {
             glyph.unsticky_ea_face = unsticky_ea_face;
-            glyph.unit_non_default_ea = unit_non_default_ea;
+            glyph.unit_east_asia = unit_east_asia;
             glyph.sizing = self.line_sizing(faces, (ch, small, all_complex), glyph.face);
             let mapped = self.settings.symbol_text(ch, symbol_font, glyph.id);
             if mapped != ch {
@@ -7622,7 +7636,7 @@ fn text_glyph(
         symbol_source: None,
         unsticky_ea_face: None,
         source: face::GlyphSource::Text,
-        unit_non_default_ea: false,
+        unit_east_asia: face::UnitEastAsia::Default,
         horizontal: None,
     }
 }
