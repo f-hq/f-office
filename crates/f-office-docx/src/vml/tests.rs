@@ -1219,38 +1219,28 @@ fn reads_the_position_of_a_shape_once() {
 
 #[test]
 fn turns_a_text_box_by_its_layout_flow_in_any_case() {
-    let parse_turn = |style: &str| {
+    use crate::floating::TextTurn;
+    for (style, expected) in [
+        ("layout-flow:Vertical", TextTurn::Down { with_shape: false }),
+        (
+            "layout-flow:vertical;mso-layout-flow-alt:bottom-to-top",
+            TextTurn::Up { with_shape: false },
+        ),
+        (
+            "layout-flow:vertical-ideographic",
+            TextTurn::EastAsianDown { with_shape: false },
+        ),
+        ("layout-flow:horizontal-ideographic", TextTurn::Upright),
+    ] {
         let xml = format!(
             r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="{style}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
         );
-        let (floating, _) = read_floating_with_warnings(&xml);
-        floating.text_turn
-    };
-    let kinds = |flow: &str| {
-        warning_kinds(&format!(
-            r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="layout-flow:{flow}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
-        ))
-    };
-    assert_eq!(
-        parse_turn("layout-flow:Vertical"),
-        crate::floating::TextTurn::Down { with_shape: false }
-    );
-    assert_eq!(
-        parse_turn("layout-flow:vertical;mso-layout-flow-alt:bottom-to-top"),
-        crate::floating::TextTurn::Up { with_shape: false }
-    );
-    assert_eq!(
-        parse_turn("layout-flow:vertical-ideographic"),
-        crate::floating::TextTurn::EastAsianDown { with_shape: false }
-    );
-    assert_eq!(
-        parse_turn("layout-flow:horizontal-ideographic"),
-        crate::floating::TextTurn::Upright
-    );
-    assert_eq!(kinds("Vertical"), []);
-    assert_eq!(kinds("vertical-ideographic"), []);
-    assert_eq!(kinds("horizontal-ideographic"), []);
-    assert_eq!(kinds("upright"), [("invalid-value", 1)]);
+        let (floating, warnings) = read_floating_with_warnings(&xml);
+        assert_eq!(floating.text_turn, expected, "{style}");
+        assert_eq!(warnings.len(), 0, "{style}");
+    }
+    let bad = r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="layout-flow:upright"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#;
+    assert_eq!(warning_kinds(bad), [("invalid-value", 1)]);
 }
 
 #[test]
