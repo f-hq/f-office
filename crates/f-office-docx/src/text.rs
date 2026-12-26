@@ -6154,20 +6154,23 @@ impl<'a> Shaper<'a> {
         ))
     }
 
-    /// The shift of a limit of an n-ary operator that a display draws with the larger variant of
-    /// its glyph (`step`), whose base has the size `base`, up positive, from the ink of that
-    /// variant at the size of the base. A limit over the operator rises from the top of the ink by
-    /// the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the bottom by
-    /// `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the ink less
-    /// `SuperscriptBaselineDropMax`, or drops to the bottom less `SubscriptBaselineDropMin`.
-    /// Nothing for another step, or when the font that places the limit, which `font` gives with
-    /// its units per em, lacks the operator or its `MATH` table.
+    /// The `(drawn, exact)` shift of a limit of an n-ary operator that a display draws with the
+    /// larger variant of its glyph (`step`), whose base has the size `base`, up positive, from the
+    /// ink of that variant at the size of the base. A limit over the operator rises from the top
+    /// of the ink by the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the
+    /// bottom by `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the
+    /// ink less `SuperscriptBaselineDropMax`, or drops to the bottom less
+    /// `SubscriptBaselineDropMin`. Under `BarStructureDots::GlyphBoxes`, the drawn shift takes the
+    /// operator edge from its whole-dot glyph box at `base` rounded to the nearest dot plus the
+    /// limit constant rounded to the nearest dot at `MathShiftSize`. Nothing for another step, or
+    /// when the font that places the limit, which `font` gives with its units per em, lacks the
+    /// operator or its `MATH` table.
     fn limit_shift(
         &self,
         font: &dyn Fn() -> (FontId, i64),
         step: crate::props::MathStep,
         base: Length,
-    ) -> Option<Length> {
+    ) -> Option<(Length, Length)> {
         use crate::props::MathStep;
         let (limit, upper) = match step {
             MathStep::UpperLimit(limit) => (limit, true),
@@ -6185,8 +6188,22 @@ impl<'a> Shaper<'a> {
             (true, true) => (high, -limits.superscript_baseline_drop_max),
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
-        let units = i64::from(edge) + i64::from(gap);
-        Some((base * units).div_round(em))
+        let exact = (base * (i64::from(edge) + i64::from(gap))).div_round(em);
+        let drawn = self
+            .settings
+            .bar_glyph_box(base, (i64::from(low), i64::from(high)), em)
+            .map_or_else(
+                || self.settings.math_drawn_step(exact),
+                |(box_low, box_high)| {
+                    let box_edge = if upper { box_high } else { box_low };
+                    let gap_size = self.settings.math_shift_size(base);
+                    let drawn_gap = self
+                        .settings
+                        .math_drawn_step((gap_size * i64::from(gap)).div_round(em));
+                    box_edge + drawn_gap
+                },
+            );
+        Some((drawn, exact))
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its

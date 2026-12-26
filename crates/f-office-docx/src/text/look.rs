@@ -332,7 +332,7 @@ pub(super) fn math_size_and_rise(
     script: MathScript,
     dot: Dot,
     drawn: DrawnSteps<'_>,
-    limit: &dyn Fn(MathStep, Length) -> Option<Length>,
+    limit: &dyn Fn(MathStep, Length) -> Option<(Length, Length)>,
     axis: &dyn Fn(char, Length) -> Option<(Length, Length)>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
@@ -362,12 +362,14 @@ pub(super) fn math_size_and_rise(
             .unwrap_or(full);
         let base = style.size(structure);
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
-        let limit_shift = limit(step, base);
-        rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
-        drawn_rise += limit_shift.map_or_else(
-            || (drawn.round)(((drawn.size)(base) * units).div_round(em)) * sign,
-            drawn.round,
-        );
+        let (drawn_limit, exact_limit) = limit(step, base).unwrap_or_else(|| {
+            (
+                (drawn.round)(((drawn.size)(base) * units).div_round(em)) * sign,
+                (base * units).div_round(em) * sign,
+            )
+        });
+        rise += exact_limit;
+        drawn_rise += drawn_limit;
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }

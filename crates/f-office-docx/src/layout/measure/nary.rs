@@ -98,6 +98,9 @@ fn end(
     };
     let grew = grow_operator((shaper, device), pieces, nary, op_at, props);
     if nary.over_and_under {
+        if let Some(sup) = nary.sup.clone() {
+            clear_upper_limit_descender((shaper, device), pieces, sup);
+        }
         let ic = match pieces.get(op_at) {
             Some(Piece::Glyph(glyph)) => shaper
                 .glyph_italic_correction(glyph)
@@ -108,6 +111,37 @@ fn end(
             recenter_over_and_under(pieces, nary, op_at, ic);
         }
     }
+}
+
+/// Raises an `undOvr` upper limit whose ink hangs below its own baseline so that its lowest ink
+/// stands at least at the limit's baseline target (matching `m:limUpp`).
+fn clear_upper_limit_descender(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    range: Range<usize>,
+) {
+    let Some(part) = pieces.get_mut(range) else {
+        return;
+    };
+    let Some(exact_baseline) = part.iter().find_map(|piece| match piece {
+        Piece::Glyph(glyph) if !glyph.part => shaper
+            .faces()
+            .get(glyph.face)
+            .map(|face| face.raised + device.ink_room_rest(face.math.shift_rest)),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some((exact_low, _)) = gap_minimums::exact_ink(shaper, part) else {
+        return;
+    };
+    if exact_low >= exact_baseline {
+        return;
+    }
+    let exact_lift = exact_baseline - exact_low;
+    let drawn_lift = shaper.settings().math_drawn_step(exact_lift);
+    let by = device.snap(drawn_lift);
+    gap_minimums::move_part_exactly(shaper, part, (by, exact_lift, drawn_lift - by));
 }
 
 /// Grows the n-ary operator at `op_at` when `m:grow` is on and shifts its limits to match.

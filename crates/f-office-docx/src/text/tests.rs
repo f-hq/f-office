@@ -11133,11 +11133,24 @@ fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_roundin
         single,
         dot,
         drawn_fixed,
-        &|_, _| Some(exact_10_4),
+        &|_, _| Some((dot.snap(exact_10_4), exact_10_4)),
         &|_, _| Some((dots(1), exact_0_2)),
     );
     assert_eq!(rise2, dots(11));
     assert_eq!(lift2, Length::ZERO);
+
+    // When a limit's drawn shift differs from dot.snap(exact), drawn_rise uses the drawn shift
+    // directly while rise keeps the exact shift for ink room.
+    let (_, rise3, _, (_, lift3)) = super::math_size_and_rise(
+        &run,
+        single,
+        dot,
+        drawn_fixed,
+        &|_, _| Some((dots(11), exact_10_4)),
+        &|_, _| Some((dots(1), exact_0_2)),
+    );
+    assert_eq!(rise3, dots(11));
+    assert_eq!(lift3, dots(1));
 }
 
 #[test]
