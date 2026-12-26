@@ -3924,16 +3924,8 @@ impl<'a> Shaper<'a> {
         let symbol_font = self.any_symbol_font(props);
         let chars: Vec<char> = text.chars().collect();
         let mut char_offsets = offsets.map(|buf| CharOffsets::new(start, chars.len(), buf));
-        let unit_east_asia = if !right_to_left && self.has_non_default_east_asia(props) {
-            face::UnitEastAsia::NonDefault
-        } else {
-            face::UnitEastAsia::Default
-        };
-        let unit_brackets = mirrors_unit_brackets(
-            unit_east_asia == face::UnitEastAsia::NonDefault,
-            right_to_left,
-            &chars,
-        );
+        let (unit_east_asia, unit_brackets) =
+            self.unit_ea_and_brackets(props, right_to_left, &chars);
         // A stretch of characters of a shaped script takes its glyphs from the font's layout
         // tables; every other character takes the glyph of the font's character map. The
         // stretches are in the order of the text and do not overlap, so one walk over them
@@ -4061,6 +4053,23 @@ impl<'a> Shaper<'a> {
             self.mark_bracket(&mut glyph, right_to_left, unit_brackets);
             out.push(glyph);
         }
+    }
+
+    /// Returns the run's non-default East Asian marker and whether its brackets mirror inside
+    /// a left-to-right unit.
+    fn unit_ea_and_brackets(
+        &self,
+        props: &RunProps,
+        right_to_left: bool,
+        chars: &[char],
+    ) -> (face::UnitEastAsia, bool) {
+        let non_default = !right_to_left && self.has_non_default_east_asia(props);
+        let ea = if non_default {
+            face::UnitEastAsia::NonDefault
+        } else {
+            face::UnitEastAsia::Default
+        };
+        (ea, mirrors_unit_brackets(non_default, right_to_left, chars))
     }
 
     /// Whether the run's East Asian font resolves to a family other than Word's default
