@@ -41,6 +41,8 @@ const COLUMNS: u8 = 7;
 const SHAPE_BOX: u8 = 0;
 /// The mark of an upright column with a gradient, in the place of whether it lies.
 const COLUMN_GRADIENT: u8 = 2;
+/// The bit of a column with an outline, beside what the mark says otherwise.
+const COLUMN_OUTLINE: u8 = 4;
 const SHAPE_CYLINDER: u8 = 1;
 const SHAPE_CONE: u8 = 2;
 const SHAPE_PYRAMID: u8 = 3;
@@ -225,12 +227,19 @@ fn write_column_entries(chart: &ColumnChart, out: &mut Vec<u8>) {
         }
         out.extend(column.fill);
         write_column_shape(column.shape, out);
-        match chart.gradient_of(index) {
-            Some((_, gradient)) => {
-                out.push(COLUMN_GRADIENT);
-                write_slice_gradient(gradient, out);
-            }
-            None => out.push(u8::from(column.horizontal)),
+        let gradient = chart.gradient_of(index);
+        let mark = if gradient.is_some() {
+            COLUMN_GRADIENT
+        } else {
+            u8::from(column.horizontal)
+        };
+        out.push(mark | column.outline.map_or(0, |_| COLUMN_OUTLINE));
+        if let Some((_, gradient)) = gradient {
+            write_slice_gradient(gradient, out);
+        }
+        if let Some((width, color)) = column.outline {
+            out.extend(width.0.to_le_bytes());
+            out.extend(color);
         }
     }
 }
@@ -817,6 +826,15 @@ fn read_column_chart_header(input: &mut Input) -> Option<ColumnChart> {
 /// Columns, and the gradients of some of them with their indices.
 type ColumnEntries = (Vec<Column>, Vec<(usize, SliceGradient)>);
 
+/// `column` with the outline that `input` holds next when its mark `mark` has the bit for one.
+fn read_column_outline(column: Column, mark: u8, input: &mut Input) -> Option<Column> {
+    if mark & COLUMN_OUTLINE == 0 {
+        return Some(column);
+    }
+    let outline = (PixelLength(input.i64()?), input.take::<3>()?);
+    Some(column.with_outline(Some(outline)))
+}
+
 /// Reads the length-prefixed column entries of a column chart from `input`.
 fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
     let mut gradients = Vec::new();
@@ -827,21 +845,21 @@ fn read_column_entries(input: &mut Input) -> Option<ColumnEntries> {
                 [(); 6].map(|()| input.i64().map(PixelLength));
             let fill = input.take::<3>()?;
             let shape = read_column_shape(input)?;
-            let horizontal = match input.take::<1>()? {
-                [0] => false,
-                [1] => true,
-                [COLUMN_GRADIENT] => {
+            let [mark] = input.take::<1>()?;
+            let horizontal = match mark & !COLUMN_OUTLINE {
+                0 => false,
+                1 => true,
+                COLUMN_GRADIENT => {
                     gradients.push((index, read_slice_gradient(input)?));
                     false
                 }
                 _ => return None,
             };
-            Some(
-                Column::new((left?, right?), height?, (front?, back?), fill)
-                    .with_bottom(bottom?)
-                    .with_shape(shape)
-                    .with_horizontal(horizontal),
-            )
+            let column = Column::new((left?, right?), height?, (front?, back?), fill)
+                .with_bottom(bottom?)
+                .with_shape(shape)
+                .with_horizontal(horizontal);
+            read_column_outline(column, mark, input)
         })
         .collect::<Option<Vec<_>>>()?;
     Some((columns, gradients))

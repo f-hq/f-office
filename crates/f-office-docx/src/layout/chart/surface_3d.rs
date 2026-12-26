@@ -11,7 +11,8 @@ use f_office_units::{Edges, Length};
 
 use super::bars::{BarSegments, stacked_segments};
 use super::columns_3d::{
-    ColumnPicture, Twin3d, channels, front_height, moved, new_column_scene, pixels, tone,
+    ColumnPicture, Twin3d, channels, front_height, line_pixels, moved, new_column_scene, pixels,
+    tone,
 };
 use super::{
     DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, share, spare_room_units, styled_props,
@@ -23,8 +24,7 @@ use crate::chart::{
 use crate::layout::{Layout, decisions};
 use crate::params::{
     CHART_AXIS_STEPS, CHART_BUBBLE_NEG_OUTLINE_WIDTH, CHART_COLUMN_3D_LINE_TONE,
-    CHART_COLUMN_3D_LINE_WIDTH, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP,
-    CHART_VALUE_LABEL_LEFT,
+    CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP, CHART_VALUE_LABEL_LEFT,
 };
 
 /// A 3-D grid vertex with its exact numeric value (for contour-band clipping) and its 3-D
@@ -798,10 +798,7 @@ fn surface_stroke_width(chart: &Columns, theme: &ShapeTheme) -> Option<PixelLeng
         .as_ref()
         .and_then(|look| look.line(theme))
         .map_or(CHART_BUBBLE_NEG_OUTLINE_WIDTH, |(_, _, w)| w);
-    pixels(
-        base.checked_mul(CHART_COLUMN_3D_LINE_WIDTH.0)?
-            .div_round(CHART_COLUMN_3D_LINE_WIDTH.1),
-    )
+    line_pixels(base)
 }
 
 /// Emits filled elevation-band triangles or contour-colored wireframe strokes for

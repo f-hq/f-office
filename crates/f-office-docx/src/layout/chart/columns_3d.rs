@@ -59,8 +59,8 @@ use crate::chart::{
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
-    CHART_AXIS_STEPS, CHART_COLUMN_3D_CATEGORY_DROP, CHART_COLUMN_3D_LINE_TONE,
-    CHART_COLUMN_3D_LINE_WIDTH, CHART_COLUMN_3D_MARGIN, CHART_COLUMN_3D_PIXELS_PER_INCH,
+    CHART_AXIS_STEPS, CHART_COLUMN_3D_CATEGORY_DROP, CHART_COLUMN_3D_LEAST_LINE,
+    CHART_COLUMN_3D_LINE_TONE, CHART_COLUMN_3D_MARGIN, CHART_COLUMN_3D_PIXELS_PER_INCH,
     CHART_COLUMN_3D_PLOT_MOVES, CHART_COLUMN_3D_ROOM, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS,
     CHART_PIE_3D_MARGIN, CHART_PLOT_RIGHT,
 };
@@ -1062,6 +1062,7 @@ impl Layout<'_> {
             depths: (front_depth, depth, row_depth),
             shapes: shape.shapes,
             largest: largest_height(chart, axis, value_span)?,
+            outlines: self.column_outlines(chart),
         };
         self.stand_columns(
             chart,
@@ -1371,11 +1372,7 @@ impl Layout<'_> {
             let border = match line {
                 Some((rgb, alpha, width)) => {
                     let color = tone(on_white(rgb, alpha), CHART_COLUMN_3D_LINE_TONE);
-                    let width = pixels(
-                        width
-                            .checked_mul(CHART_COLUMN_3D_LINE_WIDTH.0)?
-                            .div_round(CHART_COLUMN_3D_LINE_WIDTH.1),
-                    )?;
+                    let width = line_pixels(width)?;
                     Some((width, color))
                 }
                 None => None,
@@ -1407,11 +1404,7 @@ impl Layout<'_> {
             return Some(Vec::new());
         };
         let color = tone(on_white(rgb, alpha), CHART_COLUMN_3D_LINE_TONE);
-        let line_width = pixels(
-            line_width
-                .checked_mul(CHART_COLUMN_3D_LINE_WIDTH.0)?
-                .div_round(CHART_COLUMN_3D_LINE_WIDTH.1),
-        )?;
+        let line_width = line_pixels(line_width)?;
         axis.labels()
             .map(|value| {
                 let up = share(height, value, axis.high)?;
@@ -1434,6 +1427,17 @@ impl Layout<'_> {
             scene.gridlines = gridlines;
         }
         Some(())
+    }
+
+    /// The outline of each series of `chart`'s columns ([`ColumnFronts::outlines`]).
+    fn column_outlines(&self, chart: &Columns) -> Vec<Option<(PixelLength, [u8; 3])>> {
+        let theme = &self.shaper.theme().shapes;
+        (chart.series_outlines.iter())
+            .map(|look| {
+                let (color, _, width) = look.as_ref()?.line(theme)?;
+                Some((line_pixels(width)?, channels(color)))
+            })
+            .collect()
     }
 
     /// Adds to `scene` the columns of `chart`, each series' in its place in each category's
@@ -1629,6 +1633,9 @@ struct ColumnFronts<'a> {
     /// The height of the chart's largest value, where the apex of a shape cut at the largest
     /// value stands.
     largest: Length,
+    /// The outline of each series' columns, in the order of the series: its width in the figure
+    /// and its color, drawn opaque whatever its opacity.
+    outlines: Vec<Option<(PixelLength, [u8; 3])>>,
 }
 
 impl ColumnFronts<'_> {
@@ -1670,6 +1677,8 @@ impl ColumnFronts<'_> {
             looks.0,
             scene,
         )?;
+        let outline = (usize::try_from(index).ok())
+            .and_then(|index| self.outlines.get(index).copied().flatten());
         scene.columns.push(
             Column::new(
                 (pixels(left)?, pixels(right)?),
@@ -1679,7 +1688,8 @@ impl ColumnFronts<'_> {
             )
             .with_bottom(pixels(bottom)?)
             .with_shape(shape)
-            .with_horizontal(self.horizontal),
+            .with_horizontal(self.horizontal)
+            .with_outline(outline),
         );
         Some(())
     }
@@ -2102,6 +2112,12 @@ pub(super) fn moved(twin: Edges<Length>) -> Edges<Length> {
         right: twin.right + right,
         bottom: twin.bottom + bottom,
     }
+}
+
+/// The width of a line in pixels of the figure, for the line's own width `width`: at least
+/// [`CHART_COLUMN_3D_LEAST_LINE`].
+pub(super) fn line_pixels(width: Length) -> Option<PixelLength> {
+    pixels(width.max(CHART_COLUMN_3D_LEAST_LINE))
 }
 
 /// `length` in pixels at [`CHART_COLUMN_3D_PIXELS_PER_INCH`].

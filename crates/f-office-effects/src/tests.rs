@@ -807,6 +807,67 @@ fn reads_the_bytes_of_a_columns_gradient_that_it_writes() {
 }
 
 #[test]
+fn reads_the_bytes_of_each_columns_outline_that_it_writes() {
+    let mut chart = column_chart();
+    chart.columns.push(chart.columns[0].with_horizontal(true));
+    chart.columns[0] = chart.columns[0].with_outline(Some((whole(3), [1, 2, 3])));
+    chart.columns[2] = chart.columns[2].with_outline(Some((whole(1), [4, 5, 6])));
+    chart.gradients = vec![(0, red_to_blue()), (1, red_to_blue())];
+    let picture = Picture {
+        width: 500,
+        height: 300,
+        scene: Scene::Columns(chart),
+    };
+    assert_eq!(bytes::read(&picture.encode()), Some(picture));
+}
+
+#[test]
+fn an_outline_follows_the_visible_edges_of_a_box() {
+    let mut chart = column_chart();
+    chart.gridlines.clear();
+    chart.columns.truncate(1);
+    chart.columns[0] = chart.columns[0].with_outline(Some((whole(4), [200, 0, 0])));
+    let at = drawn_columns(chart);
+    // The front runs from 67.5 to 167.5 across and from 97.5 to 247.5 down, and the box goes 25
+    // pixels to the right and up.
+    let red = [200, 0, 0];
+    let edges = [
+        (67, 170),
+        (167, 170),
+        (192, 150),
+        (117, 97),
+        (117, 247),
+        (142, 72),
+        (80, 85),
+        (180, 85),
+        (180, 235),
+    ];
+    for (x, y) in edges {
+        assert_eq!(at(x, y), red, "{x} {y}");
+    }
+    // Inside the faces, and along the hidden edges of the back and the foot, no line shows.
+    for (x, y) in [(117, 170), (180, 170), (130, 85), (92, 170), (130, 222)] {
+        assert_ne!(at(x, y), red, "{x} {y}");
+    }
+}
+
+#[test]
+fn the_wider_of_a_wall_outline_and_a_gridline_shows() {
+    let (outline, line) = ([200, 0, 0], [0, 0, 200]);
+    let at_the_top = |outline_width, line_width| {
+        let mut chart = column_chart();
+        chart.columns.clear();
+        chart.gridlines = vec![WallLine::new(whole(200), whole(line_width), line)];
+        chart.walls[2] = WallSurface::new(None, Some((whole(outline_width), outline)));
+        // The top of the back wall, 200 up and 100 deep.
+        drawn_columns(chart)(250, 10)
+    };
+    assert_eq!(at_the_top(5, 3), outline);
+    assert_eq!(at_the_top(3, 5), line);
+    assert_eq!(at_the_top(3, 3), line);
+}
+
+#[test]
 fn a_lying_bar_keeps_its_direction_and_drops_a_gradient() {
     let mut chart = column_chart();
     chart.columns[1] = chart.columns[1].with_horizontal(true);

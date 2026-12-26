@@ -737,6 +737,9 @@ pub struct Column {
     /// `left` to `right` instead of standing vertically along `+Y` from `bottom` to
     /// `bottom + height`.
     pub horizontal: bool,
+    /// The width and the color of the line along the visible edges of a box, which other shapes
+    /// leave out.
+    pub outline: Option<(PixelLength, [u8; 3])>,
 }
 
 impl Column {
@@ -759,6 +762,7 @@ impl Column {
             fill,
             shape: ColumnShape::Box,
             horizontal: false,
+            outline: None,
         }
     }
 
@@ -780,6 +784,13 @@ impl Column {
     #[must_use]
     pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    /// Returns this column with the outline `outline`.
+    #[must_use]
+    pub const fn with_outline(mut self, outline: Option<(PixelLength, [u8; 3])>) -> Self {
+        self.outline = outline;
         self
     }
 }

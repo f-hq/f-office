@@ -8632,6 +8632,11 @@ fn bar_series_outlines(
     let count = match group {
         ChartGroup::Columns { .. } | ChartGroup::Bars { .. } => series.len(),
         ChartGroup::Combo { bar_count, .. } => (*bar_count).min(series.len()),
+        // The columns of a 3-D chart have the outlines that the file writes; what a chart style
+        // gives them is not measured.
+        ChartGroup::Columns3D { .. } => {
+            return series.iter_mut().map(|one| one.outline.take()).collect();
+        }
         _ => return Vec::new(),
     };
     let total = style_slot_count(series, 0);

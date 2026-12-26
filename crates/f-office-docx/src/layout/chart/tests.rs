@@ -9496,18 +9496,19 @@ fn draws_a_gradient_on_the_upright_boxes_of_a_right_angle_view_only() {
 }
 
 /// The picture of three series of upright 3-D boxes over two categories, in rows when `rows`, with
-/// gaps of `gap` percent between the columns and the outline `floor` of the floor.
+/// gaps of `gap` percent between the columns the outline `floor` of the
+/// floor and the outline `outline` of the last series.
 fn picture_of_3d_columns(
     rows: bool,
     gap: i64,
-    floor: Option<ShapeLook>,
+    (floor, outline): (Option<ShapeLook>, Option<ShapeLook>),
 ) -> f_office_paint::ImageItem {
     use crate::chart::{ColumnView, WallLook};
     let floor = WallLook {
         line: floor,
         ..WallLook::default()
     };
-    let chart = three_reds(ChartGroup::Columns3D {
+    let mut chart = three_reds(ChartGroup::Columns3D {
         horizontal: false,
         gap,
         gap_depth: 150,
@@ -9523,6 +9524,7 @@ fn picture_of_3d_columns(
         walls: Box::new([floor, WallLook::default(), WallLook::default()]),
         shapes: Vec::new(),
     });
+    chart.series_outlines = vec![None, None, outline];
     let (items, _) = font_line_items(&chart);
     let Some(Item::Image(picture)) = items.into_iter().next() else {
         panic!("expected the picture of the columns");
@@ -9533,7 +9535,7 @@ fn picture_of_3d_columns(
 #[test]
 fn rows_of_3d_columns_are_as_deep_whatever_the_gap_between_the_columns() {
     let figure = |rows, gap| {
-        let picture = picture_of_3d_columns(rows, gap, None);
+        let picture = picture_of_3d_columns(rows, gap, (None, None));
         (picture.width, picture.height)
     };
     assert_eq!(figure(true, 50), figure(true, 300));
@@ -9542,10 +9544,31 @@ fn rows_of_3d_columns_are_as_deep_whatever_the_gap_between_the_columns() {
 }
 
 #[test]
+fn draws_the_outline_of_a_series_of_3d_columns_at_least_a_point_wide() {
+    let green = Rgb { r: 0, g: 255, b: 0 };
+    let drawn = |width| {
+        let outline = ShapeLook::plain(Geometry::Line, None, Some((green, width)));
+        let picture = picture_of_3d_columns(false, 150, (None, Some(outline)));
+        f_office_effects::draw(&picture.image.load_bytes().unwrap(), u64::MAX)
+            .unwrap()
+            .pixels
+    };
+    let greens = |pixels: &[u8]| {
+        (pixels.as_chunks::<4>().0.iter())
+            .filter(|pixel| **pixel == [0, 255, 0, 255])
+            .count()
+    };
+    let point = drawn(points(1));
+    assert!(greens(&point) > 1_000);
+    assert_eq!(drawn(points(1).div_toward_zero(4)), point);
+    assert!(greens(&drawn(points(3))) > 2 * greens(&point));
+}
+
+#[test]
 fn draws_3d_columns_whose_floor_line_has_no_style_in_the_theme() {
     let bare = ShapeLook::plain(Geometry::Line, None, None);
-    let without = picture_of_3d_columns(false, 150, None);
-    let picture = picture_of_3d_columns(false, 150, Some(bare));
+    let without = picture_of_3d_columns(false, 150, (None, None));
+    let picture = picture_of_3d_columns(false, 150, (Some(bare), None));
     assert_eq!(picture.image.load_bytes(), without.image.load_bytes());
 }
 

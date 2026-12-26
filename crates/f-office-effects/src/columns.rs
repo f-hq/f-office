@@ -220,30 +220,12 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
         pixels(chart.front_height),
         pixels(chart.floor_depth),
     );
-    push_walls(
+    push_surroundings(
         (&projection, &light),
         &mut faces,
         chart,
         (width, height, depth),
     );
-    for line in &chart.gridlines {
-        let up = pixels(line.height);
-        let half = projection.scale.1 * pixels(line.width) / 2.0;
-        let back_left = projection.project((0.0, up, depth));
-        let back_right = projection.project((width, up, depth));
-        let front_left = projection.project((0.0, up, 0.0));
-        faces.line((front_left, back_left), half, line.color);
-        faces.line((back_left, back_right), half, line.color);
-    }
-    for line in &chart.vertical_gridlines {
-        let across = pixels(line.height);
-        let half = projection.scale.0 * pixels(line.width) / 2.0;
-        let front_bottom = projection.project((across, 0.0, 0.0));
-        let back_bottom = projection.project((across, 0.0, depth));
-        let back_top = projection.project((across, height, depth));
-        faces.line((front_bottom, back_bottom), half, line.color);
-        faces.line((back_bottom, back_top), half, line.color);
-    }
     for (index, column) in chart.columns.iter().enumerate() {
         match chart.gradient_of(index) {
             Some(gradient) => {
@@ -251,6 +233,7 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
             }
             None => push_column((&projection, &light), &mut faces, column),
         }
+        push_outline(&projection, &mut faces, column);
     }
     if !chart.facets.is_empty() || !chart.strokes.is_empty() {
         push_oblique_mesh(
@@ -378,58 +361,144 @@ fn push_oblique_stroke(
     }
 }
 
-/// Paints the back wall, left side wall, and floor quads and borders before gridlines and columns,
-/// each fill in the light of the face that the wall faces like: the back wall a front's, the side
-/// wall a right side's and the floor a top's.
-fn push_walls(
+/// Paints the walls and the floor with their outlines and the gridlines. Lines are round rods, so
+/// of an outline and a gridline on one line the wider covers the other, and the gridline an
+/// outline as wide as it.
+fn push_surroundings(
     (projection, light): (&Projection, &FlatLight),
     faces: &mut Faces,
     chart: &ColumnChart,
     (width, height, depth): (f64, f64, f64),
 ) {
+    let walls = walls_of(projection, chart, (width, height, depth));
+    let widest = (chart.gridlines.iter().chain(&chart.vertical_gridlines))
+        .map(|line| line.width)
+        .max();
+    let (over, under): (Vec<&Wall>, Vec<&Wall>) =
+        (walls.iter()).partition(|wall| wall.look.border.map(|(width, _)| width) > widest);
+    push_walls((projection, light), faces, &walls);
+    for wall in under {
+        push_wall_edges(projection, faces, wall, &wall.outer);
+    }
+    push_gridlines(projection, faces, chart, (width, height, depth));
+    for wall in over {
+        push_wall_edges(projection, faces, wall, &wall.outer);
+    }
+}
+
+/// Paints the gridlines on the side wall and the back wall, and those on the floor and the back
+/// wall of lying bars.
+fn push_gridlines(
+    projection: &Projection,
+    faces: &mut Faces,
+    chart: &ColumnChart,
+    (width, height, depth): (f64, f64, f64),
+) {
+    for line in &chart.gridlines {
+        let up = pixels(line.height);
+        let half = projection.scale.1 * pixels(line.width) / 2.0;
+        let back_left = projection.project((0.0, up, depth));
+        let back_right = projection.project((width, up, depth));
+        let front_left = projection.project((0.0, up, 0.0));
+        faces.line((front_left, back_left), half, line.color);
+        faces.line((back_left, back_right), half, line.color);
+    }
+    for line in &chart.vertical_gridlines {
+        let across = pixels(line.height);
+        let half = projection.scale.0 * pixels(line.width) / 2.0;
+        let front_bottom = projection.project((across, 0.0, 0.0));
+        let back_bottom = projection.project((across, 0.0, depth));
+        let back_top = projection.project((across, height, depth));
+        faces.line((front_bottom, back_bottom), half, line.color);
+        faces.line((back_bottom, back_top), half, line.color);
+    }
+}
+
+/// An edge in the picture, from its start to its end.
+type Edge = ((f64, f64), (f64, f64));
+
+/// A wall or the floor in the picture: how it looks, the direction it faces, its corners, its
+/// edges in the inner corner of the walls and its other edges.
+struct Wall {
+    look: crate::WallSurface,
+    normal: Vector,
+    corners: [(f64, f64); 4],
+    inner: Vec<Edge>,
+    outer: Vec<Edge>,
+}
+
+/// The back wall, the side wall and the floor of `chart`, in the order in which they are painted.
+fn walls_of(
+    projection: &Projection,
+    chart: &ColumnChart,
+    (width, height, depth): (f64, f64, f64),
+) -> [Wall; 3] {
     let at = |across, up, z| projection.project((across, up, z));
     let [floor, side, back] = chart.walls;
-    let surfaces = [
-        (
-            back,
-            FRONT,
-            [
-                at(0.0, 0.0, depth),
-                at(width, 0.0, depth),
-                at(width, height, depth),
-                at(0.0, height, depth),
-            ],
-        ),
-        (
-            side,
-            SIDE,
-            [
-                at(0.0, 0.0, 0.0),
-                at(0.0, 0.0, depth),
-                at(0.0, height, depth),
-                at(0.0, height, 0.0),
-            ],
-        ),
-        (
-            floor,
-            TOP,
-            [
-                at(0.0, 0.0, 0.0),
-                at(width, 0.0, 0.0),
-                at(width, 0.0, depth),
-                at(0.0, 0.0, depth),
-            ],
-        ),
+    let back_corners = [
+        at(0.0, 0.0, depth),
+        at(width, 0.0, depth),
+        at(width, height, depth),
+        at(0.0, height, depth),
     ];
-    for (surface, normal, [c0, c1, c2, c3]) in surfaces {
-        if let Some(fill) = surface.fill {
-            faces.quad([c0, c1, c2, c3], light.face(normal, fill));
+    let side_corners = [
+        at(0.0, 0.0, depth),
+        at(0.0, 0.0, 0.0),
+        at(0.0, height, 0.0),
+        at(0.0, height, depth),
+    ];
+    let floor_corners = [
+        at(0.0, 0.0, 0.0),
+        at(width, 0.0, 0.0),
+        at(width, 0.0, depth),
+        at(0.0, 0.0, depth),
+    ];
+    // The back wall and the side wall end and start at the inner corner, where they meet.
+    let wall = |look, normal, corners: [(f64, f64); 4], meets: bool| {
+        let next = corners.into_iter().cycle().skip(1);
+        let mut outer: Vec<Edge> = corners.into_iter().zip(next).collect();
+        let inner = if meets {
+            outer.pop().into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        Wall {
+            look,
+            normal,
+            corners,
+            inner,
+            outer,
         }
-        if let Some((stroke_w, color)) = surface.border {
-            let half = projection.scale.1 * pixels(stroke_w) / 2.0;
-            for edge in [(c0, c1), (c1, c2), (c2, c3), (c3, c0)] {
-                faces.line(edge, half, color);
-            }
+    };
+    [
+        wall(back, FRONT, back_corners, true),
+        wall(side, SIDE, side_corners, true),
+        wall(floor, TOP, floor_corners, false),
+    ]
+}
+
+/// Paints the fills of `walls`, each in the light of the face that the wall faces like: the back
+/// wall a front's, the side wall a right side's and the floor a top's, and their outline in the
+/// inner corner, which the gridlines cross.
+fn push_walls(
+    (projection, light): (&Projection, &FlatLight),
+    faces: &mut Faces,
+    walls: &[Wall; 3],
+) {
+    for wall in walls {
+        if let Some(fill) = wall.look.fill {
+            faces.quad(wall.corners, light.face(wall.normal, fill));
+        }
+        push_wall_edges(projection, faces, wall, &wall.inner);
+    }
+}
+
+/// Paints the outline of `wall` along its edges `edges`.
+fn push_wall_edges(projection: &Projection, faces: &mut Faces, wall: &Wall, edges: &[Edge]) {
+    if let Some((width, color)) = wall.look.border {
+        let half = projection.scale.1 * pixels(width) / 2.0;
+        for ends in edges {
+            faces.line(*ends, half, color);
         }
     }
 }
@@ -483,6 +552,64 @@ fn push_column(
             ],
             front_color,
         );
+    }
+}
+
+/// Paints the outline of the box `column` along the edges of its front, top and right side, or of
+/// its top alone when it has no height, over its faces and what stands behind it.
+///
+/// The line is a round rod along the edge. Beside the back edges of the top and of the right side
+/// the face hides the rod but for the part that stands out of it, as wide as the rod's radius
+/// times the sine of the view's tilt or turn.
+fn push_outline(projection: &Projection, faces: &mut Faces, column: &crate::Column) {
+    let Some((width, color)) = column.outline.filter(|_| column.shape == ColumnShape::Box) else {
+        return;
+    };
+    let half = f64::midpoint(projection.scale.0, projection.scale.1) * pixels(width) / 2.0;
+    let (left, right) = (pixels(column.left), pixels(column.right));
+    let (front, back) = (pixels(column.front), pixels(column.back));
+    let bottom = pixels(column.bottom);
+    let top = bottom + pixels(column.height);
+    let [near_left, near_right] =
+        [left, right].map(|across| projection.project((across, top, front)));
+    let [far_left, far_right] = [left, right].map(|across| projection.project((across, top, back)));
+    let (sin_turn, sin_tilt) = projection.depth_step;
+    let mut edges = vec![
+        (near_left, near_right),
+        (near_left, far_left),
+        (near_right, far_right),
+    ];
+    // The far edges as rectangles: across from the first to the second of a pair, then down.
+    let mut far = vec![(
+        (far_left.0 - half, far_right.0 + half),
+        (far_left.1 - half, far_left.1 + half * sin_tilt),
+    )];
+    if top > bottom {
+        let [foot_left, foot_right] =
+            [left, right].map(|across| projection.project((across, bottom, front)));
+        let foot_far = projection.project((right, bottom, back));
+        edges.extend([
+            (near_left, foot_left),
+            (near_right, foot_right),
+            (foot_left, foot_right),
+            (foot_right, foot_far),
+        ]);
+        far.push((
+            (far_right.0 - half * sin_turn, far_right.0 + half),
+            (far_right.1 - half, foot_far.1 + half),
+        ));
+    }
+    for (across, down) in far {
+        let corners = [
+            (across.0, down.0),
+            (across.1, down.0),
+            (across.1, down.1),
+            (across.0, down.1),
+        ];
+        faces.quad(corners, color);
+    }
+    for ends in edges {
+        faces.line(ends, half, color);
     }
 }
 

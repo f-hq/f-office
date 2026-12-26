@@ -810,12 +810,12 @@ pub const CHART_COLUMN_3D_CATEGORY_DROP: Length = emus(1_524);
 /// - status: measured
 pub const CHART_COLUMN_3D_LINE_TONE: (i64, i64) = (991, 1_000);
 
-/// The width of a gridline on the walls of a 3-D column chart's figure, before its scale, over
-/// the gridline's own width: a numerator and a denominator.
+/// The least width of a line in a 3-D chart's figure, before its scale: a gridline or an outline
+/// of a wall or of a column. A wider line has its own width.
 ///
-/// - unit: share
+/// - unit: points
 /// - status: measured
-pub const CHART_COLUMN_3D_LINE_WIDTH: (i64, i64) = (4, 3);
+pub const CHART_COLUMN_3D_LEAST_LINE: Length = points(1);
 
 /// The pixels of the picture of a shape's outer shadow for each inch of the picture, across and
 /// down, without a blur; a blurred shadow's picture has the largest whole part of them at which
