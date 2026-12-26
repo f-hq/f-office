@@ -1762,8 +1762,9 @@ fn round_capped_compound_dashed_shape_uses_shared_caps() {
         .commands
         .iter()
         .filter_map(|cmd| match *cmd {
-            PathCommand::MoveTo(pt) | PathCommand::LineTo(pt) => Some(pt.y.units()),
-            PathCommand::CubicTo(_, _, pt) => Some(pt.y.units()),
+            PathCommand::MoveTo(pt) | PathCommand::LineTo(pt) | PathCommand::CubicTo(_, _, pt) => {
+                Some(pt.y.units())
+            }
             _ => None,
         })
         .collect();
