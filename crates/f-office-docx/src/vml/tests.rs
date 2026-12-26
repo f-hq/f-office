@@ -1692,7 +1692,7 @@ fn reads_inline_single_line_and_unfit_text_paths() {
         )
     );
     let default_sz = parse_inline(
-        r##"<v:shape style="width:280pt;height:60pt" coordsize="21600,21600" path="m0,10800l21600,10800e"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial" string="DEF"/></v:shape>"##,
+        r#"<v:shape style="width:280pt;height:60pt" coordsize="21600,21600" path="m0,10800l21600,10800e"><v:path textpathok="t"/><v:textpath on="t" style="font-family:Arial" string="DEF"/></v:shape>"#,
     )
     .unwrap();
     assert_eq!(

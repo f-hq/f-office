@@ -300,11 +300,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         drawn: (drawn_width, drawn_height),
         room: (width, height),
     } = reader.vml_sizes().inline((width, height), size_kind);
-    let (look, text_path) = if rule {
-        (Some(look(reader, shape, (drawn_width, drawn_height))), None)
-    } else {
-        drawn(reader, shape, style, (drawn_width, drawn_height))
-    };
+    let (look, text_path) = inline_drawn(reader, shape, style, rule, (drawn_width, drawn_height));
     let mut floating = Floating {
         width: drawn_width,
         height: drawn_height,
@@ -804,6 +800,20 @@ fn apply_floating_rotation(
 
 /// What a shape `shape` without a picture draws: its text ([`text_path::text_path`]) in place
 /// of a shape where the target reads text paths, or else its shape's look.
+fn inline_drawn(
+    reader: &mut PartReader,
+    shape: NodeId,
+    style: &Style,
+    rule: bool,
+    box_size: (Length, Length),
+) -> (Option<ShapeLook>, Option<TextPath>) {
+    if rule {
+        (Some(look(reader, shape, box_size)), None)
+    } else {
+        drawn(reader, shape, style, box_size)
+    }
+}
+
 fn drawn(
     reader: &mut PartReader,
     shape: NodeId,

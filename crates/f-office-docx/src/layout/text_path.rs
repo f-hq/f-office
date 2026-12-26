@@ -975,12 +975,31 @@ mod tests {
                 rotation: 0,
                 font_size: Length::from_points(20),
             };
-            // Frame is x=[100, 500] (w=400), y=[200, 300] (h=100, mid=250).
-            // Two squares of advance 500 each at 20pt/1000upm = 20pt wide, 20pt tall.
-            in_points(bounds(&filled(&[squares(2)], frame(), fill)))
+            let pts: Vec<(i64, i64)> = points(&filled(&[squares(2)], frame(), fill))
+                .into_iter()
+                .flatten()
+                .collect();
+            let (xs, ys): (Vec<_>, Vec<_>) = pts.into_iter().unzip();
+            [
+                *xs.iter().min().unwrap(),
+                *ys.iter().min().unwrap(),
+                *xs.iter().max().unwrap(),
+                *ys.iter().max().unwrap(),
+            ]
         };
-        assert_eq!(box_at(TextPathAlign::Center), [290, 240, 310, 260]);
-        assert_eq!(box_at(TextPathAlign::Left), [100, 240, 120, 260]);
-        assert_eq!(box_at(TextPathAlign::Right), [480, 240, 500, 260]);
+        // Frame x=[100,500], y=[200,300] (rail y=250). At 20pt/1000upm (0.02pt/u),
+        // total advance 400u = 8pt (ink 300u = 6pt), baseline = 250 + 6 = 256pt.
+        assert_eq!(
+            box_at(TextPathAlign::Center),
+            [29_600, 25_400, 30_200, 25_600]
+        );
+        assert_eq!(
+            box_at(TextPathAlign::Left),
+            [10_000, 25_400, 10_600, 25_600]
+        );
+        assert_eq!(
+            box_at(TextPathAlign::Right),
+            [49_200, 25_400, 49_800, 25_600]
+        );
     }
 }
