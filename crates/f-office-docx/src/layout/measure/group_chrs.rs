@@ -261,16 +261,13 @@ mod tests {
                     }
                 },
                 |layout, pieces| {
-                    pieces
-                        .iter()
-                        .filter_map(|piece| match piece {
-                            Piece::Glyph(glyph) if glyph.ch == '\u{23DE}' => {
-                                let face = layout.shaper.faces().get(glyph.face)?;
-                                Some((face.rise, face.math.shift_rest))
-                            }
-                            _ => None,
-                        })
-                        .next()
+                    pieces.iter().find_map(|piece| match piece {
+                        Piece::Glyph(glyph) if glyph.ch == '\u{23DE}' => {
+                            let face = layout.shaper.faces().get(glyph.face)?;
+                            Some((face.rise, face.math.shift_rest))
+                        }
+                        _ => None,
+                    })
                 },
             )
         };
