@@ -6200,10 +6200,14 @@ impl<'a> Shaper<'a> {
                         .whole_dot_math_axis_shift(base, (i64::from(low), i64::from(high)), em)
                         .unwrap_or(Length::ZERO);
                     let box_edge = if upper { box_high } else { box_low };
-                    let gap_size = self.settings.math_shift_size(base);
+                    let pixels = self.settings.dot.count(
+                        self.settings.math_shift_size(base),
+                        crate::grid::Rounding::HalfUp,
+                    );
                     let drawn_gap = self
                         .settings
-                        .math_drawn_step((gap_size * i64::from(gap)).div_round(em));
+                        .dot
+                        .dots(f_office_units::div_round(i64::from(gap) * pixels, em));
                     axis_shift + box_edge + drawn_gap
                 },
             );

@@ -189,21 +189,24 @@ fn move_limit(
     let Some(part) = pieces.get_mut(range) else {
         return;
     };
-    let Some((current, rest)) = part.iter().find_map(|piece| match piece {
-        Piece::Glyph(glyph) if !glyph.part => shaper
-            .faces()
-            .get(glyph.face)
-            .map(|face| (device.shift_dots(face.rise), face.math.shift_rest)),
+    let Some((current, rest, lift)) = part.iter().find_map(|piece| match piece {
+        Piece::Glyph(glyph) if !glyph.part => shaper.faces().get(glyph.face).map(|face| {
+            (
+                device.shift_dots(face.rise),
+                face.math.shift_rest,
+                face.math.drawn_lift,
+            )
+        }),
         _ => None,
     }) else {
         return;
     };
     // The glyphs move by whole dots; the limit's exact place goes to the target or keeps its
-    // rest as the device says.
+    // rest as the device says. Reset any ungrown drawn_lift computed before the operator grew.
     let by = device.shift_dots(target) - current;
     let exact = target - (current + rest);
     let kept = device.grown_limit_rest(rest, (by, exact));
-    gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, Length::ZERO));
+    gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, -lift));
 }
 
 /// Recomputes the horizontal shifts of stacked limits beside a grown operator using its italic
@@ -428,5 +431,40 @@ mod tests {
         assert_eq!(pos[0], (2, pt(2))); // sup at 2
         assert_eq!(pos[1], (4, pt(0))); // op at 0
         assert_eq!(pos[2], (8, pt(10))); // total width 10
+    }
+
+    #[test]
+    fn clear_upper_limit_descender_lifts_limit_to_its_own_baseline_target() {
+        use crate::layout::testing::FakeMath;
+        use crate::ns::{M, W};
+
+        // In FakeMath, a fraction numerator sits above the limit baseline while the denominator
+        // drops below it. Anchoring descender clearing to the limit's own baseline lifts the
+        // limit so the denominator's bottom clears the target, not the raised numerator's baseline.
+        let xml_num = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/><m:grow m:val="1"/><m:subHide m:val="1"/><m:supHide m:val="0"/></m:naryPr><m:sub/><m:sup><m:r><m:t>i</m:t></m:r></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:hdr>"#
+        );
+        let xml_frac = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMathPara><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/><m:grow m:val="1"/><m:subHide m:val="1"/><m:supHide m:val="0"/></m:naryPr><m:sub/><m:sup><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:sup><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></m:oMathPara></w:p></w:hdr>"#
+        );
+        let glyph_rise = |xml: &str, target: char| {
+            super::super::tests::measured(xml, &FakeMath, Clone::clone, |layout, pieces| {
+                pieces
+                    .iter()
+                    .find_map(|piece| match piece {
+                        Piece::Glyph(g) if g.ch == target => {
+                            let f = layout.shaper.faces().get(g.face)?;
+                            Some(f.rise)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+        };
+        let plain_sup = glyph_rise(&xml_num, 'i');
+        let frac_den = glyph_rise(&xml_frac, 'b');
+        let frac_num = glyph_rise(&xml_frac, 'a');
+        assert_eq!(frac_den, plain_sup, "denominator bottom clears limit target");
+        assert!(frac_num > frac_den, "numerator remains above denominator");
     }
 }

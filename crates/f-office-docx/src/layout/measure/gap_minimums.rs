@@ -504,7 +504,7 @@ pub(super) fn move_part_exactly(
     (by, exact, change): (Length, Length, Length),
 ) {
     let rest = exact - by;
-    if by == Length::ZERO && rest == Length::ZERO {
+    if by == Length::ZERO && rest == Length::ZERO && change == Length::ZERO {
         return;
     }
     let mut faces = HashMap::new();
