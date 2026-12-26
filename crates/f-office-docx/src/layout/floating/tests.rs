@@ -4243,7 +4243,7 @@ fn group_clip_bottom(page: &f_office_paint::Page) -> Option<i64> {
 }
 
 #[test]
-fn autofit_preset_shape_places_and_clips_at_fitted_height() {
+fn autofit_roundrect_places_at_fitted_height() {
     let run_box = run_autofit_preset_box;
 
     // One-pass sizing: identical 6 lines starting from h=100 pt produce a taller box and a
@@ -4261,8 +4261,15 @@ fn autofit_preset_shape_places_and_clips_at_fitted_height() {
 
     // Shrinking roundRect (220 pt -> fitted height < 144 pt) pulls text left vs the 144 pt control.
     let (h_shr, x_shr, _, _, _) = run_box("roundRect", 360, 220, 2, true);
-    assert!(h_shr < h_ctrl, "h_shr={h_shr:?} h_ctrl={h_ctrl:?}");
-    assert!(x_shr < x_ctrl, "x_shr={x_shr} x_ctrl={x_ctrl}");
+    assert!(
+        h_shr < h_ctrl && x_shr < x_ctrl,
+        "h_shr={h_shr:?} h_ctrl={h_ctrl:?} x_shr={x_shr} x_ctrl={x_ctrl}"
+    );
+}
+
+#[test]
+fn autofit_ellipse_grows_top_and_clips_at_fitted_height() {
+    let run_box = run_autofit_preset_box;
 
     // Growing ellipse keeps its horizontal inset (depends only on width), grows its vertical
     // inset with the fitted height, and clips past its post-autofit bottom inset so the last
@@ -4270,15 +4277,12 @@ fn autofit_preset_shape_places_and_clips_at_fitted_height() {
     let (h_ell_ctrl, x_ell_ctrl, y_ell_ctrl, _, _) = run_box("ellipse", 320, 80, 1, false);
     let (h_ell_grow, x_ell_grow, y_ell_grow, last_ell_y, clip_ell_bottom) =
         run_box("ellipse", 320, 80, 6, true);
-    assert!(h_ell_grow > h_ell_ctrl);
-    assert_eq!(x_ell_grow, x_ell_ctrl);
-    assert!(
-        y_ell_grow > y_ell_ctrl,
-        "y_ell_grow={y_ell_grow} y_ell_ctrl={y_ell_ctrl}"
-    );
     let clip_ell_bottom = clip_ell_bottom.expect("ellipse text clip group");
     assert!(
-        last_ell_y > clip_ell_bottom,
-        "last_ell_y={last_ell_y} clip_ell_bottom={clip_ell_bottom}"
+        h_ell_grow > h_ell_ctrl
+            && x_ell_grow == x_ell_ctrl
+            && y_ell_grow > y_ell_ctrl
+            && last_ell_y > clip_ell_bottom,
+        "h={h_ell_grow:?}/{h_ell_ctrl:?} x={x_ell_grow}/{x_ell_ctrl} y={y_ell_grow}/{y_ell_ctrl} last={last_ell_y} clip={clip_ell_bottom}"
     );
 }
