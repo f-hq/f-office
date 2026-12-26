@@ -1,6 +1,8 @@
 //! Floating drawings (`wp:anchor`) that hold a text box (`wps:txbx`), a picture, or a drawing
 //! group (`wpg:wgp`) of them.
 
+use std::rc::Rc;
+
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
 use f_office_units::{Edges, Length, lowest_terms};
 use f_office_vml::shape_type::{COORDINATES, TextRect};
@@ -10,6 +12,7 @@ use f_office_xml::{Document, NodeId};
 
 use crate::body::{Block, read_story};
 use crate::ns::{self, A, C, CX, DGM, MC, PIC, W14, WP, WP14, WPC, WPG, WPS};
+use crate::numbering::ListCounters;
 use crate::picture::{BLIP_IMAGE, Picture, embedded_image};
 use crate::props::Align;
 use crate::reader::PartReader;
@@ -293,6 +296,9 @@ pub struct Floating {
     pub relative_height: Option<(PageArea, i64)>,
     /// The content of a text box.
     pub blocks: Vec<Block>,
+    /// The list counters with which the text box starts (`crate::box_lists`), or `None` in a
+    /// story whose boxes go on from the counters of their flow.
+    pub(crate) list_start: Option<Rc<ListCounters>>,
     /// The color of the text box's text whose own color is automatic or missing: the font
     /// color of the shape's style (`a:fontRef`), `None` when it gives none.
     pub text_color: Option<[u8; 3]>,
@@ -506,6 +512,7 @@ impl Floating {
             relative_width: None,
             relative_height: None,
             blocks: Vec::new(),
+            list_start: None,
             text_color: None,
             picture: None,
             wrap: None,

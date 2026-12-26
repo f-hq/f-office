@@ -10,6 +10,7 @@ mod authors;
 pub mod blank;
 mod block_formats;
 mod body;
+mod box_lists;
 mod buffers;
 mod cascade;
 mod character_class;
@@ -1058,15 +1059,13 @@ impl ParsedDocx {
             .body
             .place_pages(reader, loaded.settings.gutter_at_top);
         warn_of_upright_sections(upright_sections, &main, reading.warnings);
-        attach_parts(
-            package,
-            &image_loader,
+        finish_body(
+            (package, &image_loader, &loaded.theme),
             (&main, relationships),
-            &loaded.theme,
-            &mut [&mut loaded.body.blocks],
+            (&loaded.numbering, &loaded.styles),
+            &mut loaded.body.blocks,
             &mut reading,
         );
-        mark_buffers(&mut loaded.body.blocks, reader, relationships);
         let sections = build_story_sections(
             package,
             &image_loader,
@@ -1149,6 +1148,7 @@ fn build_story_sections(
     )
     .with_math_display(loaded.settings.math_display)
     .with_authors(authors)
+    .with_box_lists(&loaded.numbering)
     .with_trees(std::mem::take(&mut reading.trees))
     .with_metafiles(metafiles);
     build_sections(
@@ -1843,6 +1843,28 @@ fn with_buffer_counting(
     });
 }
 
+/// Gives the drawings of the body's `blocks` their parts ([`attach_parts`]), marks its text buffers
+/// ([`mark_buffers`]) and counts the lists of `numbering` through its text boxes ([`box_lists`]).
+fn finish_body(
+    (package, image_loader, theme): (&Package, &Arc<PackageImageLoader>, &Theme),
+    (main, relationships): (&str, &[Relationship]),
+    (numbering, styles): (&Numbering, &Styles),
+    blocks: &mut [Block],
+    reading: &mut Reading<'_>,
+) {
+    let settings = reading.settings;
+    attach_parts(
+        package,
+        image_loader,
+        (main, relationships),
+        theme,
+        &mut [blocks],
+        reading,
+    );
+    mark_buffers(blocks, settings, relationships);
+    box_lists::BoxLists::of(numbering).count(blocks, styles);
+}
+
 /// Marks the runs of the body's `blocks` (and its text boxes) that start a text buffer, counting
 /// the fields and hyperlinks, and the comments' references, as the reader's `settings` say, with
 /// the addresses of the body part's `relationships`: a hyperlink's address is the URI of an
@@ -2372,6 +2394,9 @@ struct StoryParts<'p> {
     read: HashMap<String, Option<PartStory>>,
     /// The fill of Word's shared header/footer story 512-character buffer.
     header_footer_filled: usize,
+    /// The count of the lists through the text boxes of the headers and footers, which is one
+    /// for all their parts.
+    box_lists: Option<box_lists::BoxLists>,
     /// The markup colors of the document's authors.
     authors: Option<&'p authors::AuthorPalette>,
     /// The trees of the headers and the footers that the author order parsed, which the story
@@ -2406,6 +2431,7 @@ impl<'p> StoryParts<'p> {
             ids,
             read: HashMap::new(),
             header_footer_filled: buffers::header_footer_first_fill(),
+            box_lists: None,
             authors: None,
             trees: parts::PartTrees::default(),
             metafiles: None,
@@ -2421,6 +2447,12 @@ impl<'p> StoryParts<'p> {
     /// The story reader with the markup colors of the document's authors.
     const fn with_authors(mut self, authors: &'p authors::AuthorPalette) -> Self {
         self.authors = Some(authors);
+        self
+    }
+
+    /// Counts the lists of the text boxes with the definitions of `numbering`.
+    fn with_box_lists(mut self, numbering: &Numbering) -> Self {
+        self.box_lists = Some(box_lists::BoxLists::of(numbering));
         self
     }
 
@@ -2548,6 +2580,9 @@ impl<'p> StoryParts<'p> {
                 self.settings,
                 own,
             );
+            if let Some(lists) = &mut self.box_lists {
+                lists.count(paragraphs, self.styles);
+            }
         }
         Ok(story)
     }

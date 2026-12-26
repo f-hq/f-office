@@ -304,6 +304,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         width: drawn_width,
         height: drawn_height,
         look: Some(look(reader, shape, (drawn_width, drawn_height))),
+        written_in: DrawingMarkup::Vml,
         ..Floating::in_part(reader.part())
     };
     let flip = reader

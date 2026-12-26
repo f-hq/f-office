@@ -1030,7 +1030,15 @@ impl<'a> Layout<'a> {
         section.top = top;
         section.height = ENDLESS_STORY_HEIGHT;
         section.bottom = Length::ZERO;
-        // A story goes on from the counters of the lists of the flow that holds it.
+        // A story goes on from the counters of the lists of the flow that holds it, but for a
+        // text box, whose lists count through the boxes in the order of the text.
+        let counters = match &story.kind {
+            StoryKind::TextBox {
+                list_start: Some(start),
+                ..
+            } => counters.with_lists_of(start),
+            _ => counters,
+        };
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,

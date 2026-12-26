@@ -1256,6 +1256,9 @@ enum StoryKind {
         /// Whether this text box does not wrap (`wrap="none"` / `mso-wrap-style:none`), keeping
         /// an overflowing word at line start whole instead of splitting it character by character.
         fits_width: bool,
+        /// The list counters with which the box starts, or `None` to go on from its flow's
+        /// ([`crate::floating::Floating::list_start`]).
+        list_start: Option<Rc<crate::numbering::ListCounters>>,
     },
     /// The text of a comment balloon.
     Balloon,

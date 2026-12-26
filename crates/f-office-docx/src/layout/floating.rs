@@ -1088,6 +1088,7 @@ impl Layout<'_> {
                 inside,
                 in_group,
                 fits_width: drawing.fits_width,
+                list_start: drawing.list_start.clone(),
             },
             numbers: self.inner_numbers(),
         }

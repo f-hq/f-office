@@ -8,7 +8,9 @@ use std::ops::RangeInclusive;
 use f_office_fonts::FontDb;
 use f_office_paint::Page;
 
-use super::{DirtyBlocks, EditableLayoutEngine, IncrementalEditUpdate, tail};
+use super::{
+    DirtyBlocks, EditableLayoutEngine, IncrementalEditUpdate, MovedBlocks, first_dirty, tail,
+};
 use crate::body::{Block, Paragraph};
 use crate::layout::{
     CellItems, CellSlot, CheckpointDisabled, EarlierPass, FastPathBailout, FlowPlace, Moved,
@@ -297,7 +299,7 @@ impl EditableLayoutEngine {
         let (first_dirty, dirty) = match change {
             TableChange::Rows(changed) => self.rows_dirty(block_idx, changed, moved, (fonts, art)),
             TableChange::Nothing | TableChange::Table => (
-                FlowPlace::start(block_idx),
+                first_dirty(block_idx, moved),
                 DirtyBlocks::of_splice(block_idx, (1, 0), moved, 0),
             ),
         };
@@ -411,13 +413,13 @@ impl EditableLayoutEngine {
 
     /// Lays out the cell of `edit` alone, in the table that took the place of body block
     /// `block_idx`, and puts its items and lines in the place of those of the cell before the
-    /// edit, unless the edit `moved` the text buffer marks of the blocks after the table;
+    /// edit, unless the edit changed other blocks too (`moved`);
     /// else why it does not.
     fn lay_out_cell_edit(
         &mut self,
         block_idx: usize,
         edit: CellEdit,
-        moved: Option<usize>,
+        moved: Option<MovedBlocks>,
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> Result<IncrementalEditUpdate, FastPathBailout> {
         if moved.is_some() {
@@ -495,13 +497,13 @@ impl EditableLayoutEngine {
     }
 
     /// The place from which the layout of an edit of the content of the cells of rows
-    /// `changed` of body table `block_idx` goes on, and what the edit changed, with the last
-    /// block whose text buffer marks the edit moved (`moved`).
+    /// `changed` of body table `block_idx` goes on, and what the edit changed, with the
+    /// other blocks that it changed (`moved`).
     fn rows_dirty(
         &mut self,
         block_idx: usize,
         changed: &RangeInclusive<usize>,
-        moved: Option<usize>,
+        moved: Option<MovedBlocks>,
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> (FlowPlace, DirtyBlocks) {
         let (first, last) = (*changed.start(), *changed.end());
@@ -516,10 +518,15 @@ impl EditableLayoutEngine {
         } else {
             (FlowPlace::start(block_idx), FlowPlace::through(block_idx))
         };
-        let moved_through = moved.map(FlowPlace::through);
+        let (first_dirty, last_dirty) = moved.map_or((first_dirty, last_dirty), |moved| {
+            (
+                first_dirty.min(FlowPlace::start(moved.first)),
+                last_dirty.max(FlowPlace::through(moved.last)),
+            )
+        });
         let dirty = DirtyBlocks {
             same_paragraphs_from: FlowPlace::before_row(block_idx, last.saturating_add(1)),
-            last_dirty: moved_through.map_or(last_dirty, |m| m.max(last_dirty)),
+            last_dirty,
             block_delta: 0,
         };
         (first_dirty, dirty)

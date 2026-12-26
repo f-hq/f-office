@@ -343,6 +343,112 @@ fn a_reflow_numbers_the_text_boxes_of_its_pages_as_a_whole_layout() {
     );
 }
 
+/// A list of one level with the labels `1.`, `2.` and so on, as the list 1.
+const LIST: &str = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
+
+/// An item of [`LIST`] that holds `text`.
+fn list_item(text: &str) -> String {
+    let properties = r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#;
+    para(text).replacen("<w:p>", &format!("<w:p>{properties}"), 1)
+}
+
+/// An item of [`LIST`] with a text box of `items`, anchored to the page `top` EMUs down.
+fn item_with_box(top: u32, items: &[&str]) -> String {
+    let story: String = items.iter().map(|text| list_item(text)).collect();
+    text_box_paragraph(top, "BOX")
+        .replacen(&para("BOX"), &story, 1)
+        .replacen(
+            "<w:p>",
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+            1,
+        )
+}
+
+/// A document of `body` with [`LIST`].
+fn listed(body: &str) -> Vec<u8> {
+    docx(body)
+        .plain_styles()
+        .word_part("num", "numbering", "numbering.xml", "numbering", LIST)
+        .zip()
+        .unwrap()
+}
+
+/// Adds the labels of [`LIST`] among `items` to `found`, each with its place down the page.
+fn push_labels(items: &[f_office_paint::Item], found: &mut Vec<(f_office_units::Length, String)>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => {
+                let digits = run.text.strip_suffix('.');
+                if digits.is_some_and(|digits| digits.parse::<u32>().is_ok()) {
+                    found.extend(run.glyphs.first().map(|glyph| (glyph.y, run.text.clone())));
+                }
+            }
+            f_office_paint::Item::Group(group) => push_labels(&group.items, found),
+            _ => {}
+        }
+    }
+}
+
+/// The labels of [`LIST`] on the first page of `engine`, in their order down the page.
+fn labels(engine: &EditableLayoutEngine) -> Vec<String> {
+    let mut found = Vec::new();
+    push_labels(engine.pages()[0].items(), &mut found);
+    found.sort();
+    found.into_iter().map(|(_, text)| text).collect()
+}
+
+/// The lists of the text boxes count through all boxes in the order of the text, apart from the
+/// body, and an item more in one box moves the numbers of the box after it.
+#[test]
+fn an_edit_of_a_text_box_numbers_the_later_boxes_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    // The later box stands above the first one, below the items of the body.
+    let first = |items: &[&str]| item_with_box(6_858_000, items);
+    let body = |first: &str| {
+        format!(
+            "{first}{}{}",
+            list_item("two"),
+            item_with_box(4_572_000, &["c"])
+        )
+    };
+    let before = listed(&body(&first(&["a", "b"])));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "3.", "3.", "1.", "2."]);
+
+    let edited = first(&["a", "b", "more"]);
+    engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "3.", "4.", "1.", "2.", "3."]);
+    assert_matches_layout_of(&engine, &listed(&body(&edited)), &fonts, &art);
+}
+
+/// The boxes of the older markup count before the others, so an item more in one of them moves
+/// the numbers of a box that the text anchors before it.
+#[test]
+fn an_edit_of_an_older_text_box_numbers_the_boxes_before_it_again() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let older = |items: &[&str]| {
+        let story: String = items.iter().map(|text| list_item(text)).collect();
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="position:absolute;margin-left:300pt;margin-top:540pt;width:100pt;height:80pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page"><v:textbox><w:txbxContent>{story}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    let body = |last: &str| format!("{}{last}", item_with_box(4_572_000, &["c"]));
+    let before = listed(&body(&older(&["a"])));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert_eq!(labels(&engine), ["1.", "2.", "1."]);
+
+    let edited = older(&["a", "b"]);
+    engine.update_paragraph(1, &edited, (&fonts, &art)).unwrap();
+    assert_eq!(labels(&engine), ["1.", "3.", "1.", "2."]);
+    assert_matches_layout_of(&engine, &listed(&body(&edited)), &fonts, &art);
+}
+
 /// A Letter page whose section has a title page: its first page shows the header `h2`, and the
 /// later pages the header `h1`, as the inside of a section's `w:sectPr`.
 const TITLE_PAGE: &str = concat!(
