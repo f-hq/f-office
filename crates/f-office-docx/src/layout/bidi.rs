@@ -670,7 +670,9 @@ pub(in crate::layout) fn starts_with_rtl_letter(line: &Line) -> bool {
 /// a `w:rtl` run.
 pub(in crate::layout) fn ends_with_rtl_en_separator(line: &Line) -> bool {
     line.placed.iter().rev().find_map(|p| match p.piece {
-        Piece::Glyph(g) => Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::ES),
+        Piece::Glyph(g) => {
+            Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::ES)
+        }
         Piece::Tab(_)
         | Piece::LabelTab(_)
         | Piece::PositionTab(..)
@@ -684,7 +686,9 @@ pub(in crate::layout) fn ends_with_rtl_en_separator(line: &Line) -> bool {
 /// Whether the first visible piece of `line` is a European digit (`EN`) inside a `w:rtl` run.
 pub(in crate::layout) fn starts_with_rtl_en(line: &Line) -> bool {
     line.placed.iter().find_map(|p| match p.piece {
-        Piece::Glyph(g) => Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::EN),
+        Piece::Glyph(g) => {
+            Some(run_rtl(&p.piece) == Some(true) && bidi_class(g.ch) == BidiClass::EN)
+        }
         Piece::Tab(_)
         | Piece::LabelTab(_)
         | Piece::PositionTab(..)

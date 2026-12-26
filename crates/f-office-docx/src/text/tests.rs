@@ -2435,7 +2435,10 @@ fn draws_rtl_digits_after_strong_ltr_letter_with_complex_script_font() {
     assert_eq!(drawn("Word 2026 123"), [1; 13]);
     assert_eq!(drawn("Word 4.7"), [1; 8]);
     // A subsequent Hebrew letter resets to `w:ascii` (0) for following digits.
-    assert_eq!(drawn("Word 2026 \u{05D0} 123"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0]);
+    assert_eq!(
+        drawn("Word 2026 \u{05D0} 123"),
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0]
+    );
     // Digits before a Latin letter keep `w:ascii` (0).
     assert_eq!(drawn("2026 Word"), [0, 0, 0, 0, 1, 1, 1, 1, 1]);
 }
