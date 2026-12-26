@@ -118,6 +118,7 @@ fn end(
     let measured = RadicalElement {
         extent: with_radical_boxes(shaper, Place::Drawn(&device), element, bars),
         box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element, bars),
+        exact: with_radical_boxes(shaper, Place::ExactBox, element, bars),
     };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;

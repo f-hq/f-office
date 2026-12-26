@@ -246,6 +246,7 @@ pub(super) enum Place<'a> {
     DrawnDots(&'a Device),
     BarBase(&'a Device),
     Exact,
+    ExactBox,
 }
 
 /// The lowest and the highest point of the ink of the glyphs and the drawn bars over or under
@@ -409,18 +410,27 @@ fn glyph_extent(
     let bounds = match place {
         Place::BarBase(_) => shaper.bar_ink(glyph)?,
         Place::DrawnDots(_) => {
-            if shaper
-                .faces()
-                .get(glyph.face)
-                .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
-            {
+            if is_drawn_own(shaper, glyph.face) {
                 return None;
             }
             shaper.ink_dots(glyph)?
         }
+        Place::ExactBox => {
+            if is_drawn_own(shaper, glyph.face) {
+                return None;
+            }
+            shaper.ink(glyph)?
+        }
         Place::Drawn(_) | Place::Exact => shaper.ink(glyph)?,
     };
     Some((glyph.face, bounds))
+}
+
+fn is_drawn_own(shaper: &Shaper, face: FaceIndex) -> bool {
+    shaper
+        .faces()
+        .get(face)
+        .is_some_and(|f| f.math.place == crate::text::MathPlace::DrawnOwn)
 }
 
 /// The base rise of `face` at `place`, using `shift_rest` when an inner radical passes its
@@ -432,7 +442,7 @@ fn extent_base(face: &crate::text::Face, place: Place, use_exact_base: bool) -> 
     match place {
         Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
         Place::BarBase(device) => device.face_rise(face),
-        Place::Exact => face.rise + face.math.shift_rest,
+        Place::Exact | Place::ExactBox => face.rise + face.math.shift_rest,
     }
 }
 
@@ -461,7 +471,7 @@ fn piece_extent(
             let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
             let (low, high) = match place {
                 Place::BarBase(_) => (drawn.0 - drawn.1 - below, drawn.0 + above),
-                Place::DrawnDots(_) => {
+                Place::DrawnDots(_) | Place::ExactBox => {
                     if let Some((bot, top)) = *exact_box {
                         use_exact_base = true;
                         (bot - below, top + above)

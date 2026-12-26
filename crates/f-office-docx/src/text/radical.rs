@@ -61,8 +61,12 @@ pub struct RadicalUnits {
 pub struct RadicalElement {
     /// The extent of the element's ink at the exact places of its glyphs.
     pub extent: Option<(Length, Length)>,
-    /// The element's box with the ink of each glyph on the nearest dot of its exact place.
+    /// The element's box with the ink of each glyph on the nearest dot of its exact place, and
+    /// each inner radical by its unrounded `exact_box`.
     pub box_dots: Option<(Length, Length)>,
+    /// The element's unrounded box (each glyph and bar at its exact place and each inner radical
+    /// by its unrounded `exact_box`), used to compute this radical's own `exact_box`.
+    pub exact: Option<(Length, Length)>,
 }
 
 /// A root sign once placed: the bottom and the top of its ink above the line's baseline at its
@@ -141,7 +145,11 @@ impl Shaper<'_> {
     pub fn root_sign(
         &mut self,
         glyph: &mut Glyph,
-        RadicalElement { extent, box_dots }: RadicalElement,
+        RadicalElement {
+            extent,
+            box_dots,
+            exact,
+        }: RadicalElement,
         lengths: &RadicalLengths,
     ) -> Option<RootSign> {
         let f = self.faces().get(glyph.face).copied()?;
@@ -181,10 +189,9 @@ impl Shaper<'_> {
         let (drawn_rise, drawn_bar_top) =
             whole.map_or((rise, bar_top), |(above, own)| (baseline + above, own.1));
         let exact_box = whole.map(|_| {
-            // Under RootSignPlace::WholeDots, box_dots carries the unrounded exact extent of
-            // inner radicals and glyphs, so computing exact_rise from box_dots prevents rounding
-            // error from accumulating across nesting depths 3+.
-            let (ex_low, ex_high) = box_dots.unwrap_or((baseline, baseline));
+            // Under RootSignPlace::WholeDots, compute ex_rise from the element's unrounded box
+            // so rounding error cannot accumulate across nesting depths 3+.
+            let (ex_low, ex_high) = exact.unwrap_or((baseline, baseline));
             let ex_top = ex_high.max(baseline + lengths.least_top);
             let ex_centered = (ex_low + ex_top).div_round(2) + lengths.rule - own_middle;
             let ex_rise = if lengths.display {
