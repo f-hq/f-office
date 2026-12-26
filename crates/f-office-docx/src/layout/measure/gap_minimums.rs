@@ -436,9 +436,8 @@ fn piece_extent(
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
     let base = match place {
-        Place::Drawn(device) | Place::DrawnDots(device) | Place::BarBase(device) => {
-            device.shift_dots(face.rise)
-        }
+        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::BarBase(device) => device.face_rise(face),
         Place::Exact => face.rise + face.math.shift_rest,
     };
     Some((base + low, base + high))
