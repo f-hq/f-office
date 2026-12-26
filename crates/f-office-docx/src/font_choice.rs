@@ -33,6 +33,16 @@ pub(crate) use file_metrics::TargetFileMetrics;
 use symbols::SymbolDrawing;
 pub(crate) use symbols::SymbolFonts;
 
+/// Whether `family` is a placeholder, last-resort, or dot-prefixed private system face that
+/// must never be chosen as a glyph stand-in (for example `.LastResort`, `LastResort`, `Last
+/// Resort`, or macOS dot-prefixed internal UI/fallback faces).
+fn is_excluded_stand_in_family(family: &str) -> bool {
+    let trimmed = family.trim();
+    trimmed.starts_with('.')
+        || FamilyName::new(trimmed).is("LastResort")
+        || FamilyName::new(trimmed).is("Last Resort")
+}
+
 /// The metrics to lay out with for Word's line `line`, in the drawing font's units, which also
 /// measure its glyph advances. Decorations keep the drawing font's own values. Each part is
 /// rounded to the nearest font unit, a half away from zero.
@@ -787,12 +797,16 @@ impl<'a> FontChoice<'a> {
         })
     }
 
-    /// The first face of the caller's fonts that has a glyph for `ch`: a face of the PANOSE
-    /// class `class` before the others, a face whose PANOSE numbers name its class before one
-    /// that is roman for want of them, then by family name without case, then the face nearest
-    /// the style asked for. With `east_asian`, only a face whose code pages name an
-    /// East Asian one counts. A symbol font, whose codes are not the characters that it draws,
-    /// takes no part.
+    /// The first face of the caller's fonts that has a glyph for `ch`: excluding symbol fonts,
+    /// whose codes are not the characters that they draw, and placeholder/last-resort or
+    /// dot-prefixed private system faces (such as `.LastResort`, `LastResort`, or macOS internal
+    /// UI faces). When `ch` falls in a script block mapped to an OpenType `OS/2`
+    /// `ulUnicodeRange` bit ([`crate::styles::ScriptRange::of_char`]), a mapping face that sets
+    /// that bit wins over one that only borrows the glyph from another script. Within the same
+    /// script-match tier, a face of the PANOSE class `class` comes before the others, a face
+    /// whose PANOSE numbers name its class before one that is roman for want of them, then by
+    /// family name without case, then the face nearest the style asked for. With `east_asian`,
+    /// only a face whose code pages name an East Asian one counts.
     fn find_glyph_stand_in(
         &self,
         ch: char,
@@ -804,6 +818,7 @@ impl<'a> FontChoice<'a> {
             .faces()
             .filter(|(_, info)| {
                 f_office_fonts::SymbolFont::of(&info.family).is_none()
+                    && !is_excluded_stand_in_family(&info.family)
                     && (!east_asian || info.classification.east_asian)
             })
             .collect();
@@ -816,18 +831,40 @@ impl<'a> FontChoice<'a> {
                 info.italic != italic,
             )
         });
-        candidates.into_iter().find_map(|(font, info)| {
+        let script_bit =
+            crate::styles::ScriptRange::of_char(ch).map(crate::styles::ScriptRange::bit);
+        let mut fallback = None;
+        for (font, info) in candidates {
             if !self.db.maps_character(font, ch) || !self.loads(font) {
-                return None;
+                continue;
             }
-            Some(ChosenFace {
+            let Some(metrics) = self.metrics(font) else {
+                continue;
+            };
+            let chosen = ChosenFace {
                 font,
-                metrics: self.metrics(font)?,
+                metrics,
                 synthetic_bold: bold && info.light(),
                 synthetic_italic: italic && !info.italic,
                 stands_in: true,
-            })
-        })
+            };
+            let Some(bit) = script_bit else {
+                return Some(chosen);
+            };
+            if self.has_unicode_range_bit(font, bit) {
+                return Some(chosen);
+            }
+            fallback.get_or_insert(chosen);
+        }
+        fallback
+    }
+
+    /// Whether the loaded font face `font` sets bit `bit` in its `OS/2` `ulUnicodeRange1..4`.
+    fn has_unicode_range_bit(&self, font: FontId, bit: u32) -> bool {
+        let Some(ranges) = self.db.unicode_ranges(font) else {
+            return false;
+        };
+        bit < u128::BITS && (ranges & (1_u128 << bit)) != 0
     }
 
     /// Whether the file of a chosen face loads ([`FontDb::load`]): the database reads a font

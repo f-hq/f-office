@@ -1615,8 +1615,56 @@ impl ScriptRange {
         Self::OlChiki,
     ];
 
-    /// The range's bit in the Unicode ranges of a font signature.
-    const fn bit(self) -> u32 {
+    /// The script range whose OpenType `OS/2` `ulUnicodeRange` block contains `ch`, if any.
+    pub(crate) const fn of_char(ch: char) -> Option<Self> {
+        match ch {
+            '\u{0530}'..='\u{058F}' => Some(Self::Armenian),
+            '\u{0700}'..='\u{074F}' => Some(Self::Syriac),
+            '\u{0780}'..='\u{07BF}' => Some(Self::Thaana),
+            '\u{07C0}'..='\u{07FF}' => Some(Self::Nko),
+            '\u{0900}'..='\u{097F}' => Some(Self::Devanagari),
+            '\u{0980}'..='\u{09FF}' => Some(Self::Bengali),
+            '\u{0A00}'..='\u{0A7F}' => Some(Self::Gurmukhi),
+            '\u{0A80}'..='\u{0AFF}' => Some(Self::Gujarati),
+            '\u{0B00}'..='\u{0B7F}' => Some(Self::Oriya),
+            '\u{0B80}'..='\u{0BFF}' => Some(Self::Tamil),
+            '\u{0C00}'..='\u{0C7F}' => Some(Self::Telugu),
+            '\u{0C80}'..='\u{0CFF}' => Some(Self::Kannada),
+            '\u{0D00}'..='\u{0D7F}' => Some(Self::Malayalam),
+            '\u{0D80}'..='\u{0DFF}' => Some(Self::Sinhala),
+            '\u{0E80}'..='\u{0EFF}' => Some(Self::Lao),
+            '\u{0F00}'..='\u{0FFF}' => Some(Self::Tibetan),
+            '\u{1000}'..='\u{109F}' => Some(Self::Myanmar),
+            '\u{10A0}'..='\u{10FF}' | '\u{2D00}'..='\u{2D2F}' => Some(Self::Georgian),
+            '\u{1200}'..='\u{139F}' | '\u{2D80}'..='\u{2DDF}' => Some(Self::Ethiopic),
+            '\u{13A0}'..='\u{13FF}' => Some(Self::Cherokee),
+            '\u{1400}'..='\u{167F}' => Some(Self::CanadianSyllabics),
+            '\u{1680}'..='\u{169F}' => Some(Self::Ogham),
+            '\u{16A0}'..='\u{16FF}' => Some(Self::Runic),
+            '\u{1780}'..='\u{17FF}' | '\u{19E0}'..='\u{19FF}' => Some(Self::Khmer),
+            '\u{1800}'..='\u{18AF}' => Some(Self::Mongolian),
+            '\u{1950}'..='\u{197F}' => Some(Self::TaiLe),
+            '\u{1980}'..='\u{19DF}' => Some(Self::NewTaiLue),
+            '\u{1A00}'..='\u{1A1F}' => Some(Self::Buginese),
+            '\u{1C50}'..='\u{1C7F}' => Some(Self::OlChiki),
+            '\u{2800}'..='\u{28FF}' => Some(Self::Braille),
+            '\u{2C00}'..='\u{2C5F}' => Some(Self::Glagolitic),
+            '\u{2C80}'..='\u{2CFF}' => Some(Self::Coptic),
+            '\u{2D30}'..='\u{2D7F}' => Some(Self::Tifinagh),
+            '\u{3100}'..='\u{312F}' | '\u{31A0}'..='\u{31BF}' => Some(Self::Bopomofo),
+            '\u{A000}'..='\u{A4CF}' => Some(Self::Yi),
+            '\u{A500}'..='\u{A63F}' => Some(Self::Vai),
+            '\u{A840}'..='\u{A87F}' => Some(Self::PhagsPa),
+            '\u{10300}'..='\u{1032F}' => Some(Self::OldItalic),
+            '\u{10330}'..='\u{1034F}' => Some(Self::Gothic),
+            '\u{10400}'..='\u{1044F}' => Some(Self::Deseret),
+            '\u{10480}'..='\u{104AF}' => Some(Self::Osmanya),
+            _ => None,
+        }
+    }
+
+    /// The range's bit in the Unicode ranges of a font signature (`OS/2` `ulUnicodeRange1..4`).
+    pub(crate) const fn bit(self) -> u32 {
         use crate::params as p;
         match self {
             Self::Coptic => p::COPTIC_RANGE_BIT,
