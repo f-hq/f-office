@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-26
+
+### Added
+
+- **Real-time collaborative editing and CRDT presence (`f-office-docs-collab`, `@f-office/core`, `@f-office/docs-editor`)**: added a shared Loro CRDT document bridge (`SharedDocument`), tracked-change and comment listing APIs, and CRDT shared-position remote carets (`anchorCursor`, `focusCursor`, `viewTopCursor`) so remote collaborators' cursors stay anchored to their characters during concurrent edits.
+- **Opt-in PDF structure sidecar (`f-office-pdf`, `f-office-paint`)**: added `PdfStructure` and painted-item tagging support so callers can emit structured PDFs while keeping default untagged output byte-identical.
+- **Chart region formatting and 3-D styling**: added `Configuration.region` (`en-US`, `en-SG`) for chart short dates and month names, translucent 3-D column fills (`Column.opacity`, `Column::with_opacity`), rounded chart frames (`c:roundedCorners`), and side-legend ordering for stacked column and area charts.
+- **Explicit bidi controls and East Asian typography**: added `<w:dir>` and `<w:bdo>` bidirectional controls, stacked warichu (`combine`) two-in-one runs, and VML vertical text box flows (`layout-flow:vertical`, `bottom-to-top`, and `vertical-ideographic`).
+- **Graphics and legacy `.doc` coverage**: added unstretched inline VML WordArt (`v:textpath`), round-capped compound dashed DrawingML outlines, `FontDb::unicode_ranges` OS/2 script matching, and legacy `.doc` preset shape adjust-value conversion.
+
+### Fixed
+
+- **macOS Devanagari and script font fallback**: excluded `.LastResort` and dot-prefixed private system faces during fallback and preferred installed fonts matching the character's OS/2 Unicode script range (closes #8, thanks @RazorII).
+- **Separate list numbering across text boxes, headers, footers, and notes**: counted body text-box lists separately from body paragraphs and gave headers/footers, footnotes, and endnotes their own numbering sequences (closes #7, thanks @RazorII).
+- **Upward wrap of page/margin-anchored drawings in table cells**: wrapped earlier lines in a table cell around drawings anchored in later paragraphs of the same cell (closes #9, thanks @RazorII).
+- **Japanese and East Asian layout fidelity**: improved proportional-kana grid pitch and balanced spacing, justified line spacing and East Asian gap sharing, pre-mode-15 Japanese middle-dot and half-width line breaks, `fitText` trailing spacing, High-ANSI curly-quote kerning, bordered-run tab padding, and floating table first-part alignment (thanks @Ryujiyasu).
+- **Equations, charts, and DrawingML shapes**: improved display `m:nary` limit rounding and math-axis ink room, `m:groupChr` and `m:lim` per-term rounding, nested `m:rad` radical box propagation, `m:borderBox` padding and inner rooms, equation shading/highlight descent on `atLeast` lines, `a:spAutoFit` preset shape insets at fitted height, 3-D chart proportions and axis units, and wrapped CJK/Arabic chart category labels.
+- **Bidi punctuation and digits**: fixed wrapped RTL digit font slots, mixed RTL punctuation-space spans, sticky block-substitute font reuse, and OPC package saving with trailing bytes.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
@@ -550,7 +569,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/f-hq/f-office/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/f-hq/f-office/compare/v0.13.0...v0.13.1
