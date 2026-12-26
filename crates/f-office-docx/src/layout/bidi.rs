@@ -863,16 +863,18 @@ fn mirrored_in_place<'a>(line: &'a Line, mirrors: &[bool]) -> Cow<'a, Line> {
     })
 }
 
-/// Whether `piece` is a non-dash ASCII punctuation or symbol glyph inside a left-to-right unit
-/// whose run has a non-default `w:eastAsia` font (`Times New Roman` excluded).
-fn is_unit_non_dash_ascii_punct(piece: &crate::lines::Placed, in_unit: bool) -> bool {
+/// Whether `piece` is a non-dash punctuation or symbol glyph that Word groups with following
+/// spaces inside a left-to-right unit whose run has a non-default `w:eastAsia` font (`Times New
+/// Roman` excluded): ASCII punctuation plus `U+2015` (horizontal bar) and `U+2212` (minus sign),
+/// excluding `-` (`U+002D`) and `U+2010..=U+2014` (hyphens/dashes).
+fn is_unit_shifted_punct(piece: &crate::lines::Placed, in_unit: bool) -> bool {
     in_unit
         && matches!(
             piece.piece,
             Piece::Glyph(g)
                 if g.unit_non_default_ea
-                    && g.ch.is_ascii_punctuation()
-                    && !matches!(g.ch, '-' | '\u{2013}' | '\u{2014}')
+                    && ((g.ch.is_ascii_punctuation() && g.ch != '-')
+                        || matches!(g.ch, '\u{2015}' | '\u{2212}'))
         )
 }
 
@@ -883,9 +885,9 @@ fn is_unit_non_default_space(piece: &crate::lines::Placed, in_unit: bool) -> boo
 }
 
 /// Inside a `left_unit` whose resolved `w:eastAsia` font is not Word's default (`Times New
-/// Roman`), Word emits each RTL-resolved run of non-dash ASCII punctuation together with its
-/// immediately following logical spaces in left-to-right order (placing the spaces on the visual
-/// right of the punctuation instead of the visual left).
+/// Roman`), Word emits each RTL-resolved span starting at a shifted punctuation/symbol character,
+/// spanning any shifted punctuation or spaces, and ending at a space in left-to-right order
+/// (placing the trailing spaces on the visual right instead of the visual left).
 fn reorder_unit_punct_spaces(
     pieces: &[crate::lines::Placed],
     units: &[bool],
@@ -906,47 +908,36 @@ fn reorder_unit_punct_spaces(
             at += 1;
             continue;
         }
-        // In visual order of an RTL run, logical `[punct+, space+]` appears reversed as
-        // `[space+, punct+]`, with strictly decreasing logical indices.
+        // In visual order of an RTL run, logical `[punct, (punct | space)*, space]` appears
+        // reversed as `[space, (punct | space)*, punct]`, with strictly decreasing logical indices.
         let mut end = at;
+        let mut last_punct_end = 0;
         let mut prev_logical = first_idx;
         while end < visual.len() {
             let (idx, lv) = visual[end];
             let ok_unit = units.get(idx).copied().unwrap_or(false);
-            if lv != level
-                || (end > at && idx + 1 != prev_logical)
-                || pieces
-                    .get(idx)
-                    .is_none_or(|p| !is_unit_non_default_space(p, ok_unit))
-            {
+            let Some(p) = pieces.get(idx) else {
                 break;
+            };
+            let is_sp = is_unit_non_default_space(p, ok_unit);
+            let is_pu = is_unit_shifted_punct(p, ok_unit);
+            if lv != level || (end > at && idx + 1 != prev_logical) || (!is_sp && !is_pu) {
+                break;
+            }
+            if is_pu {
+                last_punct_end = end + 1;
             }
             prev_logical = idx;
             end += 1;
         }
-        let punct_start = end;
-        while end < visual.len() {
-            let (idx, lv) = visual[end];
-            let ok_unit = units.get(idx).copied().unwrap_or(false);
-            if lv != level
-                || idx + 1 != prev_logical
-                || pieces
-                    .get(idx)
-                    .is_none_or(|p| !is_unit_non_dash_ascii_punct(p, ok_unit))
-            {
-                break;
-            }
-            prev_logical = idx;
-            end += 1;
-        }
-        if end > punct_start {
-            visual[at..end].reverse();
-            for (_, lv) in &mut visual[at..end] {
+        if last_punct_end > at {
+            visual[at..last_punct_end].reverse();
+            for (_, lv) in &mut visual[at..last_punct_end] {
                 *lv += 1;
             }
-            at = end;
+            at = last_punct_end;
         } else {
-            at = punct_start.max(at + 1);
+            at = end.max(at + 1);
         }
     }
 }
@@ -1918,6 +1909,22 @@ mod tests {
         assert_eq!(
             shown(&visual(&unit_line("\u{05D0} - \u{05D1}", true), false, true).line),
             "\u{05D1} - \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} \u{2012} \u{05D1}", true), false, true).line),
+            "\u{05D1} \u{2012} \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} \u{2015} \u{05D1}", true), false, true).line),
+            "\u{05D1}\u{2015}  \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} \u{2212} \u{05D1}", true), false, true).line),
+            "\u{05D1}\u{2212}  \u{05D0}"
+        );
+        assert_eq!(
+            shown(&visual(&unit_line("\u{05D0} ( ) \u{05D1}", true), false, true).line),
+            "\u{05D1}( )  \u{05D0}"
         );
         assert_eq!(
             shown(&visual(&unit_line("\u{05D0} + \u{05D1}", false), false, true).line),
