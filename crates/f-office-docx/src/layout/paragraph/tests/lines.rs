@@ -2631,12 +2631,17 @@ fn equation_highlight_band_includes_below_text_room_on_spaced_and_at_least_lines
             g: 242,
             b: 204,
         };
-        page_rect_items(&lay_out(&shd_eq(spacing), NORMAL, None))
-            .into_iter()
-            .filter(|r| r.color == yellow)
-            .map(|r| r.height)
-            .max()
-            .unwrap_or(Length::ZERO)
+        page_rect_items(&crate::layout::testing::lay_out_as(
+            &shd_eq(spacing),
+            None,
+            15,
+            crate::quirks::HeldBoxRoom::RoomBelow,
+        ))
+        .into_iter()
+        .filter(|r| r.color == yellow)
+        .map(|r| r.height)
+        .max()
+        .unwrap_or(Length::ZERO)
     };
     let single = outer_height(r#"w:after="0" w:line="240" w:lineRule="auto""#);
     assert!(single > Length::ZERO);
