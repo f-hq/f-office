@@ -3985,19 +3985,12 @@ impl<'a> Shaper<'a> {
             update_strong_ltr(original, &mut last_strong_ltr);
             let small =
                 small_caps && small_in_caps(original, props.small_caps_form.unwrap_or_default());
+            let unit_flags = (unit_brackets, unit_east_asia);
             for ch in upper(original, caps || small) {
                 self.emit_unshaped_char(
                     &faces,
                     props,
-                    (
-                        ch,
-                        small,
-                        all_complex,
-                        numeric,
-                        right_to_left,
-                        unit_brackets,
-                        unit_east_asia,
-                    ),
+                    (ch, small, all_complex, numeric, right_to_left, unit_flags),
                     (symbol_font, measure, start),
                     out,
                 );
@@ -4023,14 +4016,13 @@ impl<'a> Shaper<'a> {
         &mut self,
         faces: &RunFaces,
         props: &RunProps,
-        (ch, small, all_complex, numeric, right_to_left, unit_brackets, unit_east_asia): (
+        (ch, small, all_complex, numeric, right_to_left, (unit_brackets, unit_east_asia)): (
             char,
             bool,
             bool,
             bool,
             bool,
-            bool,
-            face::UnitEastAsia,
+            (bool, face::UnitEastAsia),
         ),
         (symbol_font, measure, start): (Option<f_office_fonts::SymbolFont>, Measure, usize),
         out: &mut Vec<Glyph>,
