@@ -475,15 +475,15 @@ pub(super) fn cell_layout(
     crate::floating::CellLayout::of(allowed)
 }
 
-/// The values of `layout-flow` in the style of a VML text box (`v:textbox`, ECMA-376 Part 4,
-/// 19.1.2.22): `horizontal` and `horizontal-ideographic` run across the box, and `vertical` and
-/// `vertical-ideographic` turn the text, which F-Office lays out across the box with the warning
-/// `turned-text-box-not-supported`. A missing value is `horizontal`.
+/// The values of `layout-flow` in the style of a VML text box (`v:textbox`): `horizontal` and
+/// `horizontal-ideographic` run across the box, `vertical` runs down it (or up it when
+/// `mso-layout-flow-alt` is `bottom-to-top`), and `vertical-ideographic` runs down it with East
+/// Asian glyphs upright. A missing value is `horizontal`.
 const LAYOUT_FLOW: &Values<TextFlow> = &Values::new(&[
     own("horizontal", TextFlow::Across),
     own("horizontal-ideographic", TextFlow::Across),
-    own("vertical", TextFlow::Turned),
-    own("vertical-ideographic", TextFlow::Turned),
+    own("vertical", TextFlow::Down),
+    own("vertical-ideographic", TextFlow::EastAsianDown),
 ]);
 
 /// Vertical text anchor of a VML text box (`v-text-anchor` on `<v:textbox>` or its shape).
@@ -530,9 +530,21 @@ fn text_box(reader: &mut PartReader, shape: NodeId, floating: &mut Floating, rot
         // Page numbers in a text box count like those around it.
         if let Some(content) = ns::text_box_content(doc, text_box) {
             floating.blocks = read_story(reader, content);
-            // A turned text box is laid out across its box.
             let flow = reader.style_keyword(text_box, &tb_style, "layout-flow", LAYOUT_FLOW);
-            if flow == Some(TextFlow::Turned) || rotated {
+            let bottom_to_top = tb_style
+                .get("mso-layout-flow-alt")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("bottom-to-top"));
+            floating.text_turn = match flow {
+                Some(TextFlow::Down) if bottom_to_top => {
+                    crate::floating::TextTurn::Up { with_shape: false }
+                }
+                Some(TextFlow::Down) => crate::floating::TextTurn::Down { with_shape: false },
+                Some(TextFlow::EastAsianDown) => {
+                    crate::floating::TextTurn::EastAsianDown { with_shape: false }
+                }
+                _ => crate::floating::TextTurn::Upright,
+            };
+            if rotated {
                 reader.feature_not_supported(Feature::TurnedTextBox);
             }
         }

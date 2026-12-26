@@ -1219,14 +1219,36 @@ fn reads_the_position_of_a_shape_once() {
 
 #[test]
 fn turns_a_text_box_by_its_layout_flow_in_any_case() {
+    let parse_turn = |style: &str| {
+        let xml = format!(
+            r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="{style}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
+        );
+        let (floating, _) = read_floating_with_warnings(&xml);
+        floating.text_turn
+    };
     let kinds = |flow: &str| {
         warning_kinds(&format!(
             r#"<v:rect style="position:absolute;width:10pt;height:10pt"><v:textbox style="layout-flow:{flow}"><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:rect>"#
         ))
     };
-    let turned = [("turned-text-box-not-supported", 1)];
-    assert_eq!(kinds("Vertical"), turned);
-    assert_eq!(kinds("vertical-ideographic"), turned);
+    assert_eq!(
+        parse_turn("layout-flow:Vertical"),
+        crate::floating::TextTurn::Down { with_shape: false }
+    );
+    assert_eq!(
+        parse_turn("layout-flow:vertical;mso-layout-flow-alt:bottom-to-top"),
+        crate::floating::TextTurn::Up { with_shape: false }
+    );
+    assert_eq!(
+        parse_turn("layout-flow:vertical-ideographic"),
+        crate::floating::TextTurn::EastAsianDown { with_shape: false }
+    );
+    assert_eq!(
+        parse_turn("layout-flow:horizontal-ideographic"),
+        crate::floating::TextTurn::Upright
+    );
+    assert_eq!(kinds("Vertical"), []);
+    assert_eq!(kinds("vertical-ideographic"), []);
     assert_eq!(kinds("horizontal-ideographic"), []);
     assert_eq!(kinds("upright"), [("invalid-value", 1)]);
 }
