@@ -426,6 +426,10 @@ pub struct TextPath {
     /// How far the line is turned clockwise about the center of the box, in DrawingML's unit,
     /// 60,000ths of a degree.
     pub rotation: i64,
+    /// Font size when `fitshape` is off (the text keeps its own size centered along the rail
+    /// instead of stretching to fill the rails), or `None` when the text stretches to fill the
+    /// band between the rails.
+    pub font_size: Option<Length>,
 }
 
 /// How each row of a text path lies across the block of its rows, the width of its widest row

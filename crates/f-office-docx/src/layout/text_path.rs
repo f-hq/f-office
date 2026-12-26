@@ -47,6 +47,7 @@ pub(super) struct Fill {
     pub(super) align: TextPathAlign,
     pub(super) rails: TextPathRails,
     pub(super) rotation: i64,
+    pub(super) font_size: Option<Length>,
 }
 
 /// The paths of the letters of `rows` as they fill the box `frame` by `fill`: one path in
@@ -73,10 +74,21 @@ pub(super) fn letter_items(
     (color, line): (Rgb, Option<(Rgb, Length)>),
 ) -> Option<(Vec<Item>, Vec<Item>)> {
     let (mut filled, mut stroked) = (Vec::new(), Vec::new());
-    let (Some(block), Some(place)) = (Block::of(rows, measures, fill.fit), Place::new(frame, fill))
+    let fit = if fill.font_size.is_some() {
+        TextPathFit::Em
+    } else {
+        fill.fit
+    };
+    let (Some(block), Some(place)) = (Block::of(rows, measures, fit), Place::new(frame, fill))
     else {
         return Some((filled, stroked));
     };
+    let unfit = fill
+        .font_size
+        .and_then(|size| UnfitRail::new(&place, &block, measures.units_per_em, size, fill.align));
+    if fill.font_size.is_some() && unfit.is_none() {
+        return Some((filled, stroked));
+    }
     for (row, (letters, span)) in rows.iter().zip(&block.spans).enumerate() {
         let mut at = LetterAt {
             pen: 0,
@@ -89,7 +101,10 @@ pub(super) fn letter_items(
             let point = |[x, y]: [i32; 2]| {
                 let (u, w) =
                     block.shares(span, fill.align, &at, [x, y].map(|v| THIRDS * i64::from(v)));
-                place.point(u, w)
+                match unfit {
+                    Some(rail) => rail.point(&place, u, w),
+                    None => place.point(u, w),
+                }
             };
             let commands = letter
                 .outline
@@ -374,6 +389,82 @@ impl Place {
     }
 }
 
+/// Placement of an unstretched (`fitshape` off) text path block at its CSS font size along the
+/// shape's top/single rail using exact integer math.
+#[derive(Clone, Copy)]
+struct UnfitRail {
+    p0x: i128,
+    p0y: i128,
+    dx: i128,
+    dy: i128,
+    rail_len: i128,
+    start: i128,
+    block_w: i128,
+    block_h: i128,
+}
+
+impl UnfitRail {
+    fn new(
+        place: &Place,
+        block: &Block,
+        units_per_em: u16,
+        font_size: Length,
+        align: TextPathAlign,
+    ) -> Option<Self> {
+        let [[t0x, t0y], [t1x, t1y]] = place.rails.top.map(|p| p.map(i128::from));
+        let [across, down] = place.rails.size.map(i128::from);
+        let p0x = place.left + div_round_i128(t0x * place.width, across);
+        let p0y = place.top + div_round_i128(t0y * place.height, down);
+        let p1x = place.left + div_round_i128(t1x * place.width, across);
+        let p1y = place.top + div_round_i128(t1y * place.height, down);
+        let dx = p1x - p0x;
+        let dy = p1y - p0y;
+        let len_sq = dx
+            .unsigned_abs()
+            .checked_mul(dx.unsigned_abs())?
+            .checked_add(dy.unsigned_abs().checked_mul(dy.unsigned_abs())?)?;
+        let rail_len = i128::try_from(len_sq.isqrt()).ok()?;
+        if rail_len <= 0 || units_per_em == 0 {
+            return None;
+        }
+        let scale_num = i128::from(font_size.units());
+        let scale_den = i128::from(THIRDS * i64::from(units_per_em));
+        let block_w = div_round_i128(i128::from(block.width) * scale_num, scale_den);
+        let block_h = div_round_i128(i128::from(block.top - block.bottom) * scale_num, scale_den);
+        let start = match align {
+            TextPathAlign::Left => 0,
+            TextPathAlign::Right => rail_len - block_w,
+            _ => (rail_len - block_w) / 2,
+        };
+        Some(Self {
+            p0x,
+            p0y,
+            dx,
+            dy,
+            rail_len,
+            start,
+            block_w,
+            block_h,
+        })
+    }
+
+    fn point(self, place: &Place, [un, ud]: [i128; 2], [wn, wd]: [i128; 2]) -> Option<Point> {
+        let along = self.start + div_round_i128(un * self.block_w, ud);
+        let up = div_round_i128((2 * wn - wd) * self.block_h, 2 * wd);
+        let x =
+            i64::try_from(self.p0x + div_round_i128(along * self.dx + up * self.dy, self.rail_len))
+                .ok()?;
+        let y =
+            i64::try_from(self.p0y + div_round_i128(along * self.dy - up * self.dx, self.rail_len))
+                .ok()?;
+        let [x, y] = turned_clockwise([x, y], place.center, place.rotation)?;
+        Some(Point {
+            x: Length::from_units(x),
+            y: Length::from_units(y),
+        })
+    }
+}
+
 /// The outline of the stroke along each contour of the path `commands`, `half` thick on each
 /// side, with round ends and joins: each curve in straight pieces, a quadratic one as its cubic
 /// curve.
@@ -574,6 +665,7 @@ mod tests {
             align: TextPathAlign::Center,
             rails: TextPathRails::BOX,
             rotation,
+            font_size: None,
         }
     }
 

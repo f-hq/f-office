@@ -2670,6 +2670,7 @@ const fn text_path_fill(path: &TextPath) -> text_path::Fill {
         align: path.align,
         rails: path.rails,
         rotation: path.rotation,
+        font_size: path.font_size,
     }
 }
 

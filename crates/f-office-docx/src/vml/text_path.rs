@@ -15,7 +15,7 @@ use super::{
 use crate::floating::{TextPath, TextPathAlign, TextPathFit, TextPathRails};
 use crate::ns::V;
 use crate::on_off::vml_true_false;
-use crate::params::VML_STROKE_WEIGHT;
+use crate::params::{VML_STROKE_WEIGHT, VML_TEXT_PATH_DEFAULT_SIZE};
 use crate::reader::PartReader;
 
 /// The text of the shape `shape` whose text path (`v:textpath`) gives its `string` and the
@@ -34,12 +34,15 @@ use crate::reader::PartReader;
 /// gives `None`.
 pub(super) fn text_path(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<TextPath> {
     let doc = reader.doc;
-    let id = doc.attribute(shape, None, "type")?.trim_start_matches('#');
-    let kind = reader.shape_type(id);
-    let rails = match kind {
-        Some(kind) => rails(doc, shape, kind)?,
-        None if id == "_x0000_t136" => TextPathRails::BOX,
-        None => return None,
+    let id = doc
+        .attribute(shape, None, "type")
+        .map(|raw| raw.trim_start_matches('#'));
+    let kind = id.and_then(|id| reader.shape_type(id));
+    let rails = match (id, kind) {
+        (_, Some(kind)) => rails(doc, shape, kind)?,
+        (Some("_x0000_t136"), None) => TextPathRails::BOX,
+        (None, None) => inline_rails(doc, shape)?,
+        (Some(_), None) => return None,
     };
     let path = doc.child(shape, V, "textpath")?;
     let kind_path = kind.and_then(|kind| doc.child(kind, V, "textpath"));
@@ -56,6 +59,16 @@ pub(super) fn text_path(reader: &mut PartReader, shape: NodeId, style: &Style) -
         .get("font-family")?
         .trim()
         .trim_matches(['"', '\'']);
+    let fit_shape = match flag("fitshape") {
+        Some(value) => set(value),
+        None => id.is_some(),
+    };
+    let font_size = (!fit_shape).then(|| {
+        path_style
+            .get("font-size")
+            .and_then(css::length)
+            .unwrap_or(VML_TEXT_PATH_DEFAULT_SIZE)
+    });
     let color = reader
         .or_missing_in(shape, (None, "fillcolor"), css::color)
         .unwrap_or(Rgb::WHITE);
@@ -89,6 +102,7 @@ pub(super) fn text_path(reader: &mut PartReader, shape: NodeId, style: &Style) -
         opacity,
         line,
         rotation,
+        font_size,
     })
 }
 
@@ -144,11 +158,48 @@ fn line(
     Some((color, width))
 }
 
+/// The rails of an inline `<v:shape>` without a `type` attribute whose own `v:path` has
+/// `textpathok` set.
+fn inline_rails(doc: &Document, shape: NodeId) -> Option<TextPathRails> {
+    if !path_attribute(doc, [shape, shape], "textpathok").is_some_and(set) {
+        return None;
+    }
+    let text = vml_path_string(doc, shape)?;
+    let origin = doc
+        .attribute(shape, None, "coordorigin")
+        .map_or(Some((0, 0)), pair)?;
+    let (width, height) = shape_coord_size(doc, [shape, shape])?;
+    let subpaths = vml_path::parse_with(text, origin, &[], &[])?;
+    let steps: Vec<Step> = subpaths
+        .into_iter()
+        .flat_map(|subpath| subpath.steps)
+        .collect();
+    rails_from_steps(&steps, [width, height])
+}
+
+/// Converts either a single-line `[Move, Line]` path or a two-rail `[Move, Line, Move, Line]`
+/// path into [`TextPathRails`].
+fn rails_from_steps(steps: &[Step], size: [i64; 2]) -> Option<TextPathRails> {
+    match steps {
+        [Step::Move(start), Step::Line(end)] => {
+            Some(TextPathRails::new([*start, *end], [*start, *end], size))
+        }
+        [
+            Step::Move(top_start),
+            Step::Line(top_end),
+            Step::Move(bottom_start),
+            Step::Line(bottom_end),
+        ] => Some(TextPathRails::new(
+            [*top_start, *top_end],
+            [*bottom_start, *bottom_end],
+            size,
+        )),
+        _ => None,
+    }
+}
+
 /// The rails of the text of `shape` of the shape type `kind`: the two straight lines of the
-/// type's path, the top one first, when the type's path is a text path (`v:path textpathok`)
-/// and holds just two moves, each followed by one line. The path's formulas take the adjust values of the
-/// shape, each held inside the range of a handle of the type that moves it ([`held`]). `None`
-/// for another path.
+/// type's path, the top one first, or a single straight line when the shape is unstretched.
 fn rails(doc: &Document, shape: NodeId, kind: NodeId) -> Option<TextPathRails> {
     let nodes = [shape, kind];
     if !path_attribute(doc, nodes, "textpathok").is_some_and(set) {
@@ -168,19 +219,7 @@ fn rails(doc: &Document, shape: NodeId, kind: NodeId) -> Option<TextPathRails> {
         .into_iter()
         .flat_map(|subpath| subpath.steps)
         .collect();
-    match steps.as_slice() {
-        [
-            Step::Move(top_start),
-            Step::Line(top_end),
-            Step::Move(bottom_start),
-            Step::Line(bottom_end),
-        ] => Some(TextPathRails::new(
-            [*top_start, *top_end],
-            [*bottom_start, *bottom_end],
-            [width, height],
-        )),
-        _ => None,
-    }
+    rails_from_steps(&steps, [width, height])
 }
 
 /// Holds each adjust value of `adjust` inside the range of each handle of the shape type
