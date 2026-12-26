@@ -3601,10 +3601,11 @@ pub enum FloatingBreakTop {
     /// With the part of the table that its page holds when its rows are laid out from its place
     /// in the flow as those of a table in the flow, moved to the table's top: a table placed at
     /// an offset starts at that place or higher, no lower than where that part ends at the
-    /// page's bottom edge. From compatibility mode 15 the part ends above the body's end and
-    /// holds no more than the rows of the flow from the column's top, and a table at an offset
-    /// above its place in the flow whose rows break in the flow starts on the next page below a
-    /// line of its page.
+    /// page's bottom edge, and one aligned down aligns that part. From compatibility mode 15 the
+    /// part ends above the body's end and holds no more than the rows of the flow from the
+    /// column's top, and below a line of its page a table starts on the next page where its rows
+    /// break in the flow and its top does not lie below its place there, and where no row has
+    /// room below its top.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -4940,10 +4940,11 @@ pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// body placed from the page or the margin that breaks across pages, where the target's quirks
 /// `FloatingTableBreaks` and `FloatingBreakTop` say so, stays in the body: its rows break at the
 /// body's end below the table's top, it holds no more rows than the flow holds from the
-/// column's top, and where its rows break in the flow below a line of its page and its top lies
-/// above its place in the flow, it starts on the next page. Before it, and in a document that
-/// names no mode, the part holds the rows of its part in the flow, moved to the table's top,
-/// also where they run below the body's end.
+/// column's top, and below a line of its page it starts on the next page where its rows break in
+/// the flow and its top does not lie below its place there, and where no row has room below its
+/// top. Before it, and in a document that names no mode, the part holds the rows of its part in
+/// the flow, moved to the table's top, also where they run below the body's end, and at least
+/// the first row.
 ///
 /// - unit: compatibility mode
 /// - status: measured

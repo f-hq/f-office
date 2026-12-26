@@ -196,14 +196,15 @@ impl Layout<'_> {
         (top, height, below): (Length, Length, Length),
         carries: bool,
     ) -> bool {
-        !carries && top + height + below <= self.rows_end(merges, index)
+        let stays = index == 0 && merges.first_part.keeps_first_row();
+        !carries && (stays || top + height + below <= self.rows_end(merges))
     }
 
-    /// Where the room of row `index` ends on the current page: at the body's end, moved where
-    /// the table starts by `merges`'s start shift.
-    pub(super) fn rows_end(&self, merges: &Merges, index: usize) -> Length {
+    /// Where the room of the rows ends on the current page: at the body's end, moved where the
+    /// table starts by `merges`'s start shift.
+    pub(super) fn rows_end(&self, merges: &Merges) -> Length {
         let area = (self.output.pages.len(), self.column_index);
-        self.body_end() + merges.end_shift(area, index)
+        self.body_end() + merges.end_shift(area)
     }
 
     /// Lays out a row. A row that does not fit on the page moves to the next page, unless it
@@ -244,14 +245,14 @@ impl Layout<'_> {
         if paginate && !first && self.body_has_ended() {
             merges.cut_turned();
             self.row_to_next_page(shape, (index, top), merges, RowVia::Moved);
-            if self.row_starts.stopped() {
+            if self.row_starts.stopped() || merges.first_part.stopped() {
                 return;
             }
             return self.row_on_new_page(shape, index, paginate, merges);
         }
         let carries = merges.ends_carried(shape.slots(index));
         let notes_before = self.notes_height();
-        let body_end_before = self.rows_end(merges, index);
+        let body_end_before = self.rows_end(merges);
         let trial = self.output.start_trial();
         let height = self.row_at(shape, index, top, merges, false);
         // A row that ends the page needs room for the line of its outer edge below it.
@@ -335,8 +336,9 @@ impl Layout<'_> {
         self.back_to_row_mark(&mark);
         if !first {
             self.row_to_next_page(shape, (index, top), merges, RowVia::Moved);
-            // The rows stopped at the start of the new page, from which the layout goes on.
-            if self.row_starts.stopped() {
+            // The rows stopped at the start of the new page, from which the layout goes on, or a
+            // trial of the table's first part ended with this page.
+            if self.row_starts.stopped() || merges.first_part.stopped() {
                 return;
             }
             return self.row_on_new_page(shape, index, paginate, merges);
@@ -809,7 +811,7 @@ impl Layout<'_> {
     ) -> bool {
         let height = Self::minimum(shape, index);
         self.page_has_no_line()
-            || top + height + shape.bottom_border(index) <= self.rows_end(merges, index)
+            || top + height + shape.bottom_border(index) <= self.rows_end(merges)
     }
 
     /// The height that a row with a minimum height has without content: its top border, the
@@ -859,7 +861,7 @@ impl Layout<'_> {
         let below = shape.bottom_border(index);
         if merges.paginate && self.fragment.is_none() {
             return Some(RegionCut {
-                limit: self.rows_end(merges, index) - below,
+                limit: self.rows_end(merges) - below,
                 base: self.next_area_top(),
                 in_cell: false,
             });
