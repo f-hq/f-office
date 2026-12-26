@@ -122,7 +122,7 @@ fn end((shaper, device): (&Shaper, Device), pieces: &mut Vec<Piece>, box_open: &
         device.snap(low - rise)
     };
     // Keep the exact unsnapped vertical box bounds for line room under `InkRoomShift::Exact`,
-    // matching `bars.rs` while leaving `word-mac`/`word-web` (`InkRoomShift::Drawn`) unchanged.
+    // matching `bars.rs` while leaving targets with `InkRoomShift::Drawn` unchanged.
     let exact_top = if flags.has(BorderBoxFlags::TOP) {
         (exact_high - exact_rise) + top_len.gap + top_len.rule
     } else {
