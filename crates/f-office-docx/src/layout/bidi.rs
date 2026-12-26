@@ -871,7 +871,7 @@ fn unit_punct_space_kind(piece: &crate::lines::Placed, in_unit: bool) -> (bool, 
         return (false, false);
     }
     match piece.piece {
-        Piece::Glyph(g) if g.unit_east_asia == crate::text::face::UnitEastAsia::NonDefault => {
+        Piece::Glyph(g) if g.unit_east_asia == crate::text::UnitEastAsia::NonDefault => {
             let is_sp = g.ch == ' ';
             let is_pu = (g.ch.is_ascii_punctuation() && g.ch != '-')
                 || matches!(g.ch, '\u{2015}' | '\u{2212}');
@@ -1881,7 +1881,7 @@ mod tests {
 
     #[test]
     fn reorders_unit_non_dash_ascii_punct_with_following_spaces() {
-        use crate::text::face::UnitEastAsia;
+        use crate::text::UnitEastAsia;
         let cases = [
             ("\u{05D0} + \u{05D1}", true, "\u{05D1}+  \u{05D0}"),
             ("\u{05D0}  +  \u{05D1}", true, "\u{05D1}+    \u{05D0}"),

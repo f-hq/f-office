@@ -960,7 +960,7 @@ pub(crate) use face::{
     AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
     GapRowRole, GlyphSource, HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide,
     RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart,
-    TrailingItalic,
+    TrailingItalic, UnitEastAsia,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
