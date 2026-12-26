@@ -2619,6 +2619,38 @@ fn anchors_multiple_and_at_least_highlight_bands_to_box_edges() {
 }
 
 #[test]
+fn equation_highlight_band_includes_below_text_room_on_spaced_and_at_least_lines() {
+    let shd_eq = |spacing: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" {spacing}/></w:pPr><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:shd w:val="clear" w:fill="FFF2CC"/></w:rPr><m:t>A=</m:t></m:r><m:f><m:num><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><m:t>x+1</m:t></m:r></m:num><m:den><m:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><m:t>y-1</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara></w:p>"#
+        )
+    };
+    let outer_height = |spacing: &str| {
+        let yellow = f_office_paint::Rgb {
+            r: 255,
+            g: 242,
+            b: 204,
+        };
+        page_rect_items(&lay_out(&shd_eq(spacing), NORMAL, None))
+            .into_iter()
+            .filter(|r| r.color == yellow)
+            .map(|r| r.height)
+            .max()
+            .unwrap_or(Length::ZERO)
+    };
+    let single = outer_height(r#"w:after="0" w:line="240" w:lineRule="auto""#);
+    assert!(single > Length::ZERO);
+    let spaced_after = outer_height(r#"w:after="120" w:line="240" w:lineRule="auto""#);
+    let mult_2x = outer_height(r#"w:after="0" w:line="480" w:lineRule="auto""#);
+    let at_least = outer_height(r#"w:after="0" w:line="800" w:lineRule="atLeast""#);
+    let diff = |a: Length, b: Length| (a.units() - b.units()).abs();
+    let one_dot = Length::from_points(1).unwrap().units() / 8;
+    assert!(diff(spaced_after, single) <= one_dot);
+    assert!(diff(mult_2x, single) <= one_dot);
+    assert!(diff(at_least, single) <= one_dot);
+}
+
+#[test]
 fn paints_explicit_underline_color_and_merges_by_underline_color() {
     let red = f_office_paint::Rgb { r: 255, g: 0, b: 0 };
     let blue = f_office_paint::Rgb { r: 0, g: 0, b: 255 };

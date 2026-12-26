@@ -29,6 +29,10 @@ pub(in crate::layout) struct LineBox {
     /// descent, on a line of automatic spacing, which its held box holds in its descent and its
     /// height where the device's `HeldBoxRoom` says so ([`Device::held_box_room`]); otherwise 0.
     pub(in crate::layout) held_room: Length,
+    /// The equation below-text room used for the run highlight/shading band: [`Self::held_room`]
+    /// on automatic spacing, and the equation's `drop` on at-least spacing when no inline object
+    /// exceeds the line's text height.
+    pub(in crate::layout) band_drop: Length,
     /// The offset of the baseline from its top.
     pub(in crate::layout) baseline: Length,
     /// How the page puts the baseline whole dots of the device below the rounded top of the
@@ -664,6 +668,11 @@ impl Layout<'_> {
             height,
             text_height,
             held_room: room,
+            band_drop: if matches!(rule, LineSpacing::AtLeast(_)) && excess <= Length::ZERO {
+                drop
+            } else {
+                room
+            },
             baseline,
             dots_baseline,
             text_bottom,
@@ -2599,6 +2608,7 @@ impl Layout<'_> {
             height,
             text_height: height,
             held_room: Length::ZERO,
+            band_drop: Length::ZERO,
             baseline: height - below,
             dots_baseline: None,
             text_bottom: height + self.foot_border_room(last),

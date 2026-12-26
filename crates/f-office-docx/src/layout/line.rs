@@ -1790,7 +1790,7 @@ impl Layout<'_> {
             );
             return (base - above, base + below);
         }
-        let descent = size.descent + size.held_room;
+        let descent = size.descent + size.band_drop;
         let single = size.ascent.max(self.line_object_ascent(line)) + descent;
         let spaced =
             last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
