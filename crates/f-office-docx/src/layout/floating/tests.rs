@@ -4166,3 +4166,105 @@ fn legacy_tight_step_snaps_to_intervening_wrap_tops_and_bands_below_mode_15() {
         "m11={y_m11} m14={y_m14} m15={y_m15} tb11={y_tb_m11} tb15={y_tb_m15} sq11={y_sq_m11} below14={y_below_m14}"
     );
 }
+
+#[test]
+fn autofit_preset_shape_places_and_clips_at_fitted_height() {
+    let run_box = |prst: &str, w_pt: i64, h_pt: i64, lines: usize, autofit: bool| {
+        let mut txbx = String::new();
+        for i in 1..=lines {
+            txbx.push_str(&format!(
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="240" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>L{i}</w:t></w:r></w:p>"#
+            ));
+        }
+        let fit = if autofit { "<a:spAutoFit/>" } else { "" };
+        let w = w_pt * 12_700;
+        let h = h_pt * 12_700;
+        let body = format!(
+            r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{w}" cy="{h}"/><wp:docPr id="1" name="B"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="EAF2F8"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx><w:txbxContent>{txbx}</w:txbxContent></wps:txbx><wps:bodyPr lIns="91440" tIns="91440" rIns="91440" bIns="91440">{fit}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let target = on_base_with(|p| {
+            p.with_variant(BoxTextTop::NearestTwipTop)
+                .with_variant(FittedBoxHeight::WholeTwips)
+                .with_variant(crate::quirks::TextBoxClip::InsideOutline)
+        });
+        let pass = pass_with(&body, ("", None), None, Numbering::default(), target);
+        let page = &pass.list.pages()[0];
+        let shape_h = page
+            .painted()
+            .into_iter()
+            .find_map(|item| match item {
+                f_office_paint::Painted::Path(p) => {
+                    let mut min_y = None;
+                    let mut max_y = None;
+                    for cmd in &p.commands {
+                        let y = match *cmd {
+                            f_office_paint::PathCommand::MoveTo(pt)
+                            | f_office_paint::PathCommand::LineTo(pt)
+                            | f_office_paint::PathCommand::CubicTo(_, _, pt) => pt.y,
+                            _ => continue,
+                        };
+                        min_y = Some(min_y.map_or(y, |m: Length| m.min(y)));
+                        max_y = Some(max_y.map_or(y, |m: Length| m.max(y)));
+                    }
+                    Some(max_y? - min_y?)
+                }
+                _ => None,
+            })
+            .expect("preset shape path");
+        let first_x = find(&pass.list, 'L').1;
+        let first_y = find(&pass.list, 'L').2;
+        let last_y = find_all(&pass.list, 'L').last().unwrap().2;
+        let clip_bottom = page.items().iter().find_map(|item| match item {
+            f_office_paint::Item::Group(g) => g.clip.as_ref().and_then(|c| {
+                c.commands
+                    .iter()
+                    .filter_map(|cmd| match *cmd {
+                        f_office_paint::PathCommand::MoveTo(pt)
+                        | f_office_paint::PathCommand::LineTo(pt) => {
+                            Some(pt.y.units() / crate::grid::DOT)
+                        }
+                        _ => None,
+                    })
+                    .max()
+            }),
+            _ => None,
+        });
+        (shape_h, first_x, first_y, last_y, clip_bottom)
+    };
+
+    // One-pass sizing: identical 6 lines starting from h=100 pt produce a taller box and a
+    // larger roundRect corner inset than starting from h=60 pt.
+    let (h60, x60, y60, _, _) = run_box("roundRect", 360, 60, 6, true);
+    let (h100, x100, y100, _, _) = run_box("roundRect", 360, 100, 6, true);
+    assert!(
+        h100 > h60 && x100 > x60 && y100 > y60,
+        "h60={h60:?} h100={h100:?} x60={x60} x100={x100} y60={y60} y100={y100}"
+    );
+
+    // Fixed-height noAutofit control (144 pt) keeps its declared height and inset.
+    let (h_ctrl, x_ctrl, _, _, _) = run_box("roundRect", 360, 144, 2, false);
+    assert_eq!(h_ctrl, Length::from_points(144).unwrap());
+
+    // Shrinking roundRect (220 pt -> fitted height < 144 pt) pulls text left vs the 144 pt control.
+    let (h_shr, x_shr, _, _, _) = run_box("roundRect", 360, 220, 2, true);
+    assert!(h_shr < h_ctrl, "h_shr={h_shr:?} h_ctrl={h_ctrl:?}");
+    assert!(x_shr < x_ctrl, "x_shr={x_shr} x_ctrl={x_ctrl}");
+
+    // Growing ellipse keeps its horizontal inset (depends only on width), grows its vertical
+    // inset with the fitted height, and clips past its post-autofit bottom inset so the last
+    // line falls below the clip rectangle.
+    let (h_ell_ctrl, x_ell_ctrl, y_ell_ctrl, _, _) = run_box("ellipse", 320, 80, 1, false);
+    let (h_ell_grow, x_ell_grow, y_ell_grow, last_ell_y, clip_ell_bottom) =
+        run_box("ellipse", 320, 80, 6, true);
+    assert!(h_ell_grow > h_ell_ctrl);
+    assert_eq!(x_ell_grow, x_ell_ctrl);
+    assert!(
+        y_ell_grow > y_ell_ctrl,
+        "y_ell_grow={y_ell_grow} y_ell_ctrl={y_ell_ctrl}"
+    );
+    let clip_ell_bottom = clip_ell_bottom.expect("ellipse text clip group");
+    assert!(
+        last_ell_y > clip_ell_bottom,
+        "last_ell_y={last_ell_y} clip_ell_bottom={clip_ell_bottom}"
+    );
+}

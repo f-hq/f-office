@@ -1765,15 +1765,25 @@ impl Layout<'_> {
         }
         let s = self.section;
         let ((tx, ty), tsize, insets) = self.text_box_frame(drawing, (x, y), size);
-        let Edges { top, bottom, .. } = insets;
-        let (section, mut text_top) = self.text_section(drawing, (tsize, insets), (tx, ty));
+        let (section, text_top) = self.text_section(drawing, (tsize, insets), (tx, ty));
         let paragraphs = crate::body::all_paragraphs(&drawing.blocks);
         self.warn_of_box_note_marks(paragraphs.iter().copied(), false, drawing.part.as_str());
         let (height, shape_height, anchor_shift) =
             self.text_box_vertical(drawing, (&section, text_top), (ty, size, tsize), insets);
+        let fitted_size = size.with_height(shape_height);
+        // An `a:spAutoFit` preset shape is sized from its declared insets, then its text is placed
+        // and clipped inside the preset's text rectangle evaluated at the fitted height.
+        let ((tx, ty), tsize, insets, section, mut text_top) =
+            if drawing.fits_text && drawing.preset_rect.is_some() && shape_height != size.height {
+                let ((tx, ty), tsize, insets) = self.text_box_frame(drawing, (x, y), fitted_size);
+                let (section, text_top) = self.text_section(drawing, (tsize, insets), (tx, ty));
+                ((tx, ty), tsize, insets, section, text_top)
+            } else {
+                ((tx, ty), tsize, insets, section, text_top)
+            };
+        let Edges { top, bottom, .. } = insets;
         text_top += anchor_shift;
-        let mut items =
-            self.shape_and_picture_items(drawing, (x, y), size.with_height(shape_height));
+        let mut items = self.shape_and_picture_items(drawing, (x, y), fitted_size);
         let area = self.text_area_with_insets(drawing, (tx, ty), tsize, height, insets);
         let story = self.text_box_story(drawing, None, area, in_group);
         let drops = drops_last_line(drawing, in_group);
