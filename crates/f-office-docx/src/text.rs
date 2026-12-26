@@ -2028,15 +2028,6 @@ pub(crate) struct ShaperState {
     east_asian_default_in_use: bool,
 }
 
-/// Whether a run without `w:rtl` using Word's default East Asian font mirrors brackets inside
-/// a left-to-right unit.
-fn mirrors_unit_brackets(non_default_ea: bool, right_to_left: bool, chars: &[char]) -> bool {
-    !right_to_left
-        && !non_default_ea
-        && chars.iter().any(|&ch| mirror(ch) != ch)
-        && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
-}
-
 /// Updates whether the nearest strong bidi character seen so far is left-to-right (`L`).
 fn update_strong_ltr(ch: char, ltr: &mut bool) {
     match unicode_bidi::bidi_class(ch) {
@@ -4061,7 +4052,20 @@ impl<'a> Shaper<'a> {
         } else {
             face::UnitEastAsia::Default
         };
-        (ea, mirrors_unit_brackets(non_default, right_to_left, chars))
+        let brackets = !right_to_left && self.mirrors_unit_brackets(props, chars);
+        (ea, brackets)
+    }
+
+    /// Whether the brackets of the text `chars` of a run without `w:rtl` take a mirrored glyph
+    /// where they resolve right to left in a left-to-right unit: when the text holds a bracket
+    /// and a right-to-left letter, and the run's East Asian font is Times New Roman, by its name
+    /// or because no level of the run's chain names one, so that Word's default font stands.
+    /// With any other East Asian font, a missing one too, the brackets keep their own glyphs.
+    // quirk: MixedRunNumbers::UnitOrder (src/quirks.rs)
+    fn mirrors_unit_brackets(&self, props: &RunProps, chars: &[char]) -> bool {
+        chars.iter().any(|&ch| mirror(ch) != ch)
+            && chars.iter().any(|&ch| crate::lines::right_to_left(ch))
+            && !self.has_non_default_east_asia(props)
     }
 
     /// Whether the run's East Asian font resolves to a family other than Word's default
