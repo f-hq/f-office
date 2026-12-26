@@ -1756,21 +1756,27 @@ mod tests {
         assert_eq!(vis2.written, 5);
     }
 
+    fn rtl_direction_line(
+        text: &str,
+        dir: crate::text::RunDirection,
+        wraps_into_rtl_en: bool,
+    ) -> Line {
+        let mut l = line(text);
+        for p in &mut l.placed {
+            if let Piece::Glyph(ref mut g) = p.piece {
+                g.direction = dir;
+            }
+        }
+        l.wraps_into_rtl_en = wraps_into_rtl_en;
+        l
+    }
+
     #[test]
     fn keeps_trailing_rtl_es_after_en_when_next_line_starts_with_rtl_en() {
-        let rtl_line = |text: &str, wraps_into_rtl_en: bool| {
-            let mut l = line(text);
-            for p in &mut l.placed {
-                if let Piece::Glyph(ref mut g) = p.piece {
-                    g.direction = crate::text::RunDirection::of(true, None);
-                }
-            }
-            l.wraps_into_rtl_en = wraps_into_rtl_en;
-            l
-        };
-        let next_en = rtl_line("456)", false);
-        let next_letter = rtl_line("abc)", false);
-        let line1 = rtl_line("\u{05D0} (123-", false);
+        let rtl = crate::text::RunDirection::of(true, None);
+        let next_en = rtl_direction_line("456)", rtl, false);
+        let next_letter = rtl_direction_line("abc)", rtl, false);
+        let line1 = rtl_direction_line("\u{05D0} (123-", rtl, false);
         assert!(super::ends_with_rtl_en_separator(&line1));
         assert!(super::starts_with_rtl_en(&next_en));
         assert!(!super::starts_with_rtl_en(&next_letter));
@@ -1778,16 +1784,12 @@ mod tests {
         // Without the following EN, UAX #9 resolves '-' to R (visual "-123").
         assert_eq!(shown(&visual(&line1, true, true).line), "-123( \u{05D0}");
         // With wraps_into_rtl_en, UAX #9 W4 turns '-' into EN (visual "123-").
-        let wrapped = rtl_line("\u{05D0} (123-", true);
+        let wrapped = rtl_direction_line("\u{05D0} (123-", rtl, true);
         assert_eq!(shown(&visual(&wrapped, true, true).line), "123-( \u{05D0}");
 
         // Without a preceding RTL letter under the Arabic class, 123 is AN, so W4 does not fire.
-        let mut arabic_no_letter = rtl_line("123-", true);
-        for p in &mut arabic_no_letter.placed {
-            if let Piece::Glyph(ref mut g) = p.piece {
-                g.direction = crate::text::RunDirection::of(true, Some(BidiLanguageClass::Arabic));
-            }
-        }
+        let arabic = crate::text::RunDirection::of(true, Some(BidiLanguageClass::Arabic));
+        let arabic_no_letter = rtl_direction_line("123-", arabic, true);
         assert_eq!(shown(&visual(&arabic_no_letter, true, true).line), "-123");
     }
 }

@@ -2003,6 +2003,15 @@ pub(crate) struct ShaperState {
     east_asian_default_in_use: bool,
 }
 
+/// Updates whether the nearest strong bidi character seen so far is left-to-right (`L`).
+fn update_strong_ltr(ch: char, ltr: &mut bool) {
+    match unicode_bidi::bidi_class(ch) {
+        unicode_bidi::BidiClass::L => *ltr = true,
+        unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => *ltr = false,
+        _ => {}
+    }
+}
+
 impl<'a> Shaper<'a> {
     /// Detaches the shaper's owned caches and font notes from its borrowed font/theme tables.
     pub(crate) fn into_state(self) -> ShaperState {
@@ -3855,11 +3864,6 @@ impl<'a> Shaper<'a> {
         let mut ahead = stretches.iter().peekable();
         let mut shaped_end = 0;
         let mut last_strong_ltr = false;
-        let update_strong = |ch: char, ltr: &mut bool| match unicode_bidi::bidi_class(ch) {
-            unicode_bidi::BidiClass::L => *ltr = true,
-            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => *ltr = false,
-            _ => {}
-        };
         let mut format_characters = FormatCharacters::default();
         for (index, &original) in chars.iter().enumerate() {
             let starts = ahead.next_if(|stretch| {
@@ -3877,7 +3881,7 @@ impl<'a> Shaper<'a> {
                 shaped_end = stretch.range.end;
             }
             if index < shaped_end {
-                update_strong(original, &mut last_strong_ltr);
+                update_strong_ltr(original, &mut last_strong_ltr);
                 continue;
             }
             CharOffsets::record_opt(char_offsets.as_mut(), index, out.len());
@@ -3891,7 +3895,7 @@ impl<'a> Shaper<'a> {
                 continue;
             }
             let numeric = numeric_at(&chars, index) && !(right_to_left && last_strong_ltr);
-            update_strong(original, &mut last_strong_ltr);
+            update_strong_ltr(original, &mut last_strong_ltr);
             let small =
                 small_caps && small_in_caps(original, props.small_caps_form.unwrap_or_default());
             for ch in upper(original, caps || small) {
