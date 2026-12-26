@@ -246,4 +246,57 @@ mod tests {
         assert_eq!(dot, letter);
         assert!(parenthesis > letter, "{parenthesis} > {letter}");
     }
+
+    #[test]
+    fn whole_dot_limit_rounds_per_term_at_ceil_size_and_keeps_exact_rest() {
+        use crate::quirks::{InkRoomShift, MathShiftSize};
+
+        // At 13 pt (54.17 dots on the 300 dpi base device, 55 dots rounded up):
+        // - base '(' top is 750 units (40.63 dots -> 41),
+        // - UpperLimitBaselineRiseMin is 250 units (13.54 dots at exact size vs 13.75 -> 14 at 55),
+        // so WholeDotsUp places the limit at 55 dots (1 dot above Exact's 54) while keeping shift_rest.
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath><m:limUpp><m:limUppPr><m:ctrlPr><w:rPr><w:sz w:val="26"/></w:rPr></m:ctrlPr></m:limUppPr><m:e><m:r><w:rPr><w:sz w:val="26"/></w:rPr><m:t>(</m:t></m:r></m:e><m:lim><m:r><w:rPr><w:sz w:val="26"/></w:rPr><m:t>i</m:t></m:r></m:lim></m:limUpp></m:oMath></w:p></w:hdr>"#
+        );
+        let run = |whole: bool| {
+            super::super::tests::measured(
+                &xml,
+                &FakeMath,
+                move |p| {
+                    if whole {
+                        p.with_variant(MathShiftSize::WholeDotsUp)
+                            .with_variant(InkRoomShift::Exact)
+                    } else {
+                        p.with_variant(MathShiftSize::Exact)
+                            .with_variant(InkRoomShift::Drawn)
+                    }
+                },
+                |layout, pieces| {
+                    pieces
+                        .iter()
+                        .filter_map(|piece| match piece {
+                            Piece::Glyph(glyph) => {
+                                let face = layout.shaper.faces().get(glyph.face)?;
+                                Some((face.rise, face.math.shift_rest))
+                            }
+                            _ => None,
+                        })
+                        .nth(1)
+                },
+            )
+        };
+        let (exact_rise, exact_rest) = run(false).expect("exact limit");
+        let (win_rise, win_rest) = run(true).expect("windows limit");
+        let dot = f_office_units::Length::UNITS_PER_INCH / 300;
+        assert_eq!(exact_rest, f_office_units::Length::ZERO);
+        assert_eq!(
+            win_rise - exact_rise,
+            f_office_units::Length::from_units(dot)
+        );
+        assert_ne!(win_rest, f_office_units::Length::ZERO);
+        assert!(
+            (win_rise + win_rest - exact_rise).units().abs() < dot,
+            "exact position stays within 1 dot of unsnapped baseline"
+        );
+    }
 }
