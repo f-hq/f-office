@@ -464,7 +464,10 @@ mod tests {
         let plain_sup = glyph_rise(&xml_num, '𝑖');
         let frac_den = glyph_rise(&xml_frac, '𝑏');
         let frac_num = glyph_rise(&xml_frac, '𝑎');
-        assert_eq!(frac_den, plain_sup, "denominator bottom clears limit target");
+        assert_eq!(
+            frac_den, plain_sup,
+            "denominator bottom clears limit target"
+        );
         assert!(frac_num > frac_den, "numerator remains above denominator");
     }
 }

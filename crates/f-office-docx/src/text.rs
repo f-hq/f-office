@@ -6189,40 +6189,35 @@ impl<'a> Shaper<'a> {
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
         let exact = (base * (i64::from(edge) + i64::from(gap))).div_round(em);
-        let drawn = self
-            .settings
-            .bar_glyph_box(base, (i64::from(low), i64::from(high)), em)
-            .map_or_else(
-                || self.settings.math_drawn_step(exact),
-                |(box_low, box_high)| {
-                    let axis_shift = self
-                        .settings
-                        .whole_dot_math_axis_shift(base, (i64::from(low), i64::from(high)), em)
-                        .unwrap_or(Length::ZERO);
-                    let box_edge = if upper { box_high } else { box_low };
-                    let pixels = self.settings.dot.count(
-                        self.settings.math_shift_size(base),
-                        crate::grid::Rounding::HalfUp,
-                    );
-                    let gap_i = i64::from(gap);
-                    let drawn_gap = self
-                        .settings
-                        .dot
-                        .dots(gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em));
-                    axis_shift + box_edge + drawn_gap
-                },
-            );
+        let drawn =
+            self.settings
+                .bar_glyph_box(base, (i64::from(low), i64::from(high)), em)
+                .map_or_else(
+                    || self.settings.math_drawn_step(exact),
+                    |(box_low, box_high)| {
+                        let axis_shift = self
+                            .settings
+                            .whole_dot_math_axis_shift(base, (i64::from(low), i64::from(high)), em)
+                            .unwrap_or(Length::ZERO);
+                        let box_edge = if upper { box_high } else { box_low };
+                        let pixels = self.settings.dot.count(
+                            self.settings.math_shift_size(base),
+                            crate::grid::Rounding::HalfUp,
+                        );
+                        let gap_i = i64::from(gap);
+                        let drawn_gap = self.settings.dot.dots(
+                            gap_i.signum() * f_office_units::div_round(gap_i.abs() * pixels, em),
+                        );
+                        axis_shift + box_edge + drawn_gap
+                    },
+                );
         Some((drawn, exact))
     }
 
     /// The exact baseline target of an `undOvr` upper limit above the operator glyph `op` of a
     /// display n-ary structure with control properties `props`, matching the exact shift computed
     /// by [`Self::limit_shift`] without the operator's drawn math-axis lift.
-    pub fn display_upper_limit_baseline(
-        &mut self,
-        op: &Glyph,
-        props: &RunProps,
-    ) -> Option<Length> {
+    pub fn display_upper_limit_baseline(&mut self, op: &Glyph, props: &RunProps) -> Option<Length> {
         let base_face = self
             .face(props, true)
             .and_then(|i| self.faces().get(i).copied())?;
