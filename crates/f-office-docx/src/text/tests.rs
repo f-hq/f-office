@@ -11138,7 +11138,32 @@ fn math_size_and_rise_applies_drawn_and_exact_axis_shifts_without_double_roundin
     );
     assert_eq!(rise2, dots(11));
     assert_eq!(lift2, Length::ZERO);
+}
 
+#[test]
+fn math_size_and_rise_keeps_exact_and_drawn_limit_shifts_distinct() {
+    use crate::props::{MathScript, MathStep};
+    let dot = crate::grid::Dot::at_dpi(600);
+    let dots = |n: i64| dot.dots(n);
+    let run = RunProps {
+        font_size: Length::from_half_points(22),
+        ..RunProps::default()
+    };
+    let single = MathScript::DISPLAY
+        .inside(
+            MathStep::UpperLimit(crate::props::Limit {
+                operator: '\u{2211}',
+                beside: false,
+            }),
+            None,
+        )
+        .on_axis('(');
+    let exact_10_4 = Length::from_units(dot.dots(10).units() + dot.dots(2).units() / 5);
+    let exact_0_2 = Length::from_units(dot.dots(1).units() / 5);
+    let drawn_fixed = super::look::DrawnSteps {
+        size: &|b| b,
+        round: &|s| dot.snap(s),
+    };
     // When a limit's drawn shift differs from dot.snap(exact), drawn_rise uses the drawn shift
     // directly while rise keeps the exact shift for ink room.
     let (_, rise3, _, (_, lift3)) = super::math_size_and_rise(
