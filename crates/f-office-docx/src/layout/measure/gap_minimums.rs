@@ -243,7 +243,7 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
     Drawn(&'a Device),
-    DrawnDots,
+    DrawnDots(&'a Device),
     BarBase(&'a Device),
     Exact,
 }
@@ -408,7 +408,7 @@ fn glyph_extent(
 ) -> Option<(FaceIndex, (Length, Length))> {
     let bounds = match place {
         Place::BarBase(_) => shaper.bar_ink(glyph)?,
-        Place::DrawnDots => {
+        Place::DrawnDots(_) => {
             if shaper
                 .faces()
                 .get(glyph.face)
@@ -416,11 +416,24 @@ fn glyph_extent(
             {
                 return None;
             }
-            shaper.ink(glyph)?
+            shaper.ink_dots(glyph)?
         }
         Place::Drawn(_) | Place::Exact => shaper.ink(glyph)?,
     };
     Some((glyph.face, bounds))
+}
+
+/// The base rise of `face` at `place`, using `shift_rest` when an inner radical passes its
+/// unrounded `exact_box`.
+fn extent_base(face: &crate::text::Face, place: Place, use_exact_base: bool) -> Length {
+    if use_exact_base {
+        return face.rise + face.math.shift_rest;
+    }
+    match place {
+        Place::Drawn(device) | Place::DrawnDots(device) => device.shift_dots(face.rise),
+        Place::BarBase(device) => device.face_rise(face),
+        Place::Exact => face.rise + face.math.shift_rest,
+    }
 }
 
 /// The ink of `piece`, with the white space of the box of its bar that `clear` names, at its
@@ -431,6 +444,7 @@ fn piece_extent(
     piece: &Piece,
     clear: Clear,
 ) -> Option<(Length, Length)> {
+    let mut use_exact_base = false;
     let (face, (low, high)) = match piece {
         Piece::Glyph(glyph) => glyph_extent(shaper, place, glyph)?,
         Piece::Vinculum {
@@ -447,9 +461,13 @@ fn piece_extent(
             let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
             let (low, high) = match place {
                 Place::BarBase(_) => (drawn.0 - drawn.1 - below, drawn.0 + above),
-                Place::DrawnDots => {
-                    let (bot, top) = exact_box.unwrap_or((*top - *thickness, *top));
-                    (bot - below, top + above)
+                Place::DrawnDots(_) => {
+                    if let Some((bot, top)) = *exact_box {
+                        use_exact_base = true;
+                        (bot - below, top + above)
+                    } else {
+                        (*top - *thickness - below, *top + above)
+                    }
                 }
                 Place::Drawn(_) | Place::Exact => (*top - *thickness - below, *top + above),
             };
@@ -459,11 +477,7 @@ fn piece_extent(
     };
     let face = shaper.faces().get(face)?;
     let (low, high) = face.math.room_limit.of((low, high))?;
-    let base = match place {
-        Place::Drawn(device) => device.shift_dots(face.rise),
-        Place::BarBase(device) => device.face_rise(face),
-        Place::DrawnDots | Place::Exact => face.rise + face.math.shift_rest,
-    };
+    let base = extent_base(face, place, use_exact_base);
     Some((base + low, base + high))
 }
 
