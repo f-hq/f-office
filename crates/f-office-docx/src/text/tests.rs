@@ -11258,3 +11258,104 @@ fn block_substitute_is_sticky_until_primary_glyph_or_reset() {
     let after_reset = fonts.0[shaper.faces[glyphs[0].face.0].font.index() as usize];
     assert_eq!(after_reset, "Cambria Math");
 }
+
+#[test]
+fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() {
+    use crate::props::{FontRef, Limit};
+    use crate::quirks::{BarStructureDots, FractionBarEdges, MathShiftSize};
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let win_settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(FractionBarEdges::WholeDotsUp)
+            .with_variant(BarStructureDots::GlyphBoxes)
+            .with_variant(MathShiftSize::WholeDotsUp)
+    });
+    let base_settings = super::ShaperSettings::base();
+    let dot = win_settings.dot;
+    let size = Length::from_half_points(20).unwrap();
+    let ink = (-700_i64, 1250_i64);
+    let em = 1000_i64;
+    let expected_exact_axis = super::decisions::exact_math_axis_shift(size, ink, em);
+    assert_ne!(expected_exact_axis, Length::ZERO);
+
+    let win = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let base = super::Shaper::new(&Operators, &theme, &table, &base_settings);
+    let font = win
+        .fonts
+        .face(&FamilyName::from_static("Cambria Math"), false, false)
+        .unwrap()
+        .font;
+    let limit = MathStep::UpperLimit(Limit {
+        operator: '\u{2211}',
+        beside: false,
+    });
+    let (_, win_exact) = win.limit_shift(&|| (font, em), limit, size).unwrap();
+    let (_, base_exact) = base.limit_shift(&|| (font, em), limit, size).unwrap();
+    assert_eq!(win_exact - base_exact, expected_exact_axis);
+
+    let mut win_mut = super::Shaper::new(&Operators, &theme, &table, &win_settings);
+    let mut base_mut = super::Shaper::new(&Operators, &theme, &table, &base_settings);
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Cambria Math".into())),
+        size: Some(20),
+        math: Some(true),
+        math_script: Some(MathScript::display().large()),
+        ..RunProps::default()
+    };
+    let op_face_win = win_mut.face(&props, true).unwrap();
+    let op_win = win_mut.glyph(op_face_win, '\u{2211}').unwrap();
+    assert_eq!(op_win.id, 9000);
+    let op_face_base = base_mut.face(&props, true).unwrap();
+    let op_base = base_mut.glyph(op_face_base, '\u{2211}').unwrap();
+    let win_target = win_mut
+        .display_upper_limit_baseline(&op_win, &props)
+        .unwrap();
+    let base_target = base_mut
+        .display_upper_limit_baseline(&op_base, &props)
+        .unwrap();
+    assert_eq!(win_target - base_target, expected_exact_axis);
+
+    // Ungrown display n-ary centering keeps exact_axis in raised + shift_rest and op_y in
+    // rise + drawn_lift.
+    let mut ungrown = op_win;
+    let old_face = win_mut.faces[ungrown.face.0];
+    let base_face = win_mut
+        .face(&props, true)
+        .and_then(|i| win_mut.faces().get(i).copied())
+        .unwrap();
+    win_mut.center_ungrown_display_nary(&mut ungrown, (&old_face, &base_face), em);
+    let centered = win_mut.faces[ungrown.face.0];
+    let expected_by = win_settings
+        .whole_dot_math_axis_shift(size, ink, em)
+        .unwrap();
+    assert_eq!(
+        centered.raised + centered.math.shift_rest,
+        expected_exact_axis
+    );
+    assert_eq!(
+        centered.rise + centered.math.drawn_lift,
+        dot.snap(expected_by)
+    );
+
+    // Grown display n-ary operator also returns exact_axis and stores it on the operator face.
+    let mut grown_glyph = op_win;
+    let grown = win_mut
+        .grow_nary_operator(
+            &mut grown_glyph,
+            &props,
+            (
+                Length::from_points(-8).unwrap(),
+                Length::from_points(12).unwrap(),
+            ),
+            true,
+        )
+        .unwrap();
+    let grown_face = win_mut.faces[grown_glyph.face.0];
+    assert_eq!(
+        grown_face.raised + grown_face.math.shift_rest,
+        grown.exact_axis
+    );
+}
