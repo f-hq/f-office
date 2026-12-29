@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { publint } from "publint";
@@ -50,6 +50,10 @@ await check("the WebAssembly file is optimized and within its budget", () => {
   );
   const compiled = new WebAssembly.Module(wasmBytes);
   assert.equal(WebAssembly.Module.customSections(compiled, "producers").length, 0);
+});
+
+await check("the WebAssembly file names no folder of the machine that built it", () => {
+  assert.equal(wasmBytes.includes(homedir()), false, "a source path starts in the home folder");
 });
 
 await check("build.json records the pinned build and the files' SHA-256", () => {

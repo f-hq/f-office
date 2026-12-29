@@ -16,6 +16,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -38,8 +39,8 @@ const WASM_BINDGEN_VERSION = "0.2.130";
 const BINARYEN_VERSION = "version_133";
 const PROFILE = "wasm-release";
 const RUSTFLAGS = "-C target-feature=+simd128";
-/** `--converge` repeats the passes until the module stops shrinking: one round leaves it over the
- * 25 MiB that the smoke test allows. */
+/** `--converge` repeats the passes until the module stops shrinking, which keeps it further under
+ * the 25 MiB that the smoke test allows. */
 const WASM_OPT_FLAGS = [
   "-Oz",
   "--converge",
@@ -127,6 +128,26 @@ function sourceOf() {
   }
 }
 
+/**
+ * The flags of rustc that shorten the paths of the source files, which the module holds for its
+ * panic messages: the checkout, and the folders of the crates in Cargo's home. The module gets
+ * smaller by them, and names no folder of the machine that builds it.
+ */
+function pathFlags() {
+  const cargoHome = path.resolve(process.env.CARGO_HOME ?? path.join(homedir(), ".cargo"));
+  const registries = path.join(cargoHome, "registry", "src");
+  const folders = [
+    repoDir,
+    path.join(cargoHome, "git", "checkouts"),
+    registries,
+    ...(existsSync(registries)
+      ? readdirSync(registries).map((registry) => path.join(registries, registry))
+      : []),
+  ];
+  // Of the prefixes that match a path, rustc takes the last one.
+  return folders.map((folder) => `--remap-path-prefix=${folder}=`);
+}
+
 /** The TypeScript compiler of the package, else of the core package, else the one on the PATH. */
 function tscBin() {
   const candidates = [
@@ -160,8 +181,12 @@ function main() {
   // The flags and the profile are this script's own: no variable of the caller's environment adds
   // a flag or changes a setting of the profile. The build is not incremental, so that two builds
   // of one commit write the same bytes.
-  const env = { ...process.env, RUSTFLAGS, CARGO_INCREMENTAL: "0" };
-  delete env.CARGO_ENCODED_RUSTFLAGS;
+  const env = {
+    ...process.env,
+    CARGO_ENCODED_RUSTFLAGS: [...RUSTFLAGS.split(" "), ...pathFlags()].join("\x1f"),
+    CARGO_INCREMENTAL: "0",
+  };
+  delete env.RUSTFLAGS;
   for (const variable of Object.keys(env)) {
     if (variable.startsWith("CARGO_PROFILE_WASM_RELEASE_")) {
       delete env[variable];
