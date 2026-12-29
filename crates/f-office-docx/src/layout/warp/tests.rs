@@ -202,7 +202,12 @@ fn a_run_with_an_outline_strokes_its_warped_glyphs_over_their_fill() {
         ..square(0, 0, 100, Rgb::BLACK)
     };
     let frame = edges(0, 0, 1_000, 1_000);
-    let drawn = items(&warp("textPlain", None), &[outlined.clone()], frame).unwrap();
+    let drawn = items(
+        &warp("textPlain", None),
+        std::slice::from_ref(&outlined),
+        frame,
+    )
+    .unwrap();
     let [Item::Path(fill), Item::Path(stroke)] = drawn.as_slice() else {
         panic!("a fill and a stroke: {drawn:?}");
     };

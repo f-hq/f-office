@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use f_office_drawingml::custom::OutOfRange;
 use f_office_drawingml::shape::{CompoundLine, ShapeLook};
-use f_office_drawingml::warp::TextWarp;
 use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
 use f_office_paint::{Group, GroupClip, GroupPlaces, Item, Opacity, Turn};
 use f_office_units::scale::DRAWING_WHOLE;
@@ -1906,15 +1905,7 @@ impl Layout<'_> {
         // A clipped box (`vertOverflow="clip"`) always keeps its first line, and stops before
         // the first following line whose bottom reaches past its text area's bottom.
         let clipped = drawing.vertical_overflow == crate::floating::VerticalOverflow::Clipped;
-        let clipped_from = if clipped {
-            lines
-                .iter()
-                .enumerate()
-                .position(|(i, line)| i > 0 && line.top + line.height > text_bottom)
-                .unwrap_or(lines.len())
-        } else {
-            lines.len()
-        };
+        let clipped_from = first_clipped_line(&lines, text_bottom, clipped);
         let hidden: Vec<(Length, Length)> = lines
             .iter()
             .enumerate()
@@ -1934,19 +1925,8 @@ impl Layout<'_> {
         let shown = without_hidden(text, &on_hidden);
         let (mut text, empty_clip) =
             self.cut_text(drawing, shown, (tx, tsize.width), (ty + top, text_bottom));
-        if let Some(warp) = &drawing.text_warp {
-            let runs: Vec<WarpedRun> = (warped.into_iter())
-                .filter(|run| !on_hidden(run.baseline))
-                .collect();
-            let edges = Edges {
-                left: tx,
-                top: ty,
-                right: tx + tsize.width,
-                bottom: ty + height,
-            };
-            let pads = self.warp_pads(drawing, frame_size);
-            text = self.warped_text(warp, text, &runs, (edges, pads));
-        }
+        let area = ((tx, ty), (tsize.width, height));
+        text = self.warped_text((drawing, frame_size), text, warped, area, &on_hidden);
         if clipped
             && lines
                 .iter()
@@ -1979,22 +1959,36 @@ impl Layout<'_> {
         shape
     }
 
-    /// The items of the text `text` of a text box whose text `warp` draws, with the runs `runs`
-    /// that its shown lines drew, in the box whose edges are `edges` and whose text keeps `pads`
-    /// inside them ([`Self::warp_pads`]): the runs' glyphs as paths whose ink fills the warp's
-    /// frame in that box ([`super::warp::frame`], [`super::warp::items`]), which the PDF writer
-    /// leaves in place, over the unwarped text as text that shows nothing
-    /// ([`super::warp::hidden_text`]), which keeps the text for search and copy. Text whose warp
-    /// has no straight rails stays unwarped.
+    /// The items of the text `text` of the text box `drawing`, a shape of size `size`, with the
+    /// runs `warped` that its lines drew, in the box whose top left corner is `left` and `top`,
+    /// `width` wide and `height` tall: the text as it is when the box's text has no warp, and else
+    /// the glyphs of the runs that `on_hidden` leaves shown, as paths whose ink fills the warp's
+    /// frame in that box inside its pads ([`Self::warp_pads`], [`super::warp::frame`],
+    /// [`super::warp::items`]), which the PDF writer leaves in place, over the unwarped text as
+    /// text that shows nothing ([`super::warp::hidden_text`]), which keeps the text for search
+    /// and copy. Text whose warp has no straight rails stays unwarped.
     fn warped_text(
         &self,
-        warp: &TextWarp,
+        (drawing, size): (&Floating, Size),
         text: Vec<Item>,
-        runs: &[WarpedRun],
-        (edges, pads): (Edges<Length>, Edges<Length>),
+        warped: Vec<WarpedRun>,
+        ((left, top), (width, height)): ((Length, Length), (Length, Length)),
+        on_hidden: &dyn Fn(Length) -> bool,
     ) -> Vec<Item> {
-        let frame = super::warp::frame(edges, pads, &self.device);
-        let Some(paths) = super::warp::items(warp, runs, frame) else {
+        let Some(warp) = &drawing.text_warp else {
+            return text;
+        };
+        let runs: Vec<WarpedRun> = (warped.into_iter())
+            .filter(|run| !on_hidden(run.baseline))
+            .collect();
+        let edges = Edges {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        let frame = super::warp::frame(edges, self.warp_pads(drawing, size), &self.device);
+        let Some(paths) = super::warp::items(warp, &runs, frame) else {
             return text;
         };
         let warped = Item::Group(Group {
@@ -4058,6 +4052,15 @@ fn wrap_box_clipped(text: Vec<Item>, clip: GroupClip) -> Vec<Item> {
         out.push(Item::Group(Group::of_page(cut, clip)));
     }
     out
+}
+
+/// The index of the first line of `lines` that a clipped text box (`clipped`) leaves out: the
+/// first line after the first whose bottom reaches past `text_bottom`, the bottom of its text
+/// area; past the last line when the box does not clip or no such line follows.
+fn first_clipped_line(lines: &[PlacedLine], text_bottom: Length, clipped: bool) -> usize {
+    (lines.iter().enumerate())
+        .position(|(i, line)| clipped && i > 0 && line.top + line.height > text_bottom)
+        .unwrap_or(lines.len())
 }
 
 /// The items of a text box's `text` without the glyph runs and the filled rectangles that
