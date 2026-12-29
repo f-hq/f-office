@@ -21,8 +21,8 @@ use crate::profile::Profile;
 use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    FittedBoxHeight, LineWrapBand, PolygonPlace, PolygonWrap, ShareSize, StepEnd, VmlAlignedBox,
-    VmlBoxOutline,
+    FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace, PolygonWrap,
+    ShareSize, StepEnd, VmlAlignedBox, VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -3565,6 +3565,18 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
 }
 
 fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_paint::DisplayList {
+    lay_out_with_section_footers(body, (mode, crate::grid::base_quirks()), footer, |_| false)
+}
+
+/// Lays out `body` in `mode` with the quirks `quirks`, with `footer` as the footer of every
+/// section, which section `n` takes from the section before, without a reference of its own,
+/// where `inherited(n)` says so.
+fn lay_out_with_section_footers(
+    body: &str,
+    (mode, quirks): (Option<u32>, crate::quirks::Quirks),
+    footer: &str,
+    inherited: impl Fn(usize) -> bool,
+) -> f_office_paint::DisplayList {
     use crate::body::Body;
     use crate::layout::testing::{NORMAL, parse};
     use crate::layout::{PartStory, SectionLayout, Stories};
@@ -3592,24 +3604,31 @@ fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_
         mode_rules,
         ..Settings::default()
     };
-    let footers = Stories {
-        default: Some(PartStory {
-            part: std::rc::Rc::from("word/footer1.xml"),
-            blocks: std::rc::Rc::from(blocks),
-            list_start: None,
-        }),
-        ..Stories::default()
+    let story = PartStory {
+        part: std::rc::Rc::from("word/footer1.xml"),
+        blocks: std::rc::Rc::from(blocks),
+        list_start: None,
+        inherited: false,
     };
+    let mut section_number = 0;
     let sections = body
         .sections
         .try_map(|part| {
+            let footers = Stories {
+                default: Some(PartStory {
+                    inherited: inherited(section_number),
+                    ..story.clone()
+                }),
+                ..Stories::default()
+            };
+            section_number += 1;
             Ok::<_, std::convert::Infallible>(SectionLayout {
                 section: part.section,
                 start: part.start,
                 end: part.end,
                 restarts_numbers: part.restarts_numbers,
                 headers: Stories::default(),
-                footers: footers.clone(),
+                footers,
                 borders: part.borders,
                 notes: part.notes.over(crate::note_setup::ByNoteKind::DEFAULT),
                 footnotes_beneath_text: false,
@@ -3619,7 +3638,10 @@ fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_
         .unwrap();
     let theme = Theme::default();
     let table = FontTable::default();
-    let context = base_context(&styles, &settings);
+    let context = crate::layout::Context {
+        quirks,
+        ..base_context(&styles, &settings)
+    };
     let stories = context.for_stories();
     Layout::new(
         (&context, &stories),
@@ -3628,6 +3650,109 @@ fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_
     )
     .run_with_wraps(&body)
     .list
+}
+
+/// A footer paragraph that anchors an unbroken text box at the right of the margins, with no
+/// insets, that fits its text: `F`, the field `code` with the stored result `888`, a space and
+/// `Z`.
+fn fitted_field_footer(code: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:drawing><wp:anchor xmlns:wp="{wp}" behindDoc="0" distL="0" distR="0" distT="0" distB="0" simplePos="0" relativeHeight="1" locked="0" layoutInCell="1" allowOverlap="1">"#,
+            r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>right</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="1828800" cy="457200"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="Box"/><wp:cNvGraphicFramePr/>"#,
+            r#"<a:graphic xmlns:a="{a}"><a:graphicData uri="{wps}"><wps:wsp xmlns:wps="{wps}"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr>"#,
+            r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>F</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>888</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> Z</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#,
+            r#"<wps:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"><a:spAutoFit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+        ),
+        wp = WP,
+        a = A,
+        wps = WPS,
+        code = code
+    )
+}
+
+/// The body paragraphs of `pages` pages of one line each, each after the first starting a page.
+fn page_lines(pages: usize) -> String {
+    (0..pages)
+        .map(|page| {
+            let start = if page > 0 {
+                "<w:pPr><w:pageBreakBefore/></w:pPr>"
+            } else {
+                ""
+            };
+            format!("<w:p>{start}<w:r><w:t>B</w:t></w:r></w:p>")
+        })
+        .collect()
+}
+
+/// For each page of `list`, whether the `Z` of its footer box went down to a line of its own,
+/// below the `F`, because the box is narrower than its line.
+fn footer_box_wraps(list: &DisplayList) -> Vec<bool> {
+    let (letters, ends) = (find_all(list, 'F'), find_all(list, 'Z'));
+    (0..list.pages().len())
+        .map(|page| {
+            let on = |glyphs: &[(usize, i64, i64)]| {
+                glyphs.iter().find(|glyph| glyph.0 == page).unwrap().2
+            };
+            on(&ends) > on(&letters)
+        })
+        .collect()
+}
+
+#[test]
+fn a_fitted_footer_box_counts_only_the_pages_laid_out_up_to_its_fit_page_under_laid_out() {
+    let body = format!(
+        r#"{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#,
+        page_lines(12)
+    );
+    let footer = fitted_field_footer("NUMPAGES");
+    let with = |count| {
+        let quirks = Profile::base().with_variant(count).quirks();
+        footer_box_wraps(&lay_out_with_section_footers(
+            &body,
+            (Some(15), quirks),
+            &footer,
+            |_| false,
+        ))
+    };
+    // Fitted on page 1 with a count of 1, the box is a digit narrower than the count of 12.
+    assert_eq!(with(FittedPageCount::LaidOut), vec![true; 12]);
+    assert_eq!(with(FittedPageCount::Finished), vec![false; 12]);
+}
+
+#[test]
+fn a_section_that_takes_the_footer_from_the_section_before_keeps_its_box_width_under_keep() {
+    let section = |start: u32| {
+        format!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/><w:pgNumType w:start="{start}"/></w:sectPr>"#
+        )
+    };
+    let body = format!(
+        "{}<w:p><w:pPr>{}</w:pPr></w:p>{}{}",
+        page_lines(2),
+        section(8),
+        page_lines(2),
+        section(98)
+    );
+    let footer = fitted_field_footer("PAGE");
+    let with = |fit, second_inherits: bool| {
+        let quirks = Profile::base().with_variant(fit).quirks();
+        let inherited = move |section: usize| second_inherits && section == 1;
+        footer_box_wraps(&lay_out_with_section_footers(
+            &body,
+            (Some(15), quirks),
+            &footer,
+            inherited,
+        ))
+    };
+    // The box keeps the width of page 8, a digit narrower than the number 98.
+    assert_eq!(
+        with(InheritedStoryFit::Keep, true),
+        [false, false, true, true]
+    );
+    assert_eq!(with(InheritedStoryFit::Refit, true), [false; 4]);
+    assert_eq!(with(InheritedStoryFit::Keep, false), [false; 4]);
 }
 
 #[test]

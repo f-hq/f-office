@@ -1644,7 +1644,7 @@ fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
     let art = ArtPictures::default();
     let footer = concat!(
         r#"<w:p><w:r><w:pict>"#,
-        r#"<v:shape id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
+        r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
         r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
         r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
@@ -1720,6 +1720,119 @@ fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
         .write_package(&bytes, &Limits::default())
         .unwrap();
     assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// A fitted footer text box holding a `PAGE` field keeps, in a section that shows the footer of
+/// the section before without a reference of its own, the width that it got on the first page of
+/// the earlier section. Every resumable checkpoint, and a reflow after an edit inside the later
+/// section, lays out the pages of the full layout, whose boxes fit the number 1 also on the pages
+/// numbered from 98.
+#[test]
+fn an_inherited_fitted_footer_box_keeps_its_earlier_width_across_resumes() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let footer = concat!(
+        r#"<w:p><w:r><w:pict>"#,
+        r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
+        r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> Z</w:t></w:r></w:p>"#,
+        r#"</w:txbxContent></v:textbox></v:shape>"#,
+        r#"</w:pict></w:r></w:p>"#,
+    );
+    let page = concat!(
+        r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+    );
+    let body = format!(
+        concat!(
+            r#"{}<w:p><w:pPr><w:sectPr><w:footerReference w:type="default" r:id="rFtr1"/>{page}</w:sectPr></w:pPr></w:p>"#,
+            r#"{}<w:sectPr>{page}<w:pgNumType w:start="98"/></w:sectPr>"#,
+        ),
+        lines(0, 90),
+        lines(90, 180),
+        page = page,
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .word_part("rFtr1", "footer", "footer1.xml", "ftr", footer)
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert!(engine.pages().len() >= 6, "{} pages", engine.pages().len());
+    // The box fits `1 Z` on the first page, so from 98 on the `Z` goes to a line of its own.
+    let box_lines: Vec<(usize, usize)> = engine
+        .pages()
+        .iter()
+        .enumerate()
+        .map(|(page, drawn)| {
+            let section = engine.checkpoints.to_vec()[page].section_index();
+            (section, footer_baselines(drawn))
+        })
+        .collect();
+    assert_eq!(box_lines.first(), Some(&(0, 1)), "{box_lines:?}");
+    assert!(
+        box_lines
+            .iter()
+            .filter(|&&(section, _)| section == 1)
+            .all(|&(_, lines)| lines == 2),
+        "{box_lines:?}"
+    );
+    assert_matches_layout_of(&engine, &bytes, &fonts, &art);
+    assert_each_resume_lays_out_the_full_layout(&mut engine, "inherited footer", (&fonts, &art));
+    let last_page = engine.pages().len() - 2;
+    let in_later_section = engine
+        .text_map()
+        .page(last_page)
+        .iter()
+        .find(|line| line.story == TextStory::Body)
+        .map(|line| line.paragraph)
+        .unwrap();
+    let para = engine.source().paragraphs()[in_later_section];
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(para, 4, Affinity::After)),
+                text: "\nSplit in the later section".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let _ = engine.finish_pending_reflow((&fonts, &art));
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// The number of baselines of the glyphs that `page` draws below its body, which ends an inch
+/// above the bottom of a letter page.
+fn footer_baselines(page: &f_office_paint::Page) -> usize {
+    let body_end = f_office_units::Length::from_twips(15840 - 1440)
+        .unwrap()
+        .units();
+    let mut baselines: Vec<i64> = page
+        .painted()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Painted::Glyphs(run) => Some(run),
+            _ => None,
+        })
+        .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.y.units()))
+        .filter(|&y| y > body_end)
+        .collect();
+    baselines.sort_unstable();
+    baselines.dedup();
+    baselines.len()
 }
 
 /// Resuming a checkpoint in a later section with `w:vAlign="center"` restores `page_align`, and

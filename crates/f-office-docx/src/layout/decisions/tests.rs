@@ -6,15 +6,15 @@ use super::{
     aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
     compound_symbols, end_space_fit, end_spaces_after_overrun, fitted_box_height,
-    floating_wrap_room, grid_single_parts, grows_exact_page_row, inline_picture_cut,
-    justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start,
-    lone_spaces, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
-    own_size_share, page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
-    run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
-    translucent_paint, unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks,
-    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
-    vml_object_step, wraps_upward,
+    fitted_page_count, floating_wrap_room, grid_single_parts, grows_exact_page_row,
+    inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, line_start_mark, lone_mark_start, lone_spaces, lowered_picture_ascent,
+    moves_overlapping_table, opening_without_half, own_size_share, page_field_space, play_emf,
+    play_wmf, property_date, row_mark_after_table, run_marks_follow_steps, screen_form_share,
+    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
+    unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along,
+    upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -33,14 +33,14 @@ use crate::quirks::{
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
     CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
     EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
-    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
-    InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
-    PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
-    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
-    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
-    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    FittedPageCount, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine,
+    GridStepsTop, InheritedStoryFit, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
+    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
+    OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast, PropertyDateZone,
+    RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct,
+    TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
+    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -708,6 +708,26 @@ fn page_field_spaces_shrink_only_under_shrink_where_every_line_shrinks_its_space
     for every_line in [true, false] {
         assert_eq!(page_field_space(&fixed, every_line), SpaceKind::Fixed);
     }
+}
+
+#[test]
+fn a_fitted_box_counts_the_pages_laid_out_only_under_laid_out() {
+    let base = Profile::base();
+    let laid_out = base.with_variant(FittedPageCount::LaidOut).quirks();
+    let finished = base.with_variant(FittedPageCount::Finished).quirks();
+    assert_eq!(fitted_page_count(&laid_out, 1, 49), 1);
+    assert_eq!(fitted_page_count(&finished, 1, 49), 49);
+}
+
+#[test]
+fn an_inherited_story_keeps_its_fit_only_under_keep() {
+    let base = Profile::base();
+    assert!(inherited_story_keeps_fit(
+        &base.with_variant(InheritedStoryFit::Keep).quirks()
+    ));
+    assert!(!inherited_story_keeps_fit(
+        &base.with_variant(InheritedStoryFit::Refit).quirks()
+    ));
 }
 
 #[test]

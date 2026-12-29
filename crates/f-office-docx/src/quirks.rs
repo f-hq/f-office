@@ -10049,6 +10049,44 @@ pub enum PageFieldSpaces {
 }
 quirk!(PageFieldSpaces: Fixed, Shrink);
 
+/// The number that a `NUMPAGES` field shows in an unbroken text box of a header or footer while
+/// the box fits its width, once, on its fit page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FittedPageCount {
+    /// The page count of the finished document, as the field shows it on the page. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Finished,
+    /// The number of pages laid out up to and with the fit page, so that a box that the first
+    /// page fits takes the width of a count of 1.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    LaidOut,
+}
+quirk!(FittedPageCount: Finished, LaidOut);
+
+/// Which page fits the width of an unbroken text box of a header or footer in a section that
+/// shows the header or footer of the section before, without a reference of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InheritedStoryFit {
+    /// The section's own first page that shows it: every section fits the box again. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Refit,
+    /// The first page that shows it in the earlier section that names it: the box keeps the
+    /// width that it got there, at the margins of each section.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Keep,
+}
+quirk!(InheritedStoryFit: Refit, Keep);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12409,6 +12447,10 @@ pub struct Quirks {
     pub(crate) spaces_without_room: SpacesWithoutRoom,
     /// See [`PageFieldSpaces`].
     pub(crate) page_field_spaces: PageFieldSpaces,
+    /// See [`FittedPageCount`].
+    pub(crate) fitted_page_count: FittedPageCount,
+    /// See [`InheritedStoryFit`].
+    pub(crate) inherited_story_fit: InheritedStoryFit,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12950,6 +12992,8 @@ pub const NAMES: &[&str] = &[
     OverrunEndSpaces::NAME,
     SpacesWithoutRoom::NAME,
     PageFieldSpaces::NAME,
+    FittedPageCount::NAME,
+    InheritedStoryFit::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13520,6 +13564,8 @@ impl Quirks {
             overrun_end_spaces: one(variant)?,
             spaces_without_room: one(variant)?,
             page_field_spaces: one(variant)?,
+            fitted_page_count: one(variant)?,
+            inherited_story_fit: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -14058,6 +14104,8 @@ impl Quirks {
             |quirks| chosen(quirks.overrun_end_spaces),
             |quirks| chosen(quirks.spaces_without_room),
             |quirks| chosen(quirks.page_field_spaces),
+            |quirks| chosen(quirks.fitted_page_count),
+            |quirks| chosen(quirks.inherited_story_fit),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

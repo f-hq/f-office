@@ -945,6 +945,7 @@ pub(super) fn in_passes(
             part: std::rc::Rc::from("word/header1.xml"),
             blocks: std::rc::Rc::from(blocks),
             list_start: None,
+            inherited: false,
         }),
         ..Stories::default()
     };

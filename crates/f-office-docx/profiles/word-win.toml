@@ -3122,6 +3122,17 @@ value = "Stay"
 [quirks.PageFieldSpaces]
 value = "Shrink"
 
+# A NUMPAGES field shows the number of pages laid out up to the page on which an unbroken header
+# or footer text box fits its width, so a box that the first page fits takes the width of a
+# count of 1.
+[quirks.FittedPageCount]
+value = "LaidOut"
+
+# A section that shows the header or footer of the section before, without a reference of its
+# own, keeps the width that an unbroken text box of it got in the earlier section.
+[quirks.InheritedStoryFit]
+value = "Keep"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

@@ -119,7 +119,11 @@ pub(crate) fn count_headers_and_footers(
         let kinds = slots(section).into_iter().zip(&mut before).zip(inherited);
         for ((slot, before), inherited) in kinds {
             if inherited {
-                slot.clone_from(before);
+                // The copy stays marked as taken from the section before.
+                *slot = before.clone().map(|story| PartStory {
+                    inherited: true,
+                    ..story
+                });
             }
             before.clone_from(slot);
         }

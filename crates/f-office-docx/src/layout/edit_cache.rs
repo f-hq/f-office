@@ -2758,7 +2758,9 @@ impl Layout<'_> {
         let local_page = self.output.pages.len();
         let body_area = self.current_body_area(local_page);
         let body_top = self.body_top_of(local_page);
-        let resumable = self.page_has_no_line() && self.is_resumable_context();
+        let resumable = self.page_has_no_line()
+            && self.is_resumable_context()
+            && !self.fits_on_earlier_section(section_index);
         let (section_first_page, section_title_page, number_start) = resolved_section_origin(
             self.section_origin,
             rec.page_offset,
@@ -2935,7 +2937,13 @@ impl Layout<'_> {
             bottoms: self.bottoms,
             header_prefix_len: 0,
             first_line_idx: rec.line_offset + snap.lines_start,
-            resume: Resume::of(independent && page_start_resumable && goes_at_top, kept),
+            resume: Resume::of(
+                independent
+                    && page_start_resumable
+                    && goes_at_top
+                    && !self.fits_on_earlier_section(self.section_index.raw()),
+                kept,
+            ),
             table_row: None,
             cells: Rc::default(),
             vertical_shift: Some(Length::ZERO),
@@ -2972,6 +2980,24 @@ impl Layout<'_> {
     /// `frame_boxes`, reloading only `wraps_for_page(pages_after)`. When a line carried a
     /// narrowed wrap piece from the previous page across `line_page()`'s page break onto
     /// `pages_after`, resuming cold at `pages_after` would drop that prior-page wrap offset.
+    /// Whether a header or footer of the pages of section `section_index` may fit its unbroken
+    /// text boxes on a page of an earlier section, which a layout that goes on from a page of
+    /// this section does not hold: where the target keeps the width that such a box got in the
+    /// earlier section that names the story, and the section takes the story from the section
+    /// before. No later layout resumes from such a page.
+    fn fits_on_earlier_section(&self, section_index: usize) -> bool {
+        if !super::decisions::inherited_story_keeps_fit(&self.context.quirks) {
+            return false;
+        }
+        let part = self.section_layout(SectionIndex::from_raw(section_index));
+        [&part.headers, &part.footers].into_iter().any(|stories| {
+            [&stories.default, &stories.first, &stories.even]
+                .into_iter()
+                .flatten()
+                .any(|story| story.inherited && holds_unbroken_box(&story.blocks))
+        })
+    }
+
     fn page_start_resumable(&mut self, snap: &PreParagraphSnap, pages_after: usize) -> bool {
         self.balance.is_none()
             && self.pending.is_none()
@@ -4137,4 +4163,37 @@ fn glyph_equivalent(
     let mut normalized = *b;
     normalized.place = a.place;
     *a == normalized
+}
+
+/// Whether `blocks` hold an unbroken text box, whose width its fit page decides, also in a table
+/// cell, in another box or in a part of a group.
+fn holds_unbroken_box(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Paragraph(paragraph) => {
+            paragraph
+                .runs
+                .iter()
+                .flat_map(|run| &run.content)
+                .any(|content| match content {
+                    Content::Floating(drawing) => drawing_holds_unbroken_box(drawing),
+                    Content::Drawing(inline) => drawing_holds_unbroken_box(&inline.shape),
+                    _ => false,
+                })
+        }
+        Block::Table(table) => table
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| holds_unbroken_box(&cell.blocks)),
+    })
+}
+
+/// Whether `drawing` is an unbroken text box or holds one in its text or its parts.
+fn drawing_holds_unbroken_box(drawing: &crate::floating::Floating) -> bool {
+    drawing.fits_width
+        || holds_unbroken_box(&drawing.blocks)
+        || drawing
+            .parts
+            .iter()
+            .any(|(_, _, part)| drawing_holds_unbroken_box(part))
 }

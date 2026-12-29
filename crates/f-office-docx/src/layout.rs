@@ -316,6 +316,9 @@ pub struct PartStory {
     pub blocks: Rc<[Block]>,
     /// The counters with which its lists start, in the section that names it.
     pub(crate) list_start: Option<Rc<crate::numbering::ListCounters>>,
+    /// Whether the section shows it without a reference of its own, as the story of the
+    /// section before.
+    pub(crate) inherited: bool,
 }
 
 /// Which header and footer a page uses.
@@ -336,6 +339,12 @@ impl Stories {
             Kind::Default => &self.default,
         };
         story.as_ref().filter(|story| !story.blocks.is_empty())
+    }
+
+    /// Whether the header or footer of the pages of `kind` is shown and taken from the section
+    /// before, without a reference of the section's own.
+    fn inherited(&self, kind: Kind) -> bool {
+        self.get(kind).is_some_and(|story| story.inherited)
     }
 }
 
@@ -1398,6 +1407,16 @@ impl StoryKind {
     }
 }
 
+/// The page on which an unbroken text box of a header or footer fits its width: the number that
+/// a `PAGE` field shows there, and the number of pages laid out up to and with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FitPage {
+    /// Its page number.
+    number: i64,
+    /// The number of pages laid out up to and with it, counted from the document's first page.
+    laid_out: i64,
+}
+
 /// The numbers that the fields of a story show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StoryNumbers {
@@ -1405,11 +1424,10 @@ struct StoryNumbers {
     page: i64,
     /// The page count, which `NUMPAGES` shows.
     pages: i64,
-    /// For a header or footer story (and any text box or frame laid out inside it), the page
-    /// number of the first page in the current section that uses that header or footer slot.
-    /// Unbroken text boxes fit their width once on that page and reuse it on later pages of the
-    /// section; `Some` also marks that the story belongs to a header or footer.
-    fit_page: Option<i64>,
+    /// For a header or footer story (and any text box or frame laid out inside it), the page on
+    /// which its unbroken text boxes fit their width once, to reuse it on later pages
+    /// ([`FitPage`]); `Some` also marks that the story belongs to a header or footer.
+    fit_page: Option<FitPage>,
     /// The label of the footnote that the story belongs to, which a footnote mark shows.
     note: Option<NoteLabel>,
 }
@@ -1429,9 +1447,9 @@ impl StoryNumbers {
         }
     }
 
-    /// Marks these numbers as belonging to a header or footer whose section slot first appeared
-    /// on page `fit_page`.
-    const fn with_fit_page(self, fit_page: i64) -> Self {
+    /// Marks these numbers as belonging to a header or footer whose unbroken text boxes fit
+    /// their width on the page `fit_page`.
+    const fn with_fit_page(self, fit_page: FitPage) -> Self {
         Self {
             fit_page: Some(fit_page),
             ..self

@@ -1064,12 +1064,18 @@ impl Layout<'_> {
             return size;
         }
         // The lines are measured in the text box's own story, as the box lays them out. In a
-        // header or footer, Word fits the box width once on the first page of the section slot
-        // and reuses that width on later pages of the section.
+        // header or footer, Word fits the box width once on its fit page and reuses that width
+        // on the later pages: a `PAGE` field shows that page's number there, and a `NUMPAGES`
+        // field the count that the target fits with.
         let section = decisions::text_box_section(&self.context.quirks, self.section);
         let mut story = self.text_box_story(drawing, None, None, false);
-        if let Some(fit_page) = story.numbers.fit_page {
-            story.numbers.page = fit_page;
+        if let Some(fit) = story.numbers.fit_page {
+            story.numbers.page = fit.number;
+            story.numbers.pages = decisions::fitted_page_count(
+                &self.context.quirks,
+                fit.laid_out,
+                story.numbers.pages,
+            );
         }
         let widest = self.layout_without_warnings(|layout| {
             let mut inner = layout.story_layout(&section, &[], Length::ZERO, story);

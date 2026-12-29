@@ -36,10 +36,12 @@ use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::ContextAfterTable;
 use crate::quirks::EmDashCompound;
+use crate::quirks::FittedPageCount;
 use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
+use crate::quirks::InheritedStoryFit;
 use crate::quirks::LetterJoins;
 use crate::quirks::LoneMarkHang;
 use crate::quirks::NestedPartFoot;
@@ -883,6 +885,31 @@ pub(in crate::layout) const fn page_field_space(
         PageFieldSpaces::Shrink if shrinks_every_line => SpaceKind::FixedShrink,
         PageFieldSpaces::Shrink | PageFieldSpaces::Fixed => SpaceKind::Fixed,
     }
+}
+
+/// The number that a `NUMPAGES` field shows in an unbroken text box of a header or footer while
+/// the box fits its width on its fit page: `laid_out`, the number of pages laid out up to and
+/// with that page, where the target fits with it (`FittedPageCount::LaidOut`), and `finished`,
+/// the page count of the finished document, elsewhere.
+pub(in crate::layout) const fn fitted_page_count(
+    quirks: &Quirks,
+    laid_out: i64,
+    finished: i64,
+) -> i64 {
+    match quirks.fitted_page_count {
+        // quirk: FittedPageCount::LaidOut (src/quirks.rs)
+        FittedPageCount::LaidOut => laid_out,
+        FittedPageCount::Finished => finished,
+    }
+}
+
+/// Whether an unbroken text box of a header or footer that a section shows without a reference
+/// of its own, as the story of the section before, keeps the width that it got in the earlier
+/// section that names the story (`InheritedStoryFit::Keep`), rather than fitting it again on the
+/// section's own first page.
+pub(in crate::layout) fn inherited_story_keeps_fit(quirks: &Quirks) -> bool {
+    // quirk: InheritedStoryFit::Keep (src/quirks.rs)
+    quirks.inherited_story_fit == InheritedStoryFit::Keep
 }
 
 /// What a line does with its trailing spaces: they wrap in an older mode when the document's

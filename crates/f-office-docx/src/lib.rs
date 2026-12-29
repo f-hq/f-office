@@ -2647,27 +2647,31 @@ impl<'p> StoryParts<'p> {
         ))
     }
 
-    /// The story of the part that `reference` names, read on its first use.
+    /// The story of the part that `reference` names, read on its first use, marked as taken
+    /// from the section before where the reference is.
     fn story(
         &mut self,
         reference: Option<&Reference>,
         warnings: &mut Warnings,
     ) -> Result<Option<PartStory>, Error> {
-        let Some(target) = reference.and_then(|reference| {
-            Relationship::by_id(self.relationships, &reference.id).map(|rel| rel.target.clone())
+        let Some((target, inherited)) = reference.and_then(|reference| {
+            Relationship::by_id(self.relationships, &reference.id)
+                .map(|rel| (rel.target.clone(), reference.inherited))
         }) else {
             return Ok(None);
         };
+        let marked = |story: Option<PartStory>| story.map(|story| PartStory { inherited, ..story });
         if let Some(story) = self.read.get(&target) {
-            return Ok(story.clone());
+            return Ok(marked(story.clone()));
         }
         let story = self.read_story(&target, warnings)?.map(|blocks| PartStory {
             part: Rc::from(target.as_str()),
             blocks: Rc::from(blocks),
             list_start: None,
+            inherited: false,
         });
         self.read.insert(target, story.clone());
-        Ok(story)
+        Ok(marked(story))
     }
 
     /// Reads the story of a part, with the parts of its drawings from its own relationships.

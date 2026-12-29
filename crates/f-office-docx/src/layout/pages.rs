@@ -26,7 +26,8 @@ use super::sections::{Parity, SectionIndex};
 use super::style_refs::StyledPages;
 use super::table::move_items;
 use super::{
-    BodyTop, Kind, Layout, LineStory, PartStory, PlacedLine, Story, StoryKind, StoryNumbers,
+    BodyTop, FitPage, Kind, Layout, LineStory, PartStory, PlacedLine, SectionLayout, Stories,
+    Story, StoryKind, StoryNumbers,
 };
 use super::{art_borders, piece_borders};
 use crate::item_sources::{Figure, FigureId, ItemSource};
@@ -553,8 +554,7 @@ impl<'a> Layout<'a> {
         self.story_page = Some(self.first_page + index);
         let kind = self.kind(index);
         let info = self.page_info(index);
-        let fit_page = self.story_fit_page(index, info.section, kind);
-        let numbers = StoryNumbers::on_page(info.number, count).with_fit_page(fit_page);
+        let (header_numbers, footer_numbers) = self.page_story_numbers(index, count);
         let section = self.page_section(index);
         let part = self.section_layout(info.section);
         let (headers, footers, borders) =
@@ -576,14 +576,16 @@ impl<'a> Layout<'a> {
         let (mut items, lines) = self.with_story_margin_area(&section, &margins, body, |layout| {
             let (mut items, mut lines) = (SourcedItems::default(), Vec::new());
             if let Some(header) = headers.get(kind) {
-                let mut hdr = layout.header_layout(&margins, header, section.header, numbers);
+                let mut hdr =
+                    layout.header_layout(&margins, header, section.header, header_numbers);
                 lines.extend(story_lines(&mut hdr, index));
                 items.extend(hdr.page_items(), ItemSource::Header);
             }
             if let Some(footer) = footers.get(kind) {
-                let height = layout.footer_height(&margins, footer, numbers);
+                let height = layout.footer_height(&margins, footer, footer_numbers);
                 let top = footer_start(section.height - section.footer, height);
-                let mut ftr = layout.footer_layout(&margins, footer, top, Some(height.0), numbers);
+                let mut ftr =
+                    layout.footer_layout(&margins, footer, top, Some(height.0), footer_numbers);
                 lines.extend(story_lines(&mut ftr, index));
                 items.extend(ftr.page_items(), ItemSource::Footer);
             }
@@ -1426,32 +1428,89 @@ impl<'a> Layout<'a> {
         result
     }
 
-    /// Page number of the first page in `section` that uses header/footer slot `kind`, up to
-    /// `index`. Word fits the width of an unbroken header or footer text box once on that first
-    /// page of the section and reuses that width on later pages of the section.
+    /// The numbers of the header and of the footer that page `index` shows, whose page count is
+    /// `count`: each with the page on which its unbroken text boxes fit their width
+    /// ([`Self::story_fit_page`]).
+    fn page_story_numbers(&self, index: usize, count: i64) -> (StoryNumbers, StoryNumbers) {
+        let kind = self.kind(index);
+        let info = self.page_info(index);
+        let numbers = StoryNumbers::on_page(info.number, count);
+        let fit = |stories: fn(&SectionLayout) -> &Stories| {
+            numbers.with_fit_page(self.story_fit_page(index, info.section, (kind, stories)))
+        };
+        (fit(|part| &part.headers), fit(|part| &part.footers))
+    }
+
+    /// The page on which the unbroken text boxes of the header or footer of `kind`, among the
+    /// `stories` of `section`, that page `index` shows fit their width: the first page up to
+    /// `index` that shows it in the sections of [`Self::fit_sections`]. Word fits such a box
+    /// once on that page and reuses the width on the later pages.
     fn story_fit_page(
         &self,
         index: usize,
-        section: super::sections::SectionIndex,
-        kind: Kind,
-    ) -> i64 {
+        section: SectionIndex,
+        (kind, stories): (Kind, fn(&SectionLayout) -> &Stories),
+    ) -> FitPage {
+        let sections = self.fit_sections(section, kind, stories);
         if let Some(origin) = self.resumed_origin
-            && origin.section == section
-            && let Some(number) = self.earlier_section_fit_page(origin, kind)
+            && sections.contains(&origin.section.raw())
+            && let Some(fit) = self.earlier_section_fit_page(origin, kind)
         {
-            return number;
+            return fit;
         }
         (0..=index)
-            .find(|&page| self.page_info(page).section == section && self.kind(page) == kind)
+            .find(|&page| {
+                sections.contains(&self.page_info(page).section.raw()) && self.kind(page) == kind
+            })
             .map_or_else(
-                || self.page_number(index),
-                |page| self.page_info(page).number,
+                || FitPage {
+                    number: self.page_number(index),
+                    laid_out: self.laid_out(index),
+                },
+                |page| FitPage {
+                    number: self.page_info(page).number,
+                    laid_out: self.laid_out(page),
+                },
             )
     }
 
-    /// Page number of the first page before `self.first_page` in `origin.section` that uses
-    /// header/footer slot `kind`, or `None` when none before `self.first_page` did.
-    fn earlier_section_fit_page(&self, origin: super::SectionOrigin, kind: Kind) -> Option<i64> {
+    /// The raw indices of the sections whose pages share one fit page for the header or footer
+    /// of `kind` among the `stories` of `section`: the section alone, or, where the section
+    /// shows that story without a reference of its own and the target keeps the width that a
+    /// box got earlier ([`decisions::inherited_story_keeps_fit`]), the sections back to the one
+    /// that names the story.
+    fn fit_sections(
+        &self,
+        section: SectionIndex,
+        kind: Kind,
+        stories: fn(&SectionLayout) -> &Stories,
+    ) -> std::ops::RangeInclusive<usize> {
+        let last = section.raw();
+        if !decisions::inherited_story_keeps_fit(&self.context.quirks) {
+            return last..=last;
+        }
+        let mut first = last;
+        while first > 0
+            && stories(self.section_layout(SectionIndex::from_raw(first))).inherited(kind)
+        {
+            first -= 1;
+        }
+        first..=last
+    }
+
+    /// The number of pages that the document has laid out up to and with page `index` of this
+    /// layout.
+    fn laid_out(&self, index: usize) -> i64 {
+        f_office_units::count_factor(self.first_page + index).saturating_add(1)
+    }
+
+    /// The fit page among the pages of `origin.section` before `self.first_page` that show the
+    /// header or footer of `kind`, or `None` when none before `self.first_page` did.
+    fn earlier_section_fit_page(
+        &self,
+        origin: super::SectionOrigin,
+        kind: Kind,
+    ) -> Option<FitPage> {
         let title_page = self.section_of(origin.section).title_page;
         let max_slots = [Kind::First, Kind::Even, Kind::Default].len();
         (origin.first_page..self.first_page)
@@ -1468,7 +1527,10 @@ impl<'a> Layout<'a> {
                 } else {
                     Kind::Default
                 };
-                (page_kind == kind).then_some(number)
+                (page_kind == kind).then(|| FitPage {
+                    number,
+                    laid_out: f_office_units::count_factor(page).saturating_add(1),
+                })
             })
     }
 
@@ -1480,8 +1542,7 @@ impl<'a> Layout<'a> {
     ) -> (Vec<super::Band>, Vec<super::floating::Square>) {
         let kind = self.kind(index);
         let info = self.page_info(index);
-        let fit_page = self.story_fit_page(index, info.section, kind);
-        let numbers = StoryNumbers::on_page(info.number, info.number).with_fit_page(fit_page);
+        let (header_numbers, footer_numbers) = self.page_story_numbers(index, info.number);
         // A page after the page being filled, where a continuous section started on it, shows
         // that section's headers and footers in its frame.
         let page_section = self
@@ -1506,13 +1567,15 @@ impl<'a> Layout<'a> {
                     }
                 };
                 if let Some(header) = headers.get(kind) {
-                    let hdr = layout.header_layout(&section, header, section.header, numbers);
+                    let hdr =
+                        layout.header_layout(&section, header, section.header, header_numbers);
                     collect(hdr);
                 }
                 if let Some(footer) = footers.get(kind) {
-                    let height = layout.footer_height(&section, footer, numbers);
+                    let height = layout.footer_height(&section, footer, footer_numbers);
                     let top = footer_start(section.height - section.footer, height);
-                    let ftr = layout.footer_layout(&section, footer, top, Some(height.0), numbers);
+                    let ftr =
+                        layout.footer_layout(&section, footer, top, Some(height.0), footer_numbers);
                     collect(ftr);
                 }
                 (squares, bands)
