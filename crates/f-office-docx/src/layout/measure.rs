@@ -2908,6 +2908,7 @@ impl Layout<'_> {
         let overflow_punct = self.overflow_punct(props);
         let kinsoku =
             self.paragraph_kinsoku(props, resolved.run.east_asian_script(), overflow_punct);
+        let word_wrap_off = self.east_asian_word_wrap_off(props, resolved.run.east_asian_script());
         Frame {
             first_width: column - opening_left - opening_right - opening_first,
             width: column - left - right,
@@ -2951,8 +2952,9 @@ impl Layout<'_> {
                 ),
                 end_spaces_after_overrun: decisions::end_spaces_after_overrun(
                     &self.context.quirks,
-                    self.east_asian_word_wrap_off(props, resolved.run.east_asian_script()),
+                    word_wrap_off,
                 ),
+                lone_spaces: decisions::lone_spaces(&self.context.quirks, word_wrap_off),
                 ..self.line_breaking()
             },
             limits_past_end: self.settings.mode_rules.limits_text_past_the_line_end(),

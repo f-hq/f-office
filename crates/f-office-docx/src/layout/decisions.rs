@@ -49,6 +49,7 @@ use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
+use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TopLinePunct;
@@ -734,10 +735,12 @@ pub(in crate::layout) fn line_breaking(
         },
         page_break_mark: crate::lines::PageBreakMark::Dropped,
         dash_break: crate::lines::DashBreak::All,
-        overflow_object_spaces: overflow_object_spaces(past_end_mode),
+        overflow_spaces: overflow_spaces(past_end_mode),
         trail_spaces: trail_spaces(past_end_mode, wrap_trail_spaces),
         // A paragraph's frame gives where its end spaces go (`Measurer::frame_with`).
         end_spaces_after_overrun: crate::lines::EndSpacesAfterOverrun::Stay,
+        // A paragraph's frame gives where the spaces of a line of only spaces go too.
+        lone_spaces: crate::lines::LoneSpaces::Fit,
         // quirk: TabPastEndBefore15::RunsOn (src/quirks.rs)
         past_end_tabs: match quirks.tab_past_end_before_15 {
             TabPastEndBefore15::RunsOn if !past_end_mode => crate::lines::PastEndTabs::RunOn,
@@ -806,13 +809,14 @@ fn past_end_text(quirks: &Quirks, past_end_mode: bool) -> crate::lines::PastEndT
     }
 }
 
-/// What a line does with the spaces after an object that overflows it: from the mode of Word 2013
-/// (`past_end_mode`) they stay on the line, and in an older mode they wrap.
-fn overflow_object_spaces(past_end_mode: bool) -> crate::lines::OverflowObjectSpaces {
+/// What a line does with the spaces after a piece that overflows it, an inline object or the
+/// glyph that a line too narrow for it takes: from the mode of Word 2013 (`past_end_mode`) they
+/// stay on the line, and in an older mode they wrap.
+fn overflow_spaces(past_end_mode: bool) -> crate::lines::OverflowSpaces {
     if past_end_mode {
-        crate::lines::OverflowObjectSpaces::Keep
+        crate::lines::OverflowSpaces::Keep
     } else {
-        crate::lines::OverflowObjectSpaces::Wrap
+        crate::lines::OverflowSpaces::Wrap
     }
 }
 
@@ -830,6 +834,23 @@ pub(in crate::layout) const fn end_spaces_after_overrun(
         OverrunEndSpaces::NewLine | OverrunEndSpaces::Stay => {
             crate::lines::EndSpacesAfterOverrun::Stay
         }
+    }
+}
+
+/// Where the spaces of a line that holds only spaces go when the line has no room for them, as
+/// on a line that starts past its right edge, where the target's quirk says so
+/// (`SpacesWithoutRoom::Stay`): each as a word of its own in a paragraph under East Asian
+/// `w:wordWrap` off (`word_wrap_off`), and all on the line otherwise. Without the quirk, they are
+/// a word that the line tests against its width.
+pub(in crate::layout) const fn lone_spaces(
+    quirks: &Quirks,
+    word_wrap_off: bool,
+) -> crate::lines::LoneSpaces {
+    match quirks.spaces_without_room {
+        // quirk: SpacesWithoutRoom::Stay (src/quirks.rs)
+        SpacesWithoutRoom::Stay if word_wrap_off => crate::lines::LoneSpaces::Apart,
+        SpacesWithoutRoom::Stay => crate::lines::LoneSpaces::Stay,
+        SpacesWithoutRoom::Fit => crate::lines::LoneSpaces::Fit,
     }
 }
 

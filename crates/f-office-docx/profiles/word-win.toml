@@ -3083,6 +3083,11 @@ value = "RowMark"
 [quirks.OverrunEndSpaces]
 value = "NewLine"
 
+# The spaces of a line that holds only spaces stay on it however far past its right edge the line
+# starts; under East Asian wordWrap off, each stays only while the line before it fits.
+[quirks.SpacesWithoutRoom]
+value = "Stay"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

@@ -9966,6 +9966,27 @@ pub enum OverrunEndSpaces {
 }
 quirk!(OverrunEndSpaces: Stay, NewLine);
 
+/// Where the spaces of a line that holds only spaces go when the line has no room for them, as on
+/// a first line that a large first-line indent starts at or past the right edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpacesWithoutRoom {
+    /// They are a word that the line tests against its width, so that a line without room for
+    /// them keeps only their first space and the others start the next line. This is F-Office's
+    /// earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Fit,
+    /// They all stay on the line, however far past its right edge the line starts. Under East
+    /// Asian `w:wordWrap w:val="0"`, each is a word of its own instead, which stays on the line
+    /// while the line before it fits by its advances; the line's first space always stays.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Stay,
+}
+quirk!(SpacesWithoutRoom: Fit, Stay);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12207,6 +12228,8 @@ pub struct Quirks {
     pub(crate) context_after_table: ContextAfterTable,
     /// See [`OverrunEndSpaces`].
     pub(crate) overrun_end_spaces: OverrunEndSpaces,
+    /// See [`SpacesWithoutRoom`].
+    pub(crate) spaces_without_room: SpacesWithoutRoom,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12739,6 +12762,7 @@ pub const NAMES: &[&str] = &[
     UnhungMarkCompound::NAME,
     ContextAfterTable::NAME,
     OverrunEndSpaces::NAME,
+    SpacesWithoutRoom::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13301,6 +13325,7 @@ impl Quirks {
             unhung_mark_compound: one(variant)?,
             context_after_table: one(variant)?,
             overrun_end_spaces: one(variant)?,
+            spaces_without_room: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -13831,6 +13856,7 @@ impl Quirks {
             |quirks| chosen(quirks.unhung_mark_compound),
             |quirks| chosen(quirks.context_after_table),
             |quirks| chosen(quirks.overrun_end_spaces),
+            |quirks| chosen(quirks.spaces_without_room),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

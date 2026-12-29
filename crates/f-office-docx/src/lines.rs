@@ -714,6 +714,11 @@ impl Line {
             .any(|p| !is_space(&p.piece) && run_rtl(&p.piece) == Some(false))
     }
 
+    /// Whether the line holds nothing but trailing spaces, or nothing.
+    fn holds_only_spaces(&self) -> bool {
+        self.placed.iter().all(|p| is_trailing_space(&p.piece))
+    }
+
     /// Whether the line holds text of a run with `w:rtl`: a glyph of such a run that is
     /// not a space.
     #[must_use]
@@ -1170,14 +1175,17 @@ pub struct LineBreaking {
     pub page_break_mark: PageBreakMark,
     /// Which dashes allow a line break immediately after them inside a word.
     pub dash_break: DashBreak,
-    /// What line breaking does with trailing spaces after an inline object that already overflowed
-    /// the line width.
-    pub overflow_object_spaces: OverflowObjectSpaces,
+    /// What line breaking does with the trailing spaces after a piece that runs the line past its
+    /// width.
+    pub overflow_spaces: OverflowSpaces,
     /// What line breaking does with extra trailing spaces past the line width
     /// (`w:wrapTrailSpaces` below compatibility mode 15).
     pub trail_spaces: TrailSpaces,
     /// Where the spaces that end a paragraph go when they run past the line's width.
     pub end_spaces_after_overrun: EndSpacesAfterOverrun,
+    /// Where the spaces of a line that holds only spaces go when the line has no room for them,
+    /// as on a line that starts at or past its right edge.
+    pub lone_spaces: LoneSpaces,
     /// How far a line runs on after a tab to a stop past its end, and where a tab after aligned
     /// text goes whose next stop lies past the end.
     pub past_end_tabs: PastEndTabs,
@@ -1312,15 +1320,31 @@ pub enum EndSpacesAfterOverrun {
     NewLine,
 }
 
-/// What line breaking does with trailing spaces after an inline object that already overflowed
-/// the line width.
+/// What line breaking does with the trailing spaces after a piece that runs the line past its
+/// width: an inline object wider than the room that the line leaves for it, or the glyph that a
+/// line too narrow for it takes as its first piece.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OverflowObjectSpaces {
+pub enum OverflowSpaces {
     /// Wrap trailing spaces onto a continuation line (before compatibility mode 15).
     #[default]
     Wrap,
-    /// Keep trailing spaces on the overflowing object's line (compatibility mode 15 and later).
+    /// Keep trailing spaces on the overflowing piece's line (compatibility mode 15 and later).
     Keep,
+}
+
+/// Where the spaces of a line that holds only spaces go when the line has no room for them, as
+/// on a line that starts at or past its right edge ([`Breaker::place_word`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoneSpaces {
+    /// They are a word that the line tests against its width: a line without room for them
+    /// keeps only their first space, and the others start the next line.
+    #[default]
+    Fit,
+    /// They all stay on the line, whatever its width.
+    Stay,
+    /// Each is a word of its own, which stays on the line while the line before it fits by its
+    /// advances; the line's first space always stays.
+    Apart,
 }
 
 /// Which dashes allow a line break immediately after them inside a non-East-Asian word.
@@ -3896,7 +3920,7 @@ impl Breaker<'_> {
             self.split_word = None;
         }
         let (base_end, had_joined_space) = word_end_with_joined(pieces, i, self.frame, false);
-        let base_end = self.end_spaces_apart(i, base_end);
+        let base_end = self.end_spaces_apart(pieces, i, base_end);
         let end = self.line_cap_ea_symbol_end(pieces, i, base_end);
         let word = pieces.get(i..end).unwrap_or(&[]);
         let ends = self.fitted_end_spaces(word, pieces.get(end));
@@ -3917,28 +3941,7 @@ impl Breaker<'_> {
         {
             return restart;
         }
-        // Spaces that follow a word stay on its line, even one that runs past its width
-        // because its spaces shrink (or, from compatibility mode 15, because an inline object
-        // overflowed the line), so that no wrapped line starts with them.
-        let room = self.shrink.max(self.ea_space_shrink).max(
-            self.frame
-                .shrink
-                .of_natural(self.first_line_indent() + self.x)
-                .unwrap_or(Length::ZERO),
-        );
-        let after_overflowing_object = self.frame.breaking.overflow_object_spaces
-            == OverflowObjectSpaces::Keep
-            && self
-                .line
-                .placed
-                .iter()
-                .rev()
-                .find(|p| !is_trailing_space(&p.piece))
-                .is_some_and(|p| matches!(p.piece, Piece::Object { .. }));
-        let spaces = !self.line.hung
-            && !wrapping_extra_space
-            && word.iter().all(is_trailing_space)
-            && (self.x <= self.width() + room || after_overflowing_object);
+        let spaces = self.keeps_spaces(word, wrapping_extra_space);
         let overflows = self.line.hung || !fit.fits();
         if overflows
             && !spaces
@@ -3967,7 +3970,7 @@ impl Breaker<'_> {
         {
             return restart;
         }
-        let wider = self.wider_than_its_line(word, (visible, rounding), place);
+        let wider = !spaces && self.wider_than_its_line(word, (visible, rounding), place);
         if wider
             && !Self::holds_unsplit_span(word)
             && self.frame.word_overflow == WordOverflow::Split
@@ -3981,6 +3984,35 @@ impl Breaker<'_> {
             wider,
         );
         end
+    }
+
+    /// Whether `word` holds only spaces that stay on the line whatever its fit, an extra trailing
+    /// space that wraps (`wrapping_extra_space`) aside. Spaces that follow a word stay on its
+    /// line, even one that runs past its width because its spaces shrink (or, from compatibility
+    /// mode 15, because an inline object overflowed the line), so that no wrapped line starts
+    /// with them. On a line that holds only spaces, they stay where [`LoneSpaces::Stay`] keeps
+    /// them, also when the line starts past its right edge.
+    fn keeps_spaces(&self, word: &[Piece], wrapping_extra_space: bool) -> bool {
+        if self.line.hung || wrapping_extra_space || !word.iter().all(is_trailing_space) {
+            return false;
+        }
+        let room = self.shrink.max(self.ea_space_shrink).max(
+            self.frame
+                .shrink
+                .of_natural(self.first_line_indent() + self.x)
+                .unwrap_or(Length::ZERO),
+        );
+        let after_overflowing_object = self.frame.breaking.overflow_spaces == OverflowSpaces::Keep
+            && self
+                .line
+                .placed
+                .iter()
+                .rev()
+                .find(|p| !is_trailing_space(&p.piece))
+                .is_some_and(|p| matches!(p.piece, Piece::Object { .. }));
+        let lone =
+            self.frame.breaking.lone_spaces == LoneSpaces::Stay && self.line.holds_only_spaces();
+        self.x <= self.width() + room || after_overflowing_object || lone
     }
 
     /// Whether `word`, with the width and rounding that its fit tests, is wider than the line
@@ -4077,12 +4109,19 @@ impl Breaker<'_> {
             && word.iter().all(is_trailing_space)
     }
 
-    /// The end of the word that starts at `start` and runs to `end` with the spaces after it.
-    /// Where the spaces that end the paragraph may go to a line of their own
+    /// The end of the word of `pieces` that starts at `start` and runs to `end` with the spaces
+    /// after it. Where the spaces that end the paragraph may go to a line of their own
     /// ([`EndSpacesAfterOverrun::NewLine`]), the line tests each of them as a word of its own:
-    /// the word before them ends before them, and each of them ends after itself.
-    fn end_spaces_apart(&self, start: usize, end: usize) -> usize {
-        if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
+    /// the word before them ends before them, and each of them ends after itself. Where the
+    /// spaces of a line that holds only spaces are apart ([`LoneSpaces::Apart`]), each space
+    /// that comes to such a line ends after itself too.
+    fn end_spaces_apart(&self, pieces: &[Piece], start: usize, end: usize) -> usize {
+        let lone = self.frame.breaking.lone_spaces == LoneSpaces::Apart
+            && self.line.holds_only_spaces()
+            && pieces.get(start).is_some_and(is_trailing_space);
+        if lone && start + 1 < end {
+            start + 1
+        } else if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
             end
         } else if start < self.non_space_end && self.non_space_end < end {
             self.non_space_end
@@ -4103,7 +4142,7 @@ impl Breaker<'_> {
             || !ends_paragraph
             || word.is_empty()
             || !word.iter().all(is_trailing_space)
-            || self.line.placed.iter().all(|p| is_trailing_space(&p.piece))
+            || self.line.holds_only_spaces()
         {
             return false;
         }
@@ -5169,8 +5208,10 @@ impl Breaker<'_> {
     /// as the line fit counts it ([`ends_within`]). The line ends when the rest of the word goes
     /// to the next line. A word that is placed whole, such as one inline picture wider than the
     /// line, keeps the line open, so that a paragraph that ends there gets no empty line after
-    /// it.
+    /// it. Where the spaces after a piece that overflows the line stay ([`OverflowSpaces::Keep`]),
+    /// the trailing spaces of a word stay after its last glyph too, whatever their fit.
     fn place_split(&mut self, start: usize, word: &[Piece]) -> usize {
+        let keeps_spaces = self.frame.breaking.overflow_spaces == OverflowSpaces::Keep;
         let mut placed = 0;
         while placed < word.len() {
             let end = cluster_end(word, placed);
@@ -5189,7 +5230,15 @@ impl Breaker<'_> {
             };
             let pad = border_extra(self.active_border, cluster);
             let rounding = self.split_rounding(cluster.iter().map(fit_rounding).sum());
+            let kept_spaces = keeps_spaces
+                && word
+                    .get(..placed)
+                    .is_some_and(|done| !done.iter().all(is_trailing_space))
+                && word
+                    .get(placed..)
+                    .is_some_and(|rest| rest.iter().all(is_trailing_space));
             if placed > 0
+                && !kept_spaces
                 && !ends_within(
                     self.x + self.counted + cluster_adv + pad - end_gap
                         + end_kern
@@ -11057,6 +11106,55 @@ mod tests {
             let lines = break_lines(&glyphs(text), &f);
             assert_eq!(texts(&lines), want_texts, "{text}");
             assert_eq!(lines.first().is_some_and(|l| l.hung), want_hung, "{text}");
+        }
+    }
+
+    /// Breaks `text` into lines of 100 units whose first line has `room` units, under `lone` for
+    /// the spaces of a line that holds only spaces and `overflow` for the spaces after a piece
+    /// that overflows the line. A room below zero starts the first line past the right edge.
+    fn roomless_lines(
+        text: &str,
+        room: i64,
+        (lone, overflow): (super::LoneSpaces, super::OverflowSpaces),
+    ) -> Vec<String> {
+        let mut f = Frame {
+            first_width: Length::from_units(room),
+            first_start: Length::from_units(100 - room),
+            ..frame(100)
+        };
+        f.breaking.lone_spaces = lone;
+        f.breaking.overflow_spaces = overflow;
+        texts(&break_lines(&glyphs(text), &f))
+    }
+
+    #[test]
+    fn spaces_alone_on_a_line_stay_however_far_past_the_edge_it_starts() {
+        use super::LoneSpaces::{Apart, Fit, Stay};
+        use super::OverflowSpaces::{Keep, Wrap};
+        // A first line that starts 50 units past the right edge: under `Fit` it keeps only the
+        // first of the spaces that stand alone on it, under `Stay` all of them, and the letter
+        // after them starts the next line. Under `Apart` a line without room keeps its first
+        // space alone. After the letter that such a line takes, the spaces stay only where they
+        // stay after a piece that overflows the line (`Keep`).
+        for (text, room, rules, want) in [
+            ("  ", -50, (Fit, Wrap), &[" ", " "][..]),
+            ("  ", -50, (Stay, Wrap), &["  "][..]),
+            ("   ", -50, (Stay, Wrap), &["   "][..]),
+            ("  a", -50, (Stay, Wrap), &["  ", "a"][..]),
+            ("  a", -50, (Fit, Wrap), &[" ", " a"][..]),
+            ("  a", 0, (Fit, Wrap), &["  ", "a"][..]),
+            ("  a", 0, (Apart, Wrap), &[" ", " a"][..]),
+            ("  ", 0, (Apart, Wrap), &[" ", " "][..]),
+            ("  ", 50, (Apart, Wrap), &["  "][..]),
+            ("a  ", -50, (Stay, Wrap), &["a", "  "][..]),
+            ("a  ", -50, (Stay, Keep), &["a  "][..]),
+            ("ab  ", -50, (Stay, Keep), &["a", "b  "][..]),
+        ] {
+            assert_eq!(
+                roomless_lines(text, room, rules),
+                want,
+                "{text:?} {room} {rules:?}"
+            );
         }
     }
 

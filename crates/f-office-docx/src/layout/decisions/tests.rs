@@ -8,9 +8,9 @@ use super::{
     compound_symbols, end_space_fit, end_spaces_after_overrun, fitted_box_height,
     floating_wrap_room, grid_single_parts, grows_exact_page_row, inline_picture_cut,
     justifies_east_asian, kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start,
-    lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
-    play_emf, play_wmf, property_date, row_mark_after_table, run_marks_follow_steps,
-    screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
+    lone_spaces, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
+    own_size_share, play_emf, play_wmf, property_date, row_mark_after_table,
+    run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
     shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
     translucent_paint, unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks,
     upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
@@ -23,7 +23,7 @@ use crate::chart::{
 use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneMarkStart,
+    CompoundSymbols, EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneMarkStart, LoneSpaces,
     OpeningWithoutHalf, UnhungMarkLead, UnhungMarkWord, VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
@@ -37,9 +37,10 @@ use crate::quirks::{
     InlinePictureClip, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
     MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PercentCellRounding,
     PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize,
-    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnhungMarkCompound,
-    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
-    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
+    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
+    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::EastAsianDefault;
@@ -682,6 +683,18 @@ fn end_spaces_after_an_overrun_go_to_a_new_line_only_under_new_line_with_word_wr
             end_spaces_after_overrun(&stay, word_wrap_off),
             EndSpacesAfterOverrun::Stay
         );
+    }
+}
+
+#[test]
+fn spaces_alone_on_a_line_stay_or_go_apart_only_under_stay() {
+    let base = Profile::base();
+    let stay = base.with_variant(SpacesWithoutRoom::Stay).quirks();
+    let fit = base.with_variant(SpacesWithoutRoom::Fit).quirks();
+    assert_eq!(lone_spaces(&stay, false), LoneSpaces::Stay);
+    assert_eq!(lone_spaces(&stay, true), LoneSpaces::Apart);
+    for word_wrap_off in [true, false] {
+        assert_eq!(lone_spaces(&fit, word_wrap_off), LoneSpaces::Fit);
     }
 }
 
