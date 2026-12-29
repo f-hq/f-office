@@ -3675,13 +3675,13 @@ fn fitted_field_footer(code: &str) -> String {
 /// The body paragraphs of `pages` pages of one line each, each after the first starting a page.
 fn page_lines(pages: usize) -> String {
     (0..pages)
-        .map(|page| {
+        .flat_map(|page| {
             let start = if page > 0 {
                 "<w:pPr><w:pageBreakBefore/></w:pPr>"
             } else {
                 ""
             };
-            format!("<w:p>{start}<w:r><w:t>B</w:t></w:r></w:p>")
+            ["<w:p>", start, "<w:r><w:t>B</w:t></w:r></w:p>"]
         })
         .collect()
 }
