@@ -1197,6 +1197,11 @@ fn prepare_groups<'a, W: Write>(
         let mut glyphs = Vec::with_capacity(places.len());
         let mut any_actual = false;
         let multi = places.len() > 1;
+        let own_texts = if multi {
+            cluster_glyph_texts(state.fonts.db(), run.font, places, group_text)
+        } else {
+            Vec::new()
+        };
         for (idx, (orig, upright_g)) in places.iter().zip(shown_slice).enumerate() {
             let adv = state
                 .fonts
@@ -1209,7 +1214,7 @@ fn prepare_groups<'a, W: Write>(
             let used = state.fonts.get_or_register(run.font, &mut state.pdf)?;
             let width_1000 = f32::from(adv) / used.units_per_em() * 1000.0;
             let glyph_text = if multi {
-                if idx == 0 { group_text } else { "" }
+                own_texts.get(idx).map_or("", String::as_str)
             } else {
                 group_text
             };
@@ -1236,6 +1241,49 @@ fn prepare_groups<'a, W: Write>(
         });
     }
     Ok(out)
+}
+
+/// The `/ToUnicode` text of each glyph of a cluster of several glyphs, as
+/// Word and LibreOffice write it, so that a viewer that ignores `/ActualText` (pdf.js, in most
+/// browsers) still finds and copies the letters: a glyph that the font's character map gives
+/// for a character of the cluster takes that character; the first glyph that no character
+/// maps to takes the characters that no glyph took (a conjunct or ligature), in their order;
+/// the other glyphs take none. The cluster as a whole keeps its exact text in `/ActualText`.
+fn cluster_glyph_texts(
+    db: &f_office_fonts::FontDb,
+    font: f_office_fonts::FontId,
+    places: &[f_office_paint::Glyph],
+    text: &str,
+) -> Vec<String> {
+    let mut texts = vec![String::new(); places.len()];
+    let mut taken = vec![false; places.len()];
+    let mut left = String::new();
+    for ch in text.chars() {
+        let found = db.glyph_id(font, ch).and_then(|id| {
+            places
+                .iter()
+                .enumerate()
+                .position(|(i, g)| g.id == id && !taken[i])
+        });
+        match found {
+            Some(i) => {
+                taken[i] = true;
+                texts[i].push(ch);
+            }
+            None => left.push(ch),
+        }
+    }
+    if !left.is_empty() {
+        match taken.iter().position(|t| !t) {
+            Some(i) => texts[i] = left,
+            None => {
+                if let Some(first) = texts.first_mut() {
+                    first.push_str(&left);
+                }
+            }
+        }
+    }
+    texts
 }
 
 #[derive(Clone, Copy)]

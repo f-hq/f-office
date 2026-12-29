@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- PDF text of shaped clusters (for example Gurmukhi) can be found and copied in viewers that ignore `/ActualText`, such as pdf.js: each glyph of a cluster carries its own letters in `/ToUnicode`.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
