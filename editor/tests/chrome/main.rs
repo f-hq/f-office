@@ -119,6 +119,7 @@ fn sample_state() -> ChromeState {
         selection: None,
         find_seed: None,
         in_table: false,
+        file: 0,
         cell_size: None,
         can_undo: true,
         can_redo: false,

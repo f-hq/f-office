@@ -287,6 +287,16 @@ impl ReviewPanelState {
         });
     }
 
+    /// Empties the fields and closes the cards, whose comments are those of a file that another
+    /// file replaced: the comments of two files can have the same IDs.
+    pub(super) fn forget_file(&mut self, window: &mut Window, cx: &mut App) {
+        for field in [&self.draft, &self.reply] {
+            field.update(cx, |field, cx| field.set_value("", window, cx));
+        }
+        self.open = None;
+        self.resolved_open = false;
+    }
+
     /// Whether one of the panel's fields has the focus.
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.draft.focus_handle(cx).contains_focused(window, cx)

@@ -23,11 +23,13 @@ use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
 use f_office_editor::contract::{
-    BuiltInStyle, DocHost, EditingMode, EditorCommand, HostAction, HostCapabilities, LineSpacing,
-    Rect, SyncStatus, ThemeMode, UiDialog,
+    Affinity, BuiltInStyle, DocHost, EditPosition, EditingMode, EditorCommand, EditorSession,
+    HostAction, HostCapabilities, LineSpacing, Rect, Selection, SyncStatus, ThemeMode, UiDialog,
 };
-use f_office_editor::doc::load_test_fonts;
-use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
+use f_office_editor::doc::{DocSession, load_test_fonts};
+use f_office_editor::host::{
+    AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
+};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
@@ -165,6 +167,9 @@ struct OpenApp {
     handle: AnyWindowHandle,
     shell: Entity<EditorShell>,
     view: Entity<EditorView>,
+    hosted: Entity<HostedView<SheetHost>>,
+    fonts: FontDb,
+    face_count: usize,
 }
 
 /// The fonts of the pages, which the system's open fonts give, loaded once.
@@ -363,6 +368,23 @@ fn states() -> Vec<AppState> {
             },
         },
         AppState {
+            name: "review-on-open",
+            shows: "Another file opens with a comment and a suggestion in it: their cards at once",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                assert!(state(cx, app).review.is_empty(), "the open file has none");
+                open_reviewed_file(cx, app);
+                let shown = state(cx, app);
+                assert!(!shown.can_undo, "nobody edited the file");
+                assert_eq!(shown.review.threads.len(), 1);
+                assert_eq!(shown.review.changes.len(), 2, "a deletion and an insertion");
+                assert!(shown.review.shows_panel(shown.view.review_panel));
+                "the panel shows the file's two cards before any edit".to_owned()
+            },
+        },
+        AppState {
             name: "comment-panel-closed",
             shows: "Dark: the panel closed by the person over an open comment and a suggestion",
             width: 1280.0,
@@ -425,6 +447,40 @@ fn comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
     assert!(review.has_open());
 }
 
+/// Opens a file with another person's comment and suggested replacement in place of the open one,
+/// as the hosts do.
+fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let mut writer = EditorSession::from_docx_bytes(&document()).expect("the file opens");
+    writer.set_revision_author(Some("Grace Hopper".to_owned()));
+    let paragraph = writer.source().paragraphs()[1];
+    let select = |writer: &mut EditorSession, text: &str| {
+        let start = PARAGRAPHS[1].find(text).expect("the text is there");
+        let at = |offset| EditPosition::new(paragraph, offset, Affinity::After);
+        let words = Selection::new(at(start), at(start + text.len()));
+        let select = EditorCommand::SetSelection(words);
+        writer.dispatch(select).expect("the selection moves");
+    };
+    select(&mut writer, "goals of the next quarter");
+    let comment = EditorCommand::AddComment {
+        text: "Which goals come first?".to_owned(),
+        date: Some("2026-12-29T10:11:12Z".to_owned()),
+    };
+    writer.dispatch(comment).expect("the comment goes in");
+    let suggest = EditorCommand::SetEditingMode(EditingMode::Suggesting);
+    writer.dispatch(suggest).expect("the mode changes");
+    select(&mut writer, "week");
+    writer.dispatch(typed("month")).expect("the text goes in");
+    let docx = writer.to_docx_bytes().expect("the file writes");
+    let doc = DocSession::open_docx_bytes(app.fonts.clone(), app.face_count, &docx, Some(0))
+        .expect("the file opens");
+    cx.update_window(app.handle, |_, _, cx| {
+        app.hosted.update(cx, |hosted, cx| {
+            hosted.replace_document(doc, Replacement::AnotherFile, 0.0, cx);
+        });
+    })
+    .expect("the window is open");
+}
+
 /// Comments as [`comment`] does and resolves the thread.
 fn resolve_the_comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
     comment(cx, app);
@@ -445,6 +501,20 @@ fn page_place(cx: &mut HeadlessAppContext, app: &OpenApp) -> Rect {
     cx.read_entity(&app.view, |view, _| {
         view.viewport().page_box(0).expect("the first page shows")
     })
+}
+
+/// Checks that the ruler that the chrome drew last starts at the page's left edge.
+fn assert_ruler_over_page(cx: &mut HeadlessAppContext, app: &OpenApp, name: &str) {
+    let page = cx.read_entity(&app.view, |view, _| view.viewport().page_box(0));
+    let page = page.expect("the first page shows").left;
+    let ruler = cx.read_entity(&app.shell, |shell, _| {
+        shell.drawn_ruler().expect("a frame").page_left
+    });
+    let apart = (page - f64::from(ruler)).abs();
+    assert!(
+        apart < 1.0,
+        "{name}: the page at {page}, the ruler at {ruler}"
+    );
 }
 
 /// Selects "goals of the next quarter" in the body.
@@ -509,6 +579,9 @@ fn open_app(
         handle,
         shell,
         view,
+        hosted,
+        fonts: fonts.fonts.clone(),
+        face_count: fonts.face_count,
     };
     settle(cx, handle);
     run(cx, &app, EditorCommand::SetTheme(theme));
@@ -619,6 +692,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
         let open = open_app(&mut cx, &fonts, &docx, &app_state);
         let checked = (app_state.act)(&mut cx, &open);
         settle(&mut cx, open.handle);
+        assert_ruler_over_page(&mut cx, &open, app_state.name);
         let picture = capture(&mut cx, open.handle);
         let gray = markup_area_rows(&picture);
         assert!(

@@ -62,7 +62,7 @@ use super::message::{
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
 use super::web_presence::{following_object, local_presence_object};
-use super::{AppHost, HostedView, log_error};
+use super::{AppHost, HostedView, Replacement, log_error};
 use crate::chrome::command::theme_of_name;
 use crate::chrome::command_table::TopMenu;
 use crate::chrome::measure::unit_of_name;
@@ -959,7 +959,9 @@ pub fn replace_hosted_document(
     cx: &mut App,
 ) -> Result<(), String> {
     let hosted = hosted()?;
-    hosted.update(cx, |hosted, cx| hosted.replace_document(doc, opened_at, cx));
+    hosted.update(cx, |hosted, cx| {
+        hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx)
+    });
     Ok(())
 }
 

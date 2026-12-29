@@ -38,8 +38,11 @@ const WASM_BINDGEN_VERSION = "0.2.130";
 const BINARYEN_VERSION = "version_133";
 const PROFILE = "wasm-release";
 const RUSTFLAGS = "-C target-feature=+simd128";
+/** `--converge` repeats the passes until the module stops shrinking: one round leaves it over the
+ * 25 MiB that the smoke test allows. */
 const WASM_OPT_FLAGS = [
   "-Oz",
+  "--converge",
   "--enable-simd",
   "--enable-bulk-memory",
   "--enable-nontrapping-float-to-int",

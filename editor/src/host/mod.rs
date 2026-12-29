@@ -39,11 +39,10 @@ use crate::chrome::{
     RecentDocument, ReviewItems, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
-use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
-    EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, PageSetup,
-    SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
+    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorViewState,
+    HostAction, HostCapabilities, MeasurementUnit, NullHost, PageSetup, SelectionFormat, ThemeMode,
+    UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -504,6 +503,25 @@ impl AppHost for NullHost {
     }
 }
 
+/// What a document that the host puts in place of the open one is
+/// ([`HostedView::replace_document`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacement {
+    /// The same file as another writer changed it: the person goes on where they were.
+    NewVersion,
+    /// Another file: nothing that the person did with the comments, the changes or a dialog of
+    /// the open file goes with it.
+    AnotherFile,
+}
+
+/// The review panel's items of one version of one document. Each document counts its versions
+/// from the same number, so the version alone names none.
+struct ReadReview {
+    /// The document epoch and the source's version that the items are of.
+    version: (u64, VersionId),
+    items: Rc<ReviewItems>,
+}
+
 /// The editor's view with its document host: the document view that the editor chrome
 /// surrounds in the app.
 pub struct HostedView<H: AppHost> {
@@ -552,10 +570,11 @@ pub struct HostedView<H: AppHost> {
     presence_sent_at: f64,
     /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
     presence_send: Option<Task<()>>,
-    /// The review panel's items of the source's version that the chrome last read, with the
-    /// person's name then, so that a frame lists the threads and the changes again only after
-    /// an edit.
-    review: RefCell<Option<(VersionId, Rc<ReviewItems>)>>,
+    /// The review panel's items that the chrome last read, so that a frame lists the threads and
+    /// the changes again only after an edit or another document.
+    review: RefCell<Option<ReadReview>>,
+    /// How many times another file took the place of the open one.
+    file: u64,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -703,6 +722,7 @@ impl<H: AppHost> HostedView<H> {
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
             review: RefCell::default(),
+            file: 0,
             _subscriptions: [events, edits],
         }
     }
@@ -710,19 +730,23 @@ impl<H: AppHost> HostedView<H> {
     /// The comment threads and the tracked changes of the session's current version, with the
     /// person's name: the list that the chrome read last while the version and the name stay,
     /// or else a new one.
-    fn review_items(&self, session: &EditorSession<SessionHost>) -> Rc<ReviewItems> {
+    fn review_items(&self, view: &EditorView) -> Rc<ReviewItems> {
+        let session = view.session();
         let source = session.source();
-        let version = source.version();
+        let version = (view.viewport().document_epoch(), source.version());
         let author = source.revision_author();
         let mut cache = self.review.borrow_mut();
-        if let Some((cached, items)) = cache.as_ref()
-            && *cached == version
-            && items.author.as_deref() == author
+        if let Some(read) = cache.as_ref()
+            && read.version == version
+            && read.items.author.as_deref() == author
         {
-            return Rc::clone(items);
+            return Rc::clone(&read.items);
         }
         let items = Rc::new(ReviewItems::of(session));
-        *cache = Some((version, Rc::clone(&items)));
+        *cache = Some(ReadReview {
+            version,
+            items: Rc::clone(&items),
+        });
         items
     }
 
@@ -744,14 +768,24 @@ impl<H: AppHost> HostedView<H> {
     /// keeps its size, zoom and focus, and the first line on the screen stays at its height (the
     /// **scroll anchor**), so that an edit above the screen does not move the reader's text. The
     /// new session takes the old one's view settings (the zoom, the theme, the ruler, the
-    /// formatting marks, the compact chrome, the word count pill, and an open dialog other than
-    /// the find bar). Its selection, the anchor's line and the other people's carets keep their
+    /// formatting marks, the compact chrome, the word count pill), and for a new version of the
+    /// same file, as `replacement` says, whether the person closed the review panel and an open
+    /// dialog other than the find bar. Its selection, the anchor's line and the other people's carets keep their
     /// text through the [`FlatTextChange`] between the two body texts. The find bar closes, because the new session has no search, and the undo
     /// history starts empty. The host hears of no change: the document is its own file. The
     /// host had the document's bytes at `opened_at`, on the input ledger's clock
     /// ([`crate::latency::now_ms`]): the open is an input of the ledger from then until the first frame
     /// that shows the viewport's pages drawn from the new document's layout.
-    pub fn replace_document(&mut self, doc: DocSession, opened_at: f64, cx: &mut Context<Self>) {
+    pub fn replace_document(
+        &mut self,
+        doc: DocSession,
+        replacement: Replacement,
+        opened_at: f64,
+        cx: &mut Context<Self>,
+    ) {
+        if replacement == Replacement::AnotherFile {
+            self.file += 1;
+        }
         self.view.update(cx, |view, cx| {
             let (anchor, focus) = view.flat_selection();
             let scroll_anchor = view.scroll_anchor();
@@ -765,7 +799,7 @@ impl<H: AppHost> HostedView<H> {
             view.start_document_epoch();
             view.begin_open(opened_at);
             let fresh = view.session().view_state().clone();
-            for command in view_setting_commands(&settings, &fresh) {
+            for command in view_setting_commands(&settings, &fresh, replacement) {
                 if let Err(refusal) = view.doc.dispatch(command) {
                     log_error(&format!(
                         "the new document refused a view setting: {refusal:?}"
@@ -1054,10 +1088,12 @@ fn first_page_drawn(viewport: &Viewport) -> bool {
 }
 
 /// The commands that give a new session, whose view settings are `fresh`, the view settings
-/// `settings` of the session that it replaces.
+/// `settings` of the session that it replaces: those of the file, too, when `replacement` is a
+/// new version of it.
 fn view_setting_commands(
     settings: &EditorViewState,
     fresh: &EditorViewState,
+    replacement: Replacement,
 ) -> Vec<EditorCommand> {
     let toggles = [
         (
@@ -1084,11 +1120,13 @@ fn view_setting_commands(
     if settings.editing_mode != fresh.editing_mode {
         commands.push(EditorCommand::SetEditingMode(settings.editing_mode));
     }
-    commands.push(EditorCommand::SetReviewPanel(settings.review_panel));
     commands.push(EditorCommand::SetZoom(settings.zoom));
     commands.push(EditorCommand::SetTheme(settings.theme));
     commands.push(EditorCommand::SetMeasurementUnit(settings.unit));
-    commands.extend(settings.active_dialog.and_then(reopen_command));
+    if replacement == Replacement::NewVersion {
+        commands.push(EditorCommand::SetReviewPanel(settings.review_panel));
+        commands.extend(settings.active_dialog.and_then(reopen_command));
+    }
     commands
 }
 
@@ -1278,7 +1316,8 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             collaborators: view.presences().avatars(latency::now_ms()),
             following: view.presences().following().map(SharedString::from),
             access: session.editing_access(),
-            review: self.review_items(session),
+            review: self.review_items(view),
+            file: self.file,
             format,
         }
     }
@@ -1604,12 +1643,12 @@ mod tests {
     use f_office_fonts::FontDb;
     use gpui::{Entity, Focusable as _, TestAppContext, WindowHandle};
 
-    use super::{AppHost, HostedView, font_families, hosted_view};
+    use super::{AppHost, HostedView, Replacement, font_families, hosted_view};
     use crate::chrome::command::Command;
     use crate::chrome::command_table::TopMenu;
     use crate::chrome::{ChromeConfig, ChromeState, ChromeTarget as _, CustomItem, EditorShell};
     use crate::contract::{
-        DocHost, EditorCommand, EditorSession, EditorViewState, FindQuery, HostAction,
+        DocHost, EditingMode, EditorCommand, EditorSession, EditorViewState, FindQuery, HostAction,
         HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
     };
     use crate::doc::{DocSession, load_test_fonts};
@@ -2105,9 +2144,9 @@ mod tests {
             )
             .expect("the file opens");
             let opened_at = crate::latency::now_ms();
-            sample
-                .hosted
-                .update(cx, |hosted, cx| hosted.replace_document(doc, opened_at, cx));
+            sample.hosted.update(cx, |hosted, cx| {
+                hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx)
+            });
             cx.run_until_parked();
         };
         replace(cx, "Replaced by an agent");
@@ -2149,6 +2188,101 @@ mod tests {
         assert!(!found);
     }
 
+    /// The DOCX file of a person's suggestion after the text `text`, with a comment on it.
+    fn reviewed_file(text: &str) -> Vec<u8> {
+        let mut session = EditorSession::blank().expect("a new document");
+        session.set_revision_author(Some("Grace".to_owned()));
+        for command in [
+            EditorCommand::InsertText(text.to_owned()),
+            EditorCommand::AddComment {
+                text: "Why?".to_owned(),
+                date: None,
+            },
+            EditorCommand::SetEditingMode(EditingMode::Suggesting),
+            EditorCommand::InsertText(" suggested".to_owned()),
+        ] {
+            session.dispatch(command).expect("the command runs");
+        }
+        session.to_docx_bytes().expect("the file writes")
+    }
+
+    /// Puts the file `docx` in place of the sample's document, and draws the frame after it.
+    fn replace(
+        cx: &mut TestAppContext,
+        sample: &OpenSample,
+        docx: &[u8],
+        replacement: Replacement,
+    ) {
+        let (fonts, face_count) = (sample.fonts.clone(), sample.face_count);
+        let doc =
+            DocSession::open_docx_bytes(fonts, face_count, docx, None).expect("the file opens");
+        sample.hosted.update(cx, |hosted, cx| {
+            hosted.replace_document(doc, replacement, crate::latency::now_ms(), cx);
+        });
+        cx.run_until_parked();
+    }
+
+    /// Whether the window draws the control `selector`.
+    fn draws(cx: &mut TestAppContext, sample: &OpenSample, selector: &'static str) -> bool {
+        let mut window = gpui::VisualTestContext::from_window(sample.window.into(), cx);
+        window.debug_bounds(selector).is_some()
+    }
+
+    /// A file that holds a comment and a suggestion shows their cards with Accept and Reject as
+    /// it opens in place of the open one, with no edit, and one without them shows no panel.
+    #[gpui::test]
+    fn a_replaced_document_shows_its_own_review_cards_at_once(cx: &mut TestAppContext) {
+        let sample = open_sample(cx, RecordingHost::default());
+        assert!(!draws(cx, &sample, "review-panel"), "the sample has none");
+        let plain = cx.read(|cx| {
+            let view = sample.hosted.read(cx).view().read(cx);
+            view.session().to_docx_bytes().expect("the file writes")
+        });
+        for replacement in [Replacement::NewVersion, Replacement::AnotherFile] {
+            replace(cx, &sample, &reviewed_file("One"), replacement);
+            for card in ["review-thread-0", "review-accept-1", "review-reject-1"] {
+                assert!(draws(cx, &sample, card), "{card} {replacement:?}");
+            }
+            replace(cx, &sample, &plain, replacement);
+            assert!(!draws(cx, &sample, "review-panel"), "{replacement:?}");
+        }
+    }
+
+    /// The panel that the person closed stays closed over a new version of the file, and another
+    /// file opens it. A reply that the person did not post stays with its file, though a comment
+    /// of the other file has the same ID.
+    #[gpui::test]
+    fn another_file_takes_nothing_of_the_review_with_it(cx: &mut TestAppContext) {
+        let sample = open_sample(cx, RecordingHost::default());
+        replace(cx, &sample, &reviewed_file("One"), Replacement::AnotherFile);
+        run(cx, &sample, EditorCommand::ToggleReviewPanel);
+        replace(cx, &sample, &reviewed_file("Two"), Replacement::NewVersion);
+        assert!(!draws(cx, &sample, "review-panel"), "it stays closed");
+        replace(
+            cx,
+            &sample,
+            &reviewed_file("Three"),
+            Replacement::AnotherFile,
+        );
+        assert!(draws(cx, &sample, "review-panel"), "another file opens it");
+
+        let mut window = gpui::VisualTestContext::from_window(sample.window.into(), cx);
+        let card = window.debug_bounds("review-thread-0").expect("the card");
+        window.simulate_click(card.center(), gpui::Modifiers::none());
+        window.simulate_input("Not sent");
+        assert!(draws(cx, &sample, "review-reply-0"));
+        replace(cx, &sample, &reviewed_file("Four"), Replacement::NewVersion);
+        assert!(draws(cx, &sample, "review-reply-0"), "the reply goes on");
+        replace(
+            cx,
+            &sample,
+            &reviewed_file("Five"),
+            Replacement::AnotherFile,
+        );
+        assert!(draws(cx, &sample, "review-thread-0"));
+        assert!(!draws(cx, &sample, "review-reply-0"), "no card is open");
+    }
+
     #[gpui::test]
     fn the_open_of_a_replaced_document_is_an_input_that_its_own_drawings_show(
         cx: &mut TestAppContext,
@@ -2164,9 +2298,9 @@ mod tests {
         let opened_at = crate::latency::now_ms();
         let doc = DocSession::open_docx_bytes(sample.fonts.clone(), sample.face_count, &file, None)
             .expect("the file opens");
-        sample
-            .hosted
-            .update(cx, |hosted, cx| hosted.replace_document(doc, opened_at, cx));
+        sample.hosted.update(cx, |hosted, cx| {
+            hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx)
+        });
         cx.run_until_parked();
         let view = cx.read(|cx| sample.hosted.read(cx).view().clone());
         let (report, epoch) = cx.read(|cx| {

@@ -18,7 +18,9 @@ use f_office_editor::contract::{
     TextRange, ThemeMode, TriState, ZoomLevel,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
-use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
+use f_office_editor::host::{
+    AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
+};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use f_office_opc::{Limits, write_new_package};
@@ -577,7 +579,7 @@ pub fn reset_hosted_document<H: AppHost>(
     let doc = DocSession::open_docx_bytes(fonts.clone(), face_count, docx, None)
         .expect("fresh test document opens");
     hosted.update(cx, |hosted, cx| {
-        hosted.replace_document(doc, 0.0, cx);
+        hosted.replace_document(doc, Replacement::NewVersion, 0.0, cx);
     });
     cx.update(|window, cx| {
         let focus = view.read(cx).focus_handle(cx);

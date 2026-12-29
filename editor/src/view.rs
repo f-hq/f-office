@@ -1236,11 +1236,17 @@ impl Render for EditorView {
         #[cfg(target_family = "wasm")]
         self.listen_for_drops(window, cx);
         let bounds = self.canvas_bounds.get();
-        self.viewport.resize(
+        let resized = self.viewport.resize(
             f64::from(f32::from(bounds.size.width)),
             f64::from(f32::from(bounds.size.height)),
             f64::from(window.scale_factor()),
         );
+        // The first frame comes before the canvas has a size, and places no page.
+        if resized && !bounds.is_empty() {
+            // The pages have new places, which the chrome around the view, such as the ruler,
+            // read before this frame, so it reads them again after it.
+            cx.defer_in(window, |_, _, cx| cx.notify());
+        }
         self.viewport.ensure_near_text(&self.doc);
         self.viewport.update();
         self.follow_viewport(cx);

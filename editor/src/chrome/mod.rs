@@ -432,6 +432,8 @@ pub struct ChromeState {
     /// Whether the selection's focus lies in a cell of a table that the editor can change, which
     /// the table commands need.
     pub in_table: bool,
+    /// Another number when another file took the place of the open one.
+    pub file: u64,
     /// The size of the table cell at the selection's focus; none outside a table, and before
     /// the page of the cell is laid out.
     pub cell_size: Option<CellSize>,
@@ -1050,6 +1052,8 @@ pub struct EditorShell {
     review_panel: review_panel::ReviewPanelState,
     /// Whether the window has room for the review panel, from its last frame.
     panel_fits: bool,
+    /// The open file, by its number in the state.
+    file: u64,
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
@@ -1115,6 +1119,7 @@ impl EditorShell {
             link_popover,
             review_panel,
             panel_fits: review_panel::fits(window),
+            file: state.file,
             table_picker,
             dialogs,
             documents_panel,
@@ -1152,6 +1157,11 @@ impl EditorShell {
     /// The state of the document view.
     pub fn state(&self, cx: &App) -> ChromeState {
         (self.target.state)(cx)
+    }
+
+    /// The ruler of the last frame.
+    pub fn drawn_ruler(&self) -> Option<&rulers::RulerGeometry> {
+        self.last_state.as_ref().map(|state| &state.ruler)
     }
 
     /// The state of the current frame, reusing the `ChromeState` captured in `EditorShell::render`.
@@ -1355,6 +1365,10 @@ impl EditorShell {
         let state = self.state(cx);
         self.header.sync(&state, window, cx);
         self.toolbar.sync(&state, window, cx);
+        if self.file != state.file {
+            self.file = state.file;
+            self.review_panel.forget_file(window, cx);
+        }
         if state.view.theme != self.theme {
             self.theme = state.view.theme;
             theme::apply(self.theme, window.appearance(), cx);
@@ -1842,6 +1856,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         selection: None,
         find_seed: None,
         in_table: false,
+        file: 0,
         cell_size: None,
         can_undo: false,
         can_redo: false,

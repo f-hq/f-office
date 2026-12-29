@@ -110,7 +110,9 @@ use self::watcher::{
     DiskWatchState, ExternalChange, ExternalChangeAction, FileFingerprint, check_disk_change,
 };
 use super::message::strip_docx_extension;
-use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
+use super::{
+    AppHost, HostedView, Replacement, font_families, log_error, open_document, open_editor_window,
+};
 use crate::channel::Channel;
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
@@ -1195,7 +1197,7 @@ fn replace_window_with_document(
     }
     let updated = window.update(cx, |_, window, cx| {
         hosted.update(cx, |hosted, cx| {
-            hosted.replace_document(doc, opened_at, cx);
+            hosted.replace_document(doc, Replacement::AnotherFile, opened_at, cx);
             let host = hosted.host_mut();
             host.cancel_autosave_timer();
             host.autosave = AutoSaveState::default();
@@ -2544,7 +2546,7 @@ fn replace_from_bytes(
         Ok(doc) => {
             let revision = DocumentRevision::of(doc.session());
             let version = doc.source().version();
-            hosted.replace_document(doc, opened_at, cx);
+            hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx);
             hosted.host_mut().saves = ExportTracker::opened_version(revision, version);
             cx.notify();
             true

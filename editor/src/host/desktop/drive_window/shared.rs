@@ -32,7 +32,7 @@ use crate::doc::DocSession;
 use crate::export::{DocumentRevision, ExportTracker};
 use crate::host::desktop::DesktopHost;
 use crate::host::desktop::live_room::{RoomMessage, sync_message, update_message};
-use crate::host::{HostedView, log_error};
+use crate::host::{HostedView, Replacement, log_error};
 use crate::i18n::MessageKey;
 use crate::latency::now_ms;
 use crate::view::EditorView;
@@ -492,7 +492,7 @@ fn join_epoch(
     let opened_at = now_ms();
     match DocSession::open_room(fonts, face_count, state, Some(0)) {
         Ok(doc) => {
-            hosted.replace_document(doc, opened_at, cx);
+            hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx);
             true
         }
         Err(error) => {

@@ -50,7 +50,7 @@ To work on files on your computer without uploading them to F-Office Drive, use 
    > Open Mutual NDA.docx in my F-Office Drive. Change the notice period to 30 days, as a tracked change.
 
 3. Open the file from Drive in a desktop browser. Deleted text is struck through and new text is underlined.
-4. Use the check mark to accept a change and the cross to reject it. If the buttons are not there yet, click in the text, type a space and delete it.
+4. Use the check mark to accept a change and the cross to reject it.
 
 ![A contract in the F-Office editor with two edits by Claude marked as tracked changes, each with a check mark and a cross.](https://f-office.org/claude/tracked-changes.webp)
 

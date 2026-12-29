@@ -9,7 +9,9 @@ use std::time::Duration;
 use f_office_editor::chrome::EditorShell;
 use f_office_editor::contract::{DocHost, HostAction, HostCapabilities, SyncStatus};
 use f_office_editor::doc::{DocSession, load_test_fonts};
-use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
+use f_office_editor::host::{
+    AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
+};
 use f_office_editor::presence::{
     ActorKind, FLAG_HEIGHT, FLAG_RISE, LocalPresence, Presence, Role, SharedSelection,
 };
@@ -331,7 +333,9 @@ fn a_new_version_keeps_the_readers_caret_on_its_text(cx: &mut TestAppContext) {
     let (fonts, face_count) = load_test_fonts();
     let doc = DocSession::open_docx_bytes(fonts, face_count, &plain(&texts), None)
         .expect("the new version opens");
-    hosted.update(cx, |hosted, cx| hosted.replace_document(doc, 0.0, cx));
+    hosted.update(cx, |hosted, cx| {
+        hosted.replace_document(doc, Replacement::NewVersion, 0.0, cx)
+    });
     cx.run_until_parked();
     let moved = offset_of(&view, cx, "Paragraph 6");
     assert!(
