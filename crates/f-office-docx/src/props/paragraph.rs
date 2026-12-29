@@ -1784,8 +1784,15 @@ fn chars_to_length(unit: Length, chars: i32) -> Length {
     let steps = i128::from(params::CHAR_SPACE_STEPS);
     let twip = i128::from(Length::UNITS_PER_TWIP);
     let fixed_chars = (i128::from(chars) * steps) / i128::from(PERCENT);
-    let twips =
-        f_office_units::div_round_i128(i128::from(unit.units()) * fixed_chars, steps * twip);
+    let numerator = i128::from(unit.units()) * fixed_chars;
+    let denominator = steps * twip;
+    // Word rounds character-unit indents in twips half away from zero (e.g. -75/100 * 10.5 pt
+    // = -157.5 twips -> -158 twips, matching w:left="-158" w:leftChars="-75").
+    let twips = if numerator < 0 {
+        -f_office_units::div_round_i128(-numerator, denominator)
+    } else {
+        f_office_units::div_round_i128(numerator, denominator)
+    };
     let units = twips.saturating_mul(twip);
     Length::from_units(i64::try_from(units).unwrap_or(if units < 0 { i64::MIN } else { i64::MAX }))
 }

@@ -2406,8 +2406,16 @@ fn resolves_char_indents_aliases_signed_values_and_fixed_point_rounding() {
         (Length::from_twips(1440), Length::from_twips(800))
     );
 
-    // Truncated 1/4096 fixed-point rounding matches Word at 10.5 pt (210 twips).
+    // Truncated 1/4096 fixed-point rounding half away from zero matches Word at 10.5 pt (210 tw).
     for (chars, expected_twips) in [
+        (-275, -578),
+        (-225, -473),
+        (-175, -368),
+        (-125, -263),
+        (-75, -158),
+        (-25, -53),
+        (25, 53),
+        (75, 158),
         (115, 241),
         (125, 263),
         (155, 325),
