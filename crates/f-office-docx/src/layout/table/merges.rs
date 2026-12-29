@@ -49,10 +49,10 @@ pub(super) struct Open {
     /// that ends the region completes.
     pub(super) clip: Option<RegionClip>,
     /// For a first cell of turned text, which turns its text over the whole region, the index
-    /// of the region's first row and that row's top below its border, from which the text is
-    /// laid out once the region's bottom is known. Only the content of a region of upright
-    /// text, without it, flows on over a page break.
-    pub(super) turned: Option<(usize, Length)>,
+    /// of the region's first row, its outer top above its top border, and that row's inner top
+    /// below its border, from which the text is laid out once the region's bottom is known. Only
+    /// the content of a region of upright text, without it, flows on over a page break.
+    pub(super) turned: Option<(usize, Length, Length)>,
     /// For a region of upright text whose content lies where it was laid out, the place of
     /// that layout, from which a target that lays the lines of a merged cell out from its
     /// aligned top lays them out again when the region ends.

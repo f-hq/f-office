@@ -1,15 +1,67 @@
 //! The text of a table cell with a turned text direction (`w:textDirection` of `btLr` or
 //! `tbRl`), and the pages of a section whose body lays out on a turned page.
 
-use super::{Slot, align};
+use super::{Slot, align, move_items_by};
 use crate::body::Section;
 use crate::grid::{Device, TextObject};
+use crate::item_sources::ItemSource;
 use crate::layout::{
     CellPlace, Column, Layout, LineTurn, PlacedLine, TurnedGlyphs, Within, decisions,
 };
 use crate::table::{TextDirection, VerticalAlign};
 use f_office_paint::{FillRule, GroupPlaces, Item, PathCommand, PathItem, Point, Turn};
 use f_office_units::Length;
+
+/// An upright floating drawing anchored inside a turned table cell (`tbRlV`, `tbRl`, `btLr`),
+/// held aside while the cell's text turns so that it stays upright on the page and shifts across
+/// the cell with the cell's vertical alignment when anchored to the paragraph column.
+pub(in crate::layout) struct TurnedCellDrawing {
+    pub(in crate::layout) items: Vec<Item>,
+    pub(in crate::layout) placed: Vec<PlacedLine>,
+    pub(in crate::layout) front: bool,
+    pub(in crate::layout) source: ItemSource,
+    pub(in crate::layout) shifts_with_align: bool,
+}
+
+/// The upright geometry and deferred drawings of the turned table cell (`tbRlV`, `tbRl`, `btLr`)
+/// currently being laid out.
+pub(in crate::layout) struct TurnedCellAnchor {
+    pub(in crate::layout) outer_column: Column,
+    pub(in crate::layout) cell_left: Length,
+    pub(in crate::layout) cell_across: Length,
+    pub(in crate::layout) row_top: Length,
+    pub(in crate::layout) row_bottom: Length,
+    pub(in crate::layout) outer_top: Length,
+    pub(in crate::layout) unturned_left: Length,
+    pub(in crate::layout) unturned_top: Length,
+    pub(in crate::layout) turn: Turn,
+    pub(in crate::layout) drawings: Vec<TurnedCellDrawing>,
+    pub(in crate::layout) align_floor: Length,
+}
+
+impl TurnedCellAnchor {
+    fn new(
+        outer_column: Column,
+        (cell_left, cell_across): (Length, Length),
+        (outer_top, row_top, row_bottom): (Length, Length, Length),
+        (unturned_left, unturned_top): (Length, Length),
+        turn: Turn,
+    ) -> Self {
+        Self {
+            outer_column,
+            cell_left,
+            cell_across,
+            row_top,
+            row_bottom,
+            outer_top,
+            unturned_left,
+            unturned_top,
+            turn,
+            drawings: Vec::new(),
+            align_floor: Length::ZERO,
+        }
+    }
+}
 
 /// The turn of the text that reads from bottom to top: a step along a line goes up the page,
 /// and a step down a glyph goes right.
@@ -67,21 +119,29 @@ impl Layout<'_> {
         }
     }
 
-    /// Lays out the turned cells of a row from `top` to `bottom` ([`Self::turned_content`]).
-    pub(super) fn turned_contents(&mut self, slots: &[Slot], (top, bottom): (Length, Length)) {
+    /// Lays out the turned cells of a row from `outer_top` (above its top border) and `top`
+    /// (below its top border) to `bottom` ([`Self::turned_content`]).
+    pub(super) fn turned_contents(
+        &mut self,
+        slots: &[Slot],
+        (outer_top, top, bottom): (Length, Length, Length),
+    ) {
         for slot in slots.iter().filter(|slot| slot.turned()) {
-            self.turned_content(slot, (top, bottom));
+            self.turned_content(slot, (outer_top, top, bottom));
         }
     }
 
-    /// Lays out the content of a turned cell of a row from `top` to `bottom`, the row's top
-    /// below its border and its bottom: upright, in a frame as wide as the row is high less the
-    /// cell's top and bottom margins and as high as the cell's text is wide, aligned across the
-    /// frame as the cell's vertical alignment says, then turned onto the cell. The lines run
-    /// along the cell's height and stack across it, past its sides where they do not fit. The
-    /// records of the turned lines keep the places of the frame, with the frame's turn onto the
-    /// page.
-    pub(super) fn turned_content(&mut self, slot: &Slot, (top, bottom): (Length, Length)) {
+    /// Lays out the content of a turned cell of a row from `outer_top` (above its top border)
+    /// and `top` (below its top border) to `bottom`: upright, in a frame as wide as the row is
+    /// high less the cell's top and bottom margins and as high as the cell's text is wide,
+    /// aligned across the frame as the cell's vertical alignment says, then turned onto the cell.
+    /// Floating drawings anchored inside the cell stand upright on the page rather than turning
+    /// with the cell's text.
+    pub(super) fn turned_content(
+        &mut self,
+        slot: &Slot,
+        (outer_top, top, bottom): (Length, Length, Length),
+    ) {
         let (turn, stands) = match slot.cell.direction {
             TextDirection::Upright | TextDirection::EastAsianHorizontal => return,
             TextDirection::BottomToTop => (UP, false),
@@ -100,6 +160,7 @@ impl Layout<'_> {
         let tie = self.turned_side_rest(&upright, true);
         // For text that reads up, the frame's top side turns to the cell's text start.
         let frame_top = self.turned_frame_top(row_top, left, dots);
+        let behind_slot = self.items.open_drawings();
         let (start, lines) = (self.items.len(), self.output.placed.len());
         // The frame keeps the edge of the page's column, from which the cells after it take
         // their text edges.
@@ -116,6 +177,13 @@ impl Layout<'_> {
                 ..upright.clone()
             },
         );
+        let outer_turned_cell = self.turned_cell.replace(TurnedCellAnchor::new(
+            outer_column.clone(),
+            (left, across),
+            (outer_top, row_top, row_bottom),
+            (frame_left, frame_top),
+            turn,
+        ));
         self.move_to(frame_top);
         // The frame's top carries the side on which the fixed-point sum of the cell's text side
         // lies, so that a line's place exactly half a dot past a whole dot rounds as that sum.
@@ -136,6 +204,11 @@ impl Layout<'_> {
         let outer_bands = std::mem::take(&mut self.bands);
         // A cell that hides its end-of-cell mark leaves out an empty unnumbered last paragraph.
         self.blocks(self.cell_shown_blocks(slot.cell));
+        let (drawings, align_floor) = std::mem::replace(&mut self.turned_cell, outer_turned_cell)
+            .map_or_else(
+                || (Vec::new(), Length::ZERO),
+                |tc| (tc.drawings, tc.align_floor),
+            );
         self.squares = outer_squares;
         self.bands = outer_bands;
         self.cell_floor = outer_floor;
@@ -149,7 +222,7 @@ impl Layout<'_> {
             .filter(super::super::paragraph::Previous::keeps_after_at_cell_end)
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
-        let used = self.y - frame_top + after;
+        let used = (self.y - frame_top + after).max(align_floor);
         let room = across + self.turned_far_margin_extra(slot, turn);
         let down = align(slot.align(), room - used);
         // The frame's top side lies at the cell's text start for text that reads up, and at
@@ -173,6 +246,35 @@ impl Layout<'_> {
             self.place_turned_lines((start, lines), &frame);
         }
         self.turn_onto_cell((start, lines), (from, origin), turn, line_dots, along_shift);
+        self.emit_turned_cell_drawings(drawings, behind_slot, turn, down);
+    }
+
+    /// Emits upright floating drawings collected while laying out a turned table cell, shifting
+    /// cell-column drawings across the cell by the cell's vertical alignment offset `down`.
+    fn emit_turned_cell_drawings(
+        &mut self,
+        drawings: Vec<TurnedCellDrawing>,
+        behind_slot: crate::layout::page_items::FillsEntry,
+        turn: Turn,
+        down: Length,
+    ) {
+        let align_shift = if turn == UP { down } else { -down };
+        for mut drawing in drawings {
+            if drawing.shifts_with_align && align_shift != Length::ZERO {
+                move_items_by(&mut drawing.items, align_shift, Length::ZERO);
+                for line in &mut drawing.placed {
+                    line.move_right(align_shift);
+                }
+            }
+            if drawing.front {
+                let outside = self.items.set_source(drawing.source);
+                self.cell_drawing(drawing.items, true);
+                self.items.set_source(outside);
+            } else {
+                self.items.put_fills(behind_slot, drawing.items);
+            }
+            self.output.placed.extend(drawing.placed);
+        }
     }
 
     /// The upright frame's left edge, the exact page-y origin it maps onto, the vertical dot

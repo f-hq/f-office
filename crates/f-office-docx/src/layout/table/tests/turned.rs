@@ -5,7 +5,7 @@ use crate::grid::{DOT, TextObject};
 use crate::layout::testing::{NORMAL, find, lay_out, on_base_with, p, pass_with, table};
 use crate::ns::{A, PIC, R, WP};
 use crate::numbering::Numbering;
-use crate::quirks::{TurnedAcrossDots, TurnedLineRoom, TurnedPicture};
+use crate::quirks::{CellDrawingBounds, TurnedAcrossDots, TurnedLineRoom, TurnedPicture};
 
 /// A table of one row: a plain cell with "a", and a cell with the text direction `direction`
 /// holding "bc", then a paragraph "z".
@@ -1332,5 +1332,144 @@ fn tbrlv_at_least_zero_includes_turned_descent_in_centered_half() {
     assert!(
         dx.abs() <= DOT,
         "expected single-face 18 pt AtLeast(0) tbRlV within 1 dot of tbRl, got dx={dx}"
+    );
+}
+
+fn dml_floating_box(id: usize, txt: &str, x_pt: i64, y_pt: i64, in_cell: u8, wrap: &str) -> String {
+    let rel_h = 251_658_240 + id;
+    let px = x_pt * 12_700;
+    let py = y_pt * 12_700;
+    format!(
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="{WP}" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{rel_h}" behindDoc="0" locked="0" layoutInCell="{in_cell}" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{px}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{py}</wp:posOffset></wp:positionV><wp:extent cx="457200" cy="304800"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="B{id}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="{A}"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>{txt}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
+    )
+}
+
+#[test]
+fn floating_textbox_in_turned_cell_stays_upright_inside_cell() {
+    let pt = Length::UNITS_PER_POINT;
+    let dots = |pts: i64| (pts * pt) / DOT;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let row_h = r#"<w:trPr><w:trHeight w:val="1800" w:hRule="exact"/></w:trPr>"#;
+    let b_top = dml_floating_box(1, "A", 10, 15, 1, "<wp:wrapNone/>");
+    let b_ctr = dml_floating_box(2, "B", 10, 15, 1, "<wp:wrapNone/>");
+    let b_up = dml_floating_box(3, "C", 10, 15, 1, "<wp:wrapNone/>");
+    let body_m15 = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="7200" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr>{row_h}<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="tbRlV"/></w:tcPr><w:p>{b_top}<w:r><w:t>x</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="tbRlV"/><w:vAlign w:val="center"/></w:tcPr><w:p>{b_ctr}<w:r><w:t>y</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="btLr"/></w:tcPr><w:p>{b_up}<w:r><w:t>z</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{sect}"#
+    );
+    let list_m15 = pass_with(
+        &body_m15,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        on_base_with(Clone::clone),
+    )
+    .list;
+    for ch in ['A', 'B', 'C'] {
+        assert!(run_of(&list_m15, ch).turn.is_none());
+    }
+    let ((_, ax, ay), (_, bx, _), (_, _, cy)) = (
+        find(&list_m15, 'A'),
+        find(&list_m15, 'B'),
+        find(&list_m15, 'C'),
+    );
+    // Centered tbRlV shifts left by `down` (~50 pt) relative to col 2's right edge (col 1 + 120 pt).
+    assert!(
+        bx < ax + 120 * pt - 20 * pt,
+        "centered tbRlV must shift floating box left by down: ax={ax} bx={bx}"
+    );
+    // btLr anchors vertically from row_bottom (90 pt below row_top).
+    assert!(
+        (cy - ay - dots(90)).abs() <= dots(2),
+        "btLr must anchor vertically from row_bottom (+90 pt vs tbRlV): ay={ay} cy={cy}"
+    );
+}
+
+#[test]
+fn floating_textbox_outside_turned_vmerge_cell_uses_outer_column_and_first_row_top() {
+    let pt = Length::UNITS_PER_POINT;
+    let dots = |pts: i64| (pts * pt) / DOT;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let b_out = dml_floating_box(4, "O", 30, 20, 0, "<wp:wrapNone/>");
+    let row36 = r#"<w:trPr><w:trHeight w:val="720" w:hRule="exact"/></w:trPr>"#;
+    let body_m14 = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr>{row36}<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:vMerge w:val="restart"/><w:textDirection w:val="tbRlV"/></w:tcPr><w:p>{b_out}<w:r><w:t>m</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr><w:tr>{row36}<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:vMerge/><w:textDirection w:val="tbRlV"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{sect}"#
+    );
+    let list_m14 = pass_with(
+        &body_m14,
+        (NORMAL, Some(14)),
+        None,
+        Numbering::default(),
+        on_base_with(Clone::clone),
+    )
+    .list;
+    assert!(run_of(&list_m14, 'O').turn.is_none());
+    let (_, ox, oy) = find(&list_m14, 'O');
+    assert!((ox - 102 * pt).abs() <= 2 * pt, "ox={ox}");
+    assert!(
+        oy < dots(115),
+        "must anchor to row 1 top, not row 2 top: oy={oy}"
+    );
+}
+
+#[test]
+fn floating_wrap_square_in_turned_cell_stays_upright_and_wraps_vertical_text() {
+    let pt = Length::UNITS_PER_POINT;
+    let dots = |pts: i64| (pts * pt) / DOT;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let sq = dml_floating_box(
+        1,
+        "S",
+        10,
+        20,
+        1,
+        r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+    );
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="2400" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="2160" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="tbRlV"/></w:tcPr><w:p>{sq}<w:r><w:t>a b c d e f g h i j k</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{sect}"#
+    );
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        on_base_with(|p| p.with_variant(CellDrawingBounds::InsideCell)),
+    )
+    .list;
+    assert!(run_of(&list, 'S').turn.is_none());
+    let (_, sx, _) = find(&list, 'S');
+    assert!(sx <= 160 * pt, "wrapSquare must clamp inside cell: sx={sx}");
+    let ((_, _, ay), (_, _, fy)) = (find(&list, 'a'), find(&list, 'f'));
+    assert!(
+        fy >= ay + dots(40),
+        "vertical text must wrap past square box: ay={ay} fy={fy}"
+    );
+}
+
+#[test]
+fn floating_textbox_in_turned_cell_extends_valign_floor_when_inside_row() {
+    let pt = Length::UNITS_PER_POINT;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let row_h = r#"<w:trPr><w:trHeight w:val="1600" w:hRule="exact"/></w:trPr>"#;
+    // btLr vAlign=bottom: inside-row box at x=+10, w=36 reaches 46 pt across the cell; outside-row
+    // box at y=+15 does not extend the alignment floor.
+    let inside = dml_floating_box(1, "I", 10, -32, 1, "<wp:wrapNone/>");
+    let outside = dml_floating_box(2, "O", 10, 15, 1, "<wp:wrapNone/>");
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="4800" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid><w:tr>{row_h}<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="btLr"/><w:vAlign w:val="bottom"/></w:tcPr><w:p>{inside}<w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/><w:textDirection w:val="btLr"/><w:vAlign w:val="bottom"/></w:tcPr><w:p>{outside}<w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{sect}"#
+    );
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        on_base_with(Clone::clone),
+    )
+    .list;
+    let ((_, ax, _), (_, bx, _)) = (find(&list, 'a'), find(&list, 'b'));
+    // Col 2 is 120 pt right of col 1, and col 1's inside box extends align_floor by ~32 pt.
+    let shift = (bx - 120 * pt) - ax;
+    assert!(
+        shift >= 25 * pt && shift <= 40 * pt,
+        "inside-row box must shift btLr vAlign=bottom left by floor delta: ax={ax} bx={bx} shift={shift}"
     );
 }

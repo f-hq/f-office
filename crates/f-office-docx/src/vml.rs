@@ -912,22 +912,41 @@ fn read_floating(reader: &mut PartReader, shape: NodeId, style: &Style) -> Optio
     }
     floating.wrap = wrap(reader, shape, style);
     text_box(reader, shape, &mut floating, rotation != 0);
-    apply_floating_effects(reader, shape, &mut floating);
+    apply_floating_effects(reader, shape, style, &mut floating);
     Some(floating)
 }
 
-/// Computes stroked `topAndBottom` wrap padding, drop shadow, and alignment effect extents for
-/// a floating VML shape.
-fn apply_floating_effects(reader: &mut PartReader, shape: NodeId, floating: &mut Floating) {
+/// Computes stroked wrap padding, horizontal wrap reach, drop shadow, and alignment effect extents
+/// for a floating VML shape.
+fn apply_floating_effects(
+    reader: &mut PartReader,
+    shape: NodeId,
+    style: &Style,
+    floating: &mut Floating,
+) {
     let stroke = floating
         .look
         .as_ref()
         .and_then(|look| look.line(&ShapeTheme::default()))
         .map_or(Length::ZERO, |(_, _, width)| width);
     if matches!(floating.wrap, Some(Wrap::TopAndBottom { .. })) {
-        floating.vml_wrap_pad =
-            vml_stroke_wrap_vertical(floating.v.offset, floating.height, stroke);
+        floating.vml_wrap_pad = vml_stroke_wrap_axis(floating.v.offset, floating.height, stroke);
     }
+    let h_pad = vml_stroke_wrap_axis(floating.h.offset, floating.width, stroke);
+    let (left_dist, right_dist) = match floating.wrap {
+        Some(Wrap::Beside { distances, .. }) => (distances.left, distances.right),
+        Some(Wrap::TopAndBottom { beside, .. }) => beside,
+        None => {
+            let dist = |reader: &mut PartReader, side: &str| {
+                let property = format!("mso-wrap-distance-{side}");
+                reader
+                    .style_value(shape, style, &property, css::length)
+                    .unwrap_or(VML_WRAP_DISTANCE)
+            };
+            (dist(reader, "left"), dist(reader, "right"))
+        }
+    };
+    floating.vml_side_reach = (h_pad.0 + left_dist, h_pad.1 + right_dist);
     if floating.look.is_some() && floating.text_path.is_none() && !reader.doc.is(shape, V, "line") {
         let kind = reader
             .doc
@@ -1962,17 +1981,17 @@ fn vml_floating_effect(
 /// Computes the vertical `(above, below)` wrap padding added by a stroked floating VML shape's
 /// 96-DPI pixel bounding rectangle (`[floor((offset - stroke / 2) / px),
 /// floor((offset + height + stroke / 2) / px) + 1]`).
-fn vml_stroke_wrap_vertical(offset: Length, height: Length, stroke: Length) -> (Length, Length) {
+fn vml_stroke_wrap_axis(offset: Length, span: Length, stroke: Length) -> (Length, Length) {
     if stroke <= Length::ZERO {
         return (Length::ZERO, Length::ZERO);
     }
     let pixel = Length::UNITS_PER_INCH / VML_ROOM_PIXELS_PER_INCH;
     let half = stroke.div_toward_zero(2);
-    let top = (offset - half).down_to_whole(pixel);
-    let bottom = (offset + height + half).down_to_whole(pixel) + Length::from_units(pixel);
+    let start = (offset - half).down_to_whole(pixel);
+    let end = (offset + span + half).down_to_whole(pixel) + Length::from_units(pixel);
     (
-        (offset - top).max(Length::ZERO),
-        (bottom - (offset + height)).max(Length::ZERO),
+        (offset - start).max(Length::ZERO),
+        (end - (offset + span)).max(Length::ZERO),
     )
 }
 

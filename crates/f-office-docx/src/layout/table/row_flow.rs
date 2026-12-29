@@ -30,7 +30,7 @@ pub(in crate::layout) struct RowFlow {
     end: Option<(usize, Length)>,
     /// The top where the row being laid out first lies on its page, before a wrap moves it,
     /// from which a drawing anchored in it outside its cell counts its place down.
-    top: Option<Length>,
+    pub(in crate::layout) top: Option<Length>,
     /// The square and top and bottom wraps of the drawings outside their cells that the rows
     /// anchor, each with its page.
     wraps: Vec<(usize, UpwardShape)>,

@@ -548,7 +548,10 @@ impl Layout<'_> {
     /// for every drawing that stands upright on a turned page, whose column places it from the
     /// paragraph's first line; the top of the anchoring line, `line`, for every other drawing.
     fn anchor_origin(&self, drawing: &Floating, (paragraph, line): (Length, Length)) -> Length {
-        if drawing.v.from == Relative::Paragraph || self.upright_page().is_some() {
+        if drawing.v.from == Relative::Paragraph
+            || self.upright_page().is_some()
+            || self.turned_cell.is_some()
+        {
             paragraph
         } else {
             line
@@ -668,6 +671,10 @@ impl Layout<'_> {
     ) {
         if let Some(page) = self.upright_page() {
             self.place_upright(drawing, (paragraph, para_order), &page, anchor.0);
+            return;
+        }
+        if self.turned_cell.is_some() {
+            self.place_in_turned_cell(drawing, (paragraph, para_order), column_shift, anchor.0);
             return;
         }
         let (size, x, y, page_height, from_cell, bottom_clamped) =

@@ -1023,7 +1023,7 @@ impl Layout<'_> {
             self.back_to_row_mark(&mark);
             row_contents = self.contents(&slots, inner, &moves, (carry, moved_on));
         }
-        self.turned_contents(&slots, (inner, top + height));
+        self.turned_contents(&slots, (top, inner, top + height));
         self.turned_regions(shape, merges, &regions.closed, top + height);
         // The fills of the cells lie under their content and their borders, below the line
         // that the row above draws at the top of the row. A cell that continues a merged
@@ -1392,7 +1392,7 @@ impl Layout<'_> {
                     carried: contents.carried.get_mut(i).and_then(Option::take),
                     fills: contents.fills.get(i).copied().flatten(),
                     clip: self.region_clip(slot, (row_top, inner)),
-                    turned: (!slot.upright()).then_some((index, inner)),
+                    turned: (!slot.upright()).then_some((index, row_top.at, inner)),
                     start: slot.upright().then_some(RegionStart {
                         row: index,
                         row_top: row_top.at,
@@ -1568,12 +1568,12 @@ impl Layout<'_> {
 
     fn turned_regions(&mut self, shape: &Shape, merges: &Merges, regions: &[Open], bottom: Length) {
         for open in regions {
-            let Some((row, top)) = open.turned else {
+            let Some((row, outer_top, top)) = open.turned else {
                 continue;
             };
             let slots = shape.slots_at(row, self.page_edges(row, merges));
             if let Some(slot) = slots.iter().find(|slot| slot.first == open.first) {
-                self.turned_content(slot, (top, bottom));
+                self.turned_content(slot, (outer_top, top, bottom));
             }
         }
     }

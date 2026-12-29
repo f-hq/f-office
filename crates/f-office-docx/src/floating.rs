@@ -352,6 +352,9 @@ pub struct Floating {
     /// pixel bounding rectangle for `w10:wrap type="topAndBottom"` (suppressed under
     /// `w:shapeLayoutLikeWW8` before compatibility mode 15).
     pub(crate) vml_wrap_pad: (Length, Length),
+    /// Horizontal `(left, right)` outer reach beyond a floating VML shape's box (96-DPI stroke
+    /// pixel overhang plus `mso-wrap-distance-left`/`-right`, defaulting to `VML_WRAP_DISTANCE`).
+    pub(crate) vml_side_reach: (Length, Length),
     /// The text that describes a DrawingML drawing (`wp:docPr/@descr` of `wp:anchor` or
     /// `wp:inline`), when it is not empty.
     pub(crate) alt: Option<Box<str>>,
@@ -554,6 +557,7 @@ impl Floating {
             vml_shadow: None,
             written_in: DrawingMarkup::DrawingMl,
             vml_wrap_pad: (Length::ZERO, Length::ZERO),
+            vml_side_reach: (Length::ZERO, Length::ZERO),
             alt: None,
         }
     }

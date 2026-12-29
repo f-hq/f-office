@@ -1841,6 +1841,9 @@ pub struct Layout<'a> {
     /// that stand upright on a turned page: they join the page's records once its body has
     /// turned onto it.
     upright_lines: Vec<PlacedLine>,
+    /// The upright geometry and deferred drawings of the turned table cell (`tbRlV`, `tbRl`,
+    /// `btLr`) whose content is currently being laid out, or `None` outside one.
+    turned_cell: Option<table::turned::TurnedCellAnchor>,
     column: Column,
     /// The left edge and the width of each text column of the section.
     columns: Vec<(Length, Length)>,
@@ -2362,6 +2365,7 @@ impl<'a> Layout<'a> {
             active_align_block: None,
             page_float_bottom: None,
             upright_lines: Vec::new(),
+            turned_cell: None,
             column,
             columns,
             column_index: 0,

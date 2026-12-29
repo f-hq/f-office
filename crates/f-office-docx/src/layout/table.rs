@@ -19,7 +19,7 @@ mod rows;
 mod shape;
 mod split;
 mod touching;
-mod turned;
+pub(super) mod turned;
 
 use std::borrow::Cow;
 use std::ops::Range;

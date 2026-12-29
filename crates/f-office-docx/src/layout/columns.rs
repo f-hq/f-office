@@ -1200,6 +1200,7 @@ impl Layout<'_> {
             pre_wrap_column_end: _,
             cell_place: _,
             cell_top: _,
+            turned_cell: _,
             // Kept by the row mark (`Self::row_mark`), and set and put back by each table.
             row_flow: _,
             cell_sides: _,
