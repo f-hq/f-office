@@ -7177,8 +7177,8 @@ quirk!(SpacedTableBreaks: AroundPagePart);
 /// frame).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CharGridRightIndent {
-    /// Before compatibility mode 15 (`GRID_RIGHT_INDENT_STOP_MODE`), adds `column % grid_step`
-    /// to the right indent of top-level body paragraphs where `w:adjustRightInd` is on (by
+    /// Before compatibility mode 15 (`GRID_RIGHT_INDENT_STOP_MODE`), adds the most
+    /// whole twips that are less than `column % grid_step` to the right indent of top-level body paragraphs where `w:adjustRightInd` is on (by
     /// default) under `w:docGrid w:type="linesAndChars"`, where `grid_step` is the resolved
     /// `Normal` font size plus `w:charSpace`. Independent of `w:snapToGrid` and `w:useFELayout`;
     /// headers, footers, frames, and table cells keep their written right indent.

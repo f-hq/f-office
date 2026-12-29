@@ -4596,7 +4596,10 @@ pub(in crate::layout) fn unnamed_east_asian_breaks(
 }
 
 /// The extra right indent added by `w:adjustRightInd` to a top-level body paragraph under
-/// `w:docGrid w:type="linesAndChars"` (`CharGridRightIndent::SnapColumn`).
+/// `w:docGrid w:type="linesAndChars"` (`CharGridRightIndent::SnapColumn`): the most
+/// whole twips that are less than what the column leaves past its whole cells, so that a line of
+/// whole cells keeps some room: one twip past the column where the cells fill it. The cells count
+/// in the steps of `w:charSpace`.
 pub(in crate::layout) fn grid_right_indent(
     mode_rules: ModeRules,
     column: Length,
@@ -4604,7 +4607,10 @@ pub(in crate::layout) fn grid_right_indent(
 ) -> Length {
     // quirk: CharGridRightIndent::SnapColumn (src/quirks.rs)
     if mode_rules.adjusts_grid_right_indent() && column > Length::ZERO && grid_step > Length::ZERO {
-        let twips = (column.units() % grid_step.units()) / Length::UNITS_PER_TWIP;
+        let parts = params::CHAR_SPACE_STEPS;
+        let step = (grid_step * parts).div_round(Length::UNITS_PER_POINT);
+        let rest = (column * parts).units() % (step * Length::UNITS_PER_POINT).units().max(1);
+        let twips = (rest - 1).div_euclid(parts * Length::UNITS_PER_TWIP);
         Length::from_units(twips * Length::UNITS_PER_TWIP)
     } else {
         Length::ZERO

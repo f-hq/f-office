@@ -6567,15 +6567,13 @@ mod tests {
         let below14 = ModeRules::of(CompatibilityMode::Below14);
         let col = Length::from_units(13_958 * Length::UNITS_PER_TWIP);
         let step12 = Length::from_points(12).unwrap();
-        let expected38 = Length::from_units(38 * Length::UNITS_PER_TWIP);
+        // 13958 twips % 240 = 38 twips -> 37, the most whole twips below them.
+        let expected = Length::from_units(37 * Length::UNITS_PER_TWIP);
 
-        assert_eq!(decisions::grid_right_indent(m14, col, step12), expected38);
-        assert_eq!(
-            decisions::grid_right_indent(below14, col, step12),
-            expected38
-        );
+        assert_eq!(decisions::grid_right_indent(m14, col, step12), expected);
+        assert_eq!(decisions::grid_right_indent(below14, col, step12), expected);
         assert_eq!(decisions::grid_right_indent(m15, col, step12), Length::ZERO);
-        // Fractional charSpace remainder truncates toward zero to whole twips:
+        // A rest with a part of a twip is cut down to whole twips:
         // 8845 twips % (16 pt - 842/4096 pt = 401179 half-EMUs) = 138 half-EMUs (< 1 twip) -> 0.
         let tiny_col = Length::from_units(8_845 * Length::UNITS_PER_TWIP);
         let frac_step = Length::from_units(401_179);
@@ -6587,6 +6585,12 @@ mod tests {
         assert_eq!(
             decisions::grid_right_indent(m14, col, frac_step),
             Length::from_units(58 * Length::UNITS_PER_TWIP)
+        );
+        // 24 cells of 12 pt fill 5760 twips, and the line runs one twip past them.
+        let full = Length::from_units(5_760 * Length::UNITS_PER_TWIP);
+        assert_eq!(
+            decisions::grid_right_indent(m14, full, step12),
+            Length::from_units(-Length::UNITS_PER_TWIP)
         );
     }
 

@@ -2308,8 +2308,9 @@ value = "ByDefaults"
 value = "AroundPagePart"
 
 # Before compatibility mode 15, under w:docGrid w:type="linesAndChars", w:adjustRightInd (on by
-# default) adds the column width's remainder modulo the character-grid step (Normal font size plus
-# w:charSpace) to the right indent of top-level body paragraphs.
+# default) adds to the right indent of top-level body paragraphs the most whole twips that are less
+# than the column width's remainder modulo the character-grid step (Normal font size plus
+# w:charSpace).
 [quirks.CharGridRightIndent]
 value = "SnapColumn"
 
