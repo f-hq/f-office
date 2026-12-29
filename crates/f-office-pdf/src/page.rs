@@ -1198,7 +1198,7 @@ fn prepare_groups<'a, W: Write>(
         let mut any_actual = false;
         let multi = places.len() > 1;
         let own_texts = if multi {
-            cluster_glyph_texts(state.fonts.db(), run.font, places, group_text)
+            cluster_glyph_texts(places.len(), group_text)
         } else {
             Vec::new()
         };
@@ -1243,44 +1243,21 @@ fn prepare_groups<'a, W: Write>(
     Ok(out)
 }
 
-/// The `/ToUnicode` text of each glyph of a cluster of several glyphs, as
-/// Word and LibreOffice write it, so that a viewer that ignores `/ActualText` (pdf.js, in most
-/// browsers) still finds and copies the letters: a glyph that the font's character map gives
-/// for a character of the cluster takes that character; the first glyph that no character
-/// maps to takes the characters that no glyph took (a conjunct or ligature), in their order;
-/// the other glyphs take none. The cluster as a whole keeps its exact text in `/ActualText`.
-fn cluster_glyph_texts(
-    db: &f_office_fonts::FontDb,
-    font: f_office_fonts::FontId,
-    places: &[f_office_paint::Glyph],
-    text: &str,
-) -> Vec<String> {
-    let mut texts = vec![String::new(); places.len()];
-    let mut taken = vec![false; places.len()];
-    let mut left = String::new();
-    for ch in text.chars() {
-        let found = db.glyph_id(font, ch).and_then(|id| {
-            places
-                .iter()
-                .enumerate()
-                .position(|(i, g)| g.id == id && !taken[i])
-        });
-        match found {
-            Some(i) => {
-                taken[i] = true;
-                texts[i].push(ch);
-            }
-            None => left.push(ch),
-        }
-    }
-    if !left.is_empty() {
-        match taken.iter().position(|t| !t) {
-            Some(i) => texts[i] = left,
-            None => {
-                if let Some(first) = texts.first_mut() {
-                    first.push_str(&left);
-                }
-            }
+/// The `/ToUnicode` text of each glyph of a cluster of several glyphs, so
+/// that a viewer that ignores `/ActualText` (pdf.js, in most browsers) reads the cluster's text
+/// in its logical order: the glyphs, in the order that they are drawn, take the cluster's
+/// characters in the order of the text, one each, and the last glyph the rest. A vowel sign
+/// drawn left of its letter (Gurmukhi U+0A3F) then still reads after the letter. A glyph that
+/// shows other text elsewhere takes a code of its own for it ([`crate::fonts`]). The cluster as a
+/// whole keeps its exact text in `/ActualText` for the readers that take it.
+fn cluster_glyph_texts(glyphs: usize, text: &str) -> Vec<String> {
+    let mut texts = vec![String::new(); glyphs];
+    let mut chars = text.chars();
+    for (i, slot) in texts.iter_mut().enumerate() {
+        if i + 1 == glyphs {
+            slot.extend(chars.by_ref());
+        } else if let Some(ch) = chars.next() {
+            slot.push(ch);
         }
     }
     texts
@@ -1611,4 +1588,26 @@ fn rgb_f32(color: Rgb) -> [f32; 3] {
         f32::from(color.g) / 255.0,
         f32::from(color.b) / 255.0,
     ]
+}
+
+#[cfg(test)]
+mod cluster_text_tests {
+    use super::cluster_glyph_texts;
+
+    /// The glyphs of a cluster read its text in logical order: one character each, the last
+    /// glyph the rest, and no text for glyphs beyond the characters.
+    #[test]
+    fn splits_a_clusters_text_over_its_glyphs_in_logical_order() {
+        // Gurmukhi "ਵਿੱ": the vowel sign is drawn first, but the text reads letter first.
+        assert_eq!(
+            cluster_glyph_texts(3, "\u{0A35}\u{0A3F}\u{0A71}"),
+            ["\u{0A35}", "\u{0A3F}", "\u{0A71}"]
+        );
+        // A conjunct: fewer glyphs than characters, the last glyph takes the rest.
+        assert_eq!(cluster_glyph_texts(2, "abcd"), ["a", "bcd"]);
+        // More glyphs than characters (a vowel drawn in two parts).
+        assert_eq!(cluster_glyph_texts(3, "ab"), ["a", "b", ""]);
+        assert_eq!(cluster_glyph_texts(1, "abc"), ["abc"]);
+        assert_eq!(cluster_glyph_texts(0, "abc"), Vec::<String>::new());
+    }
 }
