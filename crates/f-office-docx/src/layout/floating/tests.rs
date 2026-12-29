@@ -5123,3 +5123,88 @@ fn mode14_keeps_space_after_at_page_bottom_beside_wrap_square_and_table() {
     assert!(!last_on_page_two(15, "shape", 260));
     assert!(!last_on_page_two(14, "none", 260));
 }
+
+/// The width of the first filled shape on the first page of a group, as drawn.
+fn first_shape_width(page: &f_office_paint::Page) -> Length {
+    for item in page.painted() {
+        match item {
+            f_office_paint::Painted::Rect(r) => return r.width,
+            f_office_paint::Painted::Path(p) => {
+                let xs = p.commands.iter().filter_map(|cmd| match *cmd {
+                    f_office_paint::PathCommand::MoveTo(pt)
+                    | f_office_paint::PathCommand::LineTo(pt) => Some(pt.x),
+                    _ => None,
+                });
+                let min_x = xs.clone().min().unwrap();
+                return xs.max().unwrap() - min_x;
+            }
+            _ => {}
+        }
+    }
+    panic!("no filled shape")
+}
+
+/// A group 200 pt wide (`wp:extent`) with a width relative to the page (`wp14:sizeRelH`) of
+/// `pct_width` thousandths of a percent, whose one part, a filled rectangle, fills the group.
+fn group_with_relative_width(pct_width: i64) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+            r#"xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" "#,
+            r#"distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+            r#"<wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="2540000" cy="508000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>"#,
+            r#"<wp:docPr id="1" name="G1"/><wp:cNvGraphicFramePr/>"#,
+            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">"#,
+            r#"<wpg:wgp xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:cNvGrpSpPr/>"#,
+            r#"<wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="508000"/><a:chOff x="0" y="0"/><a:chExt cx="2540000" cy="508000"/></a:xfrm></wpg:grpSpPr>"#,
+            r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvPr id="2" name="R1"/><wps:cNvSpPr/>"#,
+            r#"<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="508000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="4F81BD"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+            r#"</wpg:wgp></a:graphicData></a:graphic>"#,
+            r#"<wp14:sizeRelH relativeFrom="page"><wp14:pctWidth>{pct}</wp14:pctWidth></wp14:sizeRelH>"#,
+            r#"<wp14:sizeRelV relativeFrom="page"><wp14:pctHeight>0</wp14:pctHeight></wp14:sizeRelV>"#,
+            r#"</wp:anchor></w:drawing></w:r></w:p>"#,
+        ),
+        pct = pct_width,
+    )
+}
+
+#[test]
+fn stretches_the_parts_of_a_group_to_its_width_relative_to_the_page() {
+    let width = |pct| {
+        let pass = crate::layout::testing::passes_mode(&group_with_relative_width(pct), Some(15));
+        first_shape_width(&pass.list.pages()[0])
+    };
+    let (fifth, two_fifths) = (width(20_000), width(40_000));
+    let extent = Length::from_points(200).unwrap();
+    assert!(
+        fifth < extent,
+        "a fifth of the page is narrower than the extent: {fifth:?}"
+    );
+    let twice = fifth.checked_mul(2).unwrap();
+    assert!(
+        (two_fifths - twice).units().abs() <= 2,
+        "the part stretches with the group: {fifth:?} and {two_fifths:?}"
+    );
+}
+
+#[test]
+fn stretched_keeps_parts_of_a_group_drawn_at_its_extent() {
+    let (offset, length) = (units(30), units(70));
+    assert_eq!(
+        super::stretched(offset, length, units(100), units(100)),
+        (offset, length)
+    );
+    assert_eq!(
+        super::stretched(offset, length, units(50), units(100)),
+        (units(15), units(35))
+    );
+    assert_eq!(
+        super::stretched(offset, length, units(50), units(0)),
+        (offset, length)
+    );
+}

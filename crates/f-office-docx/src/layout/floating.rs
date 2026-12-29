@@ -1848,9 +1848,15 @@ impl Layout<'_> {
         in_group: bool,
     ) -> Vec<Item> {
         let mut items = Vec::new();
-        // The parts of a drawing group lie at their offsets from the group's corner.
+        // The parts of a drawing group lie at their offsets from the group's corner. A group
+        // whose box has another size than its extent (a size relative to an area of the page,
+        // `wp14:sizeRelH` or `wp14:sizeRelV`) stretches its parts, their offsets and their
+        // sizes, by the same factor on each axis, as Word does.
         for &(left, top, ref part) in &drawing.parts {
-            items.extend(self.draw_placed((part, Size::of(part)), (x + left, y + top), true));
+            let (left, width) = stretched(left, part.width, size.width, drawing.width);
+            let (top, height) = stretched(top, part.height, size.height, drawing.height);
+            let part_size = Size::new(width, height);
+            items.extend(self.draw_placed((part, part_size), (x + left, y + top), true));
         }
         if let Some(chart) = drawing.chart.as_ref().and_then(|c| c.columns.as_deref()) {
             items.extend(self.chart_items((drawing, size), chart, (x, y)));
@@ -3985,6 +3991,24 @@ fn sized(
         inset.1 = effect.top;
     }
     (size, inset)
+}
+
+/// The offset `offset` and the length `length` of a part of a drawing group on one axis, in a
+/// group whose box is `drawn` long on that axis where its extent is `extent` long: both
+/// stretched by `drawn / extent`, rounded to the nearest unit. They stay as they are when the
+/// two are the same or the extent is not positive.
+fn stretched(offset: Length, length: Length, drawn: Length, extent: Length) -> (Length, Length) {
+    if drawn == extent || extent.units() <= 0 {
+        return (offset, length);
+    }
+    let stretch = |value: Length| {
+        let product = i128::from(value.units()) * i128::from(drawn.units());
+        Length::from_units(f_office_units::saturated(f_office_units::div_round_i128(
+            product,
+            i128::from(extent.units()),
+        )))
+    };
+    (stretch(offset), stretch(length))
 }
 
 /// The paints of the fill and of the line of a shape's `look` in `theme`, as the target paints a
