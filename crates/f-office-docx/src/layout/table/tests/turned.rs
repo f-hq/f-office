@@ -839,6 +839,136 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
     assert!(b1 - b0 < v1 - v0);
 }
 
+struct ProportionalVertFont;
+
+impl crate::Fonts for ProportionalVertFont {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        VertFont {
+            voy: Some(220),
+            frame: None,
+            synthetic_bold: false,
+        }
+        .face(family, bold, italic)
+    }
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(match glyph {
+            0x30B3 => 203, // コ hmtx
+            0x30C9 => 181, // ド hmtx
+            0x0041 => 170, // A hmtx
+            _ => 256,
+        })
+    }
+    fn vertical_alternate(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u32> {
+        matches!(glyph, 0x30B3 | 0x30C9).then_some(glyph + 0x1_0000)
+    }
+    fn vertical_advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(match glyph {
+            0x1_30B3 => 164, // vert(コ) vmtx
+            0x1_30C9 => 233, // vert(ド) vmtx
+            _ => 256,        // base glyphs (including Latin A) have full-em vmtx
+        })
+    }
+    fn vertical_origin_y(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<i16> {
+        Some(220)
+    }
+}
+
+#[test]
+fn turned_east_asian_uses_vertical_advance_of_vert_alternate_across_tbrlv_tbrl_btlr() {
+    use crate::testing::WordParts;
+
+    let step_at = |dir: Option<&str>| -> (i64, i64, i64) {
+        let td = dir.map_or_else(String::new, |d| {
+            format!(r#"<w:textDirection w:val="{d}"/>"#)
+        });
+        let body = format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
+                r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
+                r#"</w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+                r#"<w:tr><w:trPr><w:trHeight w:val="4000" w:hRule="exact"/></w:trPr>"#,
+                r#"<w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/>{td}</w:tcPr>"#,
+                r#"<w:p><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>コド表A1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            ),
+            td = td,
+        );
+        let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+        let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let list = crate::layout(
+            &pkg,
+            (&ProportionalVertFont, &crate::ArtPictures::new()),
+            &crate::Options::default(),
+        )
+        .unwrap()
+        .value;
+        let mut runs = Vec::new();
+        collect_glyph_runs(list.pages()[0].items(), &mut runs);
+        let pts: Vec<(i64, i64)> = runs
+            .into_iter()
+            .flat_map(|run| run.glyphs.iter().map(|g| (g.x.units(), g.y.units())))
+            .collect();
+        assert_eq!(pts.len(), 5, "dir={dir:?} pts={pts:?}");
+        if dir.is_none() {
+            (
+                pts[1].0 - pts[0].0,
+                pts[2].0 - pts[1].0,
+                pts[4].0 - pts[3].0,
+            )
+        } else {
+            (
+                (pts[1].1 - pts[0].1).abs(),
+                (pts[2].1 - pts[1].1).abs(),
+                (pts[4].1 - pts[3].1).abs(),
+            )
+        }
+    };
+
+    let pt = 25_400_i64;
+    let horiz = step_at(None);
+    // Horizontal lrTb keeps hmtx: コ=203/256*12≈9.52 pt, ド=181/256*12≈8.48 pt, A=170/256*12≈7.97 pt.
+    assert!(
+        (horiz.0 - 952 * pt / 100).abs() <= pt / 4,
+        "horiz={horiz:?}"
+    );
+    assert!(
+        (horiz.1 - 848 * pt / 100).abs() <= pt / 4,
+        "horiz={horiz:?}"
+    );
+    assert!(
+        (horiz.2 - 797 * pt / 100).abs() <= pt / 4,
+        "horiz={horiz:?}"
+    );
+
+    // All three turned directions (tbRlV, tbRl, btLr) advance East Asian コ/ド by vmtx(vert):
+    // コ=164/256*12≈7.69 pt, ド=233/256*12≈10.92 pt, while Latin A keeps hmtx (~7.97 pt, NOT 12 pt).
+    for dir in ["tbRlV", "tbRl", "btLr"] {
+        let turned = step_at(Some(dir));
+        assert!(
+            (turned.0 - 769 * pt / 100).abs() <= pt / 4,
+            "{dir} コ={:?}",
+            turned.0
+        );
+        assert!(
+            (turned.1 - 1_092 * pt / 100).abs() <= pt / 4,
+            "{dir} ド={:?}",
+            turned.1
+        );
+        assert!(
+            (turned.2 - 797 * pt / 100).abs() <= pt / 4,
+            "{dir} A={:?}",
+            turned.2
+        );
+    }
+}
+
 fn collect_glyph_runs<'a>(
     items: &'a [f_office_paint::Item],
     out: &mut Vec<&'a f_office_paint::GlyphRun>,

@@ -991,10 +991,11 @@ impl Layout<'_> {
     fn device_step(&self, glyph: &crate::text::Glyph, size: Length) -> DeviceStep {
         let per_em = self.device.count(size, Rounding::HalfUp);
         let without_bias = self.shaper.steps_without_bias(glyph.face, glyph.ch);
+        let vmtx = self.turned_vertical_advance(glyph);
         // The shaper gives the glyph's advance in half-EMUs.
         let measured = if let Some(dots) =
             self.shaper
-                .scaled_device_width(glyph, (size.units(), per_em), without_bias)
+                .scaled_device_width(glyph, (size.units(), per_em), without_bias, vmtx)
         {
             let alone = glyph.advance
                 - self.steps_extra(glyph)
@@ -1002,6 +1003,8 @@ impl Layout<'_> {
                 - glyph.cell_lead
                 - glyph.cell_trail;
             Some((dots, alone))
+        } else if vmtx.is_some() {
+            None
         } else {
             self.shaper
                 .device_width(
@@ -1021,7 +1024,7 @@ impl Layout<'_> {
             size,
             measured,
             without_bias,
-            rounding: self.shaper.advance_rounding(glyph),
+            rounding: self.shaper.advance_rounding(glyph, vmtx),
             spacing: glyph.spacing,
             counted_extra,
             short_ease: if synthetic_bold && counted_extra.is_some() {
@@ -1333,9 +1336,10 @@ impl Layout<'_> {
             if extra != crate::grid::GlyphExtra::NONE {
                 edge.after_extra(extra);
             }
+            let vmtx = self.turned_vertical_advance(&glyph);
             drift = drift.plus(
                 self.shaper
-                    .advance_rounding(&glyph)
+                    .advance_rounding(&glyph, vmtx)
                     .map_or(Exact::ZERO, |(lost, per)| Exact::new(lost, per)),
             );
             if let Some(slot) = slot {

@@ -388,7 +388,10 @@ impl Layout<'_> {
     /// last tab to its last visible piece, each as a numerator over a positive denominator in
     /// half-EMUs (`Shaper::advance_rounding`).
     fn free_roundings<'a>(&'a self, line: &'a Line) -> impl Iterator<Item = (i64, i64)> + 'a {
-        free_glyphs(line).filter_map(|glyph| self.shaper.advance_rounding(glyph))
+        free_glyphs(line).filter_map(|glyph| {
+            let vmtx = self.turned_vertical_advance(glyph);
+            self.shaper.advance_rounding(glyph, vmtx)
+        })
     }
 
     /// What rounding to whole half-EMUs took from the advances of the glyphs of `line` from its

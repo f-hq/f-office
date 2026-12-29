@@ -3925,6 +3925,7 @@ impl Layout<'_> {
             &out.page_fields,
             &equation_edges.ranges,
         );
+        self.adjust_turned_vertical_advance(&mut out.pieces);
         self.adjust_turned_synthetic_bold(&mut out.pieces);
         if self
             .shaper
@@ -3938,6 +3939,39 @@ impl Layout<'_> {
         self.attach_run_borders(&mut out.pieces);
         self.mark_pre_mode15_space_shrink(&mut out.pieces);
         place_in_paragraph(&mut out.pieces);
+    }
+
+    /// OpenType vertical advance height (`vmtx`) in font units of the drawn vertical alternate
+    /// ([`decisions::upright_form`]) for an East Asian glyph inside a turned frame (`tbRlV`,
+    /// `tbRl`, `btLr`) when it differs from horizontal `hmtx`; `None` elsewhere.
+    pub(super) fn turned_vertical_advance(&self, glyph: &crate::text::Glyph) -> Option<u16> {
+        if !matches!(self.column.within, super::Within::TurnedFrame(..))
+            || glyph.part
+            || !CharacterClass::EastAsianFont.contains(glyph.ch)
+        {
+            return None;
+        }
+        let font = self.shaper.faces().get(glyph.face)?.font;
+        let drawn =
+            decisions::upright_form(&self.context.quirks, self.shaper.fonts(), (font, glyph.id));
+        let vmtx = self.shaper.fonts().vertical_advance(font, drawn)?;
+        (vmtx != self.shaper.advance_units(font, glyph.ch, glyph.id)).then_some(vmtx)
+    }
+
+    /// Replaces the horizontal `hmtx` advance of each East Asian glyph inside a turned frame
+    /// (`tbRlV`, `tbRl`, `btLr`) with the OpenType `vmtx` advance height of its vertical
+    /// alternate ([`Self::turned_vertical_advance`]).
+    fn adjust_turned_vertical_advance(&self, pieces: &mut [Piece]) {
+        if !matches!(self.column.within, super::Within::TurnedFrame(..)) {
+            return;
+        }
+        for piece in pieces {
+            if let Piece::Glyph(glyph) = piece
+                && let Some(vmtx) = self.turned_vertical_advance(glyph)
+            {
+                self.shaper.apply_turned_vertical_advance(glyph, vmtx);
+            }
+        }
     }
 
     /// Scales glyph advances of synthetic bold faces inside turned frames (`tbRlV`, `tbRl`,

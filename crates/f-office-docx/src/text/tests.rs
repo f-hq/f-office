@@ -10537,7 +10537,8 @@ fn horizontal_scale_scales_balanced_space_and_punctuation_kerning() {
         shaper.scaled_device_width(
             &sp[0],
             (Length::from_points(12).unwrap().units(), 1000),
-            false
+            false,
+            None,
         ),
         None
     );

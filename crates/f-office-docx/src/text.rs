@@ -2571,6 +2571,7 @@ impl<'a> Shaper<'a> {
         glyph: &Glyph,
         (size, per_em): (i64, i64),
         without_bias: bool,
+        vertical_advance: Option<u16>,
     ) -> Option<i64> {
         if glyph.ch == ' '
             && matches!(
@@ -2591,7 +2592,9 @@ impl<'a> Shaper<'a> {
         let (device_scaled, device_avg) =
             crate::text::ShaperSettings::average_width_scale(face.scale, device_avg)?;
         let width_glyph = self.width_glyph(glyph);
-        let unscaled_dots = if !without_bias
+        let unscaled_dots = if let Some(vmtx) = vertical_advance {
+            f_office_units::div_round(i64::from(vmtx) * per_em, em)
+        } else if !without_bias
             && self
                 .settings
                 .kerned_device_width(self.kerned_run(face), glyph.ch, Some(()))
@@ -2630,8 +2633,12 @@ impl<'a> Shaper<'a> {
     /// part of a ligature, which has no advance, or for a glyph whose font gives none.
     /// Kerning, character spacing and a synthetic bold add to the kept advance in whole
     /// half-EMUs and take nothing here.
-    pub(crate) fn advance_rounding(&self, glyph: &Glyph) -> Option<(i64, i64)> {
-        let (advance, kept) = self.exact_own_advance(glyph)?;
+    pub(crate) fn advance_rounding(
+        &self,
+        glyph: &Glyph,
+        vertical_advance: Option<u16>,
+    ) -> Option<(i64, i64)> {
+        let (advance, kept) = self.fit_own_advance(glyph, false, vertical_advance)?;
         let (exact, per) = self.settings.counted_advance(advance);
         Some((exact - per * kept, per))
     }
@@ -2644,23 +2651,22 @@ impl<'a> Shaper<'a> {
     /// cutting to whole 4,096ths of a point.
     fn fit_rounding(&self, glyph: &Glyph, em_1000: bool) -> i64 {
         self.settings
-            .fit_rounding(|| self.fit_own_advance(glyph, em_1000))
-    }
-
-    /// The own advance of `glyph` at its face's size, the font's advance in font units at the
-    /// size, as a numerator over the face's units per em in half-EMUs, and that advance rounded
-    /// to whole half-EMUs, which the glyph keeps. Nothing for a later part of a ligature, which
-    /// has no advance, or for a glyph whose font gives none.
-    fn exact_own_advance(&self, glyph: &Glyph) -> Option<((i64, i64), i64)> {
-        self.fit_own_advance(glyph, false)
+            .fit_rounding(|| self.fit_own_advance(glyph, em_1000, None))
     }
 
     /// The own advance of `glyph` for line-fit counting (with `em_1000` rounding font units to
     /// whole thousandths of an em, half up) alongside the exact advance rounded to whole
     /// half-EMUs that the glyph keeps.
-    fn fit_own_advance(&self, glyph: &Glyph, em_1000: bool) -> Option<((i64, i64), i64)> {
+    fn fit_own_advance(
+        &self,
+        glyph: &Glyph,
+        em_1000: bool,
+        vertical_advance: Option<u16>,
+    ) -> Option<((i64, i64), i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
-        let units = i64::from(self.fonts.advance(face.font, self.width_glyph(glyph))?);
+        let units = i64::from(
+            vertical_advance.or_else(|| self.fonts.advance(face.font, self.width_glyph(glyph)))?,
+        );
         let units = Self::design_scaled_units(face, units).unwrap_or(units);
         let em = i64::from(face.metrics.units_per_em.max(1));
         let size = face.size.units();
@@ -5248,7 +5254,7 @@ impl<'a> Shaper<'a> {
 
     /// The advance in font units of the glyph `id` of `font` that draws `ch`, as wide as the
     /// glyph whose widths it takes ([`Self::width_glyph_of`]).
-    fn advance_units(&self, font: f_office_fonts::FontId, ch: char, id: u32) -> u16 {
+    pub(crate) fn advance_units(&self, font: f_office_fonts::FontId, ch: char, id: u32) -> u16 {
         let id = self.width_glyph_of(font, ch, id);
         self.stepped_units(font, id)
             .or_else(|| self.fonts.advance(font, id))
@@ -5405,6 +5411,42 @@ impl<'a> Shaper<'a> {
                 .faces()
                 .get(glyph.face)
                 .is_some_and(|face| face.standing.synthetic_bold.widens())
+    }
+
+    /// Replaces the horizontal base advance of an East Asian glyph inside a turned frame
+    /// (`tbRlV`, `tbRl`, `btLr`) with the OpenType vertical advance height `vmtx`, preserving
+    /// `glyph.written` for rotated `TJ` output and updating `glyph.fit_rounding`.
+    pub(crate) fn apply_turned_vertical_advance(&self, glyph: &mut Glyph, vmtx: u16) {
+        let Some(face) = self.faces().get(glyph.face) else {
+            return;
+        };
+        let hmtx = self.advance_units(face.font, glyph.ch, glyph.id);
+        if vmtx == hmtx {
+            return;
+        }
+        let scale_base = |units: u16| -> Length {
+            let u = i64::from(units);
+            if let Some(scaled_u) = Self::design_scaled_units(face, u) {
+                face.scale(scaled_u)
+            } else if let Some(percent) = face
+                .scale
+                .filter(|&p| p > 0 && p != f_office_units::scale::PERCENT)
+            {
+                (face.scale(u) * percent).div_toward_zero(f_office_units::scale::PERCENT)
+            } else {
+                face.scale(u)
+            }
+        };
+        let old_base = scale_base(hmtx);
+        let new_base = scale_base(vmtx);
+        let old_fit = self
+            .settings
+            .fit_rounding(|| self.fit_own_advance(glyph, false, None));
+        let new_fit = self
+            .settings
+            .fit_rounding(|| self.fit_own_advance(glyph, false, Some(vmtx)));
+        glyph.advance += new_base - old_base;
+        glyph.fit_rounding += new_fit - old_fit;
     }
 
     /// Scaled advance of `glyph`, a glyph of a synthetic bold face inside a turned frame
