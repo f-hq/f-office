@@ -234,6 +234,18 @@ impl Kinsoku {
         }
     }
 
+    /// The same sets with `no_start` and `no_end` cleared (keeping `char_break` and dash rules,
+    /// used to detect when a word's first glyph was joined to the following glyph solely by
+    /// kinsoku prohibition rules).
+    #[must_use]
+    pub const fn without_rules(self) -> Self {
+        Self {
+            no_start: "",
+            no_end: "",
+            ..self
+        }
+    }
+
     /// Whether Word lets `ch` stand past the end of a line where it does not fit.
     #[must_use]
     pub fn hangs(self, ch: char) -> bool {

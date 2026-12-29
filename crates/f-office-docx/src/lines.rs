@@ -1667,11 +1667,14 @@ pub enum ShrinkCap {
 impl ShrinkCap {
     /// The most that a line may run past its width for `word` in all, when `mark_em` is the em
     /// of the line's widest mark and `prev_half` is half the advance of the piece placed
-    /// immediately before `word` (with no intervening space): under [`ShrinkCap::Line`], a single
-    /// non-hanging glyph reaches at most `prev_half` (capped at its width), or half the word's em
-    /// when `prev_half` is `None`; otherwise half the word's em or `width - lead` when that is
-    /// more. A mark that hangs in its script leads with nothing, unless `unhung` is
-    /// [`UnhungMarkLead::AsCharacter`], which the line passes where its paragraph hangs no mark.
+    /// immediately before `word` (with no intervening space): under [`ShrinkCap::Line`], when
+    /// `word` starts with a non-hanging single-character break unit (either one glyph, or a first
+    /// glyph kept with the second solely by kinsoku `no_start` or `no_end`, such as `1、`, `字、`,
+    /// `字)`, `（字、`, or `（1`), the first glyph reaches at most `prev_half` (capped at its own
+    /// width) plus the remaining pieces' width, or half the word's em when `prev_half` is `None`;
+    /// otherwise half the word's em or `width - lead` when that is more. A mark that hangs in its
+    /// script leads with nothing, unless `unhung` is [`UnhungMarkLead::AsCharacter`], which the
+    /// line passes where its paragraph hangs no mark.
     fn reach_pieces(word: &[Piece], keep_trailing_spaces: bool) -> Option<&[Piece]> {
         if keep_trailing_spaces {
             (!word.is_empty()).then_some(word)
@@ -1700,6 +1703,7 @@ impl ShrinkCap {
         prev_half: Option<Length>,
         keep_trailing_spaces: bool,
         unhung: UnhungMarkLead,
+        kinsoku: Option<Kinsoku>,
     ) -> Option<Length> {
         let pieces = Self::reach_pieces(word, keep_trailing_spaces)?;
         match self {
@@ -1743,11 +1747,16 @@ impl ShrinkCap {
                     _ => Length::ZERO,
                 };
                 let width: Length = pieces.iter().map(advance).sum::<Length>() + end_adjust;
-                if pieces.len() == 1
-                    && lead > Length::ZERO
+                if lead > Length::ZERO
                     && let Some(prev_half) = prev_half
+                    && is_single_unit_start(pieces, kinsoku)
                 {
-                    return Some(prev_half.min(width));
+                    let first_width = if pieces.len() == 1 {
+                        width
+                    } else {
+                        pieces.first().map_or(Length::ZERO, advance)
+                    };
+                    return Some(prev_half.min(first_width) + (width - first_width));
                 }
                 Some(half.max(width - lead))
             }
@@ -4588,13 +4597,27 @@ impl Breaker<'_> {
             self.frame.unhung_mark
         };
         if let Some(combined) = self.ea_symbol_combined_token(word) {
-            return ShrinkCap::Line.reach(&combined, reach_em, None, keep_trailing_spaces, unhung);
+            return ShrinkCap::Line.reach(
+                &combined,
+                reach_em,
+                None,
+                keep_trailing_spaces,
+                unhung,
+                self.frame.kinsoku,
+            );
         }
         let prev_half = prev.and_then(|p| match p.piece {
             Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..) => None,
             _ => Some(p.advance.div_toward_zero(2)),
         });
-        ShrinkCap::Line.reach(word, reach_em, prev_half, keep_trailing_spaces, unhung)
+        ShrinkCap::Line.reach(
+            word,
+            reach_em,
+            prev_half,
+            keep_trailing_spaces,
+            unhung,
+            self.frame.kinsoku,
+        )
     }
 
     /// Whether `mark`, a symbol of the East Asian side that ends a word, ends it under
@@ -5858,6 +5881,37 @@ fn cluster_end(word: &[Piece], start: usize) -> usize {
         end += 1;
     }
     end
+}
+
+/// Whether `pieces` starts with a single-character break unit: either a single piece, or two or
+/// more pieces whose first two glyphs were kept together solely by kinsoku `no_start` or `no_end`
+/// rules (so breaking between them would be permitted with `no_start` and `no_end` cleared).
+fn is_single_unit_start(pieces: &[Piece], kinsoku: Option<Kinsoku>) -> bool {
+    if pieces.len() == 1 {
+        return true;
+    }
+    let (Some(kinsoku), Some(Piece::Glyph(first)), Some(Piece::Glyph(second))) =
+        (kinsoku, pieces.first(), pieces.get(1))
+    else {
+        return false;
+    };
+    if one_unsplit_span(first, second) {
+        return false;
+    }
+    let pair = kinsoku.for_pair(first.east_asian_language, second.east_asian_language);
+    !breaks_between_cells(
+        first.ch,
+        first.is_east_asian_cell(),
+        second.ch,
+        second.is_east_asian_cell(),
+        Some(pair),
+    ) && breaks_between_cells(
+        first.ch,
+        first.is_east_asian_cell(),
+        second.ch,
+        second.is_east_asian_cell(),
+        Some(pair.without_rules()),
+    )
 }
 
 /// Whether a character is a place where a word may break with a hyphen that shows only at the
@@ -9130,7 +9184,8 @@ mod tests {
                 u(1_200),
                 None,
                 false,
-                super::UnhungMarkLead::AsHanging
+                super::UnhungMarkLead::AsHanging,
+                None,
             ),
             Some(u(600))
         );
@@ -9148,7 +9203,8 @@ mod tests {
                 u(1_200),
                 None,
                 false,
-                super::UnhungMarkLead::AsHanging
+                super::UnhungMarkLead::AsHanging,
+                None,
             ),
             Some(u(1_700))
         );
@@ -9164,7 +9220,8 @@ mod tests {
                 u(1_200),
                 Some(u(600)),
                 true,
-                super::UnhungMarkLead::AsHanging
+                super::UnhungMarkLead::AsHanging,
+                None,
             ),
             Some(u(1_800))
         );
@@ -12877,5 +12934,59 @@ mod tests {
             Some(Piece::Bidi(crate::body::BidiControl::Lro))
         ));
         assert_eq!(rebroken[0].source, broken[1].source);
+    }
+
+    #[test]
+    fn pre_mode15_reach_uses_prev_half_for_kinsoku_single_unit_starts() {
+        use super::{ShrinkCap, UnhungMarkLead};
+        use crate::kinsoku::Kinsoku;
+        use crate::props::{EastAsianLanguage, EastAsianScript};
+
+        type GlyphSpec = (char, i64, u16);
+        let kinsoku = Some(Kinsoku::of(EastAsianScript::Simplified));
+        let mark_em = Length::from_units(120);
+        let mk = |(ch, adv, fit): GlyphSpec| {
+            let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+            g.advance = Length::from_units(adv);
+            g.east_asian_language = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
+            g.fit_text = std::num::NonZeroU16::new(fit);
+            Piece::Glyph(g)
+        };
+        let check = |spec: &[GlyphSpec], prev_half: i64, expected: i64| {
+            let word: Vec<Piece> = spec.iter().copied().map(mk).collect();
+            let got = ShrinkCap::Line.reach(
+                &word,
+                mark_em,
+                Some(Length::from_units(prev_half)),
+                false,
+                UnhungMarkLead::AsHanging,
+                kinsoku,
+            );
+            assert_eq!(got, Some(Length::from_units(expected)));
+        };
+
+        // Single-unit starts joined by kinsoku `no_start` / `no_end`:
+        // reach = min(prev_half, first_adv) + rest.
+        check(&[('1', 60, 0), ('、', 120, 0)], 60, 180);
+        check(&[('1', 60, 0), ('、', 120, 0)], 30, 150);
+        check(&[('1', 60, 0), ('、', 120, 0)], 80, 180);
+        check(&[('1', 71, 0), ('、', 120, 0)], 60, 180);
+        check(&[('1', 71, 0), ('、', 120, 0)], 30, 150);
+        check(&[('1', 71, 0), ('、', 120, 0)], 80, 191);
+        check(&[('字', 120, 0), ('、', 120, 0)], 30, 150);
+        check(&[('字', 120, 0), ('、', 120, 0)], 80, 200);
+        check(&[('字', 120, 0), (')', 60, 0)], 30, 90);
+        check(&[('字', 120, 0), (')', 60, 0)], 80, 140);
+        check(&[('（', 120, 0), ('字', 120, 0), ('、', 120, 0)], 30, 270);
+        check(&[('（', 120, 0), ('字', 120, 0), ('、', 120, 0)], 80, 320);
+        check(&[('（', 120, 0), ('1', 60, 0)], 30, 90);
+        check(&[('（', 120, 0), ('1', 60, 0)], 80, 140);
+        // Multi-char non-EA starts and unsplit `w:fitText` spans keep `max(half, width - lead)`.
+        check(&[('1', 60, 0), ('2', 60, 0)], 30, 60);
+        check(&[('1', 60, 0), ('2', 60, 0)], 80, 60);
+        check(&[('1', 60, 0), (')', 60, 0)], 60, 60);
+        check(&[('1', 60, 0), ('2', 60, 0), ('、', 120, 0)], 30, 180);
+        check(&[('1', 60, 0), ('2', 60, 0), ('、', 120, 0)], 80, 180);
+        check(&[('1', 60, 1), ('、', 120, 1)], 60, 120);
     }
 }
