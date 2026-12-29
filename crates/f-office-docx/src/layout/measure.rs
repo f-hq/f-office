@@ -2481,7 +2481,8 @@ impl Layout<'_> {
     /// mark of a comment (`Piece::Comment`, `Piece::Strut`) are transparent so the following text
     /// keeps automatic spacing. A horizontal run that stands upright
     /// takes none on either side, and neither does a phonetic guide, whose base text keeps the
-    /// automatic spacing between its own letters.
+    /// automatic spacing between its own letters. The list label, the pieces before `offset`,
+    /// takes none between its characters and none before the paragraph's text.
     fn auto_space(
         &self,
         pieces: &mut [Piece],
@@ -2507,7 +2508,8 @@ impl Layout<'_> {
             })
         };
         let mut prev_glyph: Option<usize> = None;
-        for index in 0..pieces.len() {
+        // The pieces before `offset` are the list label.
+        for index in offset..pieces.len() {
             let Some(piece) = pieces.get(index) else {
                 break;
             };
@@ -6804,9 +6806,27 @@ mod tests {
     }
 
     fn measure_ea_auto_space(inner: &str) -> Vec<(char, f_office_units::Length)> {
+        measure_ea_auto_space_in_list(inner, "")
+    }
+
+    /// The automatic space after each glyph of the paragraph `inner`, its label included, with the
+    /// lists `lists` of the numbering part.
+    fn measure_ea_auto_space_in_list(
+        inner: &str,
+        lists: &str,
+    ) -> Vec<(char, f_office_units::Length)> {
         use super::RuleRoom;
 
+        let numbering = format!(r#"<w:numbering xmlns:w="{W}">{lists}</w:numbering>"#);
+        let numbering = Document::parse(numbering.as_bytes(), &Limits::default()).unwrap();
         run_ea_test_layout(r#"w:eastAsia="Fake Mincho""#, 24, false, |layout, _| {
+            layout.numbering = crate::numbering::Numbering::read(
+                &mut PartReader::new(&numbering),
+                numbering.root().unwrap(),
+                crate::reader::settings::ReaderSettings::with_built_in_list(
+                    crate::quirks::BuiltInList::WithoutPart,
+                ),
+            );
             let para_xml = format!(
                 r#"<w:hdr xmlns:w="{W}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:p>{inner}</w:p></w:hdr>"#,
             );
@@ -6879,6 +6899,45 @@ mod tests {
                 ('標', false),
             ]
         );
+    }
+
+    #[test]
+    fn a_list_label_takes_no_auto_space_inside_or_before_the_text() {
+        let list = |label: &str| {
+            format!(
+                r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="nothing"/><w:lvlText w:val="{label}"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>"#
+            )
+        };
+        let item = |text: &str| {
+            format!(
+                r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r>"#
+            )
+        };
+        let spaced = |inner: &str, lists: &str| -> Vec<(char, bool)> {
+            measure_ea_auto_space_in_list(inner, lists)
+                .into_iter()
+                .map(|(ch, space)| (ch, space > f_office_units::Length::ZERO))
+                .collect()
+        };
+        // Typed, each border of a digit has the space. In a list item, only the text's own has it.
+        let typed = spaced("<w:r><w:t>第1章2章</w:t></w:r>", "");
+        let borders = [
+            ('第', true),
+            ('1', true),
+            ('章', true),
+            ('2', true),
+            ('章', false),
+        ];
+        assert_eq!(typed, borders);
+        let labeled = spaced(&item("2章"), &list("第%1章"));
+        let borders = [
+            ('第', false),
+            ('1', false),
+            ('章', false),
+            ('2', true),
+            ('章', false),
+        ];
+        assert_eq!(labeled, borders);
     }
 
     #[test]
