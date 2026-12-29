@@ -638,6 +638,14 @@ impl ModeRules {
         !self.holds_from(CompatibilityMode::Mode15)
     }
 
+    /// Whether an inline DrawingML shape or group still shifts downward by the body paragraph's
+    /// dropped page-top or column-top `w:before` spacing (compatibility modes below 15: modes 11,
+    /// 12, and 14; fixed in Word 2013 / mode 15).
+    #[must_use]
+    pub(crate) fn inline_shape_keeps_dropped_page_top_before(self) -> bool {
+        self.mode < CompatibilityMode::Mode15
+    }
+
     /// Whether a wrapped floating drawing in a pre-mode-15 footer clamps its bottom against the
     /// physical page bottom rather than reserving the footer's height above the page bottom (from
     /// compatibility mode 12 on; before mode 12, in Word 2003 mode 11, the footer's height is

@@ -8512,3 +8512,143 @@ fn paginates_many_repeated_page_breaks_in_one_paragraph() {
     assert_eq!(page, 2_048);
     assert_eq!((x, y), (plain_x, plain_y));
 }
+
+fn colored_inline_rect_run(id: usize, fill_hex: &str) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="454462" cy="366855"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="R{id}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="454462" cy="366855"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{fill_hex}"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+}
+
+fn shape_top_y(list: &f_office_paint::DisplayList, page: usize, color: f_office_paint::Rgb) -> i64 {
+    list.pages()[page]
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            f_office_paint::Item::Path(path) if path.color == color => path
+                .commands
+                .iter()
+                .flat_map(f_office_paint::PathCommand::points)
+                .map(|p| p.y.units())
+                .min(),
+            _ => None,
+        })
+        .expect("expected inline shape path on page")
+}
+
+fn measure_dropped_inline_before(
+    mode: crate::mode::CompatibilityMode,
+    prefix: &str,
+    before: u32,
+    extra_runs: &str,
+) -> (usize, i64, i64) {
+    let blue = f_office_paint::Rgb::from_hex("0000C0").unwrap();
+    let probe = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="{before}" w:after="240" w:line="450" w:lineRule="exact"/><w:textAlignment w:val="center"/></w:pPr>{extra_runs}{}</w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>Z</w:t></w:r></w:p>"#,
+        colored_inline_rect_run(1, "0000C0")
+    );
+    let body = format!("{prefix}{probe}");
+    let settings = Settings {
+        mode_rules: crate::mode::ModeRules::of(mode),
+        space_for_ul: crate::styles::CompatFlag::On,
+        ..Settings::default()
+    };
+    let list = lay_out_with_numbering_settings(
+        &body,
+        r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+        &settings,
+        ("", ListLevelReading::AsWritten),
+    );
+    let (page, _, after_y) = find(&list, 'Z');
+    (page, shape_top_y(&list, page, blue), after_y)
+}
+
+fn exact_filler_para(after: u32) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after}" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>F</w:t></w:r></w:p>"#
+    )
+}
+
+#[test]
+fn pre_mode15_inline_shape_keeps_dropped_page_top_before_spacing() {
+    use crate::mode::CompatibilityMode;
+
+    let u = Length::UNITS_PER_TWIP;
+    let ovf_0 = exact_filler_para(0).repeat(32);
+    let ovf_200 = format!(
+        "{}{}",
+        exact_filler_para(0).repeat(31),
+        exact_filler_para(200)
+    );
+
+    let (p0, base_y, after_b0) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 0, "");
+    let (p14, shifted_y, after_m14) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 360, "");
+    let (_, partial_y, after_partial) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_200, 360, "");
+    let (_, modern_y, after_m15) =
+        measure_dropped_inline_before(CompatibilityMode::Mode15, &ovf_0, 360, "");
+
+    assert_eq!((p0, p14), (1, 1));
+    assert_eq!(
+        (after_m14, after_partial, after_m15),
+        (after_b0, after_b0, after_b0)
+    );
+    assert_eq!(shifted_y - base_y, 360 * u);
+    assert_eq!(partial_y - base_y, 160 * u);
+    assert_eq!(modern_y, base_y);
+}
+
+#[test]
+fn pre_mode15_inline_shape_dropped_before_handles_breaks_and_continuations() {
+    use crate::mode::CompatibilityMode;
+
+    let u = Length::UNITS_PER_TWIP;
+    let ovf_0 = exact_filler_para(0).repeat(32);
+    let explicit_brk = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>P1</w:t><w:br w:type="page"/></w:r></w:p>"#;
+    let brk_after160 = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="160" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>P1</w:t><w:br w:type="page"/></w:r></w:p>"#;
+
+    let (_, base_y, after_b0) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 0, "");
+    let (p_brk, brk_y, after_brk) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, explicit_brk, 360, "");
+    let (_, brk_partial_y, _) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, brk_after160, 400, "");
+    assert_eq!((p_brk, after_brk), (1, after_b0));
+    assert_eq!((brk_y - base_y, brk_partial_y - base_y), (360 * u, 240 * u));
+
+    let line1 = "<w:r><w:t>L1</w:t><w:br/></w:r>";
+    let (_, second_line_zero, _) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 0, line1);
+    let (_, second_line_shifted, _) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 360, line1);
+    assert_eq!(second_line_shifted - second_line_zero, 360 * u);
+
+    let wrap_p3 = "<w:r><w:t>W</w:t><w:br/></w:r>".repeat(29);
+    let (next_page_zero, next_page_y0, _) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 0, &wrap_p3);
+    let (next_page_shifted, next_page_y360, _) =
+        measure_dropped_inline_before(CompatibilityMode::Mode14, &ovf_0, 360, &wrap_p3);
+    assert_eq!((next_page_zero, next_page_shifted), (2, 2));
+    assert_eq!(next_page_y360, next_page_y0);
+
+    // VML horizontal rules (o:hr) do not keep dropped page-top w:before spacing.
+    let hr_run = r##"<w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" style="width:0;height:6pt" o:hrpct="500" o:hralign="left" o:hr="t" o:hrnoshade="t" fillcolor="#0000C0" stroked="f"/></w:pict></w:r>"##;
+    let measure_hr = |before: u32| {
+        let body = format!(
+            r#"{ovf_0}<w:p><w:pPr><w:spacing w:before="{before}" w:after="240" w:line="450" w:lineRule="exact"/></w:pPr>{hr_run}</w:p>"#
+        );
+        let settings = Settings {
+            mode_rules: crate::mode::ModeRules::of(CompatibilityMode::Mode14),
+            ..Settings::default()
+        };
+        let list = lay_out_with_numbering_settings(
+            &body,
+            r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+            &settings,
+            ("", ListLevelReading::AsWritten),
+        );
+        shape_top_y(&list, 1, f_office_paint::Rgb::from_hex("0000C0").unwrap())
+    };
+    assert_eq!(measure_hr(400), measure_hr(0));
+}

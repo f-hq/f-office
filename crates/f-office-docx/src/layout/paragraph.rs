@@ -92,6 +92,7 @@ pub(in crate::layout) enum BreakPrevious {
     None,
     Empty,
     Some(Box<Previous>),
+    WithText(Box<Previous>),
 }
 
 impl BreakPrevious {
@@ -1376,7 +1377,7 @@ impl Layout<'_> {
                 } else {
                     self.next_column();
                 }
-                self.previous = None;
+                let prev = self.previous.take();
                 let stays = self
                     .section_previous
                     .as_ref()
@@ -1384,6 +1385,7 @@ impl Layout<'_> {
                 self.note_moved_paragraph_start(!stays, None);
                 if !stays {
                     self.advance_space(-resolved_paragraph.props.space_before());
+                    self.stage_dropped_inline_before(prev.as_ref(), &resolved_paragraph.props);
                 }
             }
         }
@@ -2185,13 +2187,19 @@ impl Layout<'_> {
             .previous
             .as_ref()
             .is_some_and(|p| p.next_space == NewPageSpace::Stays);
+        let after_break = self.after_break;
         let prev_for_move = self.previous.clone();
+        self.dropped_inline_before = std::mem::take(&mut self.pending_dropped_inline_before);
         self.space_before(props);
         self.previous = None;
         // The paragraph starts below the space after the paragraph before it, so that its own
         // space before lies inside it.
         let own_before = (self.y - start - after).max(Length::ZERO);
         self.start_space_before(own_before);
+        if after_break {
+            self.dropped_inline_before =
+                self.break_dropped_inline_before(&alone_break, prev_for_move.as_ref(), props);
+        }
         self.moved_first_space = if own_before > Length::ZERO {
             BreakPrevious::from_previous(prev_for_move)
         } else {
@@ -2202,7 +2210,7 @@ impl Layout<'_> {
         // space after is a space that the new page dropped.
         if self.column.cell.is_none() {
             match alone_break {
-                BreakPrevious::None => {}
+                BreakPrevious::None | BreakPrevious::WithText(_) => {}
                 BreakPrevious::Empty => {
                     self.first_space_before = gap_parts(None, props).own();
                 }
@@ -2229,6 +2237,34 @@ impl Layout<'_> {
     fn start_space_before(&mut self, before: Length) {
         self.own_space_before = before;
         self.first_space_before = before;
+    }
+
+    /// Stages the dropped own `w:before` of a body paragraph pushed to a new page/column by a
+    /// keep chain so [`Self::paragraph_top`] carries it into [`Self::dropped_inline_before`].
+    fn stage_dropped_inline_before(&mut self, prev: Option<&Previous>, props: &ParaProps) {
+        if self.column.cell.is_none() && self.story.is_none() {
+            self.pending_dropped_inline_before = gap_parts(prev, props).own();
+        }
+    }
+
+    /// The own `w:before` spacing dropped by an explicit page break before a body paragraph,
+    /// applied to pre-mode-15 inline DrawingML shapes on the new page.
+    fn break_dropped_inline_before(
+        &self,
+        alone_break: &BreakPrevious,
+        prev: Option<&Previous>,
+        props: &ParaProps,
+    ) -> Length {
+        if self.column.cell.is_some() || self.story.is_some() {
+            return Length::ZERO;
+        }
+        match alone_break {
+            BreakPrevious::Empty => gap_parts(None, props).own(),
+            BreakPrevious::Some(broken) | BreakPrevious::WithText(broken) => {
+                gap_parts(Some(broken), props).own()
+            }
+            BreakPrevious::None => gap_parts(prev, props).own(),
+        }
     }
 
     /// Places a line of a paragraph. A column break that starts a paragraph which goes on
@@ -2757,6 +2793,7 @@ impl Layout<'_> {
         (lines, mark_face, features, dropped_end): (&[Line], Option<FaceIndex>, RunFeatures, bool),
         (from, above): (BoxFrom, Option<FillMeet>),
     ) {
+        self.dropped_inline_before = Length::ZERO;
         self.flush_paragraph_pictures();
         self.warn_of_paragraph_features(lines, props, features);
         let (sides, fill) = self.last_part_start((from.sides, from.fill), from.framed);
@@ -3094,8 +3131,12 @@ impl Layout<'_> {
         let broken =
             lines.last().is_some_and(Line::breaks_page_or_column) && self.column.cell.is_none();
         self.previous = (!broken).then(|| Previous::of(props));
-        self.alone_break = if broken && breaks_page_alone(lines) {
-            BreakPrevious::Some(Box::new(Previous::of(props)))
+        self.alone_break = if broken {
+            if breaks_page_alone(lines) {
+                BreakPrevious::Some(Box::new(Previous::of(props)))
+            } else {
+                BreakPrevious::WithText(Box::new(Previous::of(props)))
+            }
         } else {
             BreakPrevious::None
         };

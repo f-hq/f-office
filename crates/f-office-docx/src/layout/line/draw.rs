@@ -2666,7 +2666,9 @@ impl Layout<'_> {
                 origin.baseline,
                 origin.unrounded_baseline,
             );
-            let top = baseline + align_shift + drop - height - raised + drawing.top;
+            let dropped_before = self.dropped_inline_before(&drawing);
+            let top =
+                baseline + align_shift + drop - height - raised + drawing.top + dropped_before;
             // A VML shape stands on whole twips where the target says so.
             let top = if drawing.drops {
                 decisions::vml_shape_top(top)
@@ -2683,6 +2685,27 @@ impl Layout<'_> {
         }
         if let Some(shown) = shown {
             self.items.set_source(shown);
+        }
+    }
+
+    /// Dropped page-top or column-top `w:before` spacing still added to an inline DrawingML shape,
+    /// group, or drawing canvas before compatibility mode 15 (not charts, SmartArt diagrams, or
+    /// VML horizontal rules).
+    fn dropped_inline_before(&self, drawing: &crate::body::InlineDrawing) -> Length {
+        if !drawing.drops
+            && drawing.rule.is_none()
+            && drawing.shape.chart.is_none()
+            && drawing.shape.diagram.is_none()
+            && self.story.is_none()
+            && self.column.cell.is_none()
+            && self
+                .settings
+                .mode_rules
+                .inline_shape_keeps_dropped_page_top_before()
+        {
+            self.dropped_inline_before
+        } else {
+            Length::ZERO
         }
     }
 

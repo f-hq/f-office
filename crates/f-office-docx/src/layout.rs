@@ -1982,6 +1982,13 @@ pub struct Layout<'a> {
     /// first line is placed: when it is more than 0, the box of that line takes the form of a
     /// box below space before, even where a new page leaves the space out.
     first_space_before: Length,
+    /// The body paragraph's own `w:before` spacing dropped when the paragraph started at a new
+    /// page or page-top column (by overflow or an explicit page break), kept across the
+    /// paragraph's lines for pre-mode-15 inline DrawingML shape placement and cleared when the
+    /// paragraph ends.
+    dropped_inline_before: Length,
+    /// Dropped `w:before` staged by a keep-chain page break right before `paragraph_top` runs.
+    pending_dropped_inline_before: Length,
     /// The rooms (width and space) of the top and the bottom border of the paragraph being
     /// laid out that the boxes of its first and its last line hold, under
     /// `BorderSpace::Held`: the first until its first line is placed. Both are 0 otherwise.
@@ -2400,6 +2407,8 @@ impl<'a> Layout<'a> {
             resolved_reuse: None,
             own_space_before: Length::ZERO,
             first_space_before: Length::ZERO,
+            dropped_inline_before: Length::ZERO,
+            pending_dropped_inline_before: Length::ZERO,
             held_borders: HeldBorders::NONE,
             drawings_under_fill: None,
             open_frame: None,

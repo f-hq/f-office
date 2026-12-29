@@ -965,9 +965,13 @@ impl Layout<'_> {
             let at_page_top = self.column_top <= self.page_top(page);
             // quirk: ColumnTopSpace::GoesAtPageTop (src/quirks.rs)
             if new_page || at_page_top {
+                if self.column.cell.is_none() && self.story.is_none() {
+                    self.dropped_inline_before = before;
+                }
                 return Length::ZERO;
             }
         }
+        self.dropped_inline_before = Length::ZERO;
         self.y += before;
         before
     }
@@ -1241,6 +1245,8 @@ impl Layout<'_> {
             glyph_places: _,
             own_space_before: _,
             first_space_before: _,
+            dropped_inline_before: _,
+            pending_dropped_inline_before: _,
             moved_first_space: _,
             moved_with_prior_wrap: _,
             held_borders: _,

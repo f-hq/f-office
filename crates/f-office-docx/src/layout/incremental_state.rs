@@ -349,6 +349,8 @@ impl<'a> Layout<'a> {
             glyph_places: state.glyph_places,
             own_space_before: state.own_space_before,
             first_space_before: state.first_space_before,
+            dropped_inline_before: Length::ZERO,
+            pending_dropped_inline_before: Length::ZERO,
             held_borders: state.held_borders,
             drawings_under_fill: state.drawings_under_fill,
             open_frame: state.open_frame,
