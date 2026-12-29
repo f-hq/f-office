@@ -4438,3 +4438,27 @@ fn right_wrapped_lines_wrap_past_blank_half_in_mode_15_only() {
             < Length::from_points(20).unwrap().units()
     );
 }
+
+#[test]
+fn tabbed_line_past_narrow_left_wrap_piece_moves_right_of_float() {
+    // A wrapSquare picture leaves an 18.5 pt left strip (posOffset = 349250 EMU = 27.5 pt with
+    // distL = 0 -> use 234950 EMU = 18.5 pt), and a leading tab + word runs past that strip via
+    // past-end tab room. The line must not stay in the narrow left strip; it moves right of the
+    // float.
+    let shape = AnchoredShape {
+        across: ("column", 234_950),
+        down: ("paragraph", 0),
+        size: (1_000_000, 300_000),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    };
+    let body = format!(
+        "<w:p><w:r>{}</w:r><w:r><w:tab/><w:t>Flashcard</w:t></w:r></w:p>",
+        shape.drawing()
+    );
+    let pass = passes(&body);
+    let (_, fx, _) = find(&pass.list, 'F');
+    // Margin left (72 pt) + box left (18.5 pt) + box width (~78.7 pt) = ~169.2 pt.
+    assert!(fx > Length::from_points(165).unwrap().units(), "fx={fx}");
+}

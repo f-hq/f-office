@@ -346,9 +346,9 @@ pub struct Line {
     /// right margin (`w:overflowPunct`), so the line justifies its text before the hanging mark
     /// to the right edge and ends immediately after the mark.
     pub hung: bool,
-    /// Whether this line starts with an unsplit first word or inline object wider than its
-    /// available line width (not accepted by compression, space shrink, or hanging punctuation).
-    pub(crate) overflow: LineOverflow,
+    /// Whether East Asian punctuation compression or a trimmed trailing blank half kept the line's
+    /// last placed word within its width even though its unshrunk `width()` exceeds the piece width.
+    pub(crate) punct_fit: PunctuationFit,
     /// The anchor marks on the line ([`Piece::Anchor`]), in their order, beside its placed
     /// pieces, which they do not change.
     pub anchors: Vec<LineAnchor>,
@@ -388,14 +388,16 @@ pub struct Line {
     pub(crate) source: std::ops::Range<usize>,
 }
 
-/// Whether a line's opening unsplit word or inline object overflowed its available width.
+/// Whether East Asian punctuation compression or a trimmed trailing blank half kept the line's
+/// last placed word within its available width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LineOverflow {
-    /// Every placed piece fit within the width or was accepted by compression, shrink, or hanging.
+pub(crate) enum PunctuationFit {
+    /// Not accepted via East Asian punctuation compression or trailing blank-half trim.
     #[default]
-    Fits,
-    /// An unsplit opening word or inline object was wider than the available line width.
-    Overflowed,
+    Uncompressed,
+    /// Accepted inside the available line width (without past-end tab room) via East Asian
+    /// punctuation compression or a trimmed trailing blank half.
+    Compressed,
 }
 
 /// Whether the gaps between the letters of a justified line of East Asian text take shares of its
@@ -3795,6 +3797,7 @@ impl Breaker<'_> {
         let rounding = self.tab_rounding(stop, absolute, advance, after);
         self.room_rounding = self.limit_rounding(room, absolute + advance, rounding, after);
         self.room = room;
+        self.line.punct_fit = PunctuationFit::Uncompressed;
         self.push(piece, advance, source);
         self.last_tab_source = source;
         self.tab_rounding = rounding;
@@ -3963,7 +3966,8 @@ impl Breaker<'_> {
         }
         let ends_paragraph = self.non_space_end <= end;
         let place = WordPlace::of(ends_paragraph, self.frame.overflow_punct);
-        let fit = self.fit_ending(visible, rounding, self.punctuation_over(word, place), ends);
+        let punct_over = self.punctuation_over(word, place);
+        let fit = self.fit_ending(visible, rounding, punct_over, ends);
         if self.wraps_end_space(word, ends_paragraph, place)
             && let Some(restart) = self.wrap_point(pieces, i, word, fit, ends_paragraph)
         {
@@ -4005,6 +4009,10 @@ impl Breaker<'_> {
         {
             return self.split_and_cache(pieces, i, end, had_joined_space || end != base_end);
         }
+        self.record_punct_fit(
+            spaces,
+            !overflows && punct_over > Length::ZERO && fit.room == Length::ZERO,
+        );
         self.place_whole_word(
             (word, pieces.get(end)),
             (i, end),
@@ -4012,6 +4020,16 @@ impl Breaker<'_> {
             wider,
         );
         end
+    }
+
+    fn record_punct_fit(&mut self, spaces: bool, compressed: bool) {
+        if !spaces {
+            self.line.punct_fit = if compressed {
+                PunctuationFit::Compressed
+            } else {
+                PunctuationFit::Uncompressed
+            };
+        }
     }
 
     /// Whether `word` holds only spaces that stay on the line whatever its fit, an extra trailing
@@ -4081,9 +4099,6 @@ impl Breaker<'_> {
         let overflows = self.continuation_indent() > Length::ZERO || visible > self.width();
         if wider && overflows && self.frame.display_wrap() > Some(Length::ZERO) {
             self.indent_fit = IndentFit::Overflows;
-        }
-        if wider {
-            self.line.overflow = LineOverflow::Overflowed;
         }
         self.line.kept = Some(self.fit(visible, rounding));
         for (offset, piece) in word.iter().enumerate() {
@@ -4317,6 +4332,9 @@ impl Breaker<'_> {
             self.push(piece, advance(piece), Some(start + offset));
         }
         self.line.hung = !within;
+        if within {
+            self.line.punct_fit = PunctuationFit::Compressed;
+        }
         true
     }
 

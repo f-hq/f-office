@@ -5477,13 +5477,14 @@ fn holds_object(line: &Line) -> bool {
 }
 
 /// Whether a free piece of `width` beside a drawing holds the first line broken for it: a line
-/// that splits no word and no object, does not overflow on its opening word or object, and whose
-/// content fits the piece (including lines accepted by compression, space shrink, or hanging
-/// punctuation).
+/// that splits no word and no object, and whose content fits the piece (either `line.width() <=
+/// width`, or kept within `width` by East Asian punctuation compression / trailing blank-half
+/// trim, or hung by trailing hanging punctuation).
 fn holds(line: &Line, width: Length) -> bool {
     line.end != LineEnd::Split
-        && line.overflow == crate::lines::LineOverflow::Fits
-        && (line.width() <= width || line.kept.is_some() || line.hung)
+        && (line.width() <= width
+            || line.hung
+            || line.punct_fit == crate::lines::PunctuationFit::Compressed)
 }
 
 /// Whether a line holds body content beyond a list label, tabs, ASCII spaces, and zero-width
