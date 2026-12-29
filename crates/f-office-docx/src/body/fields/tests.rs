@@ -18,7 +18,10 @@ fn read(code: &str) -> Option<String> {
             None => format!("{} text", field.bookmark),
         }),
         "PAGEREF" => page_ref(code).map(|field| field.bookmark),
-        "STYLEREF" => style_ref(code).map(|field| format!("{} last={}", field.style, field.last)),
+        "STYLEREF" => style_ref(code).map(|field| {
+            let name = field.style.unwrap_or_default();
+            format!("{name} last={}", field.last)
+        }),
         "DOCPROPERTY" => property_name(code),
         _ => picture_switch(code),
     }

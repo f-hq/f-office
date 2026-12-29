@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use f_office_docx::testing::WordParts as _;
 
 use super::{
-    CARLITO_RUN, RELATIONSHIPS, SECTION, anchored_at, capacity, carlito, carlito_line, docx, field,
-    lines, para, render, text_box,
+    CARLITO_RUN, RELATIONSHIPS, SECTION, anchored_at, capacity, carlito, carlito_line, docx,
+    docx_with_styles, field, lines, para, render, text_box,
 };
 
 #[test]
@@ -205,6 +205,10 @@ fn styled_para(style: &str, text: &str) -> String {
     )
 }
 
+/// The paragraph style "Part", which the header fields name.
+const PART: &str =
+    r#"<w:style w:type="paragraph" w:styleId="Part"><w:name w:val="Part"/></w:style>"#;
+
 #[test]
 fn shows_the_first_heading_of_each_page_in_a_styleref_field_of_the_header() {
     let head = format!(
@@ -218,7 +222,12 @@ fn shows_the_first_heading_of_each_page_in_a_styleref_field_of_the_header() {
         para("More"),
         styled_para("Part", "Beta"),
     );
-    let pages = lines(&render(&docx(&body, &[("h1", &head)], "")));
+    let pages = lines(&render(&docx_with_styles(
+        &body,
+        &[("h1", &head)],
+        "",
+        PART,
+    )));
     let texts =
         |page: &[(f64, String)]| -> Vec<String> { page.iter().map(|(_, t)| t.clone()).collect() };
     assert_eq!(texts(&pages[0]), ["Alpha", "Alpha", "Text"]);
@@ -238,7 +247,12 @@ fn sizes_a_header_by_the_styleref_text_of_its_page() {
         r#"{}<w:sectPr xmlns:r="{RELATIONSHIPS}"><w:headerReference w:type="default" r:id="h1"/>{SECTION}</w:sectPr>"#,
         styled_para("Part", long.trim()),
     );
-    let pages = lines(&render(&docx(&body, &[("h1", &head)], "")));
+    let pages = lines(&render(&docx_with_styles(
+        &body,
+        &[("h1", &head)],
+        "",
+        PART,
+    )));
     let ys: Vec<f64> = pages[0].iter().map(|(y, _)| *y).collect();
     assert_eq!(ys.len(), 6, "{pages:?}");
     // The body starts below the header's last line, a line apart at least.

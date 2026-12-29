@@ -362,6 +362,8 @@ pub struct Styles {
     by_id: HashMap<String, Style>,
     /// The style IDs by lowercase style name.
     names: HashMap<String, String>,
+    /// The style IDs by each lowercase alias.
+    aliases: HashMap<String, String>,
     default_paragraph_style: Option<String>,
     default_table_style: Option<String>,
     /// Whether a paragraph whose `w:pStyle` names no paragraph style takes the default
@@ -404,6 +406,7 @@ impl Default for Styles {
             default_languages: Languages::default(),
             by_id: HashMap::new(),
             names: HashMap::new(),
+            aliases: HashMap::new(),
             default_paragraph_style: None,
             default_table_style: None,
             paragraph_kind_only: false,
@@ -412,6 +415,16 @@ impl Default for Styles {
             missed: RefCell::default(),
         }
     }
+}
+
+/// The key of the style name or alias `name`, which matches without regard to case.
+fn style_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// Whether `name` is the digit of a heading level, 1 to 9.
+fn heading_level(name: &str) -> bool {
+    matches!(name.as_bytes(), [b'1'..=b'9'])
 }
 
 impl Styles {
@@ -591,19 +604,30 @@ impl Styles {
         };
         self.by_id.insert(id.to_owned(), style);
         if let Some(name) = name {
-            self.names.insert(name.to_lowercase(), id.to_owned());
             let aliases = doc
                 .child(node, W, "aliases")
                 .and_then(|n| doc.attribute(n, Some(W), "val"))
                 .filter(|aliases| !aliases.is_empty());
-            if let Some(aliases) = aliases {
-                self.names
-                    .entry(format!("{name},{aliases}").to_lowercase())
-                    .or_insert_with(|| id.to_owned());
-            }
+            self.name_style(id, name, aliases);
         }
         (kind == StyleKind::Paragraph && name.is_some_and(|n| n.eq_ignore_ascii_case("normal")))
             .then(|| id.to_owned())
+    }
+
+    /// Notes the names of the style `id`: its name, the name with its `aliases`, and each alias.
+    fn name_style(&mut self, id: &str, name: &str, aliases: Option<&str>) {
+        self.names.insert(style_key(name), id.to_owned());
+        let Some(aliases) = aliases else {
+            return;
+        };
+        self.names
+            .entry(style_key(&format!("{name},{aliases}")))
+            .or_insert_with(|| id.to_owned());
+        for alias in aliases.split(',').map(str::trim) {
+            self.aliases
+                .entry(style_key(alias))
+                .or_insert_with(|| id.to_owned());
+        }
     }
 
     /// The ID of the style with this name, as a `STYLEREF` field names it, or of the style with
@@ -611,8 +635,28 @@ impl Styles {
     /// style's aliases names the style too.
     #[must_use]
     pub fn id_of<'s>(&'s self, name: &'s str) -> &'s str {
-        self.id_named(&name.to_lowercase())
-            .map_or(name, String::as_str)
+        self.id_named(&style_key(name)).map_or(name, String::as_str)
+    }
+
+    /// The ID of the style that `name` names in a `STYLEREF` field: the style of this name or of
+    /// this alias, or of the names and aliases that commas join, without regard to case. A digit
+    /// from 1 to 9 names the built-in heading of that level. The ID of a style names nothing.
+    pub(crate) fn id_in_field(&self, name: &str) -> Option<&str> {
+        let heading = heading_level(name).then(|| format!("heading {name}"));
+        let name = heading.unwrap_or_else(|| style_key(name));
+        let one = |name: &str| self.id_named(name).or_else(|| self.aliases.get(name));
+        let id = one(&name).or_else(|| {
+            let mut ids = name.split(',').map(one);
+            let first = ids.next().flatten()?;
+            ids.all(|id| id == Some(first)).then_some(first)
+        });
+        id.map(String::as_str)
+    }
+
+    /// Whether the document has the style that `name` names in a `STYLEREF` field
+    /// ([`Self::id_in_field`]). It always has the built-in headings of the levels 1 to 9.
+    pub(crate) fn holds_named(&self, name: &str) -> bool {
+        heading_level(name) || self.id_in_field(name).is_some()
     }
 
     /// Returns a table style after the cascade. A missing or unknown style ID selects the

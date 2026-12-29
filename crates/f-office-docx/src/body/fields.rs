@@ -8,7 +8,7 @@ use super::eq_field::{self, StyledChunk};
 use super::field_code::{
     self, ADVANCE_LEFT, ADVANCE_RIGHT, CHAR_FORMAT, FORM_DROP_DOWN, FORM_TEXT, FORMAT,
     MERGE_FORMAT, PAGE_POSITION, PICTURE, REF_FULL, REF_LINK, REF_PATTERN, REF_RELATIVE,
-    STYLE_LAST, STYLE_NUMBER,
+    STYLE_KEPT, STYLE_LAST, STYLE_NUMBER,
 };
 use super::links::{Hyperlink, LinkMark};
 use super::runs::text_of_runs;
@@ -196,32 +196,43 @@ fn page_ref(code: &str) -> Option<PageRef> {
 /// with any other switch, such as `\r` for the number in its context, keeps its stored result.
 /// Whether the paragraph number of `\n` updates is the target's ([`Updates::updates`]).
 fn style_ref(code: &str) -> Option<StyleRef> {
-    let argument = field_code::quoted_argument(field_code::after_kind(code));
+    // Curly quotes hold a name as straight ones do.
+    let code = code.replace(['\u{201C}', '\u{201D}'], "\"");
+    let named = field_code::after_kind(&code);
+    let quoted = named.trim_start().starts_with('"');
+    let argument = field_code::quoted_argument(named);
     let (style, switches) = (argument.text, argument.rest);
-    if argument.unclosed || style.is_empty() {
+    if argument.unclosed {
         return None;
     }
-    let (mut last, mut number) = (false, false);
+    let mut style = (!style.is_empty()).then(|| style.to_owned());
+    let (mut last, mut number, mut keeps_stored) = (false, false, false);
     let mut switches = switches.split_whitespace();
     while let Some(switch) = switches.next() {
         if STYLE_LAST.is(switch) {
             last = true;
         } else if STYLE_NUMBER.is(switch) {
             number = true;
+        } else if STYLE_KEPT.iter().any(|kept| kept.is(switch)) {
+            keeps_stored = true;
         } else if FORMAT.is(switch) {
             let format = switches.next().unwrap_or_default();
             if !field_code::is_format(format, &[CHAR_FORMAT, MERGE_FORMAT]) {
                 return None;
             }
-        } else {
+        } else if quoted || switch.starts_with('\\') {
             return None;
+        } else {
+            style = Some(String::new());
         }
     }
     Some(StyleRef {
-        style: style.to_owned(),
+        style,
         last,
         number,
+        keeps_stored,
         stored: String::new(),
+        code: None,
     })
 }
 
@@ -271,7 +282,7 @@ pub(crate) fn named_styles(blocks: &[Block]) -> Vec<String> {
     let mut names = Vec::new();
     any_content(blocks, &mut |content| {
         if let Content::StyleRef(field) = content {
-            names.push(field.style.clone());
+            names.extend(field.style.clone());
         }
         false
     });
@@ -355,7 +366,8 @@ impl Updates {
         if matches!(value, Content::NumberRef(_)) {
             return self == Self::References;
         }
-        if matches!(value, Content::StyleRef(field) if field.number) {
+        if matches!(value, Content::StyleRef(field) if field.number || field.keeps_stored || field.style.as_ref().is_none_or(String::is_empty))
+        {
             return self == Self::LiveNumbers;
         }
         let field_if = matches!(value, Content::If(_));
@@ -1108,7 +1120,10 @@ impl Field {
             Content::Date(date) => date.stored = stored(),
             Content::DocProperty(property) => property.stored = stored(),
             Content::FileName(file_name) => file_name.stored = stored(),
-            Content::StyleRef(style_ref) => style_ref.stored = stored(),
+            Content::StyleRef(style_ref) => {
+                style_ref.stored = stored();
+                style_ref.code.clone_from(&self.code_run);
+            }
             Content::PageRef(page_ref) => {
                 page_ref.stored = stored();
                 page_ref.code.clone_from(&self.code_run);

@@ -5280,17 +5280,24 @@ impl Layout<'_> {
     }
 
     /// The character style and the direct properties of the format that `run` takes when it
-    /// shows the error text of a page or `REF` field whose bookmark is missing: those of the
-    /// field's code run, or the run's own where the field has none, as a simple field.
+    /// shows the error text of a page or `REF` field whose bookmark is missing, or of a
+    /// `STYLEREF` field that finds no text ([`Self::style_ref_error`]): those of the field's code
+    /// run, or the run's own where the field has none, as a simple field.
     fn error_format<'r>(&self, run: &'r Run) -> Option<(&'r Option<String>, &'r RunProps)> {
         run.content.iter().find_map(|content| {
             let code = match content {
                 Content::PageRef(field) => field.code.as_ref(),
                 Content::NumberRef(field) => field.code.as_ref(),
+                Content::StyleRef(field) => field.code.as_ref(),
                 _ => return None,
             };
-            let text = self.field_text(content);
-            (text == MISSING_BOOKMARK || text == MISSING_REFERENCE)
+            let shows_error = if let Content::StyleRef(field) = content {
+                self.style_ref_error(field).is_some()
+            } else {
+                let text = self.field_text(content);
+                text == MISSING_BOOKMARK || text == MISSING_REFERENCE
+            };
+            shows_error
                 .then(|| code.map_or((&run.style, &run.props), |code| (&code.style, &code.props)))
         })
     }
@@ -5344,7 +5351,9 @@ impl Layout<'_> {
                 || field.stored.clone(),
                 |name| field.case.apply(without_extension(name)),
             ),
-            Content::StyleRef(field) => self.style_ref_text(field),
+            Content::StyleRef(field) => self
+                .style_ref_error(field)
+                .unwrap_or_else(|| self.style_ref_text(field)),
             // A page reference shows the page of its bookmark in an earlier pass, or Word's
             // error text when the document has no such bookmark. A first pass, which knows no
             // pages yet, shows the stored result.

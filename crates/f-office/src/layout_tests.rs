@@ -33,6 +33,11 @@ fn field(code: &str) -> String {
 /// Its styles part has empty document defaults, which keep the text at the defaults of
 /// ECMA-376, not those of Word's template.
 fn docx(body: &str, stories: &[(&str, &str)], settings: &str) -> Vec<u8> {
+    docx_with_styles(body, stories, settings, "")
+}
+
+/// Packs a DOCX file as [`docx`] does, with the further styles `styles` in its styles part.
+fn docx_with_styles(body: &str, stories: &[(&str, &str)], settings: &str, styles: &str) -> Vec<u8> {
     let package = stories
         .iter()
         .fold(testing::docx(body), |package, (id, xml)| {
@@ -46,7 +51,13 @@ fn docx(body: &str, stories: &[(&str, &str)], settings: &str) -> Vec<u8> {
         });
     package
         .word_part("s", "settings", "settings.xml", "settings", settings)
-        .plain_styles()
+        .word_part(
+            "styles",
+            "styles",
+            "styles.xml",
+            "styles",
+            &format!("{}{styles}", testing::PLAIN_STYLES),
+        )
         .zip()
         .unwrap()
 }

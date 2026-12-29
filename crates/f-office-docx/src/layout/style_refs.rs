@@ -11,6 +11,12 @@ use crate::styles::Styles;
 
 use super::{Layout, SectionLayout, decisions};
 
+/// What a `STYLEREF` field without a name shows.
+const NO_STYLE_NAME: &str = "Error! No style name given.";
+
+/// What a `STYLEREF` field shows when no text of the body has its style.
+const NO_STYLED_TEXT: &str = "Error! No text of specified style in document.";
+
 /// The text of one paragraph of the body, by style.
 #[derive(Debug, Default)]
 struct Styled {
@@ -72,7 +78,7 @@ impl StyledPages {
     /// of the style: the first text of the style on the page, or the last one with `\l`, or
     /// else the last one before the page, or else the first one after it.
     fn find(&self, styles: &Styles, field: &StyleRef, page: usize) -> Option<(usize, &str)> {
-        let id = styles.id_of(&field.style);
+        let id = styles.id_in_field(field.style.as_deref()?)?;
         let found = |index: usize| -> Option<(usize, &str)> {
             Some((index, self.paragraphs.get(index)?.text_of(id)?))
         };
@@ -172,14 +178,18 @@ pub(super) struct StoryStyles {
     texts: Vec<String>,
     /// The heading styles of the chapter numbers of the sections.
     chapters: Vec<String>,
+    /// The default paragraph style, which a paragraph that names no style has.
+    default: Option<String>,
 }
 
 impl StoryStyles {
     /// The styles whose text the headers and footers of `sections` can show.
     pub(super) fn of(sections: &Sections<SectionLayout>, styles: &Styles) -> Self {
-        let mut keys = Self::default();
-        let add = |ids: &mut Vec<String>, name: &str| {
-            let id = styles.id_of(name);
+        let mut keys = Self {
+            default: styles.default_paragraph_style().map(str::to_owned),
+            ..Self::default()
+        };
+        let add = |ids: &mut Vec<String>, id: &str| {
             if !ids.iter().any(|known| known == id) {
                 ids.push(id.to_owned());
             }
@@ -191,11 +201,14 @@ impl StoryStyles {
                 .flatten();
             for story in stories {
                 for name in crate::body::named_styles(&story.blocks) {
-                    add(&mut keys.texts, &name);
+                    if let Some(id) = styles.id_in_field(&name) {
+                        add(&mut keys.texts, id);
+                    }
                 }
             }
             if let Some(chapter) = layout.section.chapter {
-                add(&mut keys.chapters, &format!("heading {}", chapter.level));
+                let name = format!("heading {}", chapter.level);
+                add(&mut keys.chapters, styles.id_of(&name));
             }
         }
         keys
@@ -208,7 +221,7 @@ impl StoryStyles {
         let named = |style: Option<&str>| {
             style.is_some_and(|style| self.texts.iter().any(|id| id == style))
         };
-        let style = paragraph.props.style.as_deref();
+        let style = paragraph.props.style.as_deref().or(self.default.as_deref());
         named(style)
             || named(paragraph.props.mark_style.as_deref())
             || paragraph.runs.iter().any(|run| named(run.style.as_deref()))
@@ -342,7 +355,9 @@ impl Layout<'_> {
         // The record is taken out while the text of the paragraph's computed fields is
         // computed, which reads the layout, and put back after.
         if let Some(mut record) = self.output.styled.take() {
+            let default = self.styles.default_paragraph_style();
             record.note(paragraph, page, || Styled {
+                style: (paragraph.props.style.as_deref().or(default)).map(str::to_owned),
                 number,
                 pattern: label
                     .and_then(|label| label.reference.reference(ReferenceKind::Pattern, None)),
@@ -403,11 +418,35 @@ impl Layout<'_> {
         let found = self
             .style_page
             .as_ref()
+            .filter(|_| !field.keeps_stored)
             .and_then(|(pages, page)| pages.text(self.styles, field, *page));
         found.map_or_else(
             || field.stored.clone(),
             |text| decisions::style_ref_text(&text),
         )
+    }
+
+    /// The error text that a `STYLEREF` field in a header or footer shows, and `None` where it
+    /// finds a paragraph or a run of its style, also one without shown text. A field without a
+    /// name says so. A name that the styles part does not hold asks for the style, and a style
+    /// that no text of the body and its tables has gives the third text. A heading level names a
+    /// built-in style, which no document lacks. Text in a text box, a footnote or the header
+    /// itself does not count.
+    pub(super) fn style_ref_error(&self, field: &StyleRef) -> Option<String> {
+        let (pages, page) = self.style_page.as_ref()?;
+        let Some(name) = field.style.as_deref() else {
+            return Some(NO_STYLE_NAME.to_owned());
+        };
+        if pages.find(self.styles, field, *page).is_some() {
+            return None;
+        }
+        Some(if self.styles.holds_named(name) {
+            NO_STYLED_TEXT.to_owned()
+        } else {
+            format!(
+                "Error! Use the Home tab to apply {name} to the text that you want to appear here."
+            )
+        })
     }
 
     /// Takes the record of styled text back to `record` and the number of the last chapter
@@ -501,6 +540,7 @@ mod tests {
     use crate::quirks::{StyleRefNoBreakSpace, StyleRefTrailingSpaces};
     use crate::reader::PartReader;
     use crate::styles::Styles;
+    use crate::testing::WordParts as _;
 
     #[test]
     fn finds_the_chapter_heading_on_a_page_or_before_it() {
@@ -539,7 +579,7 @@ mod tests {
     fn a_reflow_shows_what_the_headers_showed_while_the_named_stretches_stay() {
         let keys = StoryStyles {
             texts: vec!["Number".into()],
-            chapters: Vec::new(),
+            ..StoryStyles::default()
         };
         let heading = |text: &str, number: &str| Styled {
             style: Some("Heading".into()),
@@ -678,7 +718,9 @@ mod tests {
 
     #[test]
     fn leaves_out_the_spaces_around_text_of_a_character_style() {
-        let xml = format!(r#"<w:styles xmlns:w="{W}"/>"#);
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="character" w:styleId="Number"><w:name w:val="Number"/></w:style></w:styles>"#
+        );
         let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
         let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
         let pages = StyledPages {
@@ -690,17 +732,17 @@ mod tests {
             pages: vec![(0, 0)],
         };
         let field = crate::body::StyleRef {
-            style: "Number".into(),
-            last: false,
-            number: false,
-            stored: String::new(),
+            style: Some("Number".into()),
+            ..crate::body::StyleRef::default()
         };
         assert_eq!(pages.text(&styles, &field, 0).as_deref(), Some("25"));
     }
 
     #[test]
     fn gives_the_paragraph_number_zero_to_a_paragraph_without_a_list_number() {
-        let xml = format!(r#"<w:styles xmlns:w="{W}"/>"#);
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="character" w:styleId="Number"><w:name w:val="Number"/></w:style></w:styles>"#
+        );
         let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
         let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
         let paragraph = |number, pattern: Option<&str>| Styled {
@@ -711,10 +753,10 @@ mod tests {
             ..Styled::default()
         };
         let field = crate::body::StyleRef {
-            style: "Number".into(),
-            last: false,
+            style: Some("Number".into()),
             number: true,
             stored: "1".into(),
+            ..crate::body::StyleRef::default()
         };
         // A typed number: the field gives 0.
         let pages = StyledPages {
@@ -932,5 +974,167 @@ mod tests {
             r#"<w:p><w:pPr><w:rPr><w:rStyle w:val="CharRef"/></w:rPr><w:sectPr/></w:pPr><w:r><w:rPr><w:rStyle w:val="CharRef"/></w:rPr><w:t>Alpha</w:t></w:r></w:p>"#,
         );
         assert_eq!(a4, f4);
+    }
+
+    /// The text of the header `header` on the target, in a document of the styles `styles` and a
+    /// body of the line "B1" and `body`.
+    fn header_shows(header: &str, styles: &str, body: &str) -> String {
+        let page = concat!(
+            r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" "#,
+            r#"w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#
+        );
+        let reference = crate::tests::HEADER_REFERENCE;
+        let bytes = crate::testing::docx(&format!(
+            "<w:p><w:r><w:t>B1</w:t></w:r></w:p>{body}<w:sectPr>{reference}{page}</w:sectPr>"
+        ))
+        .word_part("h1", "header", "h1.xml", "hdr", header)
+        .word_part("st", "styles", "styles.xml", "styles", styles)
+        .zip()
+        .unwrap();
+        let package =
+            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let fonts = (
+            &crate::layout::testing::Fake as &dyn crate::Fonts,
+            &crate::ArtPictures::new(),
+        );
+        let list = crate::layout(&package, fonts, &crate::Options::default())
+            .unwrap()
+            .value;
+        let top = f_office_units::Length::from_points(72).unwrap();
+        list.pages()[0]
+            .painted()
+            .into_iter()
+            .filter_map(|item| match item {
+                f_office_paint::Painted::Glyphs(run) => Some(run),
+                _ => None,
+            })
+            .flat_map(|run| {
+                run.glyphs
+                    .iter()
+                    .filter(|glyph| glyph.y < top)
+                    .filter_map(|glyph| run.glyph_text(glyph))
+            })
+            .collect()
+    }
+
+    /// The text that the header shows for the field code `code` with the stored result "Z9".
+    fn header_text(code: &str, styles: &str, body: &str) -> String {
+        let header = format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Z9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+        );
+        header_shows(&header, styles, body)
+    }
+
+    /// A paragraph style "Ref One", with a heading of level 1 whose ID no digit names.
+    const REF_AND_HEADING: &str = r#"<w:style w:type="paragraph" w:styleId="RefOne"><w:name w:val="Ref One"/></w:style><w:style w:type="paragraph" w:styleId="Top"><w:name w:val="heading 1"/></w:style>"#;
+
+    #[test]
+    fn says_in_a_header_that_the_document_lacks_the_named_style() {
+        let used = r#"<w:p><w:pPr><w:pStyle w:val="Top"/></w:pPr><w:r><w:t>S1</w:t></w:r></w:p>"#;
+        let missing = |name: &str| {
+            format!(
+                "Error! Use the Home tab to apply {name} to the text that you want to appear here."
+            )
+        };
+        for (code, name) in [
+            (r#"STYLEREF "Nowhere""#, "Nowhere"),
+            (r#"STYLEREF "Nowhere" \* MERGEFORMAT"#, "Nowhere"),
+            (r#"STYLEREF "Nowhere" \n"#, "Nowhere"),
+            (r#"STYLEREF "Nowhere" \l"#, "Nowhere"),
+            (r#"STYLEREF "Nowhere" \w"#, "Nowhere"),
+            ("STYLEREF \"\u{6807}\u{9898} 1\"", "\u{6807}\u{9898} 1"),
+            ("STYLEREF \u{6807}\u{9898}1", "\u{6807}\u{9898}1"),
+        ] {
+            assert_eq!(
+                header_text(code, REF_AND_HEADING, used),
+                missing(name),
+                "{code}"
+            );
+        }
+        assert_eq!(
+            header_text("STYLEREF", REF_AND_HEADING, used),
+            "Error! No style name given."
+        );
+        // A built-in heading that the styles part lacks has no name there, but its level names
+        // it.
+        assert_eq!(
+            header_text(r#"STYLEREF "heading 1""#, "", ""),
+            missing("heading 1")
+        );
+        assert_eq!(header_text("STYLEREF 1", "", ""), super::NO_STYLED_TEXT);
+    }
+
+    #[test]
+    fn says_in_a_header_that_no_text_has_the_named_style() {
+        let one =
+            |inner: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="RefOne"/></w:pPr>{inner}</w:p>"#);
+        let named = r#"STYLEREF "Ref One""#;
+        for code in [
+            named,
+            r#"STYLEREF "Ref One" \n"#,
+            "STYLEREF 1",
+            "STYLEREF 2",
+        ] {
+            assert_eq!(
+                header_text(code, REF_AND_HEADING, ""),
+                super::NO_STYLED_TEXT,
+                "{code}"
+            );
+        }
+        // Text in a table cell counts, and so does a paragraph without text, which shows nothing.
+        let cell = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl><w:p/>",
+            one("<w:r><w:t>S1</w:t></w:r>")
+        );
+        assert_eq!(header_text(named, REF_AND_HEADING, &cell), "S1");
+        assert_eq!(header_text(named, REF_AND_HEADING, &one("")), "");
+        // The level of a heading finds the heading's text, whatever the style's ID.
+        let heading =
+            r#"<w:p><w:pPr><w:pStyle w:val="Top"/></w:pPr><w:r><w:t>S1</w:t></w:r></w:p>"#;
+        assert_eq!(header_text("STYLEREF 1", REF_AND_HEADING, heading), "S1");
+        // A form that is not written keeps the stored result where the text exists.
+        let kept = r#"STYLEREF "Ref One" \r"#;
+        let text = one("<w:r><w:t>S1</w:t></w:r>");
+        assert_eq!(header_text(kept, REF_AND_HEADING, &text), "Z9");
+    }
+
+    #[test]
+    fn finds_the_named_style_in_a_header_as_the_target_does() {
+        let styles = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="RefOne"><w:name w:val="Ref One"/><w:aliases w:val="Alias A,Alias B"/></w:style>"#;
+        let one = |props: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="RefOne"/>{props}</w:pPr><w:r><w:t>S1</w:t></w:r></w:p>"#
+            )
+        };
+        // Its name, one alias of two, the name with one alias, and curly quotes.
+        for code in [
+            r#"STYLEREF "REF one""#,
+            r#"STYLEREF "Alias A""#,
+            r#"STYLEREF "Alias B""#,
+            r#"STYLEREF "Ref One,Alias A""#,
+            "STYLEREF \u{201C}Ref One\u{201D}",
+        ] {
+            assert_eq!(header_text(code, styles, &one("")), "S1", "{code}");
+        }
+        // The ID names nothing, and a name with a space needs quotes.
+        for (code, name) in [("STYLEREF RefOne", "RefOne"), ("STYLEREF Ref One", "")] {
+            let error = format!(
+                "Error! Use the Home tab to apply {name} to the text that you want to appear here."
+            );
+            assert_eq!(header_text(code, styles, &one("")), error, "{code}");
+        }
+        // A paragraph in a frame counts, and one that names no style has the default style.
+        let frame = r#"<w:framePr w:w="3000" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:x="4000" w:y="600"/>"#;
+        let named = r#"STYLEREF "Ref One""#;
+        assert_eq!(header_text(named, styles, &one(frame)), "S1");
+        assert_eq!(header_text("STYLEREF Normal", styles, ""), "B1");
+    }
+
+    /// The condition of an `IF` field reads the stored result of a field that finds no text.
+    #[test]
+    fn keeps_the_stored_result_in_the_code_of_an_if_field() {
+        let nested = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> STYLEREF "Ref One" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText xml:space="preserve"> = "" "Y" "N" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Q</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+        let header = format!("<w:p>{nested}</w:p>");
+        assert_eq!(header_shows(&header, REF_AND_HEADING, ""), "Y");
     }
 }

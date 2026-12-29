@@ -1170,7 +1170,10 @@ impl<'a> Layout<'a> {
                 (section.top, section.bottom)
             },
             counters: self.numbering.counters().clone(),
-            style_page: styles.zip(self.story_page),
+            // A text box in a header shows what the header shows.
+            style_page: styles
+                .zip(self.story_page)
+                .or_else(|| self.style_page.clone()),
         }
     }
 

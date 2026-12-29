@@ -115,6 +115,10 @@ impl Layout<'_> {
         let (items, end, lines) =
             self.placed_story_dropping_last(&section, &story, top, inner, drop);
         self.items.extend(items);
+        // A header's field of a style finds the text of a frame too.
+        for (paragraph, resolved) in paragraphs.iter().zip(resolved) {
+            self.note_styled(paragraph, resolved.label.as_deref());
+        }
         // The records of the frame's lines join the records of the story that holds the frame.
         self.output.placed.extend(lines);
         self.wrap_frame(frame, (left, width), (top, end));

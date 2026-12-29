@@ -725,10 +725,10 @@ fn reads_styleref_fields_and_keeps_those_with_other_switches() {
         .collect();
     let style_ref = |style: &str, last, stored: &str| {
         Content::StyleRef(Box::new(super::StyleRef {
-            style: style.to_owned(),
+            style: Some(style.to_owned()),
             last,
-            number: false,
             stored: stored.to_owned(),
+            ..super::StyleRef::default()
         }))
     };
     assert_eq!(

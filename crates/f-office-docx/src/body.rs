@@ -1064,17 +1064,23 @@ pub struct DocProperty {
 }
 
 /// A `STYLEREF` field, which shows the text of a paragraph or run with a style near its page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleRef {
-    /// The name or the ID of the style.
-    pub style: String,
+    /// The name of the style: none for a field without a name, and empty for one whose name
+    /// without quotes holds a space, which Word reads as no name but not as a missing one.
+    pub style: Option<String>,
     /// Whether the field takes the last text on the page (`\l`) instead of the first.
     pub last: bool,
     /// Whether the field shows the paragraph number of the paragraph that it finds (`\n`)
     /// instead of its text.
     pub number: bool,
+    /// Whether the field has a switch whose form F-Office does not write (`\r`, `\w`, `\s` or
+    /// `\p`): it shows its stored result where it finds text of the style.
+    pub keeps_stored: bool,
     /// The result stored in the file.
     pub stored: String,
+    /// The first run of the field's code, whose format an error text takes.
+    pub code: Option<CodeRun>,
 }
 
 /// A `PAGEREF` field: the bookmark whose page number it shows, and its stored result.

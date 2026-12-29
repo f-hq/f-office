@@ -21,6 +21,9 @@ impl Layout<'_> {
         match content {
             Content::Text(text) => text.clone(),
             Content::If(field) => self.if_text(field),
+            // What a condition sees of a field that finds no text is not measured: it keeps the
+            // stored result.
+            Content::StyleRef(field) => self.style_ref_text(field),
             other => self.field_text(other),
         }
     }

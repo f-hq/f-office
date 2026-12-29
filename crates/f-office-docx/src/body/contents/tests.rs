@@ -87,10 +87,8 @@ fn places(content: &Content) -> Vec<(&'static str, Vec<Block>)> {
 #[test]
 fn finds_page_and_style_fields_in_cells_text_boxes_group_parts_and_if_codes() {
     let style = Content::StyleRef(Box::new(StyleRef {
-        style: "Heading1".to_owned(),
-        last: false,
-        number: false,
-        stored: String::new(),
+        style: Some("Heading1".to_owned()),
+        ..StyleRef::default()
     }));
     for (place, blocks) in places(&Content::PageCount) {
         assert!(refers_to_pages(&blocks), "{place}");

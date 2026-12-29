@@ -197,6 +197,28 @@ pub(super) const STYLE_NUMBER: Switch = Switch {
     case: SwitchCase::AnyCase,
 };
 
+/// The switches of `STYLEREF` whose forms F-Office does not write: the paragraph number relative
+/// to the field's place (`\r`), in full (`\w`) and without its text (`\s`), and "above" or "below"
+/// (`\p`).
+pub(super) const STYLE_KEPT: [Switch; 4] = [
+    Switch {
+        name: "\\r",
+        case: SwitchCase::AnyCase,
+    },
+    Switch {
+        name: "\\w",
+        case: SwitchCase::AnyCase,
+    },
+    Switch {
+        name: "\\s",
+        case: SwitchCase::AnyCase,
+    },
+    Switch {
+        name: "\\p",
+        case: SwitchCase::AnyCase,
+    },
+];
+
 /// The kind of a drop-down form field, which shows the entry that its list selects.
 pub(super) const FORM_DROP_DOWN: &str = "FORMDROPDOWN";
 
