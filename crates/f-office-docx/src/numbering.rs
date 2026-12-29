@@ -309,7 +309,8 @@ pub enum Suffix {
     /// Nothing.
     Nothing,
     /// The gap of a level in the numbering of Word 6 and Word 95 (`w:legacy`): the text
-    /// starts `indent` after the start of the label, and at least `space` after its end.
+    /// starts `indent` after the start of the label, at least `space` after its end, and
+    /// never before the paragraph's left indent.
     Legacy {
         /// The least space between the label and the text (`w:legacySpace`).
         space: Length,

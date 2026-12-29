@@ -2578,8 +2578,9 @@ fn ends_or_centers_a_label_at_the_start_of_the_first_line() {
 
 #[test]
 fn starts_the_text_of_a_legacy_level_at_its_indent_from_the_label() {
-    // The label "1." starts at 360 twips and is 200 twips wide. The text starts the legacy
-    // indent after the label's start, or the legacy space after its end, without a tab.
+    // The label "1." starts at 360 twips and is 200 twips wide, and the left indent is at 720
+    // twips. The text starts the legacy indent after the label's start, or the legacy space
+    // after its end, or at the left indent, whichever lies last, without a tab.
     let text_at = |legacy: &str| {
         let list = lay_out_numbered_with(NUMBERED_X, legacy, "", &Settings::default());
         find(&list, 'X').1
@@ -2587,8 +2588,31 @@ fn starts_the_text_of_a_legacy_level_at_its_indent_from_the_label() {
     let twips = |n: i64| (1440 + n) * Length::UNITS_PER_TWIP;
     let indent = r#"<w:legacy w:legacy="1" w:legacySpace="0" w:legacyIndent="400"/>"#;
     assert_eq!(text_at(indent), twips(760));
-    let space = r#"<w:legacy w:legacy="1" w:legacySpace="50" w:legacyIndent="100"/>"#;
-    assert_eq!(text_at(space), twips(610));
+    let space = r#"<w:legacy w:legacy="1" w:legacySpace="250" w:legacyIndent="100"/>"#;
+    assert_eq!(text_at(space), twips(810));
+    let left = r#"<w:legacy w:legacy="1" w:legacySpace="50" w:legacyIndent="100"/>"#;
+    assert_eq!(text_at(left), twips(720));
+}
+
+#[test]
+fn aligns_the_label_of_a_legacy_level_in_the_room_before_its_text() {
+    // The first line starts at 360 twips and the label "1." is 200 twips wide. The text starts
+    // the legacy indent after the start of the first line whatever the label's alignment. A
+    // label that ends there ends the legacy space before the text, and a centered one is
+    // centered between the start of the first line and the text.
+    let at = |level: &str| {
+        let list = lay_out_numbered_with(NUMBERED_X, level, "", &Settings::default());
+        (find(&list, '1').1, find(&list, 'X').1)
+    };
+    let twips = |n: i64| (1440 + n) * Length::UNITS_PER_TWIP;
+    let legacy = r#"<w:legacy w:legacy="1" w:legacySpace="0" w:legacyIndent="400"/>"#;
+    let aligned = |legacy: &str, align: &str| format!(r#"{legacy}<w:lvlJc w:val="{align}"/>"#);
+    assert_eq!(at(legacy), (twips(360), twips(760)));
+    assert_eq!(at(&aligned(legacy, "right")), (twips(560), twips(760)));
+    assert_eq!(at(&aligned(legacy, "center")), (twips(460), twips(760)));
+    let space = r#"<w:legacy w:legacy="1" w:legacySpace="100" w:legacyIndent="400"/>"#;
+    assert_eq!(at(&aligned(space, "right")), (twips(460), twips(760)));
+    assert_eq!(at(&aligned(space, "center")), (twips(460), twips(760)));
 }
 
 #[test]

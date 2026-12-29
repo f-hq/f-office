@@ -1797,9 +1797,11 @@ impl Layout<'_> {
     }
 
     /// How far a label starts before the start of the first line: its width when it ends
-    /// there (`w:lvlJc="right"`), half of it when it is centered there.
+    /// there (`w:lvlJc="right"`), half of it when it is centered there. The label of a legacy
+    /// level starts at the start of the first line, and takes its alignment inside the room
+    /// before its text ([`Self::measure_label`]).
     fn label_shift(&mut self, label: &Label, run: &RunProps, props: &ParaProps) -> Length {
-        if label.align == LabelAlign::Left {
+        if label.align == LabelAlign::Left || matches!(label.suffix, Suffix::Legacy { .. }) {
             return Length::ZERO;
         }
         let mut label_props = self.mark_props(run, props);
@@ -2360,9 +2362,13 @@ impl Layout<'_> {
                 .props
                 .indent_first
                 .is_some_and(|first| first != Length::ZERO);
+            // The left indent lies the hanging indent after the start of the first line.
+            let opening = resolved.first_line_props().unwrap_or(&resolved.props);
+            let left_after_line_start = Length::ZERO - opening.indent_first.unwrap_or(Length::ZERO);
             self.measure_label(
                 label,
                 (label_mark, behind, right_to_left, has_first_indent),
+                left_after_line_start,
                 (&mut pieces, &mut features),
             );
         }
@@ -3304,13 +3310,16 @@ impl Layout<'_> {
     /// which only the level's own run properties underline, and the mark's bold and italic do
     /// not reach a label in a symbol font ([`symbol_label_style`]). The label of a paragraph
     /// that is right to left (`right_to_left`) is a right-to-left run
-    /// ([`Self::list_label_props`]).
+    /// ([`Self::list_label_props`]). The paragraph's left indent lies `left_after_line_start`
+    /// after the start of the first line.
     fn measure_label(
         &mut self,
         label: &Label,
         (mark, behind, right_to_left, has_first_indent): (&RunProps, Option<[u8; 3]>, bool, bool),
+        left_after_line_start: Length,
         (pieces, features): (&mut Vec<Piece>, &mut RunFeatures),
     ) {
+        let label_from = pieces.len();
         let mut props = self.list_label_props(label, mark, right_to_left);
         automatic_color(&mut props, (behind, self.story_text_color()));
         self.drawn_effects(&mut props);
@@ -3389,19 +3398,11 @@ impl Layout<'_> {
             }
             Suffix::Space => pieces.push(self.label_space_gap(&props)),
             Suffix::Nothing => {}
-            // The text starts the legacy indent after the start of the label, and at least
-            // the legacy space after its end, without a tab.
-            Suffix::Legacy { space, indent } => pieces.push(Piece::Object {
-                width: (indent - width).max(space),
-                height: Length::ZERO,
-                raised: Length::ZERO,
-                picture: None,
-                drawing: None,
-                underlined: false,
-                run_face: None,
-                joins_before: false,
-                label: true,
-            }),
+            Suffix::Legacy { space, indent } => place_legacy_label(
+                pieces,
+                (label_from, width, label.align),
+                (space, indent, left_after_line_start),
+            ),
         }
         if props.snap_to_grid.unwrap_or(true) {
             self.char_grid(pieces, &[]);
@@ -5499,6 +5500,45 @@ fn symbol_label_style(props: &mut RunProps, level: &RunProps) {
     }
     if level.italic.is_none() {
         props.italic = Some(false);
+    }
+}
+
+/// The empty pieces around the label of a legacy list level, whose pieces start at `label_from`
+/// of `pieces`, `width` wide with the alignment `align`, for the legacy space `space` and indent
+/// `indent` and the left indent `left_after_line_start` after the start of the first line. The
+/// text starts the legacy indent after the start of the first line, at least the legacy space
+/// after the label, and never before the left indent, without a tab. A label that ends there
+/// ends the legacy space before the text, and a centered one is centered between the start of
+/// the first line and the text.
+fn place_legacy_label(
+    pieces: &mut Vec<Piece>,
+    (label_from, width, align): (usize, Length, LabelAlign),
+    (space, indent, left_after_line_start): (Length, Length, Length),
+) {
+    let text = indent.max(width + space).max(left_after_line_start);
+    let before = match align {
+        LabelAlign::Left => Length::ZERO,
+        LabelAlign::Center => (text - width).div_toward_zero(2),
+        LabelAlign::Right => text - width - space,
+    };
+    if before > Length::ZERO {
+        pieces.insert(label_from, legacy_gap(before));
+    }
+    pieces.push(legacy_gap(text - width - before));
+}
+
+/// An empty piece of a label of a legacy list level, `width` wide, before or after its text.
+fn legacy_gap(width: Length) -> Piece {
+    Piece::Object {
+        width,
+        height: Length::ZERO,
+        raised: Length::ZERO,
+        picture: None,
+        drawing: None,
+        underlined: false,
+        run_face: None,
+        joins_before: false,
+        label: true,
     }
 }
 
