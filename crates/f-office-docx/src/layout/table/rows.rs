@@ -1798,6 +1798,18 @@ impl Layout<'_> {
         }
     }
 
+    /// The left and right x on the device grid of the text of `slot`'s upright cell: the dot of
+    /// its text edge, and the dot of the sum of that edge's parts and the width of its text as
+    /// one more part ([`Column::cell_dot_of`]). `None` outside an upright cell.
+    fn text_span(&self, slot: &Slot) -> Option<(Length, Length)> {
+        let mut column = slot.column(&self.context.quirks);
+        column.origin = self.column.origin;
+        Some((
+            column.cell_text_dot(&self.device)?,
+            column.cell_dot_of(&self.device, &[column.width])?,
+        ))
+    }
+
     /// Layout column for an upright table cell, keeping the enclosing page-column origin and
     /// recording the cell's inner horizontal border edges for paragraph shading clamps.
     fn cell_column(&self, slot: &Slot) -> Column {
@@ -2013,7 +2025,11 @@ impl Layout<'_> {
             return Vec::new();
         };
         let device = self.device;
-        let (left, right) = slot.line_fill(&self.context.quirks, |margin| device.snap(margin));
+        let (left, right) = slot.line_fill(
+            &self.context.quirks,
+            |margin| device.snap(margin),
+            || self.text_span(slot),
+        );
         let width = right - left;
         if width <= Length::ZERO {
             return Vec::new();

@@ -4,7 +4,7 @@
 use f_office_units::Length;
 
 use super::{Device, FixedPlace, LineRounding, fixed_points};
-use crate::quirks::{LeftTableHalves, TableEdgeHalves, TableLines};
+use crate::quirks::{LeftTableFills, LeftTableHalves, TableEdgeHalves, TableLines};
 
 impl Device {
     /// The outer edge of a centered table in fixed-point points, under
@@ -147,6 +147,19 @@ impl Device {
             LeftTableHalves::Up => None,
             // quirk: LeftTableHalves::AwayFromEdge (src/quirks.rs)
             LeftTableHalves::AwayFromEdge => Some(edge),
+        }
+    }
+
+    /// The exact edge `edge` of the text column of a left-aligned table in the flow of the
+    /// page, as the first of the parts in fixed-point points whose sum gives the ends of its
+    /// fills under `LeftTableFills::FixedPointParts`. `None` under `LeftTableFills::LineCenters`,
+    /// where the fills end from the places from which the table's lines are centered.
+    #[must_use]
+    pub fn left_table_fill_edge(self, edge: Length) -> Option<Length> {
+        match self.quirks.left_table_fills {
+            LeftTableFills::LineCenters => None,
+            // quirk: LeftTableFills::FixedPointParts (src/quirks.rs)
+            LeftTableFills::FixedPointParts => Some(edge),
         }
     }
 

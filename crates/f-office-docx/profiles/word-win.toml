@@ -643,6 +643,13 @@ value = "FixedPoint"
 [quirks.LeftTableHalves]
 value = "AwayFromEdge"
 
+# The fills of a left-aligned table in the flow of a column end at sums of parts in fixed-point
+# points from the column's exact edge: a cell's fill from the edge, its left grid line's distance
+# and half its own left line's width in whole twips, to that sum plus the fill's width; the fill
+# over a text line from the dot of the cell's text edge to that edge plus the width of its text.
+[quirks.LeftTableFills]
+value = "FixedPointParts"
+
 # The text of a centered table's cells before mode 15 starts from the table's place with the
 # half twip of an odd free width dropped toward the left, and then rounds to the device as in
 # any cell. In mode 15 the text keeps the exact place.

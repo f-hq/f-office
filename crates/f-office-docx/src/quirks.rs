@@ -1805,6 +1805,36 @@ pub enum LeftTableHalves {
 }
 quirk!(LeftTableHalves: Up, AwayFromEdge);
 
+/// Where the fills of a left-aligned table whose cells run from left to right, in the flow of
+/// the page's text column and without cell spacing, end across on the device grid where the
+/// target fills a cell inside its lines ([`CellFillSides::InsideLines`]): the fill of each cell,
+/// and the fill over each of its text lines ([`CellLineFills::EachLine`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftTableFills {
+    /// From the places from which the lines on the cell's grid lines are centered: a cell
+    /// fill's end half the width of the cell's own line on that side, cut to whole twips,
+    /// inside such a place and rounded as that line's center is, and a text line's fill the
+    /// cell's margin on whole dots inside the place itself.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    LineCenters,
+    /// From the exact edge of the text column, summed in parts in fixed-point points as the
+    /// text edge of a cell is: a cell fill's left end is the sum of the column edge, the cell's
+    /// left grid line's distance from it with what the table's grid shift gains in whole twips,
+    /// and half the width of the cell's own left line cut to whole twips, and its right end
+    /// adds the fill's width, the cell's width less both such halves, as one more part; a text
+    /// line's fill starts at the dot of the cell's text edge and ends at the sum of that edge's
+    /// parts and the width of the cell's text as one more part. In modes 15 and 14, at column
+    /// edges whose fixed-point points lie on and off their exact places, for lines of 0, 2, 4,
+    /// 6, 12 and 18 eighths of a point.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    FixedPointParts,
+}
+quirk!(LeftTableFills: LineCenters, FixedPointParts);
+
 /// Where the text of a centered table's cells starts before mode 15, where the text of its
 /// first cell and not the outer edge of its left border sits at its place, in a table whose
 /// cells run from left to right. A nested table takes the rules of mode 15.
@@ -11153,6 +11183,8 @@ pub struct Quirks {
     pub(crate) table_edge_halves: TableEdgeHalves,
     /// See [`LeftTableHalves`].
     pub(crate) left_table_halves: LeftTableHalves,
+    /// See [`LeftTableFills`].
+    pub(crate) left_table_fills: LeftTableFills,
     /// See [`CenteredTableTextBefore15`].
     pub(crate) centered_table_text_before_15: CenteredTableTextBefore15,
     /// See [`EdgeTableText`].
@@ -12164,6 +12196,7 @@ pub const NAMES: &[&str] = &[
     CenteredTableLinesBefore15::NAME,
     TableEdgeHalves::NAME,
     LeftTableHalves::NAME,
+    LeftTableFills::NAME,
     CenteredTableTextBefore15::NAME,
     EdgeTableText::NAME,
     TurnedLineRoom::NAME,
@@ -12723,6 +12756,7 @@ impl Quirks {
             centered_table_lines_before_15: one(variant)?,
             table_edge_halves: one(variant)?,
             left_table_halves: one(variant)?,
+            left_table_fills: one(variant)?,
             centered_table_text_before_15: one(variant)?,
             edge_table_text: one(variant)?,
             turned_line_room: one(variant)?,
@@ -13250,6 +13284,7 @@ impl Quirks {
             |quirks| chosen(quirks.centered_table_lines_before_15),
             |quirks| chosen(quirks.table_edge_halves),
             |quirks| chosen(quirks.left_table_halves),
+            |quirks| chosen(quirks.left_table_fills),
             |quirks| chosen(quirks.centered_table_text_before_15),
             |quirks| chosen(quirks.edge_table_text),
             |quirks| chosen(quirks.turned_line_room),

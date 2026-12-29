@@ -171,6 +171,9 @@ struct Slot<'t> {
     /// The dot that a line's center on exactly half a dot is rounded away from (see
     /// `TableGrid::halves_away_from`).
     halves_away_from: Option<Length>,
+    /// The exact edge of the text column from which the ends of the cell's fills are summed in
+    /// parts (see `TableGrid::fill_edge`).
+    fill_edge: Option<Length>,
     /// The side on which a vertical line an odd number of dots wide takes its extra dot (see
     /// `TableGrid::extra_dot`).
     extra_dot: shape::ExtraDot,
@@ -484,12 +487,23 @@ impl Slot<'_> {
     /// `snap` gives them, inside its fill with cell spacing; else inside its grid lines, or
     /// where the target fills inside the lines ([`decisions::fill_inside_lines`]), inside the
     /// places on the device grid from which its side lines are centered
-    /// ([`borders::SideLines::centers`]).
-    fn line_fill(&self, quirks: &Quirks, snap: impl Fn(Length) -> Length) -> (Length, Length) {
+    /// ([`borders::SideLines::centers`]). Where the target fills inside the lines of an upright
+    /// cell whose fills are summed from an exact column edge (`fill_edge`), they span the
+    /// cell's text on the device grid as `text` gives it.
+    fn line_fill(
+        &self,
+        quirks: &Quirks,
+        snap: impl Fn(Length) -> Length,
+        text: impl FnOnce() -> Option<(Length, Length)>,
+    ) -> (Length, Length) {
+        let summed = self.gaps.is_none() && self.fill_edge.is_some() && self.upright();
         let (left, right) = match self.gaps {
             Some(_) => self.fill(quirks),
-            None => decisions::fill_inside_lines(quirks, || self.sides.centers())
-                .unwrap_or((self.left, self.right)),
+            None => match decisions::fill_inside_lines(quirks, || summed.then(text).flatten()) {
+                Some(Some(ends)) => return ends,
+                Some(None) => self.sides.centers(),
+                None => (self.left, self.right),
+            },
         };
         (
             left + snap(self.margins.left),

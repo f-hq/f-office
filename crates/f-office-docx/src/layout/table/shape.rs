@@ -96,6 +96,11 @@ pub(super) struct TableGrid<'t> {
     /// whose center lies left of it on exactly half a dot takes the dot below. A center on
     /// exactly half a dot takes the dot above in every other case.
     pub(super) halves_away_from: Option<Length>,
+    /// For a left-aligned table whose cells run from left to right, in the flow of the page's
+    /// text column, on a target that sums the ends of its fills in parts
+    /// ([`crate::grid::Device::left_table_fill_edge`]), the exact left edge of that column: the
+    /// first part of the end of each cell's fill and of the fill over each of its text lines.
+    pub(super) fill_edge: Option<Length>,
     /// The side on which a vertical line an odd number of dots wide takes its extra dot: the
     /// right for a right-to-left table in the text at its leading edge on a target that lays
     /// its lines on the device grid as the mirror of a table from the left, else the left.
@@ -320,6 +325,7 @@ fn measure_grid<'t>(table: &'t Table, style: &TableStyle, context: &Context) -> 
         rounding: None,
         twip_rest: Length::ZERO,
         halves_away_from: None,
+        fill_edge: None,
         extra_dot: ExtraDot::Left,
         leading_left_dot_below: None,
         drawn_shift: Length::ZERO,
@@ -583,6 +589,7 @@ impl<'t> TableGrid<'t> {
             rounding: None,
             twip_rest: Length::ZERO,
             halves_away_from: None,
+            fill_edge: None,
             extra_dot: ExtraDot::Left,
             leading_left_dot_below: None,
             drawn_shift: Length::ZERO,
@@ -632,6 +639,7 @@ impl<'t> TableGrid<'t> {
         self.rounding = None;
         self.twip_rest = Length::ZERO;
         self.halves_away_from = None;
+        self.fill_edge = None;
         self.text_start = TextStart {
             rest: Length::ZERO,
             edge_aligned: rules.aligns_table_edge(),
@@ -652,6 +660,12 @@ impl<'t> TableGrid<'t> {
                     // A line's center on exactly half a dot left of the edge's dot takes the
                     // dot below where the target rounds it away from that dot.
                     self.halves_away_from = device.left_table_halves_edge(edge);
+                    // The ends of the fills of a table in the flow of a column that no cell
+                    // holds are sums of parts from the column's exact edge where the target
+                    // takes them so.
+                    if column.cell.is_none() && self.table.props.placement.is_none() {
+                        self.fill_edge = device.left_table_fill_edge(left);
+                    }
                 }
                 self.text_start.rest = self.whole_twip_border_text(rules);
             }
@@ -1417,6 +1431,7 @@ impl<'t> TableGrid<'t> {
                     rounding: self.rounding,
                     twip_rest: self.twip_rest,
                     halves_away_from: self.halves_away_from,
+                    fill_edge: self.fill_edge,
                     extra_dot: self.extra_dot,
                     leading_left_dot_below: self.leading_left_dot_below,
                     drawn_shift: self.drawn_shift,

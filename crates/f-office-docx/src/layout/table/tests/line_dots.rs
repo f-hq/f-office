@@ -1,14 +1,19 @@
 //! The dot from which a left-aligned table draws its vertical lines: the lines of a table with
 //! cell spacing (`SpacedLineOrigin`), the dot of a table nested in a cell (`NestedEdgeHalves`),
-//! the dot of a line on half a dot left of the column edge's dot (`LeftTableHalves`) and the dots
-//! of a right-to-left table nested in a cell (`NestedRightToLeftLineDots`).
+//! the dot of a line on half a dot left of the column edge's dot (`LeftTableHalves`), the ends
+//! of a left-aligned table's fills (`LeftTableFills`) and the dots of a right-to-left table
+//! nested in a cell (`NestedRightToLeftLineDots`).
+
+use f_office_paint::Item;
 
 use super::rects_600;
+use crate::grid::DOT;
 use crate::layout::testing::{NORMAL, p, pass_with, table, target_at};
 use crate::numbering::Numbering;
 use crate::quirks::{
-    LeftTableHalves, NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge,
-    SpacedLineOrigin, TableEdgeHalves, TableLines,
+    CellFillSides, CellLineFills, LeftTableFills, LeftTableHalves, LineStartHalves,
+    NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge, SpacedLineOrigin,
+    TableEdgeHalves, TableLines,
 };
 
 /// A single line of `eighths` eighths of a point.
@@ -130,6 +135,74 @@ fn rounds_a_left_table_s_line_on_half_a_dot_away_from_its_edge_where_the_quirk_s
         left_lines(&indented(-437), LeftTableHalves::AwayFromEdge),
         left_lines(&indented(-437), LeftTableHalves::Up)
     );
+}
+
+/// The fills of the first page of `body` in mode 15 at 600 dots per inch, with Word for
+/// Windows' lines and fills of a left-aligned table and the variant `fills` of the ends of its
+/// fills: the left and right x of each, in dots, the cell's own fill first and then the fill
+/// over each of its text lines.
+fn left_fills(body: &str, fills: LeftTableFills) -> Vec<(i64, i64)> {
+    let target = target_at(600, |configuration| {
+        configuration
+            .with_variant(TableLines::RoundsCenters)
+            .with_variant(TableEdgeHalves::FixedPoint)
+            .with_variant(LeftTableHalves::AwayFromEdge)
+            .with_variant(LineStartHalves::FixedPoint)
+            .with_variant(CellFillSides::InsideLines)
+            .with_variant(CellLineFills::EachLine)
+            .with_variant(fills)
+    });
+    let list = pass_with(body, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+    let unit = DOT / 2;
+    list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color.b == 0x79 => {
+                Some((r.x.units() / unit, (r.x.units() + r.width.units()) / unit))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A left-aligned table at the indent `indent` twips, with lines of one point and two columns
+/// of `first` and 2,400 twips whose first cell is filled, on a page with a left margin of 1,440
+/// twips.
+fn filled(indent: i64, first: i64) -> String {
+    let props = format!(r#"<w:tblInd w:w="{indent}" w:type="dxa"/>{}"#, borders());
+    let shading = r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="1F4E79"/></w:tcPr>"#;
+    let cell = format!("{shading}{}", p("a"));
+    table(&props, &[first, 2400], &[("", &[&cell, &p("b")])]) + &section(1440)
+}
+
+#[test]
+fn sums_the_ends_of_a_left_table_s_fills_in_parts_where_the_quirk_says() {
+    // In mode 15 the left grid line lies half its line, 10 twips, right of the indent, and the
+    // cell's fill ends that half inside it. At an indent of -2 twips its left end lies 18 twips
+    // right of the margin, on dot 607.5: the parts 1,440, 8 and 10 twips round by 0, -0.4 and 0
+    // of a unit of 1/65,536 pt, so their sum takes dot 607, where the place from the line's
+    // center takes the dot above. The fill over the text line starts at the cell's text edge,
+    // the cell margin of 108 twips past the grid line, and both variants give it 648.33's dot.
+    let parts = left_fills(&filled(-2, 1200), LeftTableFills::FixedPointParts);
+    let centers = left_fills(&filled(-2, 1200), LeftTableFills::LineCenters);
+    assert_eq!(parts, [(607, 1099), (648, 1058)]);
+    assert_eq!(centers, [(608, 1099), (648, 1058)]);
+    // At an indent of -4 twips the text line's fill starts on dot 647.5 and ends 984 twips, the
+    // cell's width less both margins, further right, on dot 1,057.5. Its parts (1,440, 6, 10
+    // and 98 twips, then 984) round by -0.2 and -0.4 of a unit in sum, so both ends take the
+    // dot below, where the margins on whole dots inside the lines' centers take the dots above.
+    let parts = left_fills(&filled(-4, 1200), LeftTableFills::FixedPointParts);
+    let centers = left_fills(&filled(-4, 1200), LeftTableFills::LineCenters);
+    assert_eq!(parts, [(607, 1098), (647, 1057)]);
+    assert_eq!(centers, [(607, 1098), (648, 1058)]);
+    // At an indent of -8 twips with a first column of 1,202 twips, the cell's fill ends 2,634
+    // twips right of the page's edge, on dot 1,097.5. It is the fill's left end plus its width,
+    // the cell's width less both insets: the parts 1,440, 2, 10 and 1,182 twips round by 0,
+    // +0.4, 0 and +0.4 of a unit, so the end takes the dot above. The grid line's distance and
+    // the inset back from it, 1,204 and -10 twips, would round by -0.2 and take the dot below.
+    let parts = left_fills(&filled(-8, 1202), LeftTableFills::FixedPointParts);
+    assert_eq!(parts, [(605, 1098), (646, 1057)]);
 }
 
 /// A table of one cell of 6,000 twips without lines, whose left margin is `margin` twips and

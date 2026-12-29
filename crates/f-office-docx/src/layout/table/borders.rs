@@ -3110,7 +3110,12 @@ impl SideLines {
     /// which a line on that grid line is centered under `TableLines::RoundsCenters`
     /// ([`line_place`]), moved toward the cell's inside by half the width of the cell's own
     /// border on that side rounded down to whole twips (none without a border of its own), and
-    /// rounded to the device grid as that line's center is ([`center_dot`]).
+    /// rounded to the device grid as that line's center is ([`center_dot`]). In a table whose
+    /// slot has an exact column edge for its fills (`slot.fill_edge`), the left end is the dot
+    /// of the sum of that edge, the left grid line's distance from it with the twips that the
+    /// table's grid shift gains and the left half width, each a part of its own
+    /// ([`Device::parts_dot`]), and the right end the dot of the same parts and the fill's
+    /// width, the cell's width less both half widths, as one more part.
     pub(super) fn of(device: &Device, slot: &Slot) -> Self {
         let side = |border: Option<Border>, x, extra_dot| {
             border.map_or_else(
@@ -3126,7 +3131,26 @@ impl SideLines {
                 .div_toward_zero(2)
                 .down_to_whole(Length::UNITS_PER_TWIP)
         };
-        let fill_end = |x, inset| center_dot(device, slot, line_place(slot, x) + inset);
+        let center = |x| center_dot(device, slot, line_place(slot, x));
+        let (left_inset, right_inset) =
+            (inset(slot.own_borders.left), inset(slot.own_borders.right));
+        let fill = match slot.fill_edge {
+            // The column's exact edge, the left grid line's distance from it in whole twips and
+            // the inset, each a part of its own; the right end adds the fill's width, the cell's
+            // width less both insets, as one more part.
+            Some(edge) => {
+                let start = [edge, slot.left + slot.twip_rest - edge, left_inset];
+                let width = slot.right - slot.left - left_inset - right_inset;
+                (
+                    device.parts_dot(start),
+                    device.parts_dot(start.into_iter().chain([width])),
+                )
+            }
+            None => (
+                center_dot(device, slot, line_place(slot, slot.left) + left_inset),
+                center_dot(device, slot, line_place(slot, slot.right) - right_inset),
+            ),
+        };
         Self {
             left,
             right,
@@ -3134,14 +3158,8 @@ impl SideLines {
             right_band,
             left_shadow,
             right_shadow,
-            fill: (
-                fill_end(slot.left, inset(slot.own_borders.left)),
-                fill_end(slot.right, -inset(slot.own_borders.right)),
-            ),
-            centers: (
-                fill_end(slot.left, Length::ZERO),
-                fill_end(slot.right, Length::ZERO),
-            ),
+            fill,
+            centers: (center(slot.left), center(slot.right)),
         }
     }
 

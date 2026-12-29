@@ -750,6 +750,7 @@ pub(super) fn intrinsic_table_bounds(
         rounding: None,
         twip_rest: Length::ZERO,
         halves_away_from: None,
+        fill_edge: None,
         extra_dot: super::shape::ExtraDot::Left,
         leading_left_dot_below: None,
         drawn_shift: Length::ZERO,
