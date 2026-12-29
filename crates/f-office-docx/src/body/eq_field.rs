@@ -2,11 +2,12 @@
 //!
 //! Word renders `EQ` fields directly from their instruction runs (ignoring any stored result
 //! after a field separator) and preserves each character's own `<w:rPr>` run properties across
-//! `<w:instrText>` splits.
+//! `<w:instrText>` splits. A field with the formatting switch `\* jc` and a number is a phonetic
+//! guide, which Word draws as a `w:ruby`.
 
 use f_office_units::Length;
 
-use super::{Content, OverstrikeAlign, OverstrikeMark, Run};
+use super::{Content, OverstrikeAlign, OverstrikeMark, RubyAlign, RubyMark, Run};
 use crate::props::RunProps;
 
 /// Default vertical shift in points when `\s\up` or `\s\do` omits its numeric argument.
@@ -74,6 +75,36 @@ pub(super) fn parse_eq_runs(chunks: &[StyledChunk]) -> Option<Vec<Run>> {
     parser.parse_body(chunks)
 }
 
+/// The alignments of a phonetic guide by the number of its switch `jc`, from 0.
+const GUIDE_ALIGNS: &[RubyAlign] = &[
+    RubyAlign::Center,
+    RubyAlign::DistributeLetter,
+    RubyAlign::DistributeSpace,
+    RubyAlign::Left,
+    RubyAlign::Right,
+];
+
+/// What the formatting switches (`\*`) of an `EQ` field say of a phonetic guide.
+#[derive(Clone, Copy, Debug, Default)]
+struct GuideFormat {
+    /// How the guide text lies over its base text (`jc` and a number). A field without it is
+    /// no phonetic guide.
+    align: Option<RubyAlign>,
+    /// The size of the guide text in half points (`hps` and a number).
+    size: Option<i64>,
+}
+
+impl GuideFormat {
+    /// Takes in one switch's argument; an argument that says neither changes nothing.
+    fn take(&mut self, argument: &str) {
+        let number = |name: &str| argument.strip_prefix(name)?.parse::<usize>().ok();
+        let align = number("jc").and_then(|align| GUIDE_ALIGNS.get(align));
+        self.align = align.copied().or(self.align);
+        let size = number("hps").and_then(|size| i64::try_from(size).ok());
+        self.size = size.filter(|size| *size > 0).or(self.size);
+    }
+}
+
 struct Parser<'a> {
     stream: &'a [(char, usize)],
     pos: usize,
@@ -83,8 +114,15 @@ impl Parser<'_> {
     fn parse_body(&mut self, chunks: &[StyledChunk]) -> Option<Vec<Run>> {
         let mut runs = Vec::new();
         let mut has_switch = false;
+        let mut format = GuideFormat::default();
         while !self.at_end() {
-            if self.peek_char() == Some('\\') {
+            if let Some(argument) = self.eat_format_switch()? {
+                format.take(&argument);
+                self.skip_ws();
+            } else if let Some(guide) = self.eat_guide(chunks, format) {
+                runs.extend(guide);
+                has_switch = true;
+            } else if self.peek_char() == Some('\\') {
                 self.parse_switch(chunks, Length::ZERO, true, &mut runs)?;
                 has_switch = true;
             } else {
@@ -93,6 +131,85 @@ impl Parser<'_> {
             }
         }
         has_switch.then_some(runs)
+    }
+
+    /// Consumes a general formatting switch (`\*`) if one stands at `self.pos`, and gives its
+    /// argument, a word or a text in quotation marks. `None` for a switch without an argument.
+    #[expect(clippy::option_option, reason = "no switch and a broken switch differ")]
+    fn eat_format_switch(&mut self) -> Option<Option<String>> {
+        let next = self.stream.get(self.pos + 1).map(|(ch, _)| *ch);
+        if self.peek_char() != Some('\\') || next != Some('*') {
+            return Some(None);
+        }
+        self.pos += 2;
+        self.skip_ws();
+        let quoted = self.eat_char('"');
+        let mut argument = String::new();
+        while let Some(ch) = self.peek_char() {
+            let ends = if quoted {
+                ch == '"'
+            } else {
+                ch.is_whitespace() || ch == '\\'
+            };
+            if ends {
+                break;
+            }
+            argument.push(ch);
+            self.pos += 1;
+        }
+        let read = !argument.is_empty() && (!quoted || self.eat_char('"'));
+        read.then_some(Some(argument))
+    }
+
+    /// Consumes a phonetic guide, `\o` over the raised guide text and the base text, where
+    /// `format` names its alignment, and gives the runs of a `w:ruby` of the same texts, which
+    /// Word draws alike. `None`, with nothing consumed, for a field of another shape.
+    fn eat_guide(&mut self, chunks: &[StyledChunk], format: GuideFormat) -> Option<Vec<Run>> {
+        let align = format.align?;
+        let start = self.pos;
+        let texts = self.guide_texts(chunks);
+        let Some((guide, base)) = texts else {
+            self.pos = start;
+            return None;
+        };
+        let mark = |mark| mark_run(Content::Ruby(mark));
+        let mut runs = vec![mark(RubyMark::Start(align))];
+        runs.extend(base);
+        runs.push(mark(RubyMark::Guide));
+        runs.extend(guide.into_iter().map(|mut run| {
+            run.props.ignore_spacing_and_fit();
+            if format.size.is_some() {
+                run.props.size = format.size;
+                run.props.size_cs = format.size;
+            }
+            run
+        }));
+        runs.push(mark(RubyMark::End));
+        Some(runs)
+    }
+
+    /// The runs of the guide text, raised, and of the base text of a phonetic guide:
+    /// `\o(\s\up N(guide),base)`, whose own alignment switch Word leaves out.
+    fn guide_texts(&mut self, chunks: &[StyledChunk]) -> Option<(Vec<Run>, Vec<Run>)> {
+        if !(self.eat_char('\\') && self.eat_keyword_ci("o")) {
+            return None;
+        }
+        self.parse_overstrike_aligns()?;
+        if !(self.eat_char('(') && self.eat_char('\\') && self.eat_keyword_ci("s")) {
+            return None;
+        }
+        let raise = self.parse_shift_switches()?;
+        let mut guide = Vec::new();
+        self.parse_argument(chunks, Length::ZERO, false, &mut guide)?;
+        if !(self.eat_char(')') && self.eat_char(',')) {
+            return None;
+        }
+        for run in &mut guide {
+            run.props.ruby_raise = Some(raise);
+        }
+        let mut base = Vec::new();
+        self.parse_argument(chunks, Length::ZERO, true, &mut base)?;
+        self.eat_char(')').then_some((guide, base))
     }
 
     fn take_plain_until_backslash(&mut self) -> Vec<(char, usize)> {
@@ -178,15 +295,7 @@ impl Parser<'_> {
         shift: Length,
         runs: &mut Vec<Run>,
     ) -> Option<()> {
-        let mut align = OverstrikeAlign::Center;
-        loop {
-            self.skip_ws();
-            if self.peek_char() != Some('\\') {
-                break;
-            }
-            self.pos += 1;
-            align = self.parse_overstrike_align()?;
-        }
+        let align = self.parse_overstrike_aligns()?;
         if !self.eat_char('(') {
             return None;
         }
@@ -210,6 +319,19 @@ impl Parser<'_> {
         Some(())
     }
 
+    /// Parses the alignment switches before the arguments of `\o`: the last one holds, and an
+    /// overstrike without one is centered.
+    fn parse_overstrike_aligns(&mut self) -> Option<OverstrikeAlign> {
+        let mut align = OverstrikeAlign::Center;
+        loop {
+            self.skip_ws();
+            if !self.eat_char('\\') {
+                return Some(align);
+            }
+            align = self.parse_overstrike_align()?;
+        }
+    }
+
     fn parse_overstrike_align(&mut self) -> Option<OverstrikeAlign> {
         if self.eat_keyword_ci("ac") {
             Some(OverstrikeAlign::Center)
@@ -230,14 +352,20 @@ impl Parser<'_> {
         base_shift: Length,
         runs: &mut Vec<Run>,
     ) -> Option<()> {
-        let mut delta = Length::ZERO;
-        let mut any = false;
+        let total = base_shift.checked_add(self.parse_shift_switches()?)?;
+        self.parse_argument(chunks, total, false, runs)?;
+        self.eat_char(')').then_some(())
+    }
+
+    /// Parses the `\up` and `\do` switches of `\s` and the bracket that opens its argument, and
+    /// gives how far they raise it. `None` without a switch.
+    fn parse_shift_switches(&mut self) -> Option<Length> {
+        let mut delta = None;
         loop {
             self.skip_ws();
-            if self.peek_char() != Some('\\') {
+            if !self.eat_char('\\') {
                 break;
             }
-            self.pos += 1;
             let sign = if self.eat_keyword_ci("up") {
                 1
             } else if self.eat_keyword_ci("do") {
@@ -252,15 +380,9 @@ impl Parser<'_> {
                 .checked_mul(Length::UNITS_PER_POINT)?;
             // Multiple `\up`/`\do` switches on one `\s` replace the previous shift rather than
             // summing (verified on Word for Windows).
-            delta = Length::from_units(units);
-            any = true;
+            delta = Some(Length::from_units(units));
         }
-        if !any || !self.eat_char('(') {
-            return None;
-        }
-        let total = base_shift.checked_add(delta)?;
-        self.parse_argument(chunks, total, false, runs)?;
-        self.eat_char(')').then_some(())
+        delta.filter(|_| self.eat_char('('))
     }
 
     /// Parses an optional signed whole-point shift amount, defaulting to
@@ -398,6 +520,68 @@ mod tests {
             style: None,
             props,
         }
+    }
+
+    /// The runs of the field `code` and its guide text `れいわ` over `令和`.
+    fn guide(code: &str) -> Option<Vec<Run>> {
+        parse_eq_runs(&[
+            chunk(code, Some(21), None),
+            chunk("れいわ", Some(14), None),
+            chunk("),令和)", Some(21), None),
+        ])
+    }
+
+    #[test]
+    fn reads_a_field_that_names_a_guide_alignment_as_a_ruby() {
+        let runs = guide(r#"EQ \* jc2 \* "Font:游明朝" \* hps10 \o\ad(\s\up 9("#).unwrap();
+        let contents: Vec<_> = runs.iter().flat_map(|run| &run.content).collect();
+        assert_eq!(
+            contents,
+            [
+                &Content::Ruby(RubyMark::Start(RubyAlign::DistributeSpace)),
+                &Content::Text("令和".to_owned()),
+                &Content::Ruby(RubyMark::Guide),
+                &Content::Text("れいわ".to_owned()),
+                &Content::Ruby(RubyMark::End),
+            ]
+        );
+        let (base, text) = (&runs[1].props, &runs[3].props);
+        assert_eq!((base.size, base.ruby_raise), (Some(21), None));
+        assert_eq!((text.size, text.ruby_raise), (Some(10), Some(pt(9))));
+        assert_eq!(text.position, None);
+    }
+
+    #[test]
+    fn takes_each_guide_alignment_and_the_own_size_without_one() {
+        let aligns = [
+            RubyAlign::Center,
+            RubyAlign::DistributeLetter,
+            RubyAlign::DistributeSpace,
+            RubyAlign::Left,
+            RubyAlign::Right,
+        ];
+        for (number, align) in aligns.into_iter().enumerate() {
+            let runs = guide(&format!(r"EQ \* jc{number} \o\al(\s\up 9(")).unwrap();
+            assert_eq!(
+                runs[0].content,
+                [Content::Ruby(RubyMark::Start(align))],
+                "{number}"
+            );
+            assert_eq!(runs[3].props.size, Some(14));
+        }
+    }
+
+    #[test]
+    fn overstrikes_a_field_without_a_guide_alignment_or_of_another_shape() {
+        let plain = guide(r"EQ \o\ad(\s\up 9(").unwrap();
+        assert_eq!(guide(r"EQ \* hps10 \o\ad(\s\up 9("), Some(plain));
+        let three = [chunk(r"EQ \* jc2 \o\ad(\s\up 9(あ),い,う)", Some(21), None)];
+        let runs = parse_eq_runs(&three).unwrap();
+        let start = Content::Overstrike(OverstrikeMark::Start(OverstrikeAlign::Distribute));
+        assert_eq!(runs[0].content, [start]);
+        // A switch without its argument breaks the field.
+        assert_eq!(guide(r#"EQ \* "Font \o\ad(\s\up 9("#), None);
+        assert_eq!(guide(r"EQ \* \o\ad(\s\up 9("), None);
     }
 
     #[test]
