@@ -881,8 +881,9 @@ impl Layout<'_> {
     }
 
     /// The [`crate::grid::GlyphExtra`] carried by `glyph` at `index` of `line` with justified
-    /// share `stretch`, keeping any justified East Asian auto-space adjustment summed into
-    /// `spacing` alongside `glyph.auto_space`.
+    /// share `stretch`, keeping any East Asian auto-space and its justified adjustment summed with
+    /// the glyph's justified share when the line adjusts that gap (or keeping `glyph.auto_space`
+    /// in `spacing` when the line leaves the gap unadjusted).
     fn glyph_extra(
         &self,
         line: &Line,
@@ -890,17 +891,27 @@ impl Layout<'_> {
         (glyph, index, stretch): (&crate::text::Glyph, usize, Length),
     ) -> crate::grid::GlyphExtra {
         let auto_delta = origin.auto_space.before(line, index + 1);
+        let gap_extra = stretch - auto_delta;
+        let (share, auto_as_spacing) = if glyph.auto_space != Length::ZERO
+            && (gap_extra != Length::ZERO || auto_delta != Length::ZERO)
+        {
+            (stretch + glyph.auto_space, Length::ZERO)
+        } else {
+            (gap_extra, glyph.auto_space + auto_delta)
+        };
         let (spacing, doubled_cell) =
             if glyph.run_spacing != Length::ZERO && glyph.spacing == glyph.run_spacing * 2 {
                 (
-                    self.shaper.kerning_on_its_own(glyph) + glyph.auto_space + auto_delta,
+                    self.shaper.kerning_on_its_own(glyph) + auto_as_spacing,
                     glyph.run_spacing,
                 )
             } else {
-                (self.steps_extra(glyph) + auto_delta, Length::ZERO)
+                (
+                    glyph.spacing + self.shaper.kerning_on_its_own(glyph) + auto_as_spacing,
+                    Length::ZERO,
+                )
             };
-        let extra = crate::grid::GlyphExtra::of(stretch - auto_delta, spacing)
-            .with_doubled_cell(doubled_cell);
+        let extra = crate::grid::GlyphExtra::of(share, spacing).with_doubled_cell(doubled_cell);
         let doubled_pitch = glyph.grid_pitch != Length::ZERO
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
             && !glyph.punctuation_half.is_shortened()
@@ -8579,6 +8590,107 @@ mod tests {
                 (adv * 4 + auto + shrink * 2 + auto_delta, Length::ZERO),
             ]
         );
+    }
+
+    #[test]
+    fn glyph_extra_rounds_adjusted_auto_space_with_gap_share() {
+        use crate::body::Body;
+        use crate::grid::{Device, GlyphExtra};
+        use crate::layout::line::Origin;
+        use crate::layout::line::shift::AutoSpaceSpread;
+        use crate::layout::testing::{
+            Fake, NORMAL, base_context, on_base_with, parse, sections_of,
+        };
+        use crate::layout::{Context, Layout, Stories};
+        use crate::lines::{Line, Piece, Placed};
+        use crate::ns::W;
+        use crate::quirks::DeviceAdvance;
+        use crate::reader::PartReader;
+        use crate::styles::{FontTable, Settings, Styles, Theme};
+        use crate::text::{FaceIndex, Shaper, ShaperSettings};
+
+        let (_, quirks) = on_base_with(|p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn));
+        let device =
+            Device::per_inch_with(600, |p| p.with_variant(DeviceAdvance::ExtrasOnTheirOwn));
+        let styles_doc = parse(&format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+        ));
+        let styles = Styles::read(
+            &mut PartReader::new(&styles_doc),
+            styles_doc.root().unwrap(),
+        );
+        let settings = Settings::default();
+        let (theme, table) = (Theme::default(), FontTable::default());
+        let shaper_settings = ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let body = Body::default();
+        let sections = sections_of(&body, &Stories::default());
+        let context = Context {
+            device,
+            quirks,
+            ..base_context(&styles, &settings)
+        };
+        let stories = context.for_stories();
+        let layout = Layout::new(
+            (&context, &stories),
+            &sections,
+            Shaper::new(&Fake, &theme, &table, &shaper_settings),
+        );
+        let check = |auto: Length, auto_delta: Length, gap_extra: Length| {
+            let mut g = crate::text::Glyph::plain(FaceIndex::nth(0), '于');
+            g.auto_space = auto;
+            g.trailing_auto_space = auto;
+            let line = Line {
+                placed: vec![
+                    Placed {
+                        piece: Piece::Glyph(g),
+                        x: Length::ZERO,
+                        advance: Length::from_points(16).unwrap() + auto,
+                        leader: None,
+                        tab: None,
+                    },
+                    Placed {
+                        piece: Piece::Glyph(crate::text::Glyph::plain(FaceIndex::nth(0), '2')),
+                        x: Length::from_points(16).unwrap() + auto,
+                        advance: Length::from_points(8).unwrap(),
+                        leader: None,
+                        tab: None,
+                    },
+                ],
+                ..Line::default()
+            };
+            let origin = Origin {
+                auto_space: AutoSpaceSpread::new(auto_delta, auto),
+                ..test_origin()
+            };
+            let extra = layout.glyph_extra(&line, &origin, (&g, 0, auto_delta + gap_extra));
+            let mut steps = crate::grid::EdgeSteps::default();
+            steps.after_extra(extra);
+            (
+                extra,
+                device.count(steps.pending_extra(&device), crate::grid::Rounding::HalfUp),
+            )
+        };
+
+        let auto16 = Length::from_units(101_600);
+        let auto14 = Length::from_units(88_900);
+        let cases = [
+            // 16 pt auto_space + auto_delta = 203_200 half-EMUs (66.6667 dots at 600 dpi).
+            (auto16, auto16, 2_540, 205_740, 0, 68),
+            (auto16, auto16, 2_487, 205_687, 0, 67),
+            // 14 pt auto_space + auto_delta = 177_800 half-EMUs (58.3333 dots); adding 0.25 dot
+            // (762 half-EMUs < 0.5 dot) crosses 58.5 dots and rounds up to 59 dots, not 58 + 0.
+            (auto14, auto14, 762, 178_562, 0, 59),
+            // Unadjusted gap keeps glyph.auto_space in spacing.
+            (auto16, Length::ZERO, 0, 0, auto16.units(), 33),
+        ];
+        for (auto, auto_delta, gap, share, spacing, dots) in cases {
+            let (extra, got_dots) = check(auto, auto_delta, Length::from_units(gap));
+            assert_eq!(
+                extra,
+                GlyphExtra::of(Length::from_units(share), Length::from_units(spacing))
+            );
+            assert_eq!(got_dots, dots);
+        }
     }
 
     #[test]
