@@ -2949,7 +2949,7 @@ impl Layout<'_> {
                     && self
                         .shaper
                         .names_east_asian_default(self.styles.default_run())
-                    && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
+                    && !self.is_korean_document()
                 {
                     crate::lines::DashBreak::HyphenAndEnDash
                 } else {

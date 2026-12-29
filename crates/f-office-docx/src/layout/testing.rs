@@ -886,7 +886,7 @@ pub(super) fn pass_with_settings(
 /// lays it out in a pass that shows what an earlier pass found, so that the passes of a test
 /// keep the paragraph IDs of one reading, as the library's passes do. The document's settings
 /// are those of the mode, as `change` changes them.
-fn in_passes(
+pub(super) fn in_passes(
     (body, (styles, mode), header): (&str, (&str, Option<u32>), Option<&str>),
     numbering: Numbering,
     (device, quirks): (crate::grid::Device, crate::quirks::Quirks),

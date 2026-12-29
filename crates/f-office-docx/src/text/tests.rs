@@ -10196,31 +10196,41 @@ fn lacks_punctuation_half_gates_curly_quotes_and_script_brackets() {
     let em = Length::from_points(12).unwrap();
     let narrow = Length::from_points(5).unwrap();
     let (ea, hi) = (FontSide::EastAsian, FontSide::HighAnsi);
-    let (cn, ja, tw) = (
-        Some(EastAsianScript::Simplified),
-        Some(EastAsianScript::Japanese),
-        Some(EastAsianScript::Traditional),
-    );
+    let cn = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
+    let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+    let tw = Some(EastAsianLanguage::Script(EastAsianScript::Traditional));
     let non_ea = Some(EastAsianLanguage::NonEastAsian);
     let cases = [
-        ('‘', ea, em, None, cn, false),
-        ('’', ea, em, None, ja, false),
-        ('“', ea, em, None, tw, true),
-        ('”', ea, em, non_ea, None, true),
-        ('“', hi, em, None, cn, true),
-        ('”', ea, narrow, None, cn, true),
-        ('〖', ea, em, None, cn, false),
-        ('〗', ea, em, None, ja, true),
-        ('〗', ea, em, None, tw, true),
-        ('〝', ea, em, None, tw, false),
-        ('〞', ea, em, None, cn, true),
-        ('〞', ea, em, None, ja, true),
+        ('‘', ea, em, cn, false),
+        ('’', ea, em, ja, false),
+        ('“', ea, em, tw, true),
+        ('”', ea, em, non_ea, true),
+        ('“', ea, em, None, true),
+        ('“', hi, em, cn, true),
+        ('”', ea, narrow, cn, true),
+        ('〖', ea, em, cn, false),
+        ('〗', ea, em, ja, true),
+        ('〗', ea, em, tw, true),
+        ('〖', ea, em, None, true),
+        ('〝', ea, em, tw, false),
+        ('〞', ea, em, cn, true),
+        ('〞', ea, em, ja, true),
+        ('〝', ea, em, None, true),
+        ('・', ea, em, ja, false),
+        ('・', ea, em, cn, true),
+        ('・', ea, em, None, true),
+        ('、', ea, em, ja, false),
+        ('、', ea, em, non_ea, true),
+        ('、', ea, em, None, true),
+        ('。', ea, em, None, true),
+        ('（', ea, em, None, false),
+        ('「', ea, em, None, false),
     ];
-    for (ch, side, adv, lang, script, want) in cases {
+    for (ch, side, adv, lang, want) in cases {
         assert_eq!(
-            lacks_punctuation_half((ch, side, adv), lang, script, em),
+            lacks_punctuation_half((ch, side, adv), lang, em),
             want,
-            "{ch:?} {side:?} {script:?}"
+            "{ch:?} {side:?} {lang:?}"
         );
     }
 }

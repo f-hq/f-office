@@ -538,13 +538,12 @@ impl Layout<'_> {
             .text_piece_length(shaded_or_bordered)
     }
 
-    /// The East Asian script governing punctuation compression and mark sides: the document's
-    /// East Asian theme language, or the document default run's East Asian language when the
-    /// theme language is absent.
+    /// The East Asian script governing punctuation compression and mark sides: the document
+    /// default run's East Asian language (`w:docDefaults/w:rPrDefault/w:rPr/w:lang/@w:eastAsia`).
+    /// `w:themeFontLang/@w:eastAsia` alone does not supply a punctuation language when
+    /// `w:lang/@w:eastAsia` is absent.
     pub(super) fn east_asian_punctuation_script(&self) -> Option<EastAsianScript> {
-        self.settings
-            .east_asian_script
-            .or(self.styles.default_run().east_asian_script())
+        self.styles.default_run().east_asian_script()
     }
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
@@ -561,6 +560,14 @@ impl Layout<'_> {
         ) && self.justifies_east_asian()
     }
 
+    /// Whether the document's East Asian language (theme or default run) is Korean.
+    pub(super) fn is_korean_document(&self) -> bool {
+        self.settings
+            .east_asian_script
+            .or(self.styles.default_run().east_asian_script())
+            == Some(EastAsianScript::Korean)
+    }
+
     /// Whether a justified line of this document shrinks its East Asian automatic spaces so that
     /// it takes one more word while its punctuation marks keep their width: its marks do not
     /// shrink ([`Self::compresses_punctuation`]), the target shrinks the automatic spaces alone in
@@ -570,7 +577,7 @@ impl Layout<'_> {
         !self.compresses_punctuation()
             && decisions::shrinks_auto_space_alone(&self.context.quirks, self.settings.mode_rules)
             && self.justifies_east_asian()
-            && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
+            && !self.is_korean_document()
     }
 
     /// Whether the document's justified lines spread their room over the gaps between

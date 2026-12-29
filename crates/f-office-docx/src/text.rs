@@ -3722,9 +3722,7 @@ impl<'a> Shaper<'a> {
             reflection: None,
             relief: None,
             kerned: kerned(props),
-            east_asian_script: props
-                .east_asian_script()
-                .or(self.settings.east_asian_script),
+            east_asian_script: props.east_asian_script(),
             ligatures: self.open_type_steps(props),
             scale: props.scale,
             border: face::RunBorder::None,
@@ -4505,7 +4503,6 @@ impl<'a> Shaper<'a> {
             return lacks_punctuation_half(
                 (glyph.ch, side, glyph.advance),
                 east_asian_language,
-                self.settings.east_asian_script,
                 Length::ZERO,
             );
         };
@@ -4521,7 +4518,6 @@ impl<'a> Shaper<'a> {
             || lacks_punctuation_half(
                 (glyph.ch, side, glyph.advance),
                 east_asian_language,
-                self.settings.east_asian_script,
                 entry.size,
             )
     }
@@ -7941,32 +7937,33 @@ fn match_center_shift(
 }
 
 /// Whether `glyph` carries no compressible East Asian punctuation blank half under its run's
-/// `east_asian_language`, effective `script`, `FontSide`, and advance relative to `face_size`:
+/// `east_asian_language`, `FontSide`, and advance relative to `face_size`:
 ///
-/// - Stops (`，`, `。`, `、`, `．`, `：`, `；`, `！`) have no blank half when `east_asian_language`
-///   is explicitly non-East-Asian.
+/// - Stops (`，`, `。`, `、`, `．`, `：`, `；`, `！`) have no blank half unless `east_asian_language`
+///   resolves to an East Asian script (`w:themeFontLang` alone does not activate them).
 /// - Curly quotation marks (`‘`, `’`, `“`, `”`) have a compressible blank half only when shaped on
 ///   the East Asian slot (`FontSide::EastAsian`), wider than half an em (full-width rather than a
 ///   narrow proportional quote), and in Simplified Chinese or Japanese. Under `w:wordWrap` off the
 ///   caller passes the High-ANSI slot as the East Asian one ([`BlankQuotes::HighAnsiToo`]).
+/// - Latin-1 middle dot (`·`) has a blank half in Simplified Chinese only; Katakana middle dot
+///   (`・`) in Japanese only.
 /// - White lenticular brackets (`〖`, `〗`) have a blank half in Simplified Chinese only.
-/// - Double prime quotation marks (`〝`, `〞`) have a blank half in Traditional Chinese only.
+/// - Double prime quotation marks (`〝`, `〞`) and small form variants (`﹐`, `﹑`, `﹒`, `﹙`, `﹚`)
+///   have a blank half in Traditional Chinese only.
 fn lacks_punctuation_half(
     (ch, side, advance): (char, FontSide, Length),
     east_asian_language: Option<crate::props::EastAsianLanguage>,
-    default_script: Option<crate::props::EastAsianScript>,
     face_size: Length,
 ) -> bool {
-    use crate::props::EastAsianLanguage::{NonEastAsian, Script};
+    use crate::props::EastAsianLanguage::Script;
     use crate::props::EastAsianScript::{Japanese, Simplified, Traditional};
-    if east_asian_language == Some(NonEastAsian) && crate::lines::stop_mark(ch) {
-        return true;
-    }
     let script = match east_asian_language {
         Some(Script(s)) => Some(s),
-        Some(NonEastAsian) => None,
-        None => default_script,
+        _ => None,
     };
+    if script.is_none() && crate::lines::stop_mark(ch) {
+        return true;
+    }
     match ch {
         '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}' => {
             side != FontSide::EastAsian
@@ -7978,8 +7975,10 @@ fn lacks_punctuation_half(
                 || advance <= face_size.div_toward_zero(2)
                 || script != Some(Simplified)
         }
+        '\u{30FB}' => script != Some(Japanese),
         '\u{3016}' | '\u{3017}' => script != Some(Simplified),
-        '\u{301D}' | '\u{301E}' => script != Some(Traditional),
+        '\u{301D}' | '\u{301E}' | '\u{FE50}' | '\u{FE51}' | '\u{FE52}' | '\u{FE59}'
+        | '\u{FE5A}' => script != Some(Traditional),
         _ => false,
     }
 }

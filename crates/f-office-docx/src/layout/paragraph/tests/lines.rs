@@ -3495,6 +3495,61 @@ fn a_guide_wider_phonetic_guide_keeps_prefix_drift_and_bold_base_spread() {
     );
 }
 
+#[test]
+fn absent_east_asian_lang_suppresses_stop_compression_but_keeps_brackets() {
+    use crate::props::EastAsianScript;
+    use crate::styles::Punctuation;
+
+    // Default page width is 8.5 in - 2 in margins = 468 pt; FullEmEastAsian advances 1000/1000 em
+    // = 10 pt at 10 pt (`w:sz="20"`). With `ind right="1600"` (80 pt), line width is 388 pt:
+    // 38 full-em chars = 380 pt (fits), 39 chars = 390 pt (+2 pt overrun, absorbed when two
+    // punctuation marks carry a compressible half-em blank).
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let first_line_len = |text: &str, lang_xml: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:ind w:right="1600"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr>{lang_xml}</w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let (device, quirks) = crate::layout::testing::on_base();
+        let mut shaper = crate::text::ShaperSettings::base();
+        shaper.east_asian_script = Some(EastAsianScript::Japanese);
+        let list = crate::layout::testing::in_passes(
+            (&body, (&styles, Some(15)), None),
+            Numbering::default(),
+            (device, quirks),
+            (&FullEmEastAsian as &dyn crate::Fonts, shaper),
+            &|settings| {
+                settings.punctuation = Punctuation::Compressed;
+                settings.character_spacing = Punctuation::Compressed;
+                settings.east_asian_script = Some(EastAsianScript::Japanese);
+            },
+            |pass| pass(&crate::layout::EarlierPass::default()),
+        )
+        .list;
+        glyph_xs_by_line(&list)[0].len()
+    };
+    let stops =
+        "あいうえおかきくけこさしすせそ、たちつてとなにぬねの、はひふへほまみむめもやゆよら";
+    let brackets =
+        "あいうえおかきくけこさしすせそ（たちつてとなにぬねの）はひふへほまみむめもやゆよら";
+    assert_eq!(
+        first_line_len(stops, ""),
+        38,
+        "absent w:lang/@w:eastAsia must not compress stops even with w:themeFontLang=ja-JP"
+    );
+    assert_eq!(
+        first_line_len(brackets, ""),
+        39,
+        "absent w:lang/@w:eastAsia must still compress universal brackets"
+    );
+    assert_eq!(
+        first_line_len(stops, r#"<w:lang w:eastAsia="ja-JP"/>"#),
+        39,
+        "explicit w:lang/@w:eastAsia=ja-JP must restore stop compression"
+    );
+}
+
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
 pub(super) fn black_box_run(high: i64) -> String {
     let cy = high * 635;
