@@ -1637,23 +1637,9 @@ fn continuing_section_page_numbers_update_after_early_convergence() {
 /// 1-digit first page number rather than the 2-digit resumed page number.
 #[test]
 fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
-    use crate::text_source::Affinity;
-    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
-
     let fonts = test_fonts();
     let art = ArtPictures::default();
-    let footer = concat!(
-        r#"<w:p><w:r><w:pict>"#,
-        r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
-        r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
-        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
-        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-        r#"<w:r><w:t>1</w:t></w:r>"#,
-        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
-        r#"</w:txbxContent></v:textbox></v:shape>"#,
-        r#"</w:pict></w:r></w:p>"#,
-    );
+    let footer = fitted_page_footer("");
     let s1 = concat!(
         r#"<w:footerReference w:type="default" r:id="rFtr1"/>"#,
         r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
@@ -1689,37 +1675,19 @@ fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
 
     let bytes = docx(&body)
         .plain_styles()
-        .word_part("rFtr1", "footer", "footer1.xml", "ftr", footer)
+        .word_part("rFtr1", "footer", "footer1.xml", "ftr", &footer)
         .zip()
         .unwrap();
     let mut engine =
         EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
     assert!(engine.pages().len() >= 12, "{} pages", engine.pages().len());
     // Split a paragraph on page 10 (0-based, page number 11, 2 digits) right before section 2.
-    let on_page_10 = engine
-        .text_map()
-        .page(10)
-        .iter()
-        .find(|line| line.story == TextStory::Body)
-        .map(|line| line.paragraph)
-        .unwrap();
-    let para = engine.source().paragraphs()[on_page_10];
-    let _ = engine
-        .edit(
-            &[Edit::ReplaceText {
-                range: EditRange::caret(EditPosition::new(para, 6, Affinity::After)),
-                text: "\nSplit before section break".to_owned(),
-            }],
-            (None, HistoryMode::New),
-            (&fonts, &art),
-        )
-        .unwrap();
-    let _ = engine.finish_pending_reflow((&fonts, &art));
-    let saved = engine
-        .source()
-        .write_package(&bytes, &Limits::default())
-        .unwrap();
-    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+    split_and_match(
+        &mut engine,
+        (10, 6, "\nSplit before section break"),
+        &bytes,
+        (&fonts, &art),
+    );
 }
 
 /// A fitted footer text box holding a `PAGE` field keeps, in a section that shows the footer of
@@ -1729,23 +1697,9 @@ fn fitted_footer_page_box_keeps_section_origin_across_section_break_reflow() {
 /// numbered from 98.
 #[test]
 fn an_inherited_fitted_footer_box_keeps_its_earlier_width_across_resumes() {
-    use crate::text_source::Affinity;
-    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
-
     let fonts = test_fonts();
     let art = ArtPictures::default();
-    let footer = concat!(
-        r#"<w:p><w:r><w:pict>"#,
-        r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
-        r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
-        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
-        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-        r#"<w:r><w:t>1</w:t></w:r>"#,
-        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> Z</w:t></w:r></w:p>"#,
-        r#"</w:txbxContent></v:textbox></v:shape>"#,
-        r#"</w:pict></w:r></w:p>"#,
-    );
+    let footer = fitted_page_footer(r#"<w:r><w:t xml:space="preserve"> Z</w:t></w:r>"#);
     let page = concat!(
         r#"<w:pgSz w:w="12240" w:h="15840"/>"#,
         r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
@@ -1761,7 +1715,7 @@ fn an_inherited_fitted_footer_box_keeps_its_earlier_width_across_resumes() {
     );
     let bytes = docx(&body)
         .plain_styles()
-        .word_part("rFtr1", "footer", "footer1.xml", "ftr", footer)
+        .word_part("rFtr1", "footer", "footer1.xml", "ftr", &footer)
         .zip()
         .unwrap();
     let mut engine =
@@ -1788,30 +1742,70 @@ fn an_inherited_fitted_footer_box_keeps_its_earlier_width_across_resumes() {
     assert_matches_layout_of(&engine, &bytes, &fonts, &art);
     assert_each_resume_lays_out_the_full_layout(&mut engine, "inherited footer", (&fonts, &art));
     let last_page = engine.pages().len() - 2;
-    let in_later_section = engine
+    split_and_match(
+        &mut engine,
+        (last_page, 4, "\nSplit in the later section"),
+        &bytes,
+        (&fonts, &art),
+    );
+}
+
+/// The footer of a VML text box at 100 pt that does not wrap and fits its shape to its text,
+/// holding a `PAGE` field that shows 1 and the runs `after` behind the field.
+fn fitted_page_footer(after: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="Box1" style="position:absolute;margin-left:100pt;margin-top:0;width:2in;height:1in;mso-wrap-style:none" filled="f" stroked="f">"#,
+            r#"<v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0"><w:txbxContent>"#,
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:t>1</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>{after}</w:p>"#,
+            r#"</w:txbxContent></v:textbox></v:shape>"#,
+            r#"</w:pict></w:r></w:p>"#,
+        ),
+        after = after
+    )
+}
+
+/// Inserts `text` at `offset` of the first body paragraph on page `page` of `engine`, finishes
+/// the reflow, and checks that the engine's pages match the full layout of the saved package of
+/// `bytes`.
+fn split_and_match(
+    engine: &mut EditableLayoutEngine,
+    (page, offset, text): (usize, usize, &str),
+    bytes: &[u8],
+    (fonts, art): (&FontDb, &ArtPictures),
+) {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let on_page = engine
         .text_map()
-        .page(last_page)
+        .page(page)
         .iter()
         .find(|line| line.story == TextStory::Body)
         .map(|line| line.paragraph)
         .unwrap();
-    let para = engine.source().paragraphs()[in_later_section];
+    let para = engine.source().paragraphs()[on_page];
     let _ = engine
         .edit(
             &[Edit::ReplaceText {
-                range: EditRange::caret(EditPosition::new(para, 4, Affinity::After)),
-                text: "\nSplit in the later section".to_owned(),
+                range: EditRange::caret(EditPosition::new(para, offset, Affinity::After)),
+                text: text.to_owned(),
             }],
             (None, HistoryMode::New),
-            (&fonts, &art),
+            (fonts, art),
         )
         .unwrap();
-    let _ = engine.finish_pending_reflow((&fonts, &art));
+    let _ = engine.finish_pending_reflow((fonts, art));
     let saved = engine
         .source()
-        .write_package(&bytes, &Limits::default())
+        .write_package(bytes, &Limits::default())
         .unwrap();
-    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+    assert_matches_layout_of(engine, &saved, fonts, art);
 }
 
 /// The number of baselines of the glyphs that `page` draws below its body, which ends an inch
