@@ -120,11 +120,11 @@ use crate::quirks::{
     MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple,
     OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps,
     PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast,
-    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest, SplitMergeAlign,
-    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders, TallObjectBaseline,
-    TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnnamedEastAsianBreaks,
-    VmlPictureRoom, WmfForm, WmfShapeEdges,
+    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineHeads,
+    RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest,
+    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders,
+    TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -4978,6 +4978,18 @@ pub(in crate::layout) fn joined_dashed_table_joints(quirks: &Quirks) -> bool {
 pub(in crate::layout) fn owned_junction_squares(quirks: &Quirks) -> bool {
     // quirk: TableJunctionSquares::Owned (src/quirks.rs)
     quirks.table_junction_squares == TableJunctionSquares::Owned
+}
+
+/// What `foot` gives, where the row's content starts, as the foot of the head with which each
+/// single solid line down of a table's row starts its line, where the target draws one
+/// (`RowLineHeads::ContentTop`). `None` where the line down starts at the foot of the joint's
+/// square.
+pub(in crate::layout) fn row_line_heads<T>(quirks: &Quirks, foot: impl FnOnce() -> T) -> Option<T> {
+    match quirks.row_line_heads {
+        RowLineHeads::JointFoot => None,
+        // quirk: RowLineHeads::ContentTop (src/quirks.rs)
+        RowLineHeads::ContentTop => Some(foot()),
+    }
 }
 
 /// Whether the line that closes a table below a plain last row starts its width rounded to the

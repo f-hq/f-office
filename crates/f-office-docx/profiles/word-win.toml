@@ -2618,6 +2618,11 @@ value = "Joined"
 [quirks.TableJunctionSquares]
 value = "Owned"
 
+# Each single solid line down of a row starts with a head of its own down to where the row's
+# content starts, below the row's top line by the largest top margin of its cells.
+[quirks.RowLineHeads]
+value = "ContentTop"
+
 # Where two cells meet, the heavier line, its width times its style's number; of one weight the
 # later style, and of one style the darker color.
 [quirks.CellLineConflicts]

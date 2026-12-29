@@ -2640,7 +2640,8 @@ fn rounds_line_widths_down_and_centers_the_bottom_line_below_the_row() {
     // at the row's top, 600 dots. The row's bottom is 404 twips lower, at 768.33 dots, and the
     // bottom line is centered 0.75 pt, 6.25 dots, below it: at 774.58, rounded to 775, so it
     // starts at 769, not at the bottom rounded, 768. The side lines end where it starts, and
-    // the corners fill it.
+    // the corners fill it. Each side line starts with a head from the row's top down to the top
+    // line's room, 12.5 dots rounded to 13, and goes on from 613.
     let borders = r#"<w:tblBorders><w:top w:val="single" w:sz="12"/><w:left w:val="single" w:sz="12"/><w:bottom w:val="single" w:sz="12"/><w:right w:val="single" w:sz="12"/></w:tblBorders>"#;
     let height = r#"<w:trHeight w:val="404" w:hRule="exact"/>"#;
     let body = table(borders, &[2000], &[(height, &[&p("a")])]);
@@ -2650,7 +2651,8 @@ fn rounds_line_widths_down_and_centers_the_bottom_line_below_the_row() {
     for line in [
         (612, 600, 822, 12),
         (612, 769, 822, 12),
-        (600, 612, 12, 157),
+        (600, 600, 12, 13),
+        (600, 613, 12, 156),
     ] {
         assert!(rects.contains(&line), "{line:?} in {rects:?}");
     }
@@ -2914,7 +2916,13 @@ fn paints_the_dot_that_a_top_line_loses_in_the_fills_color_after_it_on_a_target_
     assert_eq!(gray(&plain), 2, "{plain:?}");
     let banded = band_rects(&body, FromLineEdge);
     assert_eq!(gray(&banded), 4, "{banded:?}");
-    let top_line = banded.iter().filter(|r| !r.3).min_by_key(|r| r.1).copied();
+    // The top line is the shortest black rectangle at the row's top: each line down starts
+    // there with a head down to the content's top, below the line's room of 13 dots.
+    let top_line = banded
+        .iter()
+        .filter(|r| !r.3)
+        .min_by_key(|r| (r.1, r.2))
+        .copied();
     let Some((line_at, line_top, line_end, _)) = top_line else {
         panic!("no line: {banded:?}");
     };

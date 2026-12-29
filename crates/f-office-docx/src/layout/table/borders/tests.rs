@@ -133,7 +133,7 @@ fn leaves_the_lines_of_a_row_whole_with_a_warning_when_one_is_no_rectangle_that_
         });
         layout.items.push(other.clone());
         let part = f_office_warnings::Name::new(crate::testing::DOCUMENT);
-        assert_eq!(layout.split_at_junctions(0, &[], &part), []);
+        assert_eq!(layout.split_at_junctions(0, &[], &part, None), []);
         assert_eq!(layout.items.to_vec(), [line(), other]);
         let limits: Vec<_> = layout
             .output
@@ -194,6 +194,7 @@ fn the_squares_near_a_line_hold_every_square_on_it() {
         sides: (None, None),
         piece: None,
         dash: None,
+        head: false,
     };
     let squares = [
         square(0, 0, 4),
@@ -610,7 +611,7 @@ fn squares_of(
     down: &super::DrawnLine,
     owned: bool,
 ) -> Vec<([i64; 4], f_office_paint::Rgb, usize)> {
-    super::junctions(&[*across], &[*down], &[], (owned, false), None)
+    super::junctions(&[*across], &[*down], &[], (owned, false), None, None)
         .into_iter()
         .map(|j| {
             let e = j.edges;
@@ -776,7 +777,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
         dash: Some(DashStyle::DotDash),
         ..solid(2, [0, 0, 18, 418], LIGHT)
     };
-    let merged = super::junctions(&[bot], &[left_diff], &[], (true, false), None);
+    let merged = super::junctions(&[bot], &[left_diff], &[], (true, false), None, None);
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].count, 0);
     // Horizontal bottom stays uncut at the merged corner and keeps its outer left start without lead.
@@ -790,7 +791,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
     let v_pieces = super::cut(left_diff.edges, &order, Direction::Down);
     assert_eq!(v_pieces[0].bottom, bot.edges.top);
     // Matching dash style & width (even with different color) keeps the corner square.
-    let kept = super::junctions(&[bot], &[left_same], &[], (true, false), None);
+    let kept = super::junctions(&[bot], &[left_same], &[], (true, false), None, None);
     assert_eq!(kept[0].count, 2);
 }
 
@@ -809,14 +810,14 @@ fn dashed_vertical_continuing_beside_vmerge_gets_row_band_cap() {
         x: Length::from_units(0),
         y: Length::from_units(200),
     }];
-    let squares = super::junctions(&[inside_h], &[left], &above, (true, false), None);
+    let squares = super::junctions(&[inside_h], &[left], &above, (true, false), None, None);
     assert_eq!(squares.len(), 1);
     assert_eq!(squares[0].color, LIGHT);
     assert_eq!(squares[0].edges.top.units(), 200);
     assert_eq!(squares[0].edges.bottom.units(), 212);
     // Without a horizontal border band in the row, no cap is emitted.
     assert_eq!(
-        super::junctions(&[], &[left], &above, (true, false), None).len(),
+        super::junctions(&[], &[left], &above, (true, false), None, None).len(),
         0
     );
 }
@@ -861,7 +862,14 @@ fn row_top_dashed_vertical_emits_stub_at_corner_and_marks_small_gap_squares() {
         (1, 12, Some(DashStyle::SmallGap)),
     );
     let left_18 = drawn_band_line([0, 100, 18, 300], LIGHT, (2, 18, Some(DashStyle::Dotted)));
-    let corner = super::junctions(&[top_12], &[left_18], &[], (true, false), Some(&device));
+    let corner = super::junctions(
+        &[top_12],
+        &[left_18],
+        &[],
+        (true, false),
+        Some(&device),
+        None,
+    );
     assert_eq!(corner.len(), 2);
     assert_eq!(corner[0].edges.bottom.units(), 112 * dot);
     assert_eq!(
@@ -895,14 +903,28 @@ fn row_top_dashed_vertical_extends_t_down_cap_and_skips_exact_width_controls() {
         x: Length::from_units(0),
         y: Length::from_units(100 * dot),
     }];
-    let t_down = super::junctions(&[top_12], &[left_18], &above, (true, false), Some(&device));
+    let t_down = super::junctions(
+        &[top_12],
+        &[left_18],
+        &above,
+        (true, false),
+        Some(&device),
+        None,
+    );
     assert_eq!(t_down.len(), 1);
     assert_eq!(
         (t_down[0].color, t_down[0].edges.bottom.units()),
         (LIGHT, 113 * dot)
     );
     let top_24 = drawn_band_line([0, 100, 1000, 125], DARK, (1, 24, Some(DashStyle::Dashed)));
-    let control = super::junctions(&[top_24], &[left_18], &[], (true, false), Some(&device));
+    let control = super::junctions(
+        &[top_24],
+        &[left_18],
+        &[],
+        (true, false),
+        Some(&device),
+        None,
+    );
     assert_eq!(control.len(), 1);
     assert_eq!(control[0].edges.bottom.units(), 125 * dot);
 }
@@ -994,7 +1016,7 @@ fn draws_a_row_top_line_with_its_squares_in_place_then_each_line_down_and_its_fo
         at([0, 96, 4, 100], Across),
         at([100, 96, 104, 100], Across),
     ];
-    super::in_drawing_order(&mut placed);
+    super::in_drawing_order(&mut placed, &[]);
     let order: Vec<_> = placed
         .iter()
         .map(|(edges, ..)| [edges.left.units(), edges.top.units()])
@@ -1563,4 +1585,158 @@ fn shadowed_vertical_border_emits_shifted_seam_tick_without_shadow_at_inside_h()
     let left_tick_x = seam_ticks.iter().map(|r| r.x).min().expect("left tick");
     let expected_shift = Length::from_units(456 * (Length::UNITS_PER_POINT / 100)); // 6.00 - 1.44 = 4.56 pt
     assert_eq!(body_left_x - left_tick_x, expected_shift);
+}
+
+#[test]
+fn starts_each_line_down_of_a_row_with_a_head_down_to_its_content() {
+    use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table, target_at};
+    use crate::numbering::Numbering;
+    use crate::quirks::{RowLineHeads, TableJunctionSquares};
+
+    let side =
+        |tag: &str| format!(r#"<w:{tag} w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#);
+    let tbl_pr = format!(
+        r#"<w:tblW w:w="3200" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/></w:tblCellMar>"#,
+        side("top"),
+        side("left"),
+        side("bottom"),
+        side("right"),
+        side("insideH"),
+        side("insideV"),
+    );
+    let (a, b) = (p("a"), p("b"));
+    let xml = table(&tbl_pr, &[1600, 1600], &[("", &[&a, &b]), ("", &[&a, &b])]);
+    let rects = |variant: RowLineHeads| -> Vec<Rect> {
+        let target = target_at(600, |profile| {
+            profile
+                .with_variant(TableJunctionSquares::Owned)
+                .with_variant(variant)
+        });
+        let list = pass_with(&xml, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+        drawn_items(&list.pages()[0])
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => Some(r),
+                _ => None,
+            })
+            .collect()
+    };
+    let joint_foot = rects(RowLineHeads::JointFoot);
+    let content_top = rects(RowLineHeads::ContentTop);
+    // The square of a joint of two lines of one width is as tall as a line down is wide; a head
+    // goes on below it by the top margin of 3 pt.
+    let square = joint_foot.iter().map(|r| r.width).min().expect("a line");
+    let margin = Length::from_points(3).expect("3 pt");
+    let heads = |rects: &[Rect]| {
+        rects
+            .iter()
+            .filter(|r| r.width == square && r.height == square + margin)
+            .count()
+    };
+    assert_eq!(heads(&joint_foot), 0);
+    // The two top corners of the table, and the two edges and the cross of the second row.
+    assert_eq!(heads(&content_top), 5);
+    // The inside line down of the first row starts with a head below the top line's square, of
+    // the margin's height, before the rest of the line.
+    let below = |rects: &[Rect]| {
+        rects
+            .iter()
+            .filter(|r| r.width == square && r.height == margin)
+            .count()
+    };
+    assert_eq!((below(&joint_foot), below(&content_top)), (0, 1));
+    assert_eq!(content_top.len(), joint_foot.len() + 1);
+}
+
+#[test]
+fn draws_the_head_of_a_line_down_once_where_two_lines_across_end_at_it() {
+    use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table, target_at};
+    use crate::numbering::Numbering;
+    use crate::quirks::{RowLineHeads, TableJunctionSquares};
+
+    let side = |tag: &str, eighths: u32| {
+        format!(r#"<w:{tag} w:val="single" w:sz="{eighths}" w:space="0" w:color="000000"/>"#)
+    };
+    let tbl_pr = format!(
+        r#"<w:tblW w:w="3200" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/></w:tblCellMar>"#,
+        side("top", 4),
+        side("left", 4),
+        side("bottom", 4),
+        side("right", 4),
+        side("insideH", 4),
+        side("insideV", 4),
+    );
+    // The line across between the rows is 1.5 pt thick below the first cell and ends at the line
+    // down between the cells, which runs on through both rows; the table's line of 0.5 pt goes
+    // on to the right of it. Both lines across end in the line down, which owns both joints.
+    let (a, b) = (p("a"), p("b"));
+    let thick_top = format!(
+        "<w:tcPr><w:tcBorders>{}</w:tcBorders></w:tcPr>{a}",
+        side("top", 12)
+    );
+    let xml = table(
+        &tbl_pr,
+        &[1600, 1600],
+        &[("", &[&a, &b]), ("", &[&thick_top, &b])],
+    );
+    let rects = |variant: RowLineHeads| -> Vec<Rect> {
+        let target = target_at(600, |profile| {
+            profile
+                .with_variant(TableJunctionSquares::Owned)
+                .with_variant(variant)
+        });
+        let list = pass_with(&xml, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+        drawn_items(&list.pages()[0])
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => Some(r),
+                _ => None,
+            })
+            .collect()
+    };
+    let joint_foot = rects(RowLineHeads::JointFoot);
+    let content_top = rects(RowLineHeads::ContentTop);
+    // The pieces of the lines down, taller than they are wide; the squares of a corner, which are
+    // drawn twice, are not.
+    let pieces = |rects: &[Rect]| -> Vec<_> {
+        (rects.iter())
+            .filter(|r| r.height > r.width)
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect()
+    };
+    let mut heads_and_rests = pieces(&content_top);
+    let count = heads_and_rests.len();
+    assert!(
+        count > pieces(&joint_foot).len(),
+        "the heads are pieces of their own"
+    );
+    heads_and_rests.sort();
+    heads_and_rests.dedup();
+    assert_eq!(
+        heads_and_rests.len(),
+        count,
+        "a piece of a line down drawn twice"
+    );
+    // The heads cut the lines down into other pieces and add no ink: each cell of the grid that
+    // the edges of every rectangle make is inked on both or on neither.
+    let edges = |starts: fn(&Rect) -> Length, sizes: fn(&Rect) -> Length| {
+        let mut out: Vec<Length> = (joint_foot.iter().chain(&content_top))
+            .flat_map(|r| [starts(r), starts(r) + sizes(r)])
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let (xs, ys) = (edges(|r| r.x, |r| r.width), edges(|r| r.y, |r| r.height));
+    let inked = |rects: &[Rect]| -> Vec<bool> {
+        (ys.windows(2))
+            .flat_map(|y| xs.windows(2).map(move |x| (x[0], x[1], y[0], y[1])))
+            .map(|(left, right, top, bottom)| {
+                rects.iter().any(|r| {
+                    r.x <= left && right <= r.x + r.width && r.y <= top && bottom <= r.y + r.height
+                })
+            })
+            .collect()
+    };
+    assert_eq!(inked(&content_top), inked(&joint_foot));
 }

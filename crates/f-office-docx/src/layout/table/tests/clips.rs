@@ -133,12 +133,18 @@ fn a_cut_cell_with_margins_keeps_its_clip_to_its_text_area() {
     let (_, top, _, bottom) = clip_box(groups[0]);
     let lines = rects(&list, 0);
     let top_line = lines.iter().filter(|r| r.2 > r.3).min_by_key(|r| r.1);
-    let left_line = lines.iter().filter(|r| r.3 > r.2).min_by_key(|r| r.0);
+    let left = lines.iter().filter(|r| r.3 > r.2).map(|r| r.0).min();
+    // The left line starts with a head down to the content's top; its last piece ends at the
+    // row's bottom.
+    let left_end = (lines.iter())
+        .filter(|r| r.3 > r.2 && Some(r.0) == left)
+        .map(|r| r.1 + r.3)
+        .max();
     // The clip runs from the top line's inner edge plus the top margin down to the row's
     // bottom, where the left line ends, less the bottom margin.
     let margin = 30;
     assert_eq!(top, top_line.map(|r| r.1 + r.3 + margin).unwrap());
-    assert_eq!(bottom, left_line.map(|r| r.1 + r.3 - margin).unwrap());
+    assert_eq!(bottom, left_end.unwrap() - margin);
     let (_, _, c) = find_all(&list, 'c')[0];
     assert!(c > bottom);
 }

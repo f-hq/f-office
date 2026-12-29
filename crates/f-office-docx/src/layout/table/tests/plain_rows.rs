@@ -128,14 +128,16 @@ fn starts_the_closing_line_below_a_plain_row_its_width_rounded_up_above_its_end(
     // The row's bottom lies 404 twips below its top, at 768.33 dots, and the closing line ends
     // at the nearest dot of that bottom plus its width, 780.83, so at 781. Its width in whole
     // dots puts its top at 769; rounded to the nearest dot, a half up, 13 dots put it at 768,
-    // drawn 12 dots thick. The side lines end at its top, and the corners fill it.
+    // drawn 12 dots thick. The side lines end at its top, and the corners fill it. Each side
+    // line starts with a head from the row's top down to the top line's room, 13 dots, and
+    // goes on from 613.
     let body = body(&borders("auto"), &[""]);
     let drawn = rects(&body, PlainRowClosing::DrawnWidth);
     let nearest = rects(&body, PlainRowClosing::NearestWidth);
-    for line in [(612, 769, 822, 12), (600, 612, 12, 157), (600, 769, 12, 12)] {
+    for line in [(612, 769, 822, 12), (600, 613, 12, 156), (600, 769, 12, 12)] {
         assert!(drawn.contains(&line), "{line:?} in {drawn:?}");
     }
-    for line in [(612, 768, 822, 12), (600, 612, 12, 156), (600, 768, 12, 12)] {
+    for line in [(612, 768, 822, 12), (600, 613, 12, 155), (600, 768, 12, 12)] {
         assert!(nearest.contains(&line), "{line:?} in {nearest:?}");
     }
 }

@@ -79,6 +79,7 @@ fn square(left: i64, top: i64) -> Junction {
         sides: (Some(1), Some(2)),
         piece: None,
         dash: None,
+        head: false,
     }
 }
 

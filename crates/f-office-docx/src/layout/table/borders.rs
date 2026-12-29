@@ -2600,7 +2600,7 @@ impl Layout<'_> {
             for slot in slots {
                 self.foot_line_ends(slot, y, &mut above);
             }
-            self.split_lines_at_junctions((from, ends), &above, part);
+            self.split_lines_at_junctions((from, ends), &above, part, None);
         }
     }
 
@@ -2680,20 +2680,30 @@ impl Layout<'_> {
     /// Cuts the lines that a row, or a part of a row, drew from item `from` on at their
     /// junctions ([`Self::split_at_junctions`]), with the vertical lines of the row above
     /// `above` that run on into it, unless cell spacing gives each of its cells `slots` a box
-    /// of its own. Gives the left edge and bottom of its vertical lines for the row below, or
-    /// none.
+    /// of its own. The row's lines start at `top`. Where the target starts each line down with
+    /// a head that ends where the row's content starts ([`decisions::row_line_heads`]), that is
+    /// below the dot of the row's top by the room of its top line and by the largest top margin
+    /// of its cells, each on the dots. Gives the left edge and bottom of its vertical lines for
+    /// the row below, or none.
     pub(super) fn cut_at_junctions(
         &mut self,
         from: usize,
         above: &[Point],
-        slots: &[Slot],
+        (slots, top): (&[Slot], RowTop),
         part: &f_office_warnings::Name,
     ) -> Vec<Point> {
-        if slots.iter().all(|slot| slot.gaps.is_none()) {
-            self.split_at_junctions(from, above, part)
-        } else {
-            Vec::new()
+        if slots.iter().any(|slot| slot.gaps.is_some()) {
+            return Vec::new();
         }
+        let heads = decisions::row_line_heads(&self.context.quirks, || {
+            let device = self.device;
+            let margin = slots.iter().map(|slot| slot.margins.top).max();
+            let line_top = self.top_line_dot(top, Length::ZERO);
+            let room = device.snap(Shape::top_part(slots));
+            let foot = line_top + room + device.snap(margin.unwrap_or(Length::ZERO));
+            (line_top, foot)
+        });
+        self.split_at_junctions(from, above, part, heads)
     }
 
     /// Draws the lines of the cells `slots` of a part of a row that splits between pages, over
@@ -2714,11 +2724,11 @@ impl Layout<'_> {
         for slot in slots {
             self.cell_borders(slot, span, last);
         }
+        let top = span.0;
         let lines = decisions::page_part_junctions(&self.context.quirks)
-            .then(|| self.cut_at_junctions(from, above, slots, part));
+            .then(|| self.cut_at_junctions(from, above, (slots, top), part));
         // On a target that paints them, each filled cell's top margin is painted again after the
         // part's lines, as in a whole row.
-        let top = span.0;
         if let Some(inner) =
             decisions::part_top_bands(&self.context.quirks, top.at + Shape::top_part(slots))
         {
@@ -2866,15 +2876,18 @@ impl Layout<'_> {
     /// row. Gives the same for this row. A piece whose dashes would take the page beyond
     /// [`MAX_DASHED_PAGE_ITEMS`](crate::params::MAX_DASHED_PAGE_ITEMS) items is drawn whole,
     /// with the warning `limit-reached` for the table's part `part`, and so are all lines of a
-    /// row whose edges a length does not reach ([`drawn_lines`]).
+    /// row whose edges a length does not reach ([`drawn_lines`]). `heads` holds the row's top
+    /// and the foot of the heads with which its single solid lines down start, where the
+    /// target draws them ([`line_head`]).
     pub(super) fn split_at_junctions(
         &mut self,
         from: usize,
         above: &[Point],
         part: &f_office_warnings::Name,
+        heads: Option<(Length, Length)>,
     ) -> Vec<Point> {
         let all = self.items.len();
-        self.split_lines_at_junctions((from, all), above, part)
+        self.split_lines_at_junctions((from, all), above, part, heads)
     }
 
     /// The joints of the lines `horizontal` across and `vertical` down whose sides have more
@@ -2947,6 +2960,7 @@ impl Layout<'_> {
         (from, down): (usize, usize),
         above: &[Point],
         part: &f_office_warnings::Name,
+        heads: Option<(Length, Length)>,
     ) -> Vec<Point> {
         let items = self.items.placed(from..self.items.len());
         let Some(lines) = drawn_lines(items, |at| self.items.line_mark(at)) else {
@@ -2975,6 +2989,7 @@ impl Layout<'_> {
             above,
             (owned, compound_corners),
             Some(&self.device),
+            heads.filter(|_| owned),
         );
         let joints = self.nested_joints(&horizontal, &drawn, above);
         let order = SquareOrder::of(&squares);
@@ -3023,7 +3038,7 @@ impl Layout<'_> {
             self.push_missing_pieces(style, size);
         }
         if owned {
-            in_drawing_order(&mut placed);
+            in_drawing_order(&mut placed, &squares);
         }
         self.items.cut(from);
         self.items
@@ -3471,8 +3486,9 @@ struct CellCut {
     square: Junction,
 }
 
-/// A junction square: its edges, its color, how many times it is drawn, and the numbers of the
-/// sides of its horizontal and its vertical line, if any.
+/// A junction square: its edges, its color, how many times it is drawn, the numbers of the
+/// sides of its horizontal and its vertical line, if any, and whether it is the head with which
+/// a line down starts its row ([`line_head`]), drawn before the other squares at its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Junction {
     edges: Edges<Length>,
@@ -3481,6 +3497,7 @@ struct Junction {
     sides: (Option<usize>, Option<usize>),
     piece: Option<(PieceStyle, u32, bool)>,
     dash: Option<(DashStyle, Direction)>,
+    head: bool,
 }
 
 /// The lines across and the lines down of `lines`, the rectangles of the items from `from` on
@@ -3677,6 +3694,7 @@ fn cell_cuts(
                 sides: (None, None),
                 piece: None,
                 dash: None,
+                head: false,
             };
             let shift = lead.filter(|_| after.closing).unwrap_or(Length::ZERO);
             let square = Junction {
@@ -3851,6 +3869,7 @@ fn row_top_band_stub(
         sides: (None, down.side.map(|(number, _)| number)),
         piece: None,
         dash: None,
+        head: false,
     })
 }
 
@@ -3862,16 +3881,20 @@ fn row_top_band_stub(
 /// box where the two lines cross, in the color of the line across. Where `compound_corners`
 /// (`DashedTableJoints::Joined`), the squares of a dashed line across at the bottom-left corner
 /// where a side of more than one line ends are merged into its dashes
-/// ([`merged_compound_corner`]).
+/// ([`merged_compound_corner`]). Where `heads` holds the row's top and the foot of the heads of
+/// its lines down, each single solid line down starts with its head ([`line_head`],
+/// [`push_line_head_caps`]).
 fn junctions(
     horizontal: &[DrawnLine],
     vertical: &[DrawnLine],
     above: &[Point],
     (owned, compound_corners): (bool, bool),
     device: Option<&Device>,
+    heads: Option<(Length, Length)>,
 ) -> Vec<Junction> {
     let mut squares: Vec<Junction> = Vec::new();
     let mut seen = HashSet::new();
+    let mut headed = Vec::new();
     let single_down: Vec<bool> = vertical.iter().map(single_line).collect();
     for line in horizontal {
         let h = line.edges;
@@ -3895,7 +3918,8 @@ fn junctions(
                 x: v.left,
                 y: v.top,
             });
-            let v_ends = (j.top <= v.top && !runs_on) || j.bottom >= v.bottom;
+            let down_starts = j.top <= v.top && !runs_on;
+            let v_ends = down_starts || j.bottom >= v.bottom;
             let ends = usize::from(h_ends) + usize::from(v_ends);
             let (mut edges, color, piece, mut dash, down_owns) = if single_across && single {
                 owned_square((line, down), j, (h_ends, v_ends))
@@ -3913,7 +3937,7 @@ fn junctions(
             } else {
                 compound_corners && merged_compound_corner((line, down), j, v_ends, vertical)
             };
-            let count = usize::from(!merged) * ends.max(1);
+            let mut count = usize::from(!merged) * ends.max(1);
             let top_stub = (single_across && single)
                 .then(|| {
                     row_top_band_stub(
@@ -3926,6 +3950,12 @@ fn junctions(
                     )
                 })
                 .flatten();
+            squares.extend(line_head(
+                (line, down),
+                (h_ends, down_starts),
+                (&mut edges, &mut count),
+                (heads.filter(|_| single_across && single), &mut headed),
+            ));
             squares.push(Junction {
                 edges,
                 color,
@@ -3936,6 +3966,7 @@ fn junctions(
                 ),
                 piece,
                 dash,
+                head: false,
             });
             squares.extend(top_stub);
         }
@@ -3943,7 +3974,112 @@ fn junctions(
     if owned {
         push_vmerge_row_band_caps(horizontal, vertical, above, device, &mut squares);
     }
+    if let Some(heads) = heads {
+        push_line_head_caps(vertical, heads, &mut squares);
+    }
     squares
+}
+
+/// Whether `line` is a single solid line with no shadow, space or art, whose head starts its row
+/// where the target draws one ([`line_head`]).
+fn plain_solid(line: &DrawnLine) -> bool {
+    line.dash.is_none()
+        && line.side.is_some_and(|(_, border)| {
+            border.lines().len() == 1 && !has_shadow_or_space(border) && border.piece.is_none()
+        })
+}
+
+/// The head with which the single solid line down `down` starts its row at its joint with the
+/// single solid line across `line` at the line down's top, down to the foot that `heads` holds,
+/// where the row's content starts (`RowLineHeads::ContentTop`), given whether the line across
+/// ends at the joint and whether the line down starts there. Where the line across ends and the
+/// line down runs on, and at a cross whose line across is not thicker than the line down is
+/// wide, the joint's square `edges` is the head and runs down to the foot, and none is given.
+/// At a corner, where both lines end, the head runs from the joint's top and the square is drawn
+/// once less (`count`); where the line across runs on through the joint and owns it, at a cross
+/// whose line across is thicker and where the line down starts, the head runs from the square's
+/// foot. The head is drawn before the square. None where the foot is not below the square.
+///
+/// A line down has one head in its row: `headed` holds the lines down that have theirs. Where a
+/// second line across ends at the same top, as where a thick line across from one side and a
+/// thin one from the other end in the line down, that joint gives no head: its square is not
+/// drawn where the head is the square of the first joint, and is drawn once less at a corner.
+fn line_head(
+    (line, down): (&DrawnLine, &DrawnLine),
+    (across_ends, down_starts): (bool, bool),
+    (edges, count): (&mut Edges<Length>, &mut usize),
+    (heads, headed): (Option<(Length, Length)>, &mut Vec<Edges<Length>>),
+) -> Option<Junction> {
+    let v = down.edges;
+    let foot = heads?.1.min(v.bottom);
+    if foot <= edges.bottom || edges.top > v.top || !plain_solid(line) || !plain_solid(down) {
+        return None;
+    }
+    let first = !headed.contains(&v);
+    let top = match (across_ends, down_starts) {
+        (true, true) if *count > 1 => {
+            *count -= 1;
+            edges.top
+        }
+        (false, true) => edges.bottom,
+        (false, false) if line.edges.height() > v.width() => edges.bottom,
+        _ if first => {
+            edges.bottom = foot;
+            headed.push(v);
+            return None;
+        }
+        _ => {
+            *count = 0;
+            return None;
+        }
+    };
+    if !first {
+        return None;
+    }
+    headed.push(v);
+    Some(head_piece(down, (top, foot)))
+}
+
+/// On `RowLineHeads::ContentTop`, the head of each single solid line down of `vertical` that
+/// starts at the row's top and that no line across meets there, as beside a cell that goes on
+/// with a vertical merge or in a row with no line at its top: from the row's top down to the
+/// foot where its content starts, the two that `heads` holds ([`line_head`]).
+fn push_line_head_caps(
+    vertical: &[DrawnLine],
+    (top, foot): (Length, Length),
+    squares: &mut Vec<Junction>,
+) {
+    for down in vertical.iter().filter(|down| plain_solid(down)) {
+        let v = down.edges;
+        let met = squares.iter().any(|sq| {
+            sq.edges.left < v.right
+                && sq.edges.right > v.left
+                && sq.edges.top <= v.top
+                && sq.edges.bottom > v.top
+        });
+        let bottom = foot.min(v.bottom);
+        if v.top == top && bottom > top && !met {
+            squares.push(head_piece(down, (top, bottom)));
+        }
+    }
+}
+
+/// The piece of the line down `down` from `top` to `bottom`, drawn once in its color, with
+/// which the line starts its row ([`line_head`]).
+fn head_piece(down: &DrawnLine, (top, bottom): (Length, Length)) -> Junction {
+    Junction {
+        edges: Edges {
+            top,
+            bottom,
+            ..down.edges
+        },
+        color: down.color,
+        count: 1,
+        sides: (None, down.side.map(|(number, _)| number)),
+        piece: None,
+        dash: None,
+        head: true,
+    }
 }
 
 /// On `TableJunctionSquares::Owned`, when a piece-phased dashed vertical border continues from
@@ -4000,6 +4136,7 @@ fn push_vmerge_row_band_caps(
                 sides: (None, down.side.map(|(number, _)| number)),
                 piece: None,
                 dash,
+                head: false,
             });
         }
     }
@@ -4062,8 +4199,14 @@ fn placed_squares(
 /// above every piece of a line down, the row's top line, from left to right with their squares
 /// in their places; then the pieces of the lines down and the other lines across, the table's
 /// bottom line, from left to right, each piece of a line down before the square at its foot.
-/// Pieces and squares at one place keep their order.
-fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)]) {
+/// At one place, the heads among the row's junction `squares` with which the lines down start
+/// their row ([`line_head`]) come before the other squares; pieces and squares at one place keep
+/// their order.
+fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)], squares: &[Junction]) {
+    let heads: Vec<_> = (squares.iter())
+        .filter(|square| square.head)
+        .map(|square| square.edges)
+        .collect();
     let max_down_height = placed
         .iter()
         .filter(|(_, direction, _)| *direction == Direction::Down)
@@ -4081,7 +4224,13 @@ fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)]) {
     placed.sort_by_key(|(edges, direction, _)| {
         let down = *direction == Direction::Down;
         let top_line = !down && top_band_end.is_none_or(|top| edges.bottom <= top);
-        (!top_line, edges.left, !down, edges.right)
+        (
+            !top_line,
+            edges.left,
+            !down,
+            !heads.contains(edges),
+            edges.right,
+        )
     });
 }
 

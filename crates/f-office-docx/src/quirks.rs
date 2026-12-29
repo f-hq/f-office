@@ -10580,6 +10580,35 @@ pub enum TableJunctionSquares {
 }
 quirk!(TableJunctionSquares: Owned);
 
+/// Where each single solid line down of a table's row starts its line below the row's top, when
+/// the row's content starts lower than the foot of the joint's square: below the row's top
+/// line and a top cell margin (`w:tcMar`, `w:tblCellMar`) (`layout/table/borders.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowLineHeads {
+    /// The line down starts at the foot of the square of the joint at its top, or at the row's
+    /// top where no line across meets it. The variant follows from the rule of the junction
+    /// squares.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    JointFoot,
+    /// The line down starts the row with a head of its own that ends where the row's content
+    /// starts: below the row's top line, by the largest top margin of the row's cells, on the
+    /// dots; the rest of the line starts at the head's foot. Where the line across ends at the
+    /// joint and the line down runs on, and at a cross whose line across is not thicker than the
+    /// line down is wide, the head takes the place of the joint's square, from the joint's top.
+    /// At a corner of the row's top line, where both lines end, the line down's head is drawn
+    /// from the joint's top before the line across's square. Where the line across runs on
+    /// through the joint and owns it, at a cross whose line across is thicker and where the line
+    /// down starts, the square stays and the head is drawn from its foot, before it. Where no
+    /// line across meets the line down at the row's top, the head runs from the row's top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ContentTop,
+}
+quirk!(RowLineHeads: JointFoot, ContentTop);
+
 /// Which of two lines a table draws where two cells meet, each cell giving the line a side of
 /// its own, of a region of the table's style or of the table's inside line
 /// (`layout/table.rs`).
@@ -12000,6 +12029,8 @@ pub struct Quirks {
     pub(crate) dashed_table_joints: DashedTableJoints,
     /// See [`TableJunctionSquares`].
     pub(crate) table_junction_squares: TableJunctionSquares,
+    /// See [`RowLineHeads`].
+    pub(crate) row_line_heads: RowLineHeads,
     /// See [`CellLineConflicts`].
     pub(crate) cell_line_conflicts: CellLineConflicts,
     /// See [`EndnoteSeparatorKeep`].
@@ -12661,6 +12692,7 @@ pub const NAMES: &[&str] = &[
     TableJoints::NAME,
     DashedTableJoints::NAME,
     TableJunctionSquares::NAME,
+    RowLineHeads::NAME,
     CellLineConflicts::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
@@ -13225,6 +13257,7 @@ impl Quirks {
             table_joints: one(variant)?,
             dashed_table_joints: one(variant)?,
             table_junction_squares: one(variant)?,
+            row_line_heads: one(variant)?,
             cell_line_conflicts: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
@@ -13757,6 +13790,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_joints),
             |quirks| chosen(quirks.dashed_table_joints),
             |quirks| chosen(quirks.table_junction_squares),
+            |quirks| chosen(quirks.row_line_heads),
             |quirks| chosen(quirks.cell_line_conflicts),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),
