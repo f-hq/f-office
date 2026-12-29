@@ -2577,6 +2577,7 @@ impl<'a> Shaper<'a> {
             && matches!(
                 glyph.space,
                 SpaceKind::Balanced
+                    | SpaceKind::BalancedLatin
                     | SpaceKind::BalancedWord
                     | SpaceKind::BalancedStretch
                     | SpaceKind::BalancedShrink
@@ -5531,6 +5532,7 @@ impl<'a> Shaper<'a> {
             && matches!(
                 glyph.space,
                 SpaceKind::Balanced
+                    | SpaceKind::BalancedLatin
                     | SpaceKind::BalancedWord
                     | SpaceKind::BalancedStretch
                     | SpaceKind::BalancedShrink

@@ -1024,8 +1024,33 @@ const fn is_space_leader_break(piece: &Piece) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BalancedSpace {
     pub(super) index: usize,
-    /// Whether this is an isolated single plain space strictly between two East Asian characters.
-    pub(super) between_east_asian: bool,
+    /// The East Asian characters beside the span of spaces that holds it.
+    pub(super) neighbors: EastAsianNeighbors,
+}
+
+/// Which East Asian characters stand beside a span of balanced spaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EastAsianNeighbors {
+    /// None, on either side.
+    None,
+    /// One on at least one side, where the span is not one plain space between two.
+    Beside,
+    /// One on each side of a span that is a single plain space.
+    Between,
+}
+
+impl EastAsianNeighbors {
+    /// The neighbors of a span of spaces with an East Asian character before it (`before`) and
+    /// after it (`after`), where `single_plain` says the span is one plain space.
+    const fn of(single_plain: bool, before: bool, after: bool) -> Self {
+        if single_plain && before && after {
+            Self::Between
+        } else if before || after {
+            Self::Beside
+        } else {
+            Self::None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1144,15 +1169,14 @@ fn collect_inline_boxes(out: &MeasuredRuns, equations: &[(usize, usize)]) -> Vec
     boxes
 }
 
-/// Returns whether a contiguous space span `start..end` is balanced under
-/// `w:balanceSingleByteDoubleByteWidth`, together with whether it is a single plain space strictly
-/// between two East Asian characters.
+/// Returns the East Asian characters beside a contiguous space span `start..end` when the span is
+/// balanced under `w:balanceSingleByteDoubleByteWidth`, and `None` when it is not.
 fn space_span_balanced(
     pieces: &[Piece],
     page_fields: &[std::ops::Range<usize>],
     inline_boxes: &[InlineBox],
     (start, end): (usize, usize),
-) -> Option<bool> {
+) -> Option<EastAsianNeighbors> {
     let is_plain = |g: &crate::text::Glyph| {
         g.ch == ' '
             && g.space == SpaceKind::Free
@@ -1207,7 +1231,11 @@ fn space_span_balanced(
             && prev_box == space_box
             && prev_glyph.is_some_and(|g| !is_east_asian_balance_neighbor(g))
     };
-    balanced.then_some(end - start == 1 && has_plain && prev_ea && next_ea)
+    balanced.then_some(EastAsianNeighbors::of(
+        end - start == 1 && has_plain,
+        prev_ea,
+        next_ea,
+    ))
 }
 
 /// The balanced spaces of `pieces` under `w:balanceSingleByteDoubleByteWidth`:
@@ -1247,10 +1275,10 @@ pub(super) fn balanced_spaces_with_fields(
         let end = (start..pieces.len())
             .find(|&at| !non_part_glyph(pieces, at).is_some_and(is_space_like))
             .unwrap_or(pieces.len());
-        if let Some(between_east_asian) =
+        if let Some(neighbors) =
             space_span_balanced(pieces, page_fields, inline_boxes, (start, end))
         {
-            push_balanced_span(pieces, start..end, between_east_asian, &mut found);
+            push_balanced_span(pieces, start..end, neighbors, &mut found);
         }
         start = end;
     }
@@ -1262,7 +1290,7 @@ pub(super) fn balanced_spaces_with_fields(
 fn push_balanced_span(
     pieces: &[Piece],
     range: std::ops::Range<usize>,
-    between_east_asian: bool,
+    neighbors: EastAsianNeighbors,
     found: &mut Vec<BalancedSpace>,
 ) {
     let mut run_leading_nbsp = false;
@@ -1280,10 +1308,7 @@ fn push_balanced_span(
         } else {
             run_leading_nbsp = false;
         }
-        found.push(BalancedSpace {
-            index,
-            between_east_asian,
-        });
+        found.push(BalancedSpace { index, neighbors });
     }
 }
 
@@ -4518,7 +4543,7 @@ impl Layout<'_> {
         if all_spaces {
             let between = balanced_spaces_with_fields(pieces, page_fields, inline_boxes)
                 .into_iter()
-                .filter(|space| space.between_east_asian)
+                .filter(|space| space.neighbors == EastAsianNeighbors::Between)
                 .map(|space| space.index)
                 .collect::<Vec<_>>();
             self.balance_all_plain_spaces(pieces, &between);
@@ -4534,14 +4559,17 @@ impl Layout<'_> {
                     pieces,
                     page_fields,
                     inline_boxes,
-                    |glyph, between_ea| {
-                        let mark_unwidened = !width_share_mode || between_ea;
+                    |glyph, neighbors| {
+                        let mark_unwidened =
+                            !width_share_mode || neighbors == EastAsianNeighbors::Between;
                         let kind = glyph.space;
                         self.shaper
                             .balance_space_width(glyph, BalancedAs::OfFace { mark_unwidened });
-                        if plain {
-                            glyph.space = kind;
-                        }
+                        glyph.space = if plain {
+                            kind
+                        } else {
+                            self.balanced_kind(glyph.space, neighbors)
+                        };
                     },
                 );
             }
@@ -4587,17 +4615,33 @@ impl Layout<'_> {
         }
     }
 
-    /// Applies `balance` to every glyph selected by [`balanced_spaces_with_fields`].
+    /// Applies `balance` to every glyph selected by [`balanced_spaces_with_fields`], with the East
+    /// Asian characters beside it.
     fn apply_balanced_spaces(
         pieces: &mut [Piece],
         page_fields: &[std::ops::Range<usize>],
         inline_boxes: &[InlineBox],
-        balance: impl Fn(&mut crate::text::Glyph, bool),
+        balance: impl Fn(&mut crate::text::Glyph, EastAsianNeighbors),
     ) {
         for entry in balanced_spaces_with_fields(pieces, page_fields, inline_boxes) {
             if let Some(Piece::Glyph(glyph)) = pieces.get_mut(entry.index) {
-                balance(glyph, entry.between_east_asian);
+                balance(glyph, entry.neighbors);
             }
+        }
+    }
+
+    /// The kind of a space that the balancing gave the kind `space`, with the East Asian
+    /// characters `neighbors` beside it: a [`SpaceKind::Balanced`] space takes the kind that
+    /// [`decisions::latin_balanced_space`] gives it.
+    fn balanced_kind(&self, space: SpaceKind, neighbors: EastAsianNeighbors) -> SpaceKind {
+        if space == SpaceKind::Balanced {
+            decisions::latin_balanced_space(
+                &self.context.quirks,
+                neighbors == EastAsianNeighbors::None,
+                self.compresses_spaces_every_line(),
+            )
+        } else {
+            space
         }
     }
 

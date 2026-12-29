@@ -43,6 +43,7 @@ use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
 use crate::quirks::InheritedStoryFit;
+use crate::quirks::LatinBalancedSpaces;
 use crate::quirks::LetterJoins;
 use crate::quirks::LoneMarkHang;
 use crate::quirks::NestedPartFoot;
@@ -926,6 +927,23 @@ pub(in crate::layout) fn fitted_height_story(
         // quirk: FitPageHeight::FitPage (src/quirks.rs)
         FitPageHeight::FitPage => fit,
         FitPageHeight::EachPage => page,
+    }
+}
+
+/// The kind of a space that `w:balanceSingleByteDoubleByteWidth` balances as a
+/// [`SpaceKind::Balanced`] space: a [`SpaceKind::BalancedLatin`] space, which a line that runs
+/// past its width shrinks, where no East Asian character stands beside it (`latin`), the lines
+/// shrink their spaces down to a quarter of their face size (`shrinks_every_line`) and the target
+/// shrinks such spaces (`LatinBalancedSpaces::Shrink`), and a balanced space elsewhere.
+pub(in crate::layout) const fn latin_balanced_space(
+    quirks: &Quirks,
+    latin: bool,
+    shrinks_every_line: bool,
+) -> SpaceKind {
+    match quirks.latin_balanced_spaces {
+        // quirk: LatinBalancedSpaces::Shrink (src/quirks.rs)
+        LatinBalancedSpaces::Shrink if latin && shrinks_every_line => SpaceKind::BalancedLatin,
+        LatinBalancedSpaces::Shrink | LatinBalancedSpaces::Fixed => SpaceKind::Balanced,
     }
 }
 

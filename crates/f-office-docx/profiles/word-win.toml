@@ -3138,6 +3138,11 @@ value = "Keep"
 [quirks.FitPageHeight]
 value = "FitPage"
 
+# Before mode 15 under compressPunctuation, a line that runs past its width shrinks a space that the
+# balancing widened as it shrinks a plain space, unless an East Asian character stands beside it.
+[quirks.LatinBalancedSpaces]
+value = "Shrink"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

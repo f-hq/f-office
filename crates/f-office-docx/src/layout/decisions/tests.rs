@@ -8,9 +8,9 @@ use super::{
     compound_symbols, end_space_fit, end_spaces_after_overrun, fitted_box_height,
     fitted_height_story, fitted_page_count, floating_wrap_room, grid_single_parts,
     grows_exact_page_row, inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian,
-    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lone_spaces,
-    lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
-    page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
+    kept_end_spaces, kept_start_moves, latin_balanced_space, line_start_mark, lone_mark_start,
+    lone_spaces, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
+    own_size_share, page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
     run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
     shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
     translucent_paint, unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks,
@@ -35,13 +35,14 @@ use crate::quirks::{
     CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
     EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FitPageHeight,
     FittedBoxHeight, FittedPageCount, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
-    GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip, LoneMarkHang,
-    LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips,
-    OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast,
-    PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom,
-    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnhungMarkCompound,
-    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
-    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip, LatinBalancedSpaces,
+    LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
+    NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
+    PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
+    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
+    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
+    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -696,6 +697,30 @@ fn spaces_alone_on_a_line_stay_or_go_apart_only_under_stay() {
     assert_eq!(lone_spaces(&stay, true), LoneSpaces::Apart);
     for word_wrap_off in [true, false] {
         assert_eq!(lone_spaces(&fit, word_wrap_off), LoneSpaces::Fit);
+    }
+}
+
+#[test]
+fn a_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink() {
+    let base = Profile::base();
+    let shrink = base.with_variant(LatinBalancedSpaces::Shrink).quirks();
+    let fixed = base.with_variant(LatinBalancedSpaces::Fixed).quirks();
+    // Only a space with no East Asian character beside it, on lines that shrink their spaces.
+    assert_eq!(
+        latin_balanced_space(&shrink, true, true),
+        SpaceKind::BalancedLatin
+    );
+    for (latin, every_line) in [(true, false), (false, true), (false, false)] {
+        assert_eq!(
+            latin_balanced_space(&shrink, latin, every_line),
+            SpaceKind::Balanced
+        );
+    }
+    for (latin, every_line) in [(true, true), (true, false), (false, true), (false, false)] {
+        assert_eq!(
+            latin_balanced_space(&fixed, latin, every_line),
+            SpaceKind::Balanced
+        );
     }
 }
 

@@ -1342,6 +1342,7 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
                 if matches!(
                     g.space,
                     crate::text::SpaceKind::Balanced
+                        | crate::text::SpaceKind::BalancedLatin
                         | crate::text::SpaceKind::BalancedWord
                         | crate::text::SpaceKind::BalancedShrink
                 )
@@ -1401,6 +1402,7 @@ fn has_east_asian_spread_piece(line: &Line) -> bool {
                             || matches!(
                                 g.space,
                                 crate::text::SpaceKind::Balanced
+                                    | crate::text::SpaceKind::BalancedLatin
                                     | crate::text::SpaceKind::BalancedWord
                                     | crate::text::SpaceKind::BalancedShrink
                             )
@@ -1600,7 +1602,10 @@ fn phase25_gap_lead(
     let Some(face) = faces.get(g.face) else {
         return Length::ZERO;
     };
-    let (spacing, grid_pitch) = if g.space == crate::text::SpaceKind::Balanced {
+    let (spacing, grid_pitch) = if matches!(
+        g.space,
+        crate::text::SpaceKind::Balanced | crate::text::SpaceKind::BalancedLatin
+    ) {
         (g.run_spacing * 2, g.grid_pitch * 2)
     } else {
         (g.spacing, g.grid_pitch)

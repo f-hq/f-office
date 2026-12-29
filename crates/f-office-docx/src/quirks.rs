@@ -10106,6 +10106,26 @@ pub enum FitPageHeight {
 }
 quirk!(FitPageHeight: EachPage, FitPage);
 
+/// What a line before compatibility mode 15 under `compressPunctuation`, which shrinks its plain
+/// spaces down to a quarter of their face size when it runs past its width, does with a space
+/// that `w:balanceSingleByteDoubleByteWidth` balances while no East Asian character stands beside
+/// it, such as a space between a hyphen and a `PAGE` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LatinBalancedSpaces {
+    /// It keeps its width, as every balanced space does. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Fixed,
+    /// It shrinks as a plain space does. A balanced space with an East Asian character on
+    /// either side keeps its width.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Shrink,
+}
+quirk!(LatinBalancedSpaces: Fixed, Shrink);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12472,6 +12492,8 @@ pub struct Quirks {
     pub(crate) inherited_story_fit: InheritedStoryFit,
     /// See [`FitPageHeight`].
     pub(crate) fit_page_height: FitPageHeight,
+    /// See [`LatinBalancedSpaces`].
+    pub(crate) latin_balanced_spaces: LatinBalancedSpaces,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -13016,6 +13038,7 @@ pub const NAMES: &[&str] = &[
     FittedPageCount::NAME,
     InheritedStoryFit::NAME,
     FitPageHeight::NAME,
+    LatinBalancedSpaces::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13589,6 +13612,7 @@ impl Quirks {
             fitted_page_count: one(variant)?,
             inherited_story_fit: one(variant)?,
             fit_page_height: one(variant)?,
+            latin_balanced_spaces: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -14130,6 +14154,7 @@ impl Quirks {
             |quirks| chosen(quirks.fitted_page_count),
             |quirks| chosen(quirks.inherited_story_fit),
             |quirks| chosen(quirks.fit_page_height),
+            |quirks| chosen(quirks.latin_balanced_spaces),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

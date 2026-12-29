@@ -7024,13 +7024,17 @@ pub fn is_space(piece: &Piece) -> bool {
 }
 
 /// Whether a piece is a plain space glyph that a justified line may shrink during line breaking
-/// ([`SpaceKind::Free`] or [`SpaceKind::BalancedShrink`], not [`SpaceKind::Balanced`] or
-/// [`SpaceKind::BalancedStretch`]).
+/// ([`SpaceKind::Free`], [`SpaceKind::BalancedShrink`] or [`SpaceKind::BalancedLatin`], not
+/// [`SpaceKind::Balanced`] or [`SpaceKind::BalancedStretch`]).
 fn stretches_plain(piece: &Piece) -> bool {
     matches!(
         piece,
         Piece::Glyph(g)
-            if g.ch == ' ' && matches!(g.space, SpaceKind::Free | SpaceKind::BalancedShrink)
+            if g.ch == ' '
+                && matches!(
+                    g.space,
+                    SpaceKind::Free | SpaceKind::BalancedShrink | SpaceKind::BalancedLatin
+                )
     )
 }
 
