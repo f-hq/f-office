@@ -383,6 +383,16 @@ impl std::ops::Sub<Length> for ExactPlace {
 }
 
 impl LineBox {
+    /// The box of a line that emphasis marks (`w:em`) made taller when `taller`: the room of the
+    /// marks below the text joins the descent of the box in which a single line's baseline
+    /// rounds.
+    fn holding_marks_room(mut self, taller: bool) -> Self {
+        if taller && let Some((ascent, descent)) = &mut self.single {
+            *descent = self.height - *ascent;
+        }
+        self
+    }
+
     /// The height of the steps in which the line goes down beside a tight or through wrap that
     /// leaves it no room, under `BlockedLines::LineSteps`: its single line, without the part
     /// that multiple spacing adds, and its height otherwise.
@@ -545,9 +555,7 @@ impl Layout<'_> {
             Self::object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
         let text = ascent + descent;
         let (face_room, whole_face_room) = Self::face_room_once(rule, m.face_room);
-        let note_drop = matches!(rule, LineSpacing::Auto(n) if n != LINE)
-            .then_some(m.note_drop)
-            .unwrap_or(Length::ZERO);
+        let note_drop = Self::note_drop_once(rule, m.note_drop);
         let rise =
             rise + note_drop + Self::room_once(rule, m.shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);
@@ -629,6 +637,7 @@ impl Layout<'_> {
                 turned_descent,
             ),
         )
+        .holding_marks_room(em_changed)
     }
 
     fn assemble_line_box(
@@ -1924,6 +1933,15 @@ impl Layout<'_> {
         matches!(rule, LineSpacing::Auto(n) if n > LINE)
             .then_some(room)
             .unwrap_or((Length::ZERO, Some(0)))
+    }
+
+    /// The drop `drop` of a note's mark that a line of the spacing `rule` holds once: a line of
+    /// automatic spacing other than single.
+    fn note_drop_once(rule: LineSpacing, drop: Length) -> Length {
+        match rule {
+            LineSpacing::Auto(n) if n != LINE => drop,
+            _ => Length::ZERO,
+        }
     }
 
     /// The part of a line of spacing `rule` that comes on top of it unscaled, as a list label's

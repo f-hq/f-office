@@ -2880,6 +2880,9 @@ impl Layout<'_> {
         for held in edge_steps.split.end_text(&device, run.as_mut()) {
             self.flush(Some(held), origin, Some(marks));
         }
+        if let Some(run) = &mut run {
+            run.text_end = edge_steps.text_end(&device, run.advances.last().copied());
+        }
         self.flush(run, origin, Some(marks));
     }
 
@@ -2969,6 +2972,15 @@ impl Layout<'_> {
         }
         let pieces = std::mem::take(&mut run.pieces);
         let advances = std::mem::take(&mut run.advances);
+        let dots = if face.emphasis.is_some() {
+            run.device_xs.clone()
+        } else {
+            Vec::new()
+        };
+        let end = (run.step_edges.1)
+            .or(run.text_end)
+            .or(run.lined.map(|(_, end)| end))
+            .unwrap_or(Length::ZERO);
         let horizontal = std::mem::take(&mut run.horizontal);
         let pushed = run.device_xs.first().copied().unwrap_or(Length::ZERO);
         let upright_places = self.upright_places(&run);
@@ -2978,9 +2990,9 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            let emphasis_marks = face
-                .emphasis
-                .map_or_default(|em| self.build_emphasis_marks(&face, em, &glyphs, &advances));
+            let emphasis_marks = face.emphasis.map_or_default(|em| {
+                self.build_emphasis_marks(&face, em, &glyphs, (&advances, &dots, end))
+            });
             // A horizontal run that stands upright is drawn as a whole.
             let languages = if horizontal.is_empty() {
                 languages
@@ -3585,7 +3597,7 @@ impl Layout<'_> {
         face: &Face,
         em: crate::text::DrawnEmphasis,
         run: &GlyphRun,
-        advances: &[Length],
+        (advances, dots, end): (&[Length], &[Length], Length),
     ) -> Vec<Item> {
         let size = self.device.snap(em.size);
         let pels = self.device.count(em.size, crate::grid::Rounding::HalfUp);
@@ -3601,27 +3613,38 @@ impl Layout<'_> {
                 };
                 self.vertical_emphasis_geometry(em, pels, (upright_axis, turn, kind))
             } else {
-                let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
-                let off_x = self
-                    .device
-                    .dots(f_office_units::div_round(pels * x_num, x_den));
+                let (_, (y_num, y_den)) = em.style.offsets();
                 let dy = self
                     .device
                     .dots(f_office_units::div_round(pels * y_num, y_den));
-                (em.glyph, off_x, dy, None, Length::ZERO)
+                (em.glyph, None, dy, None, Length::ZERO)
             };
+        let end = self.device.snap(end);
+        let nexts = dots.iter().skip(1).copied().chain([end]);
+        let places = dots.iter().copied().zip(nexts);
+        // The marks lie on the device's dots, off which the writer's text objects move the
+        // letters of a long run: each mark is a text object of its own.
+        let writer = (!matches!(self.column.within, Within::TurnedFrame(..)))
+            .then(|| crate::grid::TextObject::of(&self.device));
         let text = em.ch.to_string();
         let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
         run.glyphs
             .iter()
             .zip(advances)
-            .filter(|(glyph, _)| {
+            .zip(places)
+            .filter(|((glyph, _), _)| {
                 run.glyph_text(glyph)
                     .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
             })
-            .map(|(glyph, &adv)| {
-                let x = glyph.x + self.device.snap(adv.div_toward_zero(2)) - off_x + top;
-                let y = glyph.y + dy;
+            .map(|((glyph, &adv), (dot, next))| {
+                let x = off_x.map_or_else(
+                    || {
+                        let step = self.device.count(next - dot, crate::grid::Rounding::HalfUp);
+                        dot + self.device.dots(em.style.lead((step, pels), em.advance))
+                    },
+                    |off_x| glyph.x + self.device.snap(adv.div_toward_zero(2)) - off_x,
+                );
+                let x = x + top;
                 Item::Glyphs(GlyphRun {
                     font: em.font,
                     size,
@@ -3629,8 +3652,8 @@ impl Layout<'_> {
                     text: text.clone(),
                     glyphs: vec![PaintGlyph {
                         id: glyph_id,
-                        x,
-                        y,
+                        x: writer.as_ref().map_or(x, |mark| mark.written_start_of(x)),
+                        y: glyph.y + dy,
                         text_start: 0,
                         text_end,
                     }],
@@ -3644,7 +3667,9 @@ impl Layout<'_> {
     }
 
     /// Resolves `(glyph_id, along_offset, across_offset, turn, vertical_origin)` for an emphasis
-    /// mark in an `EastAsianUpright` turned frame (`tbRl` sections and `eaVert` textboxes).
+    /// mark in an `EastAsianUpright` turned frame (`tbRl` sections and `eaVert` textboxes), with
+    /// no along-line offset for a mark that leads as in horizontal text
+    /// ([`crate::text::EmphasisStyle::lead`]).
     ///
     /// Placement derives directly from the mark font's `OS/2` Windows metrics (`win_top`,
     /// `win_desc`), the line's upright column edge (`across`), the horizontal ink-center offset,
@@ -3661,7 +3686,7 @@ impl Layout<'_> {
         em: crate::text::DrawnEmphasis,
         pels: i64,
         (axis, turn, kind): (Length, Turn, TurnedGlyphs),
-    ) -> (u32, Length, Length, Option<Turn>, Length) {
+    ) -> (u32, Option<Length>, Length, Option<Turn>, Length) {
         use crate::text::EmphasisStyle;
         let upright = CharacterClass::EastAsianFont.contains(em.ch);
         let across =
@@ -3672,9 +3697,9 @@ impl Layout<'_> {
             .dots(f_office_units::div_round(pels * hx_num, hx_den));
         let room_parts = params::EMPHASIS_LINE_ROOM_PARTS;
         let off_x = match em.style {
-            EmphasisStyle::SimSunBelow | EmphasisStyle::MsMinchoAbove => horiz_off_x,
-            EmphasisStyle::BatangAbove => horiz_off_x - self.device.snap(em.win_desc),
-            EmphasisStyle::MingLiuAbove => self.device.snap(em.win_top - em.win_desc),
+            EmphasisStyle::SimSunBelow | EmphasisStyle::MsMinchoAbove => None,
+            EmphasisStyle::BatangAbove => Some(horiz_off_x - self.device.snap(em.win_desc)),
+            EmphasisStyle::MingLiuAbove => Some(self.device.snap(em.win_top - em.win_desc)),
         };
         let dy = match (em.style, upright) {
             (EmphasisStyle::SimSunBelow, _) => {
@@ -4387,6 +4412,9 @@ struct RunBuilder {
     /// cell of its last glyph, at the line's next glyph or past it, at which they end, in place
     /// of the end of its last glyph.
     step_edges: (Option<Length>, Option<Length>),
+    /// Where the steps of the line's glyphs would put a glyph after its last one, where the
+    /// line's text stops there.
+    text_end: Option<Length>,
     /// Whether each glyph of the line's pieces that it wrote shows the label of its
     /// paragraph's list level; none before the first.
     labels: Option<bool>,
@@ -4420,6 +4448,7 @@ impl RunBuilder {
             horizontal: Vec::new(),
             split: (None, None),
             step_edges: (None, None),
+            text_end: None,
         }
     }
 
@@ -6393,6 +6422,13 @@ impl EdgeGlyphs {
         if let RowSteps::Upper(first @ None) = &mut self.rows {
             *first = self.edge.last_placed();
         }
+    }
+
+    /// The dot where the steps would put a glyph after the one placed last, whose advance is
+    /// `advance`.
+    fn text_end(&self, device: &Device, advance: Option<Length>) -> Option<Length> {
+        let (last, _) = self.edge.last_placed()?;
+        self.edge.end(device, last + advance?)
     }
 
     /// Keeps the place of the first glyph of a phonetic guide, once the steps placed it.

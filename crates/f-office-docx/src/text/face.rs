@@ -156,6 +156,18 @@ impl EmphasisStyle {
             ),
         }
     }
+
+    /// The whole dots from the dot of a letter that takes `step` dots to its mark of `pels` dots
+    /// per em: half of what the step leaves beside the mark, the part of a dot dropped. A
+    /// `Batang` mark is as wide as its glyph's advance (of the font's units per em) in whole
+    /// dots, and the others twice their share of the size ([`Self::offsets`]).
+    pub(crate) fn lead(self, (step, pels): (i64, i64), (advance, em): (i64, i64)) -> i64 {
+        if self == Self::BatangAbove {
+            return (step - f_office_units::div_round(pels * advance, em)) / 2;
+        }
+        let ((num, den), _) = self.offsets();
+        (step * den - 2 * pels * num) / (2 * den)
+    }
 }
 
 /// Resolved East Asian emphasis mark attached to a [`Face`].
@@ -169,6 +181,8 @@ pub(crate) struct DrawnEmphasis {
     pub(crate) ch: char,
     /// Font size at which the mark glyph is drawn.
     pub(crate) size: Length,
+    /// The mark glyph's advance and the units per em of [`Self::font`], in font units.
+    pub(crate) advance: (i64, i64),
     /// Offset geometry for this mark font.
     pub(crate) style: EmphasisStyle,
     /// Whether this mark expands line room below the baseline (`underDot` or `zh-CN`) rather

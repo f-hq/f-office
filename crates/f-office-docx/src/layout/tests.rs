@@ -8193,6 +8193,31 @@ fn emphasis_marks_draw_per_language_and_honor_none_override() {
 }
 
 #[test]
+fn emphasis_marks_lead_by_half_of_the_step_beside_them() {
+    use crate::text::EmphasisStyle::{BatangAbove, MingLiuAbove, MsMinchoAbove, SimSunBelow};
+
+    // Leads in dots that Word gives marks of the size `pels` over steps of the letters.
+    for (style, pels, step, lead) in [
+        (SimSunBelow, 117, 117, 35),
+        (SimSunBelow, 117, 116, 34),
+        (SimSunBelow, 133, 133, 39),
+        (MsMinchoAbove, 117, 117, 39),
+        (MsMinchoAbove, 117, 116, 38),
+        (MsMinchoAbove, 200, 249, 91),
+        (BatangAbove, 88, 87, 29),
+        (BatangAbove, 133, 166, 62),
+        (MingLiuAbove, 92, 91, 0),
+        (MingLiuAbove, 133, 166, 16),
+    ] {
+        assert_eq!(
+            style.lead((step, pels), (320, 1024)),
+            lead,
+            "{style:?} {pels} {step}"
+        );
+    }
+}
+
+#[test]
 fn emphasis_marks_expand_line_room_by_spacing_rule() {
     use crate::quirks::EmphasisMarks::Drawn;
 
@@ -8210,7 +8235,9 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     let plain = emphasis_glyph_runs(Drawn, &make_pair(single, "zh-CN", "none"), "");
     let cn_dot = emphasis_glyph_runs(Drawn, &make_pair(single, "zh-CN", "dot"), "");
     let jp_dot = emphasis_glyph_runs(Drawn, &make_pair(single, "ja-JP", "dot"), "");
-    assert_eq!(baseline_of(&cn_dot, 'X'), baseline_of(&plain, 'X'));
+    // The room below only moves the dot that the baseline of the taller box rounds to.
+    let dot = 6_096;
+    assert!((baseline_of(&cn_dot, 'X') - baseline_of(&plain, 'X')).abs() <= dot);
     assert!(baseline_of(&cn_dot, 'Y') > baseline_of(&plain, 'Y'));
     assert!(baseline_of(&jp_dot, 'X') > baseline_of(&plain, 'X'));
     assert!(baseline_of(&jp_dot, 'Y') > baseline_of(&plain, 'Y'));
@@ -8220,6 +8247,19 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     let ex_dot = emphasis_glyph_runs(Drawn, &make_pair(exact, "zh-CN", "dot"), "");
     assert_eq!(baseline_of(&ex_dot, 'X'), baseline_of(&ex_none, 'X'));
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
+}
+
+#[test]
+fn the_room_below_emphasis_marks_joins_the_box_of_a_single_line() {
+    // Without the room in the box, each baseline lies a dot off: at 10 pt too low, else too high.
+    for (size, baseline) in [(16, 1_993_392), (20, 2_029_968), (26, 2_097_024)] {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr><w:t>X</w:t></w:r></w:p>"#
+        );
+        let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::Drawn, &body, "");
+        let line = runs.iter().find(|run| run.text.contains('X')).unwrap();
+        assert_eq!(line.glyphs[0].y.units(), baseline, "{size}");
+    }
 }
 
 #[test]

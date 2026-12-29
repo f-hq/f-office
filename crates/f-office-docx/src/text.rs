@@ -3805,6 +3805,7 @@ impl<'a> Shaper<'a> {
             glyph,
             ch,
             size,
+            advance: (i64::from(self.fonts.advance(font, glyph)?), upm),
             style,
             expands_below,
             win_top,

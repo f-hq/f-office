@@ -6300,13 +6300,13 @@ pub const FORMULA_LN2_SCALED: i128 = 693_147_181;
 /// - status: measured
 pub const EMPHASIS_LINE_ROOM_PARTS: i64 = 4;
 
-/// Horizontal ink-center offset from the mark glyph's origin for `SimSun` `U+FF0E` emphasis
+/// Half the width that centers a mark over its letter's step, for `SimSun` `U+FF0E` emphasis
 /// marks (`dot` in Simplified Chinese and `underDot` in all languages), as a share of the mark's
 /// device pel size.
 ///
 /// - unit: share of mark pel size
 /// - status: measured
-pub const EMPHASIS_SIMSUN_X: (i64, i64) = (13, 64);
+pub const EMPHASIS_SIMSUN_X: (i64, i64) = (1, 5);
 
 /// Vertical baseline offset below the base run's baseline for `SimSun` `U+FF0E` emphasis marks,
 /// as a share of the mark's device pel size.
@@ -6315,13 +6315,13 @@ pub const EMPHASIS_SIMSUN_X: (i64, i64) = (13, 64);
 /// - status: measured
 pub const EMPHASIS_SIMSUN_Y: (i64, i64) = (5, 13);
 
-/// Horizontal ink-center offset from the mark glyph's origin for `MS Mincho` `U+3001`/`U+FF0E`
+/// Half the width that centers a mark over its letter's step, for `MS Mincho` `U+3001`/`U+FF0E`
 /// emphasis marks (`comma` in all languages and `dot` in Japanese/default), as a share of the
 /// mark's device pel size.
 ///
 /// - unit: share of mark pel size
 /// - status: measured
-pub const EMPHASIS_MINCHO_X: (i64, i64) = (17, 100);
+pub const EMPHASIS_MINCHO_X: (i64, i64) = (1, 6);
 
 /// Vertical baseline offset relative to the base run's baseline for `MS Mincho` `U+3001`/`U+FF0E`
 /// emphasis marks (negative is above), as a share of the mark's device pel size.
@@ -6345,7 +6345,7 @@ pub const EMPHASIS_BATANG_X: (i64, i64) = (4, 25);
 /// - status: measured
 pub const EMPHASIS_BATANG_Y: (i64, i64) = (-29, 100);
 
-/// Horizontal ink-center offset from the mark glyph's origin for `MingLiU` `U+2027`/`U+3002`
+/// Half the width that centers a mark over its letter's step, for `MingLiU` `U+2027`/`U+3002`
 /// emphasis marks (`dot` and `circle` in Traditional Chinese), as a share of the mark's device
 /// pel size.
 ///
