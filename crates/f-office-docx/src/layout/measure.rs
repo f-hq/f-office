@@ -1041,7 +1041,7 @@ pub(super) enum EastAsianNeighbors {
 
 impl EastAsianNeighbors {
     /// The neighbors of a span of spaces with an East Asian character before it (`before`) and
-    /// after it (`after`), where `single_plain` says the span is one plain space.
+    /// after it (`after`), where `single_plain` says that the span is one plain space.
     const fn of(single_plain: bool, before: bool, after: bool) -> Self {
         if single_plain && before && after {
             Self::Between
