@@ -44,6 +44,7 @@ use crate::quirks::LetterJoins;
 use crate::quirks::LoneMarkHang;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
+use crate::quirks::OverrunEndSpaces;
 use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
@@ -735,6 +736,8 @@ pub(in crate::layout) fn line_breaking(
         dash_break: crate::lines::DashBreak::All,
         overflow_object_spaces: overflow_object_spaces(past_end_mode),
         trail_spaces: trail_spaces(past_end_mode, wrap_trail_spaces),
+        // A paragraph's frame gives where its end spaces go (`Measurer::frame_with`).
+        end_spaces_after_overrun: crate::lines::EndSpacesAfterOverrun::Stay,
         // quirk: TabPastEndBefore15::RunsOn (src/quirks.rs)
         past_end_tabs: match quirks.tab_past_end_before_15 {
             TabPastEndBefore15::RunsOn if !past_end_mode => crate::lines::PastEndTabs::RunOn,
@@ -810,6 +813,23 @@ fn overflow_object_spaces(past_end_mode: bool) -> crate::lines::OverflowObjectSp
         crate::lines::OverflowObjectSpaces::Keep
     } else {
         crate::lines::OverflowObjectSpaces::Wrap
+    }
+}
+
+/// Where the spaces that end a paragraph go when they run past the line's width: in a
+/// paragraph under East Asian `w:wordWrap` off (`word_wrap_off`), from the first that the line
+/// cannot take, to a line of their own where the target's quirk says so
+/// (`OverrunEndSpaces::NewLine`), and all on the line after the text otherwise.
+pub(in crate::layout) const fn end_spaces_after_overrun(
+    quirks: &Quirks,
+    word_wrap_off: bool,
+) -> crate::lines::EndSpacesAfterOverrun {
+    match quirks.overrun_end_spaces {
+        // quirk: OverrunEndSpaces::NewLine (src/quirks.rs)
+        OverrunEndSpaces::NewLine if word_wrap_off => crate::lines::EndSpacesAfterOverrun::NewLine,
+        OverrunEndSpaces::NewLine | OverrunEndSpaces::Stay => {
+            crate::lines::EndSpacesAfterOverrun::Stay
+        }
     }
 }
 

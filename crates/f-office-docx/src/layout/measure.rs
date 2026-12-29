@@ -2947,6 +2947,10 @@ impl Layout<'_> {
                     self.settings.mode_rules,
                     props.alignment.is_some_and(Alignment::justified),
                 ),
+                end_spaces_after_overrun: decisions::end_spaces_after_overrun(
+                    &self.context.quirks,
+                    self.east_asian_word_wrap_off(props, resolved.run.east_asian_script()),
+                ),
                 ..self.line_breaking()
             },
             limits_past_end: self.settings.mode_rules.limits_text_past_the_line_end(),

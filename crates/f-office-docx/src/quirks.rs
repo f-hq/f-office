@@ -9922,6 +9922,28 @@ pub enum ContextAfterTable {
 }
 quirk!(ContextAfterTable: Ignored, RowMark);
 
+/// Where the trailing spaces that end a paragraph under East Asian `w:wordWrap w:val="0"` go
+/// when they run past the line's width. Word counts the spaces that stay on a line as its
+/// written text, so that its punctuation shrinks to make room for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverrunEndSpaces {
+    /// They stay on the line after the text, so that its punctuation shrinks by their width too.
+    /// This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Stay,
+    /// Each stays on the line only while the line before it fits by its advances and the line
+    /// with it fits with the shrink of its punctuation. From the first that does not, they go
+    /// to a line of their own, which takes the paragraph's line height, and the line before
+    /// them keeps its text as a line without them.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NewLine,
+}
+quirk!(OverrunEndSpaces: Stay, NewLine);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12159,6 +12181,8 @@ pub struct Quirks {
     pub(crate) unhung_mark_compound: UnhungMarkCompound,
     /// See [`ContextAfterTable`].
     pub(crate) context_after_table: ContextAfterTable,
+    /// See [`OverrunEndSpaces`].
+    pub(crate) overrun_end_spaces: OverrunEndSpaces,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12689,6 +12713,7 @@ pub const NAMES: &[&str] = &[
     EmDashCompound::NAME,
     UnhungMarkCompound::NAME,
     ContextAfterTable::NAME,
+    OverrunEndSpaces::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13249,6 +13274,7 @@ impl Quirks {
             em_dash_compound: one(variant)?,
             unhung_mark_compound: one(variant)?,
             context_after_table: one(variant)?,
+            overrun_end_spaces: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -13777,6 +13803,7 @@ impl Quirks {
             |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.unhung_mark_compound),
             |quirks| chosen(quirks.context_after_table),
+            |quirks| chosen(quirks.overrun_end_spaces),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

@@ -1158,6 +1158,8 @@ pub struct LineBreaking {
     /// What line breaking does with extra trailing spaces past the line width
     /// (`w:wrapTrailSpaces` below compatibility mode 15).
     pub trail_spaces: TrailSpaces,
+    /// Where the spaces that end a paragraph go when they run past the line's width.
+    pub end_spaces_after_overrun: EndSpacesAfterOverrun,
     /// How far a line runs on after a tab to a stop past its end, and where a tab after aligned
     /// text goes whose next stop lies past the end.
     pub past_end_tabs: PastEndTabs,
@@ -1276,6 +1278,20 @@ pub enum TrailSpaces {
     /// Keep the first trailing space after a word on its line and wrap subsequent trailing spaces
     /// past the line width onto the next line (`w:wrapTrailSpaces` before mode 15).
     Wrap,
+}
+
+/// Where the spaces that end a paragraph go when they run past the line's width
+/// ([`Breaker::wraps_end_space`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EndSpacesAfterOverrun {
+    /// They stay on the line after the text.
+    #[default]
+    Stay,
+    /// Each stays on the line only while the line before it fits by its advances and the line
+    /// with it, counted as written text, fits with the shrink of its punctuation. From the
+    /// first that does not, they go to a line of their own, and the line before them is laid
+    /// out as a line without them.
+    NewLine,
 }
 
 /// What line breaking does with trailing spaces after an inline object that already overflowed
@@ -3851,6 +3867,7 @@ impl Breaker<'_> {
             self.split_word = None;
         }
         let (base_end, had_joined_space) = word_end_with_joined(pieces, i, self.frame, false);
+        let base_end = self.end_spaces_apart(i, base_end);
         let end = self.line_cap_ea_symbol_end(pieces, i, base_end);
         let word = pieces.get(i..end).unwrap_or(&[]);
         let ends = self.fitted_end_spaces(word, pieces.get(end));
@@ -3866,6 +3883,11 @@ impl Breaker<'_> {
         let ends_paragraph = self.non_space_end <= end;
         let place = WordPlace::of(ends_paragraph, self.frame.overflow_punct);
         let fit = self.fit_ending(visible, rounding, self.punctuation_over(word, place), ends);
+        if self.wraps_end_space(word, ends_paragraph, place)
+            && let Some(restart) = self.wrap_point(pieces, i, word, fit, ends_paragraph)
+        {
+            return restart;
+        }
         // Spaces that follow a word stay on its line, even one that runs past its width
         // because its spaces shrink (or, from compatibility mode 15, because an inline object
         // overflowed the line), so that no wrapped line starts with them.
@@ -4024,6 +4046,45 @@ impl Breaker<'_> {
                 .last()
                 .is_some_and(|p| is_trailing_space(&p.piece))
             && word.iter().all(is_trailing_space)
+    }
+
+    /// The end of the word that starts at `start` and runs to `end` with the spaces after it.
+    /// Where the spaces that end the paragraph may go to a line of their own
+    /// ([`EndSpacesAfterOverrun::NewLine`]), the line tests each of them as a word of its own:
+    /// the word before them ends before them, and each of them ends after itself.
+    fn end_spaces_apart(&self, start: usize, end: usize) -> usize {
+        if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
+            end
+        } else if start < self.non_space_end && self.non_space_end < end {
+            self.non_space_end
+        } else if self.non_space_end <= start && start + 1 < end {
+            start + 1
+        } else {
+            end
+        }
+    }
+
+    /// Whether `word`, one of the spaces that end the paragraph (`ends_paragraph`, at `place`),
+    /// goes to a line of its own with the spaces after it ([`EndSpacesAfterOverrun::NewLine`]):
+    /// because the line before it already runs past its width without any shrink of its
+    /// punctuation, or because the line with it, counted as written text, does not fit even
+    /// with that shrink.
+    fn wraps_end_space(&self, word: &[Piece], ends_paragraph: bool, place: WordPlace) -> bool {
+        if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine
+            || !ends_paragraph
+            || word.is_empty()
+            || !word.iter().all(is_trailing_space)
+            || self.line.placed.iter().all(|p| is_trailing_space(&p.piece))
+        {
+            return false;
+        }
+        let (full, _) = widths_with_end(word, self.restores_closed_punct_kern());
+        let with_it = self.fit_with(
+            full,
+            full_rounding(word),
+            self.punctuation_over(word, place),
+        );
+        !self.fit_with(Length::ZERO, 0, Length::ZERO).fits() || !with_it.fits()
     }
 
     /// The spaces at the end of `word` that count in its fit ([`Frame::end_space_fit`]).
@@ -10931,6 +10992,65 @@ mod tests {
             let lines = break_lines(&glyphs(text), &f);
             assert_eq!(texts(&lines), want_texts, "{text}");
             assert_eq!(lines.first().is_some_and(|l| l.hung), want_hung, "{text}");
+        }
+    }
+
+    /// Breaks `text` into lines of 102 units, with the Simplified Chinese kinsoku and hanging
+    /// punctuation, under `rule` for the end spaces that run past the width.
+    fn end_space_lines(text: &str, rule: super::EndSpacesAfterOverrun) -> Vec<String> {
+        let mut f = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            overflow_punct: super::OverflowPunct::Hang,
+            ..frame(102)
+        };
+        f.breaking.end_spaces_after_overrun = rule;
+        texts(&break_lines(&glyphs(text), &f))
+    }
+
+    #[test]
+    fn end_spaces_past_the_width_go_to_a_line_of_their_own_under_new_line() {
+        use super::EndSpacesAfterOverrun::{NewLine, Stay};
+        // The comma hangs, so the text runs 8 units past the width: under `NewLine` the two
+        // spaces go to a line of their own, and under `Stay` they follow the comma. The text of
+        // ten ideographs fits by 2 units and its first space does not, with no punctuation to
+        // shrink, so it behaves in the same way.
+        for (text, new_line) in [
+            ("漢漢漢漢漢漢漢漢漢漢、  ", ["漢漢漢漢漢漢漢漢漢漢、", "  "]),
+            ("漢漢漢漢漢漢漢漢漢漢  ", ["漢漢漢漢漢漢漢漢漢漢", "  "]),
+        ] {
+            assert_eq!(end_space_lines(text, NewLine), new_line, "{text}");
+            assert_eq!(end_space_lines(text, Stay), [text], "{text}");
+        }
+    }
+
+    #[test]
+    fn end_spaces_that_fit_or_come_before_text_stay_on_the_line() {
+        use super::EndSpacesAfterOverrun::{NewLine, Stay};
+        // Spaces that fit stay under both rules, and under `NewLine` the first that runs past
+        // the width goes to a new line with the space after it. Spaces before more text are no
+        // end spaces, so they hang after the comma under both rules.
+        for (text, rule, want) in [
+            ("漢漢漢漢漢漢漢漢  ", NewLine, &["漢漢漢漢漢漢漢漢  "][..]),
+            ("漢漢漢漢漢漢漢漢  ", Stay, &["漢漢漢漢漢漢漢漢  "][..]),
+            (
+                "漢漢漢漢漢漢漢漢    ",
+                NewLine,
+                &["漢漢漢漢漢漢漢漢  ", "  "][..],
+            ),
+            (
+                "漢漢漢漢漢漢漢漢漢漢、  後",
+                NewLine,
+                &["漢漢漢漢漢漢漢漢漢漢、  ", "後"][..],
+            ),
+            (
+                "漢漢漢漢漢漢漢漢漢漢、  後",
+                Stay,
+                &["漢漢漢漢漢漢漢漢漢漢、  ", "後"][..],
+            ),
+        ] {
+            assert_eq!(end_space_lines(text, rule), want, "{text} {rule:?}");
         }
     }
 

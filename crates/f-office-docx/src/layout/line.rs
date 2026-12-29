@@ -1449,9 +1449,12 @@ impl Layout<'_> {
     }
 
     /// `line` with the spaces at its end that count as its written text in a paragraph of the
-    /// properties `props` and East Asian script `run_script`: all trailing spaces on a hard-ended
-    /// line under non-Korean East Asian `w:wordWrap w:val="0"`, opposite-direction trailing
-    /// spaces that the target keeps at their runs' level ([`decisions::kept_end_spaces`]), and
+    /// properties `props` and East Asian script `run_script`: all trailing spaces under
+    /// non-Korean East Asian `w:wordWrap w:val="0"` on a hard-ended line, or on a line that
+    /// wraps before the spaces that end the paragraph where they went to a line of their own
+    /// ([`decisions::end_spaces_after_overrun`]), so that `next` holds only them;
+    /// opposite-direction trailing spaces that the target keeps at their runs' level
+    /// ([`decisions::kept_end_spaces`]), and
     /// below `RTL_WRAP_SPACE_DROP_MODE` wrapped trailing spaces between right-to-left letters
     /// in runs without `w:rtl` beside left-to-right text. The line measures, aligns and
     /// justifies kept spaces with its other written pieces.
@@ -1463,16 +1466,27 @@ impl Layout<'_> {
         run_script: Option<crate::props::EastAsianScript>,
     ) -> Cow<'l, Line> {
         let bidi = props.flags().bidi;
-        let word_wrap_kept =
-            if self.east_asian_word_wrap_off(props, run_script) && line.wrapped.is_none() {
-                line.placed
-                    .iter()
-                    .rev()
-                    .take_while(|p| crate::lines::is_space(&p.piece))
-                    .count()
-            } else {
-                0
-            };
+        let word_wrap_off = self.east_asian_word_wrap_off(props, run_script);
+        let before_end_spaces =
+            decisions::end_spaces_after_overrun(&self.context.quirks, word_wrap_off)
+                == crate::lines::EndSpacesAfterOverrun::NewLine
+                && next.is_some_and(|next| {
+                    next.wrapped.is_none()
+                        && !next.placed.is_empty()
+                        && next
+                            .placed
+                            .iter()
+                            .all(|p| crate::lines::is_trailing_space(&p.piece))
+                });
+        let word_wrap_kept = if word_wrap_off && (line.wrapped.is_none() || before_end_spaces) {
+            line.placed
+                .iter()
+                .rev()
+                .take_while(|p| crate::lines::is_space(&p.piece))
+                .count()
+        } else {
+            0
+        };
         let bidi_kept = decisions::kept_end_spaces(
             &self.context.quirks,
             || {

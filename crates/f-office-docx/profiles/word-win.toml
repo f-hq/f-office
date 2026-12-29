@@ -3072,6 +3072,12 @@ value = "EndsWord"
 [quirks.ContextAfterTable]
 value = "RowMark"
 
+# Under East Asian wordWrap off, each trailing space that ends a paragraph stays on the line only
+# while the line before it fits by its advances and the line with it fits with the shrink of its
+# punctuation; from the first that does not, the spaces go to a line of their own.
+[quirks.OverrunEndSpaces]
+value = "NewLine"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.

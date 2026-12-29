@@ -2182,6 +2182,80 @@ fn keeps_trailing_spaces_and_balances_all_spaces_under_east_asian_word_wrap_off(
 }
 
 #[test]
+fn counts_the_kept_end_space_of_a_line_before_the_end_spaces_that_go_to_a_line_of_their_own() {
+    use crate::body::Body;
+    use crate::layout::testing::{Fake, base_context, parse, sections_of};
+    use crate::layout::{Layout, Stories};
+    use crate::ns::W;
+    use crate::quirks::OverrunEndSpaces;
+    use crate::reader::PartReader;
+    use crate::styles::{FontTable, FullWidthSpacing, Settings, Styles, Theme};
+    use crate::text::{Shaper, ShaperSettings};
+
+    // Bold Fake glyphs are 6 pt wide at 10 pt and balanced spaces 5 pt. The right indent of
+    // 402 pt leaves a line of 66 pt on a text width of 468 pt: the ten letters take 60 pt, so
+    // one space fits after them and a second does not.
+    let paragraph = |trailing: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:wordWrap w:val="0"/><w:ind w:right="8040"/>"#,
+                r#"<w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/></w:rPr>"#,
+                r#"<w:t xml:space="preserve">aaaaaaaaab{}</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+                r#"</w:sectPr>"#,
+            ),
+            trailing
+        )
+    };
+    let styles_xml = run_defaults(r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#);
+    let place = |trailing: &str, rule: OverrunEndSpaces| {
+        let bdoc = parse(&format!(
+            r#"<w:body xmlns:w="{W}">{}</w:body>"#,
+            paragraph(trailing)
+        ));
+        let body = Body::read(
+            &mut PartReader::new(&bdoc),
+            bdoc.root().unwrap(),
+            (
+                crate::reader::settings::ReaderSettings::base(),
+                crate::mode::ModeRules::default(),
+            ),
+        );
+        let sdoc = parse(&format!(
+            r#"<w:styles xmlns:w="{W}">{styles_xml}</w:styles>"#
+        ));
+        let styles = Styles::read(&mut PartReader::new(&sdoc), sdoc.root().unwrap());
+        let settings = Settings {
+            full_width_spacing: FullWidthSpacing::Twice,
+            ..Settings::default()
+        };
+        let theme = Theme::default();
+        let table = FontTable::default();
+        let shaper = ShaperSettings::base();
+        let sections = sections_of(&body, &Stories::default());
+        let mut context = base_context(&styles, &settings);
+        context.quirks.overrun_end_spaces = rule;
+        let stories = context.for_stories();
+        let pass = Layout::new(
+            (&context, &stories),
+            &sections,
+            Shaper::new(&Fake, &theme, &table, &shaper),
+        )
+        .run_with_wraps(&body);
+        find(&pass.list, 'b')
+    };
+    // Under `NewLine` the second space goes to a line of its own, and the first stays as
+    // written text of the right-aligned line, which therefore lies where the line with one
+    // space lies.
+    let one = place(" ", OverrunEndSpaces::NewLine);
+    assert_eq!(place("  ", OverrunEndSpaces::NewLine), one);
+    assert_ne!(place("", OverrunEndSpaces::NewLine).1, one.1);
+    // Under `Stay` both spaces stay on the line.
+    assert_ne!(place("  ", OverrunEndSpaces::Stay).1, one.1);
+}
+
+#[test]
 fn balances_consecutive_and_leading_spaces_by_average_width_under_east_asian_theme() {
     use crate::body::Body;
     use crate::layout::testing::{base_context, parse, sections_of};
