@@ -2,9 +2,9 @@
 //! keyed by what it names, so that a later layer of a profile adds or changes one entry, and
 //! every value of an entry is optional until the layers are merged. [`environment`] builds the
 //! environment from the merged table and refuses an incomplete entry and a name that the table
-//! holds twice as [`FamilyName`] compares names, and `table` gives the table back. The widths of
-//! the symbol fonts (`symbol_font`) and the metrics of the target's files (`file_metrics`) are no
-//! part of the environment and stay with the table.
+//! holds twice as [`FamilyName`] compares names, and `table` gives the table back. The Office
+//! cloud faces (`cloud`), the widths of the symbol fonts (`symbol_font`) and the metrics of the
+//! target's files (`file_metrics`) are no part of the environment and stay with the table.
 
 use std::collections::BTreeMap;
 
@@ -46,6 +46,11 @@ pub struct Table {
     /// Other names of the target's faces, their full and PostScript names, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub face_names: BTreeMap<String, FaceNameEntry>,
+    /// The PostScript names of the target's Office cloud faces, which Word downloads when a
+    /// document names them, in place of the faces that its machine installs: `true` for a cloud
+    /// face, `false` for a name that a later layer takes out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cloud: BTreeMap<String, bool>,
     /// Word's widths of the symbol fonts, by family.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub symbol_font: BTreeMap<String, SymbolFontEntry>,
@@ -374,6 +379,7 @@ impl Table {
             "mapper_names",
             set,
         );
+        take_names(&mut self.cloud, &later.cloud, "cloud", set);
     }
 
     /// Takes in the entries of `later` that are one value each: a symbol font's widths and the
@@ -420,8 +426,8 @@ fn take_names(
     }
 }
 
-/// The environment of a merged table. The symbol fonts' widths (`symbol_font`) and the metrics
-/// of the target's files (`file_metrics`) stay with the table.
+/// The environment of a merged table. The Office cloud faces (`cloud`), the symbol fonts' widths
+/// (`symbol_font`) and the metrics of the target's files (`file_metrics`) stay with the table.
 ///
 /// # Errors
 ///

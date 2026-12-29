@@ -247,6 +247,20 @@ fn reads_names_and_style() {
     assert_eq!(info.family_names, ["Carlito"]);
     assert_eq!(info.weight, 400);
     assert!(!info.italic);
+    assert!(!info.bold_bit);
+}
+
+#[test]
+fn reads_the_bold_bit_apart_from_the_weight_class() {
+    let mut data = with_style(600, false);
+    let os2 = table_offset(&data, *b"OS/2");
+    // The bold bit of `fsSelection` is bit 5.
+    write_u16(&mut data, os2 + 62, 1 << 5);
+    let db = database(&[data, with_style(700, false)]);
+    let marked = db.info(FontId::from_index(0)).unwrap();
+    assert_eq!((marked.weight, marked.bold_bit), (600, true));
+    let unmarked = db.info(FontId::from_index(1)).unwrap();
+    assert_eq!((unmarked.weight, unmarked.bold_bit), (700, false));
 }
 
 #[test]
@@ -457,6 +471,7 @@ fn reads_style_from_head_without_os2() {
     let db = database(&[data]);
     assert_eq!(db.info(id).unwrap().weight, 700);
     assert!(db.info(id).unwrap().italic);
+    assert!(db.info(id).unwrap().bold_bit);
 }
 
 #[test]

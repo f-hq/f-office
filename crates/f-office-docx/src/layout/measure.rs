@@ -3951,7 +3951,7 @@ impl Layout<'_> {
             }
             if !faces
                 .get(glyph.face)
-                .is_some_and(|f| f.standing.synthetic_bold)
+                .is_some_and(|f| f.standing.synthetic_bold.widens())
             {
                 continue;
             }
@@ -7253,7 +7253,7 @@ mod tests {
                 let mut face = Fake.face(family, bold, italic)?;
                 face.metrics.units_per_em = 256;
                 face.metrics.average_width = 128;
-                face.synthetic_bold = bold;
+                face.synthetic_bold = crate::SyntheticBold::of(bold, bold);
                 Some(face)
             }
             fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {

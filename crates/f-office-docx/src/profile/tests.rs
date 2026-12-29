@@ -577,9 +577,10 @@ fn keeps_each_font_environment_as_its_table_writes_it() {
     for target in Target::all() {
         let profile = Profile::of(target).unwrap();
         let table = super::environment_table(profile.font_environment_path()).unwrap();
-        // The symbol fonts' widths and the files' metrics are no part of the environment and
-        // stay with the table.
+        // The cloud faces, the symbol fonts' widths and the files' metrics are no part of the
+        // environment and stay with the table.
         let mut written = super::fonts::table(profile.font_environment());
+        written.cloud.clone_from(&table.cloud);
         written.symbol_font.clone_from(&table.symbol_font);
         written.file_metrics.clone_from(&table.file_metrics);
         assert!(written == *table, "{target}");

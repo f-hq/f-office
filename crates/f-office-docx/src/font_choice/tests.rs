@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use compatifont::{Description, Item};
 use f_office_fonts::environment::{FontEnvironment, Lacking, OwnFace, WordLine};
@@ -9,7 +10,7 @@ use f_office_fonts::{
 use f_office_fonts::SymbolFont;
 use sha2::{Digest, Sha256};
 
-use super::{FontChoice, line_descent, lowercase_hex};
+use super::{CloudFaces, FontChoice, line_descent, lowercase_hex};
 use crate::profile::Profile;
 use crate::quirks::HelveticaLine;
 use crate::{Fonts, KerningTable, OutlineCommand, SubstituteLayout};
@@ -916,13 +917,21 @@ fn draws_a_target_face_named_by_its_full_or_postscript_name_with_its_compatible_
         let chosen = choice
             .face(&FamilyName::from_static(name), bold, false)
             .unwrap();
-        (chosen.font, chosen.stands_in, chosen.synthetic_bold)
+        (
+            chosen.font,
+            chosen.stands_in,
+            chosen.synthetic_bold.is_made(),
+        )
     };
     let ps_chosen = |name, bold| {
         let chosen = choice
             .family_substitute(&FamilyName::from_static(name), bold, false)
             .unwrap();
-        (chosen.font, chosen.stands_in, chosen.synthetic_bold)
+        (
+            chosen.font,
+            chosen.stands_in,
+            chosen.synthetic_bold.is_made(),
+        )
     };
     assert_eq!(chosen("Arial Bold", false), (arimo_cf, true, false));
     assert!(
@@ -1192,8 +1201,8 @@ fn the_search_goes_on_past_a_face_whose_file_does_not_load_to_the_stand_in() {
     assert_eq!(files_not_read(&choice), [("calibri.ttf".to_owned(), gone)]);
 }
 
-/// The bytes of `font` with the weight class `weight` in its `OS/2` table.
-fn with_weight(font: &[u8], weight: u16) -> Vec<u8> {
+/// Where the `OS/2` table of `font` starts.
+fn os2_table(font: &[u8]) -> usize {
     let number = |at: usize, len: usize| {
         font[at..at + len]
             .iter()
@@ -1203,7 +1212,22 @@ fn with_weight(font: &[u8], weight: u16) -> Vec<u8> {
         .map(|index| 12 + 16 * index)
         .find(|&at| &font[at..at + 4] == b"OS/2")
         .unwrap();
-    let table = number(os2 + 8, 4);
+    number(os2 + 8, 4)
+}
+
+/// The bytes of `font` with the bold bit set in `fsSelection` of its `OS/2` table, as in the
+/// bold face of a family.
+fn with_bold_bit(font: &[u8]) -> Vec<u8> {
+    let table = os2_table(font);
+    let mut bytes = font.to_vec();
+    // The bold bit of `fsSelection` is bit 5, in the low byte of the field at offset 62.
+    bytes[table + 63] |= 1 << 5;
+    bytes
+}
+
+/// The bytes of `font` with the weight class `weight` in its `OS/2` table.
+fn with_weight(font: &[u8], weight: u16) -> Vec<u8> {
+    let table = os2_table(font);
     let mut bytes = font.to_vec();
     bytes[table + 4..table + 6].copy_from_slice(&weight.to_be_bytes());
     bytes
@@ -1346,7 +1370,7 @@ fn gives_a_missing_symbol_font_a_stand_in_face_with_the_metrics_of_its_file() {
         // Its ID lies past the faces of the database, and it makes bold and italic itself.
         let flags = (
             chosen.stands_in,
-            chosen.synthetic_bold,
+            chosen.synthetic_bold.is_made(),
             chosen.synthetic_italic,
         );
         assert_eq!(
@@ -1743,7 +1767,7 @@ fn draws_a_missing_family_with_the_open_font_that_carries_its_layout() {
             // A face of the open font in the asked style draws it without a synthetic style;
             // styles the open font does not ship synthesize bold/italic like the target face does.
             let info = db.info(chosen.font).unwrap();
-            let synthetic = (chosen.synthetic_bold, chosen.synthetic_italic);
+            let synthetic = (chosen.synthetic_bold.is_made(), chosen.synthetic_italic);
             if let Some(face) = styled_face(&db, open, (bold, italic)) {
                 assert_eq!((chosen.font, synthetic), (face, (false, false)), "{asked}");
             } else {
@@ -1871,10 +1895,10 @@ fn synthesizes_missing_bold_and_italic_on_stand_in_faces() {
         .add_font(with_names(CARLITO, "Two Weight Stand-In", "Version 1.0"))
         .unwrap()[0];
     let two_bold = db
-        .add_font(with_weight(
+        .add_font(with_bold_bit(&with_weight(
             &with_names(CARLITO, "Two Weight Stand-In", "Version 1.0"),
             700,
-        ))
+        )))
         .unwrap()[0];
 
     let mut configuration = crate::Configuration::of(crate::Target::all().next().unwrap());
@@ -1910,7 +1934,7 @@ fn synthesizes_missing_bold_and_italic_on_stand_in_faces() {
             (
                 chosen.font,
                 chosen.stands_in,
-                chosen.synthetic_bold,
+                chosen.synthetic_bold.is_made(),
                 chosen.synthetic_italic,
             ),
             (font, true, synth_bold, synth_italic),
@@ -2214,7 +2238,10 @@ fn resolves_localized_east_asian_family_aliases_to_compatifonts() {
 #[test]
 fn target_file_is_not_shadowed_by_heavier_wrong_version_duplicate() {
     let target_bytes = with_names(CARLITO, "Display Bold", "Version 1.51");
-    let duplicate_bytes = with_weight(&with_names(CARLITO, "Display Bold", "Version 1.00"), 700);
+    let duplicate_bytes = with_bold_bit(&with_weight(
+        &with_names(CARLITO, "Display Bold", "Version 1.00"),
+        700,
+    ));
     let environment = FontEnvironment::new(vec![OwnFace {
         family: "Display Bold".to_owned(),
         style: "Regular".to_owned(),
@@ -2239,7 +2266,7 @@ fn target_file_is_not_shadowed_by_heavier_wrong_version_duplicate() {
         .face(&FamilyName::from_static("Display Bold"), true, false)
         .unwrap();
     assert_eq!(chosen.font, target_id);
-    assert!(chosen.synthetic_bold);
+    assert!(chosen.synthetic_bold.is_made());
 
     // When the target file is absent from the database, the non-target duplicate still serves
     // as a fallback.
@@ -2250,7 +2277,7 @@ fn target_file_is_not_shadowed_by_heavier_wrong_version_duplicate() {
         .face(&FamilyName::from_static("Display Bold"), true, false)
         .unwrap();
     assert_eq!(chosen.font, dup_id);
-    assert!(!chosen.synthetic_bold);
+    assert!(!chosen.synthetic_bold.is_made());
 }
 
 #[test]
@@ -2636,27 +2663,91 @@ fn unicode_ranges_and_script_range_of_char_match_os2_bits() {
 }
 
 #[test]
-fn a_heavy_face_of_a_light_weight_class_is_made_bold_by_the_weight_class_alone() {
+fn the_source_and_the_weight_class_decide_how_a_bold_is_made() {
+    use crate::SyntheticBold::{NotMade, Stroked, Widened, WidenedAndStroked};
     use crate::quirks::SyntheticBoldFace;
-    use crate::text::BoldFaces;
+    use crate::text::{BoldFaces, TargetFaceSource};
     let mut db = FontDb::new();
     let regular = db.add_font(CARLITO.to_vec()).unwrap()[0];
     let mut info = db.info(regular).unwrap().clone();
     let base = Profile::base();
     let both = BoldFaces::of(&base.with_variant(SyntheticBoldFace::BothWeights).quirks());
-    let class = BoldFaces::of(&base.with_variant(SyntheticBoldFace::WeightClass).quirks());
-    // The weight class, the PANOSE weight, and whether each rule makes the bold.
-    for (weight, panose, by_both, by_class) in [
-        (400, 5, true, true),
-        (400, 10, false, true),
-        (599, 8, false, true),
-        (600, 5, false, false),
-        (900, 10, false, false),
+    let source = BoldFaces::of(
+        &base
+            .with_variant(SyntheticBoldFace::SourceAndWeightClass)
+            .quirks(),
+    );
+    // The weight class, the PANOSE weight, and the bold that each rule makes: by both weights,
+    // then by the source and the weight class for a face of Word's machine and for a cloud
+    // face. A face of Word's machine is widened below 800 and stroked below 500; a cloud face is
+    // widened below 600 and stroked unless it is of 600 or 700. Neither is stroked when its
+    // weight class is not a multiple of 100.
+    for (weight, panose, by_both, installed, cloud) in [
+        (
+            300,
+            3,
+            WidenedAndStroked,
+            WidenedAndStroked,
+            WidenedAndStroked,
+        ),
+        (
+            400,
+            5,
+            WidenedAndStroked,
+            WidenedAndStroked,
+            WidenedAndStroked,
+        ),
+        (400, 10, NotMade, WidenedAndStroked, WidenedAndStroked),
+        (250, 3, WidenedAndStroked, Widened, Widened),
+        (290, 5, WidenedAndStroked, Widened, Widened),
+        (350, 4, WidenedAndStroked, Widened, Widened),
+        (499, 6, WidenedAndStroked, Widened, Widened),
+        (500, 6, WidenedAndStroked, Widened, WidenedAndStroked),
+        (599, 8, NotMade, Widened, Widened),
+        (600, 5, NotMade, Widened, NotMade),
+        (700, 8, NotMade, Widened, NotMade),
+        (799, 9, NotMade, Widened, NotMade),
+        (800, 10, NotMade, NotMade, Stroked),
+        (900, 10, NotMade, NotMade, Stroked),
     ] {
         (info.weight, info.panose_weight) = (weight, panose);
-        let made = (both.makes_bold(&info), class.makes_bold(&info));
-        assert_eq!(made, (by_both, by_class), "{weight} {panose}");
+        let made = (
+            both.made_bold(&info, TargetFaceSource::Installed),
+            source.made_bold(&info, TargetFaceSource::Installed),
+            source.made_bold(&info, TargetFaceSource::Cloud),
+        );
+        assert_eq!(made, (by_both, installed, cloud), "{weight} {panose}");
     }
+    // A face of Word's machine with a bold bit is the bold of its family, whatever its weight
+    // class; a cloud face is made bold by its weight class alone.
+    info.bold_bit = true;
+    for (weight, cloud) in [(300, WidenedAndStroked), (600, NotMade), (800, Stroked)] {
+        info.weight = weight;
+        let made = (
+            source.made_bold(&info, TargetFaceSource::Installed),
+            source.made_bold(&info, TargetFaceSource::Cloud),
+        );
+        assert_eq!(made, (NotMade, cloud), "{weight} with a bold bit");
+    }
+}
+
+#[test]
+fn a_cloud_face_comes_from_the_cloud_unless_the_document_carries_it() {
+    use crate::text::TargetFaceSource;
+    let mut db = FontDb::new();
+    let installed = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let carried = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
+    let info = db.info(installed).unwrap().clone();
+    let name = info.postscript_name.clone().unwrap();
+    let environment = FontEnvironment::default();
+    let mut choice = FontChoice::new(&db, &environment, &with_line(HelveticaLine::TwelveTenthsEm));
+    assert_eq!(choice.source(installed, &info), TargetFaceSource::Installed);
+    choice.cloud_faces = Arc::new(CloudFaces::of(&[(name.clone(), true)].into()));
+    assert_eq!(choice.source(installed, &info), TargetFaceSource::Cloud);
+    assert_eq!(choice.source(carried, &info), TargetFaceSource::Installed);
+    // A name that a later layer takes out of the table is no cloud face.
+    choice.cloud_faces = Arc::new(CloudFaces::of(&[(name, false)].into()));
+    assert_eq!(choice.source(installed, &info), TargetFaceSource::Installed);
 }
 
 fn collect_path_colors(items: &[f_office_paint::Item], out: &mut Vec<f_office_paint::Rgb>) {

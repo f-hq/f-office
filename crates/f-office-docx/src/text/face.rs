@@ -648,8 +648,9 @@ pub enum MathRoom {
 /// How a face stands in for the face that a run asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Standing {
-    /// Whether the face stands in for a bold face that its family does not have.
-    pub synthetic_bold: bool,
+    /// How Word makes the bold of a face that stands in for a bold face which its family does
+    /// not have.
+    pub synthetic_bold: crate::SyntheticBold,
     /// Whether the face is an upright face that stands in for an italic face: its family has
     /// no italic face, or the target draws the run's characters in the upright face of an
     /// italic run.

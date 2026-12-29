@@ -47,6 +47,10 @@ pub struct FaceInfo {
     pub weight: u16,
     /// The italic bit of `fsSelection` in `OS/2`, or of `macStyle` in `head` without `OS/2`.
     pub italic: bool,
+    /// The bold bit of `fsSelection` in `OS/2`, or of `macStyle` in `head` without `OS/2`: the
+    /// face says that it is the bold style of its family. [`FaceInfo::bold`] reads the weight
+    /// class instead.
+    pub bold_bit: bool,
     /// The PostScript name (name ID 6), or `None` when the font has none.
     pub postscript_name: Option<String>,
     /// The version string (name ID 5), such as "Version 6.23", or `None` when the font has
@@ -356,13 +360,18 @@ impl Face {
 impl FaceInfo {
     fn read(font: &Font) -> Self {
         let names = font.names();
-        let (weight, italic) = style(font.tables());
+        let Style {
+            weight,
+            italic,
+            bold_bit,
+        } = style(font.tables());
         Self {
             family: preferred_name(&names, &FAMILY_IDS).unwrap_or_default(),
             subfamily: preferred_name(&names, &SUBFAMILY_IDS).unwrap_or_default(),
             family_names: all_names(&names, &FAMILY_IDS),
             weight,
             italic,
+            bold_bit,
             postscript_name: preferred_name(&names, &[NameId::POSTSCRIPT_NAME]),
             version: preferred_name(&names, &[NameId::VERSION_STRING]),
             full_names: all_names(&names, &[NameId::FULL_NAME]),
@@ -397,17 +406,32 @@ fn all_names(names: &Names<'_>, ids: &[NameId]) -> Vec<String> {
     found
 }
 
-/// Returns the weight and the italic flag.
-fn style(tables: &Tables) -> (u16, bool) {
+/// The weight class and the style bits of a face.
+struct Style {
+    weight: u16,
+    italic: bool,
+    bold_bit: bool,
+}
+
+/// Returns the weight class and the italic and bold bits.
+fn style(tables: &Tables) -> Style {
     if let Ok(os2) = tables.os2() {
-        let italic = os2.fs_selection().contains(SelectionFlags::ITALIC);
-        return (os2.us_weight_class(), italic);
+        let selection = os2.fs_selection();
+        return Style {
+            weight: os2.us_weight_class(),
+            italic: selection.contains(SelectionFlags::ITALIC),
+            bold_bit: selection.contains(SelectionFlags::BOLD),
+        };
     }
     let mac_style = tables.head().map_or_default(|head| head.mac_style());
-    let weight = if mac_style.contains(MacStyle::BOLD) {
-        WEIGHT_BOLD
-    } else {
-        WEIGHT_REGULAR
-    };
-    (weight, mac_style.contains(MacStyle::ITALIC))
+    let bold_bit = mac_style.contains(MacStyle::BOLD);
+    Style {
+        weight: if bold_bit {
+            WEIGHT_BOLD
+        } else {
+            WEIGHT_REGULAR
+        },
+        italic: mac_style.contains(MacStyle::ITALIC),
+        bold_bit,
+    }
 }

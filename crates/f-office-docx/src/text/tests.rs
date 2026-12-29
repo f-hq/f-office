@@ -116,7 +116,7 @@ impl crate::Fonts for Joining {
                 target_units_per_em: None,
                 emoji_advance: None,
             },
-            synthetic_bold: bold,
+            synthetic_bold: crate::SyntheticBold::of(bold, bold),
             synthetic_italic: false,
             stands_in: false,
         })
@@ -923,7 +923,7 @@ impl crate::Fonts for WithRegularStandIn {
     ) -> Option<crate::ChosenFace> {
         let regular = WithStandIn.glyph_stand_in(family, ch, like, (false, false))?;
         Some(crate::ChosenFace {
-            synthetic_bold: bold,
+            synthetic_bold: crate::SyntheticBold::of(bold, bold),
             synthetic_italic: italic,
             ..regular
         })
@@ -3089,7 +3089,7 @@ fn applies_opentype_figure_forms_and_switches_stepping_when_enabled() {
                     units_per_em: 1000,
                     ..FaceMetrics::default()
                 },
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
                 stands_in: false,
             })
@@ -3566,7 +3566,7 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
                     average_width: 500,
                     ..crate::FaceMetrics::default()
                 },
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
                 stands_in: false,
             })
@@ -3671,7 +3671,7 @@ impl crate::Fonts for QuarterAndHalfSpace {
                 average_width: 1024,
                 ..crate::FaceMetrics::default()
             },
-            synthetic_bold: false,
+            synthetic_bold: crate::SyntheticBold::NotMade,
             synthetic_italic: false,
             stands_in: false,
         })
@@ -5410,7 +5410,7 @@ fn substitute_script_glyph_inherits_primary_face_rise_and_keeps_own_size() {
             Some(crate::ChosenFace {
                 font: f_office_fonts::FontId::from_index(id),
                 metrics,
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
                 stands_in: false,
             })
@@ -8665,7 +8665,7 @@ fn math_run_uses_own_non_cambria_font_for_supported_alphanumerics_only() {
             Some(crate::ChosenFace {
                 font: id,
                 metrics,
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
                 stands_in: false,
             })
@@ -8967,7 +8967,7 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
                     subscript_offset: 287,
                     ..crate::FaceMetrics::default()
                 },
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
                 stands_in: false,
             })
@@ -9961,7 +9961,7 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
         metrics,
         single_line: single,
         standing: super::Standing {
-            synthetic_bold: true,
+            synthetic_bold: crate::SyntheticBold::WidenedAndStroked,
             synthetic_italic: false,
             font: true,
         },
@@ -10345,7 +10345,7 @@ impl crate::Fonts for EmojiStandIn {
                 emoji_advance: self.emoji_advance,
                 ..crate::FaceMetrics::default()
             },
-            synthetic_bold: false,
+            synthetic_bold: crate::SyntheticBold::NotMade,
             synthetic_italic: false,
             stands_in: self.emoji_advance.is_some(),
         })
@@ -11234,19 +11234,27 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
             match family.as_str() {
                 "SynthEA" => {
                     chosen.font = f_office_fonts::FontId::from_index(1);
-                    chosen.synthetic_bold = bold;
+                    chosen.synthetic_bold = crate::SyntheticBold::of(bold, bold);
                 }
                 "TrueBoldEA" => {
                     chosen.font = f_office_fonts::FontId::from_index(2);
-                    chosen.synthetic_bold = false;
+                    chosen.synthetic_bold = crate::SyntheticBold::NotMade;
                 }
                 "PropIdeoEA" => {
                     chosen.font = f_office_fonts::FontId::from_index(3);
-                    chosen.synthetic_bold = false;
+                    chosen.synthetic_bold = crate::SyntheticBold::NotMade;
                 }
                 "PropPunctEA" => {
                     chosen.font = f_office_fonts::FontId::from_index(4);
-                    chosen.synthetic_bold = false;
+                    chosen.synthetic_bold = crate::SyntheticBold::NotMade;
+                }
+                "StrokedEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(5);
+                    chosen.synthetic_bold = crate::SyntheticBold::of(false, bold);
+                }
+                "WidenedEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(6);
+                    chosen.synthetic_bold = crate::SyntheticBold::of(bold, false);
                 }
                 _ => return None,
             }
@@ -11293,6 +11301,9 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
         ("TrueBoldEA", true, true, 4),
         ("PropIdeoEA", false, false, 2),
         ("PropPunctEA", false, false, 2),
+        // Only a bold that widens the glyphs takes the space out of the full-width cells.
+        ("StrokedEA", true, true, 4),
+        ("WidenedEA", true, false, 2),
     ];
     for (family, bold, expected_full, expected_delta_pt) in cases {
         let (mut plain, mut spaced) = (Vec::new(), Vec::new());

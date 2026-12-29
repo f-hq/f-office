@@ -3168,6 +3168,44 @@ pub const SMALL_CAPS_SCALE: (i64, i64) = (4, 5);
 /// - status: fitted
 pub const SYNTHETIC_BOLD_PARTS: i64 = 50;
 
+/// The weight class (`usWeightClass` of `OS/2`) that OpenType names Medium. Word for Windows
+/// draws the line of a synthetic bold along a face of its machine when the face's weight class
+/// is below it.
+///
+/// - unit: font weight
+/// - status: specified
+pub const WEIGHT_CLASS_MEDIUM: u16 = 500;
+
+/// The weight class that OpenType names Semi-bold. On Word for Windows, an Office cloud face of
+/// this weight class is the bold of its own family, and Word makes no bold of it; Word widens
+/// the glyphs of a synthetic bold of a cloud face when its weight class is below it.
+///
+/// - unit: font weight
+/// - status: specified
+pub const WEIGHT_CLASS_SEMI_BOLD: u16 = 600;
+
+/// The weight class that OpenType names Bold. On Word for Windows, an Office cloud face of this
+/// weight class is the bold of its own family, and Word makes no bold of it.
+///
+/// - unit: font weight
+/// - status: specified
+pub const WEIGHT_CLASS_BOLD: u16 = 700;
+
+/// The weight class that OpenType names Extra-bold. Word for Windows widens the glyphs of a
+/// synthetic bold of a face of its machine when the face's weight class is below it.
+///
+/// - unit: font weight
+/// - status: specified
+pub const WEIGHT_CLASS_EXTRA_BOLD: u16 = 800;
+
+/// The step between the weight classes that OpenType names, from Thin (100) to Black (900).
+/// Word for Windows draws the line of a synthetic bold only along a face whose weight class is
+/// one of them, a multiple of this step, and not along one of 250, 275, 290 or 350.
+///
+/// - unit: font weight
+/// - status: specified
+pub const WEIGHT_CLASS_STEP: u16 = 100;
+
 /// The room that the line of a font made for East Asian text gets above and below its text:
 /// 15% of its own line each.
 ///

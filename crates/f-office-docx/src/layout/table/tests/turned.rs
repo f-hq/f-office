@@ -698,7 +698,10 @@ impl crate::Fonts for VertFont {
                 emoji_advance: None,
             },
             stands_in: false,
-            synthetic_bold: bold && self.synthetic_bold,
+            synthetic_bold: crate::SyntheticBold::of(
+                bold && self.synthetic_bold,
+                bold && self.synthetic_bold,
+            ),
             synthetic_italic: false,
         })
     }

@@ -205,6 +205,55 @@ impl FaceMetrics {
     }
 }
 
+/// How Word makes the bold of a face that stands in for a bold face which its family does not
+/// have: it can widen each glyph by the width of a synthetic bold and draw a line along the
+/// glyphs' outlines, and it decides the two apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SyntheticBold {
+    /// No bold of Word's own: bold was not asked for, or Word draws the face as it is.
+    #[default]
+    NotMade,
+    /// Wider glyphs and no line.
+    Widened,
+    /// A line along the glyphs and no wider glyphs.
+    Stroked,
+    /// Wider glyphs and a line along them.
+    WidenedAndStroked,
+}
+
+impl SyntheticBold {
+    /// The bold that widens the glyphs when `widens` and draws the line along them when
+    /// `strokes`.
+    #[must_use]
+    pub const fn of(widens: bool, strokes: bool) -> Self {
+        match (widens, strokes) {
+            (false, false) => Self::NotMade,
+            (true, false) => Self::Widened,
+            (false, true) => Self::Stroked,
+            (true, true) => Self::WidenedAndStroked,
+        }
+    }
+
+    /// Whether Word makes the bold in any way.
+    #[must_use]
+    pub const fn is_made(self) -> bool {
+        !matches!(self, Self::NotMade)
+    }
+
+    /// Whether Word widens each glyph by the width of a synthetic bold.
+    #[must_use]
+    pub const fn widens(self) -> bool {
+        matches!(self, Self::Widened | Self::WidenedAndStroked)
+    }
+
+    /// Whether Word draws a line along the glyphs' outlines.
+    #[must_use]
+    pub const fn strokes(self) -> bool {
+        matches!(self, Self::Stroked | Self::WidenedAndStroked)
+    }
+}
+
 /// A face that the caller chose for a family, with the metrics that layout uses for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChosenFace {
@@ -213,9 +262,10 @@ pub struct ChosenFace {
     /// The metrics for line heights and decorations. They are usually the font's own, but a
     /// caller that draws a missing font with another one can give the missing font's metrics.
     pub metrics: FaceMetrics,
-    /// Whether bold was asked for and the family has no bold face, so that the regular face
-    /// stands in and Word makes the bold itself.
-    pub synthetic_bold: bool,
+    /// How Word makes the bold itself where bold was asked for and the face is not the bold of
+    /// its family, so that the face stands in for the bold: [`SyntheticBold::NotMade`] where
+    /// bold was not asked for.
+    pub synthetic_bold: SyntheticBold,
     /// Whether italic was asked for and the family has no italic face, so that the upright
     /// face stands in and the target slants it.
     pub synthetic_italic: bool,

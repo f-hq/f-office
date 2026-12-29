@@ -47,7 +47,7 @@ impl Fonts for StandIn {
                 target_units_per_em: None,
                 emoji_advance: None,
             },
-            synthetic_bold: false,
+            synthetic_bold: crate::SyntheticBold::NotMade,
             synthetic_italic: false,
             stands_in: true,
         })

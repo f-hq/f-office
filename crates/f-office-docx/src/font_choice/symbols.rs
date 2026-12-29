@@ -337,7 +337,7 @@ impl FontChoice<'_> {
         Some(ChosenFace {
             font,
             metrics: line.map_or(own, |line| apply_line(line, own)),
-            synthetic_bold: bold,
+            synthetic_bold: crate::SyntheticBold::of(bold, bold),
             synthetic_italic: italic,
             stands_in: true,
         })

@@ -21,7 +21,7 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 
-use crate::font_choice::{SymbolFonts, TargetFileMetrics};
+use crate::font_choice::{CloudFaces, SymbolFonts, TargetFileMetrics};
 use f_office_fonts::FamilyName;
 use f_office_fonts::environment::{EnvironmentError, FontEnvironment};
 use f_office_paint::{
@@ -528,6 +528,8 @@ pub struct Profile {
     /// The metrics of the target's own files of some families, from the font environment's
     /// `file_metrics` tables.
     file_metrics: Arc<TargetFileMetrics>,
+    /// The target's Office cloud faces, from the font environment's `cloud` table.
+    cloud_faces: Arc<CloudFaces>,
     /// The time zone of the machine in minutes east of UTC (`zone_minutes`), or none when no
     /// layer gives one.
     zone_minutes: Option<i32>,
@@ -719,6 +721,7 @@ impl Profile {
         let symbol_fonts = Arc::new(SymbolFonts::of(&own.fonts.symbol_font).map_err(Error::Value)?);
         let file_metrics =
             Arc::new(TargetFileMetrics::of(&own.fonts.file_metrics).map_err(Error::Value)?);
+        let cloud_faces = Arc::new(CloudFaces::of(&own.fonts.cloud));
         let text = |value: &Option<String>, key| value.clone().ok_or(Error::Missing(key));
         let written = profile_writer(writer, offsets)?;
         Ok(Self {
@@ -741,6 +744,7 @@ impl Profile {
             environment,
             symbol_fonts,
             file_metrics,
+            cloud_faces,
             zone_minutes,
             decimal_mark: number_separators.unwrap_or_default().decimal(),
             screen,
@@ -947,6 +951,11 @@ impl Profile {
     /// The metrics of the target's files that the font environment holds, shared.
     pub(crate) fn file_metrics(&self) -> Arc<TargetFileMetrics> {
         Arc::clone(&self.file_metrics)
+    }
+
+    /// The target's Office cloud faces that the font environment holds, shared.
+    pub(crate) fn cloud_faces(&self) -> Arc<CloudFaces> {
+        Arc::clone(&self.cloud_faces)
     }
 
     /// The font families that the configuration adds to the fonts of Word's machine

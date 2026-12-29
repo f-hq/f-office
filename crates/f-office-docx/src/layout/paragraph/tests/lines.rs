@@ -329,7 +329,7 @@ fn keeps_own_no_break_space_width_at_run_start_under_east_asian_defaults() {
                     ..crate::FaceMetrics::default()
                 },
                 stands_in: false,
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
             })
         }
@@ -2207,7 +2207,7 @@ fn balances_consecutive_and_leading_spaces_by_average_width_under_east_asian_the
                     ..crate::FaceMetrics::default()
                 },
                 stands_in: false,
-                synthetic_bold: false,
+                synthetic_bold: crate::SyntheticBold::NotMade,
                 synthetic_italic: false,
             })
         }
@@ -3186,7 +3186,7 @@ fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
         fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
             let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
             face.metrics.units_per_em = 256;
-            face.synthetic_bold = bold;
+            face.synthetic_bold = crate::SyntheticBold::of(bold, bold);
             Some(face)
         }
         fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
@@ -3233,6 +3233,76 @@ fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
     assert!(
         (last_step - em).abs() <= 25_400 / 10,
         "expected unexpanded 20 pt final glyph advance, got {last_step} (em={em})"
+    );
+}
+
+#[test]
+fn a_widened_bold_moves_the_glyphs_after_it_and_a_stroked_bold_draws_its_line() {
+    use f_office_fonts::{FamilyName, FontId};
+
+    use crate::SyntheticBold::{NotMade, Stroked, Widened, WidenedAndStroked};
+
+    struct MadeBold(crate::SyntheticBold);
+    impl crate::Fonts for MadeBold {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+            face.metrics.units_per_em = 256;
+            if bold {
+                face.synthetic_bold = self.0;
+            }
+            Some(face)
+        }
+        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: FontId, _glyph: u32) -> Option<u16> {
+            Some(128)
+        }
+    }
+
+    // The target's own profile, whose device steps place each glyph by what the edge check
+    // counts, the width of a synthetic bold too, and draws the line of a synthetic bold.
+    let configuration = crate::Configuration::of(crate::Target::all().next().unwrap());
+    let profile =
+        crate::profile::Profile::resolve(&configuration, &crate::profile::Overrides::default())
+            .unwrap();
+    let (device, quirks) = (profile.device(), profile.quirks());
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    // Eight bold letters of 20 pt in a face of 256 units per em, then a regular bar: where the
+    // bar starts and whether the bold run has a line along its glyphs.
+    let body = r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="40"/></w:rPr><w:t>abcdefgh</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#;
+    let laid = |made| {
+        let list = crate::layout::testing::pass_on(
+            body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&MadeBold(made) as &dyn crate::Fonts, shaper),
+        )
+        .list;
+        let runs: Vec<_> = (list.pages()[0].items().iter())
+            .filter_map(|item| match item {
+                Item::Glyphs(run) => Some(run.clone()),
+                _ => None,
+            })
+            .collect();
+        let bar = runs.last().and_then(|run| run.glyphs.first()).unwrap().x;
+        (bar, runs.first().unwrap().outline.is_some())
+    };
+    let (plain, _) = laid(NotMade);
+    let (widened, widened_line) = laid(Widened);
+    let (stroked, stroked_line) = laid(Stroked);
+    let (both, both_line) = laid(WidenedAndStroked);
+    assert!(widened > plain, "{widened:?} {plain:?}");
+    assert_eq!((stroked, both), (plain, widened));
+    assert_eq!(
+        (laid(NotMade).1, widened_line, stroked_line, both_line),
+        (false, false, true, true)
     );
 }
 

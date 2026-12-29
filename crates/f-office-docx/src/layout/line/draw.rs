@@ -3076,7 +3076,7 @@ impl Layout<'_> {
         (axis, turn, kind): (Length, Turn, TurnedGlyphs),
         places: &[Length],
     ) -> Vec<Item> {
-        let bold_shift = if face.standing.synthetic_bold {
+        let bold_shift = if face.standing.synthetic_bold.strokes() {
             self.shaper.upright_bold_shift(face.size)
         } else {
             Length::ZERO
@@ -3418,7 +3418,7 @@ impl Layout<'_> {
         match face.text_fill {
             DrawnTextFill::Solid => (true, true),
             DrawnTextFill::None => {
-                let has_stroke = face.outline.is_some() || face.standing.synthetic_bold;
+                let has_stroke = face.outline.is_some() || face.standing.synthetic_bold.strokes();
                 (false, has_stroke)
             }
             DrawnTextFill::White => {
@@ -4628,6 +4628,7 @@ impl RunBuilder {
         let bold_stroke = face
             .standing
             .synthetic_bold
+            .strokes()
             .then(|| device.bold_stroke(size))
             .flatten()
             .map(|width| Outline {

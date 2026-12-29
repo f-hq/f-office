@@ -16,12 +16,13 @@ use super::{
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
     RunLines, SOFT_HYPHEN, ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
-use crate::FaceMetrics;
 use crate::body::{BaseBox, RowSpacing};
 use crate::font_choice::HELVETICA;
 use crate::params::{
     ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF, OUTLINE_THEME_COLOR,
     OUTLINED_TEXT_SRGB_DROPS, SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
+    WEIGHT_CLASS_BOLD, WEIGHT_CLASS_EXTRA_BOLD, WEIGHT_CLASS_MEDIUM, WEIGHT_CLASS_SEMI_BOLD,
+    WEIGHT_CLASS_STEP,
 };
 use crate::props::{
     EastAsianLanguage, EastAsianScript, EmphasisMark, HighlightColor, OutlineColor, RunProps,
@@ -41,6 +42,7 @@ use crate::styles::{
     EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
     Settings, SpaceBalance, SuffixCharset,
 };
+use crate::{FaceMetrics, SyntheticBold};
 
 /// What the shaper does with a character of a text, from the target's
 /// `InvisibleCharacters`.
@@ -1763,14 +1765,45 @@ impl BoldFaces {
         Self(quirks.synthetic_bold_face)
     }
 
-    /// Whether the target makes the bold of `face` itself where a run asks for bold.
-    pub(crate) const fn makes_bold(self, face: &f_office_fonts::FaceInfo) -> bool {
+    /// How the target makes the bold of `face`, taken from `source`, itself where a run asks for
+    /// bold: whether it widens the glyphs and whether it draws the line along them, which it
+    /// decides apart.
+    pub(crate) const fn made_bold(
+        self,
+        face: &f_office_fonts::FaceInfo,
+        source: TargetFaceSource,
+    ) -> SyntheticBold {
         match self.0 {
-            SyntheticBoldFace::BothWeights => face.light(),
-            // quirk: SyntheticBoldFace::WeightClass (src/quirks.rs)
-            SyntheticBoldFace::WeightClass => !face.bold(),
+            SyntheticBoldFace::BothWeights => SyntheticBold::of(face.light(), face.light()),
+            // quirk: SyntheticBoldFace::SourceAndWeightClass (src/quirks.rs)
+            SyntheticBoldFace::SourceAndWeightClass => {
+                let named = face.weight.is_multiple_of(WEIGHT_CLASS_STEP);
+                match source {
+                    // A face of Word's machine with a bold bit is the bold of its family.
+                    TargetFaceSource::Installed if face.bold_bit => SyntheticBold::NotMade,
+                    TargetFaceSource::Installed => SyntheticBold::of(
+                        face.weight < WEIGHT_CLASS_EXTRA_BOLD,
+                        named && face.weight < WEIGHT_CLASS_MEDIUM,
+                    ),
+                    TargetFaceSource::Cloud => SyntheticBold::of(
+                        face.weight < WEIGHT_CLASS_SEMI_BOLD,
+                        named && !matches!(face.weight, WEIGHT_CLASS_SEMI_BOLD | WEIGHT_CLASS_BOLD),
+                    ),
+                }
+            }
         }
     }
+}
+
+/// Where Word takes a face from, which decides with the target's rule how it makes the face's
+/// bold itself ([`BoldFaces::made_bold`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetFaceSource {
+    /// A face that Word's machine has: one that it installs, one that the configuration adds,
+    /// or one that the document carries.
+    Installed,
+    /// One of the target's Office cloud faces, which Word downloads when a document names it.
+    Cloud,
 }
 
 impl StandInLines {

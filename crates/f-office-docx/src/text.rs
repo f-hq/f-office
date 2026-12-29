@@ -964,7 +964,7 @@ pub(crate) use vertical_assembly::fake_parentheses;
 pub use accent::{AccentBase, AccentLengths, StretchStackLengths};
 pub use bar::BarLengths;
 use decisions::Invisible;
-pub(crate) use decisions::{BoldFaces, StandInLines};
+pub(crate) use decisions::{BoldFaces, StandInLines, TargetFaceSource};
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     AutoSpaceAtEnd, BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland,
@@ -1195,7 +1195,7 @@ enum FaceSource<'a> {
 /// Whether a face that the caller chose has the style asked for, so that the layout makes no
 /// synthetic bold or italic with it and asks for no other face.
 const fn styled(chosen: &ChosenFace) -> bool {
-    !chosen.synthetic_bold && !chosen.synthetic_italic
+    !chosen.synthetic_bold.is_made() && !chosen.synthetic_italic
 }
 
 /// Adds `need` to `out` when `out` does not hold it.
@@ -2890,7 +2890,7 @@ impl<'a> Shaper<'a> {
         if glyph.ch == '\u{3000}' {
             return self.faces().get(glyph.face).is_some_and(|face| {
                 let em = face.metrics.units_per_em;
-                !face.standing.synthetic_bold
+                !face.standing.synthetic_bold.widens()
                     && em > 0
                     && self.advance_units(face.font, glyph.ch, glyph.id) == em
                     && !self.has_proportional_punctuation(face.font)
@@ -3549,7 +3549,7 @@ impl<'a> Shaper<'a> {
         (props, script): (&RunProps, Script),
         (chosen, origin): (&ChosenFace, FaceOrigin),
     ) {
-        if chosen.synthetic_bold || chosen.synthetic_italic {
+        if chosen.synthetic_bold.is_made() || chosen.synthetic_italic {
             let unstyled = self.asked_and_tried(slot, props, script);
             let style = self.slot_style(slot, props);
             note_style(&mut self.notes.get_mut().unstyled, unstyled, style);
@@ -3852,7 +3852,7 @@ impl<'a> Shaper<'a> {
         face.outline = drawn_outline;
         face.outline_path_fill = outline_path_fill;
         face.bold_drawing = self.settings.bold_drawing(
-            face.standing.synthetic_bold,
+            face.standing.synthetic_bold.strokes(),
             (outline_path_fill, props.unsupported.shows_depth()),
         );
         face.color_emoji = if matches!(props.color, None | Some(crate::props::Color::Auto))
@@ -5361,14 +5361,14 @@ impl<'a> Shaper<'a> {
             })
     }
 
-    /// Whether `glyph` is drawn with synthetic bold (`2 Tr`) and therefore carries synthetic bold
-    /// entry/exit overhang (`short_ease`).
+    /// Whether `glyph` is of a face whose glyphs Word widens for a synthetic bold, and therefore
+    /// carries synthetic bold entry/exit overhang (`short_ease`).
     pub(crate) fn is_synthetic_bold_glyph(&self, glyph: &Glyph) -> bool {
         !glyph.part
             && self
                 .faces()
                 .get(glyph.face)
-                .is_some_and(|face| face.standing.synthetic_bold)
+                .is_some_and(|face| face.standing.synthetic_bold.widens())
     }
 
     /// Scaled advance of `glyph`, a glyph of a synthetic bold face inside a turned frame
@@ -5412,12 +5412,16 @@ impl<'a> Shaper<'a> {
             let upm = i64::from(face.balance_bold_upm?);
             return self.settings.bold_counted_unit(face.size.units(), 2 * upm);
         }
-        face.standing.synthetic_bold.then_some(()).and_then(|()| {
-            self.settings.bold_counted_unit(
-                face.size.units(),
-                i64::from(face.metrics.layout_units_per_em().max(1)),
-            )
-        })
+        face.standing
+            .synthetic_bold
+            .widens()
+            .then_some(())
+            .and_then(|()| {
+                self.settings.bold_counted_unit(
+                    face.size.units(),
+                    i64::from(face.metrics.layout_units_per_em().max(1)),
+                )
+            })
     }
 
     /// Whether a run's characters come from a symbol font that the table of symbol text has
@@ -7285,12 +7289,11 @@ impl<'a> Shaper<'a> {
         if balance_width != face::BalanceWidth::HalfEm || props.bold != Some(true) {
             return None;
         }
-        if chosen.synthetic_bold {
+        if chosen.synthetic_bold.widens() {
             return Some(chosen.metrics.layout_units_per_em().max(1));
         }
         let (ea, _) = self.find(props.font_east_asia.as_deref(), props, Script::EastAsian)?;
-        ea.synthetic_bold
-            .then(|| ea.metrics.layout_units_per_em().max(1))
+        (ea.synthetic_bold.widens()).then(|| ea.metrics.layout_units_per_em().max(1))
     }
 
     /// Scaled character-em width of `props` for `<w:ind>` `*Chars` attributes: scales `font_size`
@@ -7348,7 +7351,7 @@ impl<'a> Shaper<'a> {
                 .is_some()
         {
             chosen
-                .filter(|face| face.synthetic_bold)
+                .filter(|face| face.synthetic_bold.widens())
                 .map_or(Length::ZERO, |face| {
                     let upm = i64::from(face.metrics.layout_units_per_em().max(1));
                     Length::from_units(f_office_units::div_round(font_size.units(), upm))

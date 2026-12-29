@@ -6,6 +6,7 @@
 //! that Word gives the family where the font environment records one. A symbol font that the
 //! database lacks takes a symbol stand-in face (`symbols`).
 
+mod cloud;
 mod file_metrics;
 mod symbols;
 
@@ -26,8 +27,11 @@ use f_office_units::scale::THOUSANDTHS;
 use crate::character_class::CharacterClass;
 use crate::params::{STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST};
 use crate::profile::Profile;
-use crate::text::{BoldFaces, PanoseClass, StandInLines};
-use crate::{ChosenFace, FaceMetrics, Fonts, KerningTable, OutlineCommand, SubstituteLayout};
+use crate::text::{BoldFaces, PanoseClass, StandInLines, TargetFaceSource};
+use crate::{
+    ChosenFace, FaceMetrics, Fonts, KerningTable, OutlineCommand, SubstituteLayout, SyntheticBold,
+};
+pub(crate) use cloud::CloudFaces;
 use f_office_warnings::Name;
 pub(crate) use file_metrics::TargetFileMetrics;
 use symbols::SymbolDrawing;
@@ -92,6 +96,9 @@ pub struct FontChoice<'a> {
     stand_in_lines: StandInLines,
     /// Which faces the target makes bold itself.
     bold_faces: BoldFaces,
+    /// The target's Office cloud faces, which decide with `bold_faces` whether the target makes
+    /// a face's bold itself.
+    cloud_faces: Arc<CloudFaces>,
     /// Word's numbers of the symbol fonts, for their symbol stand-in faces.
     symbols: Arc<SymbolFonts>,
     /// The face of the database that draws the symbol stand-in faces, without which a symbol
@@ -700,6 +707,7 @@ impl<'a> FontChoice<'a> {
             descriptions,
             stand_in_lines: profile.stand_in_lines(),
             bold_faces: profile.bold_faces(),
+            cloud_faces: profile.cloud_faces(),
             symbols: profile.symbol_fonts(),
             symbol_drawing: SymbolDrawing::of(db),
             file_metrics: profile.file_metrics(),
@@ -1019,7 +1027,7 @@ impl<'a> FontChoice<'a> {
             let chosen = ChosenFace {
                 font,
                 metrics,
-                synthetic_bold: bold && self.bold_faces.makes_bold(info),
+                synthetic_bold: self.made_bold(bold, font, info),
                 synthetic_italic: italic && !info.italic,
                 stands_in: true,
             };
@@ -1131,7 +1139,7 @@ impl<'a> FontChoice<'a> {
         {
             return None;
         }
-        let synthetic_bold = bold && self.bold_faces.makes_bold(info);
+        let synthetic_bold = self.made_bold(bold, font, info);
         let synthetic_italic = italic && !info.italic;
         let own = self.metrics(font)?;
         // Word's line for the family holds over its own file only where the document names the
@@ -1350,6 +1358,30 @@ impl<'a> FontChoice<'a> {
         })
     }
 
+    /// Where Word takes the face `font` from: one of the target's Office cloud faces, unless the
+    /// document carries it or the configuration adds its family to Word's machine, else a face
+    /// that Word's machine has.
+    fn source(&self, font: FontId, info: &FaceInfo) -> TargetFaceSource {
+        if self.db.origin(font) != Some(FaceOrigin::Embedded)
+            && !self.added(info)
+            && self.cloud_faces.holds(info)
+        {
+            TargetFaceSource::Cloud
+        } else {
+            TargetFaceSource::Installed
+        }
+    }
+
+    /// How the target makes the bold of the face `font` itself where a run asks for bold
+    /// (`bold`).
+    fn made_bold(&self, bold: bool, font: FontId, info: &FaceInfo) -> SyntheticBold {
+        if bold {
+            self.bold_faces.made_bold(info, self.source(font, info))
+        } else {
+            SyntheticBold::NotMade
+        }
+    }
+
     /// Whether `info` is an exact target file listed by the target's font environment.
     fn is_target_file(&self, info: &FaceInfo) -> bool {
         info.version.as_deref().is_some_and(|version| {
@@ -1421,7 +1453,7 @@ impl<'a> FontChoice<'a> {
         Some(ChosenFace {
             font,
             metrics,
-            synthetic_bold: bold && self.bold_faces.makes_bold(info),
+            synthetic_bold: self.made_bold(bold, font, info),
             synthetic_italic: italic && !info.italic,
             stands_in: true,
         })
@@ -1449,7 +1481,7 @@ impl<'a> FontChoice<'a> {
         let chosen = self.draw_stand_in(face.family, &drawn_with, style, not_loaded)?;
         let info = self.db.info(chosen.font)?;
         Some(ChosenFace {
-            synthetic_bold: bold && self.bold_faces.makes_bold(info),
+            synthetic_bold: self.made_bold(bold, chosen.font, info),
             synthetic_italic: italic && !info.italic,
             ..chosen
         })

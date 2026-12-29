@@ -10105,13 +10105,23 @@ pub enum SyntheticBoldFace {
     /// - class: undocumented
     /// - status: derived
     BothWeights,
-    /// Every face whose weight class is below 600, whatever its PANOSE weight.
+    /// By where Word takes the face from, its bold bit and its weight class, whatever its PANOSE
+    /// weight, with the width and the line decided apart. A face of Word's machine with a bold
+    /// bit is the bold of its family and gets neither. Word widens the glyphs of another face
+    /// of its machine whose weight class is below [`crate::params::WEIGHT_CLASS_EXTRA_BOLD`],
+    /// and of an Office cloud face, which Word downloads when a document names it, whose weight
+    /// class is below [`crate::params::WEIGHT_CLASS_SEMI_BOLD`]. It draws the line along them
+    /// only where the weight class is a multiple of [`crate::params::WEIGHT_CLASS_STEP`]: for a
+    /// face of its machine below [`crate::params::WEIGHT_CLASS_MEDIUM`], and for a cloud face
+    /// unless its weight class is [`crate::params::WEIGHT_CLASS_SEMI_BOLD`] or
+    /// [`crate::params::WEIGHT_CLASS_BOLD`]. A cloud face of either of these two is the bold of
+    /// its own family.
     ///
     /// - class: undocumented
     /// - status: measured
-    WeightClass,
+    SourceAndWeightClass,
 }
-quirk!(SyntheticBoldFace: BothWeights, WeightClass);
+quirk!(SyntheticBoldFace: BothWeights, SourceAndWeightClass);
 
 /// How the PDF writer places the box of a link annotation over a link's text, a hyperlink or a
 /// note reference, and where a link to a note or a bookmark goes.

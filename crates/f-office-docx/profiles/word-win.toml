@@ -3126,10 +3126,14 @@ value = "Steps"
 [quirks.StartMarkShare]
 value = "HalfBefore"
 
-# Word for Windows makes the bold of every face whose weight class is below 600 itself, whatever its
-# PANOSE weight, such as Impact and the heavy Japanese HG faces.
+# Word for Windows makes the bold of a face itself by where it takes the face from and its weight
+# class, whatever its PANOSE weight, and decides the width and the line apart. It widens the
+# glyphs of a face of its machine without a bold bit below the weight class 800 and of an Office
+# cloud face below 600. It draws the line only at a weight class that is a multiple of 100: for a
+# face of its machine without a bold bit below 500, such as Impact and the heavy Japanese HG faces,
+# and for a cloud face unless its weight class is 600 or 700, which is the bold of its own family.
 [quirks.SyntheticBoldFace]
-value = "WeightClass"
+value = "SourceAndWeightClass"
 
 # Word for Windows writes the box of a link 2.25 pt past the layout places of the linked text on
 # each side, over the space before on a paragraph's first line, and a link's destination at the
