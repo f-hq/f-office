@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- The parts of a drawing group with `wp14:sizeRelH` or `wp14:sizeRelV` now stretch with the group's relative size and stay inside its box.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
