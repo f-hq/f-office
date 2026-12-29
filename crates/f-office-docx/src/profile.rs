@@ -60,6 +60,7 @@ pub use overrides::Overrides;
 #[cfg(not(feature = "development"))]
 pub(crate) use overrides::Overrides;
 
+use crate::built::{self, built};
 use layer::decimal_fraction;
 
 /// The product whose pages a layout reproduces. The default target is Word for Windows
@@ -92,20 +93,13 @@ impl Id {
 /// The ID of each target's profile.
 const TARGETS: [(Id, &str); 1] = [(Id::Win, "word-win")];
 
-/// A file of the profiles by its name, with the JSON that the build makes of it, `$json` in
-/// the build's output folder.
-macro_rules! built {
-    ($name:literal, $json:literal) => {
-        ($name, include_str!(concat!(env!("OUT_DIR"), "/", $json)))
-    };
-}
-
-/// The profiles by their IDs.
-const BUILT_IN: [(&str, &str); 1] = [built!("word-win", "word-win.json")];
+/// The profiles by their IDs, each with the file of its JSON ([`built!`]).
+const BUILT_IN: [(&str, &[u8]); 1] = [("word-win", built!("word-win.json"))];
 
 /// The font environments that a profile can name (`fonts.environment`), by their paths in the
-/// folder of the profiles.
-const FONT_ENVIRONMENTS: [(&str, &str); 1] = [built!("fonts/word-win.toml", "fonts-word-win.json")];
+/// folder of the profiles, each with the file of its JSON ([`built!`]).
+const FONT_ENVIRONMENTS: [(&str, &[u8]); 1] =
+    [("fonts/word-win.toml", built!("fonts-word-win.json"))];
 
 impl Target {
     /// Every target.
@@ -201,7 +195,7 @@ type ReadOnce<T> = [OnceLock<Result<T, Error>>];
 /// The value of the file `name` of `files`, read from its JSON once in a process into its cell
 /// of `cells`; `unknown` is the error of a name that `files` lacks.
 fn read_once<T: serde::de::DeserializeOwned>(
-    (files, cells): (&[(&str, &str)], &'static ReadOnce<T>),
+    (files, cells): (&[(&str, &[u8])], &'static ReadOnce<T>),
     name: &str,
     unknown: fn(String) -> Error,
 ) -> Result<&'static T, Error> {
@@ -209,15 +203,17 @@ fn read_once<T: serde::de::DeserializeOwned>(
         .iter()
         .position(|(own, _)| *own == name)
         .ok_or_else(|| unknown(name.to_owned()))?;
-    let (cell, (own, json)) = cells
+    let (cell, (own, file)) = cells
         .get(at)
         .zip(files.get(at))
         .ok_or_else(|| unknown(name.to_owned()))?;
     cell.get_or_init(|| {
-        serde_json::from_str(json).map_err(|error| Error::Read {
+        let fault = |message: String| Error::Read {
             profile: (*own).to_owned(),
-            message: error.to_string(),
-        })
+            message,
+        };
+        let json = built::text(file).map_err(|error| fault(error.to_string()))?;
+        serde_json::from_str(&json).map_err(|error| fault(error.to_string()))
     })
     .as_ref()
     .map_err(Clone::clone)

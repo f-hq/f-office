@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::built;
+
 use super::raw::{self, RawError, RawProfile};
 use super::{BUILT_IN, Error, Target};
 
@@ -22,8 +24,12 @@ fn map_raw_error(error: RawError) -> Error {
 
 fn built_in_raw() -> Result<BTreeMap<String, RawProfile>, Error> {
     let mut map = BTreeMap::new();
-    for (name, json) in BUILT_IN {
-        let parsed = raw::parse_json_str(json, name).map_err(map_raw_error)?;
+    for (name, file) in BUILT_IN {
+        let json = built::text(file).map_err(|error| Error::Read {
+            profile: name.to_owned(),
+            message: error.to_string(),
+        })?;
+        let parsed = raw::parse_json_str(&json, name).map_err(map_raw_error)?;
         if parsed.id != name {
             return Err(Error::Missing("id"));
         }

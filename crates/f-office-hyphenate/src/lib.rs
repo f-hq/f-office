@@ -25,8 +25,10 @@ mod liang;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
+use flate2::read::ZlibDecoder;
 use liang::{Patterns, split_marked};
 
 /// The fewest letters before a point that the lists cover: the points of a listed word that
@@ -133,11 +135,30 @@ pub enum Language {
     Ukrainian,
 }
 
-/// Embedded static pattern sources for a built-in language.
+/// The file `$name` of `data/`, compressed with zlib by the build script; [`inflated`] gives its
+/// text.
+macro_rules! embedded {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".zz"))
+    };
+}
+
+/// Embedded static pattern sources for a built-in language, each a file of [`embedded!`], or no
+/// bytes for a language without it.
 struct EmbeddedSources {
-    patterns: &'static str,
-    extra_exceptions: &'static str,
-    word_list: &'static str,
+    patterns: &'static [u8],
+    extra_exceptions: &'static [u8],
+    word_list: &'static [u8],
+}
+
+/// The text of `file`, a file of [`embedded!`]; the empty text for no bytes. The build script made
+/// the file from UTF-8 text, so its text always reads.
+fn inflated(file: &[u8]) -> String {
+    let mut text = String::new();
+    if ZlibDecoder::new(file).read_to_string(&mut text).is_err() {
+        text.clear();
+    }
+    text
 }
 
 impl Language {
@@ -204,19 +225,19 @@ impl Language {
     const fn core_sources(self) -> Option<EmbeddedSources> {
         match self {
             Self::English => Some(EmbeddedSources {
-                patterns: include_str!("../data/hyph-en-gb.tex"),
-                extra_exceptions: "",
-                word_list: include_str!("../data/words-en.txt"),
+                patterns: embedded!("hyph-en-gb.tex"),
+                extra_exceptions: &[],
+                word_list: embedded!("words-en.txt"),
             }),
             Self::French => Some(EmbeddedSources {
-                patterns: include_str!("../data/hyph-fr.tex"),
-                extra_exceptions: "",
-                word_list: include_str!("../data/words-fr.txt"),
+                patterns: embedded!("hyph-fr.tex"),
+                extra_exceptions: &[],
+                word_list: embedded!("words-fr.txt"),
             }),
             Self::Spanish => Some(EmbeddedSources {
-                patterns: include_str!("../data/hyph-es.tex"),
-                extra_exceptions: "",
-                word_list: include_str!("../data/words-es.txt"),
+                patterns: embedded!("hyph-es.tex"),
+                extra_exceptions: &[],
+                word_list: embedded!("words-es.txt"),
             }),
             _ => None,
         }
@@ -225,36 +246,36 @@ impl Language {
     /// Embedded sources for extended languages (compiled in with `extended-languages`).
     #[cfg(feature = "extended-languages")]
     const fn extended_sources(self) -> Option<EmbeddedSources> {
-        const fn plain(patterns: &'static str) -> EmbeddedSources {
+        const fn plain(patterns: &'static [u8]) -> EmbeddedSources {
             EmbeddedSources {
                 patterns,
-                extra_exceptions: "",
-                word_list: "",
+                extra_exceptions: &[],
+                word_list: &[],
             }
         }
         match self {
-            Self::German => Some(plain(include_str!("../data/hyph-de-1996.tex"))),
-            Self::GermanSwiss => Some(plain(include_str!("../data/hyph-de-ch-1901.tex"))),
-            Self::Italian => Some(plain(include_str!("../data/hyph-it.tex"))),
-            Self::Portuguese => Some(plain(include_str!("../data/hyph-pt.tex"))),
-            Self::Dutch => Some(plain(include_str!("../data/hyph-nl.tex"))),
-            Self::Russian => Some(plain(include_str!("../data/hyph-ru.tex"))),
-            Self::Polish => Some(plain(include_str!("../data/hyph-pl.tex"))),
-            Self::Turkish => Some(plain(include_str!("../data/hyph-tr.tex"))),
-            Self::Swedish => Some(plain(include_str!("../data/hyph-sv.tex"))),
+            Self::German => Some(plain(embedded!("hyph-de-1996.tex"))),
+            Self::GermanSwiss => Some(plain(embedded!("hyph-de-ch-1901.tex"))),
+            Self::Italian => Some(plain(embedded!("hyph-it.tex"))),
+            Self::Portuguese => Some(plain(embedded!("hyph-pt.tex"))),
+            Self::Dutch => Some(plain(embedded!("hyph-nl.tex"))),
+            Self::Russian => Some(plain(embedded!("hyph-ru.tex"))),
+            Self::Polish => Some(plain(embedded!("hyph-pl.tex"))),
+            Self::Turkish => Some(plain(embedded!("hyph-tr.tex"))),
+            Self::Swedish => Some(plain(embedded!("hyph-sv.tex"))),
             Self::NorwegianBokmal => Some(EmbeddedSources {
-                patterns: include_str!("../data/hyph-no.tex"),
-                extra_exceptions: include_str!("../data/hyph-nb.tex"),
-                word_list: "",
+                patterns: embedded!("hyph-no.tex"),
+                extra_exceptions: embedded!("hyph-nb.tex"),
+                word_list: &[],
             }),
             Self::NorwegianNynorsk => Some(EmbeddedSources {
-                patterns: include_str!("../data/hyph-no.tex"),
-                extra_exceptions: include_str!("../data/hyph-nn.tex"),
-                word_list: "",
+                patterns: embedded!("hyph-no.tex"),
+                extra_exceptions: embedded!("hyph-nn.tex"),
+                word_list: &[],
             }),
-            Self::Danish => Some(plain(include_str!("../data/hyph-da.tex"))),
-            Self::Greek => Some(plain(include_str!("../data/hyph-el-monoton.tex"))),
-            Self::Ukrainian => Some(plain(include_str!("../data/hyph-uk.tex"))),
+            Self::Danish => Some(plain(embedded!("hyph-da.tex"))),
+            Self::Greek => Some(plain(embedded!("hyph-el-monoton.tex"))),
+            Self::Ukrainian => Some(plain(embedded!("hyph-uk.tex"))),
             _ => None,
         }
     }
@@ -284,8 +305,11 @@ impl Language {
             .position(|language| *language == self)?;
         let cell = EMBEDDED.get(index)?;
         Some(cell.get_or_init(|| Tables {
-            patterns: Patterns::read_with_exceptions(sources.patterns, sources.extra_exceptions),
-            listed: read_list(sources.word_list),
+            patterns: Patterns::read_with_exceptions(
+                &inflated(sources.patterns),
+                &inflated(sources.extra_exceptions),
+            ),
+            listed: read_list(&inflated(sources.word_list)),
         }))
     }
 }
@@ -504,8 +528,31 @@ fn lowercase_word(language: Language, word: &str) -> Option<String> {
 mod tests {
     use super::{
         ALL_LANGUAGES, HyphenationPatterns, Language, LoadError, MAX_PATTERN_BYTES, Patterns,
-        Tables, read_list,
+        Tables, inflated, read_list,
     };
+
+    /// Each embedded file reads as the text of `data/` that the build script compressed.
+    #[test]
+    fn embedded_files_read_as_their_text() -> std::io::Result<()> {
+        let files: [(&str, &[u8]); 6] = [
+            ("hyph-en-gb.tex", embedded!("hyph-en-gb.tex")),
+            ("hyph-fr.tex", embedded!("hyph-fr.tex")),
+            ("hyph-es.tex", embedded!("hyph-es.tex")),
+            ("words-en.txt", embedded!("words-en.txt")),
+            ("words-fr.txt", embedded!("words-fr.txt")),
+            ("words-es.txt", embedded!("words-es.txt")),
+        ];
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        for (name, file) in files {
+            assert_eq!(
+                inflated(file),
+                std::fs::read_to_string(data.join(name))?,
+                "{name}"
+            );
+        }
+        assert_eq!(inflated(&[]), "");
+        Ok(())
+    }
 
     #[test]
     fn tags_give_their_language() {

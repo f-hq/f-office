@@ -74,8 +74,7 @@ const DRAWN_WITH: &[(&str, &str)] = &[
 
 /// The descriptions of fonts that Compatifont knows, such as Carlito and Liberation Sans, which
 /// come after the database's own.
-static KNOWN: LazyLock<Vec<Description>> =
-    LazyLock::new(|| compatifont::known().unwrap_or_default());
+static KNOWN: LazyLock<Vec<Description>> = LazyLock::new(crate::built::known_descriptions);
 
 /// The font choice of one layout: the faces of a font database for a target, with the
 /// target's font environment and its line of Helvetica. It answers the layout's font queries
