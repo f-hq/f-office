@@ -1627,7 +1627,8 @@ pub struct Glyph {
     pub(crate) shaped_break: ShapedBreak,
     /// Whether this glyph belongs to an inline East Asian gap-spread island (such as an
     /// auto-numbered footnote or endnote mark under an East Asian default font) whose outer
-    /// boundaries receive Phase-3 East Asian gap spread on justified lines.
+    /// boundaries receive Phase-3 East Asian gap spread on justified lines, or suppresses
+    /// adjacent Phase-3 and distributed gap spread (`GapIsland::Suppressed`).
     pub(crate) gap_island: GapIsland,
     /// Original source character before symbol-font text remapping (`SymbolText`), when it
     /// differs from `ch`, so East Asian auto-space classifies the glyph by its source codepoint.
@@ -1733,6 +1734,23 @@ pub(crate) enum GapIsland {
     NoteMark,
     /// Glyph of an inline equation (`m:oMath`) under an East Asian default font.
     Equation,
+    /// Non-East-Asian glyph on the OpenType/kerned shaping path without
+    /// `w:balanceSingleByteDoubleByteWidth`, whose adjacent gaps take no Phase-3 or distributed
+    /// expansion.
+    Suppressed,
+}
+
+impl GapIsland {
+    /// Whether this glyph is an inline East Asian gap-spread island (`NoteMark` or `Equation`).
+    pub(crate) const fn is_island(self) -> bool {
+        matches!(self, Self::NoteMark | Self::Equation)
+    }
+
+    /// The inline island kind (`Some(NoteMark | Equation)`), or `None` for ordinary and
+    /// gap-suppressed glyphs (which both keep normal `autoSpaceDE`/`autoSpaceDN` boundaries).
+    pub(crate) const fn island_kind(self) -> Option<Self> {
+        if self.is_island() { Some(self) } else { None }
+    }
 }
 
 /// The characters of a split cluster that a run holds: of the cluster's `chars` characters, in

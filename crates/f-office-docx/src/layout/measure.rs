@@ -2052,6 +2052,9 @@ impl Layout<'_> {
                 if let Some(updated) = self.shaper.glyph(fresh, glyph.ch) {
                     glyph.face = updated.face;
                     glyph.id = updated.id;
+                    if !glyph.gap_island.is_island() {
+                        glyph.gap_island = updated.gap_island;
+                    }
                 }
             }
         }
@@ -2565,7 +2568,7 @@ impl Layout<'_> {
         latin: bool,
         off_grid: &[u32],
     ) -> Option<(Length, Length)> {
-        if a.gap_island != b.gap_island
+        if a.gap_island.island_kind() != b.gap_island.island_kind()
             || self.both_in_cells((a, b), off_grid)
             || a.horizontal.or(b.horizontal).is_some()
             || self

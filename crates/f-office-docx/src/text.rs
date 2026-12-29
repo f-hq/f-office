@@ -5138,6 +5138,23 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Whether `face` enters an active OpenType shaping regime without
+    /// `w:balanceSingleByteDoubleByteWidth` (`FullWidthSpacing::Twice`), suppressing adjacent
+    /// Phase-3 East Asian and distributed gap spread: OpenType features are enabled
+    /// (`OpenTypeFigures::On`: mode 15+ or earlier modes with `enableOpenTypeFeatures`), the
+    /// font is non-East-Asian, and `ShaperSettings::kerned_steps_of` enters the non-stand-in
+    /// path (`stands_in = false`, i.e., active `w:kern` on an installed font or active OpenType
+    /// run features even on a stand-in font).
+    fn suppresses_gap_spread(&self, face: &Face) -> bool {
+        self.settings.full_width_spacing != crate::styles::FullWidthSpacing::Twice
+            && self.settings.open_type_figures == crate::styles::OpenTypeFigures::On
+            && !face.metrics.east_asian
+            && self
+                .settings
+                .kerned_steps_of(face.kerned, face.ligatures, face.standing.font)
+                .is_some_and(|(stands_in, _)| !stands_in)
+    }
+
     /// One glyph of a shaped text for the character `ch`. An advance other than the glyph's
     /// own is a change after the glyph's own width, as kerning is.
     fn shaped_glyph(&self, face: FaceIndex, ch: char, shaped: &ShapedGlyph) -> Option<Glyph> {
@@ -5150,6 +5167,9 @@ impl<'a> Shaper<'a> {
         );
         let written = self.written_width(f, shaped.glyph);
         let mut glyph = text_glyph((face, ch), (shaped.glyph, own), offset, written);
+        if self.suppresses_gap_spread(f) {
+            glyph.gap_island = face::GapIsland::Suppressed;
+        }
         let glyph_units = self.fonts.advance(f.font, shaped.glyph).unwrap_or(0);
         let advance =
             f.scale(i64::from(shaped.advance) + i64::from(units) - i64::from(glyph_units));
@@ -6060,6 +6080,9 @@ impl<'a> Shaper<'a> {
             (Length::ZERO, Length::ZERO),
             written,
         );
+        if self.suppresses_gap_spread(f) {
+            glyph.gap_island = face::GapIsland::Suppressed;
+        }
         glyph.fit_rounding = self.fit_rounding(&glyph, false);
         Some(glyph)
     }
@@ -6530,6 +6553,9 @@ impl<'a> Shaper<'a> {
             (Length::ZERO, Length::ZERO),
             written,
         );
+        if self.suppresses_gap_spread(f) {
+            glyph.gap_island = face::GapIsland::Suppressed;
+        }
         glyph.fit_rounding = self.fit_rounding(&glyph, false);
         Some(glyph)
     }

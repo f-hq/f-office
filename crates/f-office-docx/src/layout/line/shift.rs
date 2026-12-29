@@ -339,8 +339,13 @@ impl Layout<'_> {
             && (line.last_visible() == Some(0)
                 || self.uses_width_share_mode() && holds_only_whole_spans(line)
                 || line.last_visible().is_some_and(|last| {
-                    (1..=last)
-                        .all(|index| is_bmp_emoji(line, index - 1) || is_bmp_emoji(line, index))
+                    !(0..=last).any(|index| is_stretched(line, index))
+                        && (1..=last).all(|index| {
+                            is_bmp_emoji(line, index - 1)
+                                || is_bmp_emoji(line, index)
+                                || is_gap_suppressed(line, index - 1)
+                                || is_gap_suppressed(line, index)
+                        })
                 }))
         {
             return (
@@ -1234,7 +1239,7 @@ fn labeled_glyph(line: &Line, index: usize) -> bool {
 fn ea_gap_island(line: &Line, index: usize) -> bool {
     matches!(
         line.placed.get(index).map(|p| p.piece),
-        Some(Piece::Glyph(g)) if !g.label && g.gap_island != crate::text::GapIsland::None
+        Some(Piece::Glyph(g)) if !g.label && g.gap_island.is_island()
     )
 }
 
@@ -1363,14 +1368,17 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
     if after_letter(line, index) {
         return true;
     }
+    let suppressed = is_gap_suppressed(line, index - 1) || is_gap_suppressed(line, index);
     if include_spaces {
-        full_width(index - 1)
-            || full_width_at(index)
+        (!suppressed
+            && (full_width(index - 1)
+                || full_width_at(index)
+                || balanced_space(index - 1)
+                || is_stretched(line, index - 1)))
             || island_gap_before(line, index, true)
-            || balanced_space(index - 1)
-            || is_stretched(line, index - 1)
     } else {
-        (!is_stretched(line, index - 1)
+        (!suppressed
+            && !is_stretched(line, index - 1)
             && (full_width(index - 1)
                 || (!is_stretched(line, index)
                     && (full_width_at(index) || balanced_space(index - 1)))))
@@ -1388,7 +1396,7 @@ fn has_east_asian_spread_piece(line: &Line) -> bool {
                 && matches!(
                     p.piece,
                     Piece::Glyph(g)
-                        if g.gap_island != crate::text::GapIsland::None
+                        if g.gap_island.is_island()
                             || g.is_east_asian_cell()
                             || matches!(
                                 g.space,
@@ -1467,6 +1475,23 @@ fn is_bmp_emoji(line: &Line, index: usize) -> bool {
     )
 }
 
+/// Whether the piece at `index` of `line` is a non-East-Asian OpenType/kerned glyph without
+/// `w:balanceSingleByteDoubleByteWidth`, whose adjacent gaps take no Phase-3 or distributed
+/// expansion (excluding inline gap-spread islands and balanced East Asian spaces).
+fn is_gap_suppressed(line: &Line, index: usize) -> bool {
+    matches!(
+        line.placed.get(index).map(|p| p.piece),
+        Some(Piece::Glyph(g))
+            if g.gap_island == crate::text::GapIsland::Suppressed
+                && !matches!(
+                    g.space,
+                    crate::text::SpaceKind::Balanced
+                        | crate::text::SpaceKind::BalancedWord
+                        | crate::text::SpaceKind::BalancedShrink
+                )
+    )
+}
+
 /// Whether the gap before the piece at `index` of `line` takes no share under any
 /// [`GapSpreadMode`]: it is no inner gap ([`inner_piece`]), it lies beside a list label, a BMP
 /// emoji above Latin-1 ([`is_bmp_emoji`]), or inside a whole span ([`same_whole_span`]), or the
@@ -1499,7 +1524,11 @@ pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSprea
                 line.placed.get(index).map(|p| p.piece),
                 Some(Piece::Glyph(g)) if g.part
             );
-            !is_part && !is_arabic_piece(line, index - 1) && !is_arabic_piece(line, index)
+            !is_part
+                && !is_arabic_piece(line, index - 1)
+                && !is_arabic_piece(line, index)
+                && !is_gap_suppressed(line, index - 1)
+                && !is_gap_suppressed(line, index)
         }
         GapSpreadMode::ThaiDistribute => {
             let attached = matches!(
@@ -1699,6 +1728,31 @@ fn total_auto_space(line: &Line) -> Length {
         .sum()
 }
 
+/// Number of Phase-3 shares carried directly by stretched spaces in `gap_spread`: all stretched
+/// spaces under mode 15+ East Asian justification (`GapSpreadMode::EastAsian`), or each stretched
+/// space whose adjacent character gaps were suppressed by OpenType/kerning (`GapIsland::Suppressed`)
+/// under pre-mode-15 East Asian and distributed alignment modes.
+fn phase3_space_shares(
+    line: &Line,
+    mode: GapSpreadMode,
+    rooms: &crate::lines::SpaceStretchRooms,
+) -> i64 {
+    match mode {
+        GapSpreadMode::EastAsian => i64::try_from(rooms.spaces.len()).unwrap_or(0),
+        GapSpreadMode::EastAsianWithSpaces
+        | GapSpreadMode::AllInner
+        | GapSpreadMode::AllInnerWithSpans => i64::try_from(
+            rooms
+                .spaces
+                .iter()
+                .filter(|&&(index, _)| is_gap_suppressed(line, index))
+                .count(),
+        )
+        .unwrap_or(0),
+        GapSpreadMode::ThaiDistribute => 0,
+    }
+}
+
 /// Multi-phase expansion of `spread` (> 0) for justified East Asian spillover and distributed
 /// (`w:jc="distribute"`) alignment:
 ///
@@ -1774,11 +1828,7 @@ fn gap_spread(
     };
     let lead_taken = after_auto.min(lead_total);
     let remaining = after_auto - lead_taken;
-    let space_shares = if mode == GapSpreadMode::EastAsian {
-        n_spaces
-    } else {
-        0
-    };
+    let space_shares = phase3_space_shares(line, mode, &rooms);
     let total_phase3 = gaps + space_shares;
     let width = if remaining > Length::ZERO && total_phase3 > 0 {
         remaining.div_toward_zero(total_phase3)
@@ -2512,5 +2562,99 @@ mod tests {
                 "direct ch={ch:?}"
             );
         }
+    }
+
+    #[test]
+    fn open_type_suppressed_glyphs_block_ea_and_distribute_gaps_while_preserving_islands_and_spaces()
+     {
+        use crate::lines::{Line, Piece, Placed};
+        use crate::text::{FaceIndex, FontSide, GapIsland, Glyph, SpaceKind};
+
+        let make = |items: &[(char, FontSide, GapIsland, SpaceKind)]| Line {
+            placed: items
+                .iter()
+                .enumerate()
+                .map(|(i, &(ch, side, gap_island, space))| {
+                    let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+                    g.side = side;
+                    g.gap_island = gap_island;
+                    g.space = space;
+                    Placed {
+                        x: Length::from_units(i64::try_from(i).unwrap_or(0) * 10),
+                        advance: Length::from_units(10),
+                        piece: Piece::Glyph(g),
+                        leader: None,
+                        tab: None,
+                    }
+                })
+                .collect(),
+            ..Line::default()
+        };
+
+        // Suppressed non-EA glyph blocks both adjacent gaps across EastAsian, EastAsianWithSpaces,
+        // AllInner, and AllInnerWithSpans, while keeping ThaiDistribute untouched.
+        let mixed = make(&[
+            ('甲', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('乙', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('(', FontSide::Other, GapIsland::Suppressed, SpaceKind::Free),
+            ('丙', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('丁', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+        ]);
+        for mode in [
+            super::GapSpreadMode::EastAsian,
+            super::GapSpreadMode::EastAsianWithSpaces,
+            super::GapSpreadMode::AllInner,
+            super::GapSpreadMode::AllInnerWithSpans,
+        ] {
+            assert_eq!(
+                [1, 2, 3, 4].map(|i| super::spread_gap_in(&mixed, i, mode)),
+                [true, false, false, true],
+                "mode={mode:?}"
+            );
+        }
+        assert!(super::spread_gap_in(
+            &mixed,
+            2,
+            super::GapSpreadMode::ThaiDistribute
+        ));
+
+        // GapIsland::NoteMark / Equation and balanced East Asian spaces stay exempt.
+        let island = make(&[
+            ('甲', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('1', FontSide::Other, GapIsland::NoteMark, SpaceKind::Free),
+            (
+                ' ',
+                FontSide::Other,
+                GapIsland::Suppressed,
+                SpaceKind::Balanced,
+            ),
+            ('乙', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+        ]);
+        assert_eq!(
+            [1, 2, 3].map(|i| super::spread_gap(&island, i, false)),
+            [true, true, true]
+        );
+
+        // Suppressed spaces in distribute take 1 Phase-3 space share each alongside CJK|CJK gaps.
+        let dist = make(&[
+            ('甲', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('乙', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            (' ', FontSide::Other, GapIsland::Suppressed, SpaceKind::Free),
+            ('(', FontSide::Other, GapIsland::Suppressed, SpaceKind::Free),
+            ('丙', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+            ('丁', FontSide::EastAsian, GapIsland::None, SpaceKind::Free),
+        ]);
+        let (_, gap14, sp14) = super::distribute_gap_spread(
+            &dist,
+            Length::from_units(100),
+            Some(Length::from_units(10)),
+            crate::text::Faces::EMPTY,
+            |_| Length::ZERO,
+        );
+        // 2 CJK|CJK gaps (index 1, 5) + 1 suppressed stretched space = 3 Phase-3 shares of 30.
+        assert_eq!(
+            (gap14.width.units(), sp14.map(Length::units)),
+            (30, Some(40))
+        );
     }
 }

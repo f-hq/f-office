@@ -12187,3 +12187,72 @@ fn bold_counted_extra_includes_auto_space_proportional_to_upm() {
         Some((444_500, 1000))
     );
 }
+
+#[test]
+fn suppresses_gap_spread_follows_unbalanced_non_east_asian_open_type_steps() {
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let fonts = MathSpaceFonts;
+    let base_quirks = crate::profile::Profile::base()
+        .with_variant(crate::quirks::LigatureSteps::AsKernedRun)
+        .quirks();
+    let make_settings = |balanced: bool, open_type: bool| {
+        let settings = crate::Settings {
+            full_width_spacing: if balanced {
+                crate::styles::FullWidthSpacing::Twice
+            } else {
+                crate::styles::FullWidthSpacing::Once
+            },
+            open_type_figures: if open_type {
+                crate::styles::OpenTypeFigures::On
+            } else {
+                crate::styles::OpenTypeFigures::Off
+            },
+            ..crate::Settings::default()
+        };
+        super::ShaperSettings::of(
+            &settings,
+            &base_quirks,
+            crate::grid::Device::per_inch(600).unwrap().dot_size(),
+        )
+    };
+    let ot_on_settings = make_settings(false, true);
+    let ot_off_settings = make_settings(false, false);
+    let bal_settings = make_settings(true, true);
+    let ot_on = super::Shaper::new(&fonts, &theme, &table, &ot_on_settings);
+    let ot_off = super::Shaper::new(&fonts, &theme, &table, &ot_off_settings);
+    let balanced = super::Shaper::new(&fonts, &theme, &table, &bal_settings);
+
+    let cases = [
+        // (east_asian, kerned, ligatures, stand_in, expected_open_type_on)
+        (false, false, false, false, false),
+        (false, true, false, false, true),
+        (false, false, true, false, true),
+        (false, true, false, true, false),
+        (false, false, true, true, true),
+        (true, true, true, false, false),
+    ];
+    for (east_asian, kerned, ligatures, stand_in, expected) in cases {
+        let metrics = crate::FaceMetrics {
+            east_asian,
+            ..crate::FaceMetrics::default()
+        };
+        let mut face = plain_face(
+            metrics,
+            Length::from_units(200_000),
+            LineHeight::TakesHheaLine,
+        );
+        face.kerned = kerned;
+        face.ligatures = ligatures;
+        face.standing.font = stand_in;
+        assert_eq!(
+            (
+                ot_on.suppresses_gap_spread(&face),
+                ot_off.suppresses_gap_spread(&face),
+                balanced.suppresses_gap_spread(&face),
+            ),
+            (expected, false, false),
+            "ea={east_asian} kern={kerned} lig={ligatures} stand_in={stand_in}"
+        );
+    }
+}
