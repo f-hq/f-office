@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-30
+
+### Added
+
+- Show tracked changes and comments inline without reserving a margin balloon column using `MarkupMode::InlineMarkup`, and add a guide to using F-Office with Claude and Claude Code.
+- Advertise MCP 2025-11-25 server branding metadata (icons, title, description, and website URL) from `foffice mcp` and mark `diff` strictly read-only.
+
+### Fixed
+
+- Show comments only in the editor's review panel instead of reserving a Word balloon margin beside the page, close the review panel automatically when the last open comment or suggestion is resolved, and add a toolbar toggle, View menu item, and `Ctrl+Alt+Shift+A` shortcut across all 18 editor locales.
+- Show existing comments and tracked-change cards immediately when opening a file in place of another document, keep the horizontal ruler aligned with the page when the review panel toggles, and keep the caret in place after a comment in a paragraph with a suggestion.
+- Improve Word-for-Windows East Asian and table layout fidelity across justified and distributed CJK lines, emphasis marks, phonetic guides (`w:ruby`), warichu two-in-one runs, document line grids, character grids, `w:sym` and BMP emoji spacing, split table rows, merged cells, bottom border sub-spans, compound DrawingML outlines, legacy list labels, and Windows code-page EMF text.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added
@@ -601,7 +614,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/f-hq/f-office/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/f-hq/f-office/compare/v0.13.2...v0.14.0
