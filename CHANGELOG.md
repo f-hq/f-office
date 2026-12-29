@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Chinese and Japanese text in a paragraph without an East Asian language now breaks between ideographs by the runs' own `w:lang w:eastAsia`, so lines no longer split as one long word.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added

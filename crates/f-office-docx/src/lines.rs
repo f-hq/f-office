@@ -6110,6 +6110,13 @@ fn ends_word_after(
     if next.shaped_break == crate::text::ShapedBreak::Before {
         return true;
     }
+    // A paragraph whose mark has no East Asian language (its style says `en-CA`, say) and a
+    // document without `w:themeFontLang w:eastAsia` get no paragraph rules; Word still breaks
+    // between the ideographs of runs whose own `w:lang w:eastAsia` names a Chinese or Japanese
+    // script (a Chinese document whose Normal style is `en-CA`, with every Chinese run
+    // `zh-CN`). Without this, every Chinese line splits as one long word, and a line beside a
+    // square-wrap box moves below the box.
+    let kinsoku = kinsoku.or_else(|| run_kinsoku(before, next));
     let kinsoku = kinsoku.map(|k| k.for_pair(before.east_asian_language, next.east_asian_language));
     breaks_between_cells(
         before.ch,
@@ -6118,6 +6125,18 @@ fn ends_word_after(
         next.is_east_asian_cell(),
         kinsoku,
     )
+}
+
+/// The rules of the run language of `before` or `next` for a paragraph without its own: those of
+/// a Chinese or Japanese `w:lang w:eastAsia`, breaking at East Asian characters other than Hangul.
+/// None for Korean, which breaks at spaces, and for runs without an East Asian language.
+fn run_kinsoku(before: &Glyph, next: &Glyph) -> Option<Kinsoku> {
+    let script = before
+        .east_asian_language
+        .and_then(EastAsianLanguage::script)
+        .or_else(|| next.east_asian_language.and_then(EastAsianLanguage::script))?;
+    (script != EastAsianScript::Korean)
+        .then(|| Kinsoku::of(script).with_char_break(crate::kinsoku::CharBreak::CjkNonHangul))
 }
 
 /// Exclusive end index of the atomic shaped cluster starting at `start` inside `word`.
@@ -9618,6 +9637,38 @@ mod tests {
         assert_eq!(counts(&keeps), [(10, u(0)), (10, u(0)), (1, u(0))]);
         let gives = super::break_lines(&later, &frame(12_600, super::LineStartMark::GivesHalf));
         assert_eq!(counts(&gives), [(10, u(0)), (11, u(600))]);
+    }
+
+    #[test]
+    fn breaks_between_ideographs_by_their_run_language_without_paragraph_rules() {
+        // A paragraph without kinsoku (its mark's language `en-CA`, no `w:themeFontLang
+        // w:eastAsia`) still breaks between the ideographs of `zh-CN` runs, as Word does, so
+        // its lines end at a break point and not inside one long word (as in a Chinese
+        // document). Untagged and Korean runs keep splitting as before.
+        use crate::props::{EastAsianLanguage, EastAsianScript};
+        let u = Length::from_units;
+        let tagged = |lang| {
+            (0..6)
+                .map(|_| {
+                    Piece::Glyph(Glyph {
+                        advance: u(1_000),
+                        east_asian_language: lang,
+                        ..Glyph::plain(FaceIndex::nth(0), '永')
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let ends = |lang| {
+            super::break_lines(&tagged(lang), &frame(3_000))
+                .iter()
+                .map(|line| line.end)
+                .collect::<Vec<_>>()
+        };
+        let cn = Some(EastAsianLanguage::Script(EastAsianScript::Simplified));
+        let ko = Some(EastAsianLanguage::Script(EastAsianScript::Korean));
+        assert_eq!(ends(cn), vec![LineEnd::Wrap, LineEnd::Wrap]);
+        assert_eq!(ends(None).first(), Some(&LineEnd::Split));
+        assert_eq!(ends(ko).first(), Some(&LineEnd::Split));
     }
 
     #[test]
