@@ -106,25 +106,26 @@ use crate::quirks::{
 };
 use crate::quirks::{
     AutomaticHyphenation, BookmarkText, BorderDashes, CantSplitPageRows, CarriedMergeMove,
-    CellBreak, CellClip, CellDrawingBounds, CellFillSides, CellFrames, CellLineFills,
-    CellPaintOrder, CellTextRoom, CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder,
-    ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows,
-    ChartSliceOutline, ChartUnitLabel, CheckBoxSide, CompoundJointPieces, ComputedFieldFormat,
-    ControlObjects, DashedTableJoints, EastAsianUnderline, EmfFrameSpan, ExactPageRowTop,
-    ExactRowMargin, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
-    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
-    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
-    LabelAloneRise, LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineDownEnds,
-    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders,
-    MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum,
-    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
-    PageBorderGaps, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand,
-    PercentSpanLeast, PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
-    RowLineHeads, RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth,
-    SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
-    StyleRegionBorders, TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom,
-    TurnedPicture, UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
+    CellAlignDrawings, CellBreak, CellClip, CellDrawingBounds, CellFillSides, CellFrames,
+    CellLineFills, CellPaintOrder, CellTextRoom, CellTopBand, CenteredLine, CenteredMultiple,
+    ChartAxisOrder, ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip,
+    ChartShadows, ChartSliceOutline, ChartUnitLabel, CheckBoxSide, CompoundJointPieces,
+    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline, EmfFrameSpan,
+    ExactPageRowTop, ExactRowMargin, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing,
+    FloatingBreakTop, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
+    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
+    GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects,
+    IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows, LeaderSteps,
+    LeadingPageBreak, LeftStopPastEnd, LineDownEnds, LineFitUnit, ListLabelDescent,
+    LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple,
+    OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps,
+    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast,
+    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineHeads,
+    RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest,
+    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders,
+    TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -2834,6 +2835,40 @@ pub(in crate::layout) fn cell_drawing_top(
         // quirk: CellDrawingBounds::InsideCell (src/quirks.rs)
         CellDrawingBounds::InsideCell if wraps => y.max(cell_top),
         CellDrawingBounds::Unbounded | CellDrawingBounds::InsideCell => y,
+    }
+}
+
+/// Where a floating drawing that does not wrap text counts in the bottom of the content that
+/// its table cell aligns to its center or its bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum AlignReach {
+    /// Wherever the cell ends.
+    Always,
+    /// Only where the cell ends below this top of the drawing's box.
+    Below(Length),
+    /// Nowhere.
+    Never,
+}
+
+/// Where a floating drawing that does not wrap text, anchored in a table cell whose side lines
+/// have the inner edges `sides`, counts in the bottom of the content that the cell aligns, from
+/// the left and right edges and the top of its box, `left`, `right` and `top`: wherever the
+/// cell ends, where the target counts every drawing (`CellAlignDrawings::Every`), or only
+/// where its box overlaps the cell's box inside its lines (`CellAlignDrawings::Overlapping`):
+/// nowhere when it ends at or before one side or starts at or after the other, and else where
+/// the cell ends below its top. Without sides, only its top counts.
+pub(in crate::layout) fn unwrapped_align_reach(
+    quirks: &Quirks,
+    (left, right, top): (Length, Length, Length),
+    sides: Option<(Length, Length)>,
+) -> AlignReach {
+    match quirks.cell_align_drawings {
+        CellAlignDrawings::Every => AlignReach::Always,
+        // quirk: CellAlignDrawings::Overlapping (src/quirks.rs)
+        CellAlignDrawings::Overlapping => match sides {
+            Some((start, end)) if right <= start || left >= end => AlignReach::Never,
+            _ => AlignReach::Below(top),
+        },
     }
 }
 

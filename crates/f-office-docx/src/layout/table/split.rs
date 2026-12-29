@@ -20,6 +20,7 @@ use f_office_units::Length;
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::merges::{Carried, Merges, Open, RegionCut};
 use super::part_records::PartRecords;
+use super::rows::AlignBottom;
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{CellFloor, Shape, Slot, align, move_items, move_items_by};
@@ -1296,7 +1297,8 @@ impl Layout<'_> {
             } else {
                 end - slot.margins.bottom
             };
-            let shift = align(open.align, bottom_limit - open.align_bottom);
+            let (align_bottom, _) = open.align_bottom.within(end);
+            let shift = align(open.align, bottom_limit - align_bottom);
             self.shift(open.items.clone(), self.device.snap(shift));
         }
     }
@@ -1597,7 +1599,7 @@ impl Layout<'_> {
                     open.items = start..self.items.len();
                     open.fills = entry;
                     open.bottom = bottom;
-                    open.align_bottom = bottom;
+                    open.align_bottom = AlignBottom::at(bottom);
                 }
             }
             end = ends.iter().map(|(bottom, _)| *bottom).max().unwrap_or(top);
@@ -1889,7 +1891,7 @@ impl Layout<'_> {
         (
             super::rows::CellBottom {
                 row: stop_bottom,
-                align: stop_bottom,
+                align: AlignBottom::at(stop_bottom),
             },
             Some(part),
         )
@@ -2378,7 +2380,9 @@ impl Layout<'_> {
         self.bands.clear();
         self.squares.clear();
         // The bottoms that the content of the part before reached down to lie on its own page.
-        self.cell_floor = self.cell_floor.map(|_| CellFloor::Clear);
+        if let Some(floor) = self.cell_floor.as_mut() {
+            *floor = CellFloor::default();
+        }
         if let Some((left, right)) = limits.band_span {
             let (page, column) = self.part_area(limits, next_step);
             let orig_left = self
@@ -2594,7 +2598,7 @@ fn next_regions(
             Open {
                 first: slot.first,
                 bottom,
-                align_bottom: bottom,
+                align_bottom: AlignBottom::at(bottom),
                 items: range.clone(),
                 fills: *fills,
                 align,

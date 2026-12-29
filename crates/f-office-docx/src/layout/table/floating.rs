@@ -157,7 +157,7 @@ impl Layout<'_> {
         self.previous = None;
         self.follows = crate::layout::Follows::FloatingTable;
         // In a table cell, the cell's content reaches down to the table's bottom.
-        self.cell_floor = self.cell_floor.map(|floor| floor.lowered(bottom, true));
+        self.cell_floor = self.cell_floor.take().map(|f| f.lowered(bottom, true));
         self.finish_floating_table_wrap(
             (start_page, early, broke, no_side_room, body),
             (flow, top, bottom),

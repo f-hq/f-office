@@ -2149,6 +2149,12 @@ value = "HoldingCell"
 [quirks.CellDrawingBounds]
 value = "InsideCell"
 
+# Word for Windows counts a drawing that does not wrap text in the content that its centered or
+# bottom-aligned cell aligns only where the drawing's box overlaps the cell's box inside its
+# lines, down to where the cell's row or merged rows end.
+[quirks.CellAlignDrawings]
+value = "Overlapping"
+
 # Word for Windows lays out a floating drawing outside its table cell before mode 15 in the
 # flow that holds the table: placed down from its row's top, its square or top and bottom wrap
 # moving each row that it overlaps across or down, and keeping the flow after the table out.

@@ -20,7 +20,7 @@ use super::{
 use crate::body::{Block, Paragraph};
 use crate::layout::columns::BlockStart;
 use crate::layout::cursor::BodyObserver;
-use crate::layout::decisions::{self, CantSplitPage, ClipOpening};
+use crate::layout::decisions::{self, AlignReach, CantSplitPage, ClipOpening};
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
@@ -37,11 +37,11 @@ use crate::table::{HeightRule, VerticalAlign};
 
 /// The two bottoms of a laid-out table cell: `row` sets row height (including wrapping floating
 /// drawings, excluding `wp:wrapNone`), and `align` sets vertical alignment extent (including
-/// `wp:wrapNone` drawings in centered or bottom-aligned cells).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// the `wp:wrapNone` drawings that count in centered or bottom-aligned cells).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CellBottom {
     pub(super) row: Length,
-    pub(super) align: Length,
+    pub(super) align: AlignBottom,
 }
 
 /// What [`Layout::contents`] gives for each cell of a row: its entries and row-height bottom,
@@ -51,7 +51,7 @@ struct RowContents {
     laid: Vec<(Range<usize>, Length)>,
     /// The second fills of each cell over its text lines ([`Layout::line_fills`]).
     line_fills: Vec<Vec<Item>>,
-    align: Vec<Length>,
+    align: Vec<AlignBottom>,
     carried: Vec<Option<Carried>>,
     /// The fills entry just before each cell's content, for the fills of the row's cells that
     /// lie under it ([`Layout::put_cell_fills`]).
@@ -83,81 +83,114 @@ pub(super) struct LaidCell {
 }
 
 /// The lowest bottoms of the drawings anchored in a table cell that are placed from their
-/// paragraph, which the cell's content reaches down to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::layout) enum CellFloor {
-    /// No such drawing yet: the content alone reaches down.
-    Clear,
-    /// Only drawings that do not wrap text: the lowest bottom of them.
-    Unwrapped(Length),
-    /// The lowest bottom of the drawings that wrap text, and that of all of them.
-    Wrapped {
-        /// The lowest bottom of the drawings that wrap text.
-        wrapping: Length,
-        /// The lowest bottom of all of them.
-        every: Length,
-    },
+/// paragraph, which the cell's content reaches down to: that of the drawings that wrap text,
+/// which the cell's row grows to hold, and for the cell's vertical alignment that of the
+/// drawings that count wherever the cell ends, with the top and the bottom of each drawing that
+/// counts only where the cell ends below its top.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::layout) struct CellFloor {
+    wrapping: Option<Length>,
+    every: Option<Length>,
+    below: Vec<(Length, Length)>,
 }
 
 impl CellFloor {
-    /// The floor with a drawing whose bottom is `bottom`, which wraps text or not.
+    /// The floor with a drawing whose bottom is `bottom`, which wraps text, or else counts in
+    /// the cell's vertical alignment wherever the cell ends.
     pub(in crate::layout) fn lowered(self, bottom: Length, wraps: bool) -> Self {
-        self.lowered_by(wraps.then_some(bottom), bottom)
-    }
-
-    /// The floor with a drawing whose row-growing bottom is `wrapping` (when it wraps text) and
-    /// whose vertical-alignment bottom is `every`.
-    pub(in crate::layout) fn lowered_by(self, wrapping: Option<Length>, every: Length) -> Self {
-        match (self, wrapping) {
-            (Self::Clear, None) => Self::Unwrapped(every),
-            (Self::Unwrapped(prev), None) => Self::Unwrapped(prev.max(every)),
-            (
-                Self::Wrapped {
-                    wrapping: prev_w,
-                    every: prev_e,
-                },
-                None,
-            ) => Self::Wrapped {
-                wrapping: prev_w,
-                every: prev_e.max(every),
-            },
-            (Self::Clear, Some(w)) => Self::Wrapped {
-                wrapping: w,
-                every: every.max(w),
-            },
-            (Self::Unwrapped(prev), Some(w)) => Self::Wrapped {
-                wrapping: w,
-                every: prev.max(every).max(w),
-            },
-            (
-                Self::Wrapped {
-                    wrapping: prev_w,
-                    every: prev_e,
-                },
-                Some(w),
-            ) => Self::Wrapped {
-                wrapping: prev_w.max(w),
-                every: prev_e.max(every).max(w),
-            },
+        if wraps {
+            self.lowered_by(bottom, bottom)
+        } else {
+            self.reached_by(AlignReach::Always, bottom)
         }
     }
 
-    /// The bottom that the content reaches down to: that of the drawings that wrap text, or
-    /// with `every`, that of all of them.
-    pub(super) const fn reach(self, every: bool) -> Option<Length> {
-        match self {
-            Self::Clear => None,
-            Self::Unwrapped(bottom) => {
-                if every {
-                    Some(bottom)
-                } else {
-                    None
-                }
+    /// The floor with a drawing that wraps text, whose bottom that the row grows to hold is
+    /// `wrapping` and whose bottom for the cell's vertical alignment is `every`.
+    pub(in crate::layout) fn lowered_by(self, wrapping: Length, every: Length) -> Self {
+        let wrapping = self.wrapping.map_or(wrapping, |prev| prev.max(wrapping));
+        Self {
+            wrapping: Some(wrapping),
+            ..self.reached_by(AlignReach::Always, every.max(wrapping))
+        }
+    }
+
+    /// The floor with a drawing that does not wrap text, whose bottom for the cell's vertical
+    /// alignment is `bottom`, and which counts there where `reach` says.
+    pub(in crate::layout) fn reached_by(mut self, reach: AlignReach, bottom: Length) -> Self {
+        match reach {
+            AlignReach::Always => {
+                self.every = Some(self.every.map_or(bottom, |prev| prev.max(bottom)));
             }
-            Self::Wrapped {
-                wrapping,
-                every: all,
-            } => Some(if every { all } else { wrapping }),
+            AlignReach::Below(top) => self.below.push((top, bottom)),
+            AlignReach::Never => {}
+        }
+        self
+    }
+
+    /// The bottom that the drawings that wrap text reach down to.
+    pub(super) const fn row(&self) -> Option<Length> {
+        self.wrapping
+    }
+
+    /// The bottom of the cell's content for its vertical alignment, from the bottom of its
+    /// content `content` with the bottom margin `margin`, where the cell's alignment counts
+    /// all its drawings (`every`), else that of the drawings that wrap text; and whether the
+    /// content sets it where the drawings that count only below their top do not.
+    pub(super) fn align(self, content: Length, margin: Length, every: bool) -> (AlignBottom, bool) {
+        let (floor, below) = if every {
+            (self.every, self.below)
+        } else {
+            (self.wrapping, Vec::new())
+        };
+        let below = below
+            .into_iter()
+            .map(|(top, bottom)| (top, bottom + margin));
+        let bottom = AlignBottom {
+            least: floor.map_or(content, |floor| content.max(floor)) + margin,
+            below: below.collect(),
+        };
+        (bottom, floor.is_none_or(|floor| floor <= content))
+    }
+}
+
+/// The bottom of a table cell's content for its vertical alignment, with its bottom margin:
+/// that of its content and of the drawings that count wherever the cell ends (`least`), and the
+/// top and the bottom of each drawing that counts only where the cell ends below its top
+/// (`below`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AlignBottom {
+    least: Length,
+    below: Vec<(Length, Length)>,
+}
+
+impl AlignBottom {
+    /// The bottom `bottom`, which no drawing moves.
+    pub(super) const fn at(bottom: Length) -> Self {
+        Self {
+            least: bottom,
+            below: Vec::new(),
+        }
+    }
+
+    /// The bottom where the cell ends at `end`, and whether a drawing that counts there lies
+    /// below the bottom of the rest.
+    pub(super) fn within(&self, end: Length) -> (Length, bool) {
+        let drawn = (self.below.iter())
+            .filter(|(top, _)| *top < end)
+            .map(|&(_, bottom)| bottom)
+            .max();
+        match drawn {
+            Some(bottom) if bottom > self.least => (bottom, true),
+            _ => (self.least, false),
+        }
+    }
+
+    /// The bottom with the bottom margin `margin` below it.
+    pub(super) fn add_margin(&mut self, margin: Length) {
+        self.least += margin;
+        for (_, bottom) in &mut self.below {
+            *bottom += margin;
         }
     }
 }
@@ -643,20 +676,21 @@ impl Layout<'_> {
     fn moves(
         &self,
         slots: &[Slot],
-        (align_bottoms, cells): (&[Length], &[CellRests]),
+        (align_bottoms, cells): (&[AlignBottom], &[CellRests]),
         (row_end, end): (Length, Option<RowRests>),
     ) -> Vec<(Length, Option<MovedTop>)> {
         slots
             .iter()
             .zip(align_bottoms)
             .zip(cells)
-            .map(|((slot, &bottom), cell)| {
+            .map(|((slot, bottom), cell)| {
                 if slot.merged_below {
                     return (Length::ZERO, None);
                 }
+                let (bottom, cell) = within(bottom, cell, row_end);
                 let free = row_end - bottom;
                 let shift = align(slot.align(), free);
-                let moved = self.moved_top(slot.align(), (free, shift), cell, end);
+                let moved = self.moved_top(slot.align(), (free, shift), &cell, end);
                 (shift, moved)
             })
             .collect()
@@ -1150,7 +1184,7 @@ impl Layout<'_> {
         let counters = std::mem::take(&mut contents.counters);
         let cells = slots.iter().zip(laid).zip(counters).enumerate();
         for (i, ((slot, (items, bottom)), numbering)) in cells {
-            let (Some((lines, notes)), Some(&align), Some(rests), Some(fills)) = (
+            let (Some((lines, notes)), Some(align), Some(rests), Some(fills)) = (
                 contents.records.get(i),
                 contents.align.get(i),
                 contents.rests.get(i),
@@ -1163,7 +1197,14 @@ impl Layout<'_> {
                 index: i,
                 items,
                 lines: lines.clone(),
-                gives: (CellBottom { row: bottom, align }, *rests, fills),
+                gives: (
+                    CellBottom {
+                        row: bottom,
+                        align: align.clone(),
+                    },
+                    *rests,
+                    fills,
+                ),
                 notes: *notes,
                 shift: moves.get(i).copied().unwrap_or((Length::ZERO, None)),
                 numbering,
@@ -1386,7 +1427,8 @@ impl Layout<'_> {
                 merges.open.push(Open {
                     first: slot.first,
                     bottom,
-                    align_bottom: contents.align.get(i).copied().unwrap_or(bottom),
+                    align_bottom: (contents.align.get(i).cloned())
+                        .unwrap_or_else(|| AlignBottom::at(bottom)),
                     items: items.clone(),
                     align: slot.align(),
                     carried: contents.carried.get_mut(i).and_then(Option::take),
@@ -1471,12 +1513,12 @@ impl Layout<'_> {
     ) {
         merges.aligned.clear();
         for open in closed {
-            let free = bottom - open.align_bottom;
+            let (align_bottom, drawn) = open.align_bottom.within(bottom);
+            let free = bottom - align_bottom;
             let shift = align(open.align, free);
-            let moved = open
-                .start
-                .as_ref()
-                .and_then(|start| self.moved_top(open.align, (free, shift), &start.rests, end));
+            let moved = (open.start.as_ref())
+                .map(|start| without_drawn(&start.rests, drawn))
+                .and_then(|rests| self.moved_top(open.align, (free, shift), &rests, end));
             for (items, dy) in self.region_moves(shape, merges, open, (shift, moved, moved_on)) {
                 self.shift(items.clone(), dy);
                 merges.aligned.push((items, dy));
@@ -1670,11 +1712,12 @@ impl Layout<'_> {
         };
         self.table_twips.moved = None;
         let cell = std::mem::take(&mut self.table_twips.cell);
+        let row_bottom = bottom.row;
         LaidCell {
             items: start..self.items.len(),
             bottom,
             rests: CellRests {
-                end: cell.end.filter(|end| end.at == bottom.row),
+                end: cell.end.filter(|end| end.at == row_bottom),
                 ..cell
             },
             lines: lines..self.output.placed.len(),
@@ -1698,7 +1741,7 @@ impl Layout<'_> {
             let empty = top + slot.margins.top + slot.margins.bottom;
             return CellBottom {
                 row: empty,
-                align: empty,
+                align: AlignBottom::at(empty),
             };
         }
         let cell_column = self.cell_column(slot);
@@ -1771,16 +1814,15 @@ impl Layout<'_> {
             Some(VerticalAlign::Center | VerticalAlign::Bottom)
         );
         let content = self.y + after;
-        let row_floor = own.floor.and_then(|floor| floor.reach(false));
-        let align_floor = own.floor.and_then(|floor| floor.reach(every));
+        let floor = own.floor.unwrap_or_default();
+        let row_floor = floor.row();
         // A cell continuing into the row below defers its bottom margin to the closing row.
         let bottom_margin = cell_bottom_margin(slot);
         let row_bottom = row_floor.map_or(content, |floor| content.max(floor)) + bottom_margin;
-        let align_bottom = align_floor.map_or(content, |floor| content.max(floor)) + bottom_margin;
+        let (align_bottom, align_sets) = floor.align(content, bottom_margin, every);
         // The cell's bottom carries the rest of its last line with the space after kept there
         // and its bottom margin, where the content sets it.
         let sets = row_floor.is_none_or(|floor| floor <= content);
-        let align_sets = align_floor.is_none_or(|floor| floor <= content);
         let end = self
             .twips_here()
             .filter(|_| sets)
@@ -1914,7 +1956,7 @@ impl Layout<'_> {
     /// Builds the fresh [`CellState`] for laying out `slot` at `top`.
     fn cell_state(&self, slot: &Slot, top: Length, moved_on: bool) -> CellState {
         CellState {
-            floor: Some(CellFloor::Clear),
+            floor: Some(CellFloor::default()),
             top: Some(top + slot.margins.top),
             sides: Some(inner_sides(slot)),
             place: Some(self.cell_place(slot)),
@@ -1965,7 +2007,7 @@ impl Layout<'_> {
         }
         let upward = std::mem::take(&mut self.cell_upward_found);
         self.rewind(&mark);
-        self.cell_floor = Some(CellFloor::Clear);
+        self.cell_floor = Some(CellFloor::default());
         self.cell_floatings = 0;
         for u in &upward {
             match &u.wrap {
@@ -2206,6 +2248,27 @@ impl BodyObserver for FirstParagraph {
         self.0.get_or_insert(layout.items.len());
         layout.note_cell_text();
         layout.begin_paragraph_chunk(group, first)
+    }
+}
+
+/// The bottom of a cell's content for its vertical alignment `bottom` where the cell ends at
+/// `end`, and the cell's rests `cell` there ([`without_drawn`]).
+fn within(bottom: &AlignBottom, cell: &CellRests, end: Length) -> (Length, CellRests) {
+    let (bottom, drawn) = bottom.within(end);
+    (bottom, without_drawn(cell, drawn))
+}
+
+/// The rests `cell` of a cell, without the rest at the bottom of its content where a drawing
+/// that counts in its alignment lies lower (`drawn`), so that the content no longer sets the
+/// bottom of the cell's alignment.
+fn without_drawn(cell: &CellRests, drawn: bool) -> CellRests {
+    if drawn {
+        CellRests {
+            bottom: None,
+            ..*cell
+        }
+    } else {
+        *cell
     }
 }
 

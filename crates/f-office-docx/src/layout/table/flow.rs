@@ -16,6 +16,7 @@ use f_office_units::Length;
 
 use super::merges::{Carried, LaterPart, Merges, RegionStart};
 use super::part_records::PartRecords;
+use super::rows::AlignBottom;
 use super::split::{NO_LIMIT, Part, PartLimits, PlacedPart, SplitCell, carried_cell};
 use super::{Shape, Slot, move_items_by};
 use crate::layout::notes::PageNotes;
@@ -324,7 +325,7 @@ impl Layout<'_> {
         self.carried_records(&part.records, moved);
         open.items = from..self.items.len();
         open.bottom = part.bottom + moved.1;
-        open.align_bottom = open.bottom;
+        open.align_bottom = AlignBottom::at(open.bottom);
     }
 
     /// Lays out the content that the merged regions that row `index` of `shape` ends carry to

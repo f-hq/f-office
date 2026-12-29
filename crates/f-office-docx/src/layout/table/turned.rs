@@ -191,7 +191,7 @@ impl Layout<'_> {
         self.previous = None;
         // A turned cell lays out in an unrotated frame whose coordinates are not in page space,
         // so outer wrap squares and bands do not apply inside it.
-        let outer_floor = self.cell_floor.replace(super::CellFloor::Clear);
+        let outer_floor = self.cell_floor.replace(super::CellFloor::default());
         let outer_place = self.cell_place.replace(CellPlace {
             table: self.table_number,
             row: slot.row + 1,

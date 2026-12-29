@@ -8,7 +8,7 @@ use crate::layout::testing::{
     on_base_with, p, pass_with, table,
 };
 use crate::numbering::Numbering;
-use crate::quirks::CellDrawingBounds;
+use crate::quirks::{CellAlignDrawings, CellDrawingBounds};
 
 /// Two lines, then a table whose one cell holds "a" and a box of 2000 twips with "d" at its
 /// top, 200 twips below what `down` names, with the wrap `wrap`; "z" below the table.
@@ -52,11 +52,109 @@ fn places_a_drawing_from_the_margin_down_from_its_cells_text_top() {
 /// The wrap of a box that text does not wrap around.
 const NO_WRAP: &str = "<wp:wrapNone/>";
 
+/// The properties of a table of fixed layout with side lines of 1 pt and side cell margins of
+/// 108 twips.
+const SIDE_LINES: &str = r#"<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar><w:tblBorders><w:left w:val="single" w:sz="8"/><w:right w:val="single" w:sz="8"/><w:insideV w:val="single" w:sz="8"/></w:tblBorders>"#;
+
 /// Wraps `drawing` in the second cell of the two-cell 4000-twip bordered table.
 fn second_cell_table(drawing: &str) -> String {
     let cell = format!("<w:p><w:r>{drawing}</w:r><w:r><w:t>b</w:t></w:r></w:p>");
-    let props = r#"<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar><w:tblBorders><w:left w:val="single" w:sz="8"/><w:right w:val="single" w:sz="8"/><w:insideV w:val="single" w:sz="8"/></w:tblBorders>"#;
-    filler(2) + &table(props, &[4000, 4000], &[("", &[&p("a"), &cell])]) + &p("z")
+    filler(2) + &table(SIDE_LINES, &[4000, 4000], &[("", &[&p("a"), &cell])]) + &p("z")
+}
+
+/// Two lines, then a table of two cells of 4000 twips with side lines of 1 pt and side cell
+/// margins of 108 twips, of `rows` rows at least 2400 twips high together. The first cell of
+/// each row holds "a"; the second, centered, is merged over the rows when there are more than
+/// one, and holds "b" after a box of 1000 by 4000 twips without wrap, where `place` gives one,
+/// placed its first value in twips from the cell's text column and its second from its
+/// paragraph.
+fn centered_box(rows: usize, place: Option<(i64, i64)>) -> String {
+    let drawing = place.map_or_else(String::new, |(across, down)| {
+        let shape = AnchoredShape {
+            across: ("column", across * 635),
+            down: ("paragraph", down * 635),
+            size: (1000 * 635, 4000 * 635),
+            wrap: NO_WRAP,
+            outline: None,
+            text: None,
+        };
+        format!("<w:r>{}</w:r>", shape.drawing())
+    });
+    let merge = |restart: bool| match (rows, restart) {
+        (1, _) => "",
+        (_, true) => r#"<w:vMerge w:val="restart"/>"#,
+        (_, false) => "<w:vMerge/>",
+    };
+    let first = format!(
+        r#"<w:tcPr>{}<w:vAlign w:val="center"/></w:tcPr><w:p>{drawing}<w:r><w:t>b</w:t></w:r></w:p>"#,
+        merge(true)
+    );
+    let rest = format!(
+        r#"<w:tcPr>{}<w:vAlign w:val="center"/></w:tcPr><w:p/>"#,
+        merge(false)
+    );
+    let height = format!(r#"<w:trHeight w:val="{}" w:hRule="atLeast"/>"#, 2400 / rows);
+    let a = p("a");
+    let cells: Vec<[&str; 2]> = (0..rows)
+        .map(|row| [a.as_str(), if row == 0 { &first } else { &rest }])
+        .collect();
+    let rows: Vec<(&str, &[&str])> = (cells.iter())
+        .map(|cells| (height.as_str(), &cells[..]))
+        .collect();
+    filler(2) + &table(SIDE_LINES, &[4000, 4000], &rows) + &p("z")
+}
+
+/// The baseline of "b" in the centered cell of [`centered_box`] with the box at `place`, on the
+/// test device with the target's variant of `CellAlignDrawings` or with `variant`.
+fn centered_label(
+    rows: usize,
+    place: Option<(i64, i64)>,
+    variant: Option<CellAlignDrawings>,
+) -> i64 {
+    let body = centered_box(rows, place);
+    let list = match variant {
+        None => lay_out(&body, NORMAL, None),
+        Some(variant) => {
+            let target = on_base_with(|p| p.with_variant(variant));
+            pass_with(&body, ("", None), None, Numbering::default(), target).list
+        }
+    };
+    find(&list, 'b').2
+}
+
+#[test]
+fn counts_a_box_that_does_not_wrap_in_a_centered_cell_where_it_overlaps_the_cell() {
+    // The inner edges of the second cell's side lines lie 98 twips left of its text column and
+    // 3882 twips right of it; its row, or its two merged rows, end 2400 twips below its
+    // paragraph's top. A box of 4000 twips that counts reaches below them and leaves "b" at the
+    // cell's top; one that does not leaves "b" centered alone.
+    for rows in [1, 2] {
+        let alone = centered_label(rows, None, None);
+        let top = centered_label(rows, Some((0, 0)), None);
+        assert!(alone > top, "{rows}");
+        let cases = [
+            ((-1097, 0), top),
+            ((-1098, 0), alone),
+            ((3881, 0), top),
+            ((3882, 0), alone),
+            ((0, 2399), top),
+            ((0, 2400), alone),
+            ((-3000, 3000), alone),
+        ];
+        for (place, label) in cases {
+            assert_eq!(
+                centered_label(rows, Some(place), None),
+                label,
+                "{rows} {place:?}"
+            );
+            let every = Some(CellAlignDrawings::Every);
+            assert_eq!(
+                centered_label(rows, Some(place), every),
+                top,
+                "{rows} {place:?}"
+            );
+        }
+    }
 }
 
 /// Two lines, then a table of two cells of 4000 twips with side lines of 1 pt and side cell

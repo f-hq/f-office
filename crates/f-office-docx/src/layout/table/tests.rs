@@ -7,6 +7,7 @@ use f_office_units::Length;
 use super::{CellFloor, Sides, align, heavier, row_height};
 use crate::body::Sections;
 use crate::grid::DOT;
+use crate::layout::decisions::AlignReach;
 use crate::layout::testing::{
     Fake, NORMAL, SINGLE, at, autofit_table, base, base_context, du, find, find_all, indented,
     lay_out, on_base, on_base_with, p, pass_on, pass_with, pass_with_header, rects, table, x_du,
@@ -3244,8 +3245,10 @@ fn numbers_the_lines_of_a_paragraph() {
     assert!(indexes.iter().copied().eq(0..indexes.len()), "{indexes:?}");
 }
 
-/// The cell floor gives the lowest bottom of the wrapping drawings, or of all drawings, with
-/// `i64::MIN` for no drawing, on many orders of wrapping and other drawings.
+/// The cell floor gives the lowest bottom of the wrapping drawings, and for the cell's
+/// alignment that of the drawings that count where the cell ends, with `i64::MIN` for no
+/// drawing, on many orders of wrapping drawings, drawings that always count, drawings that count
+/// only where the cell ends below their top and drawings that never count.
 #[test]
 fn cell_floor_reaches_the_lowest_bottom_of_its_drawings() {
     let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
@@ -3253,26 +3256,44 @@ fn cell_floor_reaches_the_lowest_bottom_of_its_drawings() {
         seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        (seed >> 33) % range
+        i64::try_from((seed >> 33) % range).unwrap()
     };
+    let at = Length::from_units;
     for _ in 0..2_000 {
-        let mut floor = CellFloor::Clear;
+        let mut floor = CellFloor::default();
+        let end = next(2_000) - 500;
         let (mut wrapping, mut every) = (i64::MIN, i64::MIN);
         for _ in 0..next(6) {
-            let bottom = i64::try_from(next(2_000)).unwrap() - 500;
-            let wraps = next(2) == 1;
-            floor = floor.lowered(Length::from_units(bottom), wraps);
-            if wraps {
-                wrapping = wrapping.max(bottom);
-            }
-            every = every.max(bottom);
+            let bottom = next(2_000) - 500;
+            let top = bottom - next(500);
+            floor = match next(4) {
+                0 => {
+                    wrapping = wrapping.max(bottom);
+                    every = every.max(bottom);
+                    floor.lowered(at(bottom), true)
+                }
+                1 => {
+                    every = every.max(bottom);
+                    floor.lowered(at(bottom), false)
+                }
+                2 => {
+                    if top < end {
+                        every = every.max(bottom);
+                    }
+                    floor.reached_by(AlignReach::Below(at(top)), at(bottom))
+                }
+                _ => floor.reached_by(AlignReach::Never, at(bottom)),
+            };
         }
-        let content = i64::try_from(next(2_000)).unwrap() - 500;
+        let content = next(2_000) - 500;
+        let row = floor
+            .row()
+            .map_or(content, |floor| content.max(floor.units()));
+        assert_eq!(row, content.max(wrapping), "{floor:?}");
         for (all, pair) in [(false, wrapping), (true, every)] {
-            let reached = floor
-                .reach(all)
-                .map_or(content, |floor| content.max(floor.units()));
-            assert_eq!(reached, content.max(pair), "{floor:?} {all}");
+            let (bottom, _) = floor.clone().align(at(content), Length::ZERO, all);
+            let reached = bottom.within(at(end)).0.units();
+            assert_eq!(reached, content.max(pair), "{floor:?} {all} {end}");
         }
     }
 }

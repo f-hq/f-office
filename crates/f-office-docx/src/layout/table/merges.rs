@@ -7,6 +7,7 @@ use f_office_units::Length;
 
 use super::clips::RegionClip;
 use super::part_records::PartRecords;
+use super::rows::AlignBottom;
 use super::shape::Above;
 use super::split::Part;
 use super::{Diagonals, Shape, Slot, move_items_by};
@@ -32,9 +33,9 @@ pub(super) struct Open {
     /// The bottom that the region needs for the content of its first cell (excluding `wp:wrapNone`
     /// drawings, which do not grow row height).
     pub(super) bottom: Length,
-    /// The bottom of the region's content for vertical alignment (including `wp:wrapNone` drawings
-    /// in centered or bottom-aligned cells).
-    pub(super) align_bottom: Length,
+    /// The bottom of the region's content for vertical alignment (including the `wp:wrapNone`
+    /// drawings that count in centered or bottom-aligned cells).
+    pub(super) align_bottom: AlignBottom,
     /// The places of the entries of that content on the current page.
     pub(super) items: Range<usize>,
     /// The fills entry before that content, where the fills of the region's later cells
@@ -339,7 +340,7 @@ impl Merges {
                     empty
                 } else {
                     let needed = own.max(open.bottom + slot.margins.bottom - inner);
-                    open.align_bottom += slot.margins.bottom;
+                    open.align_bottom.add_margin(slot.margins.bottom);
                     regions.closed.push(open);
                     needed
                 }

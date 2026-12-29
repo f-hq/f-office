@@ -684,7 +684,7 @@ impl Layout<'_> {
         // A text box that fits its text keeps the text out of its side and extends its cell down
         // to the bottom of the fitted box.
         let height = self.drawn_height(drawing, size, (x, y));
-        self.lower_cell_floor(drawing, y + height, from_cell);
+        self.lower_cell_floor(drawing, (x, y, size, height), from_cell);
         self.record_floating_wrap(
             drawing,
             (x, y, size, height, paragraph),
@@ -1184,28 +1184,51 @@ impl Layout<'_> {
     }
 
     /// Lowers the bottoms that a table cell's content reaches down to, while a cell is laid
-    /// out, to the bottom `bottom` of a drawing that is placed from its paragraph, or from the
-    /// cell's top (`from_cell`): the bottom of the drawings that wrap text (extending row height;
-    /// including bottom wrap/effect distance in modern layout), and that of all of them (for
-    /// center/bottom vertical alignment, always including bottom wrap/effect distance).
-    fn lower_cell_floor(&mut self, drawing: &Floating, bottom: Length, from_cell: bool) {
+    /// out, to the bottom of a drawing of `size` whose box is drawn at `x` and `y` and `height`
+    /// high, which is placed from its paragraph, or from the cell's top (`from_cell`): the
+    /// bottom of the drawings that wrap text (extending row height; including bottom
+    /// wrap/effect distance in modern layout), and that of the drawings that count for
+    /// center/bottom vertical alignment (always including bottom wrap/effect distance). A
+    /// drawing that does not wrap text counts there where its box reaches into the cell as the
+    /// target asks.
+    fn lower_cell_floor(
+        &mut self,
+        drawing: &Floating,
+        (x, y, size, height): (Length, Length, Size, Length),
+        from_cell: bool,
+    ) {
         if !drawing.v.from.follows_text() && !from_cell {
             return;
         }
+        let bottom = y + height;
         let wrap_below = match drawing.wrap {
             Some(Wrap::TopAndBottom { below, .. }) => below + drawing.vml_wrap_pad.1,
             Some(Wrap::Beside { distances, .. }) => distances.bottom,
             None => drawing.effect.bottom,
         };
         let align_bottom = bottom + wrap_below;
-        let row_bottom = match drawing.wrap {
-            Some(_) if self.uses_modern_floating_layout() => Some(align_bottom),
-            Some(_) => Some(bottom),
-            None => None,
+        let Some(floor) = self.cell_floor.take() else {
+            return;
         };
-        self.cell_floor = self
-            .cell_floor
-            .map(|floor| floor.lowered_by(row_bottom, align_bottom));
+        let floor = match drawing.wrap {
+            Some(_) if self.uses_modern_floating_layout() => {
+                floor.lowered_by(align_bottom, align_bottom)
+            }
+            Some(_) => floor.lowered_by(bottom, align_bottom),
+            None => {
+                // A drawing turned by a quarter turn reaches as far as its turned box.
+                let (width, tall) = visual_size(drawing, size).unwrap_or((size.width, size.height));
+                let left = x + (size.width - width).div_toward_zero(2);
+                let top = y + (size.height - tall).div_toward_zero(2);
+                let reach = decisions::unwrapped_align_reach(
+                    &self.context.quirks,
+                    (left, left + width, top),
+                    self.cell_sides,
+                );
+                floor.reached_by(reach, align_bottom)
+            }
+        };
+        self.cell_floor = Some(floor);
     }
 
     /// The margins from which a floating drawing of the body places itself down the page, and

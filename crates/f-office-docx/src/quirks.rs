@@ -6555,6 +6555,28 @@ pub enum CellDrawingBounds {
 }
 quirk!(CellDrawingBounds: Unbounded, InsideCell);
 
+/// Which floating drawings that do not wrap text (`wp:wrapNone`), anchored in a table cell
+/// aligned to its center or its bottom (`w:vAlign`), count in the bottom of the content that the
+/// cell aligns. A drawing that wraps text counts in both variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellAlignDrawings {
+    /// Every one that its paragraph or the cell's top places: the content reaches down to its
+    /// bottom wherever it lies. This is F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Every,
+    /// Only one whose box overlaps the cell's box inside its lines: across between the inner
+    /// edges of the cell's side lines, and down with its top above the cell's bottom where the
+    /// cell's row, or its merged rows, end. A box that ends at an edge or starts there lies
+    /// outside.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Overlapping,
+}
+quirk!(CellAlignDrawings: Every, Overlapping);
+
 /// Where a floating drawing lies, and what its wrap keeps out, when it is anchored in a table
 /// cell and laid out outside the cell: with `layoutInCell` off, before compatibility mode 15
 /// (`layout::floating`, `layout::table::rows`).
@@ -11667,6 +11689,8 @@ pub struct Quirks {
     pub(crate) cell_clip_start: CellClipStart,
     /// See [`CellDrawingBounds`].
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
+    /// See [`CellAlignDrawings`].
+    pub(crate) cell_align_drawings: CellAlignDrawings,
     /// See [`OutsideCellDrawings`].
     pub(crate) outside_cell_drawings: OutsideCellDrawings,
     /// See [`CellUpwardWraps`].
@@ -12542,6 +12566,7 @@ pub const NAMES: &[&str] = &[
     CellClip::NAME,
     CellClipStart::NAME,
     CellDrawingBounds::NAME,
+    CellAlignDrawings::NAME,
     OutsideCellDrawings::NAME,
     CellUpwardWraps::NAME,
     CellTableAnchors::NAME,
@@ -13109,6 +13134,7 @@ impl Quirks {
             cell_clip: one(variant)?,
             cell_clip_start: one(variant)?,
             cell_drawing_bounds: one(variant)?,
+            cell_align_drawings: one(variant)?,
             outside_cell_drawings: one(variant)?,
             cell_upward_wraps: one(variant)?,
             cell_table_anchors: one(variant)?,
@@ -13644,6 +13670,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_clip),
             |quirks| chosen(quirks.cell_clip_start),
             |quirks| chosen(quirks.cell_drawing_bounds),
+            |quirks| chosen(quirks.cell_align_drawings),
             |quirks| chosen(quirks.outside_cell_drawings),
             |quirks| chosen(quirks.cell_upward_wraps),
             |quirks| chosen(quirks.cell_table_anchors),
