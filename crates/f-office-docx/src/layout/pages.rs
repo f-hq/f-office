@@ -38,6 +38,9 @@ use crate::item_sources::{Figure, FigureId, ItemSource};
 pub(super) struct StoryItems {
     pub(super) items: SourcedItems,
     pub(super) figures: Vec<Figure>,
+    /// The runs of the text of a warped text box ([`super::warp::WarpedRun`]), none for
+    /// another story.
+    pub(super) warped: Vec<super::warp::WarpedRun>,
 }
 
 /// The move of a centered or bottom-aligned page (`w:vAlign`) down from its top (**Page
@@ -756,7 +759,12 @@ impl<'a> Layout<'a> {
     /// Adds the items of `story`, a story that a layout of its own laid out, after the page's
     /// items, each with its item source, and its figures to this layout's figures.
     pub(super) fn add_story_items(&mut self, story: StoryItems) {
-        let StoryItems { mut items, figures } = story;
+        // Only a warped text box's story gives warped runs, and the box takes them itself.
+        let StoryItems {
+            mut items,
+            figures,
+            warped: _,
+        } = story;
         if !figures.is_empty() {
             let ids: Vec<Option<FigureId>> = (figures.into_iter())
                 .map(|figure| self.output.add_figure(figure))
@@ -815,7 +823,12 @@ impl<'a> Layout<'a> {
             })
             .collect();
         let figures = std::mem::take(&mut layout.output.figures);
-        (StoryItems { items, figures }, lines, cut)
+        let story = StoryItems {
+            items,
+            figures,
+            warped: Vec::new(),
+        };
+        (story, lines, cut)
     }
 
     /// Lays out blocks as [`Self::story_in`] does, and gives the records of their lines too,
@@ -847,6 +860,20 @@ impl<'a> Layout<'a> {
         (story.items.items, y, lines)
     }
 
+    /// [`Self::placed_story_dropping_last`] that also gives the runs of the text of a warped
+    /// text box ([`super::warp::WarpedRun`]), at the places of their lines.
+    pub(super) fn placed_text_box_story(
+        &mut self,
+        section: &Section,
+        blocks: &[Block],
+        top: Length,
+        story: Story,
+        drop: impl FnOnce(&[PlacedLine]) -> Length,
+    ) -> (Vec<Item>, Vec<PlacedLine>, Vec<super::warp::WarpedRun>) {
+        let (story, _, lines) = self.sourced_story(section, blocks, top, story, drop);
+        (story.items.items, lines, story.warped)
+    }
+
     /// [`Self::placed_story_dropping_last`] that gives the story's items with their item
     /// sources and figures.
     fn sourced_story(
@@ -876,6 +903,13 @@ impl<'a> Layout<'a> {
             line.baseline += dy;
             let end = layout.items.len();
             layout.items.move_down(first..end, dy);
+            // The runs of the last line lie below its top, under the runs of the lines above.
+            let line_top = line.top;
+            for run in &mut layout.output.warped {
+                if run.baseline > line_top {
+                    run.move_down(dy);
+                }
+            }
         }
         layout.close_frame_last_box();
         let lines = story_lines(&mut layout, self.output.pages.len())
@@ -889,7 +923,16 @@ impl<'a> Layout<'a> {
         let y = layout.end_of_story();
         let items = layout.placed_page_items().0;
         let figures = std::mem::take(&mut layout.output.figures);
-        (StoryItems { items, figures }, y, lines)
+        let warped = std::mem::take(&mut layout.output.warped);
+        (
+            StoryItems {
+                items,
+                figures,
+                warped,
+            },
+            y,
+            lines,
+        )
     }
 
     /// Lays out blocks from `top` on one endless page with the margins of `section`, as

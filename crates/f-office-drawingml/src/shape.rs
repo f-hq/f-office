@@ -2285,9 +2285,9 @@ fn preset_geometry(doc: &Document, preset: NodeId, warnings: &mut Warnings<Warni
     }
 }
 
-/// The adjust values of a preset geometry (`a:avLst` of `a:prstGeom`), each a name and a
-/// formula.
-fn adjust_values(doc: &Document, preset: NodeId) -> Vec<(&str, &str)> {
+/// The adjust values of a preset geometry or text warp (`a:avLst` of `a:prstGeom` or
+/// `a:prstTxWarp`), each a name and a formula.
+pub(crate) fn adjust_values(doc: &Document, preset: NodeId) -> Vec<(&str, &str)> {
     doc.child(preset, A, "avLst")
         .into_iter()
         .flat_map(|list| doc.child_elements(list))

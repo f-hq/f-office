@@ -62,6 +62,9 @@ pub(super) struct PassOutput {
     pub(super) blank_pages: Vec<usize>,
     /// The lines placed so far.
     pub(super) placed: Vec<PlacedLine>,
+    /// The runs of a warped text box's text that the lines placed so far drew, which the box
+    /// warps ([`super::warp`]); only the layout of such a box's story gives them.
+    pub(super) warped: Vec<super::warp::WarpedRun>,
     /// The **cell slots** of the cells that the rows laid out so far hold whole, each with the
     /// page that holds it, where the layout notes them.
     pub(super) cell_slots: Vec<(usize, super::table::CellSlot)>,

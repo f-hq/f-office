@@ -387,7 +387,7 @@ pub(crate) enum Step {
 
 /// One path of a geometry in a box, with its points in whole units of its coordinates.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CustomPath {
+pub(crate) struct CustomPath {
     /// The width and the height of the path's coordinates, which fill the shape's box.
     size: [i64; 2],
     segments: Vec<Segment>,
@@ -701,7 +701,7 @@ impl CustomGeometry {
 
     /// The paths that `drawn` keeps, in the box `frame`: the built-in guides measure the box,
     /// and each point is rounded to a whole unit of its path's coordinates ([`Axis`]).
-    fn paths(
+    pub(crate) fn paths(
         &self,
         frame: Edges<Length>,
         drawn: impl Fn(&PathDefinition) -> bool,
@@ -1179,7 +1179,7 @@ fn stroke_flat_or_dashed(
 }
 
 /// The outline of a path on the page.
-fn outline(path: &CustomPath, place: &Place) -> Result<Vec<PathCommand>, OutOfRange> {
+pub(crate) fn outline(path: &CustomPath, place: &Place) -> Result<Vec<PathCommand>, OutOfRange> {
     path.segments
         .iter()
         .map(|segment| {

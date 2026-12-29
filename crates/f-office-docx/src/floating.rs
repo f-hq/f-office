@@ -19,6 +19,7 @@ use crate::reader::PartReader;
 use crate::warnings::{ChartReason, Drawing, GroupTransform, Reason};
 use f_office_drawingml::Feature;
 use f_office_drawingml::color::{DrawColor, percentage};
+use f_office_drawingml::warp::TextWarp;
 use f_office_drawingml::shape::{
     GroupFill, ShapeLook, TextRect as PresetTextRect, picture_fill, quarter_turns, text_rect,
     turned_clockwise,
@@ -287,6 +288,9 @@ pub struct Floating {
     pub vertical_overflow: VerticalOverflow,
     /// How the text of its text box turns on the page.
     pub text_turn: TextTurn,
+    /// The warp of its text box's text that F-Office draws (`a:prstTxWarp`, [`text_warp`]), or
+    /// `None` for unwarped text.
+    pub text_warp: Option<TextWarp>,
     /// The width as a share of an area of the page (`wp14:sizeRelH`), in thousandths of a
     /// percent, which wins over `width`.
     pub relative_width: Option<(PageArea, i64)>,
@@ -539,6 +543,7 @@ impl Floating {
             fits_width: false,
             vertical_overflow: VerticalOverflow::Shown,
             text_turn: TextTurn::Upright,
+            text_warp: None,
             relative_width: None,
             relative_height: None,
             blocks: Vec::new(),
@@ -1389,6 +1394,7 @@ fn read_shape_with_isometry(
     floating.blocks = read_story(reader, content);
     let body = shape_child(doc, shape, "bodyPr");
     floating.text_turn = text_turn(reader, body, floating.look.as_ref());
+    floating.text_warp = text_warp(reader, body);
     floating.insets = body_insets(reader, body, crate::params::TEXT_BOX_INSETS);
     floating.inset_edge = InsetEdge::Inside;
     floating.preset_rect = props.and_then(|props| text_rect(doc, props));
@@ -1400,6 +1406,35 @@ fn read_shape_with_isometry(
     // the vertical `effectExtent` offset of `wp14:sizeRelV`, while ignoring the relative height.
     if body.and_then(|b| doc.child(b, A, "spAutoFit")).is_some() {
         floating.fits_text = true;
+    }
+}
+
+/// The warp of the text of a shape whose text body is `body` (`a:prstTxWarp`, ECMA-376 Part 1,
+/// 20.1.9.19) that F-Office draws: the preset `textPlain`, whose rails run straight along the top
+/// and the bottom of the text's area. A body without a warp, and the preset `textNoShape`,
+/// warp nothing; another preset draws its text unwarped, with [`crate::Feature::TextWarp`].
+pub(crate) fn text_warp(reader: &mut PartReader, body: Option<NodeId>) -> Option<TextWarp> {
+    let doc = reader.doc;
+    let warp = TextWarp::read(doc, doc.child(body?, A, "prstTxWarp")?)?;
+    match warp.preset() {
+        "textNoShape" => None,
+        "textPlain" => {
+            // The rails of a box of one inch warn once of an adjust value whose formula does not
+            // read; the layout reads them again in the frame of each box that it draws.
+            let inch = Length::from_units(2 * f_office_units::scale::EMUS_PER_INCH);
+            let unit = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: inch,
+                bottom: inch,
+            };
+            let _ = warp.rails(unit, reader.drawing_warnings());
+            Some(warp)
+        }
+        _ => {
+            reader.feature_not_supported(crate::Feature::TextWarp);
+            None
+        }
     }
 }
 

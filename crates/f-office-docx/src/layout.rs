@@ -45,6 +45,7 @@ mod testing;
 #[cfg(test)]
 mod tests;
 mod text_path;
+mod warp;
 
 pub(crate) use chart::chart_text_looks;
 pub(crate) use cursor::{Budget, LayoutCursor};
@@ -1316,6 +1317,9 @@ enum StoryKind {
         /// Whether this text box does not wrap (`wrap="none"` / `mso-wrap-style:none`), keeping
         /// an overflowing word at line start whole instead of splitting it character by character.
         fits_width: bool,
+        /// Whether a text warp draws its text (`a:prstTxWarp`), so that its lines also give the
+        /// outlines of their runs' glyphs ([`warp::WarpedRun`]).
+        warped: bool,
     },
     /// The text of a comment balloon.
     Balloon,

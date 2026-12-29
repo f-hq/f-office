@@ -329,7 +329,7 @@ fn ink_box(outline: &[OutlineCommand]) -> Option<[i64; 4]> {
 
 /// The place of the block on the page: the box `frame`, the rails that the block lies between,
 /// and the turn of the whole about the box's center.
-struct Place {
+pub(super) struct Place {
     left: i128,
     top: i128,
     width: i128,
@@ -343,7 +343,14 @@ impl Place {
     /// The place of the block in `frame` by `fill`'s rails and turn; `None` for rails in a
     /// space without width or height.
     fn new(frame: Edges<Length>, fill: Fill) -> Option<Self> {
-        if fill.rails.size.iter().any(|&side| side <= 0) {
+        Self::turned(frame, fill.rails, fill.rotation)
+    }
+
+    /// The place of a block in `frame` between `rails`, turned by `rotation` about the box's
+    /// center, in 60,000ths of a degree clockwise; `None` for rails in a space without width or
+    /// height.
+    pub(super) fn turned(frame: Edges<Length>, rails: TextPathRails, rotation: i64) -> Option<Self> {
+        if rails.size.iter().any(|&side| side <= 0) {
             return None;
         }
         let (left, top, right, bottom) = (
@@ -357,9 +364,9 @@ impl Place {
             top: i128::from(top),
             width: i128::from(right - left),
             height: i128::from(bottom - top),
-            rails: fill.rails,
+            rails,
             center: [left + (right - left) / 2, top + (bottom - top) / 2],
-            rotation: fill.rotation,
+            rotation,
         })
     }
 
@@ -367,7 +374,7 @@ impl Place {
     /// and a denominator: the point `u` along the bottom rail less `w` of the way from it to the
     /// point `u` along the top rail, each rounded to the nearest unit on its own, then turned.
     /// `None` when the point lands beyond the range of a length.
-    fn point(&self, [un, ud]: [i128; 2], [wn, wd]: [i128; 2]) -> Option<Point> {
+    pub(super) fn point(&self, [un, ud]: [i128; 2], [wn, wd]: [i128; 2]) -> Option<Point> {
         let [[t0x, t0y], [t1x, t1y]] = self.rails.top.map(|p| p.map(i128::from));
         let [[b0x, b0y], [b1x, b1y]] = self.rails.bottom.map(|p| p.map(i128::from));
         let [across, down] = self.rails.size.map(i128::from);

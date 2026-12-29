@@ -499,7 +499,7 @@ impl Layout<'_> {
         if !track_aligned && hung_tab.is_none() {
             return TabTexts::default();
         }
-        let drawn = self.items.len();
+        let drawn = self.dry_draw_mark();
         let find = TabTexts::Find {
             track_aligned,
             hung_tab,
@@ -507,7 +507,7 @@ impl Layout<'_> {
             found: Vec::new(),
         };
         let (_, _, found) = self.emit_with(line, order, origin, find);
-        self.items.cut(drawn);
+        self.take_back_dry_draw(drawn);
         let hung_blank = if hung_tab.is_some() && self.compresses_punctuation() {
             self.device
                 .snap(super::end_mark_blank(line, self.mark_sides()))

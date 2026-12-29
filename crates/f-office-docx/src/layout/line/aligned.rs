@@ -9,7 +9,30 @@ use crate::lines::{Line, Piece};
 use crate::params;
 use crate::props::Alignment;
 
+/// What a line had drawn before a dry draw, which finds a place by drawing the line and
+/// drops what it drew ([`Layout::dry_draw_mark`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DryDrawMark {
+    items: usize,
+    warped: usize,
+}
+
 impl Layout<'_> {
+    /// Notes what the layout has drawn, before a dry draw of a line.
+    pub(super) fn dry_draw_mark(&self) -> DryDrawMark {
+        DryDrawMark {
+            items: self.items.len(),
+            warped: self.output.warped.len(),
+        }
+    }
+
+    /// Drops what a dry draw drew after `mark`: its items and the runs of a warped text box's
+    /// text that it gave.
+    pub(super) fn take_back_dry_draw(&mut self, mark: DryDrawMark) {
+        self.items.cut(mark.items);
+        self.output.warped.truncate(mark.warped);
+    }
+
     /// The dot of the column's left edge. The text edge of a table cell is the sum of its parts
     /// (`Column::cell_text_dot`). A later column of the page whose edge goes by its parts
     /// ([`Self::column_parts`]) is the sum of those parts. Another column of the page and a
@@ -108,7 +131,7 @@ impl Layout<'_> {
         {
             return *origin;
         }
-        let drawn = self.items.len();
+        let drawn = self.dry_draw_mark();
         let (_, end) = self.emit_visual(
             line,
             &Origin {
@@ -116,7 +139,7 @@ impl Layout<'_> {
                 ..*origin
             },
         );
-        self.items.cut(drawn);
+        self.take_back_dry_draw(drawn);
         let Some(end) = end else {
             return *origin;
         };
@@ -310,7 +333,7 @@ impl Layout<'_> {
         // from the dot of its start, and what that drew is dropped.
         let right_anchored = right_to_left && (alignment == Alignment::End || ends_at_edge);
         let dry_tab_anchor = self.rtl_tab_anchor(origin, right_anchored, (start, offset), column);
-        let drawn = self.items.len();
+        let drawn = self.dry_draw_mark();
         let (_, end) = self.emit_visual(
             line,
             &Origin {
@@ -320,7 +343,7 @@ impl Layout<'_> {
                 ..stepped
             },
         );
-        self.items.cut(drawn);
+        self.take_back_dry_draw(drawn);
         if !steps_alone {
             self.aligned_parts = end.map(|end| crate::layout::AlignedParts {
                 start,

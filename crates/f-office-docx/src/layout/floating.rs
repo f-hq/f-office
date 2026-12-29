@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use f_office_drawingml::custom::OutOfRange;
 use f_office_drawingml::shape::{CompoundLine, ShapeLook};
 use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
-use f_office_paint::{Group, GroupClip, GroupPlaces, Item, Turn};
+use f_office_drawingml::warp::TextWarp;
+use f_office_paint::{Group, GroupClip, GroupPlaces, Item, Opacity, Turn};
 use f_office_units::scale::DRAWING_WHOLE;
 use f_office_units::{Edges, Length};
 use f_office_warnings::Name;
@@ -26,6 +27,7 @@ use super::decisions::SolidPaint;
 use super::output::BodyArea;
 use super::pages::PerPage;
 use super::table::{DOWN, TurnedImages, UP, turn_item};
+use super::warp::WarpedRun;
 use super::{Layout, PlacedLine, TurnedGlyphs, decisions, text_path};
 
 /// Which non-waiting floating drawings of a paragraph [`Layout::floating`] places.
@@ -1147,6 +1149,7 @@ impl Layout<'_> {
                 inside,
                 in_group,
                 fits_width: drawing.fits_width,
+                warped: drawing.text_warp.is_some(),
             },
             numbers: self.inner_numbers(),
             list_start: drawing.list_start.clone(),
@@ -1895,8 +1898,8 @@ impl Layout<'_> {
                 Length::ZERO
             }
         };
-        let (text, _, lines) =
-            self.placed_story_dropping_last(&section, &drawing.blocks, text_top, story, drop);
+        let (text, lines, warped) =
+            self.placed_text_box_story(&section, &drawing.blocks, text_top, story, drop);
         let page_height = self.page.unwrap_or(s).height;
         let band = |line: &PlacedLine| (line.top, line.top + line.height);
         let text_bottom = ty + height - bottom;
@@ -1931,6 +1934,18 @@ impl Layout<'_> {
         let shown = without_hidden(text, &on_hidden);
         let (mut text, empty_clip) =
             self.cut_text(drawing, shown, (tx, tsize.width), (ty + top, text_bottom));
+        if let Some(warp) = &drawing.text_warp {
+            let runs: Vec<WarpedRun> = (warped.into_iter())
+                .filter(|run| !on_hidden(run.baseline))
+                .collect();
+            let area = Edges {
+                left: tx + insets.left,
+                top: ty + top,
+                right: tx + tsize.width - insets.right,
+                bottom: text_bottom,
+            };
+            text = self.warped_text(warp, text, &runs, area);
+        }
         if clipped
             && lines
                 .iter()
@@ -1961,6 +1976,35 @@ impl Layout<'_> {
                 .filter(|line| !empty_clip && !hidden.contains(&band(line))),
         );
         shape
+    }
+
+    /// The items of the text `text` of a text box whose text `warp` draws, with the runs `runs`
+    /// that its shown lines drew, in the box's text area `area`, the box less its insets: the
+    /// runs' glyphs as filled paths whose ink fills the warp's frame in that area
+    /// ([`super::warp::items`]), which the PDF writer leaves in place, over the unwarped text as
+    /// text that shows nothing ([`super::warp::hidden_text`]), which keeps the text for search
+    /// and copy. Text whose warp has no straight rails stays unwarped.
+    fn warped_text(
+        &self,
+        warp: &TextWarp,
+        text: Vec<Item>,
+        runs: &[WarpedRun],
+        area: Edges<Length>,
+    ) -> Vec<Item> {
+        let frame = super::warp::frame(area, &self.device);
+        let Some(paths) = super::warp::items(warp, runs, frame) else {
+            return text;
+        };
+        let warped = Item::Group(Group {
+            items: paths,
+            clip: None,
+            places: GroupPlaces::Own,
+            opacity: Opacity::FULL,
+            mask: None,
+        });
+        std::iter::once(warped)
+            .chain(super::warp::hidden_text(text))
+            .collect()
     }
 
     /// Resolves the text-layout origin, size, and insets for a horizontal text box, swapping

@@ -471,6 +471,10 @@ pub enum Feature {
     /// `w:type="continuationNotice"`) for a note that splits across pages: F-Office does not draw
     /// the notice below the split note. Empty boilerplate notices give no warning.
     ContinuationNotice,
+    /// A text warp of a shape's text (`a:prstTxWarp` of `wps:bodyPr`) other than `textNoShape`,
+    /// which warps nothing, and `textPlain`, the warps that F-Office draws: the text is drawn
+    /// unwarped. One warning for each such shape.
+    TextWarp,
 }
 
 /// What F-Office does not draw of a drawing group's own **group transform**.
@@ -493,7 +497,7 @@ impl GroupTransform {
 impl Feature {
     /// Every feature, in the order of their declaration, each kind once: a feature that says
     /// what is not drawn takes its first value, such as [`GroupTransform::Turn`].
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::VmlGeometry,
         Self::VmlRotation,
         Self::VmlPictureColors,
@@ -533,6 +537,7 @@ impl Feature {
         Self::DisplayUnits,
         Self::DisplayUnitLabel,
         Self::ContinuationNotice,
+        Self::TextWarp,
     ];
 
     /// The kind of the warning of the feature, as [`Warning::kind`] gives it.
@@ -578,6 +583,7 @@ impl Feature {
             Self::DisplayUnits => "display-units-not-supported",
             Self::DisplayUnitLabel => "display-unit-label-not-supported",
             Self::ContinuationNotice => "continuation-notice-not-supported",
+            Self::TextWarp => "text-warp-not-supported",
         }
     }
 }
@@ -733,6 +739,10 @@ impl fmt::Display for Feature {
             Self::ContinuationNotice => {
                 "a continuation notice for a split footnote or endnote is not supported, and it \
                  is not drawn"
+            }
+            Self::TextWarp => {
+                "a text warp other than a plain one is not supported, and the text is drawn \
+                 unwarped"
             }
         })
     }

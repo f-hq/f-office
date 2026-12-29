@@ -3274,6 +3274,7 @@ const fn feature_place_in_all(feature: crate::warnings::Feature) -> usize {
         Feature::DisplayUnits => 36,
         Feature::DisplayUnitLabel => 37,
         Feature::ContinuationNotice => 38,
+        Feature::TextWarp => 39,
     }
 }
 

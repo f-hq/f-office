@@ -2971,7 +2971,9 @@ impl Layout<'_> {
             let strikes = rules::strike_lines(&self.device, &face, span, baseline);
             self.items.extend(strikes.into_iter().map(Item::Rect));
         }
-        let needs_outlines = face.shadow.is_some()
+        let warped = self.draws_warped_text();
+        let needs_outlines = warped
+            || face.shadow.is_some()
             || face.glow.is_some()
             || face.reflection.is_some()
             || face.relief.is_some()
@@ -2994,6 +2996,9 @@ impl Layout<'_> {
         // Reflection, shadow, glow, and legacy relief lie under the run's text.
         if let Some((places, size, turn)) = outline_inputs.as_ref() {
             self.emit_run_effects(&face, (*size, *turn), baseline, places);
+        }
+        if warped && let Some((places, size, turn)) = outline_inputs.as_ref() {
+            self.push_warped_run(&face, (*size, *turn), baseline, places);
         }
         let bold_outline = (face.bold_drawing == BoldDrawing::TextToo)
             .then(|| BoldOutline::of(self.device.snap(face.size)));
@@ -3503,6 +3508,45 @@ impl Layout<'_> {
 
     /// Emits any vector path or gradient fill required by `face.text_fill` and returns
     /// `(filled, emit_glyphs)` for the run's `GlyphRun`.
+/// Whether the line is of the text of a text box that a text warp draws, whose runs give
+    /// the outlines of their glyphs ([`crate::layout::warp::WarpedRun`]).
+    fn draws_warped_text(&self) -> bool {
+        matches!(
+            self.story.as_ref().map(|story| &story.kind),
+            Some(crate::layout::StoryKind::TextBox { warped: true, .. })
+        )
+    }
+
+    /// Adds the run of `face` on `baseline`, whose glyphs lie at `places` on the device and draw
+    /// at `size` with the turn `turn`, to the runs of the warped text box's text: the outlines of
+    /// its glyphs, filled in its text's color, or in white for white text; a run without a fill
+    /// gives none.
+    fn push_warped_run(
+        &mut self,
+        face: &Face,
+        (size, turn): (Length, Option<Turn>),
+        baseline: Length,
+        places: &[DevicePlace],
+    ) {
+        let color = match face.text_fill {
+            DrawnTextFill::None => return,
+            DrawnTextFill::White => f_office_paint::Rgb::WHITE,
+            DrawnTextFill::Solid | DrawnTextFill::Gradient(_) | DrawnTextFill::Translucent(_) => {
+                face.color
+            }
+        };
+        let commands = shadow_path::glyph_outlines(
+            (self.shaper.fonts(), face, size, turn),
+            (Length::ZERO, Length::ZERO),
+            places,
+        );
+        self.output.warped.push(crate::layout::warp::WarpedRun {
+            commands,
+            color,
+            baseline,
+        });
+    }
+
     fn emit_special_text_fill(
         &mut self,
         face: &Face,

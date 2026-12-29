@@ -489,6 +489,7 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::DisplayUnits => "Chart axis display units",
         DocxFeature::DisplayUnitLabel => "Chart display unit label",
         DocxFeature::ContinuationNotice => "Split footnote or endnote continuation notice",
+        DocxFeature::TextWarp => "WordArt text warp other than a plain one",
         _ => "Unsupported document feature",
     }
 }

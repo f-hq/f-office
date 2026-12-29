@@ -60,10 +60,14 @@ fn definition(name: &str) -> Option<&'static str> {
     if name == "upArrow" {
         return Some(UP_ARROW);
     }
-    let place = definitions::DEFINITIONS
-        .binary_search_by(|(own, _)| (*own).cmp(name))
-        .ok()?;
-    definitions::DEFINITIONS.get(place).map(|(_, text)| *text)
+    definition_in(&definitions::DEFINITIONS, name)
+}
+
+/// The definition of `name` in `table`, a table of definitions by name in the order of the
+/// names, or `None` when it has none.
+pub(crate) fn definition_in(table: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
+    let place = table.binary_search_by(|(own, _)| (*own).cmp(name)).ok()?;
+    table.get(place).map(|(_, text)| *text)
 }
 
 /// The geometry of the preset shape `name` from its definition, with the shape's own adjust
@@ -80,7 +84,7 @@ pub(crate) fn geometry(
 }
 
 /// The geometry of the definition `text`, as [`geometry`] reads it.
-fn read(
+pub(crate) fn read(
     text: &str,
     adjust: &[(&str, &str)],
     warnings: &mut Warnings<Warning>,

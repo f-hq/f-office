@@ -174,6 +174,8 @@ pub(super) struct RowMark {
     pub(super) items: usize,
     /// The count of the placed lines, where the row's line records start.
     pub(super) lines: usize,
+    /// The count of the runs of a warped text box's text ([`super::warp::WarpedRun`]).
+    warped: usize,
     /// The count of the cell slots ([`super::table::CellSlot`]).
     cell_slots: usize,
     /// The count of the cell clips ([`super::table::CellClips`]).
@@ -227,6 +229,7 @@ impl OutputMark {
             story_warnings,
             // Kept by the row mark (`Layout::row_mark`).
             placed: _,
+            warped: _,
             cell_slots: _,
             pictures: _,
             drawings: _,
@@ -1472,6 +1475,7 @@ impl Layout<'_> {
         RowMark {
             items: self.items.len(),
             lines: self.output.placed.len(),
+            warped: self.output.warped.len(),
             cell_slots: self.output.cell_slots.len(),
             clips: self.items.clip_count(),
             region_fills: self.items.region_fill_count(),
@@ -1508,6 +1512,7 @@ impl Layout<'_> {
         let RowMark {
             items,
             lines,
+            warped,
             cell_slots,
             clips,
             region_fills,
@@ -1539,6 +1544,7 @@ impl Layout<'_> {
         self.items.clear_paragraph_pictures();
         self.items.truncate_clips(*clips);
         self.output.placed.truncate(*lines);
+        self.output.warped.truncate(*warped);
         self.output.cell_slots.truncate(*cell_slots);
         self.numbering.clone_from(numbering);
         self.output.tables = *tables;
