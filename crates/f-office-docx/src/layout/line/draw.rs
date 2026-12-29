@@ -634,6 +634,7 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
+        edge_steps.step_guide(&self.device, &placed.piece, x);
         if Self::ends_equation_at(placed, edge_steps) {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
@@ -5723,6 +5724,8 @@ struct EdgeGlyphs {
     script_shift: ScriptShiftState,
     /// The steps of the two rows of two lines in one while the line draws them.
     rows: RowSteps,
+    /// The phonetic guide that the steps stand in, if any.
+    guide: Option<GuideSteps>,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
 }
@@ -5985,6 +5988,17 @@ impl LeftEndSpaces {
             .map(|(space, at)| (space.ch, space.id, Some(space.stepped.piece), at));
         steps_end.into_iter().chain(spaces).filter(|_| self.pushed)
     }
+}
+
+/// A phonetic guide (`w:ruby`) that the steps of its line go across as one piece of whole dots.
+/// Its base text starts at the dot nearest to its place as the steps before it count that, and
+/// its guide text whole dots from there. The steps start anew in each.
+#[derive(Clone, Copy, Debug)]
+struct GuideSteps {
+    /// The steps as they were before the base text's first glyph.
+    before: crate::grid::EdgeSteps,
+    /// The exact place and the dot of the base text's first glyph, once placed.
+    first: Option<(Length, Length)>,
 }
 
 /// An equation that the steps of its line go across as one piece of whole dots.
@@ -6320,6 +6334,11 @@ impl EdgeGlyphs {
             self.finish(run);
             return true;
         }
+        if matches!(placed.piece, Piece::Shift(_)) && self.guide.is_some() {
+            self.objects.restart();
+            self.finish(run);
+            return true;
+        }
         if let Piece::ScriptPart(part) = placed.piece {
             match part {
                 crate::lines::ScriptPart::Row(border) => self.at_row_border(border),
@@ -6350,6 +6369,78 @@ impl EdgeGlyphs {
     const fn note_row_start(&mut self) {
         if let RowSteps::Upper(first @ None) = &mut self.rows {
             *first = self.edge.last_placed();
+        }
+    }
+
+    /// Keeps the place of the first glyph of a phonetic guide, once the steps placed it.
+    const fn note_guide_start(&mut self) {
+        if let Some(GuideSteps {
+            first: first @ None,
+            ..
+        }) = &mut self.guide
+        {
+            *first = self.edge.last_placed();
+        }
+    }
+
+    /// Tells the steps about the piece `piece` at the exact place `x`, before anything else does,
+    /// where it starts, goes on in or ends a phonetic guide ([`GuideSteps`]).
+    fn step_guide(&mut self, device: &Device, piece: &Piece, x: Length) {
+        use crate::text::PhoneticGuide;
+        let letter = match piece {
+            Piece::Glyph(glyph) => glyph.phonetic_guide,
+            Piece::Shift(_) => return,
+            _ => PhoneticGuide::Outside,
+        };
+        match letter {
+            PhoneticGuide::Outside | PhoneticGuide::Inside => self.end_guide(device, x),
+            PhoneticGuide::Base => {
+                self.end_guide(device, x);
+                self.guide = Some(GuideSteps {
+                    before: self.edge,
+                    first: None,
+                });
+                // After guides alone since the line's start, the steps count from the last one's end.
+                let after_guide = self
+                    .edge
+                    .last_placed()
+                    .map(|(end, at)| at + device.snap(x - end));
+                let start = self.edge.end(device, x).or(after_guide);
+                self.edge.tab();
+                if let Some(start) = start {
+                    self.edge.with_stop_nudge(start - x);
+                }
+            }
+            PhoneticGuide::Guide => {
+                if let Some(GuideSteps {
+                    first: Some((exact, at)),
+                    ..
+                }) = self.guide
+                {
+                    self.edge.tab();
+                    self.edge.with_stop_nudge(at - exact);
+                }
+            }
+            PhoneticGuide::Letter => {}
+        }
+    }
+
+    /// Ends the phonetic guide that the steps stand in, whose exact end is `end`: the steps go on
+    /// from where they were before it, across it as one piece
+    /// ([`crate::grid::EdgeSteps::over_equation`]). The share of a justified line after the guide
+    /// steps on its own, as after other text.
+    fn end_guide(&mut self, device: &Device, end: Length) {
+        if let Some(GuideSteps {
+            before,
+            first: Some(first),
+            ..
+        }) = self.guide.take()
+        {
+            let share = self.edge.last_share();
+            self.edge = before;
+            self.edge.over_equation(device, first, end - share);
+            self.edge
+                .after_extra(crate::grid::GlyphExtra::of(share, Length::ZERO));
         }
     }
 
@@ -6495,6 +6586,7 @@ impl EdgeGlyphs {
             }
             let place = self.edge.place(device, numbers, x, advance + stretch);
             self.note_row_start();
+            self.note_guide_start();
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
             }

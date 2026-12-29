@@ -7640,6 +7640,45 @@ fn a_phonetic_guide_sizes_its_guide_text_by_its_guide_size() {
     }
 }
 
+/// The whole dots of the test device in one of `parts` parts of the room that a text of the width
+/// `own` has over a guide of the width `width`, each width in its nearest dots.
+fn guide_lead(width: i64, own: i64, parts: i64) -> i64 {
+    let device = crate::grid::base_device();
+    let dots = |width: i64| device.count(Length::from_units(width), crate::grid::Rounding::HalfUp);
+    device.dots((dots(width) - dots(own)) / parts).units()
+}
+
+#[test]
+fn a_phonetic_guide_and_the_text_after_it_start_whole_dots_apart() {
+    use super::testing::{NORMAL, find_all, pass_with};
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let dot = profile.device().dots(1).units();
+    // The fake face's letters are half an em wide: two of 10.5 pt are 87.5 dots of 600 to an inch,
+    // which each guide takes as 88 on Word for Windows.
+    let guide = ruby_xml("center", ("g", 10, 20), ("AB", 21));
+    let body = format!(
+        r#"<w:p>{guide}{guide}{guide}<w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t>X</w:t></w:r></w:p>"#
+    );
+    let list = pass_with(
+        &body,
+        (NORMAL, None),
+        None,
+        crate::numbering::Numbering::default(),
+        (profile.device(), profile.quirks()),
+    )
+    .list;
+    let starts: Vec<i64> = find_all(&list, 'A').iter().map(|at| at.1).collect();
+    let after = find_all(&list, 'X')[0].1;
+    let steps: Vec<i64> = starts
+        .iter()
+        .skip(1)
+        .chain([&after])
+        // The writer puts a glyph a small part of a dot off its dot.
+        .map(|x| (x - starts[0] + dot / 2) / dot)
+        .collect();
+    assert_eq!(steps, [88, 176, 264]);
+}
+
 #[test]
 fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     use super::testing::{NORMAL, find, lay_out};
@@ -7656,17 +7695,16 @@ fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     // `distributeSpace`: one guide letter over a wider base text stands in its middle, and the
     // text after the guide follows the base text.
     let narrow = ruby_xml("distributeSpace", ("g", 20, 24), ("AB", 40)) + &run("X", 40);
-    assert_eq!(x(&narrow, 'g') - x(&narrow, 'A'), (base_ab - guide_g) / 2);
+    assert_eq!(
+        x(&narrow, 'g') - x(&narrow, 'A'),
+        guide_lead(base_ab, guide_g, 2)
+    );
     assert_eq!(x(&narrow, 'X'), left + base_ab);
     // A guide text wider than its base text: one base letter stands in the middle of the guide
     // text, which starts where the guide starts, or at its end where the guide aligns it right, and
     // the text after the guide follows the guide text.
-    let room = guide_ggggg - base_a;
-    for (align, before) in [
-        ("distributeSpace", room / 2),
-        ("center", room / 2),
-        ("right", room),
-    ] {
+    for (align, parts) in [("distributeSpace", 2), ("center", 2), ("right", 1)] {
+        let before = guide_lead(guide_ggggg, base_a, parts);
         let wide = ruby_xml(align, ("ggggg", 20, 24), ("A", 40)) + &run("X", 40);
         assert_eq!(x(&wide, 'A') - left, before, "{align}");
         assert_eq!(x(&wide, 'g'), left, "{align}");
@@ -7704,11 +7742,14 @@ fn a_narrower_base_text_spreads_as_its_guides_alignment_on_a_target_that_says_so
         (x(&body, 'A') - left, x(&body, 'B') - left)
     };
     assert_eq!(at("left"), (0, base_a));
-    assert_eq!(at("right"), (room, room + base_a));
-    assert_eq!(at("center"), (room / 2, room / 2 + base_a));
+    let lead = |parts: i64| guide_lead(guide, base_ab, parts);
+    assert_eq!(at("right"), (lead(1), lead(1) + base_a));
+    assert_eq!(at("center"), (lead(2), lead(2) + base_a));
     assert_eq!(at("distributeLetter"), (0, base_a + room));
-    let (lead, gap) = (room / 4, room / 2);
-    assert_eq!(at("distributeSpace"), (lead, lead + base_a + gap));
+    assert_eq!(
+        at("distributeSpace"),
+        (lead(4), lead(4) + base_a + room / 2)
+    );
 }
 
 #[test]
@@ -7760,8 +7801,10 @@ fn a_phonetic_guide_ignores_the_spacing_and_the_fit_of_its_guide_text() {
     let point = Length::UNITS_PER_POINT;
     // The fake face's letters are half an em wide: 7 pt for the base text, 3.5 pt for the guide.
     assert_eq!(at('E') + 7 * point, 42 * point);
-    let gap = (42 * point - 3 * 7 * point / 2) / 3;
-    assert_eq!(at('a'), gap / 2);
+    let guide = 3 * 7 * point / 2;
+    let gap = (42 * point - guide) / 3;
+    let lead = guide_lead(42 * point, guide, 6);
+    assert_eq!(at('a'), lead);
     assert_eq!(at('c') - at('a'), 2 * (gap + 7 * point / 2));
     assert_eq!(at('X'), 42 * point);
 }

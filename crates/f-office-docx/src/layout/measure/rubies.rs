@@ -5,7 +5,9 @@
 use f_office_units::Length;
 
 use crate::body::{RubyAlign, RubyMark};
+use crate::grid::{Dot, Rounding};
 use crate::lines::{Piece, advance};
+use crate::text::PhoneticGuide;
 
 /// A phonetic guide whose end is still to come: how its guide text is aligned, the index of
 /// its base text's first piece among a paragraph's pieces, and the index of its guide text's
@@ -81,10 +83,15 @@ pub(in crate::layout) fn meets_edge(rubies: &[Ruby], offset: usize, index: usize
 /// over its base text ([`place`]), the last first, so that the indices of the others hold. A
 /// base text narrower than its guide text spreads as the target's `quirks` say: as the guide's
 /// alignment, or as `distributeSpace` whatever the alignment.
-pub(in crate::layout) fn place_all(pieces: &mut Vec<Piece>, offset: usize, rubies: &[Ruby]) {
+pub(in crate::layout) fn place_all(
+    pieces: &mut Vec<Piece>,
+    offset: usize,
+    dot: Dot,
+    rubies: &[Ruby],
+) {
     for ruby in rubies.iter().rev() {
         // quirk: NarrowBaseText::GuideAlignment (src/quirks.rs)
-        place(pieces, offset, ruby, ruby.align);
+        place(pieces, (offset, dot), ruby, ruby.align);
     }
 }
 
@@ -95,7 +102,7 @@ pub(in crate::layout) fn place_all(pieces: &mut Vec<Piece>, offset: usize, rubie
 /// the guide's end. A shift between each two letters keeps the line from breaking inside the
 /// guide, and the line breaks before its first letter and after its last as it breaks around
 /// any other letters.
-fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby, base_align: RubyAlign) {
+fn place(pieces: &mut Vec<Piece>, (offset, dot): (usize, Dot), ruby: &Ruby, base_align: RubyAlign) {
     let (start, guide_at, end) = (offset + ruby.base, offset + ruby.guide, offset + ruby.end);
     let (Some(base), Some(guide)) = (pieces.get(start..guide_at), pieces.get(guide_at..end)) else {
         return;
@@ -107,21 +114,34 @@ fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby, base_align: RubyAl
     let base_width = base.iter().map(advance).sum::<Length>();
     let guide_width = guide.iter().map(advance).sum::<Length>();
     let width = base_width.max(guide_width);
-    let base_room = spread(width - base_width, base_letters, base_align);
-    let guide_room = spread(width - guide_width, guide_letters, ruby.align);
+    let (base_lead, base_gap) = spread(dot, (width, base_width), base_letters, base_align);
+    let (guide_lead, guide_gap) = spread(dot, (width, guide_width), guide_letters, ruby.align);
     let mut placed = Vec::with_capacity(2 * (base.len() + guide.len()) + 1);
     let mut pen = Length::ZERO;
-    lay(base, base_room, (&mut placed, &mut pen));
-    placed.push(Piece::Shift(guide_room.0 - pen));
-    pen = guide_room.0;
-    lay(guide, (Length::ZERO, guide_room.1), (&mut placed, &mut pen));
+    lay(
+        &spaced(base, base_gap),
+        (base_lead, Length::ZERO),
+        (&mut placed, &mut pen),
+    );
+    let guide_from = placed.len() + 1;
+    placed.push(Piece::Shift(guide_lead - pen));
+    pen = guide_lead;
+    lay(
+        &spaced(guide, guide_gap),
+        (Length::ZERO, Length::ZERO),
+        (&mut placed, &mut pen),
+    );
     match placed.last_mut() {
         Some(Piece::Glyph(last)) => last.advance += width - pen,
         _ => placed.push(Piece::Shift(width - pen)),
     }
-    for piece in &mut placed {
+    for (at, piece) in placed.iter_mut().enumerate() {
         if let Piece::Glyph(glyph) = piece {
-            glyph.phonetic_guide = crate::text::PhoneticGuide::Inside;
+            glyph.phonetic_guide = match at {
+                0 => PhoneticGuide::Base,
+                _ if at == guide_from => PhoneticGuide::Guide,
+                _ => PhoneticGuide::Letter,
+            };
         }
     }
     pieces.splice(start..end, placed);
@@ -165,19 +185,39 @@ pub(super) fn letters(text: &[Piece]) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-/// The room before the first of `letters` letters and between each two of them, when they
-/// spread over `room` more than their own width as `align` says.
-fn spread(room: Length, letters: i64, align: RubyAlign) -> (Length, Length) {
-    match align {
-        RubyAlign::DistributeSpace => (
-            room.div_toward_zero(2 * letters),
-            room.div_toward_zero(letters),
-        ),
-        RubyAlign::DistributeLetter if letters > 1 => {
-            (Length::ZERO, room.div_toward_zero(letters - 1))
+/// The room before the first of `letters` letters of the width `own` and between each two of
+/// them, when they spread over `width` as `align` says. The room before the first comes from both
+/// widths in their nearest whole dots, and its own part of a dot is dropped.
+fn spread(
+    dot: Dot,
+    (width, own): (Length, Length),
+    letters: i64,
+    align: RubyAlign,
+) -> (Length, Length) {
+    let dots = dot.count(width, Rounding::HalfUp) - dot.count(own, Rounding::HalfUp);
+    let room = width - own;
+    let (lead, gap) = match align {
+        RubyAlign::DistributeSpace => (dots.div_euclid(2 * letters), room.div_toward_zero(letters)),
+        RubyAlign::DistributeLetter if letters > 1 => (0, room.div_toward_zero(letters - 1)),
+        RubyAlign::DistributeLetter | RubyAlign::Center => (dots.div_euclid(2), Length::ZERO),
+        RubyAlign::Left => (0, Length::ZERO),
+        RubyAlign::Right => (dots, Length::ZERO),
+    };
+    (dot.dots(lead), gap)
+}
+
+/// `text` with the room `gap` after each of its letters but the last, which the letter carries as
+/// its character spacing (`w:spacing`): the device steps both alike.
+fn spaced(text: &[Piece], gap: Length) -> Vec<Piece> {
+    let mut text = text.to_vec();
+    let starts: Vec<usize> = (1..text.len())
+        .filter(|&at| matches!(text.get(at), Some(Piece::Glyph(glyph)) if !glyph.part))
+        .collect();
+    for at in starts {
+        if let Some(Piece::Glyph(before)) = text.get_mut(at - 1) {
+            before.advance += gap;
+            before.spacing += gap;
         }
-        RubyAlign::DistributeLetter | RubyAlign::Center => (room.div_toward_zero(2), Length::ZERO),
-        RubyAlign::Left => (Length::ZERO, Length::ZERO),
-        RubyAlign::Right => (room, Length::ZERO),
     }
+    text
 }

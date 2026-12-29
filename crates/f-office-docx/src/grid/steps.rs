@@ -424,6 +424,13 @@ impl EdgeSteps {
         extra_dots(device, self.extra, self.before_share)
     }
 
+    /// The share of a justified line's free space that the glyph placed last carries
+    /// ([`Self::after_extra`]).
+    #[must_use]
+    pub const fn last_share(&self) -> Length {
+        self.extra.share
+    }
+
     /// Says that the next glyph carries the character spacing `spacing`, which the edge check
     /// and the restarts count in its exact advance as the quirk `CharacterSpacingCount` says.
     pub const fn with_character_spacing(&mut self, spacing: Length) {

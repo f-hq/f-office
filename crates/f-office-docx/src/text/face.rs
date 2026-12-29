@@ -1641,8 +1641,14 @@ pub(crate) enum PhoneticGuide {
     /// The glyph stands outside any phonetic guide.
     #[default]
     Outside,
-    /// The glyph is a letter of a phonetic guide.
+    /// The glyph is a letter of an overstrike (`EQ \o`), which a line never splits either.
     Inside,
+    /// The glyph is the first letter of a base text, with which its phonetic guide starts.
+    Base,
+    /// The glyph is the first letter of a guide text.
+    Guide,
+    /// The glyph is a later letter of a base text or of a guide text.
+    Letter,
 }
 
 /// Whether a glyph is text of an equation (`m:oMath`): a part of an equation between two places

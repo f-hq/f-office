@@ -1368,8 +1368,8 @@ fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
             (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
                 if (a.fit_text.is_some() && a.fit_text == b.fit_text)
                     || crate::text::HorizontalPart::continues(&a, &b)
-                    || (a.phonetic_guide == crate::text::PhoneticGuide::Inside
-                        && b.phonetic_guide == crate::text::PhoneticGuide::Inside)
+                    || (a.phonetic_guide != crate::text::PhoneticGuide::Outside
+                        && b.phonetic_guide != crate::text::PhoneticGuide::Outside)
         )
 }
 
@@ -1378,7 +1378,7 @@ fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
 fn in_whole_span(line: &Line, index: usize) -> bool {
     match line.placed.get(index).map(|p| p.piece) {
         Some(Piece::Glyph(glyph)) => {
-            glyph.fit_text.is_some() || glyph.phonetic_guide == crate::text::PhoneticGuide::Inside
+            glyph.fit_text.is_some() || glyph.phonetic_guide != crate::text::PhoneticGuide::Outside
         }
         Some(Piece::Shift(_)) => true,
         _ => false,

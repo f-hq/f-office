@@ -4091,7 +4091,7 @@ impl Breaker<'_> {
         word.iter().any(|p| {
             matches!(p, Piece::Glyph(g)
                 if g.fit_text.is_some()
-                    || g.phonetic_guide == crate::text::PhoneticGuide::Inside
+                    || g.phonetic_guide != crate::text::PhoneticGuide::Outside
                     || g.equation_text != EquationText::Outside
                     || g.horizontal.is_some())
         })
@@ -4863,7 +4863,7 @@ impl Breaker<'_> {
         let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
         // The letters of a phonetic guide take no gap between them, as in the drawn line.
-        let in_guide = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.phonetic_guide == crate::text::PhoneticGuide::Inside);
+        let in_guide = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.phonetic_guide != crate::text::PhoneticGuide::Outside);
         let letter_gaps = LetterGaps::of(self.frame.kinsoku);
         // The moves that set a guide over its base are no text beside a gap.
         let text: Vec<&Placed> = placed
@@ -6101,7 +6101,7 @@ fn is_inline_object_piece(piece: &Piece) -> bool {
         }
         Piece::Glyph(g) => {
             g.fit_text.is_some()
-                || g.phonetic_guide == crate::text::PhoneticGuide::Inside
+                || g.phonetic_guide != crate::text::PhoneticGuide::Outside
                 || g.equation_text != EquationText::Outside
                 || g.horizontal.is_some()
         }

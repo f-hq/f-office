@@ -2447,7 +2447,7 @@ impl Layout<'_> {
             offset,
             (&measured.fit_runs, &measured.balanced_spaces),
         );
-        rubies::place_all(pieces, offset, &measured.rubies);
+        rubies::place_all(pieces, offset, self.device.dot_size(), &measured.rubies);
         let overstrike_ranges: Vec<(usize, usize)> = measured
             .overstrikes
             .iter()
