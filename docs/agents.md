@@ -10,6 +10,12 @@ AI agents work reliably on Word documents when they edit stable block addresses 
 
 This page shows the structured editing model, real JSON edit and redline examples, the four-step visual verification loop, live co-editing with open editor tabs, and the built-in CLI skill. To connect an agent over MCP (hosted or local), see [MCP Server](mcp.md). For full command flags and exit codes, see [CLI Reference](cli.md).
 
+## Set up with your agent
+
+- [Claude](agents/claude.md): Claude on the web, Claude Desktop and Claude Code
+
+For every other agent, see [MCP Server](mcp.md#setup-by-harness).
+
 ## Why structured addresses beat raw XML
 
 Unzipping a `.docx` and asking a model to rewrite `word/document.xml` routinely breaks relationships, numbering definitions, styles, or tracked-change IDs. Instead, `read` returns every block with a 1-based address:
