@@ -66,8 +66,8 @@ use gpui_component::{
 use crate::clipboard::PasteKind;
 use crate::contract::{
     CommandOutcome, CommentThread, EditRefusal, EditingAccess, EditorCommand, EditorSession,
-    EditorViewState, HostAction, HostCapabilities, PageSetup, Selection, SelectionFormat,
-    SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog, WordCount,
+    EditorViewState, HostAction, HostCapabilities, PageSetup, ReviewPanelMode, Selection,
+    SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog, WordCount,
 };
 use crate::presence::Avatar;
 use crate::theme::{self, ChromeTheme};
@@ -499,6 +499,21 @@ pub struct ReviewItems {
 }
 
 impl ReviewItems {
+    /// Whether the document has neither a comment nor a tracked change.
+    pub fn is_empty(&self) -> bool {
+        self.threads.is_empty() && self.changes.is_empty()
+    }
+
+    /// Whether a comment thread is not resolved or a tracked change waits for a decision.
+    pub fn has_open(&self) -> bool {
+        !self.changes.is_empty() || self.threads.iter().any(|thread| !thread.resolved)
+    }
+
+    /// Whether the panel in the mode `mode` shows the cards of these items.
+    pub fn shows_panel(&self, mode: ReviewPanelMode) -> bool {
+        !self.is_empty() && mode.shows(self.has_open())
+    }
+
     /// The comment threads and the tracked changes of the session's current version, with the
     /// name of its writer and the cards in reading order.
     pub fn of<H: SourceHost>(session: &EditorSession<H>) -> ReviewItems {
@@ -976,6 +991,7 @@ fn runs_from_a_field(command: &Command) -> bool {
                 | EditorCommand::ToggleRuler
                 | EditorCommand::ToggleFormattingMarks
                 | EditorCommand::ToggleCompactChrome
+                | EditorCommand::ToggleReviewPanel
                 | EditorCommand::SetZoom(_)
                 | EditorCommand::ZoomIn
                 | EditorCommand::ZoomOut
@@ -1032,6 +1048,8 @@ pub struct EditorShell {
     find_bar: find_bar::FindBarState,
     link_popover: link_popover::LinkPopoverState,
     review_panel: review_panel::ReviewPanelState,
+    /// Whether the window has room for the review panel, from its last frame.
+    panel_fits: bool,
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
@@ -1096,6 +1114,7 @@ impl EditorShell {
             find_bar,
             link_popover,
             review_panel,
+            panel_fits: review_panel::fits(window),
             table_picker,
             dialogs,
             documents_panel,
@@ -1143,7 +1162,8 @@ impl EditorShell {
     /// Whether the chrome offers a command: the chrome or the view carries it out, the host
     /// supports it, and the page does not hide it.
     pub fn available(&self, command: &Command, cx: &App) -> bool {
-        available(&self.target, command, cx)
+        let opens_panel = matches!(command, Command::Editor(EditorCommand::ToggleReviewPanel));
+        (self.panel_fits || !opens_panel) && available(&self.target, command, cx)
     }
 
     /// What the chrome draws and offers.
@@ -1248,6 +1268,12 @@ impl EditorShell {
             self.bars.notify_toolbar(cx);
         }
         match command {
+            Command::Editor(EditorCommand::ToggleReviewPanel) => {
+                let state = self.state(cx);
+                let mode = state.view.review_panel.toggled(state.review.has_open());
+                let set = Command::Editor(EditorCommand::SetReviewPanel(mode));
+                (self.target.run)(set, window, cx)
+            }
             Command::Editor(EditorCommand::FocusTitle) => {
                 let show = Command::Editor(EditorCommand::ToggleCompactChrome);
                 if !self.target.config.unified_titlebar
@@ -1343,6 +1369,12 @@ impl EditorShell {
             || self.overflow_open()
             || self.toolbar.field_has_focus(window, cx);
         let ruler_active = self.tab_menu_open() || self.hovered_ruler_handle().is_some();
+        // The panel that closes with its last open item takes the field that held the focus.
+        if self.review_panel.has_focus(window, cx)
+            && !(review_panel::fits(window) && review_panel::shows(&state))
+        {
+            self.focus_document(window, cx);
+        }
         self.bars.sync(
             &state,
             toolbar_top_margin,
@@ -1480,6 +1512,11 @@ impl Render for EditorShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.cached_state.take().unwrap_or_else(|| self.state(cx));
         self.last_state = Some(state.clone());
+        let panel_fits = review_panel::fits(window);
+        if self.panel_fits != panel_fits {
+            self.panel_fits = panel_fits;
+            self.bars.notify_all(cx);
+        }
         let config = self.target.config.clone();
         let palette = ChromeTheme::palette(cx);
         let draws_header = self.draws_header_area(&state);

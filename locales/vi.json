@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Dán không có định dạng",
   "editor.cmd.removeSpaceAfter": "Xóa khoảng cách sau đoạn văn",
   "editor.cmd.removeSpaceBefore": "Xóa khoảng cách trước đoạn văn",
+  "editor.cmd.reviewPanel": "Nhận xét và đề xuất",
   "editor.cmd.saveNow": "Lưu ngay",
   "editor.cmd.searchMenus": "Tìm kiếm trong trình đơn",
   "editor.cmd.showMenus": "Hiện trình đơn",

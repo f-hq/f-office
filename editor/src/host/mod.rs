@@ -1084,6 +1084,7 @@ fn view_setting_commands(
     if settings.editing_mode != fresh.editing_mode {
         commands.push(EditorCommand::SetEditingMode(settings.editing_mode));
     }
+    commands.push(EditorCommand::SetReviewPanel(settings.review_panel));
     commands.push(EditorCommand::SetZoom(settings.zoom));
     commands.push(EditorCommand::SetTheme(settings.theme));
     commands.push(EditorCommand::SetMeasurementUnit(settings.unit));

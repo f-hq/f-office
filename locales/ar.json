@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "لصق دون تنسيق",
   "editor.cmd.removeSpaceAfter": "إزالة المسافة بعد الفقرة",
   "editor.cmd.removeSpaceBefore": "إزالة المسافة قبل الفقرة",
+  "editor.cmd.reviewPanel": "التعليقات والاقتراحات",
   "editor.cmd.saveNow": "حفظ الآن",
   "editor.cmd.searchMenus": "البحث في القوائم",
   "editor.cmd.showMenus": "إظهار القوائم",

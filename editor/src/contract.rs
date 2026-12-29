@@ -17,8 +17,8 @@ pub use f_office_docs::editor::{
     BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, DocHost, EditRefusal,
     EditingAccess, EditingMode, EditorCommand, EditorSession, EditorViewState, HostAction,
     HostActionKind, HostCapabilities, ImeComposition, LayoutHost, LineSpacingPreset,
-    MeasurementUnit, NullHost, NumberingChoice, PaginationFlag, Selection, SourceHost, SyncStatus,
-    TableEdit, ThemeMode, UiDialog, ZoomLevel,
+    MeasurementUnit, NullHost, NumberingChoice, PaginationFlag, ReviewPanelMode, Selection,
+    SourceHost, SyncStatus, TableEdit, ThemeMode, UiDialog, ZoomLevel,
 };
 pub use f_office_docs::{
     CaretMove, Down, DrawRequest, Frame, Handled, Highlight, HitKind, PageBox, PageLink, PagePoint,

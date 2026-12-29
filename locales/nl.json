@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Plakken zonder opmaak",
   "editor.cmd.removeSpaceAfter": "Ruimte na alinea verwijderen",
   "editor.cmd.removeSpaceBefore": "Ruimte vóór alinea verwijderen",
+  "editor.cmd.reviewPanel": "Opmerkingen en voorstellen",
   "editor.cmd.saveNow": "Nu opslaan",
   "editor.cmd.searchMenus": "Menu's doorzoeken",
   "editor.cmd.showMenus": "Menu's weergeven",

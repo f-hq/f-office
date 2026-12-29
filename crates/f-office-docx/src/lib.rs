@@ -1836,7 +1836,7 @@ fn read_comments(
     theme: &Theme,
     reading: &mut Reading<'_>,
 ) -> Result<comments::Comments, Error> {
-    if !reading.settings.prints_comments() {
+    if !reading.settings.reads_comments() {
         return Ok(comments::Comments::default());
     }
     let target = related(ns::REL_COMMENTS);
@@ -1865,13 +1865,13 @@ fn read_comments(
             reading,
         );
     }
-    let parents = parts::read(
+    let entries = parts::read(
         package,
         (Role::Comments, related(ns::REL_COMMENTS_EXTENDED)),
         reading,
-        |reader, root| comments::read_parents(reader.doc, root),
+        |reader, root| comments::read_extended(reader.doc, root),
     )?;
-    comments.link_replies(&parents);
+    comments.link_threads(&entries);
     if let Some((doc, body)) = body_dom {
         comments.hide(&comments::marked_outside_paragraphs(doc, body));
         comments.deleted_cells = comments::holds_deleted_cells(doc, body);

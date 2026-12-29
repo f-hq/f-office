@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "วางโดยไม่จัดรูปแบบ",
   "editor.cmd.removeSpaceAfter": "ลบระยะห่างหลังย่อหน้า",
   "editor.cmd.removeSpaceBefore": "ลบระยะห่างก่อนย่อหน้า",
+  "editor.cmd.reviewPanel": "ความคิดเห็นและการแนะนำ",
   "editor.cmd.saveNow": "บันทึกตอนนี้",
   "editor.cmd.searchMenus": "ค้นหาเมนู",
   "editor.cmd.showMenus": "แสดงเมนู",

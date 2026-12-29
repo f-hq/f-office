@@ -562,12 +562,12 @@ impl ReaderSettings {
     }
 
     /// The markup colors of a document's authors. Under `AuthorColors::InOrderMet`, when the
-    /// target prints the markup (`MarkupMode::AllMarkup`), they take the document's author order,
+    /// pages show the changes (`MarkupMode::shows_changes`), they take the document's author order,
     /// which `read` reads; otherwise the reader reads no order.
     pub(crate) fn author_palette(self, read: impl FnOnce() -> AuthorOrder) -> AuthorPalette {
         let order = match self.author_colors {
             // quirk: AuthorColors::InOrderMet (src/quirks.rs)
-            AuthorColors::InOrderMet if self.prints_comments() => read(),
+            AuthorColors::InOrderMet if self.reads_comments() => read(),
             AuthorColors::ByName | AuthorColors::InOrderMet => AuthorOrder::default(),
         };
         AuthorPalette::new(self, order)
@@ -639,9 +639,10 @@ impl ReaderSettings {
         }
     }
 
-    /// Whether the layout prints comments in balloons (`MarkupMode::AllMarkup`).
-    pub(crate) fn prints_comments(self) -> bool {
-        self.effective_markup_mode() == crate::revisions::MarkupMode::AllMarkup
+    /// Whether the pages show the comments, in balloons or as highlights of their text alone
+    /// (`MarkupMode::shows_changes`).
+    pub(crate) fn reads_comments(self) -> bool {
+        self.effective_markup_mode().shows_changes()
     }
 
     /// Projects tracked changes of `doc` according to the active [`crate::revisions::MarkupMode`] before reading.
@@ -664,7 +665,8 @@ impl ReaderSettings {
                 crate::revisions::accept_simple(doc, self, waiting);
             }
             crate::revisions::MarkupMode::Original => crate::revisions::reject(doc),
-            crate::revisions::MarkupMode::AllMarkup => {}
+            crate::revisions::MarkupMode::AllMarkup
+            | crate::revisions::MarkupMode::InlineMarkup => {}
         }
     }
 

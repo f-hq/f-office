@@ -176,6 +176,44 @@ pub enum EditingMode {
     Viewing,
 }
 
+/// When the review panel, the column with the cards of the comments and the tracked changes,
+/// shows beside the pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReviewPanelMode {
+    /// While the document has a comment thread that is not resolved or a tracked change.
+    #[default]
+    Automatic,
+    /// The person opened it, also to read the resolved threads alone.
+    Shown,
+    /// The person closed it.
+    Hidden,
+}
+
+impl ReviewPanelMode {
+    /// Whether the panel shows for a document that `has_open` items: a comment thread that is
+    /// not resolved, or a tracked change.
+    #[must_use]
+    pub const fn shows(self, has_open: bool) -> bool {
+        match self {
+            Self::Automatic => has_open,
+            Self::Shown => true,
+            Self::Hidden => false,
+        }
+    }
+
+    /// The mode after the person opens or closes the panel. Closing the resolved threads alone
+    /// goes back to `Automatic`, so that the next open item shows its card.
+    #[must_use]
+    pub const fn toggled(self, has_open: bool) -> Self {
+        match (self.shows(has_open), has_open) {
+            (false, _) => Self::Shown,
+            (true, true) => Self::Hidden,
+            (true, false) => Self::Automatic,
+        }
+    }
+}
+
 /// What a person may do with a document (**Editing access**), from their role in the room
 /// that shares it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -288,6 +326,8 @@ pub struct EditorViewState {
     pub border_pen: BorderPen,
     /// How the session takes the person's edits.
     pub editing_mode: EditingMode,
+    /// When the review panel shows.
+    pub review_panel: ReviewPanelMode,
 }
 
 impl Default for EditorViewState {
@@ -304,6 +344,7 @@ impl Default for EditorViewState {
             active_dialog: None,
             border_pen: BorderPen::default(),
             editing_mode: EditingMode::default(),
+            review_panel: ReviewPanelMode::default(),
         }
     }
 }
@@ -726,6 +767,11 @@ pub enum EditorCommand {
     ToggleCompactChrome,
     /// Toggle the live word count status pill.
     ToggleWordCountPill,
+    /// Open the review panel, or close it (`Ctrl+Alt+Shift+A`). The chrome, which lists the
+    /// panel's items, carries it out; the session keeps the mode that results.
+    ToggleReviewPanel,
+    /// Set when the review panel shows.
+    SetReviewPanel(ReviewPanelMode),
     /// Set canvas zoom level.
     SetZoom(ZoomLevel),
     /// Zoom in to the viewer's next zoom step. The view of the pages carries it out, as the
@@ -831,7 +877,7 @@ command_kinds! {
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
     ReplaceAll, CloseFind, SetEditingMode, AcceptChange, RejectChange, AddComment,
     ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
-    ToggleWordCountPill, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
+    ToggleWordCountPill, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,
     OpenTableProperties, OpenInsertImage, OpenIndentation, OpenSpacing, OpenWordCount, OpenMenuSearch, OpenShortcuts,

@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Incolla senza formattazione",
   "editor.cmd.removeSpaceAfter": "Rimuovi spazio dopo il paragrafo",
   "editor.cmd.removeSpaceBefore": "Rimuovi spazio prima del paragrafo",
+  "editor.cmd.reviewPanel": "Commenti e suggerimenti",
   "editor.cmd.saveNow": "Salva ora",
   "editor.cmd.searchMenus": "Cerca nei menu",
   "editor.cmd.showMenus": "Mostra i menu",

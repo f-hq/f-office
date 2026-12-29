@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "貼上且不保留格式",
   "editor.cmd.removeSpaceAfter": "移除段落後間距",
   "editor.cmd.removeSpaceBefore": "移除段落前間距",
+  "editor.cmd.reviewPanel": "註解和建議",
   "editor.cmd.saveNow": "立即儲存",
   "editor.cmd.searchMenus": "搜尋功能表",
   "editor.cmd.showMenus": "顯示功能表",

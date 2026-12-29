@@ -1,8 +1,9 @@
 //! The whole app drawn on Mesa's software Vulkan driver (Lavapipe): the editor chrome around the
 //! hosted view of a document that the edit session builds, with its pages laid out and drawn, in
 //! the states that a person meets first: light and dark at 1600 pixels, 1280 pixels, the
-//! toolbar's overflow at 768 pixels, the find bar with its count, a dialog, a menu and the link
-//! popover. Each picture goes to `app/` in Cargo's temporary folder of the tests, and the contact
+//! toolbar's overflow at 768 pixels, the find bar with its count, a dialog, a menu, the link
+//! popover, and the review: a comment beside a suggestion, after the last comment is resolved,
+//! with the resolved comments open again, and with the panel closed over open items. Each picture goes to `app/` in Cargo's temporary folder of the tests, and the contact
 //! sheet of them all to `app-contact-sheet.png` there (`editor/target/tmp/`).
 
 #![cfg(not(target_family = "wasm"))]
@@ -22,16 +23,16 @@ use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
 use f_office_editor::contract::{
-    BuiltInStyle, DocHost, EditorCommand, HostAction, HostCapabilities, LineSpacing, SyncStatus,
-    ThemeMode, UiDialog,
+    BuiltInStyle, DocHost, EditingMode, EditorCommand, HostAction, HostCapabilities, LineSpacing,
+    Rect, SyncStatus, ThemeMode, UiDialog,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, Window,
-    WindowHandle, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString,
+    Window, WindowHandle, px, size,
 };
 use headless::{app, capture, click};
 use image::RgbaImage;
@@ -136,6 +137,10 @@ impl DocHost for SheetHost {
 impl AppHost for SheetHost {
     fn chrome_config(&self) -> &ChromeConfig {
         &self.chrome
+    }
+
+    fn revision_author(&self, _: &App) -> Option<String> {
+        Some(PERSON.to_owned())
     }
 }
 
@@ -307,7 +312,139 @@ fn states() -> Vec<AppState> {
                 select_goals(cx, app)
             },
         },
+        AppState {
+            name: "comment-active",
+            shows: "A comment and a suggested replacement: the cards beside a page of its own size",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                let alone = page_place(cx, app);
+                suggest(cx, app);
+                comment(cx, app);
+                let shown = state(cx, app);
+                assert_eq!(shown.review.changes.len(), 2, "a deletion and an insertion");
+                assert!(shown.review.shows_panel(shown.view.review_panel));
+                let beside = page_place(cx, app);
+                assert_eq!(beside.width, alone.width, "the page keeps its size");
+                assert!(
+                    beside.left < alone.left,
+                    "the panel takes room at the right"
+                );
+                "the page has no markup area; the panel shows two cards".to_owned()
+            },
+        },
+        AppState {
+            name: "comment-resolved",
+            shows: "After the last comment is resolved: the panel closes, the page is centered",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                let alone = page_place(cx, app);
+                resolve_the_comment(cx, app);
+                assert_eq!(page_place(cx, app), alone, "the page is where it was");
+                "the page stands where it stood without a comment".to_owned()
+            },
+        },
+        AppState {
+            name: "comment-resolved-open",
+            shows: "The resolved comment, opened again with the toolbar's button",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                resolve_the_comment(cx, app);
+                run(cx, app, EditorCommand::ToggleReviewPanel);
+                let shown = state(cx, app);
+                assert!(!shown.review.has_open());
+                assert!(shown.review.shows_panel(shown.view.review_panel));
+                "the panel shows the resolved comment with Reopen".to_owned()
+            },
+        },
+        AppState {
+            name: "comment-panel-closed",
+            shows: "Dark: the panel closed by the person over an open comment and a suggestion",
+            width: 1280.0,
+            theme: ThemeMode::Dark,
+            embedded: false,
+            act: |cx, app| {
+                let alone = page_place(cx, app);
+                suggest(cx, app);
+                comment(cx, app);
+                run(cx, app, EditorCommand::ToggleReviewPanel);
+                let shown = state(cx, app);
+                assert!(shown.review.has_open());
+                assert!(!shown.review.shows_panel(shown.view.review_panel));
+                assert_eq!(page_place(cx, app), alone, "the page is where it was");
+                "the text keeps its marks, and the page is centered".to_owned()
+            },
+        },
     ]
+}
+
+/// The person who comments and suggests in the scenes of the review.
+const PERSON: &str = "Ada Lovelace";
+
+/// Replaces "every week" in the body by "every month" as a suggestion of the person.
+fn suggest(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let mode = EditorCommand::SetEditingMode;
+    run(cx, app, mode(EditingMode::Suggesting));
+    let start = offset(1, "week");
+    select(cx, app, start, start + "week".len());
+    run(cx, app, typed("month"));
+    run(cx, app, mode(EditingMode::Editing));
+}
+
+/// Comments on "goals of the next quarter" in the body as the person.
+fn comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    select_goals(cx, app);
+    let add = EditorCommand::AddComment {
+        text: "Which goals come first?".to_owned(),
+        date: Some("2026-12-29T10:11:12Z".to_owned()),
+    };
+    run(cx, app, add);
+    let refusal = cx.read_entity(&app.view, |view, _| {
+        view.session()
+            .last_refusal()
+            .map(|refusal| format!("{refusal:?}"))
+    });
+    assert_eq!(refusal, None, "the document takes the comment");
+    // The caret stands in the text where it is placed, also in the paragraph with the marks.
+    let caret = |cx: &mut HeadlessAppContext, at: usize| {
+        select(cx, app, at, at);
+        cx.read_entity(&app.view, |view, _| view.viewport().caret_box())
+            .expect("the caret shows")
+    };
+    let (sets, start) = (offset(1, "sets"), offset(1, "This plan"));
+    let (inside, before) = (caret(cx, sets), caret(cx, start));
+    assert_eq!(inside.top, before.top, "both places are on one line");
+    assert!(before.left < inside.left, "{before:?} {inside:?}");
+    let review = state(cx, app).review;
+    assert_eq!(review.threads.len(), 1, "the comment is in the document");
+    assert!(review.has_open());
+}
+
+/// Comments as [`comment`] does and resolves the thread.
+fn resolve_the_comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    comment(cx, app);
+    let comment = state(cx, app).review.threads[0].comment.id.clone();
+    let resolve = EditorCommand::ResolveComment {
+        comment,
+        resolved: true,
+    };
+    run(cx, app, resolve);
+    let shown = state(cx, app);
+    assert!(shown.review.threads[0].resolved);
+    assert!(!shown.review.shows_panel(shown.view.review_panel));
+}
+
+/// Where the first page stands in the viewport.
+fn page_place(cx: &mut HeadlessAppContext, app: &OpenApp) -> Rect {
+    settle(cx, app.handle);
+    cx.read_entity(&app.view, |view, _| {
+        view.viewport().page_box(0).expect("the first page shows")
+    })
 }
 
 /// Selects "goals of the next quarter" in the body.
@@ -444,6 +581,25 @@ fn brightness(image: &RgbaImage, top: u32, bottom: u32) -> f64 {
     sum as f64 / count.max(1) as f64
 }
 
+/// The least number of rows of a picture that Word's markup area takes: it is as high as the page,
+/// where a shadow or an edge of the chrome has its gray on a few rows only.
+const MARKUP_AREA_ROWS: usize = 100;
+
+/// The number of rows that hold a run of 40 pixels of the gray of Word's markup area.
+fn markup_area_rows(image: &RgbaImage) -> usize {
+    const GRAY: [u8; 3] = [242, 242, 242];
+    let row = |y: u32| (0..image.width()).map(move |x| image.get_pixel(x, y).0[..3] == GRAY);
+    (0..image.height())
+        .filter(|&y| {
+            let mut run = 0;
+            row(y).any(|gray| {
+                run = if gray { run + 1 } else { 0 };
+                run == 40
+            })
+        })
+        .count()
+}
+
 /// The folder of the pictures and the sheet: Cargo's temporary folder of the tests.
 fn folder() -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).to_path_buf();
@@ -464,6 +620,12 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
         let checked = (app_state.act)(&mut cx, &open);
         settle(&mut cx, open.handle);
         let picture = capture(&mut cx, open.handle);
+        let gray = markup_area_rows(&picture);
+        assert!(
+            gray < MARKUP_AREA_ROWS,
+            "{}: the page draws no markup area: {gray} rows",
+            app_state.name
+        );
         let path = folder.join("app").join(format!("{}.png", app_state.name));
         picture.save(&path).expect("the picture saves");
         if app_state.width == 1600.0 {

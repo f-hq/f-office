@@ -11,6 +11,7 @@ use f_office_xml::{NodeKey, XmlPart};
 use super::ShownMap;
 use crate::blank::BlankDocument;
 use crate::ns::W;
+use crate::revisions::MarkupMode;
 use crate::source_span::ParagraphSpans;
 use crate::testing::word_2013_document;
 use crate::text_blocks::{Address, AddressStep};
@@ -30,6 +31,11 @@ const CARLITO: &[u8] = include_bytes!(concat!(
 /// The engine of the document of the blank document's parts whose body is `body`, with its
 /// fonts: the test font stands in for the default font.
 fn open(body: &str) -> (EditableLayoutEngine, FontDb, ArtPictures) {
+    open_in(body, MarkupMode::NoMarkup)
+}
+
+/// [`open`] with the pages in the markup mode `mode`.
+fn open_in(body: &str, mode: MarkupMode) -> (EditableLayoutEngine, FontDb, ArtPictures) {
     let mut fonts = FontDb::new();
     fonts.add_font(CARLITO).unwrap();
     let art = ArtPictures::default();
@@ -46,8 +52,11 @@ fn open(body: &str) -> (EditableLayoutEngine, FontDb, ArtPictures) {
         .map(|(name, xml)| (*name, xml.as_bytes()))
         .collect();
     let bytes = write_new_package(&slices, &Limits::default()).unwrap();
-    let engine =
-        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let options = Options {
+        markup_mode: mode,
+        ..Options::default()
+    };
+    let engine = EditableLayoutEngine::open_bytes(&bytes, options, (&fonts, &art), None).unwrap();
     (engine, fonts, art)
 }
 
@@ -574,4 +583,29 @@ fn maps_the_places_of_a_bare_phonetic_guide() {
         }
     }
     maps_back(&bmap, &btext, 0);
+}
+
+/// A comment in a paragraph that holds a tracked change keeps the place of each character.
+#[test]
+fn maps_a_paragraph_with_a_suggestion_and_a_comment() {
+    let body = r#"<w:p><w:r><w:t xml:space="preserve">aaa bbb </w:t></w:r><w:del w:id="1" w:author="Ann"><w:r><w:delText>old</w:delText></w:r></w:del><w:ins w:id="2" w:author="Ann"><w:r><w:t>new</w:t></w:r></w:ins><w:r><w:t>.</w:t></w:r></w:p>"#;
+    for mode in [MarkupMode::AllMarkup, MarkupMode::InlineMarkup] {
+        let (mut engine, fonts, art) = open_in(body, mode);
+        let paragraph = paragraphs(engine.source().main())[0];
+        let edit = Edit::AddComment {
+            range: EditRange::new(
+                at(paragraph, 0, Affinity::After),
+                at(paragraph, 3, Affinity::Before),
+            ),
+            text: "note".to_owned(),
+            date: None,
+        };
+        engine.set_revision_author(Some("Ann".to_owned()));
+        engine
+            .edit(&[edit], (None, HistoryMode::New), (&fonts, &art))
+            .unwrap();
+        let (map, text, _) = map_of(&mut engine, 0);
+        assert_eq!(text, "aaa bbb oldnew.", "{mode:?}");
+        round_trips(&map, &text, 0);
+    }
 }

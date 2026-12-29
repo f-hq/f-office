@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "无格式粘贴",
   "editor.cmd.removeSpaceAfter": "删除段后间距",
   "editor.cmd.removeSpaceBefore": "删除段前间距",
+  "editor.cmd.reviewPanel": "评论和建议",
   "editor.cmd.saveNow": "立即保存",
   "editor.cmd.searchMenus": "搜索菜单",
   "editor.cmd.showMenus": "显示菜单",

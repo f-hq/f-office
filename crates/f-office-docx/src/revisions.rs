@@ -25,8 +25,25 @@ pub enum MarkupMode {
     /// Inline tracked insertions and deletions with author colors, margin change bars, comment
     /// anchor highlights, and right-margin markup balloons.
     AllMarkup,
+    /// Inline tracked insertions and deletions with author colors, margin change bars, and the
+    /// highlights of the comments that are not resolved, on pages of their own size: nothing
+    /// stands beside the page, for a view that shows the comments and the changes itself.
+    InlineMarkup,
     /// Original document text before tracked changes (insertions removed, deletions restored).
     Original,
+}
+
+impl MarkupMode {
+    /// Whether the pages show the tracked changes in the text, with the comments' highlights.
+    pub(crate) const fn shows_changes(self) -> bool {
+        matches!(self, Self::AllMarkup | Self::InlineMarkup)
+    }
+
+    /// Whether the pages make room at their right side for the balloons of the comments and the
+    /// changes.
+    pub(crate) const fn prints_balloons(self) -> bool {
+        matches!(self, Self::AllMarkup)
+    }
 }
 
 /// The kind of a tracked change recorded in a DOCX part (ECMA-376 Part 1, 17.13.5).
@@ -362,7 +379,7 @@ pub(crate) fn resolve(
 
 fn revision_visible(kind: RevisionKind, mode: MarkupMode) -> bool {
     match mode {
-        MarkupMode::AllMarkup => true,
+        MarkupMode::AllMarkup | MarkupMode::InlineMarkup => true,
         MarkupMode::NoMarkup | MarkupMode::SimpleMarkup => !matches!(
             kind,
             RevisionKind::Delete | RevisionKind::MoveFrom | RevisionKind::RowDelete

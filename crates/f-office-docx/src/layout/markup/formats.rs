@@ -134,7 +134,7 @@ impl CommentMarkup<'_> {
 
 impl Layout<'_> {
     /// Records the balloons of the tracked changes of formatting of a body paragraph whose
-    /// cascade gave `resolved`, where the target shows them and the pages print all markup.
+    /// cascade gave `resolved`, where the target shows them and the pages print balloons.
     pub(in crate::layout) fn note_format_changes(
         &mut self,
         paragraph: &Paragraph,
@@ -143,10 +143,7 @@ impl Layout<'_> {
         let changes = paragraph.props.original.is_some()
             || paragraph.props.mark_format_change.is_some()
             || paragraph.runs.iter().any(|run| run.format_change.is_some());
-        if !changes
-            || self.story.is_some()
-            || self.context.markup_mode != crate::revisions::MarkupMode::AllMarkup
-        {
+        if !changes || self.story.is_some() || !self.context.markup_mode.prints_balloons() {
             return;
         }
         // quirk: FormatBalloons::Shown (src/quirks.rs)

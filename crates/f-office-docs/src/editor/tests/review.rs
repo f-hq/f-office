@@ -20,7 +20,7 @@ fn named_session() -> EditorSession {
 fn named_session_of(body: &str) -> EditorSession {
     let bytes = package(body, &[]);
     let mut options = f_office::Options::default();
-    options.markup_mode = f_office::MarkupMode::AllMarkup;
+    options.markup_mode = f_office::MarkupMode::InlineMarkup;
     let source = f_office::PreparedDocument::open(&bytes, &options)
         .and_then(|prepared| prepared.source_document())
         .unwrap();
@@ -317,4 +317,74 @@ fn a_commenter_cannot_reject_a_change_of_the_properties_of_another_person() {
     run(&mut session, EditorCommand::RejectChange(own));
     assert!(!main_xml(&session).contains("w:tblPrChange"));
     assert_eq!(text(&session), "Cell\nHello world");
+}
+
+/// Whether the review panel shows for the session's document.
+fn panel_shows(session: &EditorSession) -> bool {
+    let open = session.has_open_review_items();
+    session.view_state().review_panel.shows(open)
+}
+
+/// Opens or closes the panel, as the chrome does.
+fn toggle_panel(session: &mut EditorSession) {
+    let mode = session.view_state().review_panel;
+    let mode = mode.toggled(session.has_open_review_items());
+    run(session, EditorCommand::SetReviewPanel(mode));
+}
+
+/// Resolves the thread of `comment`, or opens it again.
+fn resolve(session: &mut EditorSession, comment: &str, resolved: bool) {
+    let comment = comment.to_owned();
+    run(session, EditorCommand::ResolveComment { comment, resolved });
+}
+
+/// The panel closes with the last open thread, and shows the resolved threads alone when the
+/// person opens it.
+#[test]
+fn the_review_panel_closes_with_the_last_open_thread() {
+    let (mut session, comment) = commented_session();
+    assert!(panel_shows(&session));
+    resolve(&mut session, &comment, true);
+    assert!(!panel_shows(&session), "a resolved thread keeps it closed");
+    toggle_panel(&mut session);
+    assert!(
+        panel_shows(&session),
+        "the person reads the resolved thread"
+    );
+    resolve(&mut session, &comment, false);
+    assert!(panel_shows(&session));
+    resolve(&mut session, &comment, true);
+    assert!(!panel_shows(&session), "the last open thread closes it");
+}
+
+/// Closing the resolved threads does not hide a thread that opens later.
+#[test]
+fn a_panel_closed_over_resolved_threads_shows_the_next_open_one() {
+    let (mut session, comment) = commented_session();
+    resolve(&mut session, &comment, true);
+    toggle_panel(&mut session);
+    toggle_panel(&mut session);
+    assert!(!panel_shows(&session));
+    resolve(&mut session, &comment, false);
+    assert!(panel_shows(&session));
+}
+
+/// The panel that the person closed over an open thread stays closed through a reply, and their
+/// new comment opens it.
+#[test]
+fn a_closed_review_panel_opens_for_the_persons_new_comment() {
+    let (mut session, comment) = commented_session();
+    toggle_panel(&mut session);
+    assert!(!panel_shows(&session));
+    let (text, date) = ("Later".to_owned(), None);
+    let reply = EditorCommand::ReplyToComment {
+        comment,
+        text,
+        date,
+    };
+    run(&mut session, reply);
+    assert!(!panel_shows(&session));
+    let (text, date) = ("Mine".to_owned(), None);
+    run(&mut session, EditorCommand::AddComment { text, date });
+    assert!(panel_shows(&session));
 }

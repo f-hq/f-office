@@ -173,13 +173,19 @@ impl EditableLayoutEngine {
     }
 
     /// The whole document of the current version, read again from `package` with the source's
-    /// main part, with where its blocks come from in the source.
+    /// main part, with where its blocks come from in the source. The body is read from the
+    /// source's own elements: the bytes written for `package` have other places than the bytes
+    /// as opened, in which the source looks up an element that a reader found by its place.
     fn reparse(&self, package: &Package) -> Result<Reparsed, Error> {
-        let main = self.projection.source.main().to_bytes();
+        let part = self.projection.source.main();
+        let main = part.to_bytes();
         let package = package
             .with_parts([(self.parsed.main.as_str(), main.as_slice())])
             .map_err(Error::Package)?;
         let mut parsed = ParsedDocx::parse(&package, &self.options, &self.profile)?;
+        let root = part.root_element().map_err(Error::Xml)?;
+        let document = part.document_of(root).map_err(Error::Xml)?;
+        parsed.body = parsed.read_body_again(&package, document)?.body;
         let lens = read_rel_target_lens(&package, &parsed.main)?;
         let fills = compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &lens);
         let windows = self.projection.windows_of(&parsed);

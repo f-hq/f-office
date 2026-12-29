@@ -75,7 +75,7 @@ impl Changes {
     pub(crate) const fn of(mode: MarkupMode) -> Self {
         match mode {
             MarkupMode::NoMarkup | MarkupMode::SimpleMarkup => Self::Accepted,
-            MarkupMode::AllMarkup => Self::Shown,
+            MarkupMode::AllMarkup | MarkupMode::InlineMarkup => Self::Shown,
             MarkupMode::Original => Self::Rejected,
         }
     }

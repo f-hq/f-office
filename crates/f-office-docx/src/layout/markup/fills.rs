@@ -11,6 +11,7 @@ use f_office_units::Length;
 
 use super::{CommentMarkup, LineEdges, Transform, fill, rgb};
 use crate::body::{Paragraph, ParagraphId};
+use crate::comments::Comment;
 use crate::layout::Layout;
 use crate::layout::decisions::BracketBar;
 use crate::lines::{Line, Piece, is_trailing_space};
@@ -97,16 +98,16 @@ impl FillIndex {
 
 impl CommentMarkup<'_> {
     /// Records the comments whose ranges hold the runs of the paragraph `paragraph`, of the
-    /// comments that the comments part has. A paragraph's ranges follow from its runs alone, so a
+    /// comments that the comments part has and `shows` takes. A paragraph's ranges follow from its runs alone, so a
     /// later record of the same paragraph replaces the earlier one with the same ranges.
-    fn note_ranges(&mut self, paragraph: &Paragraph) {
+    fn note_ranges(&mut self, paragraph: &Paragraph, shows: impl Fn(&Comment) -> bool) {
         let runs: Vec<Vec<String>> = paragraph
             .runs
             .iter()
             .map(|run| {
                 run.comments
                     .iter()
-                    .filter(|id| self.comments.by_id.contains_key(id.as_str()))
+                    .filter(|id| self.comments.by_id.get(id.as_str()).is_some_and(&shows))
                     .cloned()
                     .collect()
             })
@@ -225,16 +226,17 @@ impl CommentMarkup<'_> {
 
 impl Layout<'_> {
     /// Records the comments whose ranges hold the runs of a body paragraph, where the pages
-    /// print all markup.
+    /// show the comments.
     pub(in crate::layout) fn note_comment_ranges(&mut self, paragraph: &Paragraph) {
         let ranges = paragraph.runs.iter().any(|run| !run.comments.is_empty());
-        if !ranges
-            || self.story.is_some()
-            || self.context.markup_mode != crate::revisions::MarkupMode::AllMarkup
-        {
+        if !ranges || self.story.is_some() || !self.context.markup_mode.shows_changes() {
             return;
         }
-        self.comment_markup.note_ranges(paragraph);
+        // Word prints the range of a resolved comment with its balloon. A page without balloons
+        // marks the open comments alone.
+        let balloons = self.context.markup_mode.prints_balloons();
+        self.comment_markup
+            .note_ranges(paragraph, |comment| balloons || !comment.resolved);
     }
 
     /// The fills of the comments' ranges on the page `page`, in the colors of their authors:

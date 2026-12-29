@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Tempel tanpa pemformatan",
   "editor.cmd.removeSpaceAfter": "Hapus spasi setelah paragraf",
   "editor.cmd.removeSpaceBefore": "Hapus spasi sebelum paragraf",
+  "editor.cmd.reviewPanel": "Komentar dan saran",
   "editor.cmd.saveNow": "Simpan sekarang",
   "editor.cmd.searchMenus": "Cari menu",
   "editor.cmd.showMenus": "Tampilkan menu",

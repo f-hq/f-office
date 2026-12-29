@@ -6,7 +6,11 @@
 //! and, while it is the open card, a field for a reply; `Ctrl+Enter` posts the text of a field and
 //! Escape leaves it. A suggestion card names its change and offers Accept and Reject; a deletion
 //! of one author next to their insertion makes one card, Replace. Resolved threads wait in a group
-//! at the end, which a click opens. Each card offers what the person's access and the editing mode
+//! at the end, which a click opens.
+//!
+//! The panel shows while the document has an open thread or a tracked change, and closes with the
+//! last one. The toolbar's button, View and Ctrl+Alt+Shift+A open and close it at any time
+//! ([`ReviewPanelMode`](crate::contract::ReviewPanelMode)); opened with nothing open, it shows the resolved threads. Each card offers what the person's access and the editing mode
 //! allow: Viewing changes nothing, a commenter suggests, comments and rejects their own changes,
 //! and an editor reviews every change. Each author's avatar takes the color that the room gives
 //! them, and an author who is not in the room takes a gray.
@@ -290,13 +294,16 @@ impl ReviewPanelState {
     }
 }
 
-/// Whether the panel shows for `state` in a window `width` pixels wide: the window is wide
-/// enough, and the document has a card or a new comment's card is open.
-pub(super) fn shows(state: &ChromeState, width: f32) -> bool {
-    width >= NARROWEST_WINDOW
-        && (state.view.active_dialog == Some(UiDialog::CommentDraft)
-            || !state.review.threads.is_empty()
-            || !state.review.changes.is_empty())
+/// Whether `window` is wide enough for the panel.
+pub(super) fn fits(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) >= NARROWEST_WINDOW
+}
+
+/// Whether the panel shows for `state` where the window has room for it: a new comment's card is
+/// open, or the document's items show there.
+pub(super) fn shows(state: &ChromeState) -> bool {
+    state.view.active_dialog == Some(UiDialog::CommentDraft)
+        || state.review.shows_panel(state.view.review_panel)
 }
 
 impl EditorShell {
@@ -407,7 +414,7 @@ impl EditorShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !shows(state, f32::from(window.viewport_size().width)) {
+        if !self.panel_fits || !shows(state) {
             return None;
         }
         let review = &state.review;
@@ -426,6 +433,8 @@ impl EditorShell {
             .p(px(GAP));
         if state.view.active_dialog == Some(UiDialog::CommentDraft) {
             panel = panel.child(self.render_draft(allowed, &colors, cx));
+        } else {
+            panel = panel.child(self.render_panel_head(cx));
         }
         let entries = &review.entries;
         let mut resolved = Vec::new();
@@ -455,6 +464,34 @@ impl EditorShell {
             panel = panel.child(self.render_resolved(&resolved, review, allowed, &colors, cx));
         }
         Some(panel.into_any_element())
+    }
+
+    /// The head of the panel: its name and the button that closes it.
+    fn render_panel_head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = ChromeTheme::palette(cx);
+        let close = icon_action(
+            "review-close",
+            Icon::Close,
+            t(cx, MessageKey::CommonClose),
+            cx,
+        )
+        .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
+            shell.run_editor(EditorCommand::ToggleReviewPanel, window, cx);
+        }));
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .w(px(CARD_WIDTH))
+            .pl(px(12.0))
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.muted_foreground.hsla())
+            .child(t(cx, MessageKey::EditorCmdReviewPanel))
+            .child(named("review-close".to_owned(), close))
+            .into_any_element()
     }
 
     /// The card of a new comment: the person's avatar, the field, and Cancel and Comment, which
@@ -701,7 +738,8 @@ impl EditorShell {
     }
 
     /// The group of resolved threads: a line with their number, which opens the group, and
-    /// their cards with Reopen while it is open.
+    /// their cards with Reopen while it is open. With no open item beside it, the group is what
+    /// the person opened the panel for, and it is always open.
     fn render_resolved(
         &self,
         resolved: &[usize],
@@ -712,22 +750,36 @@ impl EditorShell {
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let count = resolved.len();
-        let open = self.review_panel.resolved_open;
-        let mut group = div().flex().flex_col().gap(px(GAP)).child(named(
-            "review-resolved".to_owned(),
+        let alone = !review.has_open();
+        let open = alone || self.review_panel.resolved_open;
+        let words = t_fmt(
+            cx,
+            MessageKey::EditorReviewResolved,
+            &[("count", Arg::Uint(count))],
+        );
+        let line = if alone {
+            div()
+                .pl(px(12.0))
+                .text_size(px(12.0))
+                .text_color(palette.muted_foreground.hsla())
+                .child(words)
+                .into_any_element()
+        } else {
             Button::new("review-resolved")
                 .ghost()
                 .small()
-                .label(t_fmt(
-                    cx,
-                    MessageKey::EditorReviewResolved,
-                    &[("count", Arg::Uint(count))],
-                ))
+                .label(words)
                 .on_click(cx.listener(|shell, _: &ClickEvent, _, cx| {
                     shell.review_panel.resolved_open = !shell.review_panel.resolved_open;
                     cx.notify();
-                })),
-        ));
+                }))
+                .into_any_element()
+        };
+        let mut group = div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(named("review-resolved".to_owned(), line));
         if !open {
             return group.into_any_element();
         }

@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Ohne Formatierung einfügen",
   "editor.cmd.removeSpaceAfter": "Abstand nach Absatz entfernen",
   "editor.cmd.removeSpaceBefore": "Abstand vor Absatz entfernen",
+  "editor.cmd.reviewPanel": "Kommentare und Vorschläge",
   "editor.cmd.saveNow": "Jetzt speichern",
   "editor.cmd.searchMenus": "Menüs durchsuchen",
   "editor.cmd.showMenus": "Menüs einblenden",

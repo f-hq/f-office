@@ -103,7 +103,7 @@ pub enum ToolbarGroup {
     Clear,
     /// The borders of table cells, which show while the selection is in a table.
     Table,
-    /// Hide the menus.
+    /// The review panel, the editing mode and Hide the menus.
     RightEnd,
 }
 
@@ -247,6 +247,8 @@ pub enum Control {
     LineWeight,
     /// The color of the border pen, with its palette.
     PenColor,
+    /// Open or close the review panel, while the document has a comment or a tracked change.
+    ReviewPanel,
     /// The editing mode, a button with the menu of Editing, Suggesting and Viewing.
     Mode,
     /// Hide or show the menus.
@@ -255,7 +257,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, in the toolbar's order.
-    pub const ALL: [Control; 30] = [
+    pub const ALL: [Control; 31] = [
         Control::Undo,
         Control::Redo,
         Control::Print,
@@ -284,6 +286,7 @@ impl Control {
         Control::LineStyle,
         Control::LineWeight,
         Control::PenColor,
+        Control::ReviewPanel,
         Control::Mode,
         Control::CompactChrome,
     ];
@@ -306,7 +309,7 @@ impl Control {
             Control::Borders | Control::LineStyle | Control::LineWeight | Control::PenColor => {
                 ToolbarGroup::Table
             }
-            Control::Mode | Control::CompactChrome => ToolbarGroup::RightEnd,
+            Control::ReviewPanel | Control::Mode | Control::CompactChrome => ToolbarGroup::RightEnd,
         }
     }
 
@@ -380,6 +383,7 @@ impl Control {
             Control::LineStyle => E::SetBorderPenStyle(None),
             Control::LineWeight => E::SetBorderPenWidth(BorderPen::default().width_eighth_points),
             Control::PenColor => E::SetBorderPenColor(None),
+            Control::ReviewPanel => E::ToggleReviewPanel,
             Control::Mode => E::SetEditingMode(EditingMode::Editing),
             Control::CompactChrome => E::ToggleCompactChrome,
         })
@@ -498,6 +502,9 @@ pub(super) struct ToolbarState {
     border_item: Option<CellBorderSides>,
     /// Whether the selection is in a table, which the table's group shows for.
     in_table: bool,
+    /// Whether the document has a comment or a tracked change, which the review panel's button
+    /// shows for.
+    has_review: bool,
     _events: Subscription,
 }
 
@@ -527,6 +534,7 @@ impl ToolbarState {
             overflow: false,
             border_item: Some(CellBorderSides::All),
             in_table: state.in_table,
+            has_review: !state.review.is_empty(),
             _events: size_events,
         }
     }
@@ -554,6 +562,7 @@ impl ToolbarState {
         cx: &mut Context<EditorShell>,
     ) {
         self.in_table = state.in_table;
+        self.has_review = !state.review.is_empty();
         set_unless_focused(
             &self.size,
             size_text(state.format.font_size_half_pt),
@@ -729,6 +738,7 @@ impl EditorShell {
             .filter(|control| {
                 control.group() == group
                     && !(unified && *control == Control::Print)
+                    && (*control != Control::ReviewPanel || self.toolbar.has_review)
                     && control
                         .commands()
                         .iter()
@@ -1158,6 +1168,18 @@ impl EditorShell {
                 cx,
             ),
             Control::PenColor => self.render_pen_color(state, cx),
+            Control::ReviewPanel => {
+                let command = Command::Editor(E::ToggleReviewPanel);
+                let shown = state.review.shows_panel(state.view.review_panel);
+                let button = self
+                    .icon_button("review-toggle", Icon::Comments, command, state, cx)
+                    .selected(shown);
+                div()
+                    .flex_none()
+                    .debug_selector(|| "review-toggle".to_owned())
+                    .child(button)
+                    .into_any_element()
+            }
             Control::Mode => self.render_mode(state, cx),
             Control::CompactChrome => {
                 let (icon, tooltip) = if state.view.compact_chrome {

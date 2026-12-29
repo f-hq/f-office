@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Wklej bez formatowania",
   "editor.cmd.removeSpaceAfter": "Usuń odstęp po akapicie",
   "editor.cmd.removeSpaceBefore": "Usuń odstęp przed akapitem",
+  "editor.cmd.reviewPanel": "Komentarze i propozycje",
   "editor.cmd.saveNow": "Zapisz teraz",
   "editor.cmd.searchMenus": "Szukaj w menu",
   "editor.cmd.showMenus": "Pokaż menu",

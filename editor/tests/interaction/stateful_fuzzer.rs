@@ -690,6 +690,7 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 Command::Editor(E::PasteFormatting),
                 Command::Editor(E::ToggleRuler),
                 Command::Editor(E::ToggleCompactChrome),
+                Command::Editor(E::ToggleReviewPanel),
                 Command::Editor(E::SetTheme(ThemeMode::Light)),
                 Command::Editor(E::SetTheme(ThemeMode::Dark)),
                 Command::Editor(E::SetMeasurementUnit(MeasurementUnit::Inches)),

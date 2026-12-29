@@ -7,7 +7,7 @@ use f_office::transaction::{
 
 use super::EditorSession;
 use crate::editor::commands::{
-    CommandOutcome, EditingAccess, EditingMode, EditorCommand, UiDialog,
+    CommandOutcome, EditingAccess, EditingMode, EditorCommand, ReviewPanelMode, UiDialog,
 };
 use crate::editor::{EditRefusal, Selection, SourceHost};
 
@@ -53,7 +53,10 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::AddComment { text, date } => {
                 let range = self.comment_range()?;
-                self.review(Edit::AddComment { range, text, date })
+                let added = self.review(Edit::AddComment { range, text, date })?;
+                // The person sees the card of the comment that they made.
+                self.view_state.review_panel = ReviewPanelMode::Automatic;
+                Ok(added)
             }
             EditorCommand::ReplyToComment {
                 comment,
@@ -108,10 +111,24 @@ impl<H: SourceHost> EditorSession<H> {
         self.source().tracked_changes()
     }
 
+    /// Whether the current version has a comment thread that is not resolved or a tracked
+    /// change of its body.
+    #[must_use]
+    pub fn has_open_review_items(&self) -> bool {
+        self.comment_threads().iter().any(|thread| !thread.resolved)
+            || !self.tracked_changes().is_empty()
+    }
+
     /// Runs the review edit `edit` as one new transaction, which keeps the selection where the
-    /// transaction moves it.
+    /// transaction moves it. The edit that settles the last open item closes the panel that the
+    /// person opened.
     fn review(&mut self, edit: Edit) -> Result<CommandOutcome, EditRefusal> {
+        let opened =
+            self.view_state.review_panel == ReviewPanelMode::Shown && self.has_open_review_items();
         self.commit(&[edit], HistoryMode::New)?;
+        if opened && !self.has_open_review_items() {
+            self.view_state.review_panel = ReviewPanelMode::Automatic;
+        }
         Ok(self.changed())
     }
 

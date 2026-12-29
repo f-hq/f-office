@@ -122,6 +122,7 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(EditorCommand::OpenCommentDraft) => {
             state.view.editing_mode != EditingMode::Viewing
         }
+        Command::Editor(EditorCommand::ToggleReviewPanel) => !state.review.is_empty(),
         _ => true,
     }
 }
@@ -157,6 +158,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         EditorCommand::SetColumns(columns) => Some(state.page_setup.columns == *columns),
         EditorCommand::TogglePaintFormat => Some(view.paint_format_active),
         EditorCommand::SetEditingMode(mode) => Some(view.editing_mode == *mode),
+        EditorCommand::ToggleReviewPanel => Some(state.review.shows_panel(view.review_panel)),
         EditorCommand::SetBorderPenStyle(style) => Some(view.border_pen.style == *style),
         EditorCommand::SetBorderPenWidth(width) => {
             Some(view.border_pen.width_eighth_points == *width)

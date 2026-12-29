@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Colar sem formatação",
   "editor.cmd.removeSpaceAfter": "Remover espaço depois do parágrafo",
   "editor.cmd.removeSpaceBefore": "Remover espaço antes do parágrafo",
+  "editor.cmd.reviewPanel": "Comentários e sugestões",
   "editor.cmd.saveNow": "Salvar agora",
   "editor.cmd.searchMenus": "Pesquisar nos menus",
   "editor.cmd.showMenus": "Mostrar os menus",

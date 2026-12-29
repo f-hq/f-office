@@ -1022,11 +1022,12 @@ fn typing_in_a_streamed_cell_reads_its_table() {
 /// state carries, give the pages of a layout of each version from scratch, in each markup mode.
 #[test]
 fn random_edits_of_a_carrying_body_lay_out_as_from_scratch() {
-    let runs: [(MarkupMode, u64, usize); 5] = [
+    let runs: [(MarkupMode, u64, usize); 6] = [
         (MarkupMode::NoMarkup, 0x2545_f491, 40),
         (MarkupMode::NoMarkup, 0x9e37_79b9, 40),
         (MarkupMode::SimpleMarkup, 0x6a09_e667, 40),
         (MarkupMode::AllMarkup, 0xf_736a_e311, 80),
+        (MarkupMode::InlineMarkup, 0x510e_527f, 80),
         (MarkupMode::Original, 0x3c6e_f372, 40),
     ];
     for (mode, seed, steps) in runs {

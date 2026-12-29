@@ -22,7 +22,8 @@ mod words;
 pub use commands::{
     BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, EditingAccess, EditingMode,
     EditorCommand, EditorCommandKind, EditorViewState, ImeComposition, LineSpacingPreset,
-    MeasurementUnit, NumberingChoice, PaginationFlag, TableEdit, ThemeMode, UiDialog, ZoomLevel,
+    MeasurementUnit, NumberingChoice, PaginationFlag, ReviewPanelMode, TableEdit, ThemeMode,
+    UiDialog, ZoomLevel,
 };
 pub use document::{DocumentEditor, SaveError};
 pub use f_office::Underline;

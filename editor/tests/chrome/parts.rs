@@ -1335,8 +1335,9 @@ fn named(name: String) -> &'static str {
 }
 
 /// Ctrl+Alt+M opens the card of a new comment on the word at the caret, and Ctrl+Enter posts it
-/// with the person's name and the time. The thread's card offers a reply, Resolve, Reopen in the
-/// group of resolved threads, and the delete of each of the person's comments.
+/// with the person's name and the time. The thread's card offers a reply, Resolve, Reopen among
+/// the resolved threads, and the delete of each of the person's comments. The panel closes with
+/// the last open thread, and the toolbar's button opens it again on the resolved ones.
 #[gpui::test]
 fn a_comment_card_posts_replies_resolves_reopens_and_deletes(cx: &mut TestAppContext) {
     let (shell, doc, cx) = open_session(cx, "see the plan");
@@ -1388,15 +1389,19 @@ fn a_comment_card_posts_replies_resolves_reopens_and_deletes(cx: &mut TestAppCon
     click(cx, "review-resolve-0");
     assert!(threads(&doc, cx)[0].resolved);
     assert!(
-        cx.debug_bounds("review-thread-0").is_none(),
-        "the thread leaves the open cards"
+        cx.debug_bounds("review-panel").is_none(),
+        "the last open thread closes the panel"
     );
+    let document = shell.read_with(cx, |shell, cx| shell.focus_handle(cx));
     assert!(
-        cx.debug_bounds("review-resolved-0").is_none(),
-        "the group starts closed"
+        cx.update(|window, _| document.is_focused(window)),
+        "the document takes the focus of the closed panel's field"
     );
-    click(cx, "review-resolved");
-    assert!(cx.debug_bounds("review-resolved-0").is_some());
+    click(cx, "review-toggle");
+    assert!(
+        cx.debug_bounds("review-resolved-0").is_some(),
+        "the button opens the panel on the resolved threads"
+    );
     click(cx, "review-reopen-0");
     assert!(!threads(&doc, cx)[0].resolved);
     assert!(cx.debug_bounds("review-thread-0").is_some());
@@ -1409,6 +1414,63 @@ fn a_comment_card_posts_replies_resolves_reopens_and_deletes(cx: &mut TestAppCon
     assert!(threads(&doc, cx).is_empty());
     assert!(cx.debug_bounds("review-panel").is_none());
     assert_eq!(doc.read_with(cx, |doc, _| doc.text()), "see the plan");
+}
+
+/// The toolbar's button, the key, View's item and the panel's own cross open and close the panel,
+/// which gives its width to the pages while it is closed. A document without comments and
+/// suggestions, and a window too narrow for the panel, offer none of them. The resolved threads
+/// stay in a closed group while a thread is open.
+#[gpui::test]
+fn the_person_opens_and_closes_the_review_panel(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    let toggle = Command::Editor(EditorCommand::ToggleReviewPanel);
+    let shown = |cx: &mut VisualTestContext| cx.debug_bounds("review-panel").is_some();
+    let pages = |cx: &mut VisualTestContext| {
+        let ruler = cx.debug_bounds("ruler-horizontal").expect("the ruler");
+        let panel = cx.debug_bounds("review-panel");
+        panel.map_or(ruler.right(), |panel| panel.left())
+    };
+    assert!(cx.debug_bounds("review-toggle").is_none());
+    cx.simulate_keystrokes(&key("secondary-alt-shift-a"));
+    assert!(!shown(cx), "there is nothing to show");
+
+    let wide = pages(cx);
+    for (start, end) in [(0, 3), (8, 12)] {
+        select_bytes(&doc, start, end, cx);
+        let text = "Why".to_owned();
+        run_on(&doc, EditorCommand::AddComment { text, date: None }, cx);
+    }
+    assert!(shown(cx) && pages(cx) < wide);
+    assert_eq!(checked(&toggle, &state(&shell, cx)), Some(true));
+    click(cx, "review-close");
+    assert!(!shown(cx), "the cross closes the panel over open threads");
+    assert_eq!(pages(cx), wide, "the pages take the panel's width");
+    assert_eq!(checked(&toggle, &state(&shell, cx)), Some(false));
+    click(cx, "review-toggle");
+    assert!(shown(cx));
+    cx.simulate_keystrokes(&key("secondary-alt-shift-a"));
+    assert!(!shown(cx));
+    cx.simulate_keystrokes(&key("secondary-alt-shift-a"));
+    assert!(shown(cx));
+
+    click(cx, "review-resolve-0");
+    assert!(shown(cx), "a thread is still open");
+    assert!(
+        cx.debug_bounds("review-resolved-0").is_none(),
+        "the group of the resolved threads starts closed"
+    );
+    click(cx, "review-resolved");
+    assert!(cx.debug_bounds("review-resolved-0").is_some());
+    click(cx, "review-resolve-1");
+    assert!(!shown(cx), "the last open thread closes the panel");
+    assert_eq!(pages(cx), wide);
+
+    click(cx, "review-toggle");
+    assert!(shown(cx));
+    cx.simulate_resize(size(px(700.0), px(800.0)));
+    cx.run_until_parked();
+    assert!(!shown(cx), "a narrow window leaves the pages its width");
+    assert!(cx.debug_bounds("review-toggle").is_none());
 }
 
 /// A press outside the card of a new comment keeps a text that the person wrote, Escape and

@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Вставить без форматирования",
   "editor.cmd.removeSpaceAfter": "Удалить интервал после абзаца",
   "editor.cmd.removeSpaceBefore": "Удалить интервал перед абзацем",
+  "editor.cmd.reviewPanel": "Комментарии и предложения",
   "editor.cmd.saveNow": "Сохранить сейчас",
   "editor.cmd.searchMenus": "Поиск по меню",
   "editor.cmd.showMenus": "Показать меню",

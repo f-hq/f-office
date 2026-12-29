@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Biçimlendirmeden yapıştır",
   "editor.cmd.removeSpaceAfter": "Paragraftan sonraki boşluğu kaldır",
   "editor.cmd.removeSpaceBefore": "Paragraftan önceki boşluğu kaldır",
+  "editor.cmd.reviewPanel": "Yorumlar ve öneriler",
   "editor.cmd.saveNow": "Şimdi kaydet",
   "editor.cmd.searchMenus": "Menülerde ara",
   "editor.cmd.showMenus": "Menüleri göster",

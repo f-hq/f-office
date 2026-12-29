@@ -582,11 +582,12 @@ impl Layout<'_> {
     /// Prints the pages with markup when the body has comment anchors: each page smaller, with
     /// the markup area and the balloons of the comments whose anchors are on it. The fills of
     /// the comments' ranges stand behind the text of each page, also of a page printed at its
-    /// own size where no anchor shows a balloon.
+    /// own size where no anchor shows a balloon or the pages print none.
     pub(super) fn print_markup(&mut self) {
         // quirk: CommentMarkup::PrintsMarkupArea (src/quirks.rs). A target that prints without markup
         // reads no comments and no deleted cells, so that no anchor shows a balloon.
-        if !self.comment_markup.shows_a_balloon() {
+        let balloons = self.context.markup_mode.prints_balloons();
+        if !balloons || !self.comment_markup.shows_a_balloon() {
             if self.comment_markup.fills.is_empty() {
                 return;
             }
@@ -829,7 +830,7 @@ impl Layout<'_> {
         let sizes = round::RoundSizes::of(t);
         let mut items = Vec::new();
         let left = right + round.left;
-        let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
+        let draw_connectors = self.context.markup_mode.prints_balloons();
         let column = balloon_column(section, (left, round.text_width));
         let room = stack::Room {
             top: section.top,

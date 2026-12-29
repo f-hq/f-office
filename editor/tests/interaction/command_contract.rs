@@ -284,6 +284,10 @@ fn prepare_for_command_on_view(
         Command::Editor(E::SetEditingMode(EditingMode::Editing)) => {
             dispatch(E::SetEditingMode(EditingMode::Suggesting), cx);
         }
+        Command::Editor(E::ToggleReviewPanel) => {
+            let (text, date) = ("A note".to_owned(), None);
+            dispatch(E::AddComment { text, date }, cx);
+        }
         _ => {}
     }
 }

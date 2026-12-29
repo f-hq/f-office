@@ -559,6 +559,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::ToggleWordCountPill => {
                 view.show_word_count_pill = !view.show_word_count_pill;
             }
+            EditorCommand::SetReviewPanel(mode) => view.review_panel = mode,
             EditorCommand::SetZoom(zoom) => view.zoom = zoom,
             EditorCommand::SetTheme(theme) => view.theme = theme,
             EditorCommand::SetMeasurementUnit(unit) => view.unit = unit,

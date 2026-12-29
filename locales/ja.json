@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "書式なしで貼り付け",
   "editor.cmd.removeSpaceAfter": "段落後のスペースを削除",
   "editor.cmd.removeSpaceBefore": "段落前のスペースを削除",
+  "editor.cmd.reviewPanel": "コメントと提案",
   "editor.cmd.saveNow": "今すぐ保存",
   "editor.cmd.searchMenus": "メニューを検索",
   "editor.cmd.showMenus": "メニューを表示",

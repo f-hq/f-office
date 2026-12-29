@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "Paste without formatting",
   "editor.cmd.removeSpaceAfter": "Remove space after paragraph",
   "editor.cmd.removeSpaceBefore": "Remove space before paragraph",
+  "editor.cmd.reviewPanel": "Comments and suggestions",
   "editor.cmd.saveNow": "Save now",
   "editor.cmd.searchMenus": "Search the menus",
   "editor.cmd.showMenus": "Show the menus",

@@ -113,6 +113,8 @@ pub enum Icon {
     Suggest,
     /// An eye: Viewing.
     Eye,
+    /// A speech bubble with lines of text: the review panel.
+    Comments,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -720,6 +722,18 @@ const SUGGEST: &[Shape] = &[
     ]),
 ];
 
+const COMMENTS: &[Shape] = &[
+    round(&[
+        M(4.0, 4.0),
+        L(20.0, 4.0),
+        L(20.0, 16.0),
+        L(8.0, 16.0),
+        L(4.0, 20.0),
+        Z,
+    ]),
+    round(&[M(8.0, 8.5), L(16.0, 8.5), M(8.0, 12.0), L(13.0, 12.0)]),
+];
+
 const EYE: &[Shape] = &[round(&[
     M(2.0, 12.0),
     C(4.5, 7.0, 8.0, 5.0, 12.0, 5.0),
@@ -766,7 +780,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 48] = [
+    pub const ALL: [Icon; 49] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -815,6 +829,7 @@ impl Icon {
         Icon::Person,
         Icon::Suggest,
         Icon::Eye,
+        Icon::Comments,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -867,6 +882,7 @@ impl Icon {
             Icon::Person => PERSON,
             Icon::Suggest => SUGGEST,
             Icon::Eye => EYE,
+            Icon::Comments => COMMENTS,
         }
     }
 

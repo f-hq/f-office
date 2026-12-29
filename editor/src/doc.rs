@@ -1608,13 +1608,14 @@ pub(crate) fn lay_out_file(docx: &[u8], fonts: &FontDb) -> Result<Document> {
 }
 
 /// The options with which the editor lays out a document that it edits: the target's defaults,
-/// with every tracked change and comment drawn as Word's All Markup view draws them, so that the
-/// person sees each suggestion, a deleted text too, as they make it. A whole-file layout for a
-/// PDF or a print keeps the target's own markup.
+/// with every tracked change drawn in the text and the open comments highlighted, so that the
+/// person sees each suggestion, a deleted text too, as they make it. The review panel shows the
+/// comments and the changes on its cards, so the pages keep their size and draw no balloons. A
+/// whole-file layout for a PDF or a print keeps the target's own markup.
 #[must_use]
 pub fn editing_options() -> Options {
     let mut options = Options::default();
-    options.markup_mode = MarkupMode::AllMarkup;
+    options.markup_mode = MarkupMode::InlineMarkup;
     options
 }
 

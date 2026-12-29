@@ -281,6 +281,7 @@
   "editor.cmd.pasteWithoutFormatting": "서식 없이 붙여넣기",
   "editor.cmd.removeSpaceAfter": "단락 뒤 간격 제거",
   "editor.cmd.removeSpaceBefore": "단락 앞 간격 제거",
+  "editor.cmd.reviewPanel": "댓글 및 제안",
   "editor.cmd.saveNow": "지금 저장",
   "editor.cmd.searchMenus": "메뉴 검색",
   "editor.cmd.showMenus": "메뉴 표시",

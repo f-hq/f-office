@@ -82,6 +82,8 @@ pub struct Comment {
     /// Whether Word shows no balloon for the comment: a mark of its range lies outside a
     /// paragraph, or it replies to such a comment. It still takes its number.
     pub hidden: bool,
+    /// Whether the comment's thread is resolved (`w15:done` of the comment that starts it).
+    pub resolved: bool,
 }
 
 /// The comments of a document by ID.
@@ -119,6 +121,7 @@ impl Comments {
                 para_id,
                 parent: None,
                 hidden: false,
+                resolved: false,
             };
             by_id.insert(id.to_owned(), comment);
         }
@@ -128,16 +131,23 @@ impl Comments {
         }
     }
 
-    /// Links replies to the comments that they answer, from the part that names each comment's
-    /// last paragraph and its parent's (`w15:commentsEx`).
-    pub fn link_replies(&mut self, parents: &HashMap<String, String>) {
+    /// Links replies to the comments that they answer and marks the comments of the resolved
+    /// threads, from the entries of the part that names each comment's last paragraph and its
+    /// parent's (`w15:commentsEx`).
+    pub fn link_threads(&mut self, entries: &HashMap<String, CommentExEntry>) {
         let ids: HashMap<String, String> = self
             .by_id
             .iter()
             .filter_map(|(id, c)| c.para_id.clone().map(|p| (p, id.clone())))
             .collect();
         for comment in self.by_id.values_mut() {
-            let parent = comment.para_id.as_ref().and_then(|p| parents.get(p));
+            let entry = comment.para_id.as_ref().and_then(|p| entries.get(p));
+            let parent = entry.and_then(|entry| entry.parent_para_id.as_ref());
+            // A thread's state is that of the comment that starts it.
+            comment.resolved = parent
+                .and_then(|p| entries.get(p))
+                .or(entry)
+                .is_some_and(|start| start.resolved);
             comment.parent = parent.and_then(|p| ids.get(p)).cloned();
         }
     }
@@ -238,15 +248,6 @@ pub fn read_extended(doc: &Document, root: NodeId) -> HashMap<String, CommentExE
                 },
             ))
         })
-        .collect()
-}
-
-/// Reads the part that links replies (`w15:commentsEx`): the parent paragraph ID of each
-/// comment's last paragraph ID.
-pub fn read_parents(doc: &Document, root: NodeId) -> HashMap<String, String> {
-    read_extended(doc, root)
-        .into_iter()
-        .filter_map(|(id, entry)| entry.parent_para_id.map(|parent| (id, parent)))
         .collect()
 }
 
@@ -551,7 +552,7 @@ pub(crate) fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use super::{Comments, collect, read_parents};
+    use super::{Comments, collect, read_extended};
     use crate::ns;
     use crate::parts::PartTrees;
     use crate::reader::PartReader;
@@ -607,9 +608,16 @@ mod tests {
         let mut comments = Comments::read(&mut PartReader::new(&doc), doc.root().unwrap());
         let ex = r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="A1" w15:done="0"/><w15:commentEx w15:paraId="B1" w15:paraIdParent="A1"/></w15:commentsEx>"#;
         let ex = parse(ex);
-        comments.link_replies(&read_parents(&ex, ex.root().unwrap()));
+        comments.link_threads(&read_extended(&ex, ex.root().unwrap()));
         assert_eq!(comments.by_id["1"].parent.as_deref(), Some("0"));
         assert_eq!(comments.by_id["0"].parent, None);
+        assert!(!comments.by_id["0"].resolved && !comments.by_id["1"].resolved);
+        // The state of the thread is that of the comment that starts it.
+        let done = parse(
+            r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="A1" w15:done="1"/><w15:commentEx w15:paraId="B1" w15:paraIdParent="A1" w15:done="0"/></w15:commentsEx>"#,
+        );
+        comments.link_threads(&read_extended(&done, done.root().unwrap()));
+        assert!(comments.by_id["0"].resolved && comments.by_id["1"].resolved);
         // A mark outside a paragraph hides the comment and its reply.
         comments.hide(&["0".to_owned()].into_iter().collect());
         assert!(comments.by_id["0"].hidden && comments.by_id["1"].hidden);

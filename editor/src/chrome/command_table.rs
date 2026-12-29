@@ -360,6 +360,7 @@ pub fn localized_command_label(
             E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
             E::SetEditingMode(mode) => mode_label_for(*mode, cx),
             E::OpenCommentDraft => t(cx, MessageKey::EditorCmdComment),
+            E::ToggleReviewPanel => t(cx, MessageKey::EditorCmdReviewPanel),
             _ => canonical.clone(),
         },
     }
@@ -721,6 +722,13 @@ fn build_rows() -> Vec<CommandRow> {
     }
     r.at(View, &[], 0, 0);
     r.editor("showRuler", E::ToggleRuler, "Show ruler", &[]);
+    // Google Docs' key for its panel of all the comments.
+    r.editor(
+        "reviewPanel",
+        E::ToggleReviewPanel,
+        "Comments and suggestions",
+        &["secondary-alt-shift-a"],
+    );
     r.at(View, &["Zoom"], 1, 0);
     r.editor(
         "zoomIn",

@@ -323,3 +323,99 @@ fn raises_pixel_bars_with_the_line_s_tallest_run_outside_the_range() {
         );
     }
 }
+
+/// The pages of a document with a comment whose thread is resolved as `resolved` says, a deleted
+/// word and a change of formatting, in the markup mode `mode`.
+fn marked_up(mode: crate::revisions::MarkupMode, resolved: bool) -> crate::LaidOut {
+    let body = format!(
+        r#"<w:p><w:commentRangeStart w:id="1"/>{}<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:del w:id="2" w:author="Ann"><w:r><w:delText>gone</w:delText></w:r></w:del><w:r><w:rPr><w:b/><w:rPrChange w:id="3" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:t>bold</w:t></w:r></w:p>{SECTION}"#,
+        run("aaa ")
+    );
+    let comments = r#"<w:comment w:id="1" w:author="Ann"><w:p xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:paraId="A1"><w:r><w:t>note</w:t></w:r></w:p></w:comment>"#;
+    let done = u8::from(resolved);
+    let extended = format!(
+        r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="A1" w15:done="{done}"/></w15:commentsEx>"#
+    );
+    let bytes = crate::testing::docx(&body)
+        .word_part(
+            "rIdComments",
+            "comments",
+            "comments.xml",
+            "comments",
+            comments,
+        )
+        .relationship(
+            "word/document.xml",
+            "rIdExtended",
+            "http://schemas.microsoft.com/office/2011/relationships/commentsExtended",
+            "commentsExtended.xml",
+        )
+        .part("word/commentsExtended.xml", extended)
+        .zip()
+        .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        markup_mode: mode,
+        ..crate::Options::base()
+    };
+    crate::layout_with_fonts(
+        &package,
+        (&crate::layout::testing::Fake, &crate::ArtPictures::new()),
+        &options,
+    )
+    .unwrap()
+    .value
+}
+
+/// The filled boxes of the first page.
+fn rects(laid: &crate::LaidOut) -> Vec<Rect> {
+    let items = laid.list.pages()[0].items().iter();
+    items
+        .filter_map(|item| match item {
+            Item::Rect(rect) => Some(rect.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the first page has the gray markup area and its lines are scaled to make room for it.
+fn markup_area(laid: &crate::LaidOut) -> (bool, bool) {
+    let gray = rects(laid)
+        .iter()
+        .any(|rect| rect.color == super::super::GRAY);
+    let scaled = laid.lines.iter().any(|line| line.markup_scale.is_some());
+    (gray, scaled)
+}
+
+/// Whether the deleted word shows on the page, where its revision then has a box.
+fn shows_the_deletion(laid: &crate::LaidOut) -> bool {
+    laid.revisions
+        .iter()
+        .any(|revision| revision.text == "gone" && !revision.boxes.is_empty())
+}
+
+/// The inline mode shows the deleted text as all markup does, on a page of its own size with
+/// nothing beside it. All markup prints Word's area with the balloons, also of a resolved comment.
+#[test]
+fn the_inline_mode_shows_the_changes_without_the_markup_area() {
+    use crate::revisions::MarkupMode::{AllMarkup, InlineMarkup, NoMarkup};
+    for resolved in [false, true] {
+        let balloons = marked_up(AllMarkup, resolved);
+        let inline = marked_up(InlineMarkup, resolved);
+        assert_eq!(markup_area(&balloons), (true, true), "{resolved}");
+        assert_eq!(markup_area(&inline), (false, false), "{resolved}");
+        assert!(shows_the_deletion(&balloons) && shows_the_deletion(&inline));
+    }
+    let left = |mode| marked_up(mode, false).lines[0].text.left;
+    assert_eq!(left(InlineMarkup), left(NoMarkup), "the page's own margin");
+}
+
+/// The inline mode highlights a comment until its thread is resolved, and all markup prints the
+/// range of a resolved comment as that of an open one.
+#[test]
+fn the_inline_mode_highlights_the_open_comments_alone() {
+    use crate::revisions::MarkupMode::{AllMarkup, InlineMarkup};
+    let count = |mode, resolved| rects(&marked_up(mode, resolved)).len();
+    assert_eq!(count(InlineMarkup, false), count(InlineMarkup, true) + 1);
+    assert_eq!(count(AllMarkup, false), count(AllMarkup, true));
+}
