@@ -182,7 +182,16 @@ Antigravity, Cline, Cursor, Roo Code, VS Code, Windsurf, Zed, and other JSON-con
 
 ### Chat apps
 
-In ChatGPT, Claude, Grok, Open WebUI, or any chat app that supports custom connectors:
+**Claude (web and desktop)**
+
+F-Office is listed in the Claude Connectors Directory:
+
+1. Open [F-Office in the Claude Directory](https://claude.ai/directory/f-office) (or search for **F-Office** under **Customize → Connectors** in Claude).
+2. Click **Connect**, sign in to your F-Office account, and click **Allow**.
+
+**ChatGPT, Grok, Open WebUI, and other chat apps**
+
+In any chat app that supports custom connectors:
 
 1. Open **Settings → Connectors** (or **MCP Servers**) and add a custom connector.
 2. Paste `https://f-office.org/mcp` as the server URL.
