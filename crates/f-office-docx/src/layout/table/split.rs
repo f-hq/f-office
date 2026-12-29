@@ -23,12 +23,13 @@ use super::part_records::PartRecords;
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{CellFloor, Shape, Slot, align, move_items, move_items_by};
+use crate::body::Block;
 use crate::grid::Device;
-use crate::layout::decisions::CantSplitPage;
+use crate::layout::decisions::{CantSplitPage, ClipOpening};
 use crate::layout::line::height::{LineBox, twips_rest};
 use crate::layout::notes::PageNotes;
 use crate::layout::page_items::{FillsEntry, PageItems};
-use crate::layout::{CellRests, FirstItem, Layout, PlacedLine, RowRests, decisions};
+use crate::layout::{CellPlace, CellRests, FirstItem, Layout, PlacedLine, RowRests, decisions};
 use crate::lines::{Line, NoteNumber};
 
 /// The limit of a part that has none, as on the pages after a row with merged cells splits.
@@ -164,6 +165,44 @@ struct Stop {
     rests: (Option<i64>, i64),
     /// The number of items on this page then.
     items: usize,
+    /// The entry among the page's items where the cell's clip opens on this page, when the
+    /// part there opens with the rows of a nested table of the cell ([`PartOpening`]).
+    opens: Option<usize>,
+}
+
+/// Where the clip of a cell of a row that splits opens in the part being filled, on a target
+/// whose clip of a cell opens after the nested tables before the cell's first paragraph: the
+/// rows of a nested table of the cell that open a part lie outside the cell's clip, up to the
+/// cell's first paragraph in the part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PartOpening {
+    /// At the part's start, where the part opens with the cell's own text, or where the
+    /// target's clip opens at the cell's first block.
+    Start,
+    /// After the rows of a nested table of the cell that open the part: at the entry where the
+    /// cell's first paragraph in the part starts, once one does, else at the part's end.
+    AfterTable(Option<usize>),
+}
+
+impl PartOpening {
+    /// The entry among `items`, the entries of the part, where the cell's clip opens, when it
+    /// opens after the part's start.
+    fn entry(self, items: &PageItems) -> Option<usize> {
+        match self {
+            Self::Start => None,
+            Self::AfterTable(at) => Some(at.unwrap_or_else(|| items.len())),
+        }
+    }
+
+    /// The count of the items before the place where the cell's clip opens among the items of
+    /// the part that `items` hold, once they are flattened ([`PageItems::into_items`]): the
+    /// page fills first, and then the items of the entries before that place.
+    fn items_before(self, items: &PageItems) -> usize {
+        self.entry(items).map_or(0, |at| {
+            let entries = items.flat_range(0..at).map_or(0, |range| range.end);
+            items.page_fills_len() + entries
+        })
+    }
 }
 
 /// A cell of a row that splits, laid out over the pages that it needs: its part on this page
@@ -214,10 +253,23 @@ pub(in crate::layout) struct Fragment {
     fn_split_bottom: Option<(usize, Length)>,
     /// Highest line bottom per part step among lines that committed a footnote on that part.
     fn_note_floors: Vec<(usize, Length)>,
+    /// The cell whose content the fragment holds, on a target whose clip of a cell opens after
+    /// the nested tables before the cell's first paragraph: its own paragraphs open its clip in
+    /// a part that the rows of a nested table open.
+    lead: Option<CellPlace>,
+    /// Where the cell's clip opens in the part being filled.
+    opening: PartOpening,
 }
 
 impl Fragment {
-    fn new(limits: PartLimits) -> Self {
+    /// The fragment of a cell whose parts end and start at `limits`. On a target whose clip of
+    /// a cell opens after the nested tables before the cell's first paragraph, `lead` names the
+    /// cell and whether its first block is a nested table, which opens its first part.
+    fn new(limits: PartLimits, lead: Option<(CellPlace, bool)>) -> Self {
+        let opening = match lead {
+            Some((_, true)) => PartOpening::AfterTable(None),
+            _ => PartOpening::Start,
+        };
         Self {
             limits,
             stop: None,
@@ -233,6 +285,27 @@ impl Fragment {
             fn_overflow: None,
             fn_split_bottom: None,
             fn_note_floors: Vec::new(),
+            lead: lead.map(|(place, _)| place),
+            opening,
+        }
+    }
+
+    /// Starts the part after the one that ended, which opens with the rows of a nested table of
+    /// the cell where `in_table` holds, and else with the cell's own text.
+    const fn open_part(&mut self, in_table: bool) {
+        self.opening = if in_table && self.lead.is_some() {
+            PartOpening::AfterTable(None)
+        } else {
+            PartOpening::Start
+        };
+    }
+
+    /// Notes that the cell `place` starts a paragraph at the entry `at`: the clip of the cell's
+    /// part being filled opens there, when the part opened with the rows of a nested table and
+    /// `place` is the fragment's own cell.
+    fn note_text(&mut self, place: CellPlace, at: usize) {
+        if self.lead == Some(place) && self.opening == PartOpening::AfterTable(None) {
+            self.opening = PartOpening::AfterTable(Some(at));
         }
     }
 
@@ -306,6 +379,7 @@ impl Fragment {
             y,
             rests,
             items: items.count(),
+            opens: self.opening.entry(items),
         });
         std::mem::swap(items, &mut self.page_items);
         self.page_notes = notes;
@@ -324,8 +398,10 @@ impl Fragment {
         records: usize,
     ) {
         let records = self.take_part_records(records);
+        let opens = self.opening.items_before(items);
         self.parts.push(Part {
             items: std::mem::take(items).into_items(),
+            opens,
             records,
             bottom: y,
             notes,
@@ -386,11 +462,13 @@ enum PartEnd {
     RowEnd,
 }
 
-/// A part of a cell on a later page: its items, the records of its lines, its bottom, the
+/// A part of a cell on a later page: its items, the count of those before the place where the
+/// cell's clip opens in it ([`PartOpening`]), the records of its lines, its bottom, the
 /// footnotes referenced in it, and the rests at its bottom where they are known.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Part {
     pub(super) items: Vec<Item>,
+    pub(super) opens: usize,
     pub(super) records: PartRecords,
     pub(super) bottom: Length,
     pub(super) notes: PageNotes,
@@ -414,6 +492,12 @@ pub(super) struct SplitCell {
     /// For a cell with content of its own: its item range and bottom on this page, used to
     /// apply vertical alignment (`w:vAlign`) within the row's part on this page.
     pub(super) page_part: Option<(Range<usize>, Length)>,
+    /// The entry among the items on this page where the cell's clip opens there, when the
+    /// rows of a nested table of the cell open its part there ([`PartOpening`]).
+    pub(super) page_opens: Option<usize>,
+    /// The count of the items of the cell's part on the next page before the place where the
+    /// cell's clip opens there.
+    pub(super) next_opens: usize,
     /// Footnotes referenced by the cell's part on the next page.
     pub(super) next_notes: PageNotes,
     /// The parts of the cell for the pages after the next one, when the cell needs more than
@@ -439,8 +523,15 @@ struct SplitParts {
 }
 
 /// A part of a row that splits on a page after the first: its top, its end, the fills entry
-/// before each cell's part, and the rests at its end where they are known.
-type RowPart = (Length, Length, Vec<Option<FillsEntry>>, Option<RowRests>);
+/// before each cell's part, the rests at its end where they are known, and the entries of each
+/// cell's content in the part.
+type RowPart = (
+    Length,
+    Length,
+    Vec<Option<FillsEntry>>,
+    Option<RowRests>,
+    Vec<Option<Range<usize>>>,
+);
 
 /// What lies above the parts of a row that splits on the pages after its first one, counted
 /// from the part on its first page: the header rows that repeat there, from a part on, and the
@@ -501,6 +592,34 @@ impl LaterEdges {
 /// cells `cells`.
 fn later_part_count(cells: &[SplitCell]) -> usize {
     cells.iter().map(|c| c.later.len()).max().unwrap_or(0)
+}
+
+/// The entries of each cell's content in the part of a row that splits on its first page, from
+/// the place where the cell's clip opens there.
+fn page_part_content(cells: &[SplitCell]) -> Vec<Option<Range<usize>>> {
+    (cells.iter())
+        .map(|cell| {
+            let (items, _) = cell.page_part.clone()?;
+            let opens = cell
+                .page_opens
+                .map_or(0, |at| at.saturating_sub(items.start));
+            Some(clipped_from(items, opens))
+        })
+        .collect()
+}
+
+/// The entries `items` of a cell's content in a part of a row that splits, from the place where
+/// the cell's clip opens there, `opens` entries after their start.
+fn clipped_from(items: Range<usize>, opens: usize) -> Range<usize> {
+    (items.start + opens).min(items.end)..items.end
+}
+
+/// The entries of each cell's content in the part of a row that splits on the next page, as
+/// `placed` holds them, from the place where the cell's clip opens there.
+fn next_part_content(placed: &[Placed], cells: &[SplitCell]) -> Vec<Option<Range<usize>>> {
+    (placed.iter().zip(cells))
+        .map(|((_, items), cell)| Some(clipped_from(items.clone(), cell.next_opens)))
+        .collect()
 }
 
 /// Output of a single `split_cells_with_fn_caps` pass before committing its trial.
@@ -590,6 +709,11 @@ impl Layout<'_> {
             self.part_outline(shape, (index, slots), (top, end), foot, OutlinePart::Head);
             let foot_slots = shape.foot_part_slots(index, Above::Row, Cow::Borrowed(slots));
             self.part_borders(&foot_slots, ((row_top, end), true), &merges.lines, part);
+            // Each cell cuts what its part on this page draws, down to the line at the foot, on
+            // a target that does.
+            let rows = (row_top, top + Shape::top_part(slots), end);
+            let content = page_part_content(&cells);
+            self.clip_row_part((shape, index), (&foot_slots, &content), rows, true);
             // The lines that go on lie on this page until their part is placed.
             self.fill_part(
                 slots,
@@ -609,7 +733,7 @@ impl Layout<'_> {
         ) else {
             return true;
         };
-        let (top, end, fills, rests) = {
+        let (top, end, fills, rests, content) = {
             let here = shape.part_slots(index, above);
             let slots = &*here;
             self.carry_region_records(merges, slots, next, dx);
@@ -628,7 +752,7 @@ impl Layout<'_> {
             let rests =
                 part_end_rests(ends, end).filter(|_| slots.iter().all(|s| s.gaps.is_none()));
             merges.open = next_regions(merges, (slots, &cells, &placed), next);
-            (top, end, fills, rests)
+            (top, end, fills, rests, next_part_content(&placed, &cells))
         };
         // The part of the row on the next page has the row's minimum height again.
         let step = later_part_count(&cells) + 1;
@@ -637,7 +761,7 @@ impl Layout<'_> {
             (index, edges),
             (start_left, mark.lines),
             (&mut cells, merges),
-            (top, end, fills, rests),
+            (top, end, fills, rests, content),
         );
         self.finish_split_row(shape, (index, edges, step), last, (mark.lines, merges));
         self.keep_left_out_room(merges, edges, (step, headers));
@@ -921,7 +1045,7 @@ impl Layout<'_> {
         &mut self,
         shape: &Shape,
         (index, edges, step): (usize, LaterEdges, usize),
-        (top, end, fills, rests): RowPart,
+        (top, end, fills, rests, content): RowPart,
         (from, merges): (usize, &mut Merges),
     ) {
         let end = end.max(top + Self::minimum(shape, index));
@@ -944,6 +1068,10 @@ impl Layout<'_> {
         if let Some(lines) = self.part_borders(&next_slots, span, &[], &shape.grid.table.part) {
             merges.lines = lines;
         }
+        // Each cell cuts what its last part draws, as in a row that does not split, on a
+        // target that does.
+        let rows = (span.0.0, top + Shape::top_part(&next_slots), end);
+        self.clip_row_part((shape, index), (&next_slots, &content), rows, false);
         self.fill_part(
             &next_slots,
             (&fills, &[]),
@@ -1410,7 +1538,7 @@ impl Layout<'_> {
         (index, edges): (usize, LaterEdges),
         (start_left, from): (Length, usize),
         (cells, merges): (&mut [SplitCell], &mut Merges),
-        (mut top, mut end, mut fills, mut rests): RowPart,
+        (mut top, mut end, mut fills, mut rests, mut content): RowPart,
     ) -> RowPart {
         let parts = later_part_count(cells);
         for part in 0..parts {
@@ -1426,6 +1554,10 @@ impl Layout<'_> {
                     shape.foot_part_slots(index, later_above.unwrap_or_default(), slots.clone());
                 self.table_twips.row_end = rests;
                 self.part_borders(&foot_slots, span, &[], &shape.grid.table.part);
+                // Each cell cuts what its part on this page draws, down to the line at the
+                // foot, on a target that does.
+                let rows = (span.0.0, top + Shape::top_part(&slots), end);
+                self.clip_row_part((shape, index), (&foot_slots, &content), rows, true);
                 // The records of the parts not yet placed keep the page of the part before.
                 let placed = |record: usize, _: &PlacedLine| {
                     !cells.iter().any(|cell| {
@@ -1447,6 +1579,7 @@ impl Layout<'_> {
             let slots = Self::next_page_slots(shape, index, edges.above(part + 2));
             let next = top + Shape::top_part(&slots);
             let mut ends = Vec::with_capacity(slots.len());
+            content.clear();
             for (slot, cell) in slots.iter().zip(cells.iter_mut()) {
                 fills.push(self.part_fills());
                 // A region that goes on below the row takes its part on this page: a fills
@@ -1455,7 +1588,9 @@ impl Layout<'_> {
                 let entry = region.map(|_| self.items.open_fills());
                 let start = self.items.len();
                 let holds = cell.later.get(part).is_some();
+                let opens = cell.later.get(part).map_or(0, |later| later.opens);
                 let (bottom, own) = self.later_part(cell, part, top, dx);
+                content.push(Some(clipped_from(start..self.items.len(), opens)));
                 ends.push((bottom, own));
                 if let Some(open) = region.and_then(|at| merges.open.get_mut(at)) {
                     let bottom = if holds { bottom } else { next };
@@ -1469,7 +1604,7 @@ impl Layout<'_> {
             rests = part_end_rests(ends.into_iter(), end)
                 .filter(|_| slots.iter().all(|s| s.gaps.is_none()));
         }
-        (top, end, fills, rests)
+        (top, end, fills, rests, content)
     }
 
     /// Merges the carried next-page footnotes of `cells` into the current page's notes.
@@ -1496,6 +1631,7 @@ impl Layout<'_> {
             bottom,
             notes,
             rests,
+            ..
         }) = cell.later.get_mut(part)
         else {
             return (top, None);
@@ -1645,6 +1781,8 @@ impl Layout<'_> {
                     keeps: fragment.kept > 0 || stop.items.saturating_sub(fragment.drawn) > drawn,
                     continues: true,
                     page_part: Some((first..self.items.len(), end)),
+                    page_opens: stop.opens,
+                    next_opens: next_part.opens,
                     next_notes: next_part.notes,
                     later: parts.collect(),
                     next_records: next_part.records,
@@ -1661,6 +1799,8 @@ impl Layout<'_> {
                 keeps: true,
                 continues: false,
                 page_part: Some((first..self.items.len(), bottom)),
+                page_opens: None,
+                next_opens: 0,
                 next_notes: PageNotes::default(),
                 later: Vec::new(),
                 next_records: PartRecords::default(),
@@ -1784,20 +1924,22 @@ impl Layout<'_> {
         limits: PartLimits,
         moved_on: bool,
     ) -> (super::rows::CellBottom, Fragment) {
-        self.fragment = Some(Fragment::new(limits));
+        // On a target whose clip of a cell opens after the nested tables before the cell's first
+        // paragraph, a nested table that the cell starts with opens its first part.
+        let lead = (slot.clip_opening == ClipOpening::AfterLead).then(|| {
+            let led = matches!(
+                self.cell_shown_blocks(slot.cell).first(),
+                Some(Block::Table(_))
+            );
+            (self.cell_place(slot), led)
+        });
+        self.fragment = Some(Fragment::new(limits, lead));
         // A cell that shows nothing leaves no rests of its own.
         self.table_twips.cell = CellRests::default();
         let bottom = self.content(slot, top, moved_on);
         let Some(mut fragment) = self.fragment.take() else {
-            return (
-                bottom,
-                Fragment::new(PartLimits::fixed(
-                    Length::ZERO,
-                    Length::ZERO,
-                    NO_LIMIT,
-                    Length::ZERO,
-                )),
-            );
+            let limits = PartLimits::fixed(Length::ZERO, Length::ZERO, NO_LIMIT, Length::ZERO);
+            return (bottom, Fragment::new(limits, None));
         };
         if fragment.stop.is_some() {
             for part in &mut fragment.parts {
@@ -1812,8 +1954,10 @@ impl Layout<'_> {
                 std::mem::take(&mut fragment.page_notes),
             );
             let records = fragment.take_part_records(self.output.placed.len());
+            let opens = fragment.opening.items_before(&items);
             fragment.parts.push(Part {
                 items: items.into_items(),
+                opens,
                 records,
                 bottom: bottom.row,
                 notes,
@@ -1864,6 +2008,16 @@ impl Layout<'_> {
         match under_fill {
             Some(entry) => self.items.put_fills(entry, items),
             None => self.items.push_drawing(items, front),
+        }
+    }
+
+    /// Notes that the cell being laid out starts a paragraph of its own at the end of the
+    /// items: in the part being filled of a cell of a row that splits, which the rows of a
+    /// nested table of the cell opened, the cell's clip opens there.
+    pub(super) fn note_cell_text(&mut self) {
+        let at = self.items.len();
+        if let (Some(fragment), Some(place)) = (self.fragment.as_mut(), self.cell_place) {
+            fragment.note_text(place, at);
         }
     }
 
@@ -1987,6 +2141,8 @@ impl Layout<'_> {
         let next_top = self.fragment_top_at(limits, step + 1);
         if let Some(mut fragment) = self.fragment.take() {
             self.finish_fragment_part(&mut fragment);
+            // A line of the cell's own text opens the next part.
+            fragment.open_part(false);
             self.fragment = Some(fragment);
         }
         self.move_to_part(next_top, before, limits, step + 1);
@@ -2001,6 +2157,8 @@ impl Layout<'_> {
         let next_step = holder.step() + 1;
         let next_top = self.fragment_top_at(&limits, next_step);
         self.finish_fragment_part(holder);
+        // A row of the table in the cell opens the next part.
+        holder.open_part(true);
         self.move_to_part(next_top, Length::ZERO, &limits, next_step);
     }
 
@@ -2354,6 +2512,8 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
             keeps: true,
             continues: false,
             page_part: None,
+            page_opens: None,
+            next_opens: 0,
             next_notes: PageNotes::default(),
             later: Vec::new(),
             next_records: PartRecords::default(),
@@ -2394,6 +2554,8 @@ pub(super) fn carried_cell(
         keeps: true,
         continues: true,
         page_part: None,
+        page_opens: None,
+        next_opens: 0,
         next_notes: part.notes.clone(),
         later,
         next_records: part.records.clone(),

@@ -2190,6 +2190,7 @@ impl BodyObserver for FirstParagraph {
         first: usize,
     ) -> ParagraphChunkState {
         self.0.get_or_insert(layout.items.len());
+        layout.note_cell_text();
         layout.begin_paragraph_chunk(group, first)
     }
 }

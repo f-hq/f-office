@@ -143,6 +143,58 @@ fn a_cut_cell_with_margins_keeps_its_clip_to_its_text_area() {
     assert!(c > bottom);
 }
 
+/// A table without lines of one column of 2880 twips below one line of filler, whose one row
+/// has no set height and whose cell holds three lines that start 1200 twips left of its text,
+/// on a target that cuts each cell. A line is 200 twips, 83 1/3 dots, so the row runs from 1640
+/// twips down to 2240 twips, and both lie a third of a dot past a whole dot.
+fn row_without_lines() -> DisplayList {
+    let body = filler(1) + &table("", &[2880], &[("", &[&past(3)])]);
+    let (device, quirks) = on_base_with(|p| {
+        p.with_variant(CellClip::InsideLines)
+            .with_variant(TableLines::RoundsStarts)
+    });
+    pass_with(
+        &body,
+        ("", None),
+        None,
+        Numbering::default(),
+        (device, quirks),
+    )
+    .list
+}
+
+/// The top and the bottom of the points of a group's clip, in layout units.
+fn clip_top_and_bottom(group: &Group) -> (i64, i64) {
+    let downs: Vec<i64> = group
+        .clip
+        .iter()
+        .flat_map(|clip| &clip.commands)
+        .filter_map(|command| match command {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(p.y.units()),
+            _ => None,
+        })
+        .collect();
+    (
+        downs.iter().copied().min().unwrap(),
+        downs.iter().copied().max().unwrap(),
+    )
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_puts_the_top_and_the_bottom_of_a_clip_without_lines_on_the_device_grid()
+ {
+    let list = row_without_lines();
+    let groups = clipped_groups(&list);
+    assert_eq!(groups.len(), 1);
+    let (top, bottom) = clip_top_and_bottom(groups[0]);
+    let twips = |twips| f_office_units::Length::from_twips(twips).unwrap().units();
+    // The row's top and bottom, each on the nearest dot of the device.
+    for (edge, row) in [(top, twips(1640)), (bottom, twips(2240))] {
+        assert_eq!(edge % DOT, 0);
+        assert!((edge - row).abs() <= DOT / 2);
+    }
+}
+
 /// A table of three columns of 2000 twips with lines on every side and inside, below 58 lines
 /// of filler, whose rows of an exact 400 twips do not split. The middle column's cell merges
 /// over rows 2 to 5, and its six lines start 1200 twips left of its text. A page holds 64 lines
@@ -150,9 +202,6 @@ fn a_cut_cell_with_margins_keeps_its_clip_to_its_text_area() {
 /// start the next page, where the merged cell carries the lines that its part on the first
 /// page does not hold.
 fn split_merged_cell(clip: CellClip) -> DisplayList {
-    let lines = ["top", "left", "bottom", "right", "insideH", "insideV"]
-        .map(|name| format!("<w:{name} {SINGLE}/>"))
-        .concat();
     let past: String = "abcdef"
         .chars()
         .map(|ch| marked(r#"<w:ind w:left="-1200"/>"#, &ch.to_string()))
@@ -168,6 +217,17 @@ fn split_merged_cell(clip: CellClip) -> DisplayList {
         (row, &[empty, on, empty]),
         (row, &[empty, on, empty]),
     ];
+    lined_table(clip, rows)
+}
+
+/// The layout, on a target that cuts cells as `clip` says, of a table of three columns of 2000
+/// twips with single lines on every side and inside and the rows `rows`, below 58 lines of
+/// filler. A page holds 64 lines of 200 twips, so the table starts 1360 twips above the foot of
+/// the first page.
+fn lined_table(clip: CellClip, rows: &[(&str, &[&str])]) -> DisplayList {
+    let lines = ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .map(|name| format!("<w:{name} {SINGLE}/>"))
+        .concat();
     let body = filler(58)
         + &table(
             &format!("<w:tblBorders>{lines}</w:tblBorders>"),
@@ -184,6 +244,37 @@ fn split_merged_cell(clip: CellClip) -> DisplayList {
         (device, quirks),
     )
     .list
+}
+
+/// `lines` paragraphs of `a`, each starting 1200 twips left of its cell's text.
+fn past(lines: usize) -> String {
+    (0..lines)
+        .map(|_| marked(r#"<w:ind w:left="-1200"/>"#, "a"))
+        .collect()
+}
+
+/// A table as [`lined_table`] makes it, whose first and last rows have an exact height of 400
+/// twips and do not split. The middle cell of the row between them holds `middle`; the row has
+/// no set height, so when `middle` is tall it splits at the foot of the first page and goes on
+/// on the pages after it.
+fn split_row(clip: CellClip, middle: &str) -> DisplayList {
+    let empty = "<w:p/>";
+    let row = r#"<w:cantSplit/><w:trHeight w:val="400" w:hRule="exact"/>"#;
+    let rows: &[(&str, &[&str])] = &[
+        (row, &[empty, empty, empty]),
+        ("", &[empty, middle, empty]),
+        (row, &[empty, empty, empty]),
+    ];
+    lined_table(clip, rows)
+}
+
+/// The lines across page `page` of `list`, as their tops and heights, from top to bottom, each
+/// once.
+fn sorted_across(list: &DisplayList, page: usize) -> Vec<(i64, i64)> {
+    let mut across = across_lines(list, page);
+    across.sort_unstable();
+    across.dedup();
+    across
 }
 
 /// The clipped group of page `page` that holds a glyph of the character `ch`.
@@ -257,6 +348,120 @@ fn a_target_that_cuts_a_cell_cuts_each_page_part_of_a_merged_cell_that_a_page_br
     for ch in ['a', 'd', 'e', 'f'] {
         assert_eq!(find_all(&list, ch), find_all(&uncut, ch));
     }
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_cuts_both_parts_of_a_row_that_splits() {
+    let list = split_row(CellClip::InsideLines, &past(12));
+    assert!(find_all(&list, 'a').iter().any(|glyph| glyph.0 == 1));
+    // The part on the first page ends where the line at the page's foot starts.
+    let (_, _, _, bottom) = middle_clip(&list, 0, 'a');
+    assert_eq!(Some(bottom), sorted_across(&list, 0).last().map(|r| r.0));
+    // The part on the next page starts below the line at the page's top and ends where the
+    // row's own bottom line starts.
+    let (_, top, _, bottom) = middle_clip(&list, 1, 'a');
+    let across = sorted_across(&list, 1);
+    assert_eq!(top, across[0].0 + across[0].1);
+    assert_eq!(bottom, across[1].0);
+    // A target that does not cut cells puts the same glyphs in the same places, uncut.
+    let uncut = split_row(CellClip::Unclipped, &past(12));
+    assert_eq!(clipped_groups(&uncut), Vec::<&Group>::new());
+    assert_eq!(find_all(&list, 'a'), find_all(&uncut, 'a'));
+}
+
+/// Whether a clipped group among the items of page `page` of `list` has the sides of the
+/// middle column's cell: the inner edges of the second and the third line down the page.
+fn cuts_the_middle_cell(list: &DisplayList, page: usize) -> bool {
+    let downs = down_lines(list, page);
+    let sides = (downs[1].0 + downs[1].1, downs[2].0);
+    (list.pages()[page].items().iter())
+        .filter_map(|item| match item {
+            Item::Group(group) if group.clip.is_some() => Some(clip_box(group)),
+            _ => None,
+        })
+        .any(|clip| (clip.0, clip.2) == sides)
+}
+
+/// A nested table without lines, 400 twips in from the middle cell's text, whose one cell
+/// holds 80 lines of `a` that start 1200 twips left of its text: its row goes on over three
+/// pages.
+fn long_nested_table() -> String {
+    table(
+        r#"<w:tblInd w:w="400" w:type="dxa"/>"#,
+        &[1000],
+        &[("", &[&past(80)])],
+    )
+}
+
+/// Whether `group`, or a group inside it, holds a glyph of the character `ch`.
+fn holds(group: &Group, ch: char) -> bool {
+    group.items.iter().any(|item| match item {
+        Item::Glyphs(run) => run.text.contains(ch),
+        Item::Group(inner) => holds(inner, ch),
+        _ => false,
+    })
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_leaves_uncut_each_part_of_a_split_row_whose_cell_leads_with_a_table() {
+    // The middle cell starts with the nested table, which goes on over three pages: in each
+    // part, the rows of the table that open it lie outside the cell's clip, which opens at the
+    // cell's first paragraph, and no part of the cell is cut at its sides.
+    let middle = long_nested_table() + "<w:p/>";
+    let list = split_row(CellClip::InsideLines, &middle);
+    assert!(find_all(&list, 'a').iter().any(|glyph| glyph.0 == 2));
+    for page in 0..3 {
+        assert!(!cuts_the_middle_cell(&list, page), "page {page}");
+    }
+    let uncut = split_row(CellClip::Unclipped, &middle);
+    assert_eq!(find_all(&list, 'a'), find_all(&uncut, 'a'));
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_opens_its_clip_in_each_part_of_a_split_row_at_its_own_text() {
+    // The middle cell starts with a line of `b`, then holds the nested table, and ends with a
+    // line of `c`, both lines 1200 twips left of its text. The part on the first page opens
+    // with `b`, and its clip holds the table's rows there too.
+    let middle = marked(r#"<w:ind w:left="-1200"/>"#, "b")
+        + &long_nested_table()
+        + &marked(r#"<w:ind w:left="-1200"/>"#, "c");
+    let list = split_row(CellClip::InsideLines, &middle);
+    assert_eq!(find_all(&list, 'b')[0].0, 0);
+    middle_clip(&list, 0, 'b');
+    assert!(group_holding(&list, 0, 'b').is_some_and(|group| holds(group, 'a')));
+    opened_at_own_text_after_the_table(&list);
+    let uncut = split_row(CellClip::Unclipped, &middle);
+    for ch in ['a', 'b', 'c'] {
+        assert_eq!(find_all(&list, ch), find_all(&uncut, ch));
+    }
+}
+
+/// The parts after the first of the middle cell of the test above open with the nested
+/// table's rows, which lie outside the cell's clip: the part on the middle page holds no text
+/// of the cell, and the clip of the part on the third page opens at `c`, below the table's
+/// last rows there.
+fn opened_at_own_text_after_the_table(list: &DisplayList) {
+    let third = 2;
+    assert_eq!(find_all(list, 'c')[0].0, third);
+    assert!(!cuts_the_middle_cell(list, 1));
+    middle_clip(list, third, 'c');
+    assert!(group_holding(list, third, 'c').is_some_and(|group| !holds(group, 'a')));
+    assert!(find_all(list, 'a').iter().any(|glyph| glyph.0 == third));
+}
+
+#[test]
+fn a_target_that_cuts_a_cell_cuts_each_middle_part_of_a_row_over_three_pages() {
+    let list = split_row(CellClip::InsideLines, &past(80));
+    assert!(find_all(&list, 'a').iter().any(|glyph| glyph.0 == 2));
+    // The part on the middle page runs from below the line at its top down to where the line
+    // at its foot starts.
+    let (_, top, _, bottom) = middle_clip(&list, 1, 'a');
+    let across = sorted_across(&list, 1);
+    assert_eq!(top, across[0].0 + across[0].1);
+    assert_eq!(Some(bottom), across.last().map(|r| r.0));
+    // The first and the last parts are cut at the same sides.
+    middle_clip(&list, 0, 'a');
+    middle_clip(&list, 2, 'a');
 }
 
 #[test]

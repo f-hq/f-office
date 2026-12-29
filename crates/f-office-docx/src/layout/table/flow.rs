@@ -189,6 +189,7 @@ impl Layout<'_> {
                 from += length;
                 Part {
                     items,
+                    opens: 0,
                     records: PartRecords::from(from - length..from),
                     bottom,
                     notes: PageNotes::default(),

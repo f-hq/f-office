@@ -132,22 +132,52 @@ impl Layout<'_> {
         items: Range<usize>,
         (top, inner, bottom): (RowTop, Length, Length),
     ) {
-        let (rect, picture_rect) = self.cell_clip_rects((shape, index), slot, (top, inner, bottom));
+        let drawn = own_line_below(shape, index, slot);
+        let (rect, picture_rect) = self.cell_clip_rects(slot, (top, inner, bottom), drawn);
         self.items.clip_cell(items, rect, picture_rect);
     }
 
-    /// Computes `(text_and_fill_rect, device_snapped_picture_rect)` for a single upright cell.
+    /// Adds the clip of each upright cell of `slots` outside every merged region, in a part of
+    /// row `index`, a row that splits, whose content in the part from the place where its clip
+    /// opens there is the entries of `content`, on a target that cuts what a cell draws. The
+    /// part runs from `top`, where the cells' top lines end at `inner`, down to `bottom`, where
+    /// the line below the part starts: the line at the foot of the page or column where `foot`
+    /// holds, else the row's own bottom line.
+    pub(super) fn clip_row_part(
+        &mut self,
+        (shape, index): (&Shape, usize),
+        (slots, content): (&[Slot], &[Option<Range<usize>>]),
+        (top, inner, bottom): (RowTop, Length, Length),
+        foot: bool,
+    ) {
+        let Some(slots) = decisions::clipped_cells(&self.context.quirks, slots) else {
+            return;
+        };
+        for (slot, items) in slots.iter().zip(content) {
+            let Some(items) = items.clone() else {
+                continue;
+            };
+            if !slot.upright() || slot.merged_above() || slot.merged_below {
+                continue;
+            }
+            let drawn = foot || own_line_below(shape, index, slot);
+            let (rect, picture_rect) = self.cell_clip_rects(slot, (top, inner, bottom), drawn);
+            self.items.clip_cell(items, rect, picture_rect);
+        }
+    }
+
+    /// Computes `(text_and_fill_rect, device_snapped_picture_rect)` for a single upright cell,
+    /// which draws its own bottom line below itself where `drawn` holds.
     fn cell_clip_rects(
         &self,
-        (shape, index): (&Shape, usize),
         slot: &Slot,
         (top, inner, bottom): (RowTop, Length, Length),
+        drawn: bool,
     ) -> (Option<Edges<Length>>, Edges<Length>) {
         if let Some(gaps) = slot.gaps {
             let inner_box = self.cell_box_inner(slot, gaps, (top.at, inner, bottom));
             (None, self.snapped_edges(inner_box))
         } else {
-            let drawn = own_line_below(shape, index, slot);
             let rect = Edges {
                 bottom: self.clip_bottom(slot, (bottom, slot.margins.bottom), drawn),
                 ..self.clip_sides(slot, (top, inner))
@@ -305,11 +335,15 @@ impl Layout<'_> {
     /// The sides of the clip of `slot`'s cell but its bottom, in a row from `top` whose cells'
     /// top lines end at `inner`: across, the inner edges of the cell's lines as they are
     /// drawn, or its grid lines where it has none; down, the top of its text area on the device
-    /// grid when it has a top margin, else the inner edge of its top line, or the row's top.
+    /// grid when it has a top margin, else the inner edge of its top line, or without a line the
+    /// row's top on the device grid.
     fn clip_sides(&self, slot: &Slot, (top, inner): (RowTop, Length)) -> Edges<Length> {
         let left = slot.sides.edge(CellSide::Left, LineEdge::Inner);
         let right = slot.sides.edge(CellSide::Right, LineEdge::Inner);
-        let line = (slot.borders.top).map_or(top.at, |border| self.top_line_end(border, top));
+        let line = (slot.borders.top).map_or_else(
+            || self.device.snap(top.at),
+            |border| self.top_line_end(border, top),
+        );
         Edges {
             left: left.unwrap_or(slot.left),
             top: if slot.margins.top > Length::ZERO {
@@ -326,23 +360,19 @@ impl Layout<'_> {
     /// merged region that it ends) has the bottom margin `margin`, and the cell draws its own
     /// bottom line below itself where `drawn` holds. With a margin, the bottom of the cell's
     /// text area: the row's bottom less the margin, on the device grid. Without one, the top of
-    /// the line that the cell draws below itself, as it is drawn; else, with a line below the
-    /// cell, where the next row's top line starts, on the device grid; and without a line, the
-    /// row's bottom itself, off the device grid, as Word's clips show.
+    /// the line that the cell draws below itself, as it is drawn; else the row's bottom on the
+    /// device grid, where the next row's top line starts when the cell has a line below it.
     fn clip_bottom(&self, slot: &Slot, (bottom, margin): (Length, Length), drawn: bool) -> Length {
         if margin > Length::ZERO {
             return self.device.snap(bottom - margin);
         }
-        let Some(border) = slot.borders.bottom else {
-            return bottom;
-        };
-        let start = drawn.then(|| {
+        let start = (slot.borders.bottom).filter(|_| drawn).and_then(|border| {
             self.bottom_parts(border, bottom)
                 .into_iter()
                 .map(|part| part.start)
                 .min()
         });
-        start.flatten().unwrap_or_else(|| self.device.snap(bottom))
+        start.unwrap_or_else(|| self.device.snap(bottom))
     }
 }
 
