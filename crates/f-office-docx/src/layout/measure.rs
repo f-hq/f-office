@@ -3613,13 +3613,12 @@ impl Layout<'_> {
             });
             end += 1;
         }
-        warichu::measure_group(
-            &mut self.shaper,
-            self.device.dot_size(),
-            combine,
-            &segments,
-            pieces,
-        );
+        let dot = self.device.dot_size();
+        let (mut glyphs, counts) = warichu::half_size_glyphs(&mut self.shaper, &segments);
+        self.balance_spaces(&mut glyphs, false, &[], &[]);
+        let widths = warichu::character_widths(&glyphs, &counts);
+        let group = (segments.as_slice(), widths.as_slice());
+        warichu::measure_group(&mut self.shaper, dot, combine, group, pieces);
         Some(end)
     }
 
@@ -3929,6 +3928,7 @@ impl Layout<'_> {
             self.mark_note_mark_islands(&mut out.pieces);
         }
         self.char_grid(&mut out.pieces, &out.off_grid);
+        warichu::close_rows(&mut out.pieces);
         self.attach_run_borders(&mut out.pieces);
         self.mark_pre_mode15_space_shrink(&mut out.pieces);
         place_in_paragraph(&mut out.pieces);

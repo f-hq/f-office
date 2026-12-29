@@ -36,6 +36,24 @@ pub enum ScriptPart {
     Lead(Length),
     /// Pop the saved base cursor at the end of `m:sSubSup`.
     End,
+    /// A border of the two rows of two lines in one (`w:eastAsianLayout w:combine="1"`).
+    Row(RowBorder),
+}
+
+/// Where a marker stands among the two rows of two lines in one. A [`Piece::Shift`] follows
+/// [`Self::Second`], back by the width of the upper row, and [`Self::End`], on to the end of the
+/// wider row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowBorder {
+    /// Before the upper row, with whether a bracket stands before it.
+    First {
+        /// Whether the block has an opening bracket.
+        bracketed: bool,
+    },
+    /// Between the upper row and the lower row.
+    Second,
+    /// After the lower row.
+    End,
 }
 
 /// One unit of paragraph content after measuring.
@@ -5426,13 +5444,18 @@ fn word_end_with(pieces: &[Piece], i: usize, frame: &Frame, break_auto_hyphen: b
     word_end_with_joined(pieces, i, frame, break_auto_hyphen).0
 }
 
-/// Skips the marks without width starting at `at`, the anchor and the mark of a comment and the
-/// sizing struts, returning the first index after them, so that they stay with what they follow
+/// Skips the marks without width starting at `at`, the anchor and the mark of a comment, the
+/// sizing struts and the mark before two lines in one, returning the first index after them, so that they stay with what they follow
 /// when a word ends after it and never let a word end by themselves.
 fn skip_marks(pieces: &[Piece], mut at: usize) -> usize {
     while matches!(
         pieces.get(at),
-        Some(Piece::MathStrut(_) | Piece::Strut(_) | Piece::Comment(_))
+        Some(
+            Piece::MathStrut(_)
+                | Piece::Strut(_)
+                | Piece::Comment(_)
+                | Piece::ScriptPart(ScriptPart::Row(RowBorder::First { .. }))
+        )
     ) {
         at += 1;
     }
@@ -7579,14 +7602,14 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_changes_no_line_break() {
+    fn a_comment_or_the_mark_before_two_rows_changes_no_line_break() {
         let frame = Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(
                 crate::props::EastAsianScript::Japanese,
             )),
             ..frame(40)
         };
-        // Each text with its lines and the glyph before which the comment stands.
+        // Each text with its lines and the glyph before which the marks stand.
         for (text, at, lines) in [
             ("ab cdef", 5, ["ab ", "cdef"]),
             ("日本語「文字", 4, ["日本語", "「文字"]),
@@ -7597,6 +7620,12 @@ mod tests {
             assert_eq!(texts(&break_lines(&pieces, &frame)), lines);
             pieces.insert(at, Piece::Comment(super::CommentIndex::new(0)));
             pieces.insert(at, Piece::Strut(FaceIndex::nth(0)));
+            pieces.insert(
+                at,
+                Piece::ScriptPart(super::ScriptPart::Row(super::RowBorder::First {
+                    bracketed: false,
+                })),
+            );
             // `texts` gives a piece without text as a bar.
             let marked = texts(&break_lines(&pieces, &frame))
                 .iter()

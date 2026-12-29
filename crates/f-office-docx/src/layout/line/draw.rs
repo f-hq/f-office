@@ -164,9 +164,20 @@ impl Layout<'_> {
     /// another way: when it enters a `w:fitText` span ([`Self::step_fit_text_start`]), when it
     /// is the first glyph of an equation's math text after spaces of the equation
     /// ([`Self::step_equation_space`]), and when it follows a glyph of the same equation's math
-    /// text ([`Self::step_equation_run`]).
+    /// text ([`Self::step_equation_run`]). Keeps whether it stands in the upper row of two lines
+    /// in one ([`RowSteps`]).
     fn step_glyph_start(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
         Self::step_fit_text_start(edge_steps, glyph.fit_text);
+        let in_row = self
+            .shaper
+            .faces()
+            .get(glyph.face)
+            .is_some_and(|face| face.ruby_guide.is_warichu());
+        edge_steps.rows = match (in_row, edge_steps.rows) {
+            (true, RowSteps::None) => RowSteps::Upper(None),
+            (false, RowSteps::Upper(_)) => RowSteps::None,
+            (_, rows) => rows,
+        };
         self.step_equation_run(edge_steps, glyph);
         self.step_equation_space(edge_steps, glyph);
     }
@@ -5692,6 +5703,27 @@ struct EdgeGlyphs {
     /// Transition state carrying the base glyph's `MATH` italic correction across the lead
     /// `Piece::Shift` of a stacked script part to its first glyph.
     script_shift: ScriptShiftState,
+    /// The steps of the two rows of two lines in one while the line draws them.
+    rows: RowSteps,
+    /// The steps at the end of the upper row while the line draws the lower row.
+    upper_end: crate::grid::EdgeSteps,
+}
+
+/// Where the device's steps stand in two lines in one (`w:eastAsianLayout w:combine="1"`). The
+/// upper row steps on from its opening bracket, or starts at the dot nearest to its exact place
+/// without one. The lower row starts at the dot of the upper row's first glyph, and the text after
+/// both steps on from the upper row.
+#[derive(Clone, Copy, Default)]
+enum RowSteps {
+    /// Outside the rows.
+    #[default]
+    None,
+    /// In the upper row, with the exact place and the dot of its first glyph.
+    Upper(Option<(Length, Length)>),
+    /// In the lower row.
+    Lower,
+    /// Behind the lower row, before the move to the end of the wider row.
+    Ended,
 }
 
 /// Transition state between a `Piece::ScriptPart` marker, its lead `Piece::Shift`, and the first
@@ -6265,8 +6297,14 @@ impl EdgeGlyphs {
     /// Consumes a `Piece::ScriptPart` marker or its immediately following lead `Piece::Shift`,
     /// returning `true` when the caller should skip normal gap resetting.
     fn handle_script_gap(&mut self, placed: &Placed, run: Option<&mut RunBuilder>) -> bool {
+        if matches!(placed.piece, Piece::Shift(_)) && self.steps_over_rows() {
+            self.objects.restart();
+            self.finish(run);
+            return true;
+        }
         if let Piece::ScriptPart(part) = placed.piece {
             match part {
+                crate::lines::ScriptPart::Row(border) => self.at_row_border(border),
                 crate::lines::ScriptPart::Lead(italic) => {
                     self.script_shift = ScriptShiftState::Pending(italic);
                 }
@@ -6287,6 +6325,51 @@ impl EdgeGlyphs {
         }
         self.script_shift = ScriptShiftState::None;
         false
+    }
+
+    /// Keeps the place of the first glyph of the upper row of two lines in one, once the steps
+    /// placed it.
+    const fn note_row_start(&mut self) {
+        if let RowSteps::Upper(first @ None) = &mut self.rows {
+            *first = self.edge.last_placed();
+        }
+    }
+
+    /// Whether the move that comes next belongs to the rows of two lines in one, whose steps go
+    /// on across it.
+    fn steps_over_rows(&mut self) -> bool {
+        match self.rows {
+            RowSteps::None | RowSteps::Upper(_) => false,
+            RowSteps::Lower => true,
+            RowSteps::Ended => {
+                self.rows = RowSteps::None;
+                true
+            }
+        }
+    }
+
+    /// Sets the steps at a border of the rows of two lines in one ([`RowSteps`]).
+    fn at_row_border(&mut self, border: crate::lines::RowBorder) {
+        use crate::lines::RowBorder;
+        self.rows = match (border, self.rows) {
+            (RowBorder::First { bracketed }, _) => {
+                if !bracketed {
+                    self.edge.at_nearest_exact();
+                }
+                RowSteps::None
+            }
+            (RowBorder::Second, RowSteps::Upper(Some((x, at)))) => {
+                self.upper_end = self.edge;
+                self.edge.tab();
+                self.edge.with_stop_nudge(at - x);
+                RowSteps::Lower
+            }
+            (RowBorder::End, RowSteps::Lower) => {
+                self.edge = self.upper_end;
+                RowSteps::Ended
+            }
+            (RowBorder::Second | RowBorder::End, _) => RowSteps::None,
+        };
     }
 
     /// Saves, restores, or pops the base cursor across the shifts of a stacked script
@@ -6316,7 +6399,7 @@ impl EdgeGlyphs {
                 let _ = self.script_bases.pop();
                 self.script_shift = ScriptShiftState::None;
             }
-            crate::lines::ScriptPart::Lead(_) => {}
+            crate::lines::ScriptPart::Lead(_) | crate::lines::ScriptPart::Row(_) => {}
         }
     }
 
@@ -6393,6 +6476,7 @@ impl EdgeGlyphs {
                 self.edge.with_stop_nudge(dot - x);
             }
             let place = self.edge.place(device, numbers, x, advance + stretch);
+            self.note_row_start();
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
             }

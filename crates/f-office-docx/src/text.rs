@@ -1026,6 +1026,7 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
 pub(crate) use face::MathPlace;
 #[cfg(test)]
 pub use face::MathRole;
+pub(crate) use face::{AlignedMoves, RowsBox};
 pub use face::{
     BoldDrawing, DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces,
     FontSide, Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph,
@@ -2057,7 +2058,27 @@ enum MeasurePass {
     #[default]
     Line,
     TableAutofit,
-    WarichuRow,
+    WarichuRow(face::RowsBox),
+    /// A bracket around the rows, whose line has this size.
+    WarichuBracket(Length),
+}
+
+impl MeasurePass {
+    /// The size of the line of a run whose own line size is `own`.
+    const fn line_size(self, own: Length) -> Length {
+        match self {
+            Self::WarichuBracket(size) => size,
+            Self::Line | Self::TableAutofit | Self::WarichuRow(_) => own,
+        }
+    }
+
+    /// The box of the two rows whose row the shaper measures.
+    const fn rows(self) -> Option<face::RowsBox> {
+        match self {
+            Self::WarichuRow(rows) => Some(rows),
+            Self::Line | Self::TableAutofit | Self::WarichuBracket(_) => None,
+        }
+    }
 }
 
 /// Owned, lifetime-free shaper state preserved across incremental layout steps.
@@ -3657,6 +3678,7 @@ impl<'a> Shaper<'a> {
             };
         let (size, line_size, raised) =
             Self::face_line_size(props, (size, rise, in_fraction, small));
+        let line_size = self.measure_pass.line_size(line_size);
         let balance_width = self.face_balance_width(&chosen.metrics, props);
         let balance_bold_upm = self.face_balance_bold_upm(&chosen, balance_width, props);
         let math = face::MathFace {
@@ -3683,7 +3705,7 @@ impl<'a> Shaper<'a> {
             raised,
             ruby_guide: face::RubyGuide::of_run(
                 props.ruby_raise.is_some(),
-                self.measure_pass == MeasurePass::WarichuRow,
+                self.measure_pass.rows(),
             ),
             math,
             outline: None,
@@ -4044,17 +4066,31 @@ impl<'a> Shaper<'a> {
         self.reset_sticky_ea_fallback();
     }
 
-    /// Measures one row of a stacked two-in-one warichu block, tagging its faces with
+    /// Measures one row of a stacked two-in-one warichu block of the box `rows`, tagging its faces with
     /// [`face::RubyGuide::Warichu`] so line height uses its shifted extents directly without
     /// adding `shift_room` twice.
     pub(crate) fn measure_warichu_row(
         &mut self,
-        props: &RunProps,
+        (props, rows): (&RunProps, face::RowsBox),
         text: &str,
         out: &mut Vec<Glyph>,
     ) {
         let prev = self.measure_pass;
-        self.measure_pass = MeasurePass::WarichuRow;
+        self.measure_pass = MeasurePass::WarichuRow(rows);
+        self.measure(props, text, out);
+        self.measure_pass = prev;
+    }
+
+    /// Measures a bracket around the rows of a two-in-one warichu block at its own size, on a line
+    /// of the size `line`.
+    pub(crate) fn measure_warichu_bracket(
+        &mut self,
+        (props, line): (&RunProps, Length),
+        text: &str,
+        out: &mut Vec<Glyph>,
+    ) {
+        let prev = self.measure_pass;
+        self.measure_pass = MeasurePass::WarichuBracket(line);
         self.measure(props, text, out);
         self.measure_pass = prev;
     }

@@ -189,18 +189,48 @@ pub(crate) enum RubyGuide {
     None,
     /// Guide text (`w:rt`) placed over a phonetic guide's base text.
     Guide,
-    /// Half-size row of a stacked two-in-one warichu block.
-    Warichu,
+    /// Half-size row of a stacked two-in-one warichu block, whose two rows together have this
+    /// box.
+    Warichu(RowsBox),
+}
+
+/// The box of the two rows of two lines in one (`w:eastAsianLayout w:combine="1"`) around the
+/// baseline of the text beside them, in whole device dots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct RowsBox {
+    /// How far the upper row's top lies above the baseline.
+    pub(crate) above: Length,
+    /// How far the lower row's bottom lies below the baseline.
+    pub(crate) below: Length,
+    /// The win tops and the win descents of both rows without their East Asian room, each added
+    /// up, at the rows' exact size: the heights by which a text alignment places the line that the
+    /// pieces share.
+    pub(crate) win: (Length, Length),
+    /// What the rows move by under a text alignment.
+    pub(crate) moves: AlignedMoves,
+}
+
+/// How far below the line that a line's pieces share under a text alignment the baseline of a
+/// piece lies, in whole device dots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct AlignedMoves {
+    /// Below the shared top line, under `top`.
+    pub(crate) top: Length,
+    /// Below the shared middle line, under `center`.
+    pub(crate) middle: Length,
+    /// Above the shared bottom line, under `bottom`.
+    pub(crate) bottom: Length,
 }
 
 impl RubyGuide {
-    /// `Guide` when `guide` is true, `Warichu` when `warichu` is true, else `None`.
+    /// `Guide` when `guide` is true, `Warichu` when the run is a row of the box `rows`, else
+    /// `None`.
     #[must_use]
-    pub(crate) const fn of_run(guide: bool, warichu: bool) -> Self {
+    pub(crate) const fn of_run(guide: bool, rows: Option<RowsBox>) -> Self {
         if guide {
             Self::Guide
-        } else if warichu {
-            Self::Warichu
+        } else if let Some(rows) = rows {
+            Self::Warichu(rows)
         } else {
             Self::None
         }
@@ -212,17 +242,26 @@ impl RubyGuide {
         matches!(self, Self::Guide)
     }
 
+    /// The box of the two rows that this face's row belongs to, if it is one of them.
+    #[must_use]
+    pub(crate) const fn rows(self) -> Option<RowsBox> {
+        match self {
+            Self::Warichu(rows) => Some(rows),
+            Self::None | Self::Guide => None,
+        }
+    }
+
     /// Whether this face is a stacked warichu row (`w:eastAsianLayout w:combine="1"`).
     #[must_use]
     pub(crate) const fn is_warichu(self) -> bool {
-        matches!(self, Self::Warichu)
+        matches!(self, Self::Warichu(_))
     }
 
     /// Whether the face's raise is part of its stacked line extent rather than a shift added by
     /// `shift_room` under multiple spacing.
     #[must_use]
     pub(crate) const fn is_stacked(self) -> bool {
-        matches!(self, Self::Guide | Self::Warichu)
+        matches!(self, Self::Guide | Self::Warichu(_))
     }
 }
 

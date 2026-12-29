@@ -8,10 +8,11 @@ use f_office_units::Length;
 use crate::body::{Content, Run};
 use crate::character_class::CharacterClass;
 use crate::grid::{Dot, Rounding};
-use crate::lines::Piece;
+use crate::layout::line::centered::aligned_moves;
+use crate::lines::{Piece, RowBorder, ScriptPart};
 use crate::params;
 use crate::props::{Combine, RunProps};
-use crate::text::{Glyph, Shaper};
+use crate::text::{AlignedMoves, Face, FaceIndex, RowsBox, Shaper};
 
 type RowSlice = (RunProps, String, u32);
 
@@ -122,18 +123,38 @@ fn split_segments(segments: &[WarichuSegment], split_at: usize) -> (Vec<RowSlice
     (top, bot)
 }
 
-/// Half-size copy of `props` with warichu flags cleared. The half size rounds `full / 2` to whole
-/// device dots (matching Word's `3.96, 4.56, 5.04, 5.52, 6.00, 6.96, 8.04, 9.00, 9.96 pt` for
-/// `8, 9, 10, 11, 12, 14, 16, 18, 20 pt` at `600 dpi`) while preserving any `w:position` shift.
-fn half_size_props(props: &RunProps, dot: Dot, position: Option<Length>) -> RunProps {
+/// The size at which a row's glyphs are measured.
+#[derive(Clone, Copy)]
+enum HalfSize {
+    /// Half the run's size in whole half-points, the rest dropped, which gives the glyphs their
+    /// widths.
+    Exact,
+    /// That size in whole device dots, a half up, which gives the rows their heights
+    /// (`3.96, 4.56, 5.04, 5.52, 6.00, 6.96, 8.04, 9.00, 9.96 pt` for
+    /// `8, 9, 10, 11, 12, 14, 16, 18, 20 pt` at `600 dpi`).
+    Drawn(Dot),
+}
+
+/// Half the size of a run of `props` in whole half-points, the rest dropped: 5 pt for 10.5 pt.
+fn half_size(props: &RunProps) -> Length {
     let full = props.exact_size.unwrap_or_else(|| {
         Length::from_units(
             props.size.unwrap_or(params::DEFAULT_FONT_SIZE) * (Length::UNITS_PER_POINT / 2),
         )
     });
-    let half_dots = dot.count(Length::from_units(full.units() / 2), Rounding::HalfUp);
+    let half_point = Length::UNITS_PER_POINT / 2;
+    Length::from_units(full.units() / half_point / 2 * half_point)
+}
+
+/// Copy of `props` at the size `half` with warichu flags cleared, moved by `position` beside any
+/// `w:position` shift.
+fn half_size_props(props: &RunProps, half: HalfSize, position: Option<Length>) -> RunProps {
+    let exact = half_size(props);
     let mut p = props.clone();
-    p.set_exact_size(dot.dots(half_dots));
+    p.set_exact_size(match half {
+        HalfSize::Exact => exact,
+        HalfSize::Drawn(dot) => dot.dots(dot.count(exact, Rounding::HalfUp)),
+    });
     p.position = match (props.position, position) {
         (Some(a), Some(b)) => Some(a + b),
         (a, b) => a.or(b),
@@ -143,33 +164,64 @@ fn half_size_props(props: &RunProps, dot: Dot, position: Option<Length>) -> RunP
     p
 }
 
-/// Returns the maximum `(ascent, descent)` in whole device dots across the faces used by
-/// `pieces`, using the font's `VDMX` pixel heights when present (else `win_top` / `win_descent`
-/// rounded half-up to device dots) plus dot-rounded `east_asian_side` padding.
-fn row_extents(shaper: &Shaper, dot: Dot, pieces: &[Piece]) -> (i64, i64) {
-    let mut asc = 0i64;
-    let mut desc = 0i64;
-    for piece in pieces {
-        if let Piece::Glyph(g) = piece
-            && let Some(f) = shaper.faces().get(g.face)
-        {
-            let pels = u16::try_from(dot.count(f.size, Rounding::HalfUp)).ok();
-            let (base_asc, base_desc) = pels
-                .and_then(|p| shaper.whole_pixel_heights(g.face, p))
-                .unwrap_or_else(|| {
-                    (
-                        dot.count(f.win_top(), Rounding::HalfUp),
-                        dot.count(f.win_descent(), Rounding::HalfUp),
-                    )
-                });
-            let pad = f
-                .east_asian_side()
-                .map_or(0, |s| dot.count(s, Rounding::HalfUp));
-            asc = asc.max(base_asc + pad);
-            desc = desc.max(base_desc + pad);
-        }
+/// The heights of one row.
+#[derive(Clone, Copy, Default)]
+struct RowHeights {
+    /// The whole dots above its baseline, with the East Asian room.
+    ascent: i64,
+    /// The whole dots below its baseline, with the East Asian room.
+    descent: i64,
+    /// Its win top and its win descent at the exact size, without the room.
+    win: (Length, Length),
+    /// What the row alone moves by under a text alignment.
+    moves: AlignedMoves,
+}
+
+/// The heights of the row of `slices`: the maxima across its faces of the font's `VDMX` pixel
+/// heights when present (else `win_top` / `win_descent` rounded half-up to device dots) with the
+/// dot-rounded `east_asian_side`, all at the drawn size, and of the win heights at the exact size.
+fn row_heights(shaper: &mut Shaper, dot: Dot, slices: &[RowSlice]) -> RowHeights {
+    let alone = (None, RowsBox::default());
+    let drawn = shape_row(shaper, HalfSize::Drawn(dot), slices, alone);
+    let exact = shape_row(shaper, HalfSize::Exact, slices, alone);
+    let mut row = RowHeights::default();
+    let mut pixels = (0i64, 0i64);
+    let mut east_asian = false;
+    for (index, face) in row_faces(shaper, &drawn) {
+        let pels = u16::try_from(dot.count(face.size, Rounding::HalfUp)).ok();
+        let (ascent, descent) = pels
+            .and_then(|pels| shaper.whole_pixel_heights(index, pels))
+            .unwrap_or_else(|| {
+                (
+                    dot.count(face.win_top(), Rounding::HalfUp),
+                    dot.count(face.win_descent(), Rounding::HalfUp),
+                )
+            });
+        let room = face
+            .east_asian_side()
+            .map_or(0, |side| dot.count(side, Rounding::HalfUp));
+        row.ascent = row.ascent.max(ascent + room);
+        row.descent = row.descent.max(descent + room);
+        pixels = (pixels.0.max(ascent), pixels.1.max(descent));
+        east_asian |= face.metrics.east_asian;
     }
-    (asc, desc)
+    for (_, face) in row_faces(shaper, &exact) {
+        row.win.0 = row.win.0.max(face.win_top());
+        row.win.1 = row.win.1.max(face.win_descent());
+    }
+    row.moves = aligned_moves(dot, pixels, east_asian);
+    row
+}
+
+/// The faces of the glyphs of `pieces`.
+fn row_faces<'a>(
+    shaper: &'a Shaper,
+    pieces: &'a [Piece],
+) -> impl Iterator<Item = (FaceIndex, &'a Face)> {
+    pieces.iter().filter_map(|piece| match piece {
+        Piece::Glyph(glyph) => Some((glyph.face, shaper.faces().get(glyph.face)?)),
+        _ => None,
+    })
 }
 
 /// Full-size East Asian copy of `props` with warichu flags, bold, and positioning cleared, used
@@ -203,7 +255,7 @@ fn bracket_glyphs(
     let mut buf = [0u8; 4];
     let s = ch.encode_utf8(&mut buf);
     let mut glyphs = Vec::new();
-    shaper.measure(&bp, s, &mut glyphs);
+    shaper.measure_warichu_bracket((&bp, half_size(props) * 2), s, &mut glyphs);
     glyphs
         .into_iter()
         .enumerate()
@@ -215,37 +267,136 @@ fn bracket_glyphs(
         .collect()
 }
 
-/// Measures a row of `(props, text, index)` slices at half size, placed at vertical offset
-/// `position`, returning its pieces and total advance width.
+/// Measures a row of `(props, text, index)` slices at half size, placed at the vertical offset
+/// `position` as a row of the box `rows`.
 fn shape_row(
     shaper: &mut Shaper,
-    dot: Dot,
+    half: HalfSize,
     slices: &[RowSlice],
-    position: Option<Length>,
-) -> (Vec<Piece>, Length) {
+    (position, rows): (Option<Length>, RowsBox),
+) -> Vec<Piece> {
     let mut out = Vec::new();
-    let mut width = Length::ZERO;
     for (props, text, index) in slices {
-        let hp = half_size_props(props, dot, position);
+        let hp = half_size_props(props, half, position);
         let mut glyphs = Vec::new();
-        shaper.measure_warichu_row(&hp, text, &mut glyphs);
+        shaper.measure_warichu_row((&hp, rows), text, &mut glyphs);
         for (i, mut g) in glyphs.into_iter().enumerate() {
             g.place.run = Some(*index);
             g.starts_run = i == 0;
-            width += g.advance;
             out.push(Piece::Glyph(g));
         }
     }
-    (out, width)
+    out
 }
 
-/// Measures a complete warichu group (`segments` sharing one `combine`) and appends its bracket
-/// and half-size row pieces to `pieces`.
+/// The glyphs of each character of `segments` at half size, on one row, with the number of glyphs
+/// of each character.
+pub(super) fn half_size_glyphs(
+    shaper: &mut Shaper,
+    segments: &[WarichuSegment],
+) -> (Vec<Piece>, Vec<usize>) {
+    let (mut pieces, mut counts, mut glyphs) = (Vec::new(), Vec::new(), Vec::new());
+    for segment in segments {
+        let props = half_size_props(&segment.props, HalfSize::Exact, None);
+        for ch in segment.text.chars() {
+            shaper.measure(&props, ch.encode_utf8(&mut [0; 4]), &mut glyphs);
+            counts.push(glyphs.len());
+            pieces.extend(glyphs.drain(..).map(Piece::Glyph));
+        }
+    }
+    (pieces, counts)
+}
+
+/// The width of the glyphs of `pieces`.
+fn glyph_width(pieces: &[Piece]) -> Length {
+    pieces
+        .iter()
+        .fold(Length::ZERO, |width, piece| match piece {
+            Piece::Glyph(glyph) => width + glyph.advance,
+            _ => width,
+        })
+}
+
+/// The width of each character whose glyphs `pieces` holds, where `counts` gives the number of
+/// glyphs of each ([`half_size_glyphs`]).
+pub(super) fn character_widths(pieces: &[Piece], counts: &[usize]) -> Vec<Length> {
+    let mut rest = pieces;
+    counts
+        .iter()
+        .map(|&count| {
+            let (own, after) = rest.split_at(count.min(rest.len()));
+            rest = after;
+            glyph_width(own)
+        })
+        .collect()
+}
+
+/// Gives the moves of the rows of two lines in one among a paragraph's `pieces` the widths that
+/// the rows have at the end of measuring, when balanced spaces and the character grid have
+/// changed their glyphs: back by the upper row's width, and on to the end of the wider row.
+pub(super) fn close_rows(pieces: &mut [Piece]) {
+    let mut rows: Option<(usize, Length)> = None;
+    for at in 0..pieces.len() {
+        let Some(&Piece::ScriptPart(ScriptPart::Row(border))) = pieces.get(at) else {
+            continue;
+        };
+        let width = |from: usize| pieces.get(from..at).map_or(Length::ZERO, glyph_width);
+        let (by, next) = match (border, rows) {
+            (RowBorder::Second, Some((from, _))) => (Some(-width(from)), Some((at, width(from)))),
+            (RowBorder::End, Some((from, upper))) => {
+                let lower = width(from);
+                (Some(upper.max(lower) - lower), None)
+            }
+            (RowBorder::First { .. }, _) => (None, Some((at, Length::ZERO))),
+            (RowBorder::Second | RowBorder::End, None) => (None, None),
+        };
+        rows = next;
+        if let Some((Piece::Shift(shift), by)) = pieces.get_mut(at + 1).zip(by) {
+            *shift = by;
+        }
+    }
+}
+
+/// Measures the upper and the lower row of `slices` and appends their pieces to `pieces`.
+fn measure_rows(
+    shaper: &mut Shaper,
+    dot: Dot,
+    slices: (&[RowSlice], &[RowSlice]),
+    pieces: &mut Vec<Piece>,
+) {
+    let upper = row_heights(shaper, dot, slices.0);
+    let lower = row_heights(shaper, dot, slices.1);
+    // The lower row clears the deeper row's descent, and the upper row stands on it.
+    let drop = -upper.descent.max(lower.descent);
+    let raise = drop + upper.descent + lower.ascent;
+    let rows = RowsBox {
+        above: dot.dots(raise + upper.ascent),
+        below: dot.dots(lower.descent - drop),
+        win: (upper.win.0 + lower.win.0, upper.win.1 + lower.win.1),
+        // Under each alignment the rows move by what both move by alone, under `top` less one dot.
+        moves: AlignedMoves {
+            top: upper.moves.top + lower.moves.top - dot.dots(1),
+            middle: upper.moves.middle + lower.moves.middle,
+            bottom: upper.moves.bottom + lower.moves.bottom,
+        },
+    };
+    let at = |by: i64| (Some(dot.dots(by)), rows);
+    pieces.extend(shape_row(shaper, HalfSize::Exact, slices.0, at(raise)));
+    pieces.push(Piece::ScriptPart(ScriptPart::Row(RowBorder::Second)));
+    pieces.push(Piece::Shift(Length::ZERO));
+    pieces.extend(shape_row(shaper, HalfSize::Exact, slices.1, at(drop)));
+    pieces.push(Piece::ScriptPart(ScriptPart::Row(RowBorder::End)));
+    pieces.push(Piece::Shift(Length::ZERO));
+}
+
+/// Measures a complete warichu group (`segments` sharing one `combine`), whose characters have
+/// the half-size `widths`, and appends its bracket and half-size row pieces to `pieces`.
+/// [`close_rows`] gives the rows their moves.
 pub(super) fn measure_group(
     shaper: &mut Shaper,
     dot: Dot,
     combine: Combine,
-    segments: &[WarichuSegment],
+    (segments, widths): (&[WarichuSegment], &[Length]),
     pieces: &mut Vec<Piece>,
 ) {
     let Some(first) = segments.first() else {
@@ -255,22 +406,6 @@ pub(super) fn measure_group(
     let chars: Vec<char> = all_text.chars().collect();
     if chars.is_empty() {
         return;
-    }
-    // Measure per-char half-size advances to locate the balanced split opportunity.
-    let mut flat_glyphs: Vec<Glyph> = Vec::new();
-    let mut flat_advances: Vec<Length> = Vec::with_capacity(chars.len());
-    for seg in segments {
-        let hp = half_size_props(&seg.props, dot, None);
-        for ch in seg.text.chars() {
-            let mut buf = [0u8; 4];
-            let s = ch.encode_utf8(&mut buf);
-            flat_glyphs.clear();
-            shaper.measure(&hp, s, &mut flat_glyphs);
-            let adv = flat_glyphs
-                .iter()
-                .fold(Length::ZERO, |sum, g| sum + g.advance);
-            flat_advances.push(adv);
-        }
     }
     // Use the first CJK character (if any) for bracket/row font metrics so ASCII-leading mixed
     // runs still match the East Asian font's bracket glyphs and line box.
@@ -286,36 +421,32 @@ pub(super) fn measure_group(
             use_east_asia,
         ));
     } else if use_east_asia {
-        let fp = full_ea_props(&first.props, true);
+        // The line is as high as both rows.
+        let mut fp = full_ea_props(&first.props, true);
+        fp.set_exact_size(half_size(&first.props) * 2);
         if let Some(face) = shaper.face(&fp, true) {
             pieces.push(Piece::Strut(face));
         }
     }
-    if let Some(split_at) = choose_split(&chars, &flat_advances) {
-        let (top_slices, bot_slices) = split_segments(segments, split_at);
-        let (probe_top, _) = shape_row(shaper, dot, &top_slices, None);
-        let (probe_bot, _) = shape_row(shaper, dot, &bot_slices, None);
-        let (_, top_desc) = row_extents(shaper, dot, &probe_top);
-        let (bot_asc, bot_desc) = row_extents(shaper, dot, &probe_bot);
-        // Bottom row clears the deeper row's descent; top row stacks above it by the top row's
-        // descent plus the bottom row's ascent (each half-size face's win metrics + EA padding,
-        // quantized separately to device dots — zero fitted magic constants).
-        let lower_bot = -top_desc.max(bot_desc);
-        let raise_top = lower_bot + top_desc + bot_asc;
-        let (top_pieces, top_w) = shape_row(shaper, dot, &top_slices, Some(dot.dots(raise_top)));
-        let (bot_pieces, bot_w) = shape_row(shaper, dot, &bot_slices, Some(dot.dots(lower_bot)));
-        let block_w = top_w.max(bot_w);
-        pieces.extend(top_pieces);
-        pieces.push(Piece::Shift(-top_w));
-        pieces.extend(bot_pieces);
-        pieces.push(Piece::Shift(block_w - bot_w));
+    if let Some(split_at) = choose_split(&chars, widths) {
+        let rows = split_segments(segments, split_at);
+        pieces.push(Piece::ScriptPart(ScriptPart::Row(RowBorder::First {
+            bracketed: bracket_pair.is_some(),
+        })));
+        measure_rows(shaper, dot, (&rows.0, &rows.1), pieces);
     } else {
-        let single_slices: Vec<RowSlice> = segments
+        let slices: Vec<RowSlice> = segments
             .iter()
             .map(|s| (s.props.clone(), s.text.clone(), s.index))
             .collect();
-        let (row_pieces, _) = shape_row(shaper, dot, &single_slices, None);
-        pieces.extend(row_pieces);
+        let row = row_heights(shaper, dot, &slices);
+        let rows = RowsBox {
+            above: dot.dots(row.ascent),
+            below: dot.dots(row.descent),
+            win: row.win,
+            moves: row.moves,
+        };
+        pieces.extend(shape_row(shaper, HalfSize::Exact, &slices, (None, rows)));
     }
     if let Some((_, close)) = bracket_pair {
         let last = segments.last().unwrap_or(first);
@@ -333,7 +464,7 @@ pub(super) fn measure_group(
 mod tests {
     use f_office_units::Length;
 
-    use super::{choose_split, half_size_props};
+    use super::{HalfSize, choose_split, half_size_props};
     use crate::grid::{Device, Rounding};
     use crate::layout::testing::{find_all, lay_out_as, on_base};
     use crate::props::RunProps;
@@ -383,12 +514,13 @@ mod tests {
     }
 
     #[test]
-    fn half_size_rounds_half_full_to_device_dots_and_preserves_position() {
+    fn half_size_drops_a_half_half_point_and_preserves_position() {
         let dot = Device::of(600, &on_base().1).unwrap().dot_size();
         for (half_pt, want_dots) in [
             (16, 33),
             (18, 38),
             (20, 42),
+            (21, 42),
             (22, 46),
             (24, 50),
             (28, 58),
@@ -401,7 +533,7 @@ mod tests {
                 position: Some(w(3)),
                 ..RunProps::default()
             };
-            let hp = half_size_props(&props, dot, Some(w(5)));
+            let hp = half_size_props(&props, HalfSize::Drawn(dot), Some(w(5)));
             assert_eq!(
                 dot.count(hp.exact_size.unwrap(), Rounding::HalfUp),
                 want_dots,

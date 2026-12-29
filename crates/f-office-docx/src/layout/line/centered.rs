@@ -10,7 +10,7 @@ use crate::grid::Rounding;
 use crate::layout::{Layout, TurnedGlyphs, Within, decisions};
 use crate::lines::{Line, Piece};
 use crate::props::{LineSpacing, ParaProps, TextAlignment};
-use crate::text::{Face, FaceIndex, MathRoom};
+use crate::text::{AlignedMoves, Face, FaceIndex, MathRoom, RowsBox};
 
 /// Shared vertical reference line for an aligned line's pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,19 @@ pub(in crate::layout) fn bottom_anchor(descent: i64, east_asian: bool) -> i64 {
     }
 }
 
+/// What a piece of the pixel heights `(ascent, descent)` moves by under each text alignment.
+pub(in crate::layout) fn aligned_moves(
+    dot: crate::grid::Dot,
+    (ascent, descent): (i64, i64),
+    east_asian: bool,
+) -> AlignedMoves {
+    AlignedMoves {
+        top: dot.dots(ascent),
+        middle: dot.dots((ascent - descent + 1).div_euclid(2)),
+        bottom: dot.dots(bottom_anchor(descent, east_asian)),
+    }
+}
+
 impl Layout<'_> {
     /// How far below the line's baseline the baseline of a piece of `face` (`index`) goes under
     /// `middle`, in whole dots of the device (negative is above). Uses `VDMX` pixel heights when
@@ -75,39 +88,35 @@ impl Layout<'_> {
         if face.math.has_structure() || (middle.lock_math && face.math.is_equation()) {
             return Length::ZERO;
         }
-        let pels = self.device.count(face.line_size, Rounding::HalfUp);
-        let pels_u16 = u16::try_from(pels).ok();
+        let Some(moves) = self.aligned_moves(index, face) else {
+            return Length::ZERO;
+        };
         match middle.anchor {
-            CenteredAnchor::Middle { tallest, top } => match pels_u16
-                .and_then(|pels| self.shaper.whole_pixel_heights(index, pels))
-            {
-                Some((ascent, descent)) => {
-                    self.device.snap(tallest.div_round(2) - top)
-                        + self.device.dots((ascent - descent + 1).div_euclid(2))
-                }
-                None => self.device.snap(
-                    (tallest + face.line_win_top() - face.line_win_descent()).div_round(2) - top,
-                ),
-            },
-            CenteredAnchor::Top { top } => {
-                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
-                match pixels {
-                    Some((ascent, _)) => self.device.dots(ascent) - self.device.snap(top),
-                    None => self.device.snap(face.line_win_top() - top),
-                }
+            CenteredAnchor::Middle { tallest, top } => {
+                self.device.snap(tallest.div_round(2) - top) + moves.middle
             }
-            CenteredAnchor::Bottom { bottom } => {
-                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
-                let descent = pixels.map_or_else(
-                    || self.device.count(face.line_win_descent(), Rounding::HalfUp),
-                    |(_, descent)| descent,
-                );
-                bottom
-                    - self
-                        .device
-                        .dots(bottom_anchor(descent, face.metrics.east_asian))
-            }
+            CenteredAnchor::Top { top } => moves.top - self.device.snap(top),
+            CenteredAnchor::Bottom { bottom } => bottom - moves.bottom,
         }
+    }
+
+    /// What a piece of `face` (`index`) moves by under each text alignment: by its pixel line at
+    /// its unscaled pel height, or by both rows for a row of two lines in one.
+    fn aligned_moves(&self, index: FaceIndex, face: &Face) -> Option<AlignedMoves> {
+        if let Some(rows) = face.ruby_guide.rows() {
+            return Some(rows.moves);
+        }
+        // A bracket around two lines in one is drawn larger than its line at an odd size.
+        let size = face.line_size.max(face.size);
+        let pels = self.device.count(size, Rounding::HalfUp);
+        let heights = self
+            .shaper
+            .whole_pixel_heights(index, u16::try_from(pels).ok()?)?;
+        Some(aligned_moves(
+            self.device.dot_size(),
+            heights,
+            face.metrics.east_asian,
+        ))
     }
 
     /// How far below the line's baseline an inline object of height `height` (sitting on the
@@ -402,6 +411,9 @@ impl Layout<'_> {
                 if face.math.has_structure() || (lock_math && face.math.is_equation()) {
                     return Some(self.math_glyph_piece(&glyph, face));
                 }
+                if let Some(rows) = face.ruby_guide.rows() {
+                    return Some(rows_piece(rows, glyph.label));
+                }
                 let win_top = face.line_win_top();
                 let above_win_top =
                     (face.ascent() - win_top).max(Length::ZERO) + face.raised.max(Length::ZERO);
@@ -680,6 +692,21 @@ impl Layout<'_> {
     fn pixel_shift(&self, index: FaceIndex, face: &Face) -> Option<i64> {
         let (ascent, descent) = self.pixel_heights(index, face)?;
         Some((ascent - descent + 1).div_euclid(2))
+    }
+}
+
+/// The two rows of two lines in one as one piece of the height of both.
+const fn rows_piece(rows: RowsBox, label: bool) -> AlignedPiece {
+    AlignedPiece {
+        win_top: rows.win.0,
+        above_win_top: Length::from_units(rows.above.units() - rows.win.0.units()),
+        win_descent: rows.win.1,
+        line_descent: rows.below,
+        bottom: rows.moves.bottom,
+        label,
+        math: false,
+        plain_key: None,
+        unshifted: false,
     }
 }
 

@@ -302,14 +302,24 @@ fn lay_out_with_fonts(
     space_for_ul: bool,
     with_variants: impl FnOnce(&crate::profile::Profile) -> crate::profile::Profile,
 ) -> DisplayList {
+    let context = crate::layout::testing::on_base_with(with_variants);
+    lay_out_on(fonts, body, space_for_ul, context)
+}
+
+fn lay_out_on(
+    fonts: &dyn crate::Fonts,
+    body: &str,
+    space_for_ul: bool,
+    (device, quirks): (crate::grid::Device, crate::quirks::Quirks),
+) -> DisplayList {
     use crate::body::Body;
-    use crate::layout::testing::{base_context, on_base_with, parse, sections_of};
+
+    use crate::layout::testing::{base_context, parse, sections_of};
     use crate::layout::{Context, Layout, Stories};
     use crate::reader::PartReader;
     use crate::styles::{FontTable, Settings, Styles, Theme};
     use crate::text::{Shaper, ShaperSettings};
 
-    let (device, quirks) = on_base_with(with_variants);
     let ul = if space_for_ul { "<w:spaceForUL/>" } else { "" };
     let settings_xml =
         format!(r#"<w:settings xmlns:w="{W}"><w:compat>{ul}</w:compat></w:settings>"#);
@@ -724,6 +734,49 @@ fn a_smaller_run_leaves_the_tallest_where_it_lies_alone() {
         let alone = centered_multiple("EastAsian", &[("e", size)]);
         let mixed = centered_multiple("EastAsian", &[("s", 14), ("e", size)]);
         assert_eq!(baseline(&mixed, 'e'), baseline(&alone, 'e'), "{size}");
+    }
+}
+
+/// The dots of a device of 600 to an inch by which the upper row of `rows` half-points lies above
+/// the text of `text` half-points beside it, and the lower row below it, in a paragraph of the
+/// text alignment `align`.
+fn rows_beside_text(align: &str, text: u32, rows: u32) -> (i64, i64) {
+    use crate::quirks::CombineLayout;
+    let fonts = r#"<w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/>"#;
+    let body = format!(
+        r#"<w:p><w:pPr><w:textAlignment w:val="{align}"/></w:pPr><w:r><w:rPr>{fonts}<w:sz w:val="{text}"/></w:rPr><w:t>e</w:t></w:r><w:r><w:rPr>{fonts}<w:sz w:val="{rows}"/><w:eastAsianLayout w:id="1" w:combine="1"/></w:rPr><w:t>ab cd</w:t></w:r></w:p>"#
+    );
+    let (_, quirks) = crate::layout::testing::on_base_with(|profile| {
+        profile
+            .with_variant(CenteredLine::MiddlesShared)
+            .with_variant(CombineLayout::Stacked)
+            .with_variant(CenteredMultiple::MiddleRounded)
+    });
+    let device = crate::grid::Device::of(600, &quirks).unwrap();
+    let dot = device.dots(1).units();
+    let list = lay_out_on(&MixedMetricFonts, &body, false, (device, quirks));
+    let [text, upper, lower] = ['e', 'a', 'c'].map(|ch| baseline(&list, ch));
+    ((text - upper) / dot, (lower - text) / dot)
+}
+
+/// How much nearer to the text than on its baseline Word's upper row lies in `SimSun`, whose
+/// heights the test face has.
+#[test]
+fn two_lines_in_one_move_by_what_both_rows_move_by_alone() {
+    for (text, rows, center, top, bottom) in [
+        (21, 21, -2, -5, -1),
+        (24, 40, 24, 55, -7),
+        (28, 52, 35, 84, -10),
+        (36, 24, -18, -44, 6),
+    ] {
+        let (upper, lower) = rows_beside_text("baseline", text, rows);
+        for (align, by) in [("center", center), ("top", top), ("bottom", bottom)] {
+            assert_eq!(
+                rows_beside_text(align, text, rows),
+                (upper - by, lower + by),
+                "{align} {text} {rows}"
+            );
+        }
     }
 }
 
