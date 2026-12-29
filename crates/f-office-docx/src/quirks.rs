@@ -10087,6 +10087,25 @@ pub enum InheritedStoryFit {
 }
 quirk!(InheritedStoryFit: Refit, Keep);
 
+/// Which text gives the height of an unbroken text box of a header or footer that fits its text:
+/// the text of each page, or the text of its fit page, whose numbers gave the box its width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitPageHeight {
+    /// The text of each page, so that a box grows by the lines that a later page wraps. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    EachPage,
+    /// The text of the fit page: the box keeps the height that it got there, and the clip of its
+    /// text cuts the lines that a later page wraps below it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FitPage,
+}
+quirk!(FitPageHeight: EachPage, FitPage);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12451,6 +12470,8 @@ pub struct Quirks {
     pub(crate) fitted_page_count: FittedPageCount,
     /// See [`InheritedStoryFit`].
     pub(crate) inherited_story_fit: InheritedStoryFit,
+    /// See [`FitPageHeight`].
+    pub(crate) fit_page_height: FitPageHeight,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12994,6 +13015,7 @@ pub const NAMES: &[&str] = &[
     PageFieldSpaces::NAME,
     FittedPageCount::NAME,
     InheritedStoryFit::NAME,
+    FitPageHeight::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13566,6 +13588,7 @@ impl Quirks {
             page_field_spaces: one(variant)?,
             fitted_page_count: one(variant)?,
             inherited_story_fit: one(variant)?,
+            fit_page_height: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -14106,6 +14129,7 @@ impl Quirks {
             |quirks| chosen(quirks.page_field_spaces),
             |quirks| chosen(quirks.fitted_page_count),
             |quirks| chosen(quirks.inherited_story_fit),
+            |quirks| chosen(quirks.fit_page_height),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

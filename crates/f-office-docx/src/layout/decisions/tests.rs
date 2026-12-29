@@ -6,15 +6,16 @@ use super::{
     aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
     compound_symbols, end_space_fit, end_spaces_after_overrun, fitted_box_height,
-    fitted_page_count, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, line_start_mark, lone_mark_start, lone_spaces, lowered_picture_ascent,
-    moves_overlapping_table, opening_without_half, own_size_share, page_field_space, play_emf,
-    play_wmf, property_date, row_mark_after_table, run_marks_follow_steps, screen_form_share,
-    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, start_mark_share, top_band_rows, translucent_paint,
-    unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along,
-    upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
+    fitted_height_story, fitted_page_count, floating_wrap_room, grid_single_parts,
+    grows_exact_page_row, inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian,
+    kept_end_spaces, kept_start_moves, line_start_mark, lone_mark_start, lone_spaces,
+    lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
+    page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
+    run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
+    translucent_paint, unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks,
+    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
+    vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -32,15 +33,15 @@ use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
     CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
-    EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
-    FittedPageCount, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine,
-    GridStepsTop, InheritedStoryFit, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
-    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
-    OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast, PropertyDateZone,
-    RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
-    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FitPageHeight,
+    FittedBoxHeight, FittedPageCount, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
+    GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip, LoneMarkHang,
+    LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips,
+    OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast,
+    PropertyDateZone, RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom,
+    StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows, UnhungMarkCompound,
+    UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
+    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -717,6 +718,30 @@ fn a_fitted_box_counts_the_pages_laid_out_only_under_laid_out() {
     let finished = base.with_variant(FittedPageCount::Finished).quirks();
     assert_eq!(fitted_page_count(&laid_out, 1, 49), 1);
     assert_eq!(fitted_page_count(&finished, 1, 49), 49);
+}
+
+#[test]
+fn a_fitted_box_takes_its_height_from_the_fit_page_only_under_fit_page() {
+    let base = Profile::base();
+    let story = |page| crate::layout::Story {
+        kind: crate::layout::StoryKind::Balloon,
+        numbers: crate::layout::StoryNumbers::on_page(page, 12),
+        list_start: None,
+    };
+    let fit_page = base.with_variant(FitPageHeight::FitPage).quirks();
+    let each_page = base.with_variant(FitPageHeight::EachPage).quirks();
+    assert_eq!(
+        fitted_height_story(&fit_page, story(10), story(8))
+            .numbers
+            .page,
+        8
+    );
+    assert_eq!(
+        fitted_height_story(&each_page, story(10), story(8))
+            .numbers
+            .page,
+        10
+    );
 }
 
 #[test]

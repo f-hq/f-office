@@ -1068,15 +1068,7 @@ impl Layout<'_> {
         // on the later pages: a `PAGE` field shows that page's number there, and a `NUMPAGES`
         // field the count that the target fits with.
         let section = decisions::text_box_section(&self.context.quirks, self.section);
-        let mut story = self.text_box_story(drawing, None, None, false);
-        if let Some(fit) = story.numbers.fit_page {
-            story.numbers.page = fit.number;
-            story.numbers.pages = decisions::fitted_page_count(
-                &self.context.quirks,
-                fit.laid_out,
-                story.numbers.pages,
-            );
-        }
+        let story = self.fit_story(drawing);
         let widest = self.layout_without_warnings(|layout| {
             let mut inner = layout.story_layout(&section, &[], Length::ZERO, story);
             drawing
@@ -1097,6 +1089,34 @@ impl Layout<'_> {
             width: (widest + insets.left + insets.right).up_to_whole(Length::UNITS_PER_TWIP),
             ..size
         }
+    }
+
+    /// The story of the text box `drawing` as its fit page shows it, in a header or footer: a
+    /// `PAGE` field shows that page's number, and a `NUMPAGES` field the count that the target
+    /// fits with. Elsewhere it is the story of [`Self::text_box_story`].
+    fn fit_story(&self, drawing: &Floating) -> super::Story {
+        let mut story = self.text_box_story(drawing, None, None, false);
+        if let Some(fit) = story.numbers.fit_page {
+            story.numbers.page = fit.number;
+            story.numbers.pages = decisions::fitted_page_count(
+                &self.context.quirks,
+                fit.laid_out,
+                story.numbers.pages,
+            );
+        }
+        story
+    }
+
+    /// The story whose text gives the height of the text box `drawing`: for an unbroken box that
+    /// fits its height to its text, the one that [`decisions::fitted_height_story`] chooses
+    /// between the story of this page and that of the box's fit page, and for another box the
+    /// story of this page.
+    fn height_story(&self, drawing: &Floating) -> super::Story {
+        let page = self.text_box_story(drawing, None, None, false);
+        if !(drawing.fits_width && drawing.fits_text) {
+            return page;
+        }
+        decisions::fitted_height_story(&self.context.quirks, page, self.fit_story(drawing))
     }
 
     /// The story of the text box `drawing` in this layout, whose automatic text takes the
@@ -2030,7 +2050,7 @@ impl Layout<'_> {
         text_top: Length,
         limit_bottom: Length,
     ) -> Length {
-        let story = self.text_box_story(drawing, None, None, false);
+        let story = self.height_story(drawing);
         self.layout_without_warnings(|layout| {
             layout.smartart_clipped_text_end(
                 section,
@@ -2042,11 +2062,11 @@ impl Layout<'_> {
         })
     }
 
-    /// Where the text of the text box `drawing` that starts at `text_top` in `section` ends:
-    /// below the space after its last paragraph in a text box, and at its last line in a
-    /// SmartArt box.
+    /// Where the text of the text box `drawing` that starts at `text_top` in `section` ends, as
+    /// the story that gives its height lays it out ([`Self::height_story`]): below the space
+    /// after its last paragraph in a text box, and at its last line in a SmartArt box.
     fn text_end(&mut self, drawing: &Floating, section: &Section, text_top: Length) -> Length {
-        let story = self.text_box_story(drawing, None, None, false);
+        let story = self.height_story(drawing);
         self.layout_without_warnings(|layout| {
             if drawing.room == Room::TextBox {
                 layout.story_end(section, &drawing.blocks, text_top, story)

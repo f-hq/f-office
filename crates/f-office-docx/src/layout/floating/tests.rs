@@ -21,8 +21,8 @@ use crate::profile::Profile;
 use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace, PolygonWrap,
-    ShareSize, StepEnd, VmlAlignedBox, VmlBoxOutline,
+    FitPageHeight, FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace,
+    PolygonWrap, ShareSize, StepEnd, TextBoxClip, VmlAlignedBox, VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -3698,6 +3698,60 @@ fn footer_box_wraps(list: &DisplayList) -> Vec<bool> {
             on(&ends) > on(&letters)
         })
         .collect()
+}
+
+/// For each page of `list`, the height of the clip of its first clipped group, which cuts the
+/// text of its footer text box.
+fn footer_box_clip_heights(list: &DisplayList) -> Vec<i64> {
+    list.pages()
+        .iter()
+        .map(|page| {
+            let clip = page
+                .items()
+                .iter()
+                .find_map(|item| match item {
+                    f_office_paint::Item::Group(group) => group.clip.as_ref(),
+                    _ => None,
+                })
+                .unwrap();
+            let ys: Vec<i64> = clip
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    f_office_paint::PathCommand::MoveTo(point)
+                    | f_office_paint::PathCommand::LineTo(point) => Some(point.y.units()),
+                    _ => None,
+                })
+                .collect();
+            ys.iter().max().unwrap() - ys.iter().min().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_fitted_footer_box_keeps_the_height_of_its_fit_page_only_under_fit_page() {
+    let body = format!(
+        r#"{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/><w:pgNumType w:start="8"/></w:sectPr>"#,
+        page_lines(4)
+    );
+    let footer = fitted_field_footer("PAGE");
+    let with = |height| {
+        // The height shows in the clip of the box's text, which a target that cuts the text
+        // inside the outline makes.
+        let quirks = Profile::base()
+            .with_variant(TextBoxClip::InsideOutline)
+            .with_variant(height)
+            .quirks();
+        let list = lay_out_with_section_footers(&body, (Some(15), quirks), &footer, |_| false);
+        (footer_box_wraps(&list), footer_box_clip_heights(&list))
+    };
+    // The box fits `F8 Z` on page 8, so pages 10 and 11 wrap the `Z` below its one line.
+    let (wraps, kept) = with(FitPageHeight::FitPage);
+    assert_eq!(wraps, [false, false, true, true]);
+    assert!(kept.iter().all(|&height| height == kept[0]), "{kept:?}");
+    let (_, grown) = with(FitPageHeight::EachPage);
+    assert_eq!(grown[..2], kept[..2]);
+    assert!(grown[2] > kept[2] && grown[3] > kept[3], "{grown:?}");
 }
 
 #[test]

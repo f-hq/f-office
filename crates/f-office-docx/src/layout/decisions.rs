@@ -36,6 +36,7 @@ use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::ContextAfterTable;
 use crate::quirks::EmDashCompound;
+use crate::quirks::FitPageHeight;
 use crate::quirks::FittedPageCount;
 use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
@@ -910,6 +911,22 @@ pub(in crate::layout) const fn fitted_page_count(
 pub(in crate::layout) fn inherited_story_keeps_fit(quirks: &Quirks) -> bool {
     // quirk: InheritedStoryFit::Keep (src/quirks.rs)
     quirks.inherited_story_fit == InheritedStoryFit::Keep
+}
+
+/// The story whose text gives the height of an unbroken text box of a header or footer that fits
+/// its text: `fit`, with the numbers of the box's fit page, where the target keeps the height
+/// that the box got there (`FitPageHeight::FitPage`), and `page`, with the numbers of the page
+/// that shows it, elsewhere.
+pub(in crate::layout) fn fitted_height_story(
+    quirks: &Quirks,
+    page: super::Story,
+    fit: super::Story,
+) -> super::Story {
+    match quirks.fit_page_height {
+        // quirk: FitPageHeight::FitPage (src/quirks.rs)
+        FitPageHeight::FitPage => fit,
+        FitPageHeight::EachPage => page,
+    }
 }
 
 /// What a line does with its trailing spaces: they wrap in an older mode when the document's

@@ -3133,6 +3133,11 @@ value = "LaidOut"
 [quirks.InheritedStoryFit]
 value = "Keep"
 
+# An unbroken header or footer text box that fits its text keeps the height that it got on its fit
+# page, and the clip of its text cuts the lines that a later page wraps below it.
+[quirks.FitPageHeight]
+value = "FitPage"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.
