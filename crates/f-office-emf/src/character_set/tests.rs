@@ -1,12 +1,19 @@
 //! Tests of the character sets and their code pages.
 
-use super::{CharacterSet, Decoded, Loss, latin1, tables};
+use super::{ByteAdvances, CharacterSet, CodePage, DecodedText, latin1, tables};
 
-fn decoded(text: &str, loss: Option<Loss>) -> Decoded {
-    Decoded {
+/// The text of `set` with the number of bytes of each of its characters.
+fn decoded(set: CharacterSet, text: &str, lengths: &[usize]) -> DecodedText {
+    DecodedText {
         text: text.to_owned(),
-        loss,
+        lengths: lengths.to_vec(),
+        byte_advances: set.byte_advances(),
     }
+}
+
+/// The text of `set` of bytes that each read as one character.
+fn single_bytes(set: CharacterSet, text: &str) -> DecodedText {
+    decoded(set, text, &vec![1; text.chars().count()])
 }
 
 /// The values of MS-WMF 2.1.1.5 read as their sets with the code pages of MS-WMF 2.3.3.5;
@@ -63,47 +70,118 @@ fn decodes_each_single_byte_page_by_its_table() {
     ];
     for (set, byte, letter) in letters {
         let text = format!("A{letter}");
-        assert_eq!(set.decode(&[b'A', byte]), decoded(&text, None), "{set:?}");
+        assert_eq!(
+            set.decode(&[b'A', byte]),
+            single_bytes(set, &text),
+            "{set:?}"
+        );
     }
 }
 
-/// A byte that the page does not define reads as U+FFFD, and the text loses that byte, so that
-/// the player warns.
+/// A byte that Microsoft's table of a code page for others leaves out reads as Windows reads
+/// it: a C1 control character in 1252, a character of private use in 1253, and in 932 the
+/// byte 0x80 as U+0080 and 0xA0 as a character of private use.
 #[test]
-fn reads_a_byte_that_its_page_does_not_define_as_the_replacement_character() {
+fn reads_the_bytes_that_other_tables_leave_out_as_windows_does() {
+    let ansi = CharacterSet::Ansi.decode(&[0x81, b'b']);
+    assert_eq!(ansi, single_bytes(CharacterSet::Ansi, "\u{0081}b"));
+    let greek = CharacterSet::Greek.decode(&[0xAA]);
+    assert_eq!(greek, single_bytes(CharacterSet::Greek, "\u{F8F9}"));
+    let japanese = CharacterSet::ShiftJis.decode(&[0x80, 0xA0]);
     assert_eq!(
-        CharacterSet::Greek.decode(&[0xAA, b'b']),
-        decoded("\u{FFFD}b", Some(Loss::ByteNotDefined))
-    );
-    assert_eq!(
-        CharacterSet::Ansi.decode(&[0x81]),
-        decoded("\u{FFFD}", Some(Loss::ByteNotDefined))
+        japanese,
+        single_bytes(CharacterSet::ShiftJis, "\u{0080}\u{F8F0}")
     );
 }
 
-/// A page of one or two bytes for each character reads as code page 1252; its text loses its
-/// page only with a byte from 0x80 on, since below it the pages agree, also where code page
-/// 1252 does not define the byte.
+/// Each page of one or two bytes for each character reads a lead byte and the byte after it
+/// as one character of its rows, and a byte from 0x80 on that is not a lead byte by its single
+/// bytes: the half-width katakana of Shift JIS and the euro sign of GB 2312.
 #[test]
-fn reads_a_double_byte_page_as_1252_lossy_from_0x80_on() {
-    assert_eq!(CharacterSet::ShiftJis.decode(b"Ab"), decoded("Ab", None));
-    assert_eq!(
-        CharacterSet::ShiftJis.decode(&[0x82, 0xA0]),
-        decoded("\u{201A}\u{00A0}", Some(Loss::PageNotDecoded))
+fn decodes_each_double_byte_page_by_its_rows() {
+    let lines: [(CharacterSet, &[u8], &str, &[usize]); 5] = [
+        (
+            CharacterSet::ShiftJis,
+            &[0x41, 0x93, 0xFA, 0xB1],
+            "A\u{65E5}\u{FF71}",
+            &[1, 2, 1],
+        ),
+        (
+            CharacterSet::Hangul,
+            &[0xC7, 0xD1, 0x81, 0x41],
+            "\u{D55C}\u{AC02}",
+            &[2, 2],
+        ),
+        (
+            CharacterSet::Johab,
+            &[0xD0, 0x65, 0xF7, 0xDB],
+            "\u{D55C}\u{97D3}",
+            &[2, 2],
+        ),
+        (
+            CharacterSet::Gb2312,
+            &[0xD6, 0xD0, 0x81, 0x40, 0x80],
+            "\u{4E2D}\u{4E02}\u{20AC}",
+            &[2, 2, 1],
+        ),
+        (
+            CharacterSet::ChineseBig5,
+            &[0xA4, 0xA4, 0xBA, 0x7E],
+            "\u{4E2D}\u{6F22}",
+            &[2, 2],
+        ),
+    ];
+    for (set, bytes, text, lengths) in lines {
+        assert_eq!(set.decode(bytes), decoded(set, text, lengths), "{set:?}");
+    }
+}
+
+/// A pair that the page does not list, a lead byte before a byte below its row and a lead
+/// byte at the text's end read as the page's default character: the katakana middle dot in
+/// 932 and the question mark in the other pages. The lead byte takes the byte after it in each
+/// case but the last.
+#[test]
+fn reads_a_pair_that_its_page_does_not_list_as_its_default_character() {
+    let japanese = CharacterSet::ShiftJis.decode(&[0x85, 0x41, 0x81, 0x20, b'A', 0x93]);
+    let expected = decoded(
+        CharacterSet::ShiftJis,
+        "\u{30FB}\u{30FB}A\u{30FB}",
+        &[2, 2, 1, 1],
     );
+    assert_eq!(japanese, expected);
+    let lines: [(CharacterSet, [u8; 3]); 4] = [
+        (CharacterSet::Gb2312, [0x81, 0x7F, 0xD6]),
+        (CharacterSet::Hangul, [0x81, 0x5B, 0xC7]),
+        (CharacterSet::ChineseBig5, [0xA4, 0x7F, 0xA4]),
+        (CharacterSet::Johab, [0x84, 0x20, 0xD0]),
+    ];
+    for (set, bytes) in lines {
+        assert_eq!(set.decode(&bytes), decoded(set, "??", &[2, 1]), "{set:?}");
+    }
+}
+
+/// A character of two bytes advances by the sum of its bytes' advances, and a character of one
+/// byte by its byte's; the characters of Johab text take the advances in order, one each.
+#[test]
+fn advances_a_character_by_the_sum_of_its_bytes_but_in_johab() {
+    let text = CharacterSet::ShiftJis.decode(&[0x41, 0x93, 0xFA, 0xB1]);
+    assert_eq!(text.advances(&[8.0, 12.0, 7.0, 8.0]), [8.0, 19.0, 8.0]);
+    let greek = CharacterSet::Greek.decode(&[0xC1, 0xC2]);
+    assert_eq!(greek.advances(&[5.0, 6.0]), [5.0, 6.0]);
+    let johab = CharacterSet::Johab.decode(&[b'A', 0xD0, 0x65, 0xF7, 0xDB, b'B']);
+    assert_eq!(johab.byte_advances, ByteAdvances::InOrder);
     assert_eq!(
-        CharacterSet::ShiftJis.decode(&[0x81]),
-        decoded("\u{FFFD}", Some(Loss::PageNotDecoded))
+        johab.advances(&[8.0, 12.0, 7.0, 12.0, 7.0, 8.0]),
+        [8.0, 12.0, 7.0, 12.0]
     );
-    assert!(CharacterSet::ChineseBig5.is_double_byte());
-    assert!(!CharacterSet::Greek.is_double_byte());
+    assert_eq!(johab.advances(&[8.0, 12.0]), [8.0, 12.0, 0.0, 0.0]);
 }
 
 /// A symbol font's byte reads as the character at U+F000 plus the byte.
 #[test]
 fn reads_a_symbol_byte_at_f000_and_up() {
     let text = CharacterSet::Symbol.decode(&[0x41, 0xAA]);
-    assert_eq!(text, decoded("\u{F041}\u{F0AA}", None));
+    assert_eq!(text, single_bytes(CharacterSet::Symbol, "\u{F041}\u{F0AA}"));
 }
 
 /// A face name reads as Latin-1, so that 0x80 to 0x9F stay the characters of their numbers.
@@ -112,20 +190,33 @@ fn reads_a_face_name_as_latin1() {
     assert_eq!(latin1(&[b'A', 0x80, 0xE9]), "A\u{80}\u{E9}");
 }
 
-/// Each single-byte page holds the 128 characters of the bytes 0x80 to 0xFF, and every page
-/// that a character set names, but the symbol and double-byte ones, has a table.
+/// Whether each row of `page` has a lead byte from 0x80 on and ends inside the trail bytes.
+fn rows_fit(page: &CodePage) -> bool {
+    page.rows.iter().all(|(lead, first, row)| {
+        *lead >= 0x80 && usize::from(*first) + row.chars().count() <= 0x100
+    })
+}
+
+/// The tables hold each page once, in the order of the numbers, each with the 128 characters
+/// of its single bytes and its rows in the order of their lead bytes, each row inside the
+/// trail bytes.
 #[test]
-fn holds_128_characters_for_each_single_byte_page() {
-    assert_eq!(tables::CODE_PAGES.len(), tables::UPPER_HALVES.len());
-    for page in tables::UPPER_HALVES {
-        assert_eq!(page.chars().count(), 128);
+fn holds_each_page_once_with_its_bytes_in_order() {
+    let numbers: Vec<u16> = tables::CODE_PAGES.iter().map(|page| page.number).collect();
+    assert!(numbers.is_sorted_by(|a, b| a < b), "{numbers:?}");
+    for page in &tables::CODE_PAGES {
+        assert_eq!(page.singles.chars().count(), 128, "{}", page.number);
+        let sorted = page.rows.is_sorted_by(|(a, _, _), (b, _, _)| a < b);
+        assert!(sorted && rows_fit(page), "{}", page.number);
     }
+}
+
+/// Every page that a character set names, but the symbol one, is among the tables.
+#[test]
+fn holds_a_table_for_each_page_of_a_character_set() {
     for value in 0..=u8::MAX {
         let set = CharacterSet::of(value);
-        let with_table = set.upper_half().is_some();
-        assert_eq!(
-            with_table,
-            set != CharacterSet::Symbol && !set.is_double_byte()
-        );
+        let page = CodePage::numbered(set.code_page());
+        assert_eq!(page.is_some(), set != CharacterSet::Symbol, "{set:?}");
     }
 }

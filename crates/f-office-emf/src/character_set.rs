@@ -1,17 +1,94 @@
 //! The character set of a WMF font and the code page that decodes its 8-bit text.
 //!
 //! MS-WMF 2.3.3.5 (`META_EXTTEXTOUT`, String) names the code page of each character set of
-//! MS-WMF 2.1.1.5. Each single-byte page is a string of the characters of the bytes 0x80 to
-//! 0xFF, from the code page tables that Microsoft published through the Unicode Consortium
-//! (`MAPPINGS/VENDORS/MICSFT`), which a generator writes into `tables.rs`;
-//! every page reads the bytes below 0x80 as ASCII.
+//! MS-WMF 2.1.1.5. Each page reads as Windows reads it, from the tables of Windows' own
+//! conversion of a code page to Unicode that Microsoft published through the Unicode
+//! Consortium (`MAPPINGS/VENDORS/MICSFT/WindowsBestFit`), which a generator writes into
+//! `tables.rs`: the characters of the single bytes 0x80 to 0xFF, the characters of the trail
+//! bytes of each lead byte of a page of one or two bytes for each character, and the page's
+//! default character, which a pair that the page does not list and a lead byte without its
+//! trail byte read as. Every page reads the bytes below 0x80 as ASCII.
 
 use crate::codes;
 
 mod tables;
 
-/// The character of a byte that its code page does not define.
-const REPLACEMENT: char = '\u{FFFD}';
+/// A code page of 8-bit text, as Windows reads it.
+struct CodePage {
+    /// The page's number.
+    number: u16,
+    /// The character of a pair that the page does not list and of a lead byte at the text's
+    /// end.
+    default: char,
+    /// The 128 characters of the single bytes 0x80 to 0xFF, with `default` for a lead byte.
+    singles: &'static str,
+    /// Each lead byte, in the order of the bytes, with the first trail byte of its row and the
+    /// characters of its trail bytes from there on; a trail byte outside the row reads as
+    /// `default`. A page of one byte for each character has none.
+    rows: &'static [(u8, u8, &'static str)],
+}
+
+impl CodePage {
+    /// The page of the number `number`, or `None` when the tables hold no such page.
+    fn numbered(number: u16) -> Option<&'static Self> {
+        tables::CODE_PAGES.iter().find(|page| page.number == number)
+    }
+
+    /// The row of the lead byte `byte`, its first trail byte and its characters, or `None` when
+    /// `byte` is not a lead byte.
+    fn row(&self, byte: u8) -> Option<(u8, &'static str)> {
+        let at = self
+            .rows
+            .binary_search_by_key(&byte, |(lead, _, _)| *lead)
+            .ok()?;
+        self.rows.get(at).map(|(_, first, row)| (*first, *row))
+    }
+
+    /// The text of 8-bit bytes, with the number of bytes of each of its characters: a lead
+    /// byte takes the byte after it as its trail byte, whatever it is, and reads as the default
+    /// character alone at the text's end.
+    fn decode(&self, bytes: &[u8]) -> (String, Vec<usize>) {
+        let mut text = String::with_capacity(bytes.len());
+        let mut lengths = Vec::with_capacity(bytes.len());
+        let mut rest = bytes.iter().copied();
+        while let Some(byte) = rest.next() {
+            let (character, length) = match (byte.checked_sub(0x80), self.row(byte)) {
+                (None, _) => (char::from(byte), 1),
+                (Some(_), Some((first, row))) => match rest.next() {
+                    Some(trail) => (self.pair(first, row, trail), 2),
+                    None => (self.default, 1),
+                },
+                (Some(index), None) => {
+                    let single = self.singles.chars().nth(usize::from(index));
+                    (single.unwrap_or(self.default), 1)
+                }
+            };
+            text.push(character);
+            lengths.push(length);
+        }
+        (text, lengths)
+    }
+
+    /// The character of the trail byte `trail` in the row `row`, whose first trail byte is
+    /// `first`.
+    fn pair(&self, first: u8, row: &str, trail: u8) -> char {
+        trail
+            .checked_sub(first)
+            .and_then(|index| row.chars().nth(usize::from(index)))
+            .unwrap_or(self.default)
+    }
+}
+
+/// How the advances of the bytes of 8-bit text (`Dx`, one for each byte, MS-WMF 2.3.3.5) give
+/// the advance of each of its characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ByteAdvances {
+    /// A character advances by the sum of the advances of its bytes.
+    Summed,
+    /// The characters take the advances in order, one each, whatever the number of their
+    /// bytes, and the advances after the last character's are not used.
+    InOrder,
+}
 
 /// The character set of a font (`lfCharSet`), read once, which names the code page of its
 /// 8-bit text.
@@ -55,24 +132,36 @@ pub(crate) enum CharacterSet {
     Vietnamese,
 }
 
-/// 8-bit text in the code page of its character set, and how a byte did not read as that code
-/// page asks, if one did not.
+/// 8-bit text in the code page of its character set, with the number of bytes of each of its
+/// characters and how the advances of its bytes give theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Decoded {
+pub(crate) struct DecodedText {
     /// The text.
     pub(crate) text: String,
-    /// How a byte did not read, or `None` when every byte read as its page asks.
-    pub(crate) loss: Option<Loss>,
+    /// The number of bytes of each character of the text, in order: 2 for a lead byte and its
+    /// trail byte, else 1.
+    lengths: Vec<usize>,
+    /// How the advances of the bytes give the advance of each character.
+    byte_advances: ByteAdvances,
 }
 
-/// How a byte of a text did not read as its code page asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Loss {
-    /// A byte that a single-byte page does not define, which reads as U+FFFD.
-    ByteNotDefined,
-    /// A byte from 0x80 on in a page of one or two bytes for each character, which the player
-    /// does not decode and reads as in code page 1252.
-    PageNotDecoded,
+impl DecodedText {
+    /// The advance of each character from the advances of its bytes, 0 for a character whose
+    /// bytes have none.
+    pub(crate) fn advances(&self, of_bytes: &[f64]) -> Vec<f64> {
+        match self.byte_advances {
+            ByteAdvances::Summed => {
+                let mut rest = of_bytes.iter();
+                self.lengths
+                    .iter()
+                    .map(|length| rest.by_ref().take(*length).sum())
+                    .collect()
+            }
+            ByteAdvances::InOrder => (0..self.lengths.len())
+                .map(|at| of_bytes.get(at).copied().unwrap_or_default())
+                .collect(),
+        }
+    }
 }
 
 impl CharacterSet {
@@ -131,59 +220,39 @@ impl CharacterSet {
         }
     }
 
-    /// The 128 characters of the bytes 0x80 to 0xFF in the set's code page, with U+FFFD for a
-    /// byte that the page does not define, or `None` for the symbol set and for a page of one
-    /// or two bytes for each character, whose code pages have no table.
-    fn upper_half(self) -> Option<&'static str> {
-        let code_page = self.code_page();
-        let at = tables::CODE_PAGES
-            .iter()
-            .position(|page| *page == code_page)?;
-        tables::UPPER_HALVES.get(at).copied()
-    }
-
-    /// Whether the set's code page has one or two bytes for each character.
-    const fn is_double_byte(self) -> bool {
-        matches!(
-            self,
-            Self::ShiftJis | Self::Hangul | Self::Johab | Self::Gb2312 | Self::ChineseBig5
-        )
-    }
-
-    /// The text of 8-bit bytes in the set's code page. A page of one or two bytes for each
-    /// character reads as code page 1252, and its text loses [`Loss::PageNotDecoded`] when a
-    /// byte is at or above 0x80, where the two pages part.
-    pub(crate) fn decode(self, bytes: &[u8]) -> Decoded {
-        if self == Self::Symbol {
-            let text = bytes.iter().map(|byte| symbol(*byte)).collect();
-            return Decoded { text, loss: None };
+    /// How the advances of the bytes of the set's text give the advances of its characters:
+    /// Word for Windows gives the characters of Johab text the advances in order, one each,
+    /// and those of every other set the sum of their bytes' advances.
+    const fn byte_advances(self) -> ByteAdvances {
+        match self {
+            Self::Johab => ByteAdvances::InOrder,
+            _ => ByteAdvances::Summed,
         }
-        let page = self.upper_half().or_else(|| Self::Ansi.upper_half());
-        let upper: Vec<char> = page.unwrap_or_default().chars().collect();
-        let mut loss = None;
-        let text = bytes
-            .iter()
-            .map(|byte| match byte.checked_sub(0x80) {
-                None => char::from(*byte),
-                Some(index) => {
-                    let character = upper.get(usize::from(index)).copied();
-                    let character = character.unwrap_or(REPLACEMENT);
-                    if self.is_double_byte() {
-                        loss = Some(Loss::PageNotDecoded);
-                    } else if character == REPLACEMENT {
-                        loss = Some(Loss::ByteNotDefined);
-                    }
-                    character
-                }
-            })
-            .collect();
-        Decoded { text, loss }
+    }
+
+    /// The text of 8-bit bytes in the set's code page, with the number of bytes of each
+    /// character; a set whose page the tables do not hold, which none is, reads as Latin-1.
+    pub(crate) fn decode(self, bytes: &[u8]) -> DecodedText {
+        let byte_advances = self.byte_advances();
+        let (text, lengths) = match (self, CodePage::numbered(self.code_page())) {
+            (Self::Symbol, _) => (
+                bytes.iter().map(|byte| symbol(*byte)).collect(),
+                vec![1; bytes.len()],
+            ),
+            (_, Some(page)) => page.decode(bytes),
+            (_, None) => (latin1(bytes), vec![1; bytes.len()]),
+        };
+        DecodedText {
+            text,
+            lengths,
+            byte_advances,
+        }
     }
 }
 
 /// The character of a byte of a symbol font: U+F000 plus the byte.
 fn symbol(byte: u8) -> char {
-    char::from_u32(0xF000 + u32::from(byte)).unwrap_or(REPLACEMENT)
+    char::from_u32(0xF000 + u32::from(byte)).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 /// A face name of 8-bit bytes, which MS-WMF 2.2.1.2 (Font Object) gives as Latin-1: each byte

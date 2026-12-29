@@ -52,12 +52,11 @@ fn warns_of_a_restore_that_names_no_save() {
     );
 }
 
-/// WMF text warns when a byte does not read as its code page asks: a byte that a single-byte
-/// page does not define, drawn as U+FFFD, and a byte from 0x80 on in a page of one or two bytes
-/// for each character, read as code page 1252. Text that reads, and ASCII text in a double-byte
-/// set, give none.
+/// WMF text gives no warning in any code page: a byte that Microsoft's table of a single-byte
+/// page for others leaves out and a pair that a page of one or two bytes for each character
+/// does not list read as Windows reads them, as other text does.
 #[test]
-fn warns_of_wmf_text_that_its_code_page_does_not_read() {
+fn draws_wmf_text_of_each_code_page_without_a_warning() {
     let records = [
         wmf_font_in(b"Arial", -10, 0xA1),
         wmf_record(0x012D, &[0]),
@@ -67,19 +66,11 @@ fn warns_of_wmf_text_that_its_code_page_does_not_read() {
         wmf_record(0x012D, &[1]),
         wmf_text_out(b"Ab"),
         wmf_text_out(&[0x82, 0xA0]),
-        wmf_text_out(&[0x82, 0xA0]),
+        wmf_text_out(&[0x85, 0x40]),
     ];
     let played = play_wmf(&wmf(&records), frame()).unwrap();
-    let byte = Warning::ByteNotDefined {
-        record: wmf_type(codes::META_TEXTOUT),
-        code_page: 1253,
-    };
-    let page = Warning::CodePageNotDecoded {
-        record: wmf_type(codes::META_TEXTOUT),
-        code_page: 932,
-    };
-    assert_eq!(warnings(&played), [(byte, 1), (page, 2)]);
-    // Every line of text is still drawn.
+    assert_eq!(warnings(&played), []);
+    // Every line of text is drawn.
     assert_eq!(played.value.len(), 5);
 }
 
@@ -535,14 +526,6 @@ fn names_each_warning_by_its_kind_and_by_numbers_of_the_format_only() {
             option: 2,
         },
         drawn_otherwise(Emf(codes::EMR_ROUNDRECT)),
-        Warning::ByteNotDefined {
-            record: wmf_type(codes::META_EXTTEXTOUT),
-            code_page: 1253,
-        },
-        Warning::CodePageNotDecoded {
-            record: wmf_type(codes::META_TEXTOUT),
-            code_page: 932,
-        },
         Warning::RecordsCut,
     ]
     .iter()
@@ -566,17 +549,6 @@ fn names_each_warning_by_its_kind_and_by_numbers_of_the_format_only() {
             (
                 "metafile-record-not-honoured",
                 "EMF record 0x002c is drawn in another way than it asks".to_owned()
-            ),
-            (
-                "metafile-byte-not-defined",
-                "WMF record 0x0a32 holds a byte that code page 1253 does not define, drawn as \
-                 U+FFFD"
-                    .to_owned()
-            ),
-            (
-                "metafile-code-page-not-decoded",
-                "WMF record 0x0521 holds text in code page 932, which is read as code page 1252"
-                    .to_owned()
             ),
             (
                 "metafile-records-cut",

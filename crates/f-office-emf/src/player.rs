@@ -9,7 +9,6 @@ use f_office_paint::stroke::StrokeCap;
 use f_office_paint::{Clip, FillRule, Image, ImageItem, Item, PathCommand, PathItem, Rgb, Turn};
 use f_office_units::Length;
 
-use crate::character_set::Loss;
 use crate::codes;
 use crate::command::{
     ArcDirection, Bitmap, BkMode, BoxFill, Brush, Command, Decoded, Draw, Font, GraphicsMode,
@@ -993,9 +992,15 @@ impl Player {
         if text.is_empty() {
             return Some(());
         }
-        let text = match text {
-            TextUnits::Wide(text) => text,
-            TextUnits::Narrow(bytes) => self.decoded(bytes, record)?,
+        let (text, advances) = match text {
+            TextUnits::Wide(text) => (text, advances),
+            TextUnits::Narrow(bytes) => {
+                // 8-bit text reads in the code page of the selected font's character set
+                // (MS-WMF 2.3.3.5); it draws nothing without a selected font.
+                let decoded = self.dc.font.as_ref()?.charset.decode(bytes);
+                let advances = advances.map(|list| decoded.advances(&list));
+                (decoded.text, advances)
+            }
         };
         let text = Drawing::Text(self.placed_text(text, reference, (advances, mode), record)?);
         match clip {
@@ -1003,21 +1008,6 @@ impl Player {
             TextClip::Inside(rectangle) => self.push_in_rectangle(text, rectangle, record)?,
         }
         Some(())
-    }
-
-    /// 8-bit text in the code page of the selected font's character set (MS-WMF 2.3.3.5), with
-    /// a warning when a byte does not read as that page asks; `None` without a selected font.
-    fn decoded(&mut self, bytes: &[u8], record: RecordType) -> Option<String> {
-        let charset = self.dc.font.as_ref()?.charset;
-        let decoded = charset.decode(bytes);
-        if let Some(loss) = decoded.loss {
-            let code_page = charset.code_page();
-            self.warnings.push(match loss {
-                Loss::PageNotDecoded => Warning::CodePageNotDecoded { record, code_page },
-                Loss::ByteNotDefined => Warning::ByteNotDefined { record, code_page },
-            });
-        }
-        Some(decoded.text)
     }
 
     /// Adjusts `reference` under [`Strokes::Direct`] when `TA_CENTER` carries explicit logical

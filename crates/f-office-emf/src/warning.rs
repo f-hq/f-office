@@ -58,23 +58,6 @@ pub enum Warning {
         /// The record's type.
         record: RecordType,
     },
-    /// A text record with a byte that the code page of its font's character set does not
-    /// define (MS-WMF 2.3.3.5), which is drawn as U+FFFD.
-    ByteNotDefined {
-        /// The record's type.
-        record: RecordType,
-        /// The number of the code page.
-        code_page: u16,
-    },
-    /// A text record in a character set whose code page has one or two bytes for each
-    /// character, which the player does not decode, with a byte from 0x80 on: the text is
-    /// read as code page 1252.
-    CodePageNotDecoded {
-        /// The record's type.
-        record: RecordType,
-        /// The number of the code page.
-        code_page: u16,
-    },
     /// The records stop before the end record: a record's size does not read, or the file
     /// ends, and the records after it are left out.
     RecordsCut,
@@ -90,8 +73,6 @@ impl Warning {
             Self::StateNotHonoured { .. } => "metafile-state-not-honoured",
             Self::OptionNotHonoured { .. } => "metafile-option-not-honoured",
             Self::RecordNotHonoured { .. } => "metafile-record-not-honoured",
-            Self::ByteNotDefined { .. } => "metafile-byte-not-defined",
-            Self::CodePageNotDecoded { .. } => "metafile-code-page-not-decoded",
             Self::RecordsCut => "metafile-records-cut",
         }
     }
@@ -113,15 +94,6 @@ impl fmt::Display for Warning {
             Self::RecordNotHonoured { record } => {
                 write!(f, "{record} is drawn in another way than it asks")
             }
-            Self::ByteNotDefined { record, code_page } => write!(
-                f,
-                "{record} holds a byte that code page {code_page} does not define, drawn as \
-                 U+FFFD"
-            ),
-            Self::CodePageNotDecoded { record, code_page } => write!(
-                f,
-                "{record} holds text in code page {code_page}, which is read as code page 1252"
-            ),
             Self::RecordsCut => {
                 f.write_str("the records after a broken or missing one are left out")
             }
