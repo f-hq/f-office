@@ -1,9 +1,10 @@
 //! The preset text warps (`a:prstTxWarp`, ECMA-376 Part 1, 20.1.9.19), the shapes into which a
 //! shape's text is drawn, from their definitions in the standard's
-//! `presetTextWarpDefinitions.xml`. Each definition is stored in the table of [`definitions`] in
-//! the form that the module `preset` describes, and reads as a preset shape's geometry does:
-//! its adjust values, its guides and its paths, which are the rails of the text. A warp of two
-//! paths draws the text between them, the first along its top and the second along its bottom.
+//! `presetTextWarpDefinitions.xml`. Each definition is stored in the table of the module
+//! `definitions` in the form that the module `preset` describes, and reads as a preset shape's
+//! geometry does: its adjust values, its guides and its paths, which are the rails of the text.
+//! A warp of two paths draws the text between them, the first along its top and the second
+//! along its bottom.
 
 use f_office_paint::PathCommand;
 use f_office_units::{Edges, Length};
@@ -45,8 +46,8 @@ impl TextWarp {
         &self.preset
     }
 
-    /// The rails of the warp in the box `frame`, as [`rails`] gives them for its preset and its
-    /// own adjust values.
+    /// The rails of the warp in the box `frame`, as the module's function `rails` gives them for
+    /// its preset and its own adjust values.
     #[must_use]
     pub fn rails(
         &self,
