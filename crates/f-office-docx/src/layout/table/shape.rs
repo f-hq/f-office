@@ -1402,16 +1402,19 @@ impl<'t> TableGrid<'t> {
                 // A cell that goes on with a merge below the cell above it has no top line, but
                 // at the top of a page, or below the header rows that repeat there, it starts
                 // the region's part there and takes its own top line, as every cell of a row
-                // that starts a page does.
+                // that starts a page does. Below the header rows, on a target that joins it to a
+                // merged header cell, no line is drawn between it and that cell, and its content
+                // keeps the room that it takes there.
                 let joined_above = merged_above && edges.above == Above::Row;
+                let open_top = joined_above
+                    || (merged_above && self.joins_merged_header(row, span.first, edges.above));
                 let margins = self.margins(row, *span, largest);
                 let (own_room, edge_room) =
                     self.top_rooms(row, *span, edges, (room_top, room_line));
                 let style = self.region_style(row, *span);
                 let shading = self.fill_shading(row, *span, &style, merged_above);
                 let left_margin_set = self.left_margin_set(row, span.cell, &style);
-                let (borders, box_lines) =
-                    self.slot_lines((row, i, *span), &own, above, joined_above);
+                let (borders, box_lines) = self.slot_lines((row, i, *span), &own, above, open_top);
                 Slot {
                     cell: span.cell,
                     prev_cell: i.checked_sub(1).and_then(|j| spans.get(j)).map(|s| s.cell),
@@ -1745,12 +1748,30 @@ impl<'t> TableGrid<'t> {
             .fold(None, heavier)
     }
 
+    /// Whether a cell of `row` at grid column `column` that goes on with a merge from the page
+    /// before, below the header rows that repeat at the top of the page (`above`), joins the
+    /// cell of the last header row over that column with no line between them: where that cell
+    /// is merged too (`w:vMerge`) and the target joins such cells
+    /// ([`TableRules::merged_header_join`]).
+    fn joins_merged_header(&self, row: usize, column: usize, above: Above) -> bool {
+        let header_merged = || {
+            self.has_headers_above(row)
+                && (self.headers.checked_sub(1))
+                    .filter(|&last| self.rows_meet(last, row))
+                    .and_then(|last| self.span_at(last, column))
+                    .is_some_and(|header| header.cell.merge.is_some())
+        };
+        matches!(above, Above::Headers(_))
+            && (self.table_rules.merged_header_join(header_merged)).unwrap_or(false)
+    }
+
     /// The lines whose room the cell `i` of `row`, at `span`, keeps and the lines of its own box,
-    /// without a top line where it goes on with a merge below the cell above it
-    /// (`joined_above`), of the cells' own lines `own` and the bottom line `above` of the cell
-    /// above it. With cell spacing, the room is that of its own lines and its box draws the
-    /// lines that the target gives a box (`SpacedBoxSides::InsideLines`), else its own;
-    /// without, the room is that of the lines that the table draws ([`Self::drawn_borders`]).
+    /// without a top line where it goes on with a merge below the cell above it, or joins a
+    /// merged header cell above it (`joined_above`), of the cells' own lines `own` and the bottom
+    /// line `above` of the cell above it. With cell spacing, the room is that of its own lines
+    /// and its box draws the lines that the target gives a box (`SpacedBoxSides::InsideLines`),
+    /// else its own; without, the room is that of the lines that the table draws
+    /// ([`Self::drawn_borders`]).
     fn slot_lines(
         &self,
         (row, i, span): (usize, usize, Span),

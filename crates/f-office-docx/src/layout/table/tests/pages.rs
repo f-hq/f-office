@@ -8,7 +8,7 @@ use crate::layout::testing::{
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
-    CantSplitPageRows, CompoundTableLines, PagePartJunctions, RowBelowHeaders,
+    CantSplitPageRows, CompoundTableLines, MergeBelowHeaders, PagePartJunctions, RowBelowHeaders,
     SplitPartBelowHeaders, TableLines,
 };
 
@@ -382,6 +382,65 @@ fn centers_a_cell_merged_over_two_header_rows_on_the_next_page_as_on_the_first()
     assert_eq!((merged.len(), header.len(), merged[1].0), (2, 2, 1));
     assert_eq!(merged[0].2 - header[0].2, merged[1].2 - header[1].2);
     assert!(merged[0].2 > header[0].2);
+}
+
+/// The tops in dots of the 0.5 pt lines across the grid column that starts at `x` twips, of
+/// 2,000 twips, on `page`, above `below` twips: each line alone over the column or one line
+/// over it and its neighbors.
+fn column_lines(list: &DisplayList, page: usize, x: i64, below: i64) -> Vec<i64> {
+    let across = |r: &(i64, i64, i64, i64)| r.0 <= du(x) && r.0 + r.2 >= du(x + 2000);
+    let mut tops: Vec<i64> = rects(list, page)
+        .into_iter()
+        .filter(|r| across(r) && r.3 == 2 && r.1 < du(below))
+        .map(|r| r.1)
+        .collect();
+    tops.sort_unstable();
+    tops.dedup();
+    tops
+}
+
+#[test]
+fn joins_a_merged_cell_below_repeated_header_rows_to_a_merged_header_cell_above_it() {
+    // The first column's header cell is merged over both header rows, and below them its
+    // cells form one merged region that goes on over the page break; the second column merges
+    // nothing. On the next page, where the target joins such cells, no line stands between the
+    // repeated header and the region's part over the first column; over the second column the
+    // line below the header stays.
+    let first = r#"<w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>m</w:t></w:r></w:p>"#;
+    let region =
+        r#"<w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>r</w:t></w:r></w:p>"#;
+    let cells = [p("h"), p("i"), p("c"), p("d")];
+    let (top, under, start, below): (&[&str], &[&str], &[&str], &[&str]) = (
+        &[first, &cells[0]],
+        &[MERGE_ON, &cells[1]],
+        &[region, &cells[2]],
+        &[MERGE_ON, &cells[3]],
+    );
+    let mut rows = vec![
+        ("<w:tblHeader/>", top),
+        ("<w:tblHeader/>", under),
+        ("", start),
+    ];
+    rows.extend(std::iter::repeat_n(("", below), 90));
+    let border = format!(
+        "<w:tblBorders><w:top {SINGLE}/><w:bottom {SINGLE}/><w:insideH {SINGLE}/></w:tblBorders>"
+    );
+    let body = table(&border, &[2000, 2000], &rows);
+    let lines = |variant: MergeBelowHeaders| {
+        let target = on_base_with(|p| p.with_variant(variant));
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        assert_eq!(find_all(&list, 'h').len(), 2, "{variant:?}");
+        [1332, 3332].map(|x| column_lines(&list, 1, x, 1440 + 700))
+    };
+    // Over the second column: the table's top line, the line between the header rows, the line
+    // below them and the line below the first row of the next page.
+    let [own_first, own_second] = lines(MergeBelowHeaders::OwnTopLine);
+    assert_eq!(own_second.len(), 4, "{own_second:?}");
+    let header_bottom = own_second[2];
+    assert_eq!(own_first, [own_second[0], header_bottom]);
+    let [joined_first, joined_second] = lines(MergeBelowHeaders::MergedHeader);
+    assert_eq!(joined_second, own_second);
+    assert_eq!(joined_first, [own_second[0]]);
 }
 
 #[test]

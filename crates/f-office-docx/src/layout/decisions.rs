@@ -114,12 +114,12 @@ use crate::quirks::{
     FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
     HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
     LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent,
-    LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
-    MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple, OwnRowAlignment,
-    OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps, PagePartJunctions,
-    ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast, PictureShadows,
-    Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom, RowPageBreaks,
-    SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest, SplitMergeAlign,
+    LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple,
+    OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps,
+    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast,
+    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
+    RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest, SplitMergeAlign,
     SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders, TallObjectBaseline,
     TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnnamedEastAsianBreaks,
     VmlPictureRoom, WmfForm, WmfShapeEdges,
@@ -2312,6 +2312,19 @@ impl TableRules {
             RowLineRoom::FirstColumn => None,
             // quirk: RowLineRoom::CellsAbove (src/quirks.rs)
             RowLineRoom::CellsAbove => Some(from_cells()),
+        }
+    }
+
+    /// What `joins` gives a cell below the header rows that repeat at the top of a page, which
+    /// goes on with a merged cell from the page before: whether it joins the cell of the last
+    /// header row above it with no line between them, where the target joins it to a merged
+    /// header cell (`MergeBelowHeaders::MergedHeader`). `None` where the cell draws its own top
+    /// line there.
+    pub(in crate::layout) fn merged_header_join<T>(self, joins: impl FnOnce() -> T) -> Option<T> {
+        match self.0.merge_below_headers {
+            MergeBelowHeaders::OwnTopLine => None,
+            // quirk: MergeBelowHeaders::MergedHeader (src/quirks.rs)
+            MergeBelowHeaders::MergedHeader => Some(joins()),
         }
     }
 

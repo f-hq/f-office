@@ -2913,6 +2913,28 @@ pub enum SplitPartBelowHeaders {
 }
 quirk!(SplitPartBelowHeaders: RowBefore, PageTop);
 
+/// Which line a cell draws above it below the header rows (`w:tblHeader`) that repeat at the top
+/// of a page, where it goes on with a vertically merged cell (`w:vMerge`) from the page before.
+/// The room above its content is the same in both variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeBelowHeaders {
+    /// The cell starts its merged cell's part on that page and draws its own top line, met with
+    /// the last header row's bottom line as on one page. The variant follows from the rule of a
+    /// cell that goes on with a merge at the top of a page.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    OwnTopLine,
+    /// As `OwnTopLine`, but where the cell of the last header row over the cell's first grid
+    /// column is itself vertically merged (`w:vMerge`), the two cells join: no line is drawn
+    /// between them, neither the cell's top line nor the header row's bottom line.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    MergedHeader,
+}
+quirk!(MergeBelowHeaders: OwnTopLine, MergedHeader);
+
 /// How a row with `w:cantSplit` lays out on a page that it starts and does not fit on: a row
 /// taller than a page, or a row whose rest does not fit below the header rows that repeat at the
 /// top of the page that its table goes on to. A table with `w:tblpPr` splits such a row from
@@ -11297,6 +11319,8 @@ pub struct Quirks {
     pub(crate) row_below_headers: RowBelowHeaders,
     /// See [`SplitPartBelowHeaders`].
     pub(crate) split_part_below_headers: SplitPartBelowHeaders,
+    /// See [`MergeBelowHeaders`].
+    pub(crate) merge_below_headers: MergeBelowHeaders,
     /// See [`CantSplitPageRows`].
     pub(crate) cant_split_page_rows: CantSplitPageRows,
     /// See [`RowLineRoom`].
@@ -12252,6 +12276,7 @@ pub const NAMES: &[&str] = &[
     UnsetCellMargins::NAME,
     RowBelowHeaders::NAME,
     SplitPartBelowHeaders::NAME,
+    MergeBelowHeaders::NAME,
     CantSplitPageRows::NAME,
     RowLineRoom::NAME,
     MergedTopRoom::NAME,
@@ -12813,6 +12838,7 @@ impl Quirks {
             unset_cell_margins: one(variant)?,
             row_below_headers: one(variant)?,
             split_part_below_headers: one(variant)?,
+            merge_below_headers: one(variant)?,
             cant_split_page_rows: one(variant)?,
             row_line_room: one(variant)?,
             merged_top_room: one(variant)?,
@@ -13342,6 +13368,7 @@ impl Quirks {
             |quirks| chosen(quirks.unset_cell_margins),
             |quirks| chosen(quirks.row_below_headers),
             |quirks| chosen(quirks.split_part_below_headers),
+            |quirks| chosen(quirks.merge_below_headers),
             |quirks| chosen(quirks.cant_split_page_rows),
             |quirks| chosen(quirks.row_line_room),
             |quirks| chosen(quirks.merged_top_room),
