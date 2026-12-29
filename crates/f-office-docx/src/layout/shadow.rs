@@ -2122,6 +2122,12 @@ fn exact_bounds(commands: &[PathCommand]) -> Option<Edges<Length>> {
     bounds_of(commands, Curves::ControlPoints)
 }
 
+/// The bounds of `commands`, taking the turning points of quadratic and cubic curves rather
+/// than their control points, or `None` when `commands` has no points.
+pub(super) fn turning_bounds(commands: &[PathCommand]) -> Option<Edges<Length>> {
+    bounds_of(commands, Curves::Turns)
+}
+
 /// What the bounds of a path take of a cubic curve.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Curves {

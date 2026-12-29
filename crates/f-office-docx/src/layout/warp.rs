@@ -9,13 +9,14 @@
 use f_office_drawingml::effect::{ShadowColor, ShadowOffset};
 use f_office_drawingml::warp::TextWarp;
 use f_office_paint::{
-    FillRule, GlyphRun, Group, Item, Outline, PathCommand, PathItem, Point, Rgb, fill_commands,
+    FillRule, GlyphRun, Group, Item, Opacity, Outline, PathCommand, PathItem, Point, Rgb,
+    fill_commands,
 };
 use f_office_units::{Edges, Length};
 use f_office_warnings::Warnings;
 
 use super::decisions::nearest_twip_half_down;
-use super::shadow::stroked_picture;
+use super::shadow::{stroked_picture, turning_bounds};
 use super::text_path::{Place, outline_stroke};
 use crate::floating::TextPathRails;
 use crate::grid::Device;
@@ -83,11 +84,13 @@ pub(super) fn frame(edges: Edges<Length>, pads: Edges<Length>, device: &Device) 
 /// half the line's width thick on both sides with round ends and joins, all mapped from the box
 /// of the ink of all the runs onto the band between the warp's two straight rails. The paths
 /// are the outlines as output draws them, each quadratic curve as its cubic curve
-/// ([`fill_commands`]); the ink box takes their points and the control points of their curves,
-/// and the line keeps its width as written. `None` when the warp has no two straight rails in
-/// the frame, or when a point lands beyond the range of a length; no item when the runs have no
-/// ink. The reader warned of an adjust value whose formula does not read
-/// ([`crate::floating::text_warp`]), so the rails' warnings here are not kept again.
+/// ([`fill_commands`]); the ink box is that of the curves themselves, which takes the points
+/// where a curve turns between its ends and not its control points ([`turning_bounds`]), so
+/// that a control point can lie outside the frame, and the line keeps its width as written.
+/// `None` when the warp has no two straight rails in the frame, or when a point lands beyond
+/// the range of a length; no item when the runs have no ink. The reader warned of an adjust
+/// value whose formula does not read ([`crate::floating::text_warp`]), so the rails' warnings
+/// here are not kept again.
 pub(super) fn items(
     warp: &TextWarp,
     runs: &[WarpedRun],
@@ -96,7 +99,10 @@ pub(super) fn items(
     let outlines: Vec<Vec<PathCommand>> = (runs.iter())
         .map(|run| fill_commands(&run.commands))
         .collect();
-    let Some(ink) = ink_box(&outlines) else {
+    let glyphs: Vec<PathCommand> = (runs.iter())
+        .flat_map(|run| run.commands.iter().copied())
+        .collect();
+    let Some(ink) = turning_bounds(&glyphs) else {
         return Some(Vec::new());
     };
     let rails = straight_rails(&warp.rails(frame, &mut Warnings::default())?, frame)?;
@@ -149,44 +155,34 @@ fn run_items(run: &WarpedRun, commands: Vec<PathCommand>) -> Vec<Item> {
     shadow.into_iter().chain(fill).chain(stroke).collect()
 }
 
-/// The shadow `shadow` that warped glyphs whose outlines are `commands` cast: a sharp shadow of
-/// paths as the outlines moved by its offset and filled in its color, and a shadow of a picture
-/// as the effect picture of the outlines, stroked by the text outline's width, moved, blurred
-/// and in its color at its opacity ([`stroked_picture`]), each by the even-odd rule of the
-/// glyphs' fill. `None` when the picture has no place.
+/// The shadow `shadow` that warped glyphs whose outlines are `commands` cast: the effect
+/// picture of the outlines, filled by the even-odd rule of the glyphs' fill and stroked by the
+/// text outline's width, moved, blurred and in its color at its opacity ([`stroked_picture`]).
+/// A sharp opaque shadow of text without an outline, which unwarped text casts as paths, is a
+/// picture here too, without a blur. `None` when the picture has no place.
 fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
-    match shadow.form {
-        ShadowForm::Paths => {
-            let mut moved = commands.to_vec();
-            for p in moved.iter_mut().flat_map(PathCommand::points_mut) {
-                p.x += shadow.across;
-                p.y += shadow.down;
-            }
-            Some(Item::Path(PathItem {
-                commands: moved,
-                color: shadow.color,
-                fill_rule: FillRule::EvenOdd,
-            }))
-        }
+    let (blur, opacity, outline_width) = match shadow.form {
+        ShadowForm::Paths => (Length::ZERO, Opacity::FULL, Length::ZERO),
         ShadowForm::Picture {
             blur,
             opacity,
             outline_width,
-        } => stroked_picture(
-            commands,
-            FillRule::EvenOdd,
-            outline_width,
-            ShadowOffset {
-                across: shadow.across,
-                down: shadow.down,
-            },
-            blur,
-            ShadowColor {
-                rgb: shadow.color,
-                opacity,
-            },
-        ),
-    }
+        } => (blur, opacity, outline_width),
+    };
+    stroked_picture(
+        commands,
+        FillRule::EvenOdd,
+        outline_width,
+        ShadowOffset {
+            across: shadow.across,
+            down: shadow.down,
+        },
+        blur,
+        ShadowColor {
+            rgb: shadow.color,
+            opacity,
+        },
+    )
 }
 
 /// The items of the unwarped text `items` of a warped text box as the page keeps them: each
@@ -224,32 +220,6 @@ fn mapped(command: PathCommand, point: &impl Fn(Point) -> Option<Point>) -> Opti
         PathCommand::CubicTo(c, d, p) => PathCommand::CubicTo(point(c)?, point(d)?, point(p)?),
         PathCommand::Close => PathCommand::Close,
     })
-}
-
-/// The box of the points of the outlines `outlines`, with the control points of their curves;
-/// `None` when they have no point.
-fn ink_box(outlines: &[Vec<PathCommand>]) -> Option<Edges<Length>> {
-    let mut points = outlines.iter().flatten().flat_map(|c| match *c {
-        PathCommand::MoveTo(p) | PathCommand::LineTo(p) => vec![p],
-        PathCommand::QuadTo(c, p) => vec![c, p],
-        PathCommand::CubicTo(c, d, p) => vec![c, d, p],
-        PathCommand::Close => Vec::new(),
-    });
-    let first = points.next()?;
-    Some(points.fold(
-        Edges {
-            left: first.x,
-            top: first.y,
-            right: first.x,
-            bottom: first.y,
-        },
-        |ink, p| Edges {
-            left: ink.left.min(p.x),
-            top: ink.top.min(p.y),
-            right: ink.right.max(p.x),
-            bottom: ink.bottom.max(p.y),
-        },
-    ))
 }
 
 /// The rails `rails`, each a move and one straight line on the page, as rails in the coordinates

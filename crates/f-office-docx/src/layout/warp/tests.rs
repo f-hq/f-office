@@ -73,8 +73,7 @@ fn the_frame_lies_on_the_nearest_dots_inside_pads_of_whole_twips() {
     );
 }
 
-/// Under the plain warp, the box of the ink of all the runs, control points with it, fills the
-/// frame: each run keeps its color and its share of the box, and fills by the even-odd rule.
+/// Under the plain warp, the box of the ink of all the runs fills the frame: each run keeps its color and its share of the box, and fills by the even-odd rule.
 #[test]
 fn a_plain_warp_stretches_the_ink_of_all_runs_over_the_frame() {
     let black = Rgb::BLACK;
@@ -153,12 +152,12 @@ fn runs_without_ink_give_no_item() {
     assert_eq!(drawn, Some(Vec::new()));
 }
 
-/// The ink box takes the control points of each quadratic curve as output draws it, a cubic
-/// curve whose control points lie two thirds of the way from its ends to the quadratic one:
-/// the arch of a curve through the control point 300 units below its ends reaches down 200 units
-/// in the ink box, and those cubic control points fill the frame.
+/// The ink box is the box of the curves themselves: the arch of a quadratic curve through the
+/// control point 300 units below its ends turns 150 units below them, and that turn fills the
+/// frame's 2,000 units down, so the control points of the cubic curve that output draws, 200
+/// units below the ends, land 2,667 units down, outside the frame.
 #[test]
-fn the_ink_box_takes_the_cubic_control_points_of_a_quadratic_curve() {
+fn the_ink_box_takes_the_turning_point_of_a_quadratic_curve() {
     let arch = WarpedRun {
         commands: vec![
             PathCommand::MoveTo(point(0, 0)),
@@ -178,7 +177,7 @@ fn the_ink_box_takes_the_cubic_control_points_of_a_quadratic_curve() {
         path.commands,
         [
             PathCommand::MoveTo(point(0, 0)),
-            PathCommand::CubicTo(point(2_000, 2_000), point(4_000, 2_000), point(6_000, 0)),
+            PathCommand::CubicTo(point(2_000, 2_667), point(4_000, 2_667), point(6_000, 0)),
             PathCommand::Close,
         ]
     );
@@ -226,32 +225,36 @@ fn a_run_with_an_outline_strokes_its_warped_glyphs_over_their_fill() {
     assert_eq!(drawn, vec![Item::Path(stroke.clone())]);
 }
 
-/// A run with a sharp shadow draws its warped glyphs moved by the shadow's offset in its color
-/// before their fill; the warp maps the glyphs, and the offset stays as written.
+/// A run with a sharp opaque shadow, which unwarped text casts as paths, draws it as a picture
+/// of its warped glyphs before their fill, at the shadow's offset as written: the same picture
+/// as a shadow of a picture without a blur at full opacity.
 #[test]
-fn a_sharp_shadow_of_warped_glyphs_lies_at_its_offset_before_them() {
+fn a_sharp_shadow_of_warped_glyphs_is_a_picture_at_its_offset_before_them() {
     let gray = Rgb::from_hex("7F7F7F").unwrap();
-    let shadowed = WarpedRun {
+    let cast = |form| WarpedRun {
         shadow: Some(DrawnShadow {
-            across: Length::from_units(30),
-            down: Length::from_units(40),
+            across: Length::from_units(30_000),
+            down: Length::from_units(40_000),
             color: gray,
-            form: ShadowForm::Paths,
+            form,
         }),
         ..square(0, 0, 100, Rgb::BLACK)
     };
-    let drawn = items(
-        &warp("textPlain", None),
-        &[shadowed],
-        edges(0, 0, 1_000, 1_000),
-    )
-    .unwrap();
-    let [Item::Path(shadow), Item::Path(fill)] = drawn.as_slice() else {
-        panic!("a shadow and a fill: {drawn:?}");
+    let frame = edges(0, 0, 100_000, 100_000);
+    let drawn = items(&warp("textPlain", None), &[cast(ShadowForm::Paths)], frame).unwrap();
+    let [Item::Image(_), Item::Path(fill)] = drawn.as_slice() else {
+        panic!("a picture and a fill: {drawn:?}");
     };
-    assert_eq!((shadow.color, fill.color), (gray, Rgb::BLACK));
-    assert_eq!(shadow.commands[0], PathCommand::MoveTo(point(30, 40)));
-    assert_eq!(shadow.commands[2], PathCommand::LineTo(point(1_030, 1_040)));
+    assert_eq!(fill.color, Rgb::BLACK);
+    let picture = ShadowForm::Picture {
+        blur: Length::ZERO,
+        opacity: Opacity::FULL,
+        outline_width: Length::ZERO,
+    };
+    assert_eq!(
+        items(&warp("textPlain", None), &[cast(picture)], frame),
+        Some(drawn)
+    );
 }
 
 /// A run moved down the page moves its points and its baseline.
