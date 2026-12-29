@@ -15,7 +15,7 @@ use super::line::shift::{
     spread_gap, spread_gap_in, spread_over_gaps, widen_end_mark_room,
 };
 use super::measure::{
-    JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces, balanced_spaces_with_fields,
+    InlineBox, JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces, balanced_spaces_with_fields,
     place_in_paragraph, shrink, spaces_beside_east_asian,
 };
 use super::paragraph::{Previous, gap, holds_glyph_besides_ascii_space};
@@ -2516,10 +2516,11 @@ fn balanced_spaces_includes_inline_equation_neighbors_and_leading_nbsp() {
         .chars()
         .map(|ch| Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)))
         .collect();
-    let got: Vec<usize> = balanced_spaces_with_fields(&pieces, &[], &[(4, 5), (6, 7)])
-        .into_iter()
-        .map(|s| s.index)
-        .collect();
+    let got: Vec<usize> =
+        balanced_spaces_with_fields(&pieces, &[], &[InlineBox::new(4, 5), InlineBox::new(6, 7)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
     assert_eq!(got, vec![3, 5, 7]);
 
     // A single NBSP immediately before an inline equation (preceded by a non-EA, non-equation
@@ -2528,10 +2529,11 @@ fn balanced_spaces_includes_inline_equation_neighbors_and_leading_nbsp() {
         .chars()
         .map(|ch| Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)))
         .collect();
-    let nbsp_got: Vec<usize> = balanced_spaces_with_fields(&nbsp_pieces, &[], &[(2, 3)])
-        .into_iter()
-        .map(|s| s.index)
-        .collect();
+    let nbsp_got: Vec<usize> =
+        balanced_spaces_with_fields(&nbsp_pieces, &[], &[InlineBox::new(2, 3)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
     assert_eq!(nbsp_got, vec![1]);
 
     // Non-glyph math pieces (such as `Piece::Shift` at the edge of a fraction) inside an
@@ -2545,11 +2547,98 @@ fn balanced_spaces_includes_inline_equation_neighbors_and_leading_nbsp() {
         Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ' ')),
         Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'b')),
     ];
-    let shift_got: Vec<usize> = balanced_spaces_with_fields(&shift_pieces, &[], &[(2, 5)])
+    let shift_got: Vec<usize> =
+        balanced_spaces_with_fields(&shift_pieces, &[], &[InlineBox::new(2, 5)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+    assert_eq!(shift_got, vec![1, 5]);
+}
+
+#[test]
+fn balanced_spaces_handles_inline_objects_and_internal_box_edges() {
+    let inline_object = Piece::Object {
+        width: Length::from_points(12).unwrap(),
+        height: Length::from_points(9).unwrap(),
+        raised: Length::ZERO,
+        run_face: Some(FaceIndex::nth(0)),
+        picture: None,
+        underlined: false,
+        drawing: None,
+        label: false,
+        joins_before: false,
+    };
+    let checkbox = Piece::CheckBox {
+        width: Length::from_points(10).unwrap(),
+        face: FaceIndex::nth(0),
+        checked: true,
+    };
+    for obj in [inline_object, checkbox] {
+        let sp = vec![
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'a')),
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ' ')),
+            obj,
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ' ')),
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'b')),
+        ];
+        let got: Vec<usize> = balanced_spaces_with_fields(&sp, &[], &[])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+        assert_eq!(got, vec![1, 3]);
+
+        let nbsp = vec![
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'a')),
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), '\u{00A0}')),
+            obj,
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), '\u{00A0}')),
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'b')),
+        ];
+        let got_nbsp: Vec<usize> = balanced_spaces_with_fields(&nbsp, &[], &[])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+        assert_eq!(got_nbsp, vec![1]);
+    }
+
+    // Inside a non-subline inline box (e.g. w:fitText): leading and trailing plain spaces
+    // balance, middle plain spaces do not, and NBSP at any edge inside the box does not.
+    let fit_sp: Vec<Piece> = "a b c d"
+        .chars()
+        .map(|ch| Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)))
+        .collect();
+    let got_fit_sp: Vec<usize> = balanced_spaces_with_fields(&fit_sp, &[], &[InlineBox::new(1, 6)])
         .into_iter()
         .map(|s| s.index)
         .collect();
-    assert_eq!(shift_got, vec![1, 5]);
+    assert_eq!(got_fit_sp, vec![1, 5]);
+
+    let fit_nbsp: Vec<Piece> = "a\u{00A0}b\u{00A0}c\u{00A0}d"
+        .chars()
+        .map(|ch| Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)))
+        .collect();
+    let got_fit_nbsp: Vec<usize> =
+        balanced_spaces_with_fields(&fit_nbsp, &[], &[InlineBox::new(1, 6)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+    assert_eq!(got_fit_nbsp, Vec::<usize>::new());
+
+    // Inside a sub-line inline box (w:ruby base): leading and trailing plain spaces balance,
+    // middle spaces do not, and trailing NBSP also balances as a sub-line end.
+    let got_ruby_sp: Vec<usize> =
+        balanced_spaces_with_fields(&fit_sp, &[], &[InlineBox::subline(1, 6)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+    assert_eq!(got_ruby_sp, vec![1, 5]);
+
+    let got_ruby_nbsp: Vec<usize> =
+        balanced_spaces_with_fields(&fit_nbsp, &[], &[InlineBox::subline(1, 6)])
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+    assert_eq!(got_ruby_nbsp, vec![5]);
 }
 
 #[test]

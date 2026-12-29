@@ -70,6 +70,7 @@ struct MeasuredRuns {
     rubies: Vec<rubies::Ruby>,
     open_overstrike: Option<overstrike::OpenOverstrike>,
     overstrikes: Vec<overstrike::Overstrike>,
+    warichus: Vec<(usize, usize)>,
 }
 
 /// The direction of the paragraph currently being measured, used for manual line break faces.
@@ -1048,16 +1049,179 @@ fn is_east_asian_balance_neighbor(glyph: &crate::text::Glyph) -> bool {
             && !('\u{E000}'..='\u{F8FF}').contains(&glyph.ch))
 }
 
+/// An inline box (`m:oMath`, `w:fitText`, `w:ruby`, `w:eastAsianLayout w:combine="1"`, or
+/// `EQ \o`) whose boundaries trigger space balancing under `w:balanceSingleByteDoubleByteWidth`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct InlineBox {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    /// Whether the end of this box acts as a sub-line end for trailing no-break spaces
+    /// (`U+00A0`), as `w:ruby` base and guide text do.
+    pub(super) ends_subline: bool,
+}
+
+impl InlineBox {
+    /// An inline box whose boundaries balance adjacent plain spaces and leading no-break spaces.
+    pub(super) const fn new(start: usize, end: usize) -> Self {
+        Self {
+            start,
+            end,
+            ends_subline: false,
+        }
+    }
+
+    /// A nested sub-line inline box (such as `w:ruby` base or guide text) whose end also balances
+    /// trailing no-break spaces.
+    pub(super) const fn subline(start: usize, end: usize) -> Self {
+        Self {
+            start,
+            end,
+            ends_subline: true,
+        }
+    }
+}
+
+/// Which inline box or atomic inline object (`Piece::Object` / `Piece::CheckBox`) holds a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoxAt {
+    None,
+    Inline(usize),
+    Object(usize),
+}
+
+/// Returns the innermost inline box or atomic inline object containing `at`.
+fn box_at(pieces: &[Piece], inline_boxes: &[InlineBox], at: Option<usize>) -> BoxAt {
+    let Some(i) = at else {
+        return BoxAt::None;
+    };
+    let mut best: Option<(usize, usize)> = None;
+    for (k, b) in inline_boxes.iter().enumerate() {
+        if (b.start..b.end).contains(&i) {
+            let len = b.end - b.start;
+            if best.is_none_or(|(_, best_len)| len < best_len) {
+                best = Some((k, len));
+            }
+        }
+    }
+    if let Some((k, _)) = best {
+        return BoxAt::Inline(k);
+    }
+    if matches!(
+        pieces.get(i),
+        Some(Piece::Object { .. } | Piece::CheckBox { .. })
+    ) {
+        BoxAt::Object(i)
+    } else {
+        BoxAt::None
+    }
+}
+
+/// Collects all inline-box ranges of `out` and `equations` for space balancing.
+fn collect_inline_boxes(out: &MeasuredRuns, equations: &[(usize, usize)]) -> Vec<InlineBox> {
+    let mut boxes = Vec::new();
+    boxes.extend(equations.iter().map(|&(s, e)| InlineBox::new(s, e)));
+    boxes.extend(
+        fit_text::span_ranges(&out.pieces, &out.fit_runs)
+            .into_iter()
+            .map(|(s, e)| InlineBox::new(s, e)),
+    );
+    for ruby in &out.rubies {
+        let (bs, be) = ruby.base_range();
+        if bs < be {
+            boxes.push(InlineBox::subline(bs, be));
+        }
+        let (gs, ge) = ruby.guide_range();
+        if gs < ge {
+            boxes.push(InlineBox::subline(gs, ge));
+        }
+    }
+    boxes.extend(
+        out.overstrikes
+            .iter()
+            .map(|ov| InlineBox::new(ov.start, ov.end)),
+    );
+    boxes.extend(out.warichus.iter().map(|&(s, e)| InlineBox::new(s, e)));
+    boxes
+}
+
+/// Returns whether a contiguous space span `start..end` is balanced under
+/// `w:balanceSingleByteDoubleByteWidth`, together with whether it is a single plain space strictly
+/// between two East Asian characters.
+fn space_span_balanced(
+    pieces: &[Piece],
+    page_fields: &[std::ops::Range<usize>],
+    inline_boxes: &[InlineBox],
+    (start, end): (usize, usize),
+) -> Option<bool> {
+    let is_plain = |g: &crate::text::Glyph| {
+        g.ch == ' '
+            && g.space == SpaceKind::Free
+            && g.direction == crate::text::RunDirection::LeftToRight
+    };
+    let in_page_field =
+        |at: Option<usize>| at.is_some_and(|i| page_fields.iter().any(|range| range.contains(&i)));
+    let prev_idx = (0..start)
+        .rev()
+        .find(|&at| pieces.get(at).is_some_and(|p| !is_space_transparent(p)));
+    let next_idx =
+        (end..pieces.len()).find(|&at| pieces.get(at).is_some_and(|p| !is_space_transparent(p)));
+    let prev_piece = prev_idx.and_then(|at| pieces.get(at));
+    let next_piece = next_idx.and_then(|at| pieces.get(at));
+    let prev_glyph = match prev_piece {
+        Some(Piece::Glyph(g)) => Some(g),
+        _ => None,
+    };
+    let next_glyph = match next_piece {
+        Some(Piece::Glyph(g)) => Some(g),
+        _ => None,
+    };
+    let after_start_or_break = prev_piece.is_none_or(is_space_leader_break);
+    let before_end_or_break = next_piece.is_none_or(|piece| {
+        matches!(
+            piece,
+            Piece::LineBreak(_) | Piece::PageBreak | Piece::ColumnBreak | Piece::Clear
+        )
+    });
+    let has_plain = (start..end).any(|at| non_part_glyph(pieces, at).is_some_and(is_plain));
+    let prev_ea = prev_glyph.is_some_and(is_east_asian_balance_neighbor);
+    let next_ea = next_glyph.is_some_and(is_east_asian_balance_neighbor);
+    let space_box = box_at(pieces, inline_boxes, Some(start));
+    let prev_box = box_at(pieces, inline_boxes, prev_idx);
+    let next_box = box_at(pieces, inline_boxes, next_idx);
+    let subline_end = matches!(
+        space_box,
+        BoxAt::Inline(k) if inline_boxes.get(k).is_some_and(|b| b.ends_subline)
+    ) && next_box != space_box;
+    let next_enters_box = next_box != BoxAt::None && next_box != space_box;
+    let balanced = if has_plain {
+        end - start >= 2
+            || after_start_or_break
+            || prev_ea
+            || next_ea
+            || prev_box != space_box
+            || next_box != space_box
+            || in_page_field(prev_idx)
+            || in_page_field(next_idx)
+    } else {
+        (end - start >= 2 || before_end_or_break || subline_end || next_ea || next_enters_box)
+            && prev_box == space_box
+            && prev_glyph.is_some_and(|g| !is_east_asian_balance_neighbor(g))
+    };
+    balanced.then_some(end - start == 1 && has_plain && prev_ea && next_ea)
+}
+
 /// The balanced spaces of `pieces` under `w:balanceSingleByteDoubleByteWidth`:
 /// - Any run of two or more plain spaces (or plain spaces mixed with no-break spaces) in LTR runs.
 /// - A single plain space in an LTR run at the start of the paragraph, immediately after a
-///   line/page/column break or tab, adjacent to an East Asian character, adjacent to an inline
-///   equation range in `equations` (`m:oMath`), or adjacent to any piece index inside
+///   line/page/column break or tab, adjacent to an East Asian character, crossing the boundary of
+///   an inline box (`m:oMath`, `w:fitText`, `w:ruby`, `w:eastAsianLayout w:combine="1"`, `EQ \o`,
+///   or an atomic `Piece::Object` / `Piece::CheckBox`), or adjacent to any piece index inside
 ///   `page_fields` (dynamic `Content::PageNumber` / `Content::PageCount` fields in headers or
 ///   footers).
-/// - A run of two or more no-break spaces, or a single no-break space at paragraph end, before a
-///   line/page/column break, or before an East Asian character or inline equation, in an LTR run
-///   immediately preceded by a non-East-Asian, non-equation character.
+/// - A run of two or more no-break spaces, or a single no-break space at paragraph end, at the
+///   end of a sub-line inline box (`w:ruby`), before a line/page/column break, or before an East
+///   Asian character or inline box/object, in an LTR run immediately preceded by a non-East-Asian
+///   character in the same box.
 /// - A contiguous prefix of no-break spaces (`U+00A0`) at the start of a run (`starts_run == true`,
 ///   e.g. after a `w:rsidR`/`w:rsidRPr` or `w:rPr` boundary) is not balanced, even inside a
 ///   qualifying space run; once a non-no-break-space glyph (such as a plain space) appears in that
@@ -1066,20 +1230,12 @@ fn is_east_asian_balance_neighbor(glyph: &crate::text::Glyph) -> bool {
 pub(super) fn balanced_spaces_with_fields(
     pieces: &[Piece],
     page_fields: &[std::ops::Range<usize>],
-    equations: &[(usize, usize)],
+    inline_boxes: &[InlineBox],
 ) -> Vec<BalancedSpace> {
-    let is_plain = |g: &crate::text::Glyph| {
-        g.ch == ' '
-            && g.space == SpaceKind::Free
+    let is_space_like = |g: &crate::text::Glyph| {
+        ((g.ch == ' ' && g.space == SpaceKind::Free) || g.ch == '\u{00A0}')
             && g.direction == crate::text::RunDirection::LeftToRight
     };
-    let is_space_like = |g: &crate::text::Glyph| {
-        is_plain(g) || (g.ch == '\u{00A0}' && g.direction == crate::text::RunDirection::LeftToRight)
-    };
-    let in_page_field =
-        |at: Option<usize>| at.is_some_and(|i| page_fields.iter().any(|range| range.contains(&i)));
-    let in_equation =
-        |at: Option<usize>| at.is_some_and(|i| equations.iter().any(|&(s, e)| (s..e).contains(&i)));
 
     let mut found = Vec::new();
     let mut start = 0;
@@ -1091,49 +1247,9 @@ pub(super) fn balanced_spaces_with_fields(
         let end = (start..pieces.len())
             .find(|&at| !non_part_glyph(pieces, at).is_some_and(is_space_like))
             .unwrap_or(pieces.len());
-        let prev_idx = (0..start)
-            .rev()
-            .find(|&at| pieces.get(at).is_some_and(|p| !is_space_transparent(p)));
-        let next_idx = (end..pieces.len())
-            .find(|&at| pieces.get(at).is_some_and(|p| !is_space_transparent(p)));
-        let prev_piece = prev_idx.and_then(|at| pieces.get(at));
-        let next_piece = next_idx.and_then(|at| pieces.get(at));
-        let prev_glyph = match prev_piece {
-            Some(Piece::Glyph(g)) => Some(g),
-            _ => None,
-        };
-        let next_glyph = match next_piece {
-            Some(Piece::Glyph(g)) => Some(g),
-            _ => None,
-        };
-        let after_start_or_break = prev_piece.is_none_or(is_space_leader_break);
-        let before_end_or_break = next_piece.is_none_or(|piece| {
-            matches!(
-                piece,
-                Piece::LineBreak(_) | Piece::PageBreak | Piece::ColumnBreak | Piece::Clear
-            )
-        });
-        let has_plain = (start..end).any(|at| non_part_glyph(pieces, at).is_some_and(is_plain));
-        let prev_ea = prev_glyph.is_some_and(is_east_asian_balance_neighbor);
-        let next_ea = next_glyph.is_some_and(is_east_asian_balance_neighbor);
-        let prev_equation = in_equation(prev_idx);
-        let next_equation = in_equation(next_idx);
-        let balanced = if has_plain {
-            end - start >= 2
-                || after_start_or_break
-                || prev_ea
-                || next_ea
-                || prev_equation
-                || next_equation
-                || in_page_field(prev_idx)
-                || in_page_field(next_idx)
-        } else {
-            (end - start >= 2 || before_end_or_break || next_ea || next_equation)
-                && !prev_equation
-                && prev_glyph.is_some_and(|g| !is_east_asian_balance_neighbor(g))
-        };
-        if balanced {
-            let between_east_asian = end - start == 1 && has_plain && prev_ea && next_ea;
+        if let Some(between_east_asian) =
+            space_span_balanced(pieces, page_fields, inline_boxes, (start, end))
+        {
             push_balanced_span(pieces, start..end, between_east_asian, &mut found);
         }
         start = end;
@@ -3597,7 +3713,11 @@ impl Layout<'_> {
         (base_run, lead_bases): (&RunProps, &[(usize, RunProps)]),
         behind: Option<[u8; 3]>,
         (features, props): (&mut RunFeatures, &mut RunProps),
-        (pending, pieces): (&mut Option<Pending>, &mut Vec<Piece>),
+        (pending, pieces, warichus): (
+            &mut Option<Pending>,
+            &mut Vec<Piece>,
+            &mut Vec<(usize, usize)>,
+        ),
     ) -> Option<usize> {
         // quirk: CombineLayout::Stacked (src/quirks.rs)
         let combine = props.combine().and_then(crate::props::CombineState::on)?;
@@ -3643,7 +3763,11 @@ impl Layout<'_> {
         self.balance_spaces(&mut glyphs, false, &[], &[]);
         let widths = warichu::character_widths(&glyphs, &counts);
         let group = (segments.as_slice(), widths.as_slice());
+        let start = pieces.len();
         warichu::measure_group(&mut self.shaper, dot, combine, group, pieces);
+        if pieces.len() > start {
+            warichus.push((start, pieces.len()));
+        }
         Some(end)
     }
 
@@ -3725,7 +3849,7 @@ impl Layout<'_> {
                 bases,
                 behind,
                 w_args,
-                (&mut pending, &mut out.pieces),
+                (&mut pending, &mut out.pieces, &mut out.warichus),
             ) {
                 tab_prefix = None;
                 named = out.pieces.len();
@@ -3930,19 +4054,20 @@ impl Layout<'_> {
         close_equation_end(shaper, &mut out.pieces);
         name_runs(&mut out.pieces, named, index);
         equation_edges.close(out.pieces.len());
+        let inline_boxes = collect_inline_boxes(out, &equation_edges.ranges);
         if !out.fit_runs.is_empty() {
             out.balanced_spaces = self.balanced_spaces(
                 &out.pieces,
                 word_wrap_off_balance,
                 &out.page_fields,
-                &equation_edges.ranges,
+                &inline_boxes,
             );
         }
         self.balance_spaces(
             &mut out.pieces,
             word_wrap_off_balance,
             &out.page_fields,
-            &equation_edges.ranges,
+            &inline_boxes,
         );
         self.adjust_turned_vertical_advance(&mut out.pieces);
         self.adjust_turned_synthetic_bold(&mut out.pieces);
@@ -4380,10 +4505,10 @@ impl Layout<'_> {
         pieces: &mut [Piece],
         all_spaces: bool,
         page_fields: &[std::ops::Range<usize>],
-        equations: &[(usize, usize)],
+        inline_boxes: &[InlineBox],
     ) {
         if all_spaces {
-            let between = balanced_spaces_with_fields(pieces, page_fields, equations)
+            let between = balanced_spaces_with_fields(pieces, page_fields, inline_boxes)
                 .into_iter()
                 .filter(|space| space.between_east_asian)
                 .map(|space| space.index)
@@ -4397,18 +4522,23 @@ impl Layout<'_> {
                 // A line that justifies as Western text stretches and shrinks a balanced space
                 // as a plain one; only a line that justifies as East Asian text keeps it out.
                 let plain = !self.justifies_east_asian();
-                Self::apply_balanced_spaces(pieces, page_fields, equations, |glyph, between_ea| {
-                    let mark_unwidened = !width_share_mode || between_ea;
-                    let kind = glyph.space;
-                    self.shaper
-                        .balance_space_width(glyph, BalancedAs::OfFace { mark_unwidened });
-                    if plain {
-                        glyph.space = kind;
-                    }
-                });
+                Self::apply_balanced_spaces(
+                    pieces,
+                    page_fields,
+                    inline_boxes,
+                    |glyph, between_ea| {
+                        let mark_unwidened = !width_share_mode || between_ea;
+                        let kind = glyph.space;
+                        self.shaper
+                            .balance_space_width(glyph, BalancedAs::OfFace { mark_unwidened });
+                        if plain {
+                            glyph.space = kind;
+                        }
+                    },
+                );
             }
             decisions::SpaceBalance::PreMode15Native => {
-                Self::apply_balanced_spaces(pieces, page_fields, equations, |glyph, _| {
+                Self::apply_balanced_spaces(pieces, page_fields, inline_boxes, |glyph, _| {
                     self.shaper.balance_native_east_asian_space(glyph);
                 });
             }
@@ -4429,7 +4559,7 @@ impl Layout<'_> {
         pieces: &[Piece],
         all_spaces: bool,
         page_fields: &[std::ops::Range<usize>],
-        equations: &[(usize, usize)],
+        inline_boxes: &[InlineBox],
     ) -> Vec<usize> {
         if all_spaces {
             return (0..pieces.len())
@@ -4441,7 +4571,7 @@ impl Layout<'_> {
             decisions::SpaceBalance::BesideEastAsian => spaces_beside_east_asian(pieces),
             decisions::SpaceBalance::ConsecutiveAndLeading { .. }
             | decisions::SpaceBalance::PreMode15Native => {
-                balanced_spaces_with_fields(pieces, page_fields, equations)
+                balanced_spaces_with_fields(pieces, page_fields, inline_boxes)
                     .into_iter()
                     .map(|space| space.index)
                     .collect()
@@ -4453,10 +4583,10 @@ impl Layout<'_> {
     fn apply_balanced_spaces(
         pieces: &mut [Piece],
         page_fields: &[std::ops::Range<usize>],
-        equations: &[(usize, usize)],
+        inline_boxes: &[InlineBox],
         balance: impl Fn(&mut crate::text::Glyph, bool),
     ) {
-        for entry in balanced_spaces_with_fields(pieces, page_fields, equations) {
+        for entry in balanced_spaces_with_fields(pieces, page_fields, inline_boxes) {
             if let Some(Piece::Glyph(glyph)) = pieces.get_mut(entry.index) {
                 balance(glyph, entry.between_east_asian);
             }

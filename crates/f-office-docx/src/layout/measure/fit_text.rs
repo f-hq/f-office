@@ -45,6 +45,17 @@ struct FitSpan {
     target: Length,
 }
 
+/// Piece-index ranges `(start, end)` of all active `w:fitText` spans in `pieces`.
+pub(super) fn span_ranges(pieces: &[Piece], fit_runs: &[FitRun]) -> Vec<(usize, usize)> {
+    if fit_runs.is_empty() {
+        return Vec::new();
+    }
+    collect_spans(pieces, 0, fit_runs)
+        .into_iter()
+        .map(|span| (span.start, span.end))
+        .collect()
+}
+
 /// Applies `w:rPr/w:fitText` to all active fitted runs in `pieces[offset..]`, whose spaces at the
 /// indices `balanced_spaces`, counted from `offset`, have their balanced width.
 ///

@@ -28,6 +28,18 @@ pub(in crate::layout) struct Ruby {
     end: usize,
 }
 
+impl Ruby {
+    /// Piece-index range of this ruby's base text (before the separating zero shift).
+    pub(super) const fn base_range(&self) -> (usize, usize) {
+        (self.base, self.guide.saturating_sub(1))
+    }
+
+    /// Piece-index range of this ruby's guide text.
+    pub(super) const fn guide_range(&self) -> (usize, usize) {
+        (self.guide, self.end)
+    }
+}
+
 /// Records a mark of a phonetic guide in a paragraph's `pieces`. A zero shift ends the base
 /// text, so that the base text and the guide text fit their widths (`w:fitText`) apart. At the
 /// guide's end the guide joins `done`, to be placed ([`place_all`]) once the paragraph's pieces
