@@ -636,6 +636,26 @@ enum OthersFace {
 /// The Arabic tatweel, the joining stroke that a kashida draws.
 pub(crate) const TATWEEL: char = '\u{0640}';
 
+/// The fonts that draw a letter of an Indic script that the run's face has no glyph for, in
+/// order: Word's own Windows font of the script, Nirmala UI (Windows' font
+/// for all of them since Windows 8), then the free Noto font of the script, for a computer
+/// without the Windows fonts. The other shaped scripts have none here.
+fn script_glyph_fallback(script: ShapedScript) -> &'static [&'static str] {
+    match script {
+        ShapedScript::Devanagari => &["Mangal", "Nirmala UI", "Noto Sans Devanagari"],
+        ShapedScript::Bengali => &["Vrinda", "Nirmala UI", "Noto Sans Bengali"],
+        ShapedScript::Gurmukhi => &["Raavi", "Nirmala UI", "Noto Sans Gurmukhi"],
+        ShapedScript::Gujarati => &["Shruti", "Nirmala UI", "Noto Sans Gujarati"],
+        ShapedScript::Oriya => &["Kalinga", "Nirmala UI", "Noto Sans Oriya"],
+        ShapedScript::Tamil => &["Latha", "Nirmala UI", "Noto Sans Tamil"],
+        ShapedScript::Telugu => &["Gautami", "Nirmala UI", "Noto Sans Telugu"],
+        ShapedScript::Kannada => &["Tunga", "Nirmala UI", "Noto Sans Kannada"],
+        ShapedScript::Malayalam => &["Kartika", "Nirmala UI", "Noto Sans Malayalam"],
+        ShapedScript::Sinhala => &["Iskoola Pota", "Nirmala UI", "Noto Sans Sinhala"],
+        _ => &[],
+    }
+}
+
 /// The fonts that Word tries, in order, for an East Asian character that the run's
 /// East Asian font has no glyph for.
 const EAST_ASIAN_GLYPH_FALLBACK: [&str; 4] = [
@@ -4079,11 +4099,16 @@ impl<'a> Shaper<'a> {
                 || !self.is_math_font_slot(font_slot(props, false), props)))
         .then(|| self.face(&Self::math_font_props(props), true))
         .flatten();
-        let complex_face = complex.then(|| self.complex_face(props)).flatten();
-        let small_complex_face = (small_caps && complex)
+        // Indic letters take the complex script slot in every run, so a run
+        // with them needs its complex script face without complex formatting too.
+        let indic_letters = !complex && text.chars().any(script::indic);
+        let complex_face = (complex || indic_letters)
+            .then(|| self.complex_face(props))
+            .flatten();
+        let small_complex_face = (small_caps && (complex || indic_letters))
             .then(|| self.complex_face_at(props, true))
             .flatten();
-        let has_non_complex = text.chars().any(|ch| !complex_script(ch));
+        let has_non_complex = complex && text.chars().any(|ch| !complex_script(ch));
         let complex_others = complex_face
             .filter(|_| has_non_complex)
             .and_then(|letters| {
@@ -4961,10 +4986,29 @@ impl<'a> Shaper<'a> {
             return self.with_primary_script_rise(face, substitute, props);
         }
         // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-        (!self.has_glyph(face, lead))
+        let chosen = (!self.has_glyph(face, lead))
             .then(|| self.block_substitute(face, slot, props, lead))
             .flatten()
-            .unwrap_or(face)
+            .unwrap_or(face);
+        // A stretch of an Indic script whose face has no glyph for it (a run
+        // with no font of its own, whose complex script font is the theme's Arial) takes
+        // Word's own font of the script, as Word's font fallback does, or that font's stand-in.
+        if !self.has_glyph(chosen, lead) {
+            for &family in script_glyph_fallback(script) {
+                let mut missed = Vec::new();
+                if let Some(found) = self.substitute_face(
+                    &FamilyName::from_static(family),
+                    slot,
+                    props,
+                    lead,
+                    &mut missed,
+                ) && self.has_glyph(found, lead)
+                {
+                    return self.with_primary_script_rise(face, found, props);
+                }
+            }
+        }
+        chosen
     }
 
     /// The lowest code point of the Arabic blocks that the font maps to the glyph `id`, or

@@ -93,15 +93,18 @@ impl FaceSlot {
 /// The slot of the face that a character takes. Complex-script formatting (`w:cs`, `w:szCs`,
 /// `w:bCs`, `w:iCs`) applies only when the run carries `<w:rtl/>` or `<w:cs/>` (`all_complex`);
 /// complex-script characters in a run without either flag take the ASCII slot (`w:ascii`) and its
-/// normal size, bold, and italic. With the East Asian hint, the punctuation that Latin and East
-/// Asian fonts share takes the East Asian face. Small-capitals scaling (`small`) applies
-/// orthogonally across all four font slots.
+/// normal size, bold, and italic, except the letters of the Indic scripts (Devanagari to
+/// Sinhala), which take the complex-script slot in every run: Word for Microsoft 365 draws the
+/// Gurmukhi of a run with `w:cs="Raavi"`, `w:ascii="Calibri"` and no `w:cs` flag in Raavi, and
+/// its Latin letters in Calibri, as Word's own PDF shows. With the East Asian hint, the
+/// punctuation that Latin and East Asian fonts share takes the East Asian face. Small-capitals
+/// scaling (`small`) applies orthogonally across all four font slots.
 pub(super) fn face_slot(
     ch: char,
     small: bool,
     (all_complex, hint): (bool, Option<HintedSet>),
 ) -> FaceSlot {
-    if all_complex {
+    if all_complex || indic(ch) {
         if small {
             FaceSlot::SmallComplex
         } else {
@@ -400,6 +403,12 @@ fn hinted_symbol(ch: char) -> bool {
             | '\u{0370}'..='\u{04FF}'
             | '\u{2070}'..='\u{27BF}'
     )
+}
+
+/// Whether `ch` is in the blocks of the Indic scripts, Devanagari (U+0900) to Sinhala
+/// (U+0DFF), which Word draws with the run's complex-script font in every run.
+pub(crate) const fn indic(ch: char) -> bool {
+    matches!(ch, '\u{0900}'..='\u{0DFF}')
 }
 
 /// Whether a character belongs to a complex script, which takes the complex script font:

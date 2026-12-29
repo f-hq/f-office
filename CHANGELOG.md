@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Indic letters (Devanagari to Sinhala) take the complex script font in every run, and a face without the glyph falls back to Word's font for the script, Nirmala UI, then the script's Noto font, so Gurmukhi is no longer blank.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
