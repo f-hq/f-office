@@ -790,8 +790,12 @@ impl Layout<'_> {
     /// (`row_borders`) gives way to that line.
     pub(super) fn page_foot_line(&mut self, shape: &Shape, above: usize, top: Length) {
         for slot in shape.slots_at(above, PageEdges::default()).iter() {
-            if slot.gaps.is_none() && shape.grid.open_below(above, slot) {
-                self.take_back_bottom_line(slot, top);
+            if slot.gaps.is_none() {
+                if shape.grid.spaced_below(above) {
+                    self.take_back_bottom_line(slot, top);
+                } else {
+                    self.take_back_open_below_lines(shape, above, slot, top);
+                }
             }
         }
         let foot = PageEdges {
@@ -1428,8 +1432,12 @@ impl Layout<'_> {
         self.row_cell_borders(slots, above_slots, (top, bottom), last);
         if !last {
             for slot in slots {
-                if slot.gaps.is_none() && (spaced_below || shape.grid.open_below(index, slot)) {
-                    self.inner_bottom_line(slot, bottom);
+                if slot.gaps.is_none() {
+                    if spaced_below {
+                        self.inner_bottom_line(slot, bottom);
+                    } else {
+                        self.open_below_lines(shape, index, slot, bottom);
+                    }
                 }
             }
         }

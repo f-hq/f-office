@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 
 use f_office_units::Length;
 
-use super::borders::SideLines;
+use super::borders::{CellSide, LineEdge, SideLines};
 use super::columns::CellContent;
 use super::{
     ClosingStart, Diagonals, Gaps, MergeAbove, Sides, Slot, Span, TopPart, drawn_line, heavier,
@@ -404,6 +404,155 @@ impl<'t> Shape<'t> {
         self.slots.get(row).map_or(&[], |slots| {
             slots.get_or_init(|| self.grid.build_slots(row, PageEdges::default()))
         })
+    }
+
+    /// Visual `(x0, x1)` spans along the bottom of `slot` in row `row` that no cell of `row + 1`
+    /// covers (above `w:gridBefore`, `w:gridAfter`, an implicitly shorter row, or a differently
+    /// shifted row). Returns empty when `row` is the last row, `row + 1` has no cells, or every
+    /// column of `slot` is covered below.
+    pub(super) fn open_below_ends(
+        &self,
+        row: usize,
+        slot: &Slot,
+        full: (Length, Length),
+    ) -> Vec<(Length, Length)> {
+        if row + 1 >= self.grid.table.rows.len() || self.grid.spans(row + 1).is_empty() {
+            return Vec::new();
+        }
+        if self.grid.row_shift(row) != self.grid.row_shift(row + 1) {
+            return self.open_below_shifted_ends(row, full);
+        }
+        let slot_cols = (slot.first, slot.first + slot.cell.span.get());
+        let uncovered = self.uncovered_below_columns(row, slot_cols);
+        if uncovered.is_empty() {
+            return Vec::new();
+        }
+        if uncovered.as_slice() == [slot_cols] {
+            return vec![full];
+        }
+        let below_slots = self.slots(row + 1);
+        uncovered
+            .into_iter()
+            .filter_map(|run| self.uncovered_run_ends(row, slot_cols, run, below_slots, full))
+            .collect()
+    }
+
+    /// Maximal contiguous column runs inside `slot_cols` not covered by any cell of `row + 1`.
+    fn uncovered_below_columns(
+        &self,
+        row: usize,
+        (slot_first, slot_end): (usize, usize),
+    ) -> Vec<(usize, usize)> {
+        let below = self.grid.spans(row + 1);
+        let mut uncovered = Vec::new();
+        let mut col = slot_first;
+        let mut idx = below.partition_point(|span| span.end <= slot_first);
+        while col < slot_end {
+            let Some(span) = below.get(idx).filter(|span| span.first < slot_end) else {
+                uncovered.push((col, slot_end));
+                break;
+            };
+            if col < span.first {
+                uncovered.push((col, span.first));
+            }
+            col = col.max(span.end);
+            idx += 1;
+        }
+        uncovered
+    }
+
+    /// Visual `(x0, x1)` span for one uncovered column run `(u_first, u_end)` inside `slot_cols`.
+    fn uncovered_run_ends(
+        &self,
+        row: usize,
+        (slot_first, slot_end): (usize, usize),
+        (u_first, u_end): (usize, usize),
+        below_slots: &[Slot],
+        (full_x0, full_x1): (Length, Length),
+    ) -> Option<(Length, Length)> {
+        let rtl = self.grid.right_to_left();
+        let a = if u_first == slot_first {
+            if rtl { full_x1 } else { full_x0 }
+        } else {
+            let adj = below_slots
+                .iter()
+                .find(|s| s.first + s.cell.span.get() == u_first);
+            self.below_step_edge(row, u_first, adj, !rtl)
+        };
+        let b = if u_end == slot_end {
+            if rtl { full_x0 } else { full_x1 }
+        } else {
+            let adj = below_slots.iter().find(|s| s.first == u_end);
+            self.below_step_edge(row, u_end, adj, rtl)
+        };
+        let x0 = a.min(b).max(full_x0);
+        let x1 = a.max(b).min(full_x1);
+        (x0 < x1).then_some((x0, x1))
+    }
+
+    /// Visual x coordinate of the outer vertical border edge of `adj` on its right (`use_right`)
+    /// or left side, falling back to grid line `col` of `row`.
+    fn below_step_edge(
+        &self,
+        row: usize,
+        col: usize,
+        adj: Option<&Slot>,
+        use_right: bool,
+    ) -> Length {
+        match (adj, use_right) {
+            (Some(s), true) => s
+                .sides
+                .edge(CellSide::Right, LineEdge::Outer)
+                .unwrap_or(s.right),
+            (Some(s), false) => s
+                .sides
+                .edge(CellSide::Left, LineEdge::Outer)
+                .unwrap_or(s.left),
+            (None, _) => self.grid.line(col) + self.grid.row_shift(row),
+        }
+    }
+
+    /// Subtracts the visual spans of `row + 1`'s cells from `(full_x0, full_x1)` when `row` and
+    /// `row + 1` have different horizontal row shifts.
+    fn open_below_shifted_ends(
+        &self,
+        row: usize,
+        (full_x0, full_x1): (Length, Length),
+    ) -> Vec<(Length, Length)> {
+        let mut covered: Vec<(Length, Length)> = self
+            .slots(row + 1)
+            .iter()
+            .map(|s| {
+                let l = s
+                    .sides
+                    .edge(CellSide::Left, LineEdge::Outer)
+                    .unwrap_or(s.left);
+                let r = s
+                    .sides
+                    .edge(CellSide::Right, LineEdge::Outer)
+                    .unwrap_or(s.right);
+                (l.min(r), l.max(r))
+            })
+            .collect();
+        covered.sort_by_key(|&(l, _)| l);
+        let mut ends = Vec::new();
+        let mut cur = full_x0;
+        for (l, r) in covered {
+            if r <= cur {
+                continue;
+            }
+            if l >= full_x1 {
+                break;
+            }
+            if cur < l {
+                ends.push((cur, l));
+            }
+            cur = cur.max(r);
+        }
+        if cur < full_x1 {
+            ends.push((cur, full_x1));
+        }
+        ends
     }
 
     /// Whether each merged region that row `index` starts ends in a row that starts or goes on

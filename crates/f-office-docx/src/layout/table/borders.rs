@@ -2491,6 +2491,76 @@ impl Layout<'_> {
         self.cell_bottom_line(slot, y, false, None, true);
     }
 
+    /// Draws the bottom border segments of `slot` in row `row` across every sub-span left
+    /// uncovered by `row + 1`, aligned vertically with `row + 1`'s top seam at `y`.
+    pub(super) fn open_below_lines(&mut self, shape: &Shape, row: usize, slot: &Slot, y: Length) {
+        let Some(border) = slot.borders.bottom else {
+            return;
+        };
+        let ends = shape.open_below_ends(row, slot, Self::across_ends(slot, border));
+        for span in ends {
+            let number = self.items.len();
+            for line in self.seam_bottom_rects(border, span, y) {
+                self.push_marked_line((border, number), line, false);
+            }
+        }
+    }
+
+    /// Takes back the bottom border segments that [`Self::open_below_lines`] drew below `slot`
+    /// in row `row` at `y`, so that [`Self::foot_line`] can draw the page-foot border alone.
+    pub(super) fn take_back_open_below_lines(
+        &mut self,
+        shape: &Shape,
+        row: usize,
+        slot: &Slot,
+        y: Length,
+    ) {
+        let Some(border) = slot.borders.bottom else {
+            return;
+        };
+        let ends = shape.open_below_ends(row, slot, Self::across_ends(slot, border));
+        for span in ends {
+            for line in self.seam_bottom_rects(border, span, y) {
+                if let Some(at) = self.items.place_of_line(&Item::Rect(line)) {
+                    self.items.take_out(at);
+                }
+            }
+        }
+    }
+
+    /// Rectangles of an interior uncovered bottom border segment `border` across `(x0, x1)` on
+    /// the row seam at `y`, placed with the same `top_parts` dot alignment as the next row's top
+    /// border on that seam.
+    fn seam_bottom_rects(
+        &self,
+        border: Border,
+        (x0, x1): (Length, Length),
+        y: Length,
+    ) -> Vec<Rect> {
+        let rest = self
+            .table_twips
+            .row_end
+            .filter(|end| end.at == y)
+            .map(|end| end.twips);
+        let seam = RowTop { at: y, rest };
+        let (left, length) = (self.device.snap(x0), self.device.snap(x1 - x0));
+        self.top_parts(border, seam)
+            .into_iter()
+            .zip(border.line_colors())
+            .map(|(part, color)| {
+                line_rect(
+                    color,
+                    Point {
+                        x: left,
+                        y: part.start,
+                    },
+                    length,
+                    part.thick,
+                )
+            })
+            .collect()
+    }
+
     /// Draws the bottom border of a cell below `y`, marked as a line that closes the table or
     /// its part on a page where `closing` says so.
     fn cell_bottom_line(
