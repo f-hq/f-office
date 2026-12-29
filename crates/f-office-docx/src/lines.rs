@@ -1687,10 +1687,11 @@ impl ShrinkCap {
     /// `word` starts with a non-hanging single-character break unit (either one glyph, or a first
     /// glyph kept with the second solely by kinsoku `no_start` or `no_end`, such as `1、`, `字、`,
     /// `字)`, `（字、`, or `（1`), the first glyph reaches at most `prev_half` (capped at its own
-    /// width) plus the remaining pieces' width, or half the word's em when `prev_half` is `None`;
-    /// otherwise half the word's em or `width - lead` when that is more. A mark that hangs in its
-    /// script leads with nothing, unless `unhung` is [`UnhungMarkLead::AsCharacter`], which the
-    /// line passes where its paragraph hangs no mark.
+    /// width) plus the remaining pieces' width, or `half.max(width - lead)` when `prev_half` is
+    /// `None`; otherwise, for a multi-character non-East-Asian unit (`N-`, `M.`, `Wi`, `ii`, `1.`,
+    /// `12`), the word reaches at most `width - lead` (requiring its first character to fit within
+    /// the line width). A mark that hangs in its script leads with nothing, unless `unhung` is
+    /// [`UnhungMarkLead::AsCharacter`], which the line passes where its paragraph hangs no mark.
     fn reach_pieces(word: &[Piece], keep_trailing_spaces: bool) -> Option<&[Piece]> {
         if keep_trailing_spaces {
             (!word.is_empty()).then_some(word)
@@ -1721,63 +1722,73 @@ impl ShrinkCap {
         unhung: UnhungMarkLead,
         kinsoku: Option<Kinsoku>,
     ) -> Option<Length> {
+        let Self::Line = self else {
+            return None;
+        };
         let pieces = Self::reach_pieces(word, keep_trailing_spaces)?;
-        match self {
-            Self::Line => {
-                let em_of = |g: &Glyph| {
-                    g.punctuation_half
-                        .full_em(g.advance - g.trailing_auto_space)
-                };
-                let half = pieces
-                    .iter()
-                    .find_map(|piece| match piece {
-                        Piece::Glyph(g) if CharacterClass::FullWidthCell.contains(g.ch) => {
-                            Some(em_of(g))
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(mark_em)
-                    .div_toward_zero(2);
-                let first = pieces.iter().find_map(|piece| match piece {
-                    Piece::Glyph(g) => Some(g),
-                    _ => None,
-                });
-                let lead = match first {
-                    Some(g)
-                        if unhung == UnhungMarkLead::AsHanging
-                            && g.punctuation_half.is_open()
-                            && hangs_in_its_script(g) =>
-                    {
-                        Length::ZERO
-                    }
-                    Some(g) if CharacterClass::FullWidthCell.contains(g.ch) => {
-                        em_of(g).div_toward_zero(2)
-                    }
-                    Some(g) => g.advance - g.trailing_auto_space,
-                    None => Length::ZERO,
-                };
-                let end_adjust = match pieces.last() {
-                    Some(Piece::Glyph(g)) => {
-                        g.punctuation_half.taken_at_line_end(false) - g.trailing_auto_space
-                    }
-                    _ => Length::ZERO,
-                };
-                let width: Length = pieces.iter().map(advance).sum::<Length>() + end_adjust;
-                if lead > Length::ZERO
-                    && let Some(prev_half) = prev_half
-                    && is_single_unit_start(pieces, kinsoku)
-                {
-                    let first_width = if pieces.len() == 1 {
-                        width
-                    } else {
-                        pieces.first().map_or(Length::ZERO, advance)
-                    };
-                    return Some(prev_half.min(first_width) + (width - first_width));
-                }
-                Some(half.max(width - lead))
+        Some(Self::line_reach(
+            pieces, mark_em, prev_half, unhung, kinsoku,
+        ))
+    }
+
+    fn line_reach(
+        pieces: &[Piece],
+        mark_em: Length,
+        prev_half: Option<Length>,
+        unhung: UnhungMarkLead,
+        kinsoku: Option<Kinsoku>,
+    ) -> Length {
+        let em_of = |g: &Glyph| {
+            g.punctuation_half
+                .full_em(g.advance - g.trailing_auto_space)
+        };
+        let first = pieces.iter().find_map(|piece| match piece {
+            Piece::Glyph(g) => Some(g),
+            _ => None,
+        });
+        let lead = match first {
+            Some(g)
+                if unhung == UnhungMarkLead::AsHanging
+                    && g.punctuation_half.is_open()
+                    && hangs_in_its_script(g) =>
+            {
+                Length::ZERO
             }
-            Self::EachHalf => None,
+            Some(g) if CharacterClass::FullWidthCell.contains(g.ch) => em_of(g).div_toward_zero(2),
+            Some(g) => g.advance - g.trailing_auto_space,
+            None => Length::ZERO,
+        };
+        let end_adjust = match pieces.iter().rev().find(|p| !is_zero_width_mark(p)) {
+            Some(Piece::Glyph(g)) => {
+                g.punctuation_half.taken_at_line_end(false) - g.trailing_auto_space
+            }
+            _ => Length::ZERO,
+        };
+        let width: Length = pieces.iter().map(advance).sum::<Length>() + end_adjust;
+        if !is_single_unit_start(pieces, kinsoku) {
+            return (width - lead).max(Length::ZERO);
         }
+        if lead > Length::ZERO
+            && let Some(prev_half) = prev_half
+        {
+            let mut content = pieces.iter().filter(|p| !is_zero_width_mark(p));
+            let first_piece = content.next();
+            let first_width = if content.next().is_none() {
+                width
+            } else {
+                first_piece.map_or(Length::ZERO, advance)
+            };
+            return prev_half.min(first_width) + (width - first_width);
+        }
+        let half = pieces
+            .iter()
+            .find_map(|piece| match piece {
+                Piece::Glyph(g) if CharacterClass::FullWidthCell.contains(g.ch) => Some(em_of(g)),
+                _ => None,
+            })
+            .unwrap_or(mark_em)
+            .div_toward_zero(2);
+        half.max(width - lead)
     }
 
     /// The pieces of `word` whose blank halves count: all of them, or under [`ShrinkCap::Line`]
@@ -5944,15 +5955,40 @@ fn cluster_end(word: &[Piece], start: usize) -> usize {
     end
 }
 
-/// Whether `pieces` starts with a single-character break unit: either a single piece, or two or
-/// more pieces whose first two glyphs were kept together solely by kinsoku `no_start` or `no_end`
-/// rules (so breaking between them would be permitted with `no_start` and `no_end` cleared).
+/// Whether `piece` is a zero-width metadata mark that does not represent a visible character or
+/// inline object for word-shape checks.
+const fn is_zero_width_mark(piece: &Piece) -> bool {
+    matches!(
+        piece,
+        Piece::Note(_, _)
+            | Piece::Endnote(_)
+            | Piece::NoteMarkEnd(_)
+            | Piece::EndnoteMarkEnd(_)
+            | Piece::DropDownEnd(_)
+            | Piece::Comment(_)
+            | Piece::Anchor(_)
+            | Piece::DisplayLine(_)
+            | Piece::Strut(_)
+            | Piece::MathStrut(_)
+            | Piece::Bidi(_)
+            | Piece::Clear
+    )
+}
+
+/// Whether `pieces` starts with a single-character break unit: either at most one non-mark piece,
+/// or two or more whose first two non-mark pieces are glyphs kept together solely by kinsoku
+/// `no_start` or `no_end` rules (so breaking between them would be permitted with `no_start` and
+/// `no_end` cleared).
 fn is_single_unit_start(pieces: &[Piece], kinsoku: Option<Kinsoku>) -> bool {
-    if pieces.len() == 1 {
+    let mut content = pieces.iter().filter(|p| !is_zero_width_mark(p));
+    let Some(first_piece) = content.next() else {
         return true;
-    }
-    let (Some(kinsoku), Some(Piece::Glyph(first)), Some(Piece::Glyph(second))) =
-        (kinsoku, pieces.first(), pieces.get(1))
+    };
+    let Some(second_piece) = content.next() else {
+        return true;
+    };
+    let (Some(kinsoku), Piece::Glyph(first), Piece::Glyph(second)) =
+        (kinsoku, first_piece, second_piece)
     else {
         return false;
     };
@@ -13108,5 +13144,29 @@ mod tests {
         check(&[('1', 60, 0), ('2', 60, 0), ('、', 120, 0)], 30, 180);
         check(&[('1', 60, 0), ('2', 60, 0), ('、', 120, 0)], 80, 180);
         check(&[('1', 60, 1), ('、', 120, 1)], 60, 120);
+        // Multi-char non-EA words with `width - lead < half` cap at `width - lead`, not `half`.
+        check(&[('N', 87, 0), ('-', 40, 0)], 60, 40);
+        check(&[('M', 107, 0), ('.', 30, 0)], 60, 30);
+        check(&[('i', 33, 0), ('i', 33, 0)], 60, 33);
+        check(&[('1', 60, 0), ('.', 30, 0)], 60, 30);
+        // Zero-width metadata marks (such as `Piece::Note` after a footnote reference) do not turn
+        // a single-unit start into a multi-character non-EA word.
+        let note = Piece::Note(super::NoteNumber::of_index(6), 1);
+        for (word, expected) in [
+            (vec![mk(('7', 45, 0)), note], 45),
+            (vec![mk(('7', 45, 0)), note, mk(('，', 140, 0))], 185),
+        ] {
+            assert_eq!(
+                ShrinkCap::Line.reach(
+                    &word,
+                    mark_em,
+                    Some(Length::from_units(70)),
+                    false,
+                    UnhungMarkLead::AsHanging,
+                    kinsoku,
+                ),
+                Some(Length::from_units(expected))
+            );
+        }
     }
 }
