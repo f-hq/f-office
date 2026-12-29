@@ -3113,17 +3113,11 @@ impl Layout<'_> {
                 let stood = stand_horizontal(glyphs, horizontal, (along, across), turn);
                 items.push(Item::Glyphs(stood));
             }
-            (Some(axis), Within::TurnedFrame(_, turn, kind)) => {
-                let upright_axis = if self.centered_middle.is_some() {
-                    let descent = face.scale(i64::from(face.metrics.descent));
-                    (face.win_top() - descent).div_toward_zero(2)
-                } else {
-                    axis
-                };
+            (Some(_), Within::TurnedFrame(_, turn, kind)) => {
                 items.extend(self.stand_upright(
                     glyphs,
                     face,
-                    (upright_axis, turn, kind),
+                    (upright_axis(face), turn, kind),
                     upright_places,
                 ));
             }
@@ -3135,13 +3129,11 @@ impl Layout<'_> {
                         .is_some_and(|ch| CharacterClass::EastAsianFont.contains(ch))
                 }) =>
             {
-                let descent = face.scale(i64::from(face.metrics.descent));
-                let axis = (face.win_top() - descent).div_toward_zero(2);
                 items.extend(self.stand_upright(
                     glyphs,
                     face,
                     (
-                        axis,
+                        upright_axis(face),
                         crate::layout::table::DOWN,
                         TurnedGlyphs::EastAsianUpright(Length::ZERO),
                     ),
@@ -3634,16 +3626,17 @@ impl Layout<'_> {
         let size = self.device.snap(em.size);
         let pels = self.device.count(em.size, crate::grid::Rounding::HalfUp);
         let (glyph_id, off_x, dy, mark_turn, top) =
-            if let (Some(axis), Within::TurnedFrame(_, turn, kind)) =
+            if let (Some(_), Within::TurnedFrame(_, turn, kind)) =
                 (self.east_asian_axis, self.column.within)
             {
-                let upright_axis = if self.centered_middle.is_some() {
-                    let descent = face.scale(i64::from(face.metrics.descent));
-                    (face.win_top() - descent).div_toward_zero(2)
+                // The baseline of an aligned line's run carries the shift of the run's face, which
+                // that face's axis takes back.
+                let axis = if self.centered_middle.is_some() {
+                    upright_axis(face)
                 } else {
-                    axis
+                    (em.win_top - em.win_desc).div_toward_zero(2)
                 };
-                self.vertical_emphasis_geometry(em, pels, (upright_axis, turn, kind))
+                self.vertical_emphasis_geometry(em, pels, (axis, turn, kind))
             } else {
                 let (_, (y_num, y_den)) = em.style.offsets();
                 let dy = self
@@ -3786,6 +3779,13 @@ fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
         glyph.x += delta;
         glyph.y += delta;
     }
+}
+
+/// The axis of `face` where a line stands its East Asian glyphs upright: half its win ascent less
+/// its win descent above the baseline, whatever other faces the line holds.
+fn upright_axis(face: &Face) -> Length {
+    let descent = face.scale(i64::from(face.metrics.descent));
+    (face.win_top() - descent).div_toward_zero(2)
 }
 
 /// The runs that draw `run` in a turned frame whose lines run down the page, turned onto it by
