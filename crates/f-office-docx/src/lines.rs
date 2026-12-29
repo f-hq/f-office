@@ -4870,6 +4870,13 @@ impl Breaker<'_> {
             });
         let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
+        let bmp_emoji = |p: &Placed| {
+            matches!(
+                p.piece,
+                Piece::Glyph(g)
+                    if g.ch <= '\u{FFFF}' && crate::character_class::is_emoji_above_latin_1(g.ch)
+            )
+        };
         // The letters of a phonetic guide take no gap between them, as in the drawn line.
         let in_guide = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.phonetic_guide != crate::text::PhoneticGuide::Outside);
         let letter_gaps = LetterGaps::of(self.frame.kinsoku);
@@ -4888,6 +4895,8 @@ impl Breaker<'_> {
                     !one_guide
                         && !labeled(a)
                         && !labeled(b)
+                        && !bmp_emoji(a)
+                        && !bmp_emoji(b)
                         && !stretches(&a.piece)
                         && (full_width(a)
                             || full_width(b)

@@ -282,7 +282,11 @@ impl Layout<'_> {
             && free > Length::ZERO
             && line.first_stretched() == 0
             && (line.last_visible() == Some(0)
-                || self.uses_width_share_mode() && holds_only_whole_spans(line))
+                || self.uses_width_share_mode() && holds_only_whole_spans(line)
+                || line.last_visible().is_some_and(|last| {
+                    (1..=last)
+                        .all(|index| is_bmp_emoji(line, index - 1) || is_bmp_emoji(line, index))
+                }))
         {
             return (
                 Alignment::Center,
@@ -1282,6 +1286,8 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
         || labeled_glyph(line, index - 1)
         || labeled_glyph(line, index)
         || same_whole_span(line, index - 1, index)
+        || is_bmp_emoji(line, index - 1)
+        || is_bmp_emoji(line, index)
     {
         return false;
     }
@@ -1391,10 +1397,20 @@ fn holds_only_whole_spans(line: &Line) -> bool {
         .is_some_and(|last| (0..=last).all(|index| in_whole_span(line, index)))
 }
 
+/// Whether the piece at `index` of `line` is a BMP emoji above Latin-1 (`U+203C`..`U+3299`),
+/// whose adjacent gaps take no justified Phase-3 or distributed expansion on Word for Windows.
+fn is_bmp_emoji(line: &Line, index: usize) -> bool {
+    matches!(
+        line.placed.get(index).map(|p| p.piece),
+        Some(Piece::Glyph(g))
+            if g.ch <= '\u{FFFF}' && crate::character_class::is_emoji_above_latin_1(g.ch)
+    )
+}
+
 /// Whether the gap before the piece at `index` of `line` takes no share under any
-/// [`GapSpreadMode`]: it is no inner gap ([`inner_piece`]), it lies beside a list label or inside a
-/// whole span ([`same_whole_span`]), or the strut that gives the line of a column break its height
-/// follows it.
+/// [`GapSpreadMode`]: it is no inner gap ([`inner_piece`]), it lies beside a list label, a BMP
+/// emoji above Latin-1 ([`is_bmp_emoji`]), or inside a whole span ([`same_whole_span`]), or the
+/// strut that gives the line of a column break its height follows it.
 fn takes_no_gap(line: &Line, index: usize) -> bool {
     !inner_piece(line, index)
         || matches!(
@@ -1404,6 +1420,8 @@ fn takes_no_gap(line: &Line, index: usize) -> bool {
         || labeled_glyph(line, index - 1)
         || labeled_glyph(line, index)
         || same_whole_span(line, index - 1, index)
+        || is_bmp_emoji(line, index - 1)
+        || is_bmp_emoji(line, index)
 }
 
 /// Whether the gap before the piece at `index` of `line` takes a share of Phase-3 expansion under
@@ -2358,5 +2376,74 @@ mod tests {
             super::spread_gap(&line, 5, false),
             "gap leaving the equation to regular text stays active"
         );
+    }
+
+    #[test]
+    fn bmp_emoji_above_latin_1_blocks_justified_and_distributed_gaps_unlike_non_emoji_or_astral() {
+        use crate::lines::{Line, Piece, Placed};
+        use crate::text::{FaceIndex, FontSide, Glyph};
+
+        let make_line = |mid: char| Line {
+            placed: ['甲', '乙', mid, '丙', '丁']
+                .into_iter()
+                .enumerate()
+                .map(|(i, ch)| {
+                    let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+                    g.side = FontSide::EastAsian;
+                    Placed {
+                        x: Length::from_units(i64::try_from(i).unwrap_or(0) * 10),
+                        advance: Length::from_units(10),
+                        piece: Piece::Glyph(g),
+                        leader: None,
+                        tab: None,
+                    }
+                })
+                .collect(),
+            ..Line::default()
+        };
+        let modes = [
+            super::GapSpreadMode::EastAsian,
+            super::GapSpreadMode::EastAsianWithSpaces,
+            super::GapSpreadMode::AllInner,
+            super::GapSpreadMode::AllInnerWithSpans,
+        ];
+        let cases = [
+            ('\u{2611}', false),
+            ('\u{260E}', false),
+            ('\u{2665}', false),
+            ('\u{2714}', false),
+            ('\u{3030}', false),
+            ('\u{3297}', false),
+            ('\u{2610}', true),
+            ('\u{2612}', true),
+            ('\u{2713}', true),
+            ('\u{2605}', true),
+            ('\u{00A9}', true),
+            ('\u{00AE}', true),
+            ('\u{1F600}', true),
+        ];
+        for (ch, spreads) in cases {
+            let line = make_line(ch);
+            let got: Vec<_> = modes
+                .into_iter()
+                .map(|m| {
+                    (
+                        super::spread_gap_in(&line, 1, m),
+                        super::spread_gap_in(&line, 2, m),
+                        super::spread_gap_in(&line, 3, m),
+                        super::spread_gap_in(&line, 4, m),
+                    )
+                })
+                .collect();
+            assert_eq!(got, vec![(true, spreads, spreads, true); 4], "ch={ch:?}");
+            assert_eq!(
+                (
+                    super::spread_gap(&line, 2, false),
+                    super::spread_gap(&line, 3, false),
+                ),
+                (spreads, spreads),
+                "direct ch={ch:?}"
+            );
+        }
     }
 }
