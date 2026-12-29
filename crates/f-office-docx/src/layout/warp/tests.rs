@@ -1,4 +1,6 @@
+use f_office_drawingml::effect::{ShadowColor, ShadowOffset};
 use f_office_drawingml::warp::TextWarp;
+use f_office_effects::Picture;
 use f_office_paint::{
     FillRule, Glyph, GlyphRun, Group, GroupPlaces, Item, Join, Opacity, Outline, PathCommand,
     PathItem, Point, Rect, Rgb,
@@ -8,6 +10,7 @@ use f_office_xml::{Document, Limits};
 
 use super::{WarpedRun, frame, hidden_text, items};
 use crate::grid::Device;
+use crate::layout::shadow::stroked_picture;
 use crate::text::{DrawnShadow, ShadowForm};
 
 fn point(x: i64, y: i64) -> Point {
@@ -227,7 +230,8 @@ fn a_run_with_an_outline_strokes_its_warped_glyphs_over_their_fill() {
 
 /// A run with a sharp opaque shadow, which unwarped text casts as paths, draws it as a picture
 /// of its warped glyphs before their fill, at the shadow's offset as written: the same picture
-/// as a shadow of a picture without a blur at full opacity.
+/// as a shadow of a picture without a blur at full opacity. The picture keeps its pixels and its
+/// corner, and its box ends half of one of its own pixels in on the right and at the bottom.
 #[test]
 fn a_sharp_shadow_of_warped_glyphs_is_a_picture_at_its_offset_before_them() {
     let gray = Rgb::from_hex("7F7F7F").unwrap();
@@ -242,10 +246,41 @@ fn a_sharp_shadow_of_warped_glyphs_is_a_picture_at_its_offset_before_them() {
     };
     let frame = edges(0, 0, 100_000, 100_000);
     let drawn = items(&warp("textPlain", None), &[cast(ShadowForm::Paths)], frame).unwrap();
-    let [Item::Image(_), Item::Path(fill)] = drawn.as_slice() else {
+    let [Item::Image(picture), Item::Path(fill)] = drawn.as_slice() else {
         panic!("a picture and a fill: {drawn:?}");
     };
     assert_eq!(fill.color, Rgb::BLACK);
+    let offset = ShadowOffset {
+        across: Length::from_units(30_000),
+        down: Length::from_units(40_000),
+    };
+    let color = ShadowColor {
+        rgb: gray,
+        opacity: Opacity::FULL,
+    };
+    let whole = stroked_picture(
+        &fill.commands,
+        FillRule::EvenOdd,
+        Length::ZERO,
+        offset,
+        Length::ZERO,
+        color,
+    );
+    let Some(Item::Image(whole)) = whole else {
+        panic!("an untrimmed picture: {whole:?}");
+    };
+    let (across, down, _) = Picture::encoded_header(&whole.image.load_bytes().unwrap()).unwrap();
+    assert_eq!(
+        (picture.x, picture.y, picture.image.clone()),
+        (whole.x, whole.y, whole.image.clone())
+    );
+    assert_eq!(
+        (picture.width, picture.height),
+        (
+            whole.width - whole.width.div_round(2 * i64::from(across)),
+            whole.height - whole.height.div_round(2 * i64::from(down)),
+        )
+    );
     let picture = ShadowForm::Picture {
         blur: Length::ZERO,
         opacity: Opacity::FULL,

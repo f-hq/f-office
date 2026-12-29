@@ -16,7 +16,7 @@ use f_office_units::{Edges, Length};
 use f_office_warnings::Warnings;
 
 use super::decisions::nearest_twip_half_down;
-use super::shadow::{stroked_picture, turning_bounds};
+use super::shadow::{stroked_picture, trim_effect_image, turning_bounds};
 use super::text_path::{Place, outline_stroke};
 use crate::floating::TextPathRails;
 use crate::grid::Device;
@@ -157,9 +157,12 @@ fn run_items(run: &WarpedRun, commands: Vec<PathCommand>) -> Vec<Item> {
 
 /// The shadow `shadow` that warped glyphs whose outlines are `commands` cast: the effect
 /// picture of the outlines, filled by the even-odd rule of the glyphs' fill and stroked by the
-/// text outline's width, moved, blurred and in its color at its opacity ([`stroked_picture`]).
-/// A sharp opaque shadow of text without an outline, which unwarped text casts as paths, is a
-/// picture here too, without a blur. `None` when the picture has no place.
+/// text outline's width, moved, blurred and in its color at its opacity ([`stroked_picture`]),
+/// with its right and bottom edges half of one of its own pixels in ([`trim_effect_image`]):
+/// Word draws a clear picture as large as the frame before each warped shape's letters, so
+/// their shadow always follows a picture. A sharp opaque shadow of text without an outline,
+/// which unwarped text casts as paths, is a picture here too, without a blur. `None` when the
+/// picture has no place.
 fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
     let (blur, opacity, outline_width) = match shadow.form {
         ShadowForm::Paths => (Length::ZERO, Opacity::FULL, Length::ZERO),
@@ -169,7 +172,7 @@ fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
             outline_width,
         } => (blur, opacity, outline_width),
     };
-    stroked_picture(
+    let mut picture = stroked_picture(
         commands,
         FillRule::EvenOdd,
         outline_width,
@@ -182,7 +185,11 @@ fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
             rgb: shadow.color,
             opacity,
         },
-    )
+    )?;
+    if let Item::Image(image) = &mut picture {
+        trim_effect_image(image);
+    }
+    Some(picture)
 }
 
 /// The items of the unwarped text `items` of a warped text box as the page keeps them: each

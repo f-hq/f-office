@@ -324,7 +324,10 @@ fn trimmable_effect_pixels(bytes: &[u8]) -> Option<(u32, u32)> {
     .then_some((width, height))
 }
 
-fn trim_effect_image(image: &mut ImageItem) {
+/// Trims the effect picture `image` as Word draws it after an earlier picture or graphic: its
+/// pixels and its top left corner stay, and its right and bottom edges move in by
+/// [`CHART_SHADOW_TRIM`] of one of its own pixels; a picture of another scene stays as it is.
+pub(super) fn trim_effect_image(image: &mut ImageItem) {
     let Some(bytes) = image.image.load_bytes() else {
         return;
     };
