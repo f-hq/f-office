@@ -68,7 +68,7 @@ Apply the edits, validate the output package, and inspect the changed pages:
 foffice read proposal.docx --format json
 
 # 2. Apply surgical edits to a new file
-foffice edit proposal.docx --out proposal-v2.docx --edits edits.json
+foffice edit proposal.docx edits.json --out proposal-v2.docx
 
 # 3. Validate OOXML schemas and relationships
 foffice check proposal-v2.docx

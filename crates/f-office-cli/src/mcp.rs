@@ -16,7 +16,7 @@ use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::schema_for_output;
 use rmcp::model::{
-    CacheScope, CallToolResult, ContentBlock, DiscoverResult, Implementation,
+    CacheScope, CallToolResult, ContentBlock, DiscoverResult, Icon, Implementation,
     InitializeRequestParams, InitializeResult, JsonObject, ListToolsResult, PaginatedRequestParams,
     ProgressNotificationParam, ProtocolVersion, Resource, ServerCapabilities, ServerConfig,
 };
@@ -422,10 +422,7 @@ impl ServerHandler for Server {
 
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "foffice",
-                crate::channel::BUILD_VERSION,
-            ))
+            .with_server_info(server_implementation())
             .with_instructions(self.instructions.to_string())
     }
 
@@ -569,13 +566,35 @@ fn try_bridge_to_live_server(session_override: Option<&str>) -> Result<Option<u8
     }
 }
 
+/// MCP `Implementation` metadata (`serverInfo`) advertised during `initialize` and `discover`,
+/// following the MCP `2025-11-25` schema (`title`, `description`, `websiteUrl`, and PNG + SVG
+/// `icons` with transparent corners usable on both light and dark themes).
+fn server_implementation() -> Implementation {
+    let icon = |src: &str, mime: &str, size: &str| {
+        Icon::new(src)
+            .with_mime_type(mime)
+            .with_sizes(vec![size.to_owned()])
+    };
+    Implementation::new("foffice", crate::channel::BUILD_VERSION)
+        .with_title("F-Office")
+        .with_description(
+            "Read, edit, redline, compare, and export Microsoft Word (.docx) documents.",
+        )
+        .with_website_url("https://f-office.org")
+        .with_icons(vec![
+            icon("https://f-office.org/logo.svg", "image/svg+xml", "any"),
+            icon("https://f-office.org/logo-48.png", "image/png", "48x48"),
+            icon("https://f-office.org/logo-128.png", "image/png", "128x128"),
+            icon("https://f-office.org/logo.png", "image/png", "512x512"),
+        ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::Server;
     use rmcp::ServerHandler as _;
 
-    #[test]
-    fn server_info_uses_build_version() {
+    fn test_server() -> Server {
         let context = std::sync::Arc::new(
             crate::context::Context::new(
                 crate::context::GlobalOptions::default(),
@@ -583,10 +602,60 @@ mod tests {
             )
             .expect("context"),
         );
-        let server = Server::new(context).expect("server");
+        Server::new(context).expect("server")
+    }
+
+    #[test]
+    fn server_info_uses_build_version() {
+        let info = test_server().get_info().server_info;
         assert_eq!(
-            server.get_info().server_info.version,
-            crate::channel::BUILD_VERSION
+            (
+                info.name.as_str(),
+                info.title.as_deref(),
+                info.version.as_str(),
+                info.website_url.as_deref(),
+            ),
+            (
+                "foffice",
+                Some("F-Office"),
+                crate::channel::BUILD_VERSION,
+                Some("https://f-office.org"),
+            )
         );
+        assert!(info.description.is_some());
+    }
+
+    #[test]
+    fn server_info_advertises_branding_icons() {
+        let info = test_server().get_info().server_info;
+        let got: Vec<_> = info
+            .icons
+            .unwrap_or_default()
+            .into_iter()
+            .map(|icon| (icon.src, icon.mime_type, icon.sizes))
+            .collect();
+        let want = vec![
+            (
+                "https://f-office.org/logo.svg".to_owned(),
+                Some("image/svg+xml".to_owned()),
+                Some(vec!["any".to_owned()]),
+            ),
+            (
+                "https://f-office.org/logo-48.png".to_owned(),
+                Some("image/png".to_owned()),
+                Some(vec!["48x48".to_owned()]),
+            ),
+            (
+                "https://f-office.org/logo-128.png".to_owned(),
+                Some("image/png".to_owned()),
+                Some(vec!["128x128".to_owned()]),
+            ),
+            (
+                "https://f-office.org/logo.png".to_owned(),
+                Some("image/png".to_owned()),
+                Some(vec!["512x512".to_owned()]),
+            ),
+        ];
+        assert_eq!(got, want);
     }
 }
