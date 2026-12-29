@@ -268,3 +268,90 @@ fn gives_a_moved_limit_of_a_grown_operator_the_rest_that_its_variant_says() {
     assert_eq!(after(GrownLimitRest::Kept), rest);
     assert_eq!(after(GrownLimitRest::Exact), units(dot / 5 - 2 * dot / 5));
 }
+
+#[test]
+fn counts_grid_steps_in_rounded_down_4096ths_of_a_point() {
+    use super::grid_steps;
+    use crate::quirks::{GridPitchUnit, TwipLengthUnit};
+
+    let tw = |t: i64| Length::from_units(t * Length::UNITS_PER_TWIP);
+    let win_dev = Device::per_inch_with(600, |p| {
+        p.with_variant(TwipLengthUnit::Nearest4096ths)
+            .with_variant(GridPitchUnit::RoundedDown4096ths)
+    });
+    let exact_dev = Device::per_inch_with(600, |p| p.with_variant(TwipLengthUnit::HalfEmus));
+
+    // Across all 5 pitch residues mod 5, exact k*pitch twip heights compare Nearest4096ths
+    // against floor(pitch * 4096 / 20) per step under RoundedDown4096ths, while HalfEmus stays
+    // exact.
+    for (pitch_tw, expected) in [
+        (310, [1, 2, 3, 4, 5]),
+        (311, [2, 3, 4, 5, 6]),
+        (312, [2, 3, 4, 5, 6]),
+        (313, [1, 3, 4, 5, 6]),
+        (314, [1, 2, 4, 5, 6]),
+        (315, [1, 2, 3, 4, 5]),
+    ] {
+        let pitch = tw(pitch_tw);
+        for (k, want) in (1_i64..).zip(expected) {
+            let len = tw(k * pitch_tw);
+            assert_eq!(grid_steps(&win_dev, pitch, len), want, "p{pitch_tw} k={k}");
+            assert_eq!(
+                grid_steps(&exact_dev, pitch, len),
+                k,
+                "exact p{pitch_tw} k={k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn counts_grid_steps_for_text_and_object_alone_boundaries() {
+    use super::{grid_steps, on_grid_object_alone};
+    use crate::params;
+    use crate::props::LineSpacing;
+    use crate::quirks::{GridPitchUnit, TwipLengthUnit};
+    use f_office_units::div_round;
+
+    let tw = |t: i64| Length::from_units(t * Length::UNITS_PER_TWIP);
+    let win_dev = Device::per_inch_with(600, |p| {
+        p.with_variant(TwipLengthUnit::Nearest4096ths)
+            .with_variant(GridPitchUnit::RoundedDown4096ths)
+    });
+
+    // Pure-text 1/4,096-pt boundaries (Georgia 34.5 pt on 392/393/196 twips, Cambria 38 pt on
+    // 297/298 twips, Consolas 27.5 pt on 161 twips, Courier New 65.5 pt on 212 twips).
+    for (parts_4096, pitch_tw, want) in [
+        (160_563_i64, 392, 3),
+        (160_563, 393, 2),
+        (160_563, 196, 5),
+        (131_890, 161, 5),
+        (182_476, 297, 4),
+        (182_476, 298, 3),
+        (303_920, 212, 8),
+    ] {
+        let len = Length::from_units(div_round(
+            parts_4096 * Length::UNITS_PER_POINT,
+            params::HEIGHT_PARTS_PER_POINT,
+        ));
+        assert_eq!(grid_steps(&win_dev, tw(pitch_tw), len), want, "p{pitch_tw}");
+    }
+
+    // on_grid_object_alone uses the same step count for both Auto and AtLeast.
+    let (h_auto, base_auto, _) = on_grid_object_alone(
+        &win_dev,
+        LineSpacing::Auto(360),
+        tw(312),
+        (tw(1560), Length::ZERO),
+        (tw(1560), tw(1560)),
+    );
+    assert_eq!((h_auto, base_auto), (tw(1872), tw(1716)));
+    let (h_al, _, _) = on_grid_object_alone(
+        &win_dev,
+        LineSpacing::AtLeast(tw(1600)),
+        tw(312),
+        (tw(1560), Length::ZERO),
+        (tw(1600), tw(1600)),
+    );
+    assert_eq!(h_al, tw(1872));
+}

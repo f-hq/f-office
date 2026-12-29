@@ -926,8 +926,13 @@ impl Layout<'_> {
         if let Some((obj_ascent, obj_descent)) =
             self.grid_object_alone_box(line, rule, descent, depth)
         {
-            let (height, baseline, place) =
-                on_grid_object_alone(rule, pitch, (obj_ascent, obj_descent), (height, baseline));
+            let (height, baseline, place) = on_grid_object_alone(
+                &self.device,
+                rule,
+                pitch,
+                (obj_ascent, obj_descent),
+                (height, baseline),
+            );
             return (height, baseline, place, None);
         }
         match rule {
@@ -984,7 +989,7 @@ impl Layout<'_> {
         (height, baseline, rest): (Length, Length, i64),
     ) -> GridLine {
         // The count of whole pitches that a length fills, rounded up.
-        let steps = |length: Length| (length.units() + pitch.units() - 1) / pitch.units();
+        let steps = |length: Length| grid_steps(&self.device, pitch, length);
         let rounded = (n == LINE && excess <= Length::ZERO)
             .then(|| {
                 decisions::grid_single_parts(
@@ -3975,17 +3980,43 @@ pub(in crate::layout) fn below_text(rule: LineSpacing, excess: Length, drop: Len
     }
 }
 
+/// The count of whole grid steps of `pitch` that `length` fills (at least 1).
+///
+/// Where the device enters the grid pitch in whole parts of `params::HEIGHT_PARTS_PER_POINT` of a
+/// point ([`Device::grid_line_parts`], e.g. `GridPitchUnit::RoundedDown4096ths`), Word compares
+/// `length` (rounded to the nearest whole part, a half up) against that fixed-point pitch per step
+/// rather than the exact half-EMU pitch.
+fn grid_steps(device: &Device, pitch: Length, length: Length) -> i64 {
+    if pitch <= Length::ZERO || length <= Length::ZERO {
+        return 1;
+    }
+    if pitch.units() % Length::UNITS_PER_TWIP == 0
+        && let Some(pitch_parts) =
+            device.grid_line_parts(pitch.units() / Length::UNITS_PER_TWIP, LINE)
+        && pitch_parts > 0
+    {
+        let length_parts = div_round_i128(
+            i128::from(length.units()) * i128::from(params::HEIGHT_PARTS_PER_POINT),
+            i128::from(Length::UNITS_PER_POINT),
+        );
+        let pitch_parts = i128::from(pitch_parts);
+        return saturated((length_parts + pitch_parts - 1) / pitch_parts).max(1);
+    }
+    ((length.units() + pitch.units() - 1) / pitch.units()).max(1)
+}
+
 /// Places an object-alone line of height `ascent + descent` on a document line grid of `pitch`,
 /// centering the object box inside whole grid steps (or multiplied pitch for `Auto(n)` with
 /// `n != 240`, or placing any excess above the grid-padded box for `AtLeast(min)`).
 fn on_grid_object_alone(
+    device: &Device,
     rule: LineSpacing,
     pitch: Length,
     (ascent, descent): (Length, Length),
     (height, baseline): (Length, Length),
 ) -> (Length, Length, Option<GridPlace>) {
     let total = ascent + descent;
-    let steps = ((total.units() + pitch.units() - 1) / pitch.units()).max(1);
+    let steps = grid_steps(device, pitch, total);
     let steps_h = pitch * steps;
     match rule {
         LineSpacing::Auto(n) => {
