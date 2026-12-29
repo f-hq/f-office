@@ -1272,6 +1272,11 @@ pub enum SpaceKind {
     /// Unicode space (`U+2002`, `U+2003`, `U+2005`, `U+3000`) under non-Korean East Asian
     /// `w:wordWrap w:val="0"`. It sizes its line as a space does.
     Fixed,
+    /// A fixed space that a line which runs past its width still shrinks, as it shrinks a
+    /// no-break space: a line does not break at it and a justified line does not stretch it, such
+    /// as a space of a `PAGE` or `NUMPAGES` result before compatibility mode 15 under
+    /// `compressPunctuation`. It sizes its line as a space does.
+    FixedShrink,
     /// An en space (`U+2002`) inside a `FORMTEXT` form field result, Word's visible form blank:
     /// a fixed space that also sizes its line as any other glyph does.
     FormBlank,
@@ -1338,11 +1343,21 @@ pub enum OperatorBreakKeep {
 }
 
 impl SpaceKind {
-    /// Whether a space of this kind is fixed: a [`Self::Fixed`], [`Self::FormBlank`], or
-    /// [`Self::Symbol`] space.
+    /// Whether a space of this kind is fixed: a [`Self::Fixed`], [`Self::FixedShrink`],
+    /// [`Self::FormBlank`], or [`Self::Symbol`] space.
     #[must_use]
     pub(crate) const fn is_fixed(self) -> bool {
-        matches!(self, Self::Fixed | Self::FormBlank | Self::Symbol)
+        matches!(
+            self,
+            Self::Fixed | Self::FixedShrink | Self::FormBlank | Self::Symbol
+        )
+    }
+
+    /// Whether a space of this kind is a fixed space of the text itself: a [`Self::Fixed`] or a
+    /// [`Self::FixedShrink`] space, and neither a form blank nor a space of a symbol font.
+    #[must_use]
+    pub(crate) const fn is_text_fixed(self) -> bool {
+        matches!(self, Self::Fixed | Self::FixedShrink)
     }
 
     /// Whether a line may break at and strip/hang a space of this kind.

@@ -2168,9 +2168,9 @@ impl Compression {
     }
 }
 
-/// Summed pre-mode-15 space-shrink room of non-breaking spaces (`SpaceKind::NoBreak`) inside
-/// `word` before its trailing spaces.
-fn word_nbsp_shrink(word: &[Piece]) -> Length {
+/// Summed pre-mode-15 space-shrink room of the spaces inside `word` before its trailing spaces
+/// that a line does not break at but shrinks ([`shrinks_inside_word`]).
+fn word_inner_space_shrink(word: &[Piece]) -> Length {
     let Some(end) = word.iter().rposition(|piece| !is_trailing_space(piece)) else {
         return Length::ZERO;
     };
@@ -2178,10 +2178,17 @@ fn word_nbsp_shrink(word: &[Piece]) -> Length {
         .unwrap_or(&[])
         .iter()
         .filter_map(|piece| match piece {
-            Piece::Glyph(g) if g.space == SpaceKind::NoBreak => Some(g.ea_space_shrink),
+            Piece::Glyph(g) if shrinks_inside_word(g.space) => Some(g.ea_space_shrink),
             _ => None,
         })
         .sum()
+}
+
+/// Whether a space of the kind `space` stands inside its word and still shrinks on a line that
+/// runs past its width: a no-break space ([`SpaceKind::NoBreak`]) or a fixed space that shrinks
+/// ([`SpaceKind::FixedShrink`]).
+const fn shrinks_inside_word(space: SpaceKind) -> bool {
+    matches!(space, SpaceKind::NoBreak | SpaceKind::FixedShrink)
 }
 
 /// Whether `g` carries a compressible East Asian automatic space: Korean (`ko-KR`) runs (or unset
@@ -2865,13 +2872,13 @@ fn hang_prefix_deltas(
     (op_w - last_w, op_r - last_r)
 }
 
-/// Upper bound on how much a single piece can add to `punctuation_over` / `word_nbsp_shrink`.
+/// Upper bound on how much a single piece can add to `punctuation_over` / `word_inner_space_shrink`.
 fn piece_max_over(piece: &Piece, frame: &Frame) -> Length {
     let Piece::Glyph(g) = piece else {
         return Length::ZERO;
     };
     let mut over = Length::ZERO;
-    if frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace && g.space == SpaceKind::NoBreak {
+    if frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace && shrinks_inside_word(g.space) {
         over += g.ea_space_shrink.max(Length::ZERO);
     }
     if let Some(compression) = frame.punctuation {
@@ -3024,6 +3031,7 @@ fn is_word_body_glyph(piece: Option<&Piece>) -> bool {
                     SpaceKind::Equation
                         | SpaceKind::Assembly
                         | SpaceKind::Fixed
+                        | SpaceKind::FixedShrink
                         | SpaceKind::FormBlank
                         | SpaceKind::Symbol
                 )
@@ -4506,7 +4514,7 @@ impl Breaker<'_> {
     /// shrink.
     fn punctuation_over(&self, word: &[Piece], place: WordPlace) -> Length {
         let ea_space_cap = if self.frame.ea_space_shrink == EastAsianSpaceShrink::QuarterFace {
-            self.ea_space_shrink + word_nbsp_shrink(word)
+            self.ea_space_shrink + word_inner_space_shrink(word)
         } else {
             Length::ZERO
         };
@@ -5528,6 +5536,7 @@ fn word_end_with_joined(
                         SpaceKind::Equation
                             | SpaceKind::Assembly
                             | SpaceKind::Fixed
+                            | SpaceKind::FixedShrink
                             | SpaceKind::FormBlank
                             | SpaceKind::Symbol
                     ) =>
@@ -5981,7 +5990,7 @@ fn ends_word_after(
     if breaks_dash {
         if let Some(Piece::Glyph(next)) = next
             && next.ch == ' '
-            && next.space == SpaceKind::Fixed
+            && next.space.is_text_fixed()
         {
             return false;
         }
@@ -6951,10 +6960,11 @@ pub fn stretches(piece: &Piece) -> bool {
 }
 
 /// Whether a piece is a space that an overfull justified line may shrink
-/// ([`SpaceKind::Free`] or [`SpaceKind::NoBreak`], not [`SpaceKind::BalancedStretch`]).
+/// ([`SpaceKind::Free`], [`SpaceKind::NoBreak`] or [`SpaceKind::FixedShrink`], not
+/// [`SpaceKind::BalancedStretch`]).
 #[must_use]
 pub fn shrinks_space(piece: &Piece) -> bool {
-    stretches_plain(piece) || matches!(piece, Piece::Glyph(g) if g.space == SpaceKind::NoBreak)
+    stretches_plain(piece) || matches!(piece, Piece::Glyph(g) if shrinks_inside_word(g.space))
 }
 
 /// Whether a piece is the space of an operator where an equation may break
@@ -10573,6 +10583,56 @@ mod tests {
             texts(&break_lines(&lead_and_inner, &spaces_only_frame)),
             ["  A B YYYY"]
         );
+    }
+
+    #[test]
+    fn a_fixed_space_that_shrinks_lets_its_word_fit_where_a_fixed_space_does_not() {
+        let u = Length::from_units;
+        let ch = |c: char, shrink: i64, space: SpaceKind| {
+            Piece::Glyph(Glyph {
+                advance: u(600),
+                ea_space_shrink: u(shrink),
+                space,
+                ..Glyph::plain(FaceIndex::nth(0), c)
+            })
+        };
+        // A text box that does not wrap keeps a word that overflows its line whole.
+        let ea_frame = |width: i64| Frame {
+            ea_space_shrink: super::EastAsianSpaceShrink::QuarterFace,
+            word_overflow: super::WordOverflow::KeepWhole,
+            ..line_cap_frame(width)
+        };
+        // "a - 10 -": the free space gives 300 of room and each space of the page number 450,
+        // so the line of 4800 keeps the number down to a width of 3600 when its spaces shrink.
+        let number = |inner: SpaceKind| {
+            vec![
+                ch('a', 0, SpaceKind::Free),
+                ch(' ', 300, SpaceKind::Free),
+                ch('-', 0, SpaceKind::Free),
+                ch(' ', 450, inner),
+                ch('1', 0, SpaceKind::Free),
+                ch('0', 0, SpaceKind::Free),
+                ch(' ', 450, inner),
+                ch('-', 0, SpaceKind::Free),
+            ]
+        };
+        let shrinking = number(SpaceKind::FixedShrink);
+        assert_eq!(
+            texts(&break_lines(&shrinking, &ea_frame(3_600))),
+            ["a - 10 -"]
+        );
+        assert_eq!(
+            texts(&break_lines(&shrinking, &ea_frame(3_500))),
+            ["a ", "- 10 -"]
+        );
+        assert_eq!(
+            texts(&break_lines(&number(SpaceKind::Fixed), &ea_frame(3_600))),
+            ["a ", "- 10 -"]
+        );
+        let space = ch(' ', 450, SpaceKind::FixedShrink);
+        assert!(super::shrinks_space(&space));
+        assert!(!is_space(&space));
+        assert!(!super::stretches(&space));
     }
 
     #[test]

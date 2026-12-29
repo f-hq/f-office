@@ -4033,7 +4033,7 @@ impl Layout<'_> {
     }
 
     /// Marks glyphs of any character-bordered sub-run that begins with ordinary whitespace
-    /// (anything with `char::is_whitespace()` except `SpaceKind::Fixed` spaces and
+    /// (anything with `char::is_whitespace()` except fixed spaces ([`SpaceKind::is_fixed`]) and
     /// `SpaceKind::FormBlank` form blanks) as
     /// [`crate::text::LineSizing::ByFaceNoBorderRoom`], so the sub-run keeps its font metrics and
     /// drawn border box without expanding line ascent/descent across any lines it spans.
@@ -4280,13 +4280,17 @@ impl Layout<'_> {
         let before = pieces.len();
         self.measure_content(content, &content_props, pieces);
         if matches!(content, Content::PageNumber | Content::PageCount) && pieces.len() > before {
+            let kind = decisions::page_field_space(
+                &self.context.quirks,
+                self.compresses_spaces_every_line(),
+            );
             if let Some(slice) = pieces.get_mut(before..) {
                 for piece in slice {
                     if let Piece::Glyph(glyph) = piece
                         && glyph.ch == ' '
                         && glyph.space == SpaceKind::Free
                     {
-                        glyph.space = SpaceKind::Fixed;
+                        glyph.space = kind;
                     }
                 }
             }

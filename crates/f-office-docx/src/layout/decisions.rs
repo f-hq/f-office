@@ -45,6 +45,7 @@ use crate::quirks::LoneMarkHang;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
 use crate::quirks::OverrunEndSpaces;
+use crate::quirks::PageFieldSpaces;
 use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
@@ -130,7 +131,7 @@ use crate::reader::settings::PlotRules;
 use crate::styles::{
     Justification, OutsidePageBorder, Settings, SoftBreakLines, UnnamedLeastWidth,
 };
-use crate::text::EastAsianDefault;
+use crate::text::{EastAsianDefault, SpaceKind};
 
 #[cfg(test)]
 mod tests;
@@ -851,6 +852,20 @@ pub(in crate::layout) const fn lone_spaces(
         SpacesWithoutRoom::Stay if word_wrap_off => crate::lines::LoneSpaces::Apart,
         SpacesWithoutRoom::Stay => crate::lines::LoneSpaces::Stay,
         SpacesWithoutRoom::Fit => crate::lines::LoneSpaces::Fit,
+    }
+}
+
+/// The kind of a space of a `PAGE` or `NUMPAGES` result: a fixed space, which a line that runs
+/// past its width also shrinks where the target's quirk says so (`PageFieldSpaces::Shrink`) and
+/// every line shrinks its spaces down to a quarter of their face size (`shrinks_every_line`).
+pub(in crate::layout) const fn page_field_space(
+    quirks: &Quirks,
+    shrinks_every_line: bool,
+) -> SpaceKind {
+    match quirks.page_field_spaces {
+        // quirk: PageFieldSpaces::Shrink (src/quirks.rs)
+        PageFieldSpaces::Shrink if shrinks_every_line => SpaceKind::FixedShrink,
+        PageFieldSpaces::Shrink | PageFieldSpaces::Fixed => SpaceKind::Fixed,
     }
 }
 

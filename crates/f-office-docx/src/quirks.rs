@@ -9987,6 +9987,28 @@ pub enum SpacesWithoutRoom {
 }
 quirk!(SpacesWithoutRoom: Fit, Stay);
 
+/// What the spaces of a `PAGE` or `NUMPAGES` result do on a line that runs past its width, such as
+/// a page number of the form `- 10 -` in a text box whose width the shorter number of the
+/// section's first page gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFieldSpaces {
+    /// They keep their width: a line does not break at them, and no line stretches or shrinks
+    /// them. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Fixed,
+    /// A line does not break at them and a justified line does not stretch them, but before
+    /// compatibility mode 15 under `compressPunctuation`, where every line shrinks its spaces
+    /// down to a quarter of their face size, a line that runs past its width shrinks them as
+    /// well.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Shrink,
+}
+quirk!(PageFieldSpaces: Fixed, Shrink);
+
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
 /// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
@@ -12230,6 +12252,8 @@ pub struct Quirks {
     pub(crate) overrun_end_spaces: OverrunEndSpaces,
     /// See [`SpacesWithoutRoom`].
     pub(crate) spaces_without_room: SpacesWithoutRoom,
+    /// See [`PageFieldSpaces`].
+    pub(crate) page_field_spaces: PageFieldSpaces,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -12763,6 +12787,7 @@ pub const NAMES: &[&str] = &[
     ContextAfterTable::NAME,
     OverrunEndSpaces::NAME,
     SpacesWithoutRoom::NAME,
+    PageFieldSpaces::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13326,6 +13351,7 @@ impl Quirks {
             context_after_table: one(variant)?,
             overrun_end_spaces: one(variant)?,
             spaces_without_room: one(variant)?,
+            page_field_spaces: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -13857,6 +13883,7 @@ impl Quirks {
             |quirks| chosen(quirks.context_after_table),
             |quirks| chosen(quirks.overrun_end_spaces),
             |quirks| chosen(quirks.spaces_without_room),
+            |quirks| chosen(quirks.page_field_spaces),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

@@ -3088,6 +3088,11 @@ value = "NewLine"
 [quirks.SpacesWithoutRoom]
 value = "Stay"
 
+# Before mode 15 under compressPunctuation, a line that runs past its width shrinks the spaces of a
+# PAGE or NUMPAGES result down to a quarter of their face size, as it shrinks its other spaces.
+[quirks.PageFieldSpaces]
+value = "Shrink"
+
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
 # width; where it would start past the width, it goes to the next line alone.
