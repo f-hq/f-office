@@ -3098,12 +3098,14 @@ pub(super) enum StartPastWrap {
 }
 
 /// A piece of a line that the wraps of the page narrow: its start and width from the column's
-/// left edge, and the wrap edge from that edge where a wrap on its left moved its start.
+/// left edge, the wrap edge from that edge where a wrap on its left moved its start, and whether
+/// a floating wrap bounds its right edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NarrowedPiece {
     pub(super) start: Length,
     pub(super) width: Length,
     pub(super) edge: Option<Length>,
+    pub(super) right_wrapped: bool,
 }
 
 /// The outline of a wrap polygon on the page, with the wrap distances around it.
@@ -3374,6 +3376,7 @@ impl Layout<'_> {
                 None
             };
             let from = edge.map_or(start, |edge| edge + if whole { start } else { kept });
+            let right_wrapped = b < column_right;
             let piece_right = if b == column_right {
                 right
             } else {
@@ -3387,6 +3390,7 @@ impl Layout<'_> {
                 start: from,
                 width: raw_width.max(Length::ZERO).min(width),
                 edge,
+                right_wrapped,
             })
         };
         let mut placed = chosen.into_iter().filter_map(place);

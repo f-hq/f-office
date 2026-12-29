@@ -346,6 +346,9 @@ pub struct Line {
     /// right margin (`w:overflowPunct`), so the line justifies its text before the hanging mark
     /// to the right edge and ends immediately after the mark.
     pub hung: bool,
+    /// Whether this line starts with an unsplit first word or inline object wider than its
+    /// available line width (not accepted by compression, space shrink, or hanging punctuation).
+    pub(crate) overflow: LineOverflow,
     /// The anchor marks on the line ([`Piece::Anchor`]), in their order, beside its placed
     /// pieces, which they do not change.
     pub anchors: Vec<LineAnchor>,
@@ -383,6 +386,16 @@ pub struct Line {
     /// covered by this line (including its anchor/display marks, any dropped soft hyphens, and
     /// its ending break piece).
     pub(crate) source: std::ops::Range<usize>,
+}
+
+/// Whether a line's opening unsplit word or inline object overflowed its available width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LineOverflow {
+    /// Every placed piece fit within the width or was accepted by compression, shrink, or hanging.
+    #[default]
+    Fits,
+    /// An unsplit opening word or inline object was wider than the available line width.
+    Overflowed,
 }
 
 /// Whether the gaps between the letters of a justified line of East Asian text take shares of its
@@ -957,6 +970,10 @@ pub struct Frame {
     /// What line breaking does when a trailing mark of [`Kinsoku::hangs`] overflows a line whose
     /// preceding pieces fit (`w:overflowPunct`).
     pub overflow_punct: OverflowPunct,
+    /// What [`Self::overflow_punct`] becomes when a floating wrap inside the column bounds the
+    /// line's right edge: `OverflowPunct::Off` from compatibility mode 15 onward, and identical
+    /// to `overflow_punct` in earlier modes.
+    pub(crate) right_wrap_overflow_punct: OverflowPunct,
     /// The lead of a mark that hangs in its script, where `overflow_punct` hangs no mark: the
     /// layout gives [`UnhungMarkLead::AsCharacter`] only to a paragraph that turns hanging off by
     /// its own `w:overflowPunct`.
@@ -2804,6 +2821,9 @@ impl SplitWordCache {
 
 /// Whether `piece` is a glyph that could hang past the right margin under `frame`.
 fn glyph_can_hang(piece: &Piece, frame: &Frame) -> bool {
+    if !frame.overflow_punct.is_active() {
+        return false;
+    }
     let Piece::Glyph(mark) = piece else {
         return false;
     };
@@ -4061,6 +4081,9 @@ impl Breaker<'_> {
         let overflows = self.continuation_indent() > Length::ZERO || visible > self.width();
         if wider && overflows && self.frame.display_wrap() > Some(Length::ZERO) {
             self.indent_fit = IndentFit::Overflows;
+        }
+        if wider {
+            self.line.overflow = LineOverflow::Overflowed;
         }
         self.line.kept = Some(self.fit(visible, rounding));
         for (offset, piece) in word.iter().enumerate() {
@@ -7416,6 +7439,7 @@ mod tests {
             ea_space_shrink: super::EastAsianSpaceShrink::Off,
             hyphenation: None,
             overflow_punct: super::OverflowPunct::Off,
+            right_wrap_overflow_punct: super::OverflowPunct::Off,
             unhung_mark: super::UnhungMarkLead::AsHanging,
             unhung_word: super::UnhungMarkWord::Joins,
             line_start_mark: super::LineStartMark::KeepsHalf,
@@ -10307,6 +10331,7 @@ mod tests {
                 &text,
                 &Frame {
                     overflow_punct: super::OverflowPunct::Off,
+                    right_wrap_overflow_punct: super::OverflowPunct::Off,
                     unhung_mark,
                     ..kinsoku_off_traditional_frame(width, super::LoneMarkStart::WithinWidth)
                 },
@@ -10328,6 +10353,7 @@ mod tests {
                 &ideograph,
                 &Frame {
                     overflow_punct: super::OverflowPunct::Off,
+                    right_wrap_overflow_punct: super::OverflowPunct::Off,
                     unhung_mark,
                     ..kinsoku_off_traditional_frame(115, super::LoneMarkStart::WithinWidth)
                 },

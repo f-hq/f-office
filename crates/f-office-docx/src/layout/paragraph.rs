@@ -3335,7 +3335,12 @@ impl Layout<'_> {
                 .edge
                 .filter(|_| !self.uses_modern_floating_layout())
                 .unwrap_or(Length::ZERO);
-            let mut next = break_part(&rest, frame, (piece.start, piece.width), (false, shift));
+            let mut next = break_part(
+                &rest,
+                frame,
+                (piece.start, piece.width),
+                (false, shift, piece.right_wrapped),
+            );
             if next.first().is_some_and(|line| holds(line, piece.width)) {
                 Line::shift_sources(&mut next, origin, prefix);
                 self.reset_line_start_sticky_fallback_from(&mut next, 0);
@@ -3414,7 +3419,8 @@ impl Layout<'_> {
     }
 
     /// Breaks `pieces` in `frame` for `piece` (or `normal` when no drawing narrows the line),
-    /// shifting custom and default tab stops to the left wrap edge in compatibility modes below 15.
+    /// shifting custom and default tab stops to the left wrap edge in compatibility modes below 15
+    /// and disabling hanging punctuation on right-wrapped segments from compatibility mode 15.
     fn break_for_piece(
         &self,
         pieces: &[Piece],
@@ -3427,7 +3433,13 @@ impl Layout<'_> {
             .filter(|_| !self.uses_modern_floating_layout())
             .unwrap_or(Length::ZERO);
         let bounds = piece.map_or(normal, |p| (p.start, p.width));
-        break_part(pieces, frame, bounds, (piece.is_some(), shift))
+        let right_wrapped = piece.is_some_and(|p| p.right_wrapped);
+        break_part(
+            pieces,
+            frame,
+            bounds,
+            (piece.is_some(), shift, right_wrapped),
+        )
     }
 
     /// Clears full-width `wrapTopAndBottom` bands and `wrapSquare` wraps before opening a
@@ -3654,7 +3666,8 @@ impl Layout<'_> {
                 }
                 lines.truncate(now.index + 1);
                 narrow.truncate(now.index);
-                let mut dropped = break_part(&pieces, frame, now.normal, (false, Length::ZERO));
+                let mut dropped =
+                    break_part(&pieces, frame, now.normal, (false, Length::ZERO, false));
                 Line::shift_sources(&mut dropped, origin, prefix);
                 self.reset_line_start_sticky_fallback_from(
                     &mut dropped,
@@ -5157,6 +5170,11 @@ fn line_place(
         start,
         own,
         edge,
+        right_edge: if narrowed.is_some_and(|piece| piece.right_wrapped) {
+            super::line::RightEdge::Wrap
+        } else {
+            super::line::RightEdge::Margin
+        },
         width,
         index,
         last: index + 1 == count,
@@ -5274,7 +5292,7 @@ fn break_again(
             &pieces,
             frame,
             (frame.start, frame.width),
-            (false, Length::ZERO),
+            (false, Length::ZERO, false),
         )
     };
     Line::shift_sources(&mut rest, origin, prefix);
@@ -5347,17 +5365,21 @@ fn trim_rebroken_end(
 /// Breaks the rest of a paragraph into lines that start at `start` with `width` from the
 /// column edge: only its first line, or all of its lines when they flow beside a drawing.
 /// When `tab_origin` is non-zero, measures custom and default tab stops from that wrap edge.
+/// When `right_wrapped` is set, applies [`Frame::right_wrap_overflow_punct`].
 fn break_part(
     pieces: &[Piece],
     frame: &Frame,
     (start, width): (Length, Length),
-    (all, tab_origin): (bool, Length),
+    (all, tab_origin, right_wrapped): (bool, Length, bool),
 ) -> Vec<Line> {
     let mut part = frame.clone();
     part.first_start = start;
     part.first_width = width;
     if tab_origin != Length::ZERO {
         part.tabs.shift_origin(tab_origin);
+    }
+    if right_wrapped {
+        part.overflow_punct = frame.right_wrap_overflow_punct;
     }
     if all {
         part.start = part.first_start;
@@ -5455,9 +5477,13 @@ fn holds_object(line: &Line) -> bool {
 }
 
 /// Whether a free piece of `width` beside a drawing holds the first line broken for it: a line
-/// that splits no word and no object, and whose content fits the piece.
+/// that splits no word and no object, does not overflow on its opening word or object, and whose
+/// content fits the piece (including lines accepted by compression, space shrink, or hanging
+/// punctuation).
 fn holds(line: &Line, width: Length) -> bool {
-    line.end != LineEnd::Split && line.width() <= width
+    line.end != LineEnd::Split
+        && line.overflow == crate::lines::LineOverflow::Fits
+        && (line.width() <= width || line.kept.is_some() || line.hung)
 }
 
 /// Whether a line holds body content beyond a list label, tabs, ASCII spaces, and zero-width

@@ -4276,3 +4276,165 @@ fn autofit_ellipse_grows_top_and_clips_at_fitted_height() {
         "h={h_ell_grow:?}/{h_ell_ctrl:?} x={x_ell_grow}/{x_ell_ctrl} y={y_ell_grow}/{y_ell_ctrl} last={last_ell_y} clip={clip_ell_bottom}"
     );
 }
+
+/// Full-em East Asian mock font (1000 UPM, every CJK glyph 1000 units wide) for testing
+/// punctuation overhang beside floating wraps.
+struct FullEmCjkFonts;
+
+impl crate::Fonts for FullEmCjkFonts {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut face = Fake.face(family, bold, italic)?;
+        face.metrics.east_asian = true;
+        Some(face)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        if glyph >= 0x3000 {
+            Some(1000)
+        } else {
+            Fake.advance(font, glyph)
+        }
+    }
+
+    fn ink(
+        &self,
+        font: f_office_fonts::FontId,
+        glyph: u32,
+    ) -> Result<Option<(i32, i32)>, f_office_fonts::OutlineError> {
+        Fake.ink(font, glyph)
+    }
+}
+
+fn lay_out_right_wrap_punct(
+    mode: u32,
+    over_twips: i32,
+    right_float_offset_twips: Option<i32>,
+) -> DisplayList {
+    use crate::layout::EarlierPass;
+    use crate::layout::testing::in_passes;
+    use crate::styles::{GapSpread, Punctuation, PunctuationKerning};
+
+    let styles = concat!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="ＭＳ 明朝" w:hAnsi="ＭＳ 明朝" w:eastAsia="ＭＳ 明朝"/>"#,
+        r#"<w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#,
+    );
+    let avail = 2640 - over_twips;
+    let p_xml = if let Some(offset) = right_float_offset_twips {
+        let pos_x = i64::from(avail + offset) * 635;
+        let right_ind = if offset > 0 {
+            format!(r#"<w:ind w:right="{}"/>"#, 9360 - avail)
+        } else {
+            String::new()
+        };
+        let shape = AnchoredShape {
+            across: ("margin", pos_x),
+            down: ("paragraph", 12_700),
+            size: (1_016_000, 152_400),
+            wrap: SQUARE_WRAP,
+            outline: None,
+            text: None,
+        };
+        format!(
+            concat!(
+                r#"<w:p><w:pPr>{}<w:jc w:val="both"/></w:pPr><w:r>{}</w:r>"#,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="ＭＳ 明朝" w:hAnsi="ＭＳ 明朝" w:eastAsia="ＭＳ 明朝" w:hint="eastAsia"/>"#,
+                r#"<w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr><w:t>あいうえおかきくけこ。</w:t></w:r></w:p>"#,
+            ),
+            right_ind,
+            shape.drawing(),
+        )
+    } else {
+        let right = 9360 - avail;
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:ind w:right="{}"/><w:jc w:val="both"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="ＭＳ 明朝" w:hAnsi="ＭＳ 明朝" w:eastAsia="ＭＳ 明朝" w:hint="eastAsia"/>"#,
+                r#"<w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr><w:t>あいうえおかきくけこ。</w:t></w:r></w:p>"#,
+            ),
+            right,
+        )
+    };
+    let body = format!(
+        "{p_xml}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr>"
+    );
+    in_passes(
+        (&body, (styles, Some(mode)), None),
+        Numbering::default(),
+        on_base(),
+        (&FullEmCjkFonts, ShaperSettings::base()),
+        &|settings| {
+            settings.punctuation_kerning = PunctuationKerning::On;
+            settings.punctuation = Punctuation::of(true);
+            settings.character_spacing = Punctuation::of(true);
+            settings.gap_spread = GapSpread::Spread;
+        },
+        |pass| {
+            let first = pass(&EarlierPass::default());
+            let earlier = EarlierPass {
+                wraps: first.wraps,
+                later_anchors: first.later_anchors,
+                note_heights: first.note_heights,
+                page_moves: first.page_moves,
+                ..EarlierPass::default()
+            };
+            pass(&earlier)
+        },
+    )
+    .list
+}
+
+#[test]
+fn right_wrapped_lines_keep_blank_half_without_stretching_in_mode_15() {
+    // Mode 15, over = +2 pt (40 twips <= 6 pt blank half):
+    // Margin stretches to hang the blank half; right-wrapped line stays at natural width
+    // in the left piece (does not jump right of the box), even when the right float sits
+    // past the paragraph's right indent inside the column.
+    let m15_margin_2 = lay_out_right_wrap_punct(15, 40, None);
+    let m15_float_2 = lay_out_right_wrap_punct(15, 40, Some(0));
+    let m15_float_past_ind_2 = lay_out_right_wrap_punct(15, 40, Some(400));
+    assert_eq!(find(&m15_float_2, 'あ').1, find(&m15_margin_2, 'あ').1);
+    assert_eq!(find(&m15_float_past_ind_2, '。'), find(&m15_float_2, '。'));
+    assert!(
+        find(&m15_margin_2, '。').1
+            > find(&m15_float_2, '。').1 + Length::from_points(2).unwrap().units()
+    );
+}
+
+#[test]
+fn right_wrapped_lines_wrap_past_blank_half_in_mode_15_only() {
+    // Mode 15, over = +8 pt (160 twips > 6 pt blank half):
+    // Margin hangs `。` contiguously; right-wrapped line wraps `こ。` past the float
+    // (or onto the next line when the float sits past the right indent).
+    let m15_margin_8 = lay_out_right_wrap_punct(15, 160, None);
+    let m15_float_8 = lay_out_right_wrap_punct(15, 160, Some(0));
+    let m15_float_past_ind_8 = lay_out_right_wrap_punct(15, 160, Some(400));
+    assert!(
+        find(&m15_float_8, 'こ').1 - find(&m15_float_8, 'け').1
+            > Length::from_points(80).unwrap().units()
+    );
+    assert_eq!(
+        find(&m15_float_past_ind_8, 'こ').1,
+        find(&m15_margin_8, 'あ').1
+    );
+    assert!(find(&m15_float_past_ind_8, 'こ').2 > find(&m15_float_past_ind_8, 'け').2);
+    assert!(
+        find(&m15_margin_8, 'こ').1 - find(&m15_margin_8, 'け').1
+            < Length::from_points(20).unwrap().units()
+    );
+
+    // Mode 14, over = +8 pt: right-wrapped line still hangs `。`.
+    let m14_float_8 = lay_out_right_wrap_punct(14, 160, Some(0));
+    assert!(
+        find(&m14_float_8, 'こ').1 - find(&m14_float_8, 'け').1
+            < Length::from_points(20).unwrap().units()
+    );
+}

@@ -2915,6 +2915,7 @@ impl Layout<'_> {
             opening.indent_first.unwrap_or(Length::ZERO) - resolved.label_shift
         };
         let overflow_punct = self.overflow_punct(props);
+        let right_wrap_overflow_punct = self.overflow_punct_at(props, super::line::RightEdge::Wrap);
         let kinsoku =
             self.paragraph_kinsoku(props, resolved.run.east_asian_script(), overflow_punct);
         let word_wrap_off = self.east_asian_word_wrap_off(props, resolved.run.east_asian_script());
@@ -2986,6 +2987,7 @@ impl Layout<'_> {
                     limit: hyphenation.limit,
                 }),
             overflow_punct,
+            right_wrap_overflow_punct,
             unhung_mark: decisions::unhung_mark_lead(
                 &self.context.quirks,
                 props.flags().overflow_punct,
@@ -3148,10 +3150,22 @@ impl Layout<'_> {
     /// rather than wrapping: outside table cells and text boxes, in left-to-right paragraphs with `w:overflowPunct`
     /// on, when `w:docDefaults` names an East Asian font, and either the compatibility mode precedes
     /// `HANGING_PUNCTUATION_JUSTIFIED_MODE` (all alignments, regardless of `w:kinsoku`) or the
-    /// paragraph is justified with `w:kinsoku` enabled.
+    /// paragraph is justified with `w:kinsoku` enabled and no floating wrap bounds the line's right
+    /// edge inside the column.
     pub(in crate::layout) fn overflow_punct(
         &self,
         props: &ParaProps,
+    ) -> crate::lines::OverflowPunct {
+        self.overflow_punct_at(props, super::line::RightEdge::Margin)
+    }
+
+    /// Hanging-punctuation mode for a line of `props` whose right edge inside the column is
+    /// `right_edge`. From `HANGING_PUNCTUATION_JUSTIFIED_MODE` onward, a floating wrap to the
+    /// line's right inside the column disables hanging punctuation.
+    pub(in crate::layout) fn overflow_punct_at(
+        &self,
+        props: &ParaProps,
+        right_edge: super::line::RightEdge,
     ) -> crate::lines::OverflowPunct {
         let flags = props.flags();
         if !flags.overflow_punct {
@@ -3172,7 +3186,9 @@ impl Layout<'_> {
                 .shaper
                 .names_east_asian_default(self.styles.default_run())
             && (all_alignments
-                || (props.alignment.is_some_and(Alignment::justified) && flags.kinsoku));
+                || (right_edge == super::line::RightEdge::Margin
+                    && props.alignment.is_some_and(Alignment::justified)
+                    && flags.kinsoku));
         if !active {
             return crate::lines::OverflowPunct::Off;
         }

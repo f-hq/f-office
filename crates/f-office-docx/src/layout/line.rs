@@ -43,6 +43,16 @@ use shift::{
     widen_end_mark_room,
 };
 
+/// What bounds a line's right edge inside the column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RightEdge {
+    /// The column's right edge (no floating wrap to the line's right inside the column).
+    #[default]
+    Margin,
+    /// A floating wrap (drawing, floating table, or legacy frame) inside the column.
+    Wrap,
+}
+
 /// Where a line goes across the column: its start and width from the column edge, whether it is
 /// the first or the last line of its paragraph, and the paragraph's ID, which its record keeps.
 #[derive(Clone, Copy)]
@@ -55,6 +65,8 @@ pub(super) struct LinePlace {
     /// The wrap edge's distance past the column's left edge, when a drawing on the line's left
     /// moved its start there; the line's indent counts from it.
     pub(super) edge: Option<Length>,
+    /// Whether a floating wrap (drawing, floating table, or frame) bounds the line's right edge.
+    pub(super) right_edge: RightEdge,
     pub(super) width: Length,
     pub(super) index: usize,
     pub(super) last: bool,
@@ -690,9 +702,9 @@ impl Layout<'_> {
     }
 
     /// Whether the last visible glyph of `line` is a punctuation mark that hangs past the right
-    /// margin in `props` (`OverflowPunct::Hang` and matched by its script's hanging set).
-    fn end_mark_hangs(&self, line: &Line, props: &ParaProps) -> bool {
-        let overflow = self.overflow_punct(props);
+    /// margin under `overflow` (`OverflowPunct::Hang` / `HangAlt` and matched by its script's
+    /// hanging set).
+    fn end_mark_hangs(&self, line: &Line, overflow: crate::lines::OverflowPunct) -> bool {
         if !overflow.is_active() {
             return false;
         }
@@ -729,9 +741,10 @@ impl Layout<'_> {
         line: &Line,
         props: &ParaProps,
         shift: &Shift,
-        free: Length,
+        place: &LinePlace,
         last: bool,
     ) -> EastAsianSteps {
+        let free = place.width - line.fit_width();
         let compressed = self.compresses_punctuation() || self.compresses_auto_space_alone();
         let shrink_mode =
             decisions::punctuation_shrink(&self.context.quirks, self.settings.mode_rules);
@@ -745,14 +758,16 @@ impl Layout<'_> {
         } else {
             Length::ZERO
         };
-        let end = CenteredEnd::of(self.overflow_punct(props), self.end_mark_hangs(line, props));
+        let overflow = self.overflow_punct_at(props, place.right_edge);
+        let end_hangs = self.end_mark_hangs(line, overflow);
+        let end = CenteredEnd::of(overflow, end_hangs);
         let justified = props.justifies_lines();
         let space_cap = self.overfull_space_cap(line, every_line || spaces_every_line, justified);
         if !line.hung && !justified {
             if every_line {
                 return self.overfull_end_mark_steps(
                     line,
-                    props,
+                    end_hangs,
                     free,
                     past,
                     (end, true, false),
@@ -765,7 +780,7 @@ impl Layout<'_> {
             let spread_as_justified = !(every_line && last);
             return self.overfull_end_mark_steps(
                 line,
-                props,
+                end_hangs,
                 shift.spread,
                 past,
                 (end, every_line, spread_as_justified),
@@ -933,7 +948,7 @@ impl Layout<'_> {
     fn overfull_end_mark_steps(
         &self,
         line: &Line,
-        props: &ParaProps,
+        end_hangs: bool,
         free: Length,
         past: Length,
         (end, every_line, spread_as_justified): (CenteredEnd, bool, bool),
@@ -942,7 +957,6 @@ impl Layout<'_> {
         if free >= Length::ZERO {
             return EastAsianSteps::default();
         }
-        let end_hangs = self.end_mark_hangs(line, props);
         let room = free + past;
         if past > Length::ZERO && room >= Length::ZERO {
             return self.overfull_end_mark_room(line, room, end_hangs, spread_as_justified);
@@ -1653,7 +1667,7 @@ impl Layout<'_> {
         // drawing's wrap edge can count from that edge's own dot (`Self::line_edge`).
         let (left, from) = self.line_edge(&place, props);
         let last = self.line_aligned_as_last(line, place);
-        let ea = self.punctuation_steps(line, props, &shift, place.width - line.fit_width(), last);
+        let ea = self.punctuation_steps(line, props, &shift, &place, last);
         let (shift, shares, narrowing) = self.narrowed_shift(line, props, shift, ea);
         let counted_shares = self.counted_shares(line, place, &shift, (shares, ea));
         let origin = &Origin {

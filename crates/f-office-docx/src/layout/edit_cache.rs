@@ -2105,6 +2105,7 @@ impl Layout<'_> {
                 start: normal.0,
                 own,
                 edge: None,
+                right_edge: super::line::RightEdge::Margin,
                 width: normal.1,
                 index,
                 last: index + 1 == count,

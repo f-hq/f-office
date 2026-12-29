@@ -199,6 +199,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         kept: None,
         wrapped: None,
         hung: false,
+        overflow: crate::lines::LineOverflow::Fits,
         anchors: Vec::new(),
         hyphen: None,
         written_end_spaces: 0,
