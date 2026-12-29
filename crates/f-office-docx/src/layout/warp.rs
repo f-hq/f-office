@@ -137,11 +137,24 @@ fn run_items(run: &WarpedRun, commands: Vec<PathCommand>) -> Vec<Item> {
     if commands.is_empty() {
         return Vec::new();
     }
-    let shadow = run.shadow.and_then(|shadow| shadow_item(&commands, shadow));
-    let stroke = run.outline.map(|line| {
+    let stroke = (run.outline).map(|line| {
+        (
+            line.color,
+            outline_stroke(&commands, line.width.div_round(2)),
+        )
+    });
+    let cast = match (run.fill, &stroke) {
+        (Some(_), _) => Some(Cast::Glyphs(&commands)),
+        (None, Some((_, stroke))) => Some(Cast::Stroke(stroke)),
+        (None, None) => None,
+    };
+    let shadow = (run.shadow)
+        .zip(cast)
+        .and_then(|(shadow, cast)| shadow_item(cast, shadow));
+    let stroke = stroke.map(|(color, commands)| {
         Item::Path(PathItem {
-            commands: outline_stroke(&commands, line.width.div_round(2)),
-            color: line.color,
+            commands,
+            color,
             fill_rule: FillRule::NonZero,
         })
     });
@@ -155,15 +168,25 @@ fn run_items(run: &WarpedRun, commands: Vec<PathCommand>) -> Vec<Item> {
     shadow.into_iter().chain(fill).chain(stroke).collect()
 }
 
-/// The shadow `shadow` that warped glyphs whose outlines are `commands` cast: the effect
-/// picture of the outlines, filled by the even-odd rule of the glyphs' fill and stroked by the
-/// text outline's width, moved, blurred and in its color at its opacity ([`stroked_picture`]),
-/// with its right and bottom edges half of one of its own pixels in ([`trim_effect_image`]):
-/// Word draws a clear picture as large as the frame before each warped shape's letters, so
-/// their shadow always follows a picture. A sharp opaque shadow of text without an outline,
-/// which unwarped text casts as paths, is a picture here too, without a blur. `None` when the
-/// picture has no place.
-fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
+/// What casts the shadow of a warped run.
+#[derive(Clone, Copy)]
+enum Cast<'a> {
+    /// The glyphs' outlines, filled by the even-odd rule of their fill and stroked by the text
+    /// outline's width.
+    Glyphs(&'a [PathCommand]),
+    /// The outline of the stroke of the run's line, filled by the nonzero rule and not stroked
+    /// again, for glyphs without a fill.
+    Stroke(&'a [PathCommand]),
+}
+
+/// The shadow `shadow` that warped glyphs cast, where `cast` is what casts it ([`Cast`]): the
+/// effect picture of those outlines, moved, blurred and in its color at its opacity
+/// ([`stroked_picture`]), with its right and bottom edges half of one of its own pixels in
+/// ([`trim_effect_image`]): Word draws a clear picture as large as the frame before each warped
+/// shape's letters, so their shadow always follows a picture. A sharp opaque shadow of text
+/// without an outline, which unwarped text casts as paths, is a picture here too, without a
+/// blur. `None` when the picture has no place.
+fn shadow_item(cast: Cast<'_>, shadow: DrawnShadow) -> Option<Item> {
     let (blur, opacity, outline_width) = match shadow.form {
         ShadowForm::Paths => (Length::ZERO, Opacity::FULL, Length::ZERO),
         ShadowForm::Picture {
@@ -172,10 +195,14 @@ fn shadow_item(commands: &[PathCommand], shadow: DrawnShadow) -> Option<Item> {
             outline_width,
         } => (blur, opacity, outline_width),
     };
+    let (commands, fill_rule, stroke_width) = match cast {
+        Cast::Glyphs(commands) => (commands, FillRule::EvenOdd, outline_width),
+        Cast::Stroke(commands) => (commands, FillRule::NonZero, Length::ZERO),
+    };
     let mut picture = stroked_picture(
         commands,
-        FillRule::EvenOdd,
-        outline_width,
+        fill_rule,
+        stroke_width,
         ShadowOffset {
             across: shadow.across,
             down: shadow.down,

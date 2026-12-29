@@ -3,14 +3,14 @@ use f_office_drawingml::warp::TextWarp;
 use f_office_effects::Picture;
 use f_office_paint::{
     FillRule, Glyph, GlyphRun, Group, GroupPlaces, Item, Join, Opacity, Outline, PathCommand,
-    PathItem, Point, Rect, Rgb,
+    PathItem, Point, Rect, Rgb, fill_commands,
 };
 use f_office_units::{Edges, Length};
 use f_office_xml::{Document, Limits};
 
 use super::{WarpedRun, frame, hidden_text, items};
 use crate::grid::Device;
-use crate::layout::shadow::stroked_picture;
+use crate::layout::shadow::{stroked_picture, trim_effect_image};
 use crate::text::{DrawnShadow, ShadowForm};
 
 fn point(x: i64, y: i64) -> Point {
@@ -290,6 +290,62 @@ fn a_sharp_shadow_of_warped_glyphs_is_a_picture_at_its_offset_before_them() {
         items(&warp("textPlain", None), &[cast(picture)], frame),
         Some(drawn)
     );
+}
+
+/// A run without a fill casts the shadow of its line alone: the picture of the outline of the
+/// line's stroke, filled by the nonzero rule and not stroked again, not of its filled glyphs.
+#[test]
+fn an_unfilled_run_casts_the_shadow_of_its_line_alone() {
+    let red = Rgb::from_hex("FF0000").unwrap();
+    let gray = Rgb::from_hex("7F7F7F").unwrap();
+    let width = Length::from_units(2_000);
+    let unfilled = WarpedRun {
+        fill: None,
+        outline: Some(Outline {
+            width,
+            color: red,
+            join: Join::Round,
+        }),
+        shadow: Some(DrawnShadow {
+            across: Length::from_units(30_000),
+            down: Length::from_units(40_000),
+            color: gray,
+            form: ShadowForm::Picture {
+                blur: Length::ZERO,
+                opacity: Opacity::FULL,
+                outline_width: width,
+            },
+        }),
+        ..square(0, 0, 100, Rgb::BLACK)
+    };
+    let frame = edges(0, 0, 100_000, 100_000);
+    let drawn = items(&warp("textPlain", None), &[unfilled], frame).unwrap();
+    let [Item::Image(picture), Item::Path(stroke)] = drawn.as_slice() else {
+        panic!("a picture and a stroke: {drawn:?}");
+    };
+    let offset = ShadowOffset {
+        across: Length::from_units(30_000),
+        down: Length::from_units(40_000),
+    };
+    let color = ShadowColor {
+        rgb: gray,
+        opacity: Opacity::FULL,
+    };
+    let cast = |commands: &[PathCommand], rule, width| {
+        let Some(Item::Image(mut image)) =
+            stroked_picture(commands, rule, width, offset, Length::ZERO, color)
+        else {
+            panic!("a picture of {commands:?}");
+        };
+        trim_effect_image(&mut image);
+        image
+    };
+    assert_eq!(
+        *picture,
+        cast(&stroke.commands, FillRule::NonZero, Length::ZERO)
+    );
+    let glyphs = fill_commands(&square(0, 0, 100_000, Rgb::BLACK).commands);
+    assert_ne!(*picture, cast(&glyphs, FillRule::EvenOdd, width));
 }
 
 /// A run moved down the page moves its points and its baseline.
