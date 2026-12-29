@@ -102,6 +102,16 @@ impl Parity {
             Self::Odd
         }
     }
+
+    /// The side of the page at place `index` from 0, when the first page is a left-hand page
+    /// ([`Layout::first_page_left`]): the first page is even, and the pages take turns.
+    pub(super) const fn of_place(index: usize) -> Self {
+        if index.is_multiple_of(2) {
+            Self::Even
+        } else {
+            Self::Odd
+        }
+    }
 }
 
 impl Layout<'_> {
@@ -376,10 +386,13 @@ impl Layout<'_> {
         self.adopt(index);
         let number = self.page_number(self.output.pages.len());
         let other_side = self.needs_restart_blank_page(index);
+        // A document whose first section starts on an even page has its sides by place, from a
+        // left-hand first page: a section starts on its side by the page's place.
+        let side = self.side(self.output.pages.len(), number);
         let wrong = other_side
             || match start {
-                SectionStart::EvenPage => Parity::of(number) != Parity::Even,
-                SectionStart::OddPage => Parity::of(number) != Parity::Odd,
+                SectionStart::EvenPage => side != Parity::Even,
+                SectionStart::OddPage => side != Parity::Odd,
                 SectionStart::NextPage | SectionStart::Continuous => false,
             };
         if wrong {
@@ -399,7 +412,7 @@ impl Layout<'_> {
     /// blank parity page first.
     pub(super) fn needs_restart_blank_page(&self, index: usize) -> bool {
         let restarts = self.sections.get(index).is_some_and(|s| s.restarts_numbers);
-        if !self.settings.even_and_odd_headers || !restarts {
+        if !self.settings.even_and_odd_headers || !restarts || self.first_page_left() {
             return false;
         }
         let number = self.page_number(self.output.pages.len());
@@ -445,6 +458,26 @@ impl Layout<'_> {
             .page_infos
             .last()
             .is_none_or(|before| Parity::of(before.number) == Parity::Even)
+    }
+
+    /// Whether the pages have their sides by place, from a left-hand first page: the first
+    /// section starts on an even page (`w:type w:val="evenPage"`) under different odd and even
+    /// headers (`w:evenAndOddHeaders`). Word draws such a first page as an even page, with the
+    /// even header, without a blank page before it, and the pages after it take turns; a
+    /// restarted page number does not change the side of its page. This is how a booklet
+    /// starts with its cover on the even header.
+    pub(super) fn first_page_left(&self) -> bool {
+        self.settings.even_and_odd_headers && self.sections.first().start == SectionStart::EvenPage
+    }
+
+    /// The side of the page at place `index` with the number `number`: by its place when the
+    /// first page is a left-hand page ([`Self::first_page_left`]), else by its number.
+    pub(super) fn side(&self, index: usize, number: i64) -> Parity {
+        if self.first_page_left() {
+            Parity::of_place(index)
+        } else {
+            Parity::of(number)
+        }
     }
 
     /// Makes a section the current one from the page being filled on.
@@ -569,7 +602,7 @@ impl Layout<'_> {
     pub(super) fn page_section(&self, index: usize) -> Section {
         let info = self.page_info(index);
         let section = self.section_of(info.section);
-        let even = matches!(Parity::of(info.number), Parity::Even);
+        let even = matches!(self.side(index, info.number), Parity::Even);
         let (left, right) = section.side_margins(self.settings.side_margins, even);
         Section {
             right,
@@ -594,8 +627,8 @@ impl Layout<'_> {
     /// Gives the page being filled the side margins of `section` for its side, as its body
     /// lays out ([`Section::body_frame`]).
     pub(super) fn take_side_margins(&mut self, section: &Section) {
-        let number = self.page_number(self.output.pages.len());
-        let even = matches!(Parity::of(number), Parity::Even);
+        let index = self.output.pages.len();
+        let even = matches!(self.side(index, self.page_number(index)), Parity::Even);
         (self.section.left, self.section.right) = section
             .body_frame()
             .side_margins(self.settings.side_margins, even);
@@ -831,6 +864,61 @@ mod tests {
         assert_eq!(run(27, 1, false), 2);
         // Matching parity (start=2 on even page 2) inserts no blank page.
         assert_eq!(run(27, 2, true), 2);
+    }
+
+    #[test]
+    fn booklet_starting_on_an_even_page_takes_its_sides_by_place() {
+        // A booklet: a cover section that starts on an even page, a body section of two pages
+        // and a back section, both on odd pages, each restarting its page numbers. The cover
+        // is a left-hand page, so the body starts on the right-hand page after it and the back
+        // section on the right-hand page after the body, with no blank page anywhere.
+        let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
+        let run = |cover: &str, even_odd: bool| {
+            let xml = format!(
+                r#"<w:body xmlns:w="{W}">{c}<w:p><w:pPr><w:sectPr><w:type w:val="{cover}"/>{page}<w:pgNumType w:start="1"/></w:sectPr></w:pPr></w:p>{b1}<w:p><w:r><w:br w:type="page"/></w:r></w:p>{b2}<w:p><w:pPr><w:sectPr><w:type w:val="oddPage"/>{page}<w:pgNumType w:start="1"/></w:sectPr></w:pPr></w:p>{back}<w:sectPr><w:type w:val="oddPage"/>{page}<w:pgNumType w:start="6"/></w:sectPr></w:body>"#,
+                c = p("Cover"),
+                b1 = p("Body one"),
+                b2 = p("Body two"),
+                back = p("Back"),
+            );
+            let doc = parse(&xml);
+            let quirks = crate::profile::Profile::base().quirks();
+            let settings = Settings {
+                even_and_odd_headers: even_odd,
+                ..Settings::default()
+            };
+            let body = Body::read(
+                &mut PartReader::new(&doc),
+                doc.root().unwrap(),
+                (
+                    crate::reader::settings::ReaderSettings::of(&quirks),
+                    settings.mode_rules,
+                ),
+            );
+            let styles = Styles::default();
+            let sections = sections_of(&body, &Stories::default());
+            let context = Context {
+                quirks,
+                ..base_context(&styles, &settings)
+            };
+            let stories = context.for_stories();
+            let (theme, fonts) = (Theme::default(), FontTable::default());
+            let layout = Layout::new(
+                (&context, &stories),
+                &sections,
+                Shaper::new(&Fake, &theme, &fonts, &ShaperSettings::base()),
+            );
+            assert_eq!(layout.first_page_left(), even_odd && cover == "evenPage");
+            layout.run_with_wraps(&body).list.pages().len()
+        };
+        // Cover, two body pages and the back page: four pages, no blank page.
+        assert_eq!(run("evenPage", true), 4);
+        // The cover is even, and the pages take turns from it.
+        assert_eq!(Parity::of_place(0), Parity::Even);
+        assert_eq!(Parity::of_place(1), Parity::Odd);
+        assert_eq!(Parity::of_place(3), Parity::Odd);
+        // A cover on a new page keeps the sides by number, with their blank pages.
+        assert!(run("nextPage", true) > 4);
     }
 
     fn grid_section_block(tag: &str, break_sect: Option<&str>) -> String {

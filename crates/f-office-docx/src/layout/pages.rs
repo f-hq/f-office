@@ -334,7 +334,9 @@ impl<'a> Layout<'a> {
         let info = self.page_info(index);
         if info.first && self.section_of(info.section).title_page {
             Kind::First
-        } else if self.settings.even_and_odd_headers && Parity::of(info.number) == Parity::Even {
+        } else if self.settings.even_and_odd_headers
+            && self.side(index, info.number) == Parity::Even
+        {
             Kind::Even
         } else {
             Kind::Default
@@ -1565,7 +1567,9 @@ impl<'a> Layout<'a> {
                     .saturating_add(f_office_units::count_factor(offset));
                 let page_kind = if origin.title_page == Some(page) && title_page {
                     Kind::First
-                } else if self.settings.even_and_odd_headers && Parity::of(number) == Parity::Even {
+                } else if self.settings.even_and_odd_headers
+                    && self.side(page, number) == Parity::Even
+                {
                     Kind::Even
                 } else {
                     Kind::Default

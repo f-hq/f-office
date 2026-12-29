@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- A booklet whose first section starts on an even page under different odd and even headers now starts with its cover on the even header and gets no blank pages before its odd-page sections, as in Word.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
