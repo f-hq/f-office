@@ -1121,6 +1121,20 @@ impl FaceIndex {
 }
 
 impl Glyph {
+    /// Takes the automatic space after the glyph (`w:autoSpaceDE`, `w:autoSpaceDN`) off its
+    /// advance and gives it.
+    pub(crate) fn take_trailing_auto_space(&mut self) -> Length {
+        let gap = std::mem::replace(&mut self.trailing_auto_space, Length::ZERO);
+        if gap <= Length::ZERO {
+            return Length::ZERO;
+        }
+        self.advance -= gap;
+        if self.auto_space > Length::ZERO {
+            self.auto_space = (self.auto_space - gap).max(Length::ZERO);
+        }
+        gap
+    }
+
     /// Whether the glyph draws nothing and only carries the fills and lines of a run that lies
     /// wholly in a split cluster ([`SplitGlyph::MarksOnly`]).
     #[must_use]

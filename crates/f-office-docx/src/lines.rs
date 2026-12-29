@@ -6232,15 +6232,8 @@ fn widths_opt_end(word: &[Piece], restore_closed: Option<bool>) -> (Length, Leng
 fn strip_trailing_auto_space(line: &mut Line) {
     if let Some(last) = line.placed.last_mut()
         && let Piece::Glyph(g) = &mut last.piece
-        && g.trailing_auto_space > Length::ZERO
     {
-        let gap = g.trailing_auto_space;
-        g.advance -= gap;
-        last.advance -= gap;
-        if g.auto_space > Length::ZERO {
-            g.auto_space = (g.auto_space - gap).max(Length::ZERO);
-        }
-        g.trailing_auto_space = Length::ZERO;
+        last.advance -= g.take_trailing_auto_space();
     }
 }
 

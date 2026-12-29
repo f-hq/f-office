@@ -557,17 +557,21 @@ impl EdgeSteps {
         self.previous
     }
 
-    /// Goes on across an equation whose first glyph lies at the exact place `x` on the dot `at`
-    /// and whose exact end is `end`, where `self` holds the steps as they were before the
-    /// equation, as across one piece of whole dots: the next glyph steps from `at` by the
-    /// equation's exact width to the nearest dot, and the place that the edge check and the
-    /// segment rule count from moves by the exact width and by that whole-dot width, so that the
-    /// equation's width neither scales at the device's rounded dots per point nor counts toward
-    /// the segment. Where no glyph lay before the equation since the steps last started, the
-    /// edge check counts from the equation's end.
-    pub fn over_equation(&mut self, device: &Device, (x, at): (Length, Length), end: Length) {
+    /// These steps, or `later` where no glyph lies on the line since these last started.
+    #[must_use]
+    pub const fn or_started(self, later: Self) -> Self {
+        if self.segment.is_some() { self } else { later }
+    }
+
+    /// Goes on across an equation, a phonetic guide or a fitted text whose first glyph lies at the
+    /// exact place `x` on the dot `at` and whose exact end is `end`, where `self` holds the steps
+    /// as they were before it, as across one piece of `step`, its width in whole dots: the next
+    /// glyph steps from `at` by `step`, and the place that the edge check and the segment rule
+    /// count from moves by the exact width and by `step`, so that the piece's width neither scales
+    /// at the device's rounded dots per point nor counts toward the segment. Where no glyph lay
+    /// before the piece since the steps last started, the edge check counts from the piece's end.
+    pub fn over_piece(&mut self, (x, at): (Length, Length), end: Length, step: Length) {
         let width = end - x;
-        let step = device.snap(width);
         if let Some(segment) = &mut self.segment {
             segment.first += width;
             segment.counted += step;
@@ -2061,7 +2065,8 @@ pub(in crate::grid) mod tests {
             let end = 2 * advance + equation;
             if across {
                 edge = before;
-                edge.over_equation(&device, (u(2 * advance), u(places[2] * dot)), u(end));
+                let step = device.snap(u(equation));
+                edge.over_piece((u(2 * advance), u(places[2] * dot)), u(end), step);
             }
             places.push(at(&mut edge, end, advance));
             places.push(at(&mut edge, end + advance, advance));

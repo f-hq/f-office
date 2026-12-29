@@ -161,13 +161,11 @@ impl Layout<'_> {
 
     /// Tells the device's steps where `glyph`, whose exact place is `x` and whose advance is
     /// `advance`, goes where they start again before it or step from the glyph before in
-    /// another way: when it enters a `w:fitText` span ([`Self::step_fit_text_start`]), when it
-    /// is the first glyph of an equation's math text after spaces of the equation
+    /// another way: when it is the first glyph of an equation's math text after spaces of the equation
     /// ([`Self::step_equation_space`]), and when it follows a glyph of the same equation's math
     /// text ([`Self::step_equation_run`]). Keeps whether it stands in the upper row of two lines
     /// in one ([`RowSteps`]).
     fn step_glyph_start(&self, edge_steps: &mut EdgeGlyphs, glyph: &crate::text::Glyph) {
-        Self::step_fit_text_start(edge_steps, glyph.fit_text);
         let in_row = self
             .shaper
             .faces()
@@ -285,15 +283,6 @@ impl Layout<'_> {
         } else {
             EquationBoundary::None
         }
-    }
-
-    /// Snaps the next glyph to the nearest exact device dot when entering a `w:fitText` span
-    /// `current`, and keeps the span in `edge_steps`.
-    fn step_fit_text_start(edge_steps: &mut EdgeGlyphs, current: Option<std::num::NonZeroU16>) {
-        if current != edge_steps.fit_text && current.is_some() {
-            edge_steps.edge.at_nearest_exact();
-        }
-        edge_steps.fit_text = current;
     }
 
     /// Tells the device's steps where `glyph` goes when it is the first glyph of an equation
@@ -5758,7 +5747,7 @@ struct EdgeGlyphs {
     rtl_tab_anchor: Option<(Length, Length)>,
     /// Word-start snapping state for script-justified lines.
     word_steps: WordSteps,
-    /// The `w:fitText` span of the glyph before ([`Layout::step_fit_text_start`]).
+    /// The `w:fitText` span of the glyph before ([`Self::step_part`]).
     fit_text: Option<std::num::NonZeroU16>,
     /// What the glyph drawn last is, for the first glyph of an equation's math text
     /// ([`Layout::step_equation_space`]).
@@ -5792,7 +5781,7 @@ struct EdgeGlyphs {
     script_shift: ScriptShiftState,
     /// The steps of the two rows of two lines in one while the line draws them.
     rows: RowSteps,
-    /// The phonetic guide that the steps stand in, if any.
+    /// The phonetic guide or the fitted text that the steps stand in, if any.
     guide: Option<GuideSteps>,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
@@ -6058,15 +6047,19 @@ impl LeftEndSpaces {
     }
 }
 
-/// A phonetic guide (`w:ruby`) that the steps of its line go across as one piece of whole dots.
-/// Its base text starts at the dot nearest to its place as the steps before it count that, and
-/// its guide text whole dots from there. The steps start anew in each.
+/// A phonetic guide (`w:ruby`) or a fitted text (`w:fitText`) that the steps of its line go across
+/// as one piece of whole dots. Its first text starts at the dot nearest to its place as the steps
+/// before it count that, and a guide text whole dots from there. The steps start anew in each.
 #[derive(Clone, Copy, Debug)]
 struct GuideSteps {
-    /// The steps as they were before the base text's first glyph.
+    /// The steps as they were before the base text's first glyph, or where the line's steps start
+    /// with that glyph, right after it.
     before: crate::grid::EdgeSteps,
     /// The exact place and the dot of the base text's first glyph, once placed.
     first: Option<(Length, Length)>,
+    /// What a fitted text's glyphs gain beside their advances in whole parts of a point
+    /// ([`crate::text::Glyph::fit_rounding`]).
+    gain: i64,
 }
 
 /// An equation that the steps of its line go across as one piece of whole dots.
@@ -6282,7 +6275,7 @@ impl EdgeGlyphs {
 
     /// Ends the equation that the steps go across, whose exact end is `end`: the steps go on
     /// from where they were before it, across it as one piece of whole dots
-    /// ([`crate::grid::EdgeSteps::over_equation`]).
+    /// ([`crate::grid::EdgeSteps::over_piece`]).
     fn end_equation(&mut self, device: &Device, end: Length) {
         if let Some(EquationSteps {
             before,
@@ -6290,7 +6283,8 @@ impl EdgeGlyphs {
         }) = self.equation.take()
         {
             self.edge = before;
-            self.edge.over_equation(device, first, end);
+            let step = device.snap(end - first.0);
+            self.edge.over_piece(first, end, step);
         }
     }
 
@@ -6451,19 +6445,22 @@ impl EdgeGlyphs {
     const fn note_guide_start(&mut self) {
         if let Some(GuideSteps {
             first: first @ None,
+            before,
             ..
         }) = &mut self.guide
         {
             *first = self.edge.last_placed();
+            *before = before.or_started(self.edge);
         }
     }
 
     /// Tells the steps about the piece `piece` at the exact place `x`, before anything else does,
-    /// where it starts, goes on in or ends a phonetic guide ([`GuideSteps`]).
+    /// where it starts, goes on in or ends a phonetic guide or a `w:fitText` span
+    /// ([`GuideSteps`]).
     fn step_guide(&mut self, device: &Device, piece: &Piece, x: Length) {
         use crate::text::PhoneticGuide;
         let letter = match piece {
-            Piece::Glyph(glyph) => glyph.phonetic_guide,
+            Piece::Glyph(glyph) => self.step_part(glyph),
             Piece::Shift(_) => return,
             _ => PhoneticGuide::Outside,
         };
@@ -6474,6 +6471,7 @@ impl EdgeGlyphs {
                 self.guide = Some(GuideSteps {
                     before: self.edge,
                     first: None,
+                    gain: 0,
                 });
                 // After guides alone since the line's start, the steps count from the last one's end.
                 let after_guide = self
@@ -6498,22 +6496,49 @@ impl EdgeGlyphs {
             }
             PhoneticGuide::Letter => {}
         }
+        if let (Some(guide), Piece::Glyph(glyph)) = (&mut self.guide, piece)
+            && glyph.fit_text.is_some()
+        {
+            guide.gain += glyph.fit_rounding;
+        }
+    }
+
+    /// Where `glyph` stands in a phonetic guide or a `w:fitText` span outside one, whose first
+    /// glyph the steps treat as that of a guide's base text and the others as its letters. Keeps
+    /// the span for the next glyph.
+    fn step_part(&mut self, glyph: &crate::text::Glyph) -> crate::text::PhoneticGuide {
+        use crate::text::PhoneticGuide;
+        let before = std::mem::replace(&mut self.fit_text, glyph.fit_text);
+        match glyph.phonetic_guide {
+            PhoneticGuide::Outside if glyph.fit_text.is_none() => PhoneticGuide::Outside,
+            PhoneticGuide::Outside if glyph.fit_text == before => PhoneticGuide::Letter,
+            PhoneticGuide::Outside => PhoneticGuide::Base,
+            part => part,
+        }
     }
 
     /// Ends the phonetic guide that the steps stand in, whose exact end is `end`: the steps go on
     /// from where they were before it, across it as one piece
-    /// ([`crate::grid::EdgeSteps::over_equation`]). The share of a justified line after the guide
+    /// ([`crate::grid::EdgeSteps::over_piece`]). The share of a justified line after the guide
     /// steps on its own, as after other text.
     fn end_guide(&mut self, device: &Device, end: Length) {
         if let Some(GuideSteps {
             before,
             first: Some(first),
-            ..
+            gain,
         }) = self.guide.take()
         {
             let share = self.edge.last_share();
             self.edge = before;
-            self.edge.over_equation(device, first, end - share);
+            let width = end - share - first.0;
+            // A width on half a dot that its whole parts of a point fall short of goes to the
+            // lower dot.
+            let step = if gain < 0 {
+                device.snap_half_down(width)
+            } else {
+                device.snap(width)
+            };
+            self.edge.over_piece(first, end - share, step);
             self.edge
                 .after_extra(crate::grid::GlyphExtra::of(share, Length::ZERO));
         }

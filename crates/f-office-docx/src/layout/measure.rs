@@ -7059,6 +7059,22 @@ mod tests {
     }
 
     #[test]
+    fn east_asian_auto_space_stops_at_both_edges_of_a_fitted_text() {
+        let spaced = |look: &str| -> Vec<bool> {
+            measure_ea_auto_space(&format!(
+                r"<w:r><w:t>a</w:t></w:r><w:r><w:rPr>{look}</w:rPr><w:t>標1氣</w:t></w:r><w:r><w:t>b</w:t></w:r>"
+            ))
+            .into_iter()
+            .map(|(_, space)| space > f_office_units::Length::ZERO)
+            .collect()
+        };
+        assert_eq!(spaced(""), [true, true, true, true, false]);
+        // The fitted text, as wide as its letters, keeps the space between them.
+        let fitted = spaced(r#"<w:fitText w:val="720" w:id="7"/>"#);
+        assert_eq!(fitted, [false, true, true, false, false]);
+    }
+
+    #[test]
     fn east_asian_auto_space_treats_w_sym_with_font_as_non_east_asian_despite_ea_hint() {
         use f_office_units::Length;
 

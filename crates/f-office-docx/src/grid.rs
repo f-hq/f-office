@@ -447,7 +447,7 @@ impl Device {
     /// its exact place counted from the glyph that started the steps last, without starting them
     /// again ([`EdgeSteps::at_nearest_exact`]). Returns the steps as they were before that glyph
     /// where they go on across the equation as across one piece of whole dots
-    /// ([`EdgeSteps::over_equation`]).
+    /// ([`EdgeSteps::over_piece`]).
     #[must_use]
     pub(crate) fn after_text(edge: &mut EdgeSteps) -> EdgeSteps {
         // quirk: EquationTextStarts (src/quirks.rs)

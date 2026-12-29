@@ -7679,6 +7679,60 @@ fn a_phonetic_guide_and_the_text_after_it_start_whole_dots_apart() {
     assert_eq!(steps, [88, 176, 264]);
 }
 
+/// The dots from the first glyph of `first` to the glyph of each of `letters`, on one line of
+/// `runs` as Word for Windows places them.
+fn dots_on_word_win(runs: &str, first: char, letters: &str) -> Vec<i64> {
+    use super::testing::{NORMAL, find_all, pass_with};
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let dot = profile.device().dots(1).units();
+    let list = pass_with(
+        &format!("<w:p>{runs}</w:p>"),
+        (NORMAL, None),
+        None,
+        crate::numbering::Numbering::default(),
+        (profile.device(), profile.quirks()),
+    )
+    .list;
+    let start = find_all(&list, first)[0].1;
+    letters
+        .chars()
+        // The writer puts a glyph a small part of a dot off its dot.
+        .map(|letter| (find_all(&list, letter)[0].1 - start + dot / 2).div_euclid(dot))
+        .collect()
+}
+
+/// A run of `text` at `size` half-points with the run properties `look`.
+fn looked_run(size: u32, look: &str, text: &str) -> String {
+    format!(
+        r#"<w:r><w:rPr><w:sz w:val="{size}"/>{look}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+    )
+}
+
+#[test]
+fn the_text_after_a_fitted_text_goes_on_whole_dots_from_its_start() {
+    // The fake face's letters are half an em wide: at 12 pt, 50 dots of 600 to an inch. A fitted
+    // text of two with 6 twips between them is 102.5 dots wide, and one with 18 twips 107.5. In
+    // whole 1/4096 pt, to which Word for Windows rounds the spacing, 6 twips gain and 18 lose.
+    for (spacing, after) in [(6, 103), (18, 107)] {
+        let fit = format!(r#"<w:fitText w:val="{}" w:id="7"/>"#, 240 + spacing);
+        let spaced = format!(r#"<w:spacing w:val="{spacing}"/>{fit}"#);
+        let runs =
+            looked_run(24, &spaced, "A") + &looked_run(24, &fit, "B") + &looked_run(24, "", "X");
+        assert_eq!(dots_on_word_win(&runs, 'A', "X"), [after], "{spacing}");
+    }
+}
+
+#[test]
+fn letters_count_across_a_guide_at_the_start_of_a_line_from_its_first_letter() {
+    // Letters of 13.5 pt are 56.25 dots wide. The guide's base text of two goes over 113 dots. With
+    // a new count after the guide, the letters from `U` on lie a dot farther left.
+    let guide = ruby_xml("center", ("g", 8, 16), ("AB", 27));
+    let runs = guide + &looked_run(27, "", "CDEFGHIJKLMNOPQRSTUVWXYZ");
+    let letters = "CKSTUVZ";
+    let dots = [113, 563, 1013, 1070, 1126, 1183, 1408];
+    assert_eq!(dots_on_word_win(&runs, 'A', letters), dots);
+}
+
 #[test]
 fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     use super::testing::{NORMAL, find, lay_out};

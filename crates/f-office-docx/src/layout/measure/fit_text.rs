@@ -64,6 +64,14 @@ pub(super) fn apply(
             .is_some_and(|at| balanced_spaces.contains(&at))
     };
     for (index, span) in spans.into_iter().enumerate() {
+        // The automatic space between East Asian and Latin text stops at a fitted text.
+        for at in [span.start.checked_sub(1), span.end.checked_sub(1)] {
+            if let Some(Piece::Glyph(glyph)) = at.and_then(|at| pieces.get_mut(at))
+                && glyph.fit_text.is_none()
+            {
+                glyph.take_trailing_auto_space();
+            }
+        }
         let Some(group_id) = u16::try_from(index + 1).ok().and_then(NonZeroU16::new) else {
             break;
         };
