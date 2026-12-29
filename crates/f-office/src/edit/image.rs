@@ -150,7 +150,8 @@ fn svg_image_file(data: Vec<u8>) -> Result<ImageFile, ImageError> {
     let img = image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.data().to_vec())
         .ok_or(ImageError::Size)?;
     let mut png_bytes = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut png_bytes, image::ImageFormat::Png)
+    // `write_to` with a format would link the encoder of every format of the `image` crate.
+    img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png_bytes))
         .map_err(|_| ImageError::Size)?;
     ImageFile::new_svg(data, png_bytes.into_inner(), size).ok_or(ImageError::Size)
 }
