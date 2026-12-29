@@ -19,7 +19,7 @@ testing = []
 [dependencies]
 f-office-xml = { version = "0.16.1", path = "../f-office-xml" }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
-zip = { version = "9.3", default-features = false, features = ["deflate"] }
+zip = { version = "9.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 f-office-opc = { path = "../f-office-opc" }
