@@ -858,8 +858,12 @@ impl Layout<'_> {
         size: Length,
     ) {
         edge_steps.glyph_x_scale = self.shaper.faces().get(glyph.face).and_then(|f| {
-            self.device
-                .glyph_scale_ratio(self.device.snap(size), &f.metrics, f.scale)
+            self.device.glyph_scale_ratio(
+                self.device.snap(size),
+                &f.metrics,
+                f.scale,
+                f.standing.synthetic_bold.widens(),
+            )
         });
     }
 
@@ -2923,6 +2927,7 @@ impl Layout<'_> {
                 size,
                 &face.metrics,
                 face.scale,
+                face.standing.synthetic_bold.widens(),
                 face.standing.synthetic_italic,
             );
             (places, size, turn)
@@ -4683,6 +4688,7 @@ impl RunBuilder {
                 size,
                 &face.metrics,
                 face.scale,
+                face.standing.synthetic_bold.widens(),
                 face.standing.synthetic_italic,
             ),
         }

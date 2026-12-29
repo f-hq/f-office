@@ -814,21 +814,23 @@ impl Device {
     /// The turn with which the device draws each glyph of a run of drawn size `size` and
     /// character scale `percent` (`w:w`) in a face of `metrics`, about the glyph's origin, or
     /// `None` for glyphs upright at their normal width. With `ScaledGlyphs::AverageWidthDots`,
-    /// the glyphs are narrowed or widened by N/A, where A is the face's average width at the
-    /// drawn size in whole dots, a half up, and N is A times the scale, rounded down; a run
-    /// whose N is A or 0 stays upright. A synthetic italic glyph (`slanted`) leans by the
-    /// device's slant after that scale: a step up the scaled glyph goes the slant's part of
-    /// the step to the right.
+    /// the glyphs are narrowed or widened by N/D, where A is the face's average width at the
+    /// drawn size in whole dots, a half up, N is A times the scale, rounded down, and D is A
+    /// plus 1 dot for a synthetic bold face that widens its glyphs (`widened`) or A otherwise;
+    /// a run with no scale, a scale of 100%, N equal to D, or N equal to 0 stays upright. A
+    /// synthetic italic glyph (`slanted`) leans by the device's slant after that scale: a step
+    /// up the scaled glyph goes the slant's part of the step to the right.
     #[must_use]
     pub fn glyph_turn(
         self,
         size: Length,
         metrics: &crate::FaceMetrics,
         percent: Option<i64>,
+        widened: bool,
         slanted: bool,
     ) -> Option<f_office_paint::Turn> {
         let whole = f_office_paint::Turn::SCALE;
-        let xx = self.glyph_scale(size, metrics, percent);
+        let xx = self.glyph_scale(size, metrics, percent, widened);
         // A step down the glyph goes left, by the whole in millionths over the slant's parts,
         // to the nearest millionth.
         let xy = self
@@ -846,23 +848,25 @@ impl Device {
         })
     }
 
-    /// The rational horizontal scale factor `(N, A)` (`floor(A * w / 100)` over `A`, where `A` is
-    /// the face's average width at the drawn size `size` in whole dots) with which the device
-    /// narrows or widens each glyph of a scaled run (`ScaledGlyphs::AverageWidthDots`), or `None`
-    /// for glyphs at their normal width.
+    /// The rational horizontal scale factor `(N, D)` (`floor(A * w / 100)` over `A + 1` when
+    /// `widened` or `A` otherwise, where `A` is the face's average width at the drawn size
+    /// `size` in whole dots) with which the device narrows or widens each glyph of a scaled run
+    /// (`ScaledGlyphs::AverageWidthDots`), or `None` for glyphs at their normal width.
     #[must_use]
     pub(crate) fn glyph_scale_ratio(
         self,
         size: Length,
         metrics: &crate::FaceMetrics,
         percent: Option<i64>,
+        widened: bool,
     ) -> Option<(i64, i64)> {
         let percent = percent.filter(|p| *p > 0 && *p != PERCENT)?;
         let dots = self.count(size, Rounding::HalfUp);
         let em = i64::from(metrics.units_per_em);
         let average = div_round(i64::from(metrics.average_width) * dots, em);
         let count = (average * percent).div_euclid(PERCENT);
-        (average > 0 && count > 0 && count != average).then_some((count, average))
+        let denominator = average + i64::from(widened);
+        (denominator > 0 && count > 0 && count != denominator).then_some((count, denominator))
     }
 
     /// The factor in millionths by which the device narrows or widens each glyph of a run of
@@ -874,10 +878,11 @@ impl Device {
         size: Length,
         metrics: &crate::FaceMetrics,
         percent: Option<i64>,
+        widened: bool,
     ) -> Option<i32> {
-        let (count, average) = self.glyph_scale_ratio(size, metrics, percent)?;
+        let (count, denominator) = self.glyph_scale_ratio(size, metrics, percent, widened)?;
         let whole = i64::from(f_office_paint::Turn::SCALE);
-        i32::try_from(div_round(count * whole, average)).ok()
+        i32::try_from(div_round(count * whole, denominator)).ok()
     }
 
     /// The factor, as a numerator and a denominator, by which the edge check of
@@ -2346,7 +2351,7 @@ mod tests {
 
     /// The horizontal factor in millionths with which a device of `dots_per_inch` and the
     /// variant `scaled` draws a run of `half_points` at `percent` in a face whose average width
-    /// is `average` units of 2,048, or `None` for upright glyphs.
+    /// is `average` units of `units_per_em`, or `None` for upright glyphs.
     fn scaled_factor(
         dots_per_inch: i64,
         scaled: crate::quirks::ScaledGlyphs,
@@ -2354,14 +2359,34 @@ mod tests {
         average: i16,
         percent: Option<i64>,
     ) -> Option<i32> {
+        scaled_factor_with(
+            dots_per_inch,
+            scaled,
+            half_points,
+            2048,
+            average,
+            percent,
+            false,
+        )
+    }
+
+    fn scaled_factor_with(
+        dots_per_inch: i64,
+        scaled: crate::quirks::ScaledGlyphs,
+        half_points: i64,
+        units_per_em: u16,
+        average: i16,
+        percent: Option<i64>,
+        widened: bool,
+    ) -> Option<i32> {
         let device = Device::per_inch_with(dots_per_inch, |p| p.with_variant(scaled));
         let size = device.snap(Length::from_half_points(half_points).unwrap());
         let metrics = crate::FaceMetrics {
-            units_per_em: 2048,
+            units_per_em,
             average_width: average,
             ..crate::FaceMetrics::default()
         };
-        let turn = device.glyph_turn(size, &metrics, percent, false)?;
+        let turn = device.glyph_turn(size, &metrics, percent, widened, false)?;
         assert_eq!(
             (turn.yx, turn.xy, turn.yy),
             (0, 0, f_office_paint::Turn::SCALE)
@@ -2388,9 +2413,12 @@ mod tests {
             xy: -333_333,
             yy: one,
         };
-        assert_eq!(third.glyph_turn(size, &metrics, None, true), Some(slant));
+        assert_eq!(
+            third.glyph_turn(size, &metrics, None, false, true),
+            Some(slant)
+        );
         // The slant leans the glyph of a scaled run as it is, after its scale.
-        let scaled = third.glyph_turn(size, &metrics, Some(33), true);
+        let scaled = third.glyph_turn(size, &metrics, Some(33), false, true);
         assert_eq!(
             scaled,
             Some(f_office_paint::Turn {
@@ -2399,8 +2427,27 @@ mod tests {
             })
         );
         // An upright face, and a device without a slant, draw the glyph upright.
-        assert_eq!(third.glyph_turn(size, &metrics, None, false), None);
-        assert_eq!(device.glyph_turn(size, &metrics, None, true), None);
+        assert_eq!(third.glyph_turn(size, &metrics, None, false, false), None);
+        assert_eq!(device.glyph_turn(size, &metrics, None, false, true), None);
+    }
+
+    #[test]
+    fn draws_scaled_widened_synthetic_bold_over_average_plus_one_dot() {
+        use crate::quirks::ScaledGlyphs::AverageWidthDots;
+        // SimSun 10.5 pt (88 dots of 600 dpi, upm 256, avg 128) has A = 44 dots. When synthetic
+        // bold widens it, the denominator is A + 1 = 45 while the numerator stays floor(44*w/100).
+        let factor = |w| scaled_factor_with(600, AverageWidthDots, 21, 256, 128, Some(w), true);
+        assert_eq!(factor(80), Some(777_778)); // 35/45
+        assert_eq!(factor(90), Some(866_667)); // 39/45
+        assert_eq!(factor(100), None); // 100% stays upright
+        assert_eq!(factor(101), Some(977_778)); // 44/45 (N == A != A + 1)
+        assert_eq!(factor(103), None); // 45/45 == 1 stays upright
+        assert_eq!(factor(105), Some(1_022_222)); // 46/45
+        // Zero-average guard keeps count > 0 returning None even with widened = true.
+        assert_eq!(
+            scaled_factor_with(600, AverageWidthDots, 21, 256, 0, Some(80), true),
+            None
+        );
     }
 
     #[test]
