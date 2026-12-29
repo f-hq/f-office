@@ -5390,13 +5390,31 @@ impl<'a> Shaper<'a> {
     }
 
     /// What the edge check and the segment rule count beside the advance of `glyph`, a
-    /// numerator over a denominator in half-EMUs: one font unit of the face, the font size over
-    /// its units per em, for a glyph of a synthetic bold face under the variant
-    /// `CountsAFontUnit`, a space too, except a later part of a ligature; half a font unit
-    /// (`size / (2 * upm)`) for a half-em balanced space under `w:balanceSingleByteDoubleByteWidth`
-    /// when either the space's own face or the run's East Asian face is synthetic bold; and
-    /// nothing otherwise.
+    /// numerator over a denominator in half-EMUs: one font unit of the face (plus any positive
+    /// East Asian automatic space `glyph.auto_space / upm`, truncated to whole 4,096ths of a
+    /// point under `GlyphEdgeCheck::Exact`) for a glyph of a synthetic bold face under the
+    /// variant `CountsAFontUnit`, a space too, except a later part of a ligature; half a font
+    /// unit (`size / (2 * upm)`) for a half-em balanced space under
+    /// `w:balanceSingleByteDoubleByteWidth` when either the space's own face or the run's East
+    /// Asian face is synthetic bold; and nothing otherwise.
     pub(crate) fn bold_counted_extra(&self, glyph: &Glyph) -> Option<(i64, i64)> {
+        self.bold_counted_extra_with_auto(glyph, true)
+    }
+
+    /// Same as [`Self::bold_counted_extra`], omitting `glyph.auto_space` (for justified gaps
+    /// whose East Asian auto-space is adjusted by the line's justification spread).
+    pub(crate) fn bold_counted_extra_without_auto_space(
+        &self,
+        glyph: &Glyph,
+    ) -> Option<(i64, i64)> {
+        self.bold_counted_extra_with_auto(glyph, false)
+    }
+
+    fn bold_counted_extra_with_auto(
+        &self,
+        glyph: &Glyph,
+        include_auto: bool,
+    ) -> Option<(i64, i64)> {
         let face = self.faces().get(glyph.face).filter(|_| !glyph.part)?;
         let balanced_half_em = glyph.ch == ' '
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
@@ -5417,10 +5435,16 @@ impl<'a> Shaper<'a> {
             .widens()
             .then_some(())
             .and_then(|()| {
-                self.settings.bold_counted_unit(
-                    face.size.units(),
-                    i64::from(face.metrics.layout_units_per_em().max(1)),
-                )
+                let upm = i64::from(face.metrics.layout_units_per_em().max(1));
+                let auto = if include_auto {
+                    glyph.auto_space.units().max(0)
+                } else {
+                    0
+                };
+                let (exact, per) = self
+                    .settings
+                    .counted_advance((face.size.units() + auto, upm));
+                self.settings.bold_counted_unit(exact, per)
             })
     }
 

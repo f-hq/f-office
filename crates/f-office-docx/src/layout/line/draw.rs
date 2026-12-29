@@ -861,7 +861,8 @@ impl Layout<'_> {
     }
 
     /// Hands `edge_steps` the device step and any leading punctuation-compression shift of
-    /// `glyph` at `index` of `line`.
+    /// `glyph` at `index` of `line`. When the line adjusts East Asian auto-space at `glyph`'s gap
+    /// or compresses punctuation marks, synthetic bold's counted extra omits `glyph.auto_space`.
     fn tell_glyph_step(
         &self,
         edge_steps: &mut EdgeGlyphs,
@@ -869,7 +870,13 @@ impl Layout<'_> {
         origin: &Origin,
         (glyph, size, index): (&crate::text::Glyph, Length, usize),
     ) {
-        edge_steps.tell(self.device_step(glyph, size), index);
+        let mut step = self.device_step(glyph, size);
+        if origin.auto_space.before(line, index + 1) != Length::ZERO
+            || !origin.mark_shrink.is_zero()
+        {
+            step.counted_extra = self.shaper.bold_counted_extra_without_auto_space(glyph);
+        }
+        edge_steps.tell(step, index);
         edge_steps
             .edge
             .with_leading_shift(inner_mark_shrink_leading(
@@ -8692,6 +8699,132 @@ mod tests {
             );
             assert_eq!(got_dots, dots);
         }
+    }
+
+    struct SynthEa;
+    impl crate::Fonts for SynthEa {
+        fn face(
+            &self,
+            family: &crate::FamilyName,
+            bold: bool,
+            italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            let mut c = crate::layout::testing::Fake.face(family, bold, italic)?;
+            (
+                c.metrics.units_per_em,
+                c.metrics.east_asian,
+                c.synthetic_bold,
+            ) = (256, true, crate::SyntheticBold::of(bold, bold));
+            Some(c)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            crate::layout::testing::Fake.advance(font, glyph)
+        }
+    }
+
+    #[test]
+    fn tell_glyph_step_omits_auto_space_on_adjusted_justified_line() {
+        use crate::body::Body;
+        use crate::grid::Device;
+        use crate::layout::line::Origin;
+        use crate::layout::line::shift::{AutoSpaceSpread, MarkShrink};
+        use crate::layout::testing::{NORMAL, base_context, on_base_with, parse, sections_of};
+        use crate::layout::{Context, Layout, Stories};
+        use crate::lines::{Line, Piece, Placed};
+        use crate::ns::W;
+        use crate::quirks::{GlyphEdgeCheck, SyntheticBoldWidth};
+        use crate::reader::PartReader;
+        use crate::styles::{FontTable, Settings, Styles, Theme};
+        use crate::text::{Shaper, ShaperSettings};
+
+        let (_, quirks) = on_base_with(|p| {
+            p.with_variant(SyntheticBoldWidth::CountsAFontUnit)
+                .with_variant(GlyphEdgeCheck::Exact)
+        });
+        let (dot, limit) = (Length::from_units(3_048), Length::from_units(4_572));
+        let device = Device::per_inch_with(600, |p| {
+            p.with_variant(SyntheticBoldWidth::CountsAFontUnit)
+                .with_variant(GlyphEdgeCheck::Exact)
+        })
+        .with_advances(crate::grid::Advances::RightEdge {
+            bias: Length::ZERO,
+            limit,
+            segment: dot * 1_024,
+            point_steps: None,
+            start: f_office_paint::WriterOffset::NONE,
+        });
+        let styles_doc = parse(&format!(
+            r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+        ));
+        let styles = Styles::read(
+            &mut PartReader::new(&styles_doc),
+            styles_doc.root().unwrap(),
+        );
+        let (settings, theme, table) =
+            (Settings::default(), Theme::default(), FontTable::default());
+        let shaper_settings = ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let mut shaper = Shaper::new(&SynthEa, &theme, &table, &shaper_settings);
+        let props = crate::props::RunProps {
+            bold: Some(true),
+            size: Some(28),
+            ..crate::props::RunProps::default()
+        };
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, "乙1", &mut glyphs);
+        let (size, auto) = (Length::from_points(14).unwrap(), Length::from_units(88_900));
+        (glyphs[0].auto_space, glyphs[0].trailing_auto_space) = (auto, auto);
+        let adv = size + auto;
+        let p = |g, x, a| Placed {
+            piece: Piece::Glyph(g),
+            x,
+            advance: a,
+            leader: None,
+            tab: None,
+        };
+        let line = Line {
+            placed: vec![
+                p(glyphs[0], Length::ZERO, adv),
+                p(glyphs[1], adv, Length::from_points(7).unwrap()),
+            ],
+            ..Line::default()
+        };
+        let (body, context) = (
+            Body::default(),
+            Context {
+                device,
+                quirks,
+                ..base_context(&styles, &settings)
+            },
+        );
+        let (sections, stories) = (
+            sections_of(&body, &Stories::default()),
+            context.for_stories(),
+        );
+        let layout = Layout::new((&context, &stories), &sections, shaper);
+        let numbers = (Length::ZERO, limit, dot * 1_024);
+        let placed_after = |origin: Origin| {
+            let mut edges = super::EdgeGlyphs::new(&device);
+            let mut out = Length::ZERO;
+            for i in 0..4 {
+                layout.tell_glyph_step(&mut edges, &line, &origin, (&glyphs[0], size, 0));
+                out = edges.edge.place(&device, numbers, adv * i, adv);
+            }
+            out
+        };
+        let unadjusted = placed_after(test_origin());
+        let auto_spread = placed_after(Origin {
+            auto_space: AutoSpaceSpread::new(Length::from_units(20_000), auto),
+            ..test_origin()
+        });
+        let mark_shrink = placed_after(Origin {
+            mark_shrink: MarkShrink::Uniform(Length::from_units(-50_000)),
+            ..test_origin()
+        });
+        assert_eq!(unadjusted - auto_spread, dot);
+        assert_eq!(unadjusted - mark_shrink, dot);
     }
 
     #[test]

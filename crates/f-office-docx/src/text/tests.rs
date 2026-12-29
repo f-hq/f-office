@@ -12067,3 +12067,94 @@ fn display_nary_keeps_exact_math_axis_shift_for_ink_room_under_whole_dot_axis() 
         grown.exact_axis
     );
 }
+
+#[test]
+fn bold_counted_extra_includes_auto_space_proportional_to_upm() {
+    use crate::quirks::SyntheticBoldWidth;
+
+    struct EaSynthFonts;
+    impl crate::Fonts for EaSynthFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            let upem = match family.as_str() {
+                "Ea256" => 256,
+                "Ea1000" => 1000,
+                "Ea1024" => 1024,
+                _ => return None,
+            };
+            chosen.metrics.units_per_em = upem;
+            chosen.metrics.east_asian = true;
+            chosen.synthetic_bold = crate::SyntheticBold::of(bold, bold);
+            Some(chosen)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Joining.glyph(font, ch)
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
+            Some(256)
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let exact_settings = super::ShaperSettings::of(
+        &crate::Settings::default(),
+        &crate::profile::Profile::base()
+            .with_variant(SyntheticBoldWidth::CountsAFontUnit)
+            .with_variant(crate::quirks::GlyphEdgeCheck::Exact)
+            .quirks(),
+        crate::grid::Device::per_inch(600).unwrap().dot_size(),
+    );
+    let mut shaper = super::Shaper::new(&EaSynthFonts, &theme, &table, &exact_settings);
+
+    // 14 pt = 355_600 half-EMUs; quarter-em auto_space = 88_900 half-EMUs.
+    // Under GlyphEdgeCheck::Exact, (size + auto.max(0)) / upm truncates to whole 4,096ths of a pt.
+    // At 14 pt, Ea256/Ea1024 are exact 4,096ths (280/4096 and 70/4096); Ea1000 is 71.68/4096 -> 71.
+    let cases = [
+        ("Ea256", true, 0, Some((224 * 25_400, 4096))),
+        ("Ea256", true, 88_900, Some((280 * 25_400, 4096))),
+        ("Ea256", true, -177_800, Some((224 * 25_400, 4096))),
+        ("Ea1024", true, 88_900, Some((70 * 25_400, 4096))),
+        ("Ea1000", true, 88_900, Some((71 * 25_400, 4096))),
+        ("Ea256", false, 88_900, None),
+    ];
+    for (family, bold, auto_units, expected) in cases {
+        let props = RunProps {
+            font_ascii: Some(crate::props::FontRef::Name(family.into())),
+            font_east_asia: Some(Box::new(crate::props::FontRef::Name(family.into()))),
+            bold: Some(bold),
+            size: Some(28),
+            ..RunProps::default()
+        };
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, "乙", &mut glyphs);
+        glyphs[0].auto_space = Length::from_units(auto_units);
+        assert_eq!(shaper.bold_counted_extra(&glyphs[0]), expected);
+    }
+
+    let rounded_settings = super::ShaperSettings::of(
+        &crate::Settings::default(),
+        &crate::profile::Profile::base()
+            .with_variant(SyntheticBoldWidth::CountsAFontUnit)
+            .with_variant(crate::quirks::GlyphEdgeCheck::RoundedWithTie)
+            .quirks(),
+        crate::grid::Device::per_inch(600).unwrap().dot_size(),
+    );
+    let mut rounded = super::Shaper::new(&EaSynthFonts, &theme, &table, &rounded_settings);
+    let props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Ea1000".into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name("Ea1000".into()))),
+        bold: Some(true),
+        size: Some(28),
+        ..RunProps::default()
+    };
+    let mut glyphs = Vec::new();
+    rounded.measure(&props, "乙", &mut glyphs);
+    glyphs[0].auto_space = Length::from_units(88_900);
+    assert_eq!(
+        rounded.bold_counted_extra(&glyphs[0]),
+        Some((444_500, 1000))
+    );
+}
