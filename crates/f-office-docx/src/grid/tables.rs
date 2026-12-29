@@ -30,6 +30,29 @@ impl Device {
         Some(FixedPlace {
             exact,
             fixed: fixed_points(origin) + fixed_points(left - origin) + free / 2,
+            splits_margin: true,
+        })
+    }
+
+    /// The leftmost grid line of a right-aligned floating table in fixed-point points, under
+    /// `LineStartHalves::FixedPoint`: the frame's right edge `right_edge` less the table's grid
+    /// width `total` and half its right border `half_right`, each converted to fixed-point points
+    /// separately. Cell text edges count from it with their left margin as one whole part.
+    /// `None` on a device that does not take the start of a line through fixed-point points.
+    #[must_use]
+    pub(crate) fn floating_right_outer_edge(
+        self,
+        right_edge: Length,
+        total: Length,
+        half_right: Length,
+    ) -> Option<FixedPlace> {
+        if !self.starts_in_fixed_point() {
+            return None;
+        }
+        Some(FixedPlace {
+            exact: right_edge - total - half_right,
+            fixed: fixed_points(right_edge) - fixed_points(total) - fixed_points(half_right),
+            splits_margin: false,
         })
     }
 

@@ -66,7 +66,9 @@ impl Layout<'_> {
             left: outer_left + x - start,
             ..outer.clone()
         };
+        let aligns_edge = edge_rules.aligns_table_edge();
         let mut shape = Shape::new(table, style, &column, &self.shape_context(), &least);
+        self.set_floating_right_outer_place(&mut shape, place, aligns_edge, (left + width, total));
         let Edges {
             left: before,
             top: above,
@@ -98,7 +100,7 @@ impl Layout<'_> {
         // its offset reaches above its place: in a cell where its offset lies above it or counts
         // from the top of the cell's text, in the body as the target says.
         let reaches_up = if in_body {
-            decisions::wraps_upward(&quirks, place.y, above, edge_rules.aligns_table_edge())
+            decisions::wraps_upward(&quirks, place.y, above, aligns_edge)
         } else {
             outer.cell.is_some() && (place.y < Length::ZERO || cell_origin.is_some())
         };
@@ -928,6 +930,27 @@ impl Layout<'_> {
     /// a row that splits, or of the column.
     fn area_top(&self) -> Length {
         self.part_top().unwrap_or(self.column_top)
+    }
+
+    /// Sets `shape`'s fixed-point leftmost grid line when it is a right-aligned LTR floating
+    /// table in mode 15+ whose own `w:jc` is left or absent.
+    fn set_floating_right_outer_place(
+        &self,
+        shape: &mut Shape<'_>,
+        place: TablePlacement,
+        aligns_edge: bool,
+        (right_edge, total): (Length, Length),
+    ) {
+        if aligns_edge
+            && !shape.grid.right_to_left()
+            && matches!(self.align_across(place), Some(Align::End | Align::Outside))
+            && matches!(
+                shape.grid.props.alignment,
+                Some(crate::table::TableAlignment::Start) | None
+            )
+        {
+            shape.grid.set_floating_right_outer_place(right_edge, total);
+        }
     }
 
     /// Horizontal visual left grid edge of a floating table placed by `place` in `(left, width)`.

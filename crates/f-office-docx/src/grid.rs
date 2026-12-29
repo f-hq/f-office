@@ -1339,14 +1339,40 @@ pub struct ColumnEdges {
     pub inset: Length,
 }
 
-/// A place that a target keeps in fixed-point points (`Device::centered_outer_edge`): its
-/// exact x and its x in fixed-point points, which can lie on the other side of a
-/// half dot.
+/// A place that a target keeps in fixed-point points (`Device::centered_outer_edge` or
+/// `Device::floating_right_outer_edge`): its exact x and its x in fixed-point points, which can
+/// lie on the other side of a half dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixedPlace {
     /// The exact x.
     pub exact: Length,
     fixed: i64,
+    /// Whether a cell's left text edge splits its left margin into the whole-twip border half
+    /// and the rest (`true` for centered tables, `false` for right-aligned floating tables).
+    splits_margin: bool,
+}
+
+impl FixedPlace {
+    /// Dot of a cell text edge `inner` past `text_grid` (or `parts_grid` when `inner` is kept
+    /// whole), counting from this fixed-point place. Splits `inner` into `border_half` and
+    /// `inner - border_half` when `self.splits_margin` is set (centered tables), or keeps `inner`
+    /// whole (right-aligned floating tables).
+    #[must_use]
+    pub(crate) fn cell_dot(
+        self,
+        device: &Device,
+        (text_grid, parts_grid): (Length, Length),
+        (border_half, inner): (Length, Length),
+        tail: &[Length],
+    ) -> Length {
+        if self.splits_margin {
+            let edge = [text_grid - self.exact, border_half, inner - border_half];
+            device.parts_dot_from(self, edge.into_iter().chain(tail.iter().copied()))
+        } else {
+            let edge = [parts_grid - self.exact, inner];
+            device.parts_dot_from(self, edge.into_iter().chain(tail.iter().copied()))
+        }
+    }
 }
 
 /// A length in points in binary fixed point with `params::LINE_START_FRACTION_BITS` fraction
@@ -3043,6 +3069,76 @@ mod tests {
         let plain_place =
             plain.centered_outer_edge((margin, margin), (twips(9_360), twips(5_013)), half_border);
         assert_eq!(plain_place, None);
+    }
+
+    #[test]
+    fn keeps_a_floating_right_tables_outer_edge_in_fixed_point() {
+        use crate::quirks::LineStartHalves;
+        let plain = Device::per_inch_with(600, Clone::clone);
+        let device = Device::per_inch_with(600, |p| p.with_variant(LineStartHalves::FixedPoint));
+        let size = device.dots(1).units();
+        let twips = |twips: i64| Length::from_twips(twips).unwrap();
+        // A 7 x 891 twip floating right-aligned table at frame right 10,205 twips with a 0.5 pt
+        // right border (half = 5 twips) sits at 3,963 twips. With a 99 twip left margin, column 0
+        // (4,062 twips = 1,692.5 dots) and column 4 (7,626 twips = 3,177.5 dots) both round down
+        // from the fixed-point right-edge parts, whereas [1,701, grid - 1,701, 5, 94] rounds up.
+        let place = device
+            .floating_right_outer_edge(twips(10_205), twips(6_237), twips(5))
+            .unwrap();
+        assert_eq!(place.exact, twips(3_963));
+        assert_eq!(
+            place
+                .cell_dot(
+                    &device,
+                    (twips(3_963), twips(3_963)),
+                    (twips(5), twips(99)),
+                    &[]
+                )
+                .units()
+                / size,
+            1_692
+        );
+        assert_eq!(
+            place
+                .cell_dot(
+                    &device,
+                    (twips(7_527), twips(7_527)),
+                    (twips(5), twips(99)),
+                    &[]
+                )
+                .units()
+                / size,
+            3_177
+        );
+        // With a 0.75 pt border (half = 7 twips) and 89 twip left margin, keeping the margin as
+        // one whole part rounds down to 1,687 instead of splitting into 7 + 82 (1,688), and uses
+        // `parts_grid` instead of `text_grid` (which may carry a half-twip border rest).
+        let place6 = device
+            .floating_right_outer_edge(twips(10_205), twips(6_237), twips(7))
+            .unwrap();
+        assert_eq!(
+            place6
+                .cell_dot(
+                    &device,
+                    (twips(3_961), twips(3_961)),
+                    (twips(7), twips(89)),
+                    &[]
+                )
+                .units()
+                / size,
+            1_687
+        );
+        assert_eq!(
+            device
+                .parts_dot_from(place6, [twips(0), twips(7), twips(82)])
+                .units()
+                / size,
+            1_688
+        );
+        assert_eq!(
+            plain.floating_right_outer_edge(twips(10_205), twips(6_237), twips(5)),
+            None
+        );
     }
 
     /// A 600 dpi device whose table lines round their centers, whose centered tables before

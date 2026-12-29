@@ -1185,6 +1185,16 @@ impl<'t> TableGrid<'t> {
         )
     }
 
+    /// Sets the fixed-point leftmost grid line of a right-aligned floating table whose cells
+    /// run from left to right, from the frame's right edge `right_edge`, the table's grid width,
+    /// and its right border reach (`Device::floating_right_outer_edge`).
+    pub(super) fn set_floating_right_outer_place(&mut self, right_edge: Length, total: Length) {
+        let half_right = self.side_reach(true, true);
+        self.outer_place = self
+            .device
+            .floating_right_outer_edge(right_edge, total, half_right);
+    }
+
     /// Whether `column`'s left edge on exactly half a dot takes the dot that the target's
     /// `TableEdgeHalves` says: the edge of the page's text column for a table in it, and the
     /// table's own place for a floating table placed at an offset across. Not a floating table

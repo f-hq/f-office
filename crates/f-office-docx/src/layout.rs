@@ -2238,8 +2238,12 @@ impl Column {
         let rest = inner - border_half;
         // quirk: CenteredTablePlace::FixedPointHalf (src/quirks.rs)
         if let Some(outer) = parts.outer {
-            let edge = [self.left - inner - outer.exact, border_half, rest];
-            return device.parts_dot_from(outer, edge.into_iter().chain(tail.iter().copied()));
+            return outer.cell_dot(
+                device,
+                (self.left - inner, parts.grid),
+                (border_half, inner),
+                tail,
+            );
         }
         let edge = [
             self.origin,
