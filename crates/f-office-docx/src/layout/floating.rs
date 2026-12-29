@@ -1223,6 +1223,7 @@ impl Layout<'_> {
                 let reach = decisions::unwrapped_align_reach(
                     &self.context.quirks,
                     (left, left + width, top),
+                    drawing.wrap_distances,
                     self.cell_sides,
                 );
                 floor.reached_by(reach, align_bottom)

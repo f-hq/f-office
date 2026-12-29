@@ -67,8 +67,8 @@ fn second_cell_table(drawing: &str) -> String {
 /// each row holds "a"; the second, centered, is merged over the rows when there are more than
 /// one, and holds "b" after a box of 1000 by 4000 twips without wrap, where `place` gives one,
 /// placed its first value in twips from the cell's text column and its second from its
-/// paragraph.
-fn centered_box(rows: usize, place: Option<(i64, i64)>) -> String {
+/// paragraph, with the wrap distances `distances` at its left, top and right in twips.
+fn centered_box(rows: usize, place: Option<(i64, i64)>, distances: [i64; 3]) -> String {
     let drawing = place.map_or_else(String::new, |(across, down)| {
         let shape = AnchoredShape {
             across: ("column", across * 635),
@@ -78,7 +78,12 @@ fn centered_box(rows: usize, place: Option<(i64, i64)>) -> String {
             outline: None,
             text: None,
         };
-        format!("<w:r>{}</w:r>", shape.drawing())
+        let [left, top, right] = distances.map(|twips| twips * 635);
+        let spaced = format!(r#"distL="{left}" distR="{right}" distT="{top}""#);
+        let drawing = shape
+            .drawing()
+            .replacen(r#"distL="0" distR="0" distT="0""#, &spaced, 1);
+        format!("<w:r>{drawing}</w:r>")
     });
     let merge = |restart: bool| match (rows, restart) {
         (1, _) => "",
@@ -104,14 +109,15 @@ fn centered_box(rows: usize, place: Option<(i64, i64)>) -> String {
     filler(2) + &table(SIDE_LINES, &[4000, 4000], &rows) + &p("z")
 }
 
-/// The baseline of "b" in the centered cell of [`centered_box`] with the box at `place`, on the
-/// test device with the target's variant of `CellAlignDrawings` or with `variant`.
+/// The baseline of "b" in the centered cell of [`centered_box`] with the box at `place` and the
+/// wrap distances `distances`, on the test device with the target's variant of
+/// `CellAlignDrawings` or with `variant`.
 fn centered_label(
     rows: usize,
-    place: Option<(i64, i64)>,
+    (place, distances): (Option<(i64, i64)>, [i64; 3]),
     variant: Option<CellAlignDrawings>,
 ) -> i64 {
-    let body = centered_box(rows, place);
+    let body = centered_box(rows, place, distances);
     let list = match variant {
         None => lay_out(&body, NORMAL, None),
         Some(variant) => {
@@ -128,30 +134,39 @@ fn counts_a_box_that_does_not_wrap_in_a_centered_cell_where_it_overlaps_the_cell
     // 3882 twips right of it; its row, or its two merged rows, end 2400 twips below its
     // paragraph's top. A box of 4000 twips that counts reaches below them and leaves "b" at the
     // cell's top; one that does not leaves "b" centered alone.
+    // A box with wrap distances counts where the box grown by them overlaps the cell.
     for rows in [1, 2] {
-        let alone = centered_label(rows, None, None);
-        let top = centered_label(rows, Some((0, 0)), None);
+        let alone = centered_label(rows, (None, [0; 3]), None);
+        let top = centered_label(rows, (Some((0, 0)), [0; 3]), None);
         assert!(alone > top, "{rows}");
         let cases = [
-            ((-1097, 0), top),
-            ((-1098, 0), alone),
-            ((3881, 0), top),
-            ((3882, 0), alone),
-            ((0, 2399), top),
-            ((0, 2400), alone),
-            ((-3000, 3000), alone),
+            ((-1097, 0), [0; 3], top),
+            ((-1098, 0), [0; 3], alone),
+            ((3881, 0), [0; 3], top),
+            ((3882, 0), [0; 3], alone),
+            ((0, 2399), [0; 3], top),
+            ((0, 2400), [0; 3], alone),
+            ((-3000, 3000), [0; 3], alone),
+            ((-1278, 0), [0, 0, 181], top),
+            ((-1278, 0), [0, 0, 180], alone),
+            ((-1098, 0), [500, 0, 0], alone),
+            ((4062, 0), [181, 0, 0], top),
+            ((4062, 0), [180, 0, 0], alone),
+            ((0, 2580), [0, 181, 0], top),
+            ((0, 2580), [0, 180, 0], alone),
         ];
-        for (place, label) in cases {
+        for (place, distances, label) in cases {
+            let case = (Some(place), distances);
             assert_eq!(
-                centered_label(rows, Some(place), None),
+                centered_label(rows, case, None),
                 label,
-                "{rows} {place:?}"
+                "{rows} {place:?} {distances:?}"
             );
             let every = Some(CellAlignDrawings::Every);
             assert_eq!(
-                centered_label(rows, Some(place), every),
+                centered_label(rows, case, every),
                 top,
-                "{rows} {place:?}"
+                "{rows} {place:?} {distances:?}"
             );
         }
     }

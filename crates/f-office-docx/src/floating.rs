@@ -307,6 +307,12 @@ pub struct Floating {
     /// How the text keeps out of the drawing, `None` when it does not: no wrap, `wp:wrapNone`,
     /// a VML wrap without a type, or a shape without height.
     pub wrap: Option<Wrap>,
+    /// The wrap distances at the left, top, right and bottom of the drawing's box, which a
+    /// drawing keeps whether it wraps text or not: `distL`, `distT`, `distR` and `distB` of a
+    /// DrawingML anchor, and `mso-wrap-distance-*` of a VML shape or group, 9 pt at its sides
+    /// by default. A drawing that does not wrap text counts in the content that its table cell
+    /// aligns where its box grown by them overlaps the cell's box.
+    pub wrap_distances: Edges<Length>,
     /// The points of the polygon of a tight or through wrap that is not a rectangle along the
     /// axes, in order, in 21,600ths of the drawing's width and height from its top left corner;
     /// none for another wrap.
@@ -540,6 +546,7 @@ impl Floating {
             text_color: None,
             picture: None,
             wrap: None,
+            wrap_distances: Edges::default(),
             outline: Vec::new(),
             polygon_bounds: None,
             effect: Edges::default(),
@@ -736,6 +743,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
         width,
         height,
         wrap: parsed.wrap,
+        wrap_distances: parsed.distances,
         outline: parsed.outline,
         polygon_bounds: parsed.polygon_bounds,
         effect: effects,
@@ -899,6 +907,7 @@ fn skip_graphic(reader: &mut PartReader, data: NodeId) {
 /// points and raw bounding box in 21,600ths of the drawing size.
 struct ParsedWrap {
     wrap: Option<Wrap>,
+    distances: Edges<Length>,
     outline: Vec<(i64, i64)>,
     polygon_bounds: Option<Edges<i64>>,
 }
@@ -946,6 +955,7 @@ fn read_wrap(
         };
         return ParsedWrap {
             wrap: Some(wrap),
+            distances,
             outline: Vec::new(),
             polygon_bounds: None,
         };
@@ -976,6 +986,7 @@ fn read_wrap(
         };
         return ParsedWrap {
             wrap: Some(wrap),
+            distances,
             outline,
             polygon_bounds,
         };
@@ -989,6 +1000,7 @@ fn read_wrap(
         });
     ParsedWrap {
         wrap,
+        distances,
         outline: Vec::new(),
         polygon_bounds: None,
     }

@@ -850,6 +850,30 @@ fn places_an_aligned_oval() {
 }
 
 #[test]
+fn keeps_the_wrap_distances_of_a_shape_that_does_not_wrap_text() {
+    let distances = |style: &str, wrap: &str| {
+        let doc = parse(&format!(
+            r#"<v:rect xmlns:w10="urn:schemas-microsoft-com:office:word" style="position:absolute;width:10pt;height:10pt{style}">{wrap}</v:rect>"#
+        ));
+        let floating = read_floating(&mut PartReader::new(&doc), doc.root().unwrap()).unwrap();
+        assert_eq!(floating.wrap, None);
+        floating.wrap_distances
+    };
+    let side = crate::params::VML_WRAP_DISTANCE;
+    let defaults = Edges::from([side, Length::ZERO, side, Length::ZERO]);
+    assert_eq!(distances("", ""), defaults);
+    assert_eq!(distances("", "<w10:wrap/>"), defaults);
+    assert_eq!(distances("", r#"<w10:wrap type="none"/>"#), defaults);
+    assert_eq!(
+        distances(
+            ";mso-wrap-distance-left:0;mso-wrap-distance-top:10pt;mso-wrap-distance-right:30pt",
+            ""
+        ),
+        Edges::from([Length::ZERO, points(10_000), points(30_000), Length::ZERO])
+    );
+}
+
+#[test]
 fn aligns_only_with_a_value_of_the_axis_in_any_case() {
     let placed = |across: &str, down: &str| {
         let doc = parse(&format!(

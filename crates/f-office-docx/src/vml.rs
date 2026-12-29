@@ -910,7 +910,9 @@ fn read_floating(reader: &mut PartReader, shape: NodeId, style: &Style) -> Optio
     } else {
         apply_floating_rotation(reader, &mut floating, rotation, css_flip, css_flip);
     }
-    floating.wrap = wrap(reader, shape, style);
+    let distances = wrap_distances(reader, shape, style);
+    floating.wrap = wrap(reader, shape, distances);
+    floating.wrap_distances = distances;
     text_box(reader, shape, &mut floating, rotation != 0);
     apply_floating_effects(reader, shape, style, &mut floating);
     Some(floating)
@@ -1338,29 +1340,34 @@ const WRAP_SIDE: &Values<WrapSides> = &Values::new(&[
     own("largest", WrapSides::Largest),
 ]);
 
-/// Reads how text wraps around a shape (`w10:wrap`), with the distances of
-/// `mso-wrap-distance-*`. Square, tight and through wraps flow the text beside the box, and a
-/// square wrap on the sides that its `side` names (ECMA-376 Part 4, 14.3.6), both by default.
-/// The part reader reads the `type` and the `side` through their tables, with a warning for
-/// text outside the type.
-fn wrap(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<Wrap> {
-    let element = reader.doc.child(shape, W10, "wrap")?;
-    // A distance that does not read takes its default, with a warning.
-    let distance = |reader: &mut PartReader, side: &str, default: Length| {
+/// The wrap distances of a shape or group (`mso-wrap-distance-left`, `-top`, `-right` and
+/// `-bottom`), which it keeps whether it wraps text or not: 9 pt at its sides and none above
+/// and below by default. A distance that does not read takes its default, with a warning.
+fn wrap_distances(reader: &mut PartReader, shape: NodeId, style: &Style) -> Edges<Length> {
+    let mut distance = |side: &str, default: Length| {
         let property = format!("mso-wrap-distance-{side}");
         reader
             .style_value(shape, style, &property, css::length)
             .unwrap_or(default)
     };
+    Edges {
+        left: distance("left", VML_WRAP_DISTANCE),
+        top: distance("top", Length::ZERO),
+        right: distance("right", VML_WRAP_DISTANCE),
+        bottom: distance("bottom", Length::ZERO),
+    }
+}
+
+/// Reads how text wraps around a shape (`w10:wrap`), with the shape's wrap `distances`. Square,
+/// tight and through wraps flow the text beside the box, and a square wrap on the sides that
+/// its `side` names (ECMA-376 Part 4, 14.3.6), both by default. The part reader reads the
+/// `type` and the `side` through their tables, with a warning for text outside the type.
+fn wrap(reader: &mut PartReader, shape: NodeId, distances: Edges<Length>) -> Option<Wrap> {
+    let element = reader.doc.child(shape, W10, "wrap")?;
     // A square wrap has no polygon; a tight or through wrap keeps the text out of the box, as
     // F-Office does not read its `wrapcoords`.
-    let beside = |reader: &mut PartReader, sides, polygon| Wrap::Beside {
-        distances: Edges {
-            left: distance(reader, "left", VML_WRAP_DISTANCE),
-            top: distance(reader, "top", Length::ZERO),
-            right: distance(reader, "right", VML_WRAP_DISTANCE),
-            bottom: distance(reader, "bottom", Length::ZERO),
-        },
+    let beside = |sides, polygon| Wrap::Beside {
+        distances,
         sides,
         polygon,
     };
@@ -1368,16 +1375,13 @@ fn wrap(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<Wrap> {
     match reader.enumeration_in(element, (None, "type"), WRAP_TYPE)? {
         WrapType::Square => {
             let sides = reader.enumeration_in(element, (None, "side"), WRAP_SIDE);
-            Some(beside(reader, Some(sides.unwrap_or_default()), None))
+            Some(beside(Some(sides.unwrap_or_default()), None))
         }
-        WrapType::Beside => Some(beside(reader, None, Some(Edges::default()))),
+        WrapType::Beside => Some(beside(None, Some(Edges::default()))),
         WrapType::TopAndBottom => Some(Wrap::TopAndBottom {
-            above: distance(reader, "top", Length::ZERO),
-            below: distance(reader, "bottom", Length::ZERO),
-            beside: (
-                distance(reader, "left", VML_WRAP_DISTANCE),
-                distance(reader, "right", VML_WRAP_DISTANCE),
-            ),
+            above: distances.top,
+            below: distances.bottom,
+            beside: (distances.left, distances.right),
         }),
         WrapType::Off => None,
     }

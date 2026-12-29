@@ -17,7 +17,7 @@ use super::{
     DOWN, FLIP, SHAPES, UNREAD, across, apply_floating_rotation, apply_frame_fill_rotation,
     attach_frame_fill, curve_geometry, drawn, floating_rotation, image_data, look,
     look_with_geometry, pair, picture, polyline_geometry, position, rotation_of, size, text_box,
-    wrap,
+    wrap, wrap_distances,
 };
 use crate::body::{Content, InlineDrawing};
 use crate::floating::Floating;
@@ -39,6 +39,7 @@ pub(super) fn read_floating(
         return None;
     };
     let z_index = reader.style_value(group, style, "z-index", css::number);
+    let distances = wrap_distances(reader, group, style);
     let mut floating = Floating {
         h: across(reader, group, style),
         v: position(reader, group, style, &DOWN),
@@ -47,7 +48,8 @@ pub(super) fn read_floating(
         behind: z_index.is_some_and(|z| z < 0),
         cell_layout: super::cell_layout(reader.doc, group),
         stack: z_index.map_or(0, i64::unsigned_abs),
-        wrap: wrap(reader, group, style),
+        wrap: wrap(reader, group, distances),
+        wrap_distances: distances,
         written_in: crate::floating::DrawingMarkup::Vml,
         ..Floating::in_part(reader.part())
     };

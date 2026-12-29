@@ -2852,23 +2852,28 @@ pub(in crate::layout) enum AlignReach {
 
 /// Where a floating drawing that does not wrap text, anchored in a table cell whose side lines
 /// have the inner edges `sides`, counts in the bottom of the content that the cell aligns, from
-/// the left and right edges and the top of its box, `left`, `right` and `top`: wherever the
-/// cell ends, where the target counts every drawing (`CellAlignDrawings::Every`), or only
-/// where its box overlaps the cell's box inside its lines (`CellAlignDrawings::Overlapping`):
-/// nowhere when it ends at or before one side or starts at or after the other, and else where
-/// the cell ends below its top. Without sides, only its top counts.
+/// the left and right edges and the top of its box, `left`, `right` and `top`, and its wrap
+/// `distances`: wherever the cell ends, where the target counts every drawing
+/// (`CellAlignDrawings::Every`), or only where its box grown by its wrap distances overlaps the
+/// cell's box inside its lines (`CellAlignDrawings::Overlapping`): nowhere when the grown box
+/// ends at or before one side or starts at or after the other, and else where the cell ends
+/// below its top. Without sides, only the grown box's top counts.
 pub(in crate::layout) fn unwrapped_align_reach(
     quirks: &Quirks,
     (left, right, top): (Length, Length, Length),
+    distances: Edges<Length>,
     sides: Option<(Length, Length)>,
 ) -> AlignReach {
     match quirks.cell_align_drawings {
         CellAlignDrawings::Every => AlignReach::Always,
         // quirk: CellAlignDrawings::Overlapping (src/quirks.rs)
-        CellAlignDrawings::Overlapping => match sides {
-            Some((start, end)) if right <= start || left >= end => AlignReach::Never,
-            _ => AlignReach::Below(top),
-        },
+        CellAlignDrawings::Overlapping => {
+            let (left, right) = (left - distances.left, right + distances.right);
+            match sides {
+                Some((start, end)) if right <= start || left >= end => AlignReach::Never,
+                _ => AlignReach::Below(top - distances.top),
+            }
+        }
     }
 }
 
