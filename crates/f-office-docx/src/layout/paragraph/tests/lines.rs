@@ -3380,6 +3380,121 @@ fn a_widened_bold_moves_the_glyphs_after_it_and_a_stroked_bold_draws_its_line() 
     );
 }
 
+fn synthetic_bold_256_pass(body: &str, styles: &str) -> f_office_paint::DisplayList {
+    use f_office_fonts::{FamilyName, FontId};
+
+    struct SyntheticBold256;
+    impl crate::Fonts for SyntheticBold256 {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+            face.metrics.units_per_em = 256;
+            face.synthetic_bold = if bold {
+                crate::SyntheticBold::WidenedAndStroked
+            } else {
+                crate::SyntheticBold::NotMade
+            };
+            Some(face)
+        }
+        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
+            Some(if glyph > 0xFF { 256 } else { 128 })
+        }
+    }
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).expect("default profile");
+    let device = profile.device();
+    let quirks = profile.quirks();
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    crate::layout::testing::pass_on(
+        body,
+        (styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&SyntheticBold256 as &dyn crate::Fonts, shaper),
+    )
+    .list
+}
+
+#[test]
+fn a_phonetic_guide_drops_bold_on_guide_text_and_keeps_synthetic_bold_steps() {
+    use f_office_paint::Item;
+
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="52"/><w:szCs w:val="52"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}<w:style w:type="paragraph" w:styleId="BoldHead"><w:name w:val="BoldHead"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>"#
+    );
+    // 8 synthetic bold 26 pt prefix chars accumulate +0.8125 pt (~7 dots) before the ruby.
+    // Base `活用` (26 pt bold) is wider than guide `かつよう` (11 pt, with <w:b/> suppressed).
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="BoldHead"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="52"/></w:rPr><w:t>あいうえおさしす</w:t></w:r><w:r><w:rPr><w:b/><w:sz w:val="52"/></w:rPr><w:ruby><w:rubyPr><w:rubyAlign w:val="distributeSpace"/><w:hps w:val="22"/><w:hpsRaise w:val="52"/><w:hpsBaseText w:val="52"/></w:rubyPr><w:rt><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>かつよう</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:b/><w:sz w:val="52"/></w:rPr><w:t>活用</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:rPr><w:b/><w:sz w:val="52"/></w:rPr><w:t>ル</w:t></w:r></w:p>"#;
+    let list = synthetic_bold_256_pass(body, &styles);
+
+    // Every guide glyph (`か`,`つ`,`よ`,`う`) must be drawn without synthetic bold outline.
+    for item in list.pages()[0].items() {
+        if let Item::Glyphs(run) = item
+            && run.text.contains('か')
+        {
+            assert!(
+                run.outline.is_none(),
+                "ruby guide text must ignore bold (got outline {:?})",
+                run.outline
+            );
+        }
+    }
+
+    let x_of = |ch: char| crate::layout::testing::find(&list, ch).1;
+    let base_x = x_of('活');
+    let guide_x = x_of('か');
+    let after_x = x_of('ル');
+    let pt = Length::UNITS_PER_POINT;
+    // Expected base width = 2 * (26 + 26/256) = 52.203125 pt; guide width = 4 * 11 = 44 pt;
+    // expected lead = (52.203125 - 44) / 8 = 1.025 pt.
+    let lead = guide_x - base_x;
+    assert!(
+        (lead - 1_025 * pt / 1_000).abs() <= pt / 4,
+        "expected guide lead ~1.025 pt relative to drawn base, got {lead} half-EMUs"
+    );
+    let span = after_x - base_x;
+    assert!(
+        (span - 52_203 * pt / 1_000).abs() <= pt / 4,
+        "expected ruby span ~52.20 pt after base bold drift, got {span} half-EMUs"
+    );
+}
+
+#[test]
+fn a_guide_wider_phonetic_guide_keeps_prefix_drift_and_bold_base_spread() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    // 8 synthetic bold 14 pt prefix chars (+0.4375 pt drift) before a guide-wider ruby:
+    // base `活用` (2 * 14.0547 = 28.109 pt) under guide `しょうがっこう` (7 * 12 = 84 pt).
+    let body = r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>あいうえおかきく</w:t></w:r><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:ruby><w:rubyPr><w:rubyAlign w:val="distributeSpace"/><w:hps w:val="24"/><w:hpsRaise w:val="28"/><w:hpsBaseText w:val="28"/></w:rubyPr><w:rt><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>しょうがっこう</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>活用</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:rPr><w:b/><w:sz w:val="28"/></w:rPr><w:t>ル</w:t></w:r></w:p>"#;
+    let list = synthetic_bold_256_pass(body, &styles);
+
+    let x_of = |ch: char| crate::layout::testing::find(&list, ch).1;
+    let guide_x = x_of('し');
+    let base_x = x_of('活');
+    let after_x = x_of('ル');
+    let pt = Length::UNITS_PER_POINT;
+    // Guide spans 84 pt from drawn ruby start (`guide_x`), and `活` stands at
+    // lead = (84 - 28.109) / 4 = 13.973 pt right of `guide_x`.
+    let base_lead = base_x - guide_x;
+    assert!(
+        (base_lead - 13_973 * pt / 1_000).abs() <= pt / 4,
+        "expected narrow bold base lead ~13.973 pt relative to drawn guide, got {base_lead} half-EMUs"
+    );
+    let span = after_x - guide_x;
+    assert!(
+        (span - 84 * pt).abs() <= pt / 4,
+        "expected guide-wider ruby span ~84 pt, got {span} half-EMUs"
+    );
+}
+
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
 pub(super) fn black_box_run(high: i64) -> String {
     let cy = high * 635;

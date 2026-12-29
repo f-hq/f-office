@@ -111,8 +111,8 @@ fn place(pieces: &mut Vec<Piece>, (offset, dot): (usize, Dot), ruby: &Ruby, base
     if base_letters == 0 || guide_letters == 0 || !matches!(base.first(), Some(Piece::Glyph(_))) {
         return;
     }
-    let base_width = base.iter().map(advance).sum::<Length>();
-    let guide_width = guide.iter().map(advance).sum::<Length>();
+    let base_width = base.iter().map(counted_advance).sum::<Length>();
+    let guide_width = guide.iter().map(counted_advance).sum::<Length>();
     let width = base_width.max(guide_width);
     let (base_lead, base_gap) = spread(dot, (width, base_width), base_letters, base_align);
     let (guide_lead, guide_gap) = spread(dot, (width, guide_width), guide_letters, ruby.align);
@@ -137,6 +137,7 @@ fn place(pieces: &mut Vec<Piece>, (offset, dot): (usize, Dot), ruby: &Ruby, base
     }
     for (at, piece) in placed.iter_mut().enumerate() {
         if let Piece::Glyph(glyph) = piece {
+            glyph.counted = Length::ZERO;
             glyph.phonetic_guide = match at {
                 0 => PhoneticGuide::Base,
                 _ if at == guide_from => PhoneticGuide::Guide,
@@ -145,6 +146,14 @@ fn place(pieces: &mut Vec<Piece>, (offset, dot): (usize, Dot), ruby: &Ruby, base
         }
     }
     pieces.splice(start..end, placed);
+}
+
+/// The advance of `piece` plus any synthetic bold counted extra on a glyph.
+fn counted_advance(piece: &Piece) -> Length {
+    match piece {
+        Piece::Glyph(glyph) => glyph.advance + glyph.counted,
+        _ => advance(piece),
+    }
 }
 
 /// Adds the pieces of a text of a guide to `placed`, with the room `lead` before its first
