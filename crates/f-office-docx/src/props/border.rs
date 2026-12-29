@@ -204,6 +204,26 @@ impl Border {
         }
     }
 
+    /// The side with a zero line width (`w:sz="0"` or absent) raised to one twip before its
+    /// lines and gaps are taken from it, for a cell box border in a row with cell spacing
+    /// (`w:tblCellSpacing`). A [none border](Border::none), a piece border, or a border with a
+    /// positive line width stays as it is.
+    #[must_use]
+    pub(crate) fn with_min_line_twip(self) -> Self {
+        if self.is_none() || self.piece.is_some() || self.parts.line > Length::ZERO {
+            return self;
+        }
+        let line = Length::from_units(Length::UNITS_PER_TWIP);
+        Self {
+            dash: self.dash,
+            shadow: self.shadow,
+            depth: self.depth,
+            piece: self.piece,
+            style_name: self.style_name,
+            ..Self::new(border_parts(self.parts.style, line), self.space, self.color)
+        }
+    }
+
     /// The side's style: the style of its dashes or of its depth, else the style of its lines.
     #[must_use]
     pub(crate) const fn style(&self) -> BorderStyle {
@@ -1639,5 +1659,38 @@ mod tests {
             cleared.apply(&hidden);
             assert!(!cleared.has_non_zero_side(), "after clear: {cleared:?}");
         }
+    }
+
+    #[test]
+    fn with_min_line_twip_raises_zero_width_styles_and_preserves_positive_and_none() {
+        let twip = Length::from_units(Length::UNITS_PER_TWIP);
+        for (style, expected_twips) in [
+            (LineStyle::Single, 1),
+            (LineStyle::Double, 3),
+            (LineStyle::Triple, 5),
+            (LineStyle::ThinThick(Gap::Medium), 2),
+        ] {
+            let zero = Border::new(border_parts(style, Length::ZERO), Length::ZERO, Color::Auto);
+            let raised = zero.with_min_line_twip();
+            assert_eq!(raised.width, twip * expected_twips, "{style:?}");
+            assert_eq!(raised.line_width(), twip, "{style:?}");
+        }
+        // Shadow doubles total_width after raising the 1-twip line.
+        let mut shadowed = Border::new(
+            border_parts(LineStyle::Single, Length::ZERO),
+            Length::ZERO,
+            Color::Auto,
+        );
+        shadowed.shadow = true;
+        assert_eq!(shadowed.with_min_line_twip().total_width(), twip * 2);
+        // None borders and positive-width borders stay unchanged.
+        let none = Border::none(twip * 4);
+        assert_eq!(none.with_min_line_twip(), none);
+        let positive = Border::new(
+            border_parts(LineStyle::Double, Length::from_eighth_points(2).unwrap()),
+            Length::ZERO,
+            Color::Auto,
+        );
+        assert_eq!(positive.with_min_line_twip(), positive);
     }
 }

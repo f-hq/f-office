@@ -279,3 +279,124 @@ fn places_positive_spaced_cell_box_lines_by_their_inner_edges() {
     // Cell 2's right box border (index 3) sits 1 dot (0.12 pt) further right under InnerEdges.
     assert_eq!(inner[3] - inward[3], win_dot);
 }
+
+/// First text baseline of the trailing paragraph below a 20-row table with `spacing` (`Some(0)` or
+/// `Some(40)` for spaced rows, `None` for collapsed) and `tc_borders` on each cell.
+fn trailing_para_y(spacing: Option<u32>, tc_borders: &str) -> Length {
+    let sp = spacing.map_or_default(|w| format!(r#"<w:tblCellSpacing w:w="{w}" w:type="dxa"/>"#));
+    let props = format!(
+        r#"{sp}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#
+    );
+    let cell = format!(
+        r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:tcBorders>{tc_borders}</w:tcBorders></w:tcPr>{}"#,
+        p("x")
+    );
+    let row_props = r#"<w:trHeight w:val="240"/>"#;
+    let cell_str = cell.as_str();
+    let cells = [cell_str];
+    let rows: Vec<(&str, &[&str])> = vec![(row_props, &cells[..]); 20];
+    let body = table(&props, &[3000], &rows) + &p("END");
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (profile.device(), profile.quirks());
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list;
+    list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Glyphs(run) => run.glyphs.first().map(|glyph| glyph.y),
+            _ => None,
+        })
+        .next_back()
+        .unwrap()
+}
+
+#[test]
+fn zero_sz_cell_borders_take_one_twip_floor_in_spaced_rows_only() {
+    let nil = r#"<w:top w:val="nil"/><w:bottom w:val="nil"/>"#;
+    let single0 = r#"<w:top w:val="single" w:sz="0" w:color="000000"/><w:bottom w:val="single" w:sz="0" w:color="000000"/>"#;
+    let nosz =
+        r#"<w:top w:val="single" w:color="000000"/><w:bottom w:val="single" w:color="000000"/>"#;
+    let double0 = r#"<w:top w:val="double" w:sz="0" w:color="000000"/><w:bottom w:val="double" w:sz="0" w:color="000000"/>"#;
+    let none0 = r#"<w:top w:val="none" w:sz="0"/><w:bottom w:val="none" w:sz="0"/>"#;
+
+    // Collapsed tables keep sz=0 borders at 0 height.
+    let collapsed_base = trailing_para_y(None, nil);
+    assert_eq!(trailing_para_y(None, single0), collapsed_base);
+    assert_eq!(trailing_para_y(None, double0), collapsed_base);
+
+    // Spaced rows (spacing=0 and spacing=40) add 1 twip per single sz=0 / missing w:sz border
+    // (40 borders = 40 twips = 2.00 pt) and 3 twips per double sz=0 border (40 * 3 = 120 twips =
+    // 6.00 pt), while none stays at 0.
+    let twip = Length::from_units(Length::UNITS_PER_TWIP);
+    for spacing in [Some(0), Some(40)] {
+        let base = trailing_para_y(spacing, nil);
+        assert_eq!(trailing_para_y(spacing, none0), base);
+        let d_single = trailing_para_y(spacing, single0) - base;
+        let d_nosz = trailing_para_y(spacing, nosz) - base;
+        let d_double = trailing_para_y(spacing, double0) - base;
+        assert_eq!(d_single, d_nosz);
+        assert!(
+            (d_single - twip * 40).units().abs() <= DOT,
+            "{spacing:?}: {d_single:?}"
+        );
+        assert!(
+            (d_double - twip * 120).units().abs() <= DOT,
+            "{spacing:?}: {d_double:?}"
+        );
+    }
+}
+
+#[test]
+fn zero_sz_spaced_horizontal_borders_place_from_inner_edge_without_vertical_clamp() {
+    // Under CellBoxLines::InnerEdges, a spaced single sz=0 top hairline (width=1 twip < 1 dot)
+    // snaps its inner edge to the box top dot and extends one dot upward rather than clamping
+    // downward inside the cell.
+    let props = concat!(
+        r#"<w:tblCellSpacing w:w="0" w:type="dxa"/>"#,
+        r#"<w:tblLayout w:type="fixed"/>"#,
+        r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
+    );
+    let cell_zero = format!(
+        r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="0" w:color="FF0000"/><w:bottom w:val="single" w:sz="0" w:color="0000FF"/></w:tcBorders></w:tcPr>{}"#,
+        p("a")
+    );
+    let cell_thick = format!(
+        r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="6" w:color="FF0000"/></w:tcBorders></w:tcPr>{}"#,
+        p("a")
+    );
+    let profile = crate::profile::Profile::of(crate::Target::default())
+        .unwrap()
+        .with_variant(crate::quirks::CellBoxLines::InnerEdges);
+    let target = (profile.device(), profile.quirks());
+    let dot = profile.device_dot();
+
+    let first_red_y = |cell: &str| {
+        let body = table(props, &[3000], &[("", &[cell])]);
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        list.pages()[0]
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Rect(r) if r.color == RED => Some(r.y),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // The 0.75 pt top border starts at the box top dot; the 1-twip sz=0 hairline sits one dot
+    // above it because its inner edge snaps to the box top dot.
+    assert_eq!(first_red_y(&cell_thick) - first_red_y(&cell_zero), dot);
+}

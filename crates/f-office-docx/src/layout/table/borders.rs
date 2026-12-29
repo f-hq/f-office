@@ -4771,14 +4771,11 @@ fn inner_edges_at(
         }),
         top: band(borders.top).map(|(width, thick)| {
             let text = device.snap(top + width + m.top);
-            ((text - on_dots(m.top)).max(device.snap(top) + thick), thick)
+            (text - on_dots(m.top), thick)
         }),
         bottom: band(borders.bottom).map(|(width, thick)| {
             let text = device.snap_half_down(foot - width - m.bottom);
-            (
-                (text + on_dots(m.bottom)).min(device.snap(foot) - thick),
-                thick,
-            )
+            (text + on_dots(m.bottom), thick)
         }),
     }
 }

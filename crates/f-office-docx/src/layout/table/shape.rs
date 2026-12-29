@@ -2125,12 +2125,7 @@ impl<'t> TableGrid<'t> {
         let (mut need_top, mut need_bot) = (Length::ZERO, Length::ZERO);
         for (span, borders) in spans.iter().zip(own_borders) {
             let own = self.own_sides(row, *span);
-            let bottom = own
-                .bottom
-                .filter(|side| *side != Side::None)
-                .or(table_bottom)
-                .and_then(Side::line)
-                .map(|border| self.device.drawn_border(border));
+            let bottom = self.side_or_table(row, own.bottom, table_bottom);
             let top_b = border_room(borders.top, side_space(own.top));
             let bot_b = border_room(bottom, side_space(own.bottom));
             let m = self.own_margins(row, *span);
@@ -2170,7 +2165,7 @@ impl<'t> TableGrid<'t> {
         let (first_cell, last_cell) = self.row_end_sides(row, span);
         let last_row = row + 1 >= self.table.rows.len() || edges.foot;
         let pick = |own: Option<Side>, outer: bool, edge: Option<Side>, inside: Option<Side>| {
-            self.side_or_table(own, if outer { edge } else { inside })
+            self.side_or_table(row, own, if outer { edge } else { inside })
         };
         Sides {
             top: pick(
@@ -2195,13 +2190,23 @@ impl<'t> TableGrid<'t> {
         self.own_borders(row, span, edges).top
     }
 
-    /// The line of a cell's side whose own side is `own`, else the table's line `table` there.
-    /// A side of the empty `none` gives way to the table's line, over the line of a region.
-    fn side_or_table(&self, own: Option<Side>, table: Option<Side>) -> Option<Border> {
+    /// The line of a cell's side in `row` whose own side is `own`, else the table's line `table`
+    /// there. A side of the empty `none` gives way to the table's line, over the line of a
+    /// region. In a row with cell spacing (`w:tblCellSpacing`), a visible cell border whose line
+    /// width is zero (`w:sz="0"` or absent) is raised to one twip before its parts are built.
+    fn side_or_table(&self, row: usize, own: Option<Side>, table: Option<Side>) -> Option<Border> {
+        let spaced = self.row_spacing(row).is_some();
         own.filter(|side| *side != Side::None)
             .or(table)
             .and_then(Side::line)
-            .map(|border| self.device.drawn_border(border))
+            .map(|border| {
+                let border = if spaced {
+                    border.with_min_line_twip()
+                } else {
+                    border
+                };
+                self.device.drawn_border(border)
+            })
     }
 
     /// The lines of the own box of the cell of `span` in row `row` of a table with cell
@@ -2213,10 +2218,10 @@ impl<'t> TableGrid<'t> {
         let table = &self.row_borders(row);
         let own = self.own_sides(row, span);
         Sides {
-            top: self.side_or_table(own.top, table.inside_h),
-            left: self.side_or_table(own.left, table.inside_v),
-            bottom: self.side_or_table(own.bottom, table.inside_h),
-            right: self.side_or_table(own.right, table.inside_v),
+            top: self.side_or_table(row, own.top, table.inside_h),
+            left: self.side_or_table(row, own.left, table.inside_v),
+            bottom: self.side_or_table(row, own.bottom, table.inside_h),
+            right: self.side_or_table(row, own.right, table.inside_v),
         }
     }
 
