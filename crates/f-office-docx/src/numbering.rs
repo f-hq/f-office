@@ -371,6 +371,8 @@ pub struct Label {
     pub align: LabelAlign,
     /// Whether the label shows a picture bullet instead of its text.
     pub picture: bool,
+    /// Whether the level's number format is `bullet` (`Format::Bullet`).
+    pub(crate) bullet: bool,
     /// The resolved image of the picture bullet, when the numbering part supplies one.
     pub(crate) bullet_image: Option<Image>,
     /// The declared shape or inline extent size `(width, height)` of the picture bullet, if any.
@@ -1088,6 +1090,7 @@ impl Numbering {
             suffix: level.suffix,
             align: level.align,
             picture,
+            bullet: level.format == Format::Bullet,
             bullet_image,
             bullet_size,
         })

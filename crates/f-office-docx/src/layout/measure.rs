@@ -1806,6 +1806,9 @@ impl Layout<'_> {
         }
         let mut label_props = self.mark_props(run, props);
         label_props.apply(&label.run);
+        if label.bullet {
+            bullet_label_style(&mut label_props, &label.run);
+        }
         label_props.kern = None;
         let width = if label.picture {
             label
@@ -3308,7 +3311,7 @@ impl Layout<'_> {
     /// Measures a list label with the paragraph mark's properties and the level's run
     /// properties, followed by its suffix. The mark's underline does not reach the label,
     /// which only the level's own run properties underline, and the mark's bold and italic do
-    /// not reach a label in a symbol font ([`symbol_label_style`]). The label of a paragraph
+    /// not reach a bullet label ([`bullet_label_style`]). The label of a paragraph
     /// that is right to left (`right_to_left`) is a right-to-left run
     /// ([`Self::list_label_props`]). The paragraph's left indent lies `left_after_line_start`
     /// after the start of the first line.
@@ -5482,19 +5485,19 @@ pub(crate) fn list_label_props(
     };
     props.apply(&label.run);
     props.kern = None;
-    if shaper.names_symbol_font(&props) {
-        symbol_label_style(&mut props, &label.run);
-    } else if right_to_left {
+    if label.bullet {
+        bullet_label_style(&mut props, &label.run);
+    }
+    if right_to_left && !shaper.names_symbol_font(&props) {
         props.rtl = Some(true);
     }
     props
 }
 
-/// The style of a list label in a symbol font, whose properties `props` join the paragraph
-/// mark's and the level's (`level`): bold and italic only where the level's own run properties
-/// give them, so that the mark's bold and italic, such as an italic mark's, which would slant
-/// a bullet of Symbol, do not reach it.
-fn symbol_label_style(props: &mut RunProps, level: &RunProps) {
+/// The style of a bullet list label (`Format::Bullet`), whose properties `props` join the
+/// paragraph mark's and the level's (`level`): bold and italic only where the level's own run
+/// properties give them, so that the mark's bold and italic do not reach any bullet label.
+fn bullet_label_style(props: &mut RunProps, level: &RunProps) {
     if level.bold.is_none() {
         props.bold = Some(false);
     }
@@ -5659,14 +5662,14 @@ mod tests {
     }
 
     #[test]
-    fn a_symbol_label_takes_bold_and_italic_from_its_level_only() {
+    fn a_bullet_label_takes_bold_and_italic_from_its_level_only() {
         let mark = RunProps {
             bold: Some(true),
             italic: Some(true),
             ..RunProps::default()
         };
         let mut props = mark.clone();
-        super::symbol_label_style(&mut props, &RunProps::default());
+        super::bullet_label_style(&mut props, &RunProps::default());
         assert_eq!((props.bold, props.italic), (Some(false), Some(false)));
         let level = RunProps {
             italic: Some(true),
@@ -5674,8 +5677,62 @@ mod tests {
         };
         let mut props = mark.clone();
         props.apply(&level);
-        super::symbol_label_style(&mut props, &level);
+        super::bullet_label_style(&mut props, &level);
         assert_eq!((props.bold, props.italic), (Some(false), Some(true)));
+
+        // Through `list_label_props`: a non-symbol bullet drops mark bold/italic, while a
+        // numbered list label even in a symbol font keeps mark bold/italic.
+        let (device, quirks) = crate::layout::testing::on_base_with(Clone::clone);
+        let settings = crate::styles::Settings::default();
+        let theme = crate::styles::Theme::default();
+        let table = crate::styles::FontTable::default();
+        let shaper_settings =
+            crate::text::ShaperSettings::of(&settings, &quirks, device.dot_size());
+        let shaper = crate::text::Shaper::new(
+            &crate::layout::testing::Fake,
+            &theme,
+            &table,
+            &shaper_settings,
+        );
+        let make_label = |fmt: &str, text: &str, font: &str| {
+            let xml = format!(
+                r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="{text}"/><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:eastAsia="{font}"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+            );
+            let doc =
+                f_office_xml::Document::parse(xml.as_bytes(), &f_office_xml::Limits::default())
+                    .unwrap();
+            let mut reader = crate::reader::PartReader::new(&doc);
+            let mut numbering = crate::numbering::Numbering::read(
+                &mut reader,
+                doc.root().unwrap(),
+                crate::reader::settings::ReaderSettings::with_built_in_list(
+                    crate::quirks::BuiltInList::WithoutPart,
+                ),
+            );
+            numbering
+                .next_label(Some((std::num::NonZeroU32::new(1).unwrap(), 0)), None)
+                .unwrap()
+        };
+        let ea_bullet = super::list_label_props(
+            &shaper,
+            &make_label("bullet", "□", "PMingLiU"),
+            &mark,
+            false,
+        );
+        assert_eq!(
+            (ea_bullet.bold, ea_bullet.italic),
+            (Some(false), Some(false))
+        );
+        let sym_decimal = super::list_label_props(
+            &shaper,
+            &make_label("decimal", "%1.", "Symbol"),
+            &mark,
+            false,
+        );
+        assert_eq!(
+            (sym_decimal.bold, sym_decimal.italic),
+            (Some(true), Some(true))
+        );
     }
 
     #[test]
