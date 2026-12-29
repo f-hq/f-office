@@ -747,6 +747,39 @@ fn the_frame_of_the_ideographs_centers_an_upright_glyph_on_the_line() {
 }
 
 #[test]
+fn an_upright_glyph_and_its_mark_keep_their_places_beside_other_text_of_a_baseline_line() {
+    let across = |latin_size: u32| {
+        let font = VertFont {
+            voy: Some(220),
+            frame: None,
+            synthetic_bold: false,
+        };
+        let content = format!(
+            r#"<w:pPr><w:textAlignment w:val="baseline"/></w:pPr><w:r><w:rPr><w:sz w:val="{latin_size}"/></w:rPr><w:t>H</w:t></w:r><w:r><w:rPr><w:sz w:val="24"/><w:em w:val="dot"/><w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>项</w:t></w:r>"#
+        );
+        let arts = crate::ArtPictures::new();
+        let options = crate::Options::default();
+        let package = lrtbv_cell_package("tbRlV", &content);
+        let list = crate::layout(&package, (&font, &arts), &options)
+            .unwrap()
+            .value;
+        let mut runs = Vec::new();
+        collect_glyph_runs(list.pages()[0].items(), &mut runs);
+        let place = |text: &str| {
+            let run = runs.iter().find(|run| run.text == text).unwrap();
+            run.glyphs[0].x.units()
+        };
+        let baseline = place("H");
+        (baseline - place("项"), baseline - place("\u{FF0E}"))
+    };
+    // Letters twice as large would double the largest ascent and descent of the line.
+    let (same, larger) = (across(24), across(48));
+    assert_eq!(same.0, larger.0);
+    // The mark's exact descent leaves it within a dot.
+    assert!((same.1 - larger.1).abs() < 1_524, "{same:?} {larger:?}");
+}
+
+#[test]
 fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
     use crate::testing::WordParts;
 
