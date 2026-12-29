@@ -10,10 +10,10 @@ use f_office_units::{Edges, Length};
 use f_office_warnings::Warnings;
 use f_office_xml::{Document, NodeId};
 
+use crate::Warning;
 use crate::custom::{Place, outline};
 use crate::preset::{definition_in, read};
 use crate::shape::adjust_values;
-use crate::Warning;
 
 mod definitions;
 
@@ -72,7 +72,11 @@ fn rails(
     frame: Edges<Length>,
     warnings: &mut Warnings<Warning>,
 ) -> Option<Vec<Vec<PathCommand>>> {
-    let geometry = read(definition_in(&definitions::DEFINITIONS, name)?, adjust, warnings)?;
+    let geometry = read(
+        definition_in(&definitions::DEFINITIONS, name)?,
+        adjust,
+        warnings,
+    )?;
     let place = Place {
         frame,
         flip: [false; 2],

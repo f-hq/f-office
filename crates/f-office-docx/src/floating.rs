@@ -19,11 +19,11 @@ use crate::reader::PartReader;
 use crate::warnings::{ChartReason, Drawing, GroupTransform, Reason};
 use f_office_drawingml::Feature;
 use f_office_drawingml::color::{DrawColor, percentage};
-use f_office_drawingml::warp::TextWarp;
 use f_office_drawingml::shape::{
     GroupFill, ShapeLook, TextRect as PresetTextRect, picture_fill, quarter_turns, text_rect,
     turned_clockwise,
 };
+use f_office_drawingml::warp::TextWarp;
 
 /// What a floating position is measured from (`relativeFrom`): an area of the page, as a
 /// relative size is, or the anchor paragraph, the anchor's line or the text column, which only

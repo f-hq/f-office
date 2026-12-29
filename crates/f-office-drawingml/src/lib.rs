@@ -24,8 +24,8 @@ pub mod pattern;
 mod preset;
 pub mod shape;
 pub mod theme;
-pub mod warp;
 mod warning;
+pub mod warp;
 
 pub use warning::{Feature, Warning};
 

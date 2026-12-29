@@ -103,6 +103,9 @@ pub(super) fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rg
 pub(super) struct DrawnEffects {
     /// Drawn shadow (`w14:shadow`, or else legacy `w:shadow`).
     pub(super) shadow: Option<DrawnShadow>,
+    /// Drawn shadow where a text warp draws the glyphs: `w14:shadow` as written, or else legacy
+    /// `w:shadow`.
+    pub(super) warped_shadow: Option<DrawnShadow>,
     /// Drawn glow (`w14:glow`).
     pub(super) glow: Option<DrawnGlow>,
     /// Drawn reflection (`w14:reflection`).
@@ -714,10 +717,14 @@ impl ShaperSettings {
                     && props.legacy_shadow.unwrap_or(false);
                 let legacy_outline =
                     outline.is_none() && relief.is_none() && props.legacy_outline.unwrap_or(false);
-                let shadow = w14_shadow
-                    .or_else(|| legacy_shadow.then(|| super::shadow::legacy_shadow(size)));
+                let legacy = legacy_shadow.then(|| super::shadow::legacy_shadow(size));
+                let warped_shadow = props
+                    .shadow
+                    .and_then(|s| super::shadow::written(s, outline, scaled))
+                    .or(legacy);
                 DrawnEffects {
-                    shadow,
+                    shadow: w14_shadow.or(legacy),
+                    warped_shadow,
                     glow,
                     reflection,
                     relief,

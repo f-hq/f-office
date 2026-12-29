@@ -349,7 +349,11 @@ impl Place {
     /// The place of a block in `frame` between `rails`, turned by `rotation` about the box's
     /// center, in 60,000ths of a degree clockwise; `None` for rails in a space without width or
     /// height.
-    pub(super) fn turned(frame: Edges<Length>, rails: TextPathRails, rotation: i64) -> Option<Self> {
+    pub(super) fn turned(
+        frame: Edges<Length>,
+        rails: TextPathRails,
+        rotation: i64,
+    ) -> Option<Self> {
         if rails.size.iter().any(|&side| side <= 0) {
             return None;
         }
@@ -475,7 +479,7 @@ impl UnfitRail {
 /// The outline of the stroke along each contour of the path `commands`, `half` thick on each
 /// side, with round ends and joins: each curve in straight pieces, a quadratic one as its cubic
 /// curve.
-fn outline_stroke(commands: &[PathCommand], half: Length) -> Vec<PathCommand> {
+pub(super) fn outline_stroke(commands: &[PathCommand], half: Length) -> Vec<PathCommand> {
     let mut stroke = Vec::new();
     let mut contour: Vec<Point> = Vec::new();
     for command in commands {

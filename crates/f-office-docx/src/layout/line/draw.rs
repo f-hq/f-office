@@ -3506,9 +3506,7 @@ impl Layout<'_> {
         }
     }
 
-    /// Emits any vector path or gradient fill required by `face.text_fill` and returns
-    /// `(filled, emit_glyphs)` for the run's `GlyphRun`.
-/// Whether the line is of the text of a text box that a text warp draws, whose runs give
+    /// Whether the line is of the text of a text box that a text warp draws, whose runs give
     /// the outlines of their glyphs ([`crate::layout::warp::WarpedRun`]).
     fn draws_warped_text(&self) -> bool {
         matches!(
@@ -3519,8 +3517,8 @@ impl Layout<'_> {
 
     /// Adds the run of `face` on `baseline`, whose glyphs lie at `places` on the device and draw
     /// at `size` with the turn `turn`, to the runs of the warped text box's text: the outlines of
-    /// its glyphs, filled in its text's color, or in white for white text; a run without a fill
-    /// gives none.
+    /// its glyphs, filled in its text's color, or in white for white text, stroked with its text
+    /// outline, and its shadow; a run without a fill, an outline or a shadow gives none.
     fn push_warped_run(
         &mut self,
         face: &Face,
@@ -3528,13 +3526,16 @@ impl Layout<'_> {
         baseline: Length,
         places: &[DevicePlace],
     ) {
-        let color = match face.text_fill {
-            DrawnTextFill::None => return,
-            DrawnTextFill::White => f_office_paint::Rgb::WHITE,
+        let fill = match face.text_fill {
+            DrawnTextFill::None => None,
+            DrawnTextFill::White => Some(f_office_paint::Rgb::WHITE),
             DrawnTextFill::Solid | DrawnTextFill::Gradient(_) | DrawnTextFill::Translucent(_) => {
-                face.color
+                Some(face.color)
             }
         };
+        if fill.is_none() && face.outline.is_none() && face.warped_shadow.is_none() {
+            return;
+        }
         let commands = shadow_path::glyph_outlines(
             (self.shaper.fonts(), face, size, turn),
             (Length::ZERO, Length::ZERO),
@@ -3542,11 +3543,15 @@ impl Layout<'_> {
         );
         self.output.warped.push(crate::layout::warp::WarpedRun {
             commands,
-            color,
+            fill,
+            outline: face.outline,
+            shadow: face.warped_shadow,
             baseline,
         });
     }
 
+    /// Emits any vector path or gradient fill required by `face.text_fill` and returns
+    /// `(filled, emit_glyphs)` for the run's `GlyphRun`.
     fn emit_special_text_fill(
         &mut self,
         face: &Face,

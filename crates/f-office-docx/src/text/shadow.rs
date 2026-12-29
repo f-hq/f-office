@@ -88,8 +88,29 @@ pub(super) fn drawn(
     scaled_text: bool,
     size: Length,
 ) -> Option<DrawnShadow> {
+    drawn_at(shadow, outline, scaled_text, share(size))
+}
+
+/// The shadow `shadow` of text whose glyphs a text warp draws, with `outline` along them, if
+/// any, and `scaled_text` as for [`drawn`]: as [`drawn`] draws it, but at its distance and its
+/// blur as written, whatever the text's size.
+pub(super) fn written(
+    shadow: TextShadow,
+    outline: Option<Outline>,
+    scaled_text: bool,
+) -> Option<DrawnShadow> {
+    drawn_at(shadow, outline, scaled_text, ONE)
+}
+
+/// The shadow `shadow` as [`drawn`] draws it, with the share `share` of its lengths, in parts of
+/// [`ONE`].
+fn drawn_at(
+    shadow: TextShadow,
+    outline: Option<Outline>,
+    scaled_text: bool,
+    share: i128,
+) -> Option<DrawnShadow> {
     let (color, opacity) = sharp(shadow, scaled_text)?;
-    let share = share(size);
     let length = div_round_i128(
         i128::from(shadow.distance.units()) * share
             + i128::from(TEXT_SHADOW_BASE_OFFSET.units()) * (ONE - share),

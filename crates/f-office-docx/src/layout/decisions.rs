@@ -4509,7 +4509,7 @@ pub(in crate::layout) fn share_size(quirks: &Quirks, part: Length) -> Length {
 }
 
 /// `length` rounded to the nearest whole twip, an exact half twip down; none for no length.
-fn nearest_twip_half_down(length: Length) -> Length {
+pub(in crate::layout) fn nearest_twip_half_down(length: Length) -> Length {
     if length <= Length::ZERO {
         Length::ZERO
     } else {

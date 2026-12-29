@@ -64,6 +64,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         effect: false,
         shadow_room: super::ShadowRoom::default(),
         shadow: None,
+        warped_shadow: None,
         glow: None,
         reflection: None,
         relief: None,

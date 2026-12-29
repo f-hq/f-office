@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use f_office_drawingml::custom::OutOfRange;
 use f_office_drawingml::shape::{CompoundLine, ShapeLook};
-use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
 use f_office_drawingml::warp::TextWarp;
+use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarning};
 use f_office_paint::{Group, GroupClip, GroupPlaces, Item, Opacity, Turn};
 use f_office_units::scale::DRAWING_WHOLE;
 use f_office_units::{Edges, Length};
@@ -1875,13 +1875,13 @@ impl Layout<'_> {
         let fitted_size = size.with_height(shape_height);
         // An `a:spAutoFit` preset shape is sized from its declared insets, then its text is placed
         // and clipped inside the preset's text rectangle evaluated at the fitted height.
-        let ((tx, ty), tsize, insets, section, mut text_top) =
+        let ((tx, ty), tsize, insets, section, mut text_top, frame_size) =
             if drawing.fits_text && drawing.preset_rect.is_some() && shape_height != size.height {
                 let ((tx, ty), tsize, insets) = self.text_box_frame(drawing, (x, y), fitted_size);
                 let (section, text_top) = self.text_section(drawing, (tsize, insets), (tx, ty));
-                ((tx, ty), tsize, insets, section, text_top)
+                ((tx, ty), tsize, insets, section, text_top, fitted_size)
             } else {
-                ((tx, ty), tsize, insets, section, text_top)
+                ((tx, ty), tsize, insets, section, text_top, size)
             };
         let Edges { top, bottom, .. } = insets;
         text_top += anchor_shift;
@@ -1938,13 +1938,14 @@ impl Layout<'_> {
             let runs: Vec<WarpedRun> = (warped.into_iter())
                 .filter(|run| !on_hidden(run.baseline))
                 .collect();
-            let area = Edges {
-                left: tx + insets.left,
-                top: ty + top,
-                right: tx + tsize.width - insets.right,
-                bottom: text_bottom,
+            let edges = Edges {
+                left: tx,
+                top: ty,
+                right: tx + tsize.width,
+                bottom: ty + height,
             };
-            text = self.warped_text(warp, text, &runs, area);
+            let pads = self.warp_pads(drawing, frame_size);
+            text = self.warped_text(warp, text, &runs, (edges, pads));
         }
         if clipped
             && lines
@@ -1979,19 +1980,20 @@ impl Layout<'_> {
     }
 
     /// The items of the text `text` of a text box whose text `warp` draws, with the runs `runs`
-    /// that its shown lines drew, in the box's text area `area`, the box less its insets: the
-    /// runs' glyphs as filled paths whose ink fills the warp's frame in that area
-    /// ([`super::warp::items`]), which the PDF writer leaves in place, over the unwarped text as
-    /// text that shows nothing ([`super::warp::hidden_text`]), which keeps the text for search
-    /// and copy. Text whose warp has no straight rails stays unwarped.
+    /// that its shown lines drew, in the box whose edges are `edges` and whose text keeps `pads`
+    /// inside them ([`Self::warp_pads`]): the runs' glyphs as paths whose ink fills the warp's
+    /// frame in that box ([`super::warp::frame`], [`super::warp::items`]), which the PDF writer
+    /// leaves in place, over the unwarped text as text that shows nothing
+    /// ([`super::warp::hidden_text`]), which keeps the text for search and copy. Text whose warp
+    /// has no straight rails stays unwarped.
     fn warped_text(
         &self,
         warp: &TextWarp,
         text: Vec<Item>,
         runs: &[WarpedRun],
-        area: Edges<Length>,
+        (edges, pads): (Edges<Length>, Edges<Length>),
     ) -> Vec<Item> {
-        let frame = super::warp::frame(area, &self.device);
+        let frame = super::warp::frame(edges, pads, &self.device);
         let Some(paths) = super::warp::items(warp, runs, frame) else {
             return text;
         };
@@ -2250,6 +2252,25 @@ impl Layout<'_> {
         })
     }
 
+    /// How far inside the edges of the box of `drawing`, of `size`, the frame of its text's warp
+    /// lies before the frame's rounding ([`super::warp::frame`]): in a DrawingML text box each
+    /// inset with the exact half of the outline's width, on every side alike, inside the preset's
+    /// text rectangle; in another box the insets that its text keeps ([`Self::text_insets`]);
+    /// both turned as the box's text turns them ([`Self::text_box_frame`]).
+    fn warp_pads(&self, drawing: &Floating, size: Size) -> Edges<Length> {
+        let pads = match drawing.inset_edge {
+            InsetEdge::Inside => {
+                let half_line = self.outline_width(drawing).div_toward_zero(2);
+                Self::in_text_rect(drawing, size, drawing.insets.map(|inset| inset + half_line))
+            }
+            InsetEdge::Middle | InsetEdge::Vml => self.text_insets(drawing, size),
+        };
+        match drawing.text_turn {
+            TextTurn::UprightSwapped(quarters) => rotated_edges(pads, quarters),
+            _ => pads,
+        }
+    }
+
     /// The insets of a text box's text from the edges of its box: from the outline's middle,
     /// from its inner edge in a DrawingML text box, inside the text rectangle of its preset,
     /// and in a VML one as the target says, with the text rectangle of the shape's type inside
@@ -2283,17 +2304,21 @@ impl Layout<'_> {
                     ),
                     bottom: drawing.insets.bottom + half_line,
                 };
-                // The preset's text rectangle lies on the whole box, mirrored with the shape,
-                // and the insets inside it.
-                let flips = drawing.look.as_ref().map_or([false; 2], ShapeLook::flips);
-                let rect = drawing
-                    .preset_rect
-                    .as_ref()
-                    .and_then(|rect| rect.insets_in(size.width, size.height))
-                    .map(|rect| mirrored(rect, flips));
-                rect.map_or(insets, |rect| insets.with(rect, |a, b| a + b))
+                Self::in_text_rect(drawing, size, insets)
             }
         }
+    }
+
+    /// The insets `insets` of the text of `drawing`, a box of `size`, inside the text rectangle
+    /// of its preset, which lies on the whole box, mirrored with the shape.
+    fn in_text_rect(drawing: &Floating, size: Size, insets: Edges<Length>) -> Edges<Length> {
+        let flips = drawing.look.as_ref().map_or([false; 2], ShapeLook::flips);
+        let rect = drawing
+            .preset_rect
+            .as_ref()
+            .and_then(|rect| rect.insets_in(size.width, size.height))
+            .map(|rect| mirrored(rect, flips));
+        rect.map_or(insets, |rect| insets.with(rect, |a, b| a + b))
     }
 
     /// The top from which the text of `drawing`, a box whose exact top is at `y`, counts its top

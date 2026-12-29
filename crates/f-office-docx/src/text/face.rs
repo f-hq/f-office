@@ -71,6 +71,9 @@ pub struct Face {
     /// The shadow of the run's text that the target draws as the filled paths of its glyphs,
     /// if any.
     pub shadow: Option<DrawnShadow>,
+    /// The shadow of the run's text where a text warp draws its glyphs: a `w14:shadow` at its
+    /// distance and blur as written, not scaled with the text's size, if any.
+    pub warped_shadow: Option<DrawnShadow>,
     /// The glow around the run's text (`w14:glow`) that the target draws as an effect picture
     /// under the text, if any.
     pub glow: Option<DrawnGlow>,
@@ -2200,6 +2203,7 @@ impl Face {
             effect: false,
             shadow_room: ShadowRoom::default(),
             shadow: None,
+            warped_shadow: None,
             glow: None,
             reflection: None,
             relief: None,

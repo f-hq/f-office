@@ -118,6 +118,31 @@ fn draws_blurred_and_translucent_text_shadows_as_pictures() {
     );
 }
 
+/// The shadow of warped text takes its distance and blur as written at any size, where the
+/// shadow of text of 20 pt takes a share of them below a half.
+#[test]
+fn draws_the_shadow_of_warped_text_at_its_written_lengths() {
+    let shadow = TextShadow {
+        blur: points(1),
+        distance: points(3),
+        direction: 0,
+        color: Some([0x7F, 0x7F, 0x7F]),
+        ..TextShadow::default()
+    };
+    let written = written(shadow, None, false).unwrap();
+    assert_eq!((written.across, written.down), (points(3), Length::ZERO));
+    assert_eq!(
+        written.form,
+        ShadowForm::Picture {
+            blur: points(1),
+            opacity: Opacity::FULL,
+            outline_width: Length::ZERO,
+        }
+    );
+    let small = drawn(shadow, None, false, points(20)).unwrap();
+    assert!(small.across < points(3).div_round(2), "{small:?}");
+}
+
 #[test]
 fn leaves_unknown_clear_and_scaled_text_shadows_undrawn() {
     let sharp = TextShadow {

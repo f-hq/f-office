@@ -1,13 +1,14 @@
 use f_office_drawingml::warp::TextWarp;
 use f_office_paint::{
-    FillRule, Glyph, GlyphRun, Group, GroupPlaces, Item, Opacity, PathCommand, PathItem, Point,
-    Rect, Rgb,
+    FillRule, Glyph, GlyphRun, Group, GroupPlaces, Item, Join, Opacity, Outline, PathCommand,
+    PathItem, Point, Rect, Rgb,
 };
 use f_office_units::{Edges, Length};
 use f_office_xml::{Document, Limits};
 
 use super::{WarpedRun, frame, hidden_text, items};
 use crate::grid::Device;
+use crate::text::{DrawnShadow, ShadowForm};
 
 fn point(x: i64, y: i64) -> Point {
     Point {
@@ -47,20 +48,28 @@ fn square(x: i64, y: i64, side: i64, color: Rgb) -> WarpedRun {
             PathCommand::LineTo(point(x, y + side)),
             PathCommand::Close,
         ],
-        color,
+        fill: Some(color),
+        outline: None,
+        shadow: None,
         baseline: Length::from_units(y + side),
     }
 }
 
-/// The frame of a warp puts each edge of the text area on its nearest dot, a half up.
+/// The frame of a warp takes each edge of the box on its nearest whole twip, moves it inside by
+/// its pad on the nearest whole twip, an exact half twip down, and puts it on its nearest dot, a
+/// half up: with no pad an edge 0.4 twip past a whole twip keeps that twip, a pad of 7.5 twips
+/// moves an edge 7 twips, one of 7.6 twips 8, and the edges between dots round to the nearest.
 #[test]
-fn the_frame_lies_on_the_nearest_dots_of_the_text_area() {
+fn the_frame_lies_on_the_nearest_dots_inside_pads_of_whole_twips() {
     let device = Device::per_inch(600).unwrap();
+    let twip = Length::UNITS_PER_TWIP;
+    // 4,320 twips are 1,800 dots; 7 twips are 2 11/12 dots and 8 twips 3 1/3 dots.
+    let box_edges = edges(twip * 2 / 5, 0, 4_320 * twip, 1_440 * twip);
+    let pads = edges(0, twip * 15 / 2, twip * 15 / 2, twip * 38 / 5);
     let dot = device.dots(1).units();
-    let area = edges(10 * dot + 1, 20 * dot + dot / 2, 30 * dot - dot / 2, 40 * dot - 1);
     assert_eq!(
-        frame(area, &device),
-        edges(10 * dot, 21 * dot, 30 * dot, 40 * dot)
+        frame(box_edges, pads, &device),
+        edges(0, 3 * dot, 1_797 * dot, 597 * dot)
     );
 }
 
@@ -111,7 +120,11 @@ fn a_plain_warp_stretches_the_ink_of_all_runs_over_the_frame() {
 #[test]
 fn an_adjust_value_below_a_half_leans_the_ink() {
     let runs = [square(0, 0, 100, Rgb::BLACK)];
-    let drawn = items(&warp("textPlain", Some(40_000)), &runs, edges(0, 0, 10_000, 1_000));
+    let drawn = items(
+        &warp("textPlain", Some(40_000)),
+        &runs,
+        edges(0, 0, 10_000, 1_000),
+    );
     let Some([Item::Path(path)]) = drawn.as_deref() else {
         panic!("one path: {drawn:?}");
     };
@@ -131,11 +144,114 @@ fn an_adjust_value_below_a_half_leans_the_ink() {
 fn runs_without_ink_give_no_item() {
     let empty = WarpedRun {
         commands: Vec::new(),
-        color: Rgb::BLACK,
+        fill: Some(Rgb::BLACK),
+        outline: None,
+        shadow: None,
         baseline: Length::ZERO,
     };
     let drawn = items(&warp("textPlain", None), &[empty], edges(0, 0, 100, 100));
     assert_eq!(drawn, Some(Vec::new()));
+}
+
+/// The ink box takes the control points of each quadratic curve as output draws it, a cubic
+/// curve whose control points lie two thirds of the way from its ends to the quadratic one:
+/// the arch of a curve through the control point 300 units below its ends reaches down 200 units
+/// in the ink box, and those cubic control points fill the frame.
+#[test]
+fn the_ink_box_takes_the_cubic_control_points_of_a_quadratic_curve() {
+    let arch = WarpedRun {
+        commands: vec![
+            PathCommand::MoveTo(point(0, 0)),
+            PathCommand::QuadTo(point(300, 300), point(600, 0)),
+            PathCommand::Close,
+        ],
+        fill: Some(Rgb::BLACK),
+        outline: None,
+        shadow: None,
+        baseline: Length::ZERO,
+    };
+    let drawn = items(&warp("textPlain", None), &[arch], edges(0, 0, 6_000, 2_000));
+    let Some([Item::Path(path)]) = drawn.as_deref() else {
+        panic!("one path: {drawn:?}");
+    };
+    assert_eq!(
+        path.commands,
+        [
+            PathCommand::MoveTo(point(0, 0)),
+            PathCommand::CubicTo(point(2_000, 2_000), point(4_000, 2_000), point(6_000, 0)),
+            PathCommand::Close,
+        ]
+    );
+}
+
+/// A run with an outline draws the outline of the stroke of its line along its warped glyphs
+/// over their fill, filled in the line's color by the nonzero rule, half the line's width as
+/// written on each side; a run without a fill draws its stroke alone.
+#[test]
+fn a_run_with_an_outline_strokes_its_warped_glyphs_over_their_fill() {
+    let red = Rgb::from_hex("FF0000").unwrap();
+    let line = Outline {
+        width: Length::from_units(20),
+        color: red,
+        join: Join::Round,
+    };
+    let outlined = WarpedRun {
+        outline: Some(line),
+        ..square(0, 0, 100, Rgb::BLACK)
+    };
+    let frame = edges(0, 0, 1_000, 1_000);
+    let drawn = items(&warp("textPlain", None), &[outlined.clone()], frame).unwrap();
+    let [Item::Path(fill), Item::Path(stroke)] = drawn.as_slice() else {
+        panic!("a fill and a stroke: {drawn:?}");
+    };
+    assert_eq!(
+        (fill.color, fill.fill_rule),
+        (Rgb::BLACK, FillRule::EvenOdd)
+    );
+    assert_eq!((stroke.color, stroke.fill_rule), (red, FillRule::NonZero));
+    // The stroke reaches 10 units past the corner on each side of the filled square.
+    let xs: Vec<i64> = (stroke.commands.iter())
+        .flat_map(PathCommand::points)
+        .map(|p| p.x.units())
+        .collect();
+    assert_eq!(
+        (xs.iter().min(), xs.iter().max()),
+        (Some(&-10), Some(&1_010))
+    );
+    let unfilled = WarpedRun {
+        fill: None,
+        ..outlined
+    };
+    let drawn = items(&warp("textPlain", None), &[unfilled], frame).unwrap();
+    assert_eq!(drawn, vec![Item::Path(stroke.clone())]);
+}
+
+/// A run with a sharp shadow draws its warped glyphs moved by the shadow's offset in its color
+/// before their fill; the warp maps the glyphs, and the offset stays as written.
+#[test]
+fn a_sharp_shadow_of_warped_glyphs_lies_at_its_offset_before_them() {
+    let gray = Rgb::from_hex("7F7F7F").unwrap();
+    let shadowed = WarpedRun {
+        shadow: Some(DrawnShadow {
+            across: Length::from_units(30),
+            down: Length::from_units(40),
+            color: gray,
+            form: ShadowForm::Paths,
+        }),
+        ..square(0, 0, 100, Rgb::BLACK)
+    };
+    let drawn = items(
+        &warp("textPlain", None),
+        &[shadowed],
+        edges(0, 0, 1_000, 1_000),
+    )
+    .unwrap();
+    let [Item::Path(shadow), Item::Path(fill)] = drawn.as_slice() else {
+        panic!("a shadow and a fill: {drawn:?}");
+    };
+    assert_eq!((shadow.color, fill.color), (gray, Rgb::BLACK));
+    assert_eq!(shadow.commands[0], PathCommand::MoveTo(point(30, 40)));
+    assert_eq!(shadow.commands[2], PathCommand::LineTo(point(1_030, 1_040)));
 }
 
 /// A run moved down the page moves its points and its baseline.

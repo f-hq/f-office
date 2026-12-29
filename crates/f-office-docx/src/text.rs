@@ -3824,6 +3824,7 @@ impl<'a> Shaper<'a> {
             effect: props.effect.unwrap_or(false),
             shadow_room: ShadowRoom::default(),
             shadow: None,
+            warped_shadow: None,
             glow: None,
             reflection: None,
             relief: None,
@@ -4004,6 +4005,7 @@ impl<'a> Shaper<'a> {
             line_metrics,
         );
         face.shadow = effects.shadow;
+        face.warped_shadow = effects.warped_shadow;
         face.glow = effects.glow;
         face.reflection = effects.reflection;
         face.relief = effects.relief;
