@@ -1186,6 +1186,7 @@ impl Layout<'_> {
             .checked_sub(1)
             .and_then(|above| shape.slots(above).first())
             .map_or(Length::ZERO, |slot| slot.margins.bottom);
+        let row_end = self.table_twips.row_end;
         for (idx, open) in open.iter().enumerate() {
             let started_here = open.start.as_ref().is_some_and(|s| s.pages == page);
             if open.items.is_empty() || !started_here {
@@ -1199,8 +1200,16 @@ impl Layout<'_> {
             } else {
                 top - pad
             };
-            let shift = align(open.align, bottom_limit - open.bottom);
-            self.shift(open.items.clone(), self.device.snap(shift));
+            let free = bottom_limit - open.bottom;
+            let shift = align(open.align, free);
+            let end = row_end.filter(|end| end.at == bottom_limit);
+            let moved = open
+                .start
+                .as_ref()
+                .and_then(|start| self.moved_top(open.align, (free, shift), &start.rests, end));
+            for (items, dy) in self.region_moves(shape, merges, open, (shift, moved, false)) {
+                self.shift(items, dy);
+            }
         }
     }
 

@@ -1450,6 +1450,83 @@ fn aligns_a_merged_cell_that_a_page_break_splits_in_its_part_on_the_page() {
 }
 
 #[test]
+fn lays_out_a_split_merged_cell_from_its_exact_aligned_top() {
+    use crate::quirks::{MergedCellLines, SplitMergeAlign, TwipLengthUnit};
+    let centered = r#"<w:vAlign w:val="center"/>"#;
+    let body_for = |split: bool| {
+        let start = format!(
+            concat!(
+                r#"<w:tcPr><w:vMerge w:val="restart"/>{centered}</w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:after="180" w:line="420" w:lineRule="atLeast"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="19"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:after="0" w:line="420" w:lineRule="atLeast"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="19"/></w:rPr><w:t>b</w:t></w:r></w:p>"#,
+            ),
+            centered = centered
+        );
+        let right = concat!(
+            r#"<w:p><w:pPr><w:spacing w:after="180" w:line="420" w:lineRule="atLeast"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:sz w:val="19"/></w:rPr><w:t>r</w:t></w:r></w:p>"#,
+        );
+        let cont = format!(
+            r#"<w:tcPr><w:vMerge/>{centered}</w:tcPr><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="exact"/></w:pPr></w:p>"#
+        );
+        let mut rows: Vec<(&str, Vec<&str>)> =
+            vec![("", vec![&start, right]), ("", vec![&cont, right])];
+        if split {
+            rows.push((
+                r#"<w:trHeight w:val="800" w:hRule="exact"/>"#,
+                vec![&cont, right],
+            ));
+        }
+        let row_refs: Vec<(&str, &[&str])> = rows
+            .iter()
+            .map(|(pr, cells)| (*pr, cells.as_slice()))
+            .collect();
+        let spacer = concat!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="11958" w:lineRule="exact"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>s</w:t></w:r></w:p>"#,
+        );
+        let tbl_pr = concat!(
+            r#"<w:tblBorders>"#,
+            r#"<w:top w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"<w:left w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"<w:bottom w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"<w:right w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="auto"/>"#,
+            r#"</w:tblBorders>"#,
+            r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="105" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="105" w:type="dxa"/></w:tblCellMar>"#,
+        );
+        format!("{spacer}{}", table(tbl_pr, &[3555, 5445], &row_refs))
+    };
+    let target = on_base_with(|p| {
+        p.with_variant(SplitMergeAlign::PagePart)
+            .with_variant(MergedCellLines::FromAlignedTop)
+            .with_variant(TwipLengthUnit::Nearest4096ths)
+    });
+    let whole = pass_with(
+        &body_for(false),
+        (NORMAL, None),
+        None,
+        Numbering::default(),
+        target,
+    );
+    let split = pass_with(
+        &body_for(true),
+        (NORMAL, None),
+        None,
+        Numbering::default(),
+        target,
+    );
+    // Ensure rows 0 and 1 fit on page 0 while row 2 breaks to page 1.
+    assert_eq!(place(&split.list, 'a').0, 0);
+    assert_eq!(place(&split.list, 'a'), place(&whole.list, 'a'));
+    assert_eq!(place(&split.list, 'b'), place(&whole.list, 'b'));
+    assert_eq!(place(&split.list, 'r'), place(&whole.list, 'r'));
+}
+
+#[test]
 fn moves_a_nested_row_whole_when_its_minimum_does_not_fit_on_a_target_that_asks() {
     use crate::quirks::NestedRowMinimum;
     // 61 lines end at 13640 twips, and the nested row of `a` ends at 13840: 560 twips are left,
