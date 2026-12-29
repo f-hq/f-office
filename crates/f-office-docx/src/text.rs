@@ -2836,13 +2836,13 @@ impl<'a> Shaper<'a> {
             )
         };
         let widened = target > unspaced;
+        glyph.auto_space += face
+            .scale
+            .is_none_or(|p| p == f_office_units::scale::PERCENT)
+            .then(|| self.settings.spacing_on_its_own(target - unspaced))
+            .flatten()
+            .unwrap_or(Length::ZERO);
         let (final_advance, spacing_rounding) = if glyph.run_spacing == Length::ZERO {
-            glyph.auto_space += face
-                .scale
-                .is_none_or(|p| p == f_office_units::scale::PERCENT)
-                .then(|| self.settings.spacing_on_its_own(target - glyph.advance))
-                .flatten()
-                .unwrap_or(Length::ZERO);
             (target, 0)
         } else {
             let cells =
@@ -2852,7 +2852,10 @@ impl<'a> Shaper<'a> {
                     1
                 };
             let delta = (glyph.run_spacing * cells).max(-target);
-            glyph.spacing = Length::ZERO;
+            glyph.spacing = self
+                .settings
+                .spacing_on_its_own(delta)
+                .unwrap_or(Length::ZERO);
             let counted = if delta == glyph.run_spacing * cells {
                 self.settings.spacing_fit_rounding(glyph.run_spacing, cells)
             } else {

@@ -3547,47 +3547,36 @@ const OF_FACE: BalancedAs = BalancedAs::OfFace {
     mark_unwidened: true,
 };
 
+struct FullEmEa;
+impl crate::Fonts for FullEmEa {
+    fn face(&self, family: &FamilyName, _bold: bool, _italic: bool) -> Option<crate::ChosenFace> {
+        let ea = family.as_str() == "EaFont";
+        Some(crate::ChosenFace {
+            font: f_office_fonts::FontId::from_index(u32::from(ea)),
+            metrics: crate::FaceMetrics {
+                units_per_em: 1000,
+                east_asian: ea,
+                average_width: 500,
+                ..crate::FaceMetrics::default()
+            },
+            synthetic_bold: crate::SyntheticBold::NotMade,
+            synthetic_italic: false,
+            stands_in: false,
+        })
+    }
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph <= 0x7F { 250 } else { 1000 })
+    }
+    fn kerning(&self, _: f_office_fonts::FontId, _: u32, _: u32, _: crate::KerningTable) -> i32 {
+        0
+    }
+}
+
 #[test]
 fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
-    struct FullEmEa;
-    impl crate::Fonts for FullEmEa {
-        fn face(
-            &self,
-            family: &FamilyName,
-            _bold: bool,
-            _italic: bool,
-        ) -> Option<crate::ChosenFace> {
-            let ea = family.as_str() == "EaFont";
-            Some(crate::ChosenFace {
-                font: f_office_fonts::FontId::from_index(u32::from(ea)),
-                metrics: crate::FaceMetrics {
-                    units_per_em: 1000,
-                    east_asian: ea,
-                    average_width: 500,
-                    ..crate::FaceMetrics::default()
-                },
-                synthetic_bold: crate::SyntheticBold::NotMade,
-                synthetic_italic: false,
-                stands_in: false,
-            })
-        }
-        fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
-            Some(u32::from(ch))
-        }
-        fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
-            Some(if glyph <= 0x7F { 250 } else { 1000 })
-        }
-        fn kerning(
-            &self,
-            _: f_office_fonts::FontId,
-            _: u32,
-            _: u32,
-            _: crate::KerningTable,
-        ) -> i32 {
-            0
-        }
-    }
-
     let (theme, table) = (
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
@@ -3640,12 +3629,14 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
             + Length::from_points(2).unwrap()
     );
 
-    // Balanced spaces under FullWidthSpacing::Twice keep 2 * w:spacing and clear glyph.spacing.
+    // Balanced spaces under FullWidthSpacing::Twice keep 2 * w:spacing in glyph.spacing
+    // (when DeviceAdvance::ExtrasOnTheirOwn is active) so draw.rs routes run_spacing into
+    // GlyphExtra::doubled_cell and steps it once per half-cell.
     let mut sp_glyphs = Vec::new();
     shaper.measure(&base_props, " ", &mut sp_glyphs);
     shaper.balance_space_width(&mut sp_glyphs[0], OF_FACE);
     assert_eq!(sp_glyphs[0].advance, Length::from_points(8).unwrap());
-    assert_eq!(sp_glyphs[0].spacing, Length::ZERO);
+    assert_eq!(sp_glyphs[0].spacing, Length::from_points(2).unwrap());
 
     let neg_props = RunProps {
         spacing: Some(-Length::from_points(1).unwrap()),
@@ -3655,7 +3646,33 @@ fn full_width_spacing_doubles_east_asian_side_em_glyphs_and_balanced_spaces() {
     shaper.measure(&neg_props, " ", &mut neg_sp);
     shaper.balance_space_width(&mut neg_sp[0], OF_FACE);
     assert_eq!(neg_sp[0].advance, Length::from_points(4).unwrap());
-    assert_eq!(neg_sp[0].spacing, Length::ZERO);
+    assert_eq!(neg_sp[0].spacing, -Length::from_points(2).unwrap());
+}
+
+#[test]
+fn balanced_space_clamped_condensed_spacing_records_clamped_delta() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::DeviceAdvance::ExtrasOnTheirOwn)
+    });
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&FullEmEa, &theme, &table, &settings);
+    let clamped_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("LatFont".into())),
+        font_hansi: Some(crate::props::FontRef::Name("LatFont".into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name("EaFont".into()))),
+        size: Some(24),
+        spacing: Some(-Length::from_points(4).unwrap()),
+        ..RunProps::default()
+    };
+    let mut clamped_sp = Vec::new();
+    shaper.measure(&clamped_props, " ", &mut clamped_sp);
+    shaper.balance_space_width(&mut clamped_sp[0], OF_FACE);
+    assert_eq!(clamped_sp[0].advance, Length::ZERO);
+    assert_eq!(clamped_sp[0].spacing, -Length::from_points(6).unwrap());
 }
 
 struct QuarterAndHalfSpace;
@@ -3722,8 +3739,9 @@ fn balanced_space_records_widening_extra_for_own_device_step() {
     };
 
     // Under ExtrasOnTheirOwn, a 0.25-em space widened to 0.50 em records the +4 pt widening
-    // delta in glyph.auto_space (idempotent on a second call), while a native 0.50-em space,
-    // horizontally scaled runs (w:w != 100), and runs with non-zero w:spacing record zero.
+    // delta in glyph.auto_space (idempotent on a second call) both without and with non-zero
+    // w:spacing (which also keeps 2 * w:spacing in glyph.spacing for doubled_cell), while a
+    // native 0.50-em space and horizontally scaled runs (w:w != 100) record zero auto_space.
     let mut extras = super::ShaperSettings::base_with(|p| {
         p.with_variant(crate::quirks::DeviceAdvance::ExtrasOnTheirOwn)
     });
@@ -3741,7 +3759,7 @@ fn balanced_space_records_widening_extra_for_own_device_step() {
             (pt(8), pt(4), Length::ZERO),
             (pt(8), pt(4), Length::ZERO),
             (pt(8), Length::ZERO, Length::ZERO),
-            (pt(10), Length::ZERO, Length::ZERO),
+            (pt(10), pt(4), pt(2)),
             // The average width of 1024 units scales to 819, 80% rounded down.
             ((pt(8) * 819).div_round(1024), Length::ZERO, Length::ZERO),
         ],
