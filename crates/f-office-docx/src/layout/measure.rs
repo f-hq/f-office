@@ -6904,6 +6904,41 @@ mod tests {
     }
 
     #[test]
+    fn east_asian_auto_space_treats_w_sym_with_font_as_non_east_asian_despite_ea_hint() {
+        use f_office_units::Length;
+
+        let spaced = |inner: &str| -> Vec<(char, bool)> {
+            measure_ea_auto_space(inner)
+                .into_iter()
+                .map(|(ch, space)| (ch, space > Length::ZERO))
+                .collect()
+        };
+
+        // Plain Latin-1 letter in a zh-CN run with w:hint="eastAsia" takes the East Asian side
+        // and suppresses autoSpaceDE.
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>氣</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Fake Mincho" w:hAnsi="Fake Mincho" w:eastAsia="Fake Mincho" w:hint="eastAsia"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr><w:t>é</w:t></w:r><w:r><w:t>標</w:t></w:r>"#
+            ),
+            vec![('氣', false), ('é', false), ('標', false)]
+        );
+        // `<w:sym w:font="...">` overrides w:hint="eastAsia" so Latin-1 and Greek code points keep
+        // their non-East-Asian side and receive autoSpaceDE on both sides.
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>氣</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Fake Mincho" w:hAnsi="Fake Mincho" w:eastAsia="Fake Mincho" w:hint="eastAsia"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr><w:sym w:font="Calibri" w:char="00E9"/></w:r><w:r><w:t>標</w:t></w:r>"#
+            ),
+            vec![('氣', true), ('é', true), ('標', false)]
+        );
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>氣</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Fake Mincho" w:hAnsi="Fake Mincho" w:eastAsia="Fake Mincho" w:hint="eastAsia"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr><w:sym w:font="Fake Mincho" w:char="03B2"/></w:r><w:r><w:t>標</w:t></w:r>"#
+            ),
+            vec![('氣', true), ('β', true), ('標', false)]
+        );
+    }
+
+    #[test]
     fn a_list_label_takes_no_auto_space_inside_or_before_the_text() {
         let list = |label: &str| {
             format!(

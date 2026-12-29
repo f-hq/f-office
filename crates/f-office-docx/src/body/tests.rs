@@ -567,9 +567,25 @@ fn reads_a_symbol_as_a_run_of_its_own_in_its_font() {
     let wingdings = Some(crate::props::FontRef::Name("Wingdings".into()));
     assert_eq!(symbol.font_ascii, wingdings);
     assert_eq!(symbol.font_hansi, wingdings);
+    assert_eq!(symbol.east_asian_hint, Some(false));
     assert_eq!(symbol.bold, Some(true));
     assert_eq!(paragraph.runs[2].props.font_ascii, None);
     assert_eq!(paragraph.runs[2].props.bold, Some(true));
+}
+
+#[test]
+fn symbol_with_font_overrides_east_asian_hint_without_affecting_surrounding_text() {
+    let body = body(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/></w:rPr><w:t>a</w:t><w:sym w:font="Wingdings" w:char="00FE"/><w:t>b</w:t></w:r><w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:sym w:char="00E9"/></w:r></w:p>"#,
+    );
+    let Block::Paragraph(paragraph) = &body.blocks[0] else {
+        panic!("not a paragraph");
+    };
+    assert_eq!(paragraph.runs.len(), 4);
+    assert_eq!(paragraph.runs[0].props.east_asian_hint, Some(true));
+    assert_eq!(paragraph.runs[1].props.east_asian_hint, Some(false));
+    assert_eq!(paragraph.runs[2].props.east_asian_hint, Some(true));
+    assert_eq!(paragraph.runs[3].props.east_asian_hint, Some(true));
 }
 
 #[test]

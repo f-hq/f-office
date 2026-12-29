@@ -1410,7 +1410,9 @@ pub(crate) fn read_symbol_char(
 }
 
 /// A run of one symbol character (`w:sym`): the character `w:char`, in hexadecimal, in the
-/// font `w:font`, with the other properties of the run that holds it.
+/// font `w:font`, with the other properties of the run that holds it. Naming `w:font` overrides
+/// any East Asian font hint (`w:hint="eastAsia"`) on the run or its style so the symbol keeps
+/// its named font and non-East-Asian side.
 fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> {
     let (ch, font) = read_symbol_char(reader, node)?;
     let mut props = run.props.clone();
@@ -1419,6 +1421,7 @@ fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> 
         let font = FontRef::Name(font);
         props.font_ascii = Some(font.clone());
         props.font_hansi = Some(font.clone());
+        props.east_asian_hint = Some(false);
         if !is_symbol && ch > '\u{FF}' {
             props.font_east_asia = Some(Box::new(font.clone()));
             props.font_cs = Some(Box::new(font));
