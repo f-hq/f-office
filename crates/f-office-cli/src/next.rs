@@ -189,20 +189,13 @@ impl Next {
                 before,
                 after,
                 pages,
-                outdir,
                 dpi,
                 max_regions,
-                overwrite,
-            } => {
-                let mut call = json!({"before": before, "after": after, "pages": pages, "dpi": dpi, "max_regions": max_regions});
-                if let (Some(outdir), Some(fields)) = (outdir, call.as_object_mut()) {
-                    fields.insert("outdir".to_owned(), json!(outdir));
-                    if *overwrite {
-                        fields.insert("overwrite".to_owned(), json!(true));
-                    }
-                }
-                format!("diff {call}")
-            }
+                ..
+            } => format!(
+                "diff {}",
+                json!({"before": before, "after": after, "pages": pages, "dpi": dpi, "max_regions": max_regions})
+            ),
         }
     }
 }

@@ -621,7 +621,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Finds the pages that differ between two DOCX files and gives an image of each changed\nregion: the region before on the left and after on the right, with the ink that differs\nred on the left and green on the right. A region's box is in points from the page's top\nleft corner. Without outdir, the result carries the images, and its images field gives\nthe page and region of each; with outdir, the images are files there, and each region's\nimage field names its file.",
+      "description": "Finds the pages that differ between two DOCX files and returns an image of each changed\nregion in the result without writing any files: the region before on the left and after\non the right, with the ink that differs red on the left and green on the right. A\nregion's box is in points from the page's top left corner, and the result's images field\ngives the page and region of each image.",
       "inputSchema": {
         "$defs": {
           "Pages": {
@@ -660,7 +660,7 @@
             "type": "string"
           },
           "dpi": {
-            "description": "The resolution of the comparison, in pixels per inch, at most 100 when the result\ncarries the images and 300 with outdir. 96 when not given. The region images have twice\nit.",
+            "description": "The resolution of the comparison, in pixels per inch, at most 100. 96 when not given. The\nregion images have twice it.",
             "format": "uint32",
             "minimum": 1,
             "type": [
@@ -669,25 +669,13 @@
             ]
           },
           "max_regions": {
-            "description": "The most region images, at most 20 when the result carries them. 8 when not given, or 20\nwith outdir. The regions past it are listed without an image.",
+            "description": "The most region images, at most 20. 8 when not given. The regions past it are listed\nwithout an image.",
             "format": "uint",
             "minimum": 0,
             "type": [
               "integer",
               "null"
             ]
-          },
-          "outdir": {
-            "description": "The folder of the region images, made when it does not exist. Without it, the result\ncarries the region images, and no file is written.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "overwrite": {
-            "default": false,
-            "description": "Write over region images that exist in outdir.",
-            "type": "boolean"
           },
           "pages": {
             "anyOf": [

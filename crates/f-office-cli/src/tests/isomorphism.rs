@@ -97,6 +97,20 @@ const OTHER_FORMS: [(&str, &str, &str); 1] = [(
     "the command line reads the edit list from a file or stdin, and a call holds the list itself",
 )];
 
+/// Per-command CLI options intentionally omitted from the matching MCP tool, each with why.
+const OMITTED_FROM_TOOL: [(&str, &str, &str); 2] = [
+    (
+        "diff",
+        "outdir",
+        "the MCP diff tool is strictly read-only and always returns region images inline",
+    ),
+    (
+        "diff",
+        "overwrite",
+        "the MCP diff tool writes no files and therefore has no overwrite behavior",
+    ),
+];
+
 /// The kind of value of an option or a parameter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
@@ -243,7 +257,13 @@ fn same_parameters(tool: &Tool, command: &clap::Command) {
         .filter_map(Value::as_str)
         .collect();
     let arguments: BTreeMap<&str, &Arg> = (command.get_arguments())
-        .filter(|arg| !arg.is_global_set() && !is_help(arg))
+        .filter(|arg| {
+            let id = arg.get_id().as_str();
+            let omitted = OMITTED_FROM_TOOL
+                .iter()
+                .any(|(tool, param, _)| *tool == name && *param == id);
+            !arg.is_global_set() && !is_help(arg) && !omitted
+        })
         .map(|arg| (arg.get_id().as_str(), arg))
         .collect();
     let mut parameters: Vec<&str> = properties.keys().map(String::as_str).collect();

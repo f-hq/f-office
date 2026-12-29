@@ -154,12 +154,11 @@ impl Server {
         .await
     }
 
-    /// Finds the pages that differ between two DOCX files and gives an image of each changed
-    /// region: the region before on the left and after on the right, with the ink that differs
-    /// red on the left and green on the right. A region's box is in points from the page's top
-    /// left corner. Without outdir, the result carries the images, and its images field gives
-    /// the page and region of each; with outdir, the images are files there, and each region's
-    /// image field names its file.
+    /// Finds the pages that differ between two DOCX files and returns an image of each changed
+    /// region in the result without writing any files: the region before on the left and after
+    /// on the right, with the ink that differs red on the left and green on the right. A
+    /// region's box is in points from the page's top left corner, and the result's images field
+    /// gives the page and region of each image.
     #[tool(
         name = "diff",
         title = "Compare two DOCX files",

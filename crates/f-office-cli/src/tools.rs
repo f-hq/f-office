@@ -260,19 +260,12 @@ pub(crate) struct DiffArguments {
     after: PathBuf,
     /// The pages to compare, by their numbers in both files. Without it, every page.
     pages: Option<Pages>,
-    /// The folder of the region images, made when it does not exist. Without it, the result
-    /// carries the region images, and no file is written.
-    outdir: Option<PathBuf>,
-    /// The resolution of the comparison, in pixels per inch, at most 100 when the result
-    /// carries the images and 300 with outdir. 96 when not given. The region images have twice
-    /// it.
+    /// The resolution of the comparison, in pixels per inch, at most 100. 96 when not given. The
+    /// region images have twice it.
     dpi: Option<NonZeroU32>,
-    /// The most region images, at most 20 when the result carries them. 8 when not given, or 20
-    /// with outdir. The regions past it are listed without an image.
+    /// The most region images, at most 20. 8 when not given. The regions past it are listed
+    /// without an image.
     max_regions: Option<usize>,
-    /// Write over region images that exist in outdir.
-    #[serde(default)]
-    overwrite: bool,
 }
 
 /// What `convert` writes.
@@ -656,50 +649,38 @@ pub(crate) fn check(arguments: &CheckArguments, context: &Context) -> Result<Ans
     Answer::of(check::execute(&request, context)?, Vec::new())
 }
 
-/// `diff`: the regions of the pages that differ, with an image of each in the result, or in a
-/// file of `outdir`.
+/// `diff`: the regions of the pages that differ, with an image of each returned inline in the
+/// result and no file written.
 pub(crate) fn diff(
     arguments: &DiffArguments,
     context: &Context,
     notes: &mut dyn Notes,
 ) -> Result<Answer, Failure> {
-    let outdir = arguments
-        .outdir
-        .as_deref()
-        .map(|path| resolve(context, path))
-        .transpose()?;
     let dpi = arguments
         .dpi
         .unwrap_or(NonZeroU32::new(DEFAULT_DPI).unwrap_or(NonZeroU32::MIN));
-    let max_regions = if outdir.is_some() {
-        arguments.max_regions.unwrap_or(diff::DEFAULT_MAX_REGIONS)
-    } else {
-        check_dpi(dpi, MAX_IMAGE_DPI / diff::IMAGE_SCALE)?;
-        let max_regions = arguments.max_regions.unwrap_or(DEFAULT_REGION_IMAGES);
-        if max_regions > MAX_REGION_IMAGES {
-            return Err(Failure::new(
-                ErrorKind::LimitExceeded,
-                format!(
-                    "{max_regions} region images are more than the {MAX_REGION_IMAGES} of one \
-                     result: give a lower \"max_regions\", fewer \"pages\", or \"outdir\" to \
-                     write them as files"
-                ),
-            ));
-        }
-        max_regions
-    };
+    check_dpi(dpi, MAX_IMAGE_DPI / diff::IMAGE_SCALE)?;
+    let max_regions = arguments.max_regions.unwrap_or(DEFAULT_REGION_IMAGES);
+    if max_regions > MAX_REGION_IMAGES {
+        return Err(Failure::new(
+            ErrorKind::LimitExceeded,
+            format!(
+                "{max_regions} region images are more than the {MAX_REGION_IMAGES} of one \
+                 result: give a lower \"max_regions\" or fewer \"pages\""
+            ),
+        ));
+    }
     let request = DiffRequest {
         before: resolve(context, &arguments.before)?,
         after: resolve(context, &arguments.after)?,
         pages: range(arguments.pages)?,
         dpi,
         max_regions,
-        outdir,
-        overwrite: arguments.overwrite,
+        outdir: None,
+        overwrite: false,
     };
     let diffed = diff::execute(&request, context, notes)?;
-    let files = (diffed.done.reply.regions.iter()).filter_map(|region| region.image.as_ref());
-    let mut blocks: Vec<Block> = files.map(|path| Block::file(path, PNG_TYPE)).collect();
+    let mut blocks = Vec::with_capacity(diffed.images.len() * 2);
     let mut images = Vec::with_capacity(diffed.images.len());
     for image in diffed.images {
         // The label goes to the clients that show the text blocks, which do not read `images`.
@@ -1110,7 +1091,7 @@ impl DocumentTool {
             Self::Check => CallPaths::of([CheckArguments::deserialize(arguments)?.file], []),
             Self::Diff => {
                 let arguments = DiffArguments::deserialize(arguments)?;
-                CallPaths::of([arguments.before, arguments.after], arguments.outdir)
+                CallPaths::of([arguments.before, arguments.after], [])
             }
             Self::Convert => {
                 let arguments = ConvertArguments::deserialize(arguments)?;

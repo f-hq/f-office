@@ -162,8 +162,52 @@ async fn lists_the_tools_with_their_hints_and_object_schemas() {
     for tool in &tools.tools {
         let schema = tool.output_schema.as_ref().unwrap();
         assert_eq!(schema.get("type"), Some(&json!("object")), "{}", tool.name);
-        assert!(tool.annotations.is_some(), "{}", tool.name);
+        let hints = tool.annotations.as_ref().unwrap();
+        let read_only = hints.read_only_hint.expect("readOnlyHint");
+        let destructive = hints.destructive_hint.expect("destructiveHint");
+        assert!(hints.idempotent_hint.is_some(), "{}", tool.name);
+        assert!(hints.open_world_hint.is_some(), "{}", tool.name);
+
+        let props = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .expect("tool input schema properties");
+        let writes_files = props.contains_key("out") || props.contains_key("outdir");
+        let can_overwrite = props.contains_key("overwrite");
+        if read_only {
+            assert!(!destructive, "{} is read-only yet destructive", tool.name);
+            assert!(
+                !writes_files && !can_overwrite,
+                "{} is read-only yet accepts file-write parameters",
+                tool.name
+            );
+        }
+        if writes_files {
+            assert!(
+                !read_only,
+                "{} accepts out/outdir yet declares readOnlyHint=true",
+                tool.name
+            );
+        }
+        if can_overwrite {
+            assert!(
+                destructive,
+                "{} accepts overwrite yet declares destructiveHint=false",
+                tool.name
+            );
+        }
     }
+    let diff_tool = tools
+        .tools
+        .iter()
+        .find(|tool| tool.name == "diff")
+        .expect("diff tool");
+    let diff_hints = diff_tool.annotations.as_ref().unwrap();
+    assert_eq!(diff_hints.read_only_hint, Some(true));
+    assert_eq!(diff_hints.destructive_hint, Some(false));
+    assert_eq!(diff_hints.idempotent_hint, Some(true));
+    assert_eq!(diff_hints.open_world_hint, Some(false));
     let discovered = client.discover(RequestMetaObject::default()).await.unwrap();
     assert_eq!(discovered.ttl_ms, 86_400_000);
     assert_eq!(discovered.cache_scope, CacheScope::Private);
@@ -339,36 +383,31 @@ async fn makes_a_blank_file_as_the_command_line_does() {
 }
 
 #[tokio::test]
-async fn writes_region_images_into_an_output_folder_as_the_command_line_does() {
+async fn diff_stays_read_only_and_refuses_file_output_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_docx(dir.path(), "doc.docx", &two_pages());
     let changed = write_docx(dir.path(), "changed.docx", &two_pages_changed());
     let (file, changed) = (text(&file), text(&changed));
     let client = connect(context(&[]), false).await;
-    let server = dir.path().join("server");
-    let arguments = json!({"before": file, "after": changed, "outdir": text(&server)});
-    let diff = call(&client, "diff", arguments.clone()).await;
-    let line = dir.path().join("line");
-    let expected = command_line(&["diff", file, changed, "--outdir", text(&line)]);
-    assert_eq!(
-        reply(&diff).to_string(),
-        expected.to_string().replace(text(&line), text(&server))
-    );
-    let regions = expected["regions"].as_array().unwrap().len();
-    assert_eq!(names(&server).len(), regions);
-    assert_eq!(names(&server), names(&line));
-    let links = (diff.content.iter()).filter(|block| block.as_resource_link().is_some());
-    assert_eq!(links.count(), regions);
-    assert!(diff.content.iter().all(|block| block.as_image().is_none()));
-    let structured = diff.structured_content.as_ref().unwrap();
-    assert!(structured.get("images").is_none(), "{structured}");
+    let outdir = dir.path().join("server");
 
-    let again = error(&call(&client, "diff", arguments.clone()).await);
-    assert!(again.starts_with("error[output-exists]"), "{again}");
-    let mut overwrite = arguments;
-    overwrite["overwrite"] = json!(true);
-    let overwritten = call(&client, "diff", overwrite).await;
-    assert_eq!(reply(&overwritten), reply(&diff));
+    for (field, extra) in [
+        (
+            "outdir",
+            json!({"before": file, "after": changed, "outdir": text(&outdir)}),
+        ),
+        (
+            "overwrite",
+            json!({"before": file, "after": changed, "overwrite": true}),
+        ),
+    ] {
+        let message = error(&call(&client, "diff", extra).await);
+        assert!(
+            message.contains("unknown field") && message.contains(field),
+            "expected unknown field `{field}`, got: {message}"
+        );
+    }
+    assert!(!outdir.exists(), "diff must not create outdir");
     client.cancel().await.unwrap();
 }
 
@@ -698,7 +737,7 @@ async fn keeps_every_path_in_the_allowed_folders() {
         ),
         (
             "diff",
-            json!({"before": text(&file), "after": text(&file), "outdir": text(dir.path())}),
+            json!({"before": text(&file), "after": text(&outside)}),
         ),
         (
             "edit",
