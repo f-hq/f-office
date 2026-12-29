@@ -609,3 +609,71 @@ fn keeps_display_equation_own_space_before_on_natural_page_overflow() {
         75
     );
 }
+
+fn two_col_midpage_body(col1: &str, col2_before: u32, tail: &str) -> String {
+    let sec1 = r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11910" w:h="16840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:space="720"/></w:sectPr>"#;
+    let sec2 = r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11910" w:h="16840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/><w:cols w:num="2" w:space="720" w:equalWidth="1"/></w:sectPr>"#;
+    format!(
+        "<w:p><w:r><w:t>H</w:t></w:r></w:p><w:p><w:pPr>{sec1}</w:pPr></w:p>{col1}\
+         <w:p><w:pPr><w:spacing w:before=\"{col2_before}\"/>{sec2}</w:pPr>\
+         <w:r><w:br w:type=\"column\"/></w:r><w:r><w:t>B</w:t></w:r></w:p>{tail}{sec1}"
+    )
+}
+
+#[test]
+fn column_break_only_line_after_floating_table_keeps_space_before_and_column_height() {
+    let col1 = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="200"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr>"#,
+        r#"<w:tblpPr w:leftFromText="142" w:rightFromText="142" w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="240"/>"#,
+        r#"<w:tblW w:w="10200" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
+        r#"</w:tblPr><w:tblGrid><w:gridCol w:w="10200"/></w:tblGrid>"#,
+        r#"<w:tr><w:trPr><w:trHeight w:val="3600" w:hRule="exact"/></w:trPr>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="10200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>T</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let body = two_col_midpage_body(col1, 200, "<w:p><w:r><w:t>C</w:t></w:r></w:p>");
+    for mode in [Some(14), Some(15)] {
+        let list = lay_out(&body, NORMAL, mode);
+        let ((p1, _, ay), (p2, _, by), (p3, _, cy)) =
+            (find(&list, 'A'), find(&list, 'B'), find(&list, 'C'));
+        assert_eq!((p1, p2, p3), (0, 0, 0), "mode={mode:?}");
+        // B in column 2 keeps the same w:before=200 as A in column 1.
+        assert_eq!(ay, by, "mode={mode:?}: ay={ay} by={by}");
+        // C sits directly below the 180 pt floating table, not pushed down by a column-break line.
+        assert!(
+            cy < ay + 950,
+            "mode={mode:?}: C pushed past float by col-break line: ay={ay} cy={cy}"
+        );
+    }
+}
+
+#[test]
+fn carried_column_break_space_before_survives_wrap_clearing_in_next_column() {
+    let col1 = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="200"/></w:pPr>"#,
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251658241" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+        r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>254000</wp:posOffset></wp:positionV>"#,
+        r#"<wp:extent cx="6350000" cy="889000"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/>"#,
+        r#"<wp:docPr id="1" name="B1"/><wp:cNvGraphicFramePr/>"#,
+        r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="889000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+        r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r><w:r><w:t>A</w:t></w:r></w:p>"#,
+    );
+    let y0 = find(
+        &lay_out(&two_col_midpage_body(col1, 0, ""), NORMAL, Some(15)),
+        'B',
+    )
+    .2;
+    let y200 = find(
+        &lay_out(&two_col_midpage_body(col1, 200, ""), NORMAL, Some(15)),
+        'B',
+    )
+    .2;
+    // 200 twips = 10 pt = 41.67 dots (41 or 42 dots of 0.24 pt) preserved below the band.
+    assert!(
+        (y200 - y0 - 42).abs() <= 1,
+        "carried w:before=200 must remain below cleared wrap band: y0={y0} y200={y200}"
+    );
+}

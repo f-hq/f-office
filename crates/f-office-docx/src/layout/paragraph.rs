@@ -2299,7 +2299,8 @@ impl Layout<'_> {
     /// text there, and the column that it ends gets none of it. `carries` says whether the
     /// paragraph can do so: with the anchor of a floating drawing before the break, the
     /// space stays above the break's line. Before compatibility mode 15, a line of the body
-    /// that holds only a column break takes no room.
+    /// that holds only a column break takes no room. Returns the space before carried to the
+    /// next line in the new column so wrap clearing there keeps it above the cleared wrap.
     fn line_at_break(
         &mut self,
         line: &Line,
@@ -2311,7 +2312,7 @@ impl Layout<'_> {
             Option<crate::props::EastAsianScript>,
         ),
         place: LinePlace,
-    ) {
+    ) -> Length {
         let only_break = line.holds_only_column_break();
         let leads = only_break && place.index == 0 && !place.last;
         let no_room = only_break
@@ -2344,8 +2345,10 @@ impl Layout<'_> {
                 && at_page_top;
             if !drops {
                 self.y += before;
+                return before;
             }
         }
+        Length::ZERO
     }
 
     fn paragraph(
@@ -2824,7 +2827,7 @@ impl Layout<'_> {
         let carries = !anchors || !anchors_before_column_break(paragraph);
         let placed = self.output.placed.len();
         let run_script = resolved.run.east_asian_script();
-        self.line_at_break(
+        let next_before = self.line_at_break(
             line,
             lines.get(index + 1),
             line_props,
@@ -2838,8 +2841,13 @@ impl Layout<'_> {
             pages.note(paragraph, line, placed.page);
         }
         widows.placed((self.output.pages.len(), self.column_index), index);
-        from.note_line(self.own_space_before);
-        self.start_space_before(Length::ZERO);
+        let noted_before = if next_before > Length::ZERO {
+            Length::ZERO
+        } else {
+            self.own_space_before
+        };
+        from.note_line(noted_before);
+        self.start_space_before(next_before);
         self.held_borders.top = Length::ZERO;
         (top, page, held)
     }
@@ -4082,7 +4090,13 @@ impl Layout<'_> {
         self.pre_wrap_column_end =
             (self.columns.len() > 1).then_some(self.y - self.own_space_before);
         let was = (lines.len(), narrow.get(now.index).copied().flatten());
-        if keeps || self.skips_continuous_end_wrap(paragraph, lines, now.index) {
+        if keeps
+            || self.skips_continuous_end_wrap(paragraph, lines, now.index)
+            || lines.get(now.index).is_some_and(|line| {
+                line.holds_only_column_break()
+                    || line.starts_with_page_break(now.index, now.index + 1 == lines.len())
+            })
+        {
             return false;
         }
         self.align_keep_lines_to_wrap(

@@ -512,8 +512,9 @@ impl Layout<'_> {
 
     /// Moves a line that would run into a band that a drawing keeps free below the bands
     /// ([`Self::band_below`]). The first line of a paragraph keeps the paragraph's own space
-    /// before above it there; an empty line of a header before mode 15 or the empty last line of
-    /// a paragraph ending a section before a continuous section stays.
+    /// before above it there; an empty line of a header before mode 15, the empty last line of a
+    /// paragraph ending a section before a continuous section, a column-break-only line, and a
+    /// leading page-break line stay so they execute their break without clearing wraps first.
     fn below_bands(
         &mut self,
         line: &Line,
@@ -521,9 +522,11 @@ impl Layout<'_> {
         size: &height::LineBox,
         after: Length,
     ) {
-        let stays = (self.empty_lines() == super::EmptyLines::Stay
+        let stays = ((self.empty_lines() == super::EmptyLines::Stay
             || self.is_continuous_end_empty_line(place.paragraph, place.last))
-            && line.placed.is_empty();
+            && line.placed.is_empty())
+            || line.holds_only_column_break()
+            || line.starts_with_page_break(place.index, place.last);
         if stays {
             return;
         }
