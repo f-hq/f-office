@@ -115,16 +115,16 @@ use crate::quirks::{
     FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
     FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
     HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
-    LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent,
-    LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple,
-    OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps,
-    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast,
-    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineHeads,
-    RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders,
-    TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
+    LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineDownEnds, LineFitUnit,
+    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders,
+    MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum,
+    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
+    PageBorderGaps, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand,
+    PercentSpanLeast, PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineHeads, RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth,
+    SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StyleRegionBorders, TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -4989,6 +4989,22 @@ pub(in crate::layout) fn row_line_heads<T>(quirks: &Quirks, foot: impl FnOnce() 
         RowLineHeads::JointFoot => None,
         // quirk: RowLineHeads::ContentTop (src/quirks.rs)
         RowLineHeads::ContentTop => Some(foot()),
+    }
+}
+
+/// Where each line down of a table's row that is not the last on its page ends at the row's
+/// end: at `row_line`, the dot of the next row's top line with the twips rest of the row's end,
+/// where the target ends it there (`LineDownEnds::RowLineDot`); else at `nearest`, the dot
+/// nearest the row's end, a half down the page.
+pub(in crate::layout) fn line_down_end<T>(
+    quirks: &Quirks,
+    row_line: impl FnOnce() -> T,
+    nearest: impl FnOnce() -> T,
+) -> T {
+    match quirks.line_down_ends {
+        LineDownEnds::Snapped => nearest(),
+        // quirk: LineDownEnds::RowLineDot (src/quirks.rs)
+        LineDownEnds::RowLineDot => row_line(),
     }
 }
 

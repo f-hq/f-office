@@ -1,11 +1,13 @@
 //! The dots of a row's top lines. Each line of a row's top border takes the dot of its own top
 //! as a line's top takes it there, with the twips rest of the row's top: at the body's top on
 //! its page and below it, where the rest decides a top on half a dot; without a rest, at the
-//! page's top the dot of `TopHalves` and lower the nearest dot. The line that ends a table's
-//! part on a page above a row that goes to the next page takes the rest of that row's top too.
-//! The line below each part of a row that splits takes the rest at the part's end, and the
-//! rows below the row's last part carry the rest there. The cells of a row that splits carry
-//! the rests of the row's top, as the cells of a row that does not split do.
+//! page's top the dot of `TopHalves` and lower the nearest dot. The lines down of the row above
+//! end at the dot where its top line starts, where the target ends them there, and at a
+//! page's foot run on to the top of the line that closes the table's part there. The line that
+//! ends a table's part on a page above a row that goes to the next page takes the rest of that
+//! row's top too. The line below each part of a row that splits takes the rest at the part's
+//! end, and the rows below the row's last part carry the rest there. The cells of a row that
+//! splits carry the rests of the row's top, as the cells of a row that does not split do.
 
 use f_office_paint::Item;
 use f_office_units::Length;
@@ -140,6 +142,148 @@ fn starts_a_lower_rows_top_line_at_the_dot_of_its_twips_rest() {
         }
     }
     assert!(rested);
+}
+
+#[test]
+fn ends_a_rows_lines_down_at_the_dot_of_the_next_rows_top_line() {
+    // Below a first row of exactly 240 twips, the second row's top lies exactly half a dot past
+    // a whole dot at the top margin of 1,134 twips, which whole 1/4096 pt enter 0.2 of a part
+    // short, so the line across at its top starts at the dot above. On a target that ends a
+    // row's lines down where the next row's top line starts (`LineDownEnds::RowLineDot`), the
+    // first row's three lines down end at that dot; else at the nearest dot, a half down, one
+    // dot inside the line across.
+    use crate::quirks::LineDownEnds;
+    let side =
+        |tag: &str| format!(r#"<w:{tag} w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#);
+    let borders = format!(
+        "<w:tblBorders>{}{}{}{}{}</w:tblBorders>",
+        side("left"),
+        side("bottom"),
+        side("right"),
+        side("insideH"),
+        side("insideV"),
+    );
+    let row = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
+    let body = table(
+        &borders,
+        &[2000, 2000],
+        &[(row, &[&p("a"), &p("b")]), (row, &[&p("c"), &p("d")])],
+    ) + r#"<w:sectPr><w:pgMar w:top="1134"/></w:sectPr>"#;
+    let word = crate::profile::testing::Machine::Word.profile().unwrap();
+    let device = word.device();
+    let second = Length::from_twips(1134 + 240).unwrap();
+    let line_top = device.snap(second) - device.dots(1);
+    let ends = |variant: LineDownEnds| {
+        let profile = word.with_variant(variant);
+        let list = pass_with(
+            &body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, profile.quirks()),
+        )
+        .list;
+        // Each rectangle's top, width and height.
+        let rects: Vec<(Length, Length, Length)> = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => Some((r.y, r.width, r.height)),
+                _ => None,
+            })
+            .collect();
+        let across: Vec<Length> = rects
+            .iter()
+            .filter(|&&(y, width, height)| width > height && y < second + device.dots(2))
+            .map(|&(y, ..)| y)
+            .collect();
+        assert!(
+            !across.is_empty() && across.iter().all(|&y| y == line_top),
+            "{across:?}"
+        );
+        let mut down: Vec<Length> = rects
+            .iter()
+            .filter(|&&(y, width, height)| height > width && y < line_top)
+            .map(|&(y, _, height)| y + height)
+            .collect();
+        assert_eq!(down.len(), 3, "{down:?}");
+        down.sort();
+        down.dedup();
+        down
+    };
+    assert_eq!(ends(LineDownEnds::RowLineDot), [line_top]);
+    assert_eq!(ends(LineDownEnds::Snapped), [device.snap(second)]);
+}
+
+#[test]
+fn runs_a_rows_lines_down_on_to_the_line_at_the_page_foot() {
+    // The first row of exactly 240 twips ends exactly half a dot past a whole dot below a top
+    // margin of 1,134 twips, with a rest that takes the dot above, and the second row does not
+    // fit below it, so the first row ends the page. The line that closes the table's part
+    // there lies at the dot below, which it takes from its own bottom edge, and each of the
+    // first row's three lines down runs on to its top, wherever the target ends a row's lines
+    // down at a row end.
+    use crate::quirks::LineDownEnds;
+    let side =
+        |tag: &str| format!(r#"<w:{tag} w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#);
+    let borders = format!(
+        "<w:tblBorders>{}{}{}{}{}</w:tblBorders>",
+        side("left"),
+        side("bottom"),
+        side("right"),
+        side("insideH"),
+        side("insideV"),
+    );
+    let first = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
+    let second = r#"<w:cantSplit/><w:trHeight w:val="13100" w:hRule="exact"/>"#;
+    let body = table(
+        &borders,
+        &[2000, 2000],
+        &[(first, &[&p("a"), &p("b")]), (second, &[&p("c"), &p("d")])],
+    ) + r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#;
+    let word = crate::profile::testing::Machine::Word.profile().unwrap();
+    let device = word.device();
+    let end = Length::from_twips(1134 + 240).unwrap();
+    let foot = device.snap(end);
+    for variant in [LineDownEnds::RowLineDot, LineDownEnds::Snapped] {
+        let profile = word.with_variant(variant);
+        let list = pass_with(
+            &body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, profile.quirks()),
+        )
+        .list;
+        assert_eq!(list.pages().len(), 2, "{variant:?}");
+        // Each rectangle's top, width and height on the first page.
+        let rects: Vec<(Length, Length, Length)> = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => Some((r.y, r.width, r.height)),
+                _ => None,
+            })
+            .collect();
+        let across: Vec<Length> = rects
+            .iter()
+            .filter(|&&(y, width, height)| width > height && y > end - device.dots(4))
+            .map(|&(y, ..)| y)
+            .collect();
+        assert!(
+            !across.is_empty() && across.iter().all(|&y| y == foot),
+            "{variant:?} {across:?}"
+        );
+        let mut down: Vec<Length> = rects
+            .iter()
+            .filter(|&&(y, width, height)| height > width && y < foot)
+            .map(|&(y, _, height)| y + height)
+            .collect();
+        assert_eq!(down.len(), 3, "{variant:?} {down:?}");
+        down.sort();
+        down.dedup();
+        assert_eq!(down, [foot], "{variant:?}");
+    }
 }
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.

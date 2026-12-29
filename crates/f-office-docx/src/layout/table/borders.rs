@@ -635,7 +635,6 @@ impl Layout<'_> {
         ctx: RowBorderContext,
     ) {
         let b = &slot.borders;
-        let device = self.device;
         let owned = decisions::owned_junction_squares(&self.context.quirks);
         let default_top = match b.top {
             Some(border) if has_shadow_or_space(border) => {
@@ -643,11 +642,7 @@ impl Layout<'_> {
             }
             _ => self.top_line_dot(top, Length::ZERO),
         };
-        let default_end = match b.bottom.filter(|_| last) {
-            Some(border) if has_shadow_or_space(border) => self.bottom_band_top(border, bottom),
-            Some(border) => self.bottom_end(border, bottom),
-            None => device.snap(bottom),
-        };
+        let default_end = self.cell_line_down_end(b.bottom, (bottom, last));
         for (border, side, is_outer) in [
             (b.left, CellSide::Left, ctx.outer_left),
             (b.right, CellSide::Right, ctx.outer_right),
@@ -668,6 +663,24 @@ impl Layout<'_> {
             if is_outer {
                 self.side_space_corners(slot, (border, side), (top, bottom, last), (line_top, end));
             }
+        }
+    }
+
+    /// Where the lines down of a cell end at the row's end `bottom` when no shadow or space of
+    /// their own moves them: in the table's last row (`last`), where the cell's bottom border
+    /// `bottom_border` sets them (at the top of its band for a border with a shadow or a space,
+    /// else at the border's own end), or at the dot nearest `bottom` without one; in any other
+    /// row, where [`Self::line_down_end`] ends them.
+    fn cell_line_down_end(
+        &self,
+        bottom_border: Option<Border>,
+        (bottom, last): (Length, bool),
+    ) -> Length {
+        match bottom_border.filter(|_| last) {
+            Some(border) if has_shadow_or_space(border) => self.bottom_band_top(border, bottom),
+            Some(border) => self.bottom_end(border, bottom),
+            None if last => self.device.snap(bottom),
+            None => self.line_down_end(bottom),
         }
     }
 
@@ -852,11 +865,7 @@ impl Layout<'_> {
     /// line of all its parts, and its lines lie in it one after the other.
     pub(super) fn bottom_parts(&self, border: Border, y: Length) -> Vec<LinePart> {
         let device = self.device;
-        let rest = self
-            .table_twips
-            .row_end
-            .filter(|end| end.at == y)
-            .map(|end| end.twips);
+        let rest = self.row_end_twips_rest(y);
         let plain = self.table_twips.closing == Some(y);
         if has_shadow_or_space(border) {
             let parts = device
@@ -909,6 +918,35 @@ impl Layout<'_> {
     fn top_line_dot(&self, top: RowTop, offset: Length) -> Length {
         let box_top = self.box_top((top.at, SpaceBefore::Absent));
         row_line_dot(&self.device, top.at + offset, top.rest, box_top)
+    }
+
+    /// The twips rest at `at` where the row being drawn ends there and the rows carry one.
+    fn row_end_twips_rest(&self, at: Length) -> Option<i64> {
+        self.table_twips
+            .row_end
+            .filter(|end| end.at == at)
+            .map(|end| end.twips)
+    }
+
+    /// Where the lines down of a row that is not the table's last end at the row's end
+    /// `bottom`: at the dot of the next row's top line, the dot that a line's top takes at
+    /// `bottom` with the twips rest there, so that an end exactly half a dot past a whole dot
+    /// takes the dot on the side of that rest, where the target ends them there
+    /// ([`decisions::line_down_end`]); else at the dot nearest `bottom`, a half down the page.
+    /// Where the row ends its page, the line at the page's foot runs them on to its top
+    /// ([`Self::foot_line_ends`]).
+    fn line_down_end(&self, bottom: Length) -> Length {
+        decisions::line_down_end(
+            &self.context.quirks,
+            || {
+                let next = RowTop {
+                    at: bottom,
+                    rest: self.row_end_twips_rest(bottom),
+                };
+                self.top_line_dot(next, Length::ZERO)
+            },
+            || self.device.snap(bottom),
+        )
     }
 
     /// The lines of a row's top border `border` below `top` on the device: each starts at the
@@ -2537,12 +2575,10 @@ impl Layout<'_> {
         (x0, x1): (Length, Length),
         y: Length,
     ) -> Vec<Rect> {
-        let rest = self
-            .table_twips
-            .row_end
-            .filter(|end| end.at == y)
-            .map(|end| end.twips);
-        let seam = RowTop { at: y, rest };
+        let seam = RowTop {
+            at: y,
+            rest: self.row_end_twips_rest(y),
+        };
         let (left, length) = (self.device.snap(x0), self.device.snap(x1 - x0));
         self.top_parts(border, seam)
             .into_iter()
@@ -2607,7 +2643,8 @@ impl Layout<'_> {
     /// Draws each vertical line of `slot`'s cell on from `y`, the bottom of a page's last row
     /// where the line ends, to the end of the cell's bottom border below `y`
     /// ([`Self::bottom_end`]), where the cell draws one. Where that border starts below `y`,
-    /// the line that the row drew runs on to the border's top in one piece
+    /// the line that the row drew, which ends where the row's lines down end
+    /// ([`Self::line_down_end`]), runs on to the border's top in one piece
     /// ([`Self::run_on_to`]), and its end starts there. Adds to `above` the left edge and top
     /// of each end that a line of the row runs on into.
     fn foot_line_ends(&mut self, slot: &Slot, y: Length, above: &mut Vec<Point>) {
@@ -2615,6 +2652,7 @@ impl Layout<'_> {
             return;
         };
         let start = self.device.snap(y);
+        let drawn = self.line_down_end(y);
         let top = (self.bottom_parts(bottom, y).first())
             .map_or(start, |part| part.start)
             .max(start);
@@ -2626,7 +2664,7 @@ impl Layout<'_> {
             let Some(border) = border else { continue };
             let number = self.items.len();
             for (&line, color) in slot.sides.parts(side).iter().zip(border.line_colors()) {
-                let found = self.run_on_to(border, color, line, (start, top));
+                let found = self.run_on_to(border, color, line, (drawn, top));
                 let at = Point {
                     x: line.start,
                     y: found.unwrap_or(start),
@@ -2642,7 +2680,7 @@ impl Layout<'_> {
         }
     }
 
-    /// Lengthens the vertical line of `border` at `line` that ends at `start`, the last one
+    /// Lengthens the vertical line of `border` at `line` that ends at `drawn`, the last one
     /// drawn, down to `top`, so that it runs on in one piece to the top of the line at a
     /// page's foot. Gives where the line now ends, `top`, also when another cell that shares
     /// it lengthened it, or `None` where the line is drawn with dashes or where no such line
@@ -2652,7 +2690,7 @@ impl Layout<'_> {
         border: Border,
         color: Rgb,
         line: LinePart,
-        (start, top): (Length, Length),
+        (drawn, top): (Length, Length),
     ) -> Option<Length> {
         if decisions::table_dash(&self.context.quirks, border.dash).is_some() {
             return None;
@@ -2661,7 +2699,7 @@ impl Layout<'_> {
             .filter_map(|(at, item)| match item {
                 Item::Rect(r)
                     if (r.x, r.width, r.color) == (line.start, line.thick, color)
-                        && [start, top].contains(&(r.y + r.height)) =>
+                        && [drawn, top].contains(&(r.y + r.height)) =>
                 {
                     Some((at, r.y + r.height))
                 }

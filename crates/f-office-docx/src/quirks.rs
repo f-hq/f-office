@@ -10609,6 +10609,27 @@ pub enum RowLineHeads {
 }
 quirk!(RowLineHeads: JointFoot, ContentTop);
 
+/// Where each line down of a table's row ends at the row's end when the row is not the last on
+/// its page, where the next row's top line, or the next row's line down, starts
+/// (`layout/table/borders.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineDownEnds {
+    /// The line down ends at the dot nearest the row's end, a half down the page, whatever the
+    /// twips rest there.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Snapped,
+    /// The line down ends at the dot of the next row's top line: the dot that a line's top takes
+    /// at the row's end with the twips rest there, so that an end exactly half a dot past a whole
+    /// dot takes the dot on the side of that rest, as the line across does.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RowLineDot,
+}
+quirk!(LineDownEnds: Snapped, RowLineDot);
+
 /// Which of two lines a table draws where two cells meet, each cell giving the line a side of
 /// its own, of a region of the table's style or of the table's inside line
 /// (`layout/table.rs`).
@@ -12031,6 +12052,8 @@ pub struct Quirks {
     pub(crate) table_junction_squares: TableJunctionSquares,
     /// See [`RowLineHeads`].
     pub(crate) row_line_heads: RowLineHeads,
+    /// See [`LineDownEnds`].
+    pub(crate) line_down_ends: LineDownEnds,
     /// See [`CellLineConflicts`].
     pub(crate) cell_line_conflicts: CellLineConflicts,
     /// See [`EndnoteSeparatorKeep`].
@@ -12693,6 +12716,7 @@ pub const NAMES: &[&str] = &[
     DashedTableJoints::NAME,
     TableJunctionSquares::NAME,
     RowLineHeads::NAME,
+    LineDownEnds::NAME,
     CellLineConflicts::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
@@ -13258,6 +13282,7 @@ impl Quirks {
             dashed_table_joints: one(variant)?,
             table_junction_squares: one(variant)?,
             row_line_heads: one(variant)?,
+            line_down_ends: one(variant)?,
             cell_line_conflicts: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
@@ -13791,6 +13816,7 @@ impl Quirks {
             |quirks| chosen(quirks.dashed_table_joints),
             |quirks| chosen(quirks.table_junction_squares),
             |quirks| chosen(quirks.row_line_heads),
+            |quirks| chosen(quirks.line_down_ends),
             |quirks| chosen(quirks.cell_line_conflicts),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),

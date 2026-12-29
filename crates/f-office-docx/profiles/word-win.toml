@@ -2623,6 +2623,11 @@ value = "Owned"
 [quirks.RowLineHeads]
 value = "ContentTop"
 
+# Each line down of a row that is not the last on its page ends at the dot where the next row's
+# top line starts, which an end exactly half a dot past a whole dot takes by the twips rest there.
+[quirks.LineDownEnds]
+value = "RowLineDot"
+
 # Where two cells meet, the heavier line, its width times its style's number; of one weight the
 # later style, and of one style the darker color.
 [quirks.CellLineConflicts]
