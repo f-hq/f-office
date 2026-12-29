@@ -1447,7 +1447,14 @@ impl Layout<'_> {
             super::end_mark_blank(line, self.mark_sides()),
             origin.x + line.fit_width() - end,
         );
-        Some((index, TrailingEnd::EastAsianEnd(end_dot + hang)))
+        let check_short = origin.gap_extra.width > Length::ZERO;
+        Some((
+            index,
+            TrailingEnd::EastAsianEnd {
+                end_dot: end_dot + hang,
+                check_short,
+            },
+        ))
     }
 
     /// How much of the final glyph's advance hangs past the line's room on a justified East Asian
@@ -4049,9 +4056,16 @@ impl Steps {
         match (end, self.next_step(glyph)) {
             (TrailingEnd::Space(space), Step::Glyph) => Some(LastGlyph::AfterGlyph(space)),
             (TrailingEnd::Space(space), Step::Stretched) => Some(LastGlyph::AfterStretched(space)),
-            (TrailingEnd::EastAsianEnd(end_dot), Step::Glyph) => {
-                Some(LastGlyph::EastAsianEnd(end_dot))
-            }
+            (
+                TrailingEnd::EastAsianEnd {
+                    end_dot,
+                    check_short,
+                },
+                Step::Glyph,
+            ) => Some(LastGlyph::EastAsianEnd {
+                end_dot,
+                check_short,
+            }),
             _ => None,
         }
     }
@@ -5228,8 +5242,10 @@ enum LastGlyph {
     AfterStretched(TrailingSpace),
     /// No stretched spaces on an East Asian justified line: the line's right edge dot moves the
     /// glyph left by one dot when its segment-counted exact right edge exceeds it by more than
-    /// the edge-check limit (`AlignedEnds::OnDots`).
-    EastAsianEnd(Length),
+    /// the edge-check limit, or (when `check_short`, i.e. stretched gaps rather than compressed
+    /// punctuation alone) right by one dot when it falls short of it by more than the edge-check
+    /// limit (`AlignedEnds::OnDots`).
+    EastAsianEnd { end_dot: Length, check_short: bool },
 }
 
 /// How the last visible glyph of a filled justified line is adjusted at the line's right edge.
@@ -5237,8 +5253,9 @@ enum LastGlyph {
 enum TrailingEnd {
     /// A drawn space follows the last visible glyph on a line with stretched spaces.
     Space(TrailingSpace),
-    /// No stretched spaces on an East Asian justified line; holds the snapped right edge dot.
-    EastAsianEnd(Length),
+    /// No stretched spaces on an East Asian justified line; holds the snapped right edge dot and
+    /// whether the short (`< -limit`) rightward shift applies.
+    EastAsianEnd { end_dot: Length, check_short: bool },
 }
 
 /// A space after the last visible glyph of a filled justified line: its exact place, which is
@@ -6783,26 +6800,35 @@ impl EdgeGlyphs {
         (x, advance): (Length, Length),
     ) -> Length {
         match last {
-            Some(LastGlyph::EastAsianEnd(end_dot)) => {
-                self.east_asian_end_move(device, numbers.1, end_dot, (x, advance))
-            }
+            Some(LastGlyph::EastAsianEnd {
+                end_dot,
+                check_short,
+            }) => self.east_asian_end_move(device, numbers.1, end_dot, check_short, (x, advance)),
             other => self.end_move(device, numbers, other),
         }
     }
 
     /// Moves the last visible glyph of a filled justified East Asian line without stretched
     /// spaces one dot left when its segment-counted exact right edge lies more than `limit`
-    /// past the line's snapped right edge `end_dot`.
+    /// past the line's snapped right edge `end_dot`, or (when `check_short`) one dot right when
+    /// it lies more than `limit` short of `end_dot`. Compressed-punctuation lines without
+    /// stretched gaps pass `check_short = false` because `east_asian_end_hang` ignores
+    /// `mark_shrink` and can inflate `end_dot` by up to a full advance.
     fn east_asian_end_move(
         &self,
         device: &Device,
         limit: Length,
         end_dot: Length,
+        check_short: bool,
         (x, advance): (Length, Length),
     ) -> Length {
         let (exact_end, per) = self.edge.counted_right_edge(device, x, advance);
-        if exact_end - i128::from(end_dot.units()) * per > i128::from(limit.units()) * per {
+        let edge = exact_end - i128::from(end_dot.units()) * per;
+        let limit = i128::from(limit.units()) * per;
+        if edge > limit {
             -device.dots(1)
+        } else if check_short && edge < -limit {
+            device.dots(1)
         } else {
             Length::ZERO
         }
@@ -6822,7 +6848,7 @@ impl EdgeGlyphs {
         let (space, after_stretched) = match last {
             Some(LastGlyph::AfterGlyph(space)) => (space, false),
             Some(LastGlyph::AfterStretched(space)) => (space, true),
-            Some(LastGlyph::EastAsianEnd(_)) | None => return Length::ZERO,
+            Some(LastGlyph::EastAsianEnd { .. }) | None => return Length::ZERO,
         };
         let at = || {
             let mut ahead = self.edge;
@@ -8012,19 +8038,30 @@ mod tests {
         let counted_units = i64::try_from((exact_end + per - 1).div_euclid(per)).unwrap();
         let end_at_limit = Length::from_units(counted_units) - limit;
         assert_eq!(
-            glyphs.east_asian_end_move(&device, limit, end_at_limit, (x0, advance)),
+            glyphs.east_asian_end_move(&device, limit, end_at_limit, true, (x0, advance)),
             Length::ZERO
         );
         // Strictly past end_dot + limit: shifts one dot left.
         let end_past = end_at_limit - Length::from_units(1);
         assert_eq!(
-            glyphs.east_asian_end_move(&device, limit, end_past, (x0, advance)),
+            glyphs.east_asian_end_move(&device, limit, end_past, true, (x0, advance)),
             -dot
         );
-        // Far short of end_dot - limit: never shifts right.
-        let end_far_right = Length::from_units(counted_units) + limit + dot;
+        // At exact_end - end_dot == -limit: stays 0; strictly short of end_dot - limit: shifts one
+        // dot right when check_short is true, and stays 0 on compressed lines without gap_extra.
+        let short_floor = i64::try_from(exact_end.div_euclid(per)).unwrap();
+        let end_at_short_limit = Length::from_units(short_floor) + limit;
         assert_eq!(
-            glyphs.east_asian_end_move(&device, limit, end_far_right, (x0, advance)),
+            glyphs.east_asian_end_move(&device, limit, end_at_short_limit, true, (x0, advance)),
+            Length::ZERO
+        );
+        let end_short = end_at_short_limit + Length::from_units(1);
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_short, true, (x0, advance)),
+            dot
+        );
+        assert_eq!(
+            glyphs.east_asian_end_move(&device, limit, end_short, false, (x0, advance)),
             Length::ZERO
         );
         // Device without AlignedEnds::OnDots does not report aligns_on_dots().
