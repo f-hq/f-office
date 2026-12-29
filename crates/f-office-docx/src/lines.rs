@@ -629,14 +629,20 @@ impl Line {
                 .all(|placed| matches!(placed.piece, Piece::Strut(_)))
     }
 
+    /// Whether the line holds no visible pieces and ends at a page or column break.
+    #[must_use]
+    pub fn holds_only_page_or_column_break(&self) -> bool {
+        self.holds_only_page_break() || self.holds_only_column_break()
+    }
+
     /// The index of the first line of a paragraph broken into `lines`: 0, or, when the
-    /// paragraph holds more than page breaks, the count of the leading page breaks that
-    /// `breaks` puts before its first line: the first of them or all of them.
+    /// paragraph holds more than page or column breaks, the count of the leading page or
+    /// column breaks that `breaks` puts before its first line: the first of them or all of them.
     #[must_use]
     pub fn first_index(lines: &[Self], breaks: LeadingBreaks) -> usize {
         let leading = lines
             .iter()
-            .take_while(|line| line.holds_only_page_break())
+            .take_while(|line| line.holds_only_page_or_column_break())
             .count();
         if leading == lines.len() {
             return 0;
@@ -2556,7 +2562,7 @@ fn break_pieces_once(
         line_em: Length::ZERO,
         hyphen_lines: 0,
         ends_at_point: false,
-        all_leading_page_breaks: true,
+        all_leading_breaks: true,
         non_space_end,
         implicit_decimal: ImplicitDecimal::Pending,
         active_border: None,
@@ -2706,8 +2712,8 @@ struct Breaker<'a> {
     hyphen_lines: usize,
     /// Whether the line ends at an automatic hyphenation point.
     ends_at_point: bool,
-    /// Whether every finished line in `self.lines` so far holds only a page break.
-    all_leading_page_breaks: bool,
+    /// Whether every finished line in `self.lines` so far holds only a page or column break.
+    all_leading_breaks: bool,
     /// Exclusive index of the last piece in the paragraph that is not a trailing space.
     non_space_end: usize,
     /// Per-line state of a table cell's implicit decimal tab stop.
@@ -3156,7 +3162,7 @@ impl Breaker<'_> {
             (Length::ZERO, Length::ZERO)
         };
         line.operator_break_extra = self.leading_operator_extra + end_extra;
-        self.all_leading_page_breaks &= line.holds_only_page_break();
+        self.all_leading_breaks &= line.holds_only_page_or_column_break();
         self.lines.push(line);
         if let Some(sources) = placed_sources {
             self.finished_placed_sources.push(sources);
@@ -3487,7 +3493,7 @@ impl Breaker<'_> {
     }
 
     /// Whether the line that the breaker fills is the paragraph's first: the first line of all,
-    /// or, where the frame starts the first line after leading page breaks
+    /// or, where the frame starts the first line after leading page or column breaks
     /// ([`LineBreaking::leading_breaks`]), the line after the first of them or after all of
     /// them.
     fn on_first_line(&self) -> bool {
@@ -3496,7 +3502,7 @@ impl Breaker<'_> {
             .breaking
             .leading_breaks
             .before_first_line(self.lines.len());
-        self.lines.len() == before && self.all_leading_page_breaks
+        self.lines.len() == before && self.all_leading_breaks
     }
 
     /// Whether `absolute` is sitting right at the cell's implicit decimal stop before any
@@ -8808,6 +8814,44 @@ mod tests {
             let lines = break_lines(&only, &narrow_first(leading));
             assert_eq!(Line::first_index(&lines, leading), 0);
         }
+    }
+
+    #[test]
+    fn starts_the_first_line_after_leading_column_breaks() {
+        let (none, first, all) = (
+            LeadingBreaks::None,
+            LeadingBreaks::First,
+            LeadingBreaks::All,
+        );
+        let strut = Piece::Strut(FaceIndex::nth(0));
+        let col = Piece::ColumnBreak;
+        let page = Piece::PageBreak;
+        let cases: &[(&[Piece], LeadingBreaks, (usize, usize))] = &[
+            (&[col], none, (2, 0)),
+            (&[col], first, (3, 1)),
+            (&[col], all, (3, 1)),
+            (&[strut, col], first, (3, 1)),
+            (&[strut, col], all, (3, 1)),
+            (&[col, col], none, (3, 0)),
+            (&[col, col], first, (3, 1)),
+            (&[col, col], all, (4, 2)),
+            (&[strut, col, page], all, (4, 2)),
+            (&[page, strut, col], all, (4, 2)),
+        ];
+        for (lead, leading, expected) in cases {
+            let mut pieces = lead.to_vec();
+            pieces.extend(glyphs("aaaa bbbb"));
+            let lines = break_lines(&pieces, &narrow_first(*leading));
+            let found = (lines.len(), Line::first_index(&lines, *leading));
+            assert_eq!(found, *expected, "{lead:?}, {leading:?}");
+        }
+        // A column break after text keeps the first line at the start.
+        let mut after_text = glyphs("c");
+        after_text.push(col);
+        after_text.extend(glyphs("aaaa bbbb"));
+        let lines = break_lines(&after_text, &narrow_first(all));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(Line::first_index(&lines, all), 0);
     }
 
     #[test]

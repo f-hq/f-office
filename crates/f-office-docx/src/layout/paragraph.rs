@@ -409,7 +409,7 @@ impl Layout<'_> {
     }
 
     /// Whether the first content that shows in the runs of a paragraph that are not hidden is
-    /// a page break, and more content shows after it.
+    /// a page or column break, and more content shows after it.
     fn leads_with_page_break(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
         let mut shown = paragraph
             .runs
@@ -417,7 +417,10 @@ impl Layout<'_> {
             .filter(|run| !self.run_hidden(run, resolved))
             .flat_map(|run| &run.content)
             .filter(|content| !shows_nothing(content, false));
-        matches!(shown.next(), Some(Content::PageBreak)) && shown.next().is_some()
+        matches!(
+            shown.next(),
+            Some(Content::PageBreak | Content::ColumnBreak)
+        ) && shown.next().is_some()
     }
 
     /// The border keys of the paragraphs next to the paragraph at `index` that make its border
@@ -2866,21 +2869,23 @@ impl Layout<'_> {
         self.page_after_end(paragraph, resolved, lines);
     }
 
-    /// The box after the leading page break of the paragraph of `lines` with `props` in the
-    /// border group `group`, where the target starts the box of a paragraph of the body there
-    /// ([`super::decisions::box_after_leading_break`]) and the paragraph's first line holds a
-    /// page break alone and lines follow it. The box starts a group of its own: it has its top
-    /// line above the paragraph's first line, after the leading page breaks that `breaks` puts
-    /// before it, when the paragraph has that line and it comes after the first break.
+    /// The box after the leading page or column break of the paragraph of `lines` with `props`
+    /// in the border group `group`, where the target starts the box of a paragraph of the body
+    /// there ([`super::decisions::box_after_leading_break`]) and the paragraph's first line holds
+    /// a page or column break alone and lines follow it. The box starts a group of its own: it has
+    /// its top line above the paragraph's first line, after the leading page or column breaks that
+    /// `breaks` puts before it, when the paragraph has that line and it comes after the first
+    /// break.
     fn box_after_break(
         &self,
         lines: &[Line],
         (props, group): (&ParaProps, &Group),
         breaks: crate::lines::LeadingBreaks,
     ) -> Option<BoxAfterBreak> {
-        let leads = lines
-            .first()
-            .is_some_and(|line| line.starts_with_page_break(0, lines.len() == 1));
+        let leads = lines.len() > 1
+            && lines
+                .first()
+                .is_some_and(Line::holds_only_page_or_column_break);
         let applies = leads
             && self.run_on.is_none()
             && self.column.cell.is_none()
@@ -2889,7 +2894,7 @@ impl Layout<'_> {
         applies.then(|| {
             let leading = lines
                 .iter()
-                .take_while(|line| line.holds_only_page_break())
+                .take_while(|line| line.holds_only_page_or_column_break())
                 .count();
             let own = Group {
                 previous: None,

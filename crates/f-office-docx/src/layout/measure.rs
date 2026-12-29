@@ -5729,47 +5729,72 @@ fn legacy_gap(width: Length) -> Piece {
 }
 
 /// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
-/// vanished text run) before its first page break.
+/// vanished text run) before its first page or column break.
 fn paragraph_starts_with_hidden(paragraph: &Paragraph) -> bool {
     paragraph
         .runs
         .iter()
         .flat_map(|run| &run.content)
         .find_map(|content| match content {
-            Content::PageBreak => Some(false),
+            Content::PageBreak | Content::ColumnBreak => Some(false),
             content if !super::paragraph::shows_nothing(content, false) => Some(true),
             _ => None,
         })
         .unwrap_or(false)
 }
 
-/// Moves the list label, the first `label` of a paragraph's `pieces`, after the page breaks
-/// that start the paragraph's own pieces and that `breaks` puts before its first line, when
-/// something other than page breaks follows them: the label goes on the paragraph's first line.
-/// When the paragraph holds only page breaks (and no hidden content precedes the first break),
-/// the label is dropped while the list counter keeps its step.
+/// Scans the leading page and column breaks in `tail` (where a column break may be preceded by
+/// sizing `Piece::Strut`s). Returns `(count, first_span, total_span, has_column)`.
+fn leading_break_span(tail: &[Piece]) -> (usize, usize, usize, bool) {
+    let (mut count, mut first_span, mut pos, mut has_column) = (0, 0, 0, false);
+    while pos < tail.len() {
+        let next = if matches!(tail.get(pos), Some(Piece::PageBreak)) {
+            Some((pos + 1, false))
+        } else {
+            let mut end = pos;
+            while matches!(tail.get(end), Some(Piece::Strut(_))) {
+                end += 1;
+            }
+            matches!(tail.get(end), Some(Piece::ColumnBreak)).then_some((end + 1, true))
+        };
+        let Some((end, is_column)) = next else { break };
+        count += 1;
+        if count == 1 {
+            first_span = end;
+        }
+        has_column |= is_column;
+        pos = end;
+    }
+    (count, first_span, pos, has_column)
+}
+
+/// Moves the list label, the first `label` of a paragraph's `pieces`, after the page or column
+/// breaks that start the paragraph's own pieces and that `breaks` puts before its first line:
+/// the label goes on the paragraph's first line. When the paragraph holds only page breaks (no
+/// column break and no hidden content before the first break), the label is dropped while the
+/// list counter keeps its step; a lone column break keeps the label and moves it after the break.
 fn label_after_page_breaks(
     pieces: &mut Vec<Piece>,
     label: usize,
     breaks: LeadingBreaks,
     starts_with_hidden: bool,
 ) {
-    let leading = pieces
-        .get(label..)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|piece| matches!(piece, Piece::PageBreak))
-        .count();
+    let tail = pieces.get(label..).unwrap_or_default();
+    let (leading, first_span, total_span, has_column) = leading_break_span(tail);
     let before = breaks.before_first_line(leading);
     if label == 0 || before == 0 {
         return;
     }
-    if label + leading < pieces.len() {
-        if let Some(lead) = pieces.get_mut(..label + before) {
-            lead.rotate_right(before);
+    let before_span = if before == 1 { first_span } else { total_span };
+    let only_breaks = label + total_span == pieces.len();
+    if only_breaks && !has_column {
+        if !starts_with_hidden {
+            pieces.drain(..label);
         }
-    } else if !starts_with_hidden {
-        pieces.drain(..label);
+    } else if (!only_breaks || !starts_with_hidden)
+        && let Some(lead) = pieces.get_mut(..label + before_span)
+    {
+        lead.rotate_right(before_span);
     }
 }
 
@@ -5841,6 +5866,81 @@ mod tests {
                 moved(only_breaks.clone(), LeadingBreaks::None, false),
                 only_breaks
             );
+        }
+    }
+
+    #[test]
+    fn moves_a_list_label_after_leading_column_breaks_and_keeps_lone_column_break_labels() {
+        use crate::lines::{LeadingBreaks, Piece};
+        use crate::text::{FaceIndex, Glyph};
+        let label = [
+            Piece::Glyph(Glyph::plain(FaceIndex::nth(0), '1')),
+            Piece::Tab(None),
+        ];
+        let text = Piece::Glyph(Glyph::plain(FaceIndex::nth(0), 'a'));
+        let strut = Piece::Strut(FaceIndex::nth(0));
+        let (col, page) = (Piece::ColumnBreak, Piece::PageBreak);
+        let moved = |mut pieces: Vec<Piece>, breaks, starts_with_hidden| {
+            super::label_after_page_breaks(&mut pieces, 2, breaks, starts_with_hidden);
+            pieces
+        };
+        let cases = [
+            // Leading column break (with optional sizing strut) followed by text.
+            (
+                vec![label[0], label[1], strut, col, text],
+                LeadingBreaks::All,
+                false,
+                vec![strut, col, label[0], label[1], text],
+            ),
+            (
+                vec![label[0], label[1], strut, col, text],
+                LeadingBreaks::First,
+                false,
+                vec![strut, col, label[0], label[1], text],
+            ),
+            // Two leading breaks: All moves past both, First moves past only the first.
+            (
+                vec![label[0], label[1], strut, col, page, text],
+                LeadingBreaks::All,
+                false,
+                vec![strut, col, page, label[0], label[1], text],
+            ),
+            (
+                vec![label[0], label[1], strut, col, page, text],
+                LeadingBreaks::First,
+                false,
+                vec![strut, col, label[0], label[1], page, text],
+            ),
+            // Lone column break keeps the label and moves it after the break (not dropped).
+            (
+                vec![label[0], label[1], strut, col],
+                LeadingBreaks::All,
+                false,
+                vec![strut, col, label[0], label[1]],
+            ),
+            (
+                vec![label[0], label[1], strut, col],
+                LeadingBreaks::First,
+                false,
+                vec![strut, col, label[0], label[1]],
+            ),
+            // Hidden content before a lone column break keeps the label before the break.
+            (
+                vec![label[0], label[1], strut, col],
+                LeadingBreaks::All,
+                true,
+                vec![label[0], label[1], strut, col],
+            ),
+            // LeadingBreaks::None leaves the pieces unchanged.
+            (
+                vec![label[0], label[1], strut, col, text],
+                LeadingBreaks::None,
+                false,
+                vec![label[0], label[1], strut, col, text],
+            ),
+        ];
+        for (input, breaks, hidden, expected) in cases {
+            assert_eq!(moved(input, breaks, hidden), expected);
         }
     }
 
