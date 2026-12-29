@@ -4338,17 +4338,19 @@ impl Breaker<'_> {
         true
     }
 
-    /// Under [`ShrinkCap::EachHalf`] (mode 15+) with `compressPunctuation` and
-    /// [`OverflowPunct::Hang`], tests whether `word` ending in a hanging punctuation mark stays
-    /// on the line, and if so returns `Some(stays_inside)`.
+    /// Under [`ShrinkCap::EachHalf`] (mode 15+) with `compressPunctuation` or automatic-space
+    /// shrinking and [`OverflowPunct::Hang`], tests whether `word` ending in a hanging punctuation
+    /// mark stays on the line, and if so returns `Some(stays_inside)`.
     ///
-    /// When the prefix before the mark already fits without punctuation compression, the word
-    /// always stays on the line and hangs. Otherwise the hanging mark contributes its full em to
-    /// the line's compression capacity (`inner_punct_cap + auto_cap + mark_em`) in the unified
-    /// mode-15 elasticity check; if the whole word's overrun fits within that elasticity budget,
-    /// the word stays on the line and remains inside the margin (`true`) whenever its overrun fits
-    /// within the inner-compression capacity (`inner_punct_cap + auto_cap + mark_blank_half`), or
-    /// hangs (`false`) otherwise.
+    /// On an East Asian line with full-width gaps, when the prefix before the mark already fits
+    /// without shrinking any spaces or marks, the word always stays on the line; otherwise the
+    /// hanging mark contributes its full em alongside inner punctuation, automatic-space, and
+    /// plain-space shrink capacity (`inner_punct_cap + auto_cap + space_shrink + mark_em`) in the
+    /// unified mode-15 elasticity check. Once the word stays on the line, it remains inside the
+    /// margin (`true`) whenever its overrun fits within the unscaled physical capacity
+    /// (`inner_punct_cap + auto_cap + space_shrink + mark_blank_half`), or hangs (`false`)
+    /// otherwise. On a line without East Asian full-width gaps, plain-space shrink is tested by
+    /// [`Self::fit_with`].
     fn fits_each_half_hanging(
         &self,
         compression: Compression,
@@ -4362,7 +4364,6 @@ impl Breaker<'_> {
             return None;
         };
         let (prefix_full, _) = widths(rest);
-        let natural_prefix = self.fit_with(prefix_full, full_rounding(rest), Length::ZERO);
         let mark_em = mark
             .punctuation_half
             .full_em(mark.advance - mark.trailing_auto_space);
@@ -4381,30 +4382,55 @@ impl Breaker<'_> {
         let (word_auto, _) = word_auto_space(word, compression.cap, compression.marks);
         let auto_cap = (self.auto_space + word_auto).div_toward_zero(2);
         let inner_punct_cap = inner_halves.total_em.div_toward_zero(2);
-        let inside_cap = inner_punct_cap + auto_cap + mark_blank_half;
-        if natural_prefix.fits() {
-            return Some(self.fit_with(visible, rounding, inside_cap).fits());
-        }
+        let mark_inside_cap = inner_punct_cap + auto_cap + mark_blank_half;
         let stretch = self.stretch();
         let em = if inner_halves.em > Length::ZERO {
             inner_halves.em
         } else {
             self.compression_line_em(word).max(mark_em)
         };
-        let shrink_cap_hang = inner_punct_cap + auto_cap + mark_em;
-        let allowed_hang = if stretch.has_spaces && (stretch.cjk_gaps <= 0 || em <= Length::ZERO) {
-            self.punctuation_over(rest, WordPlace::BeforeHang) + mark_em
+        let no_cjk_gaps = stretch.has_spaces && (stretch.cjk_gaps <= 0 || em <= Length::ZERO);
+        if no_cjk_gaps {
+            if self
+                .fit_with(prefix_full, full_rounding(rest), Length::ZERO)
+                .fits()
+            {
+                return Some(self.fit_with(visible, rounding, mark_inside_cap).fits());
+            }
+            let allowed = self.punctuation_over(rest, WordPlace::BeforeHang) + mark_em;
+            if self.x + self.counted + visible > self.width() + self.room + allowed {
+                return None;
+            }
+            return Some(self.fit_with(visible, rounding, mark_inside_cap).fits());
+        }
+        let space_shrink = if self.frame.thai_keeps_spaces && self.thai != ThaiText::None {
+            Length::ZERO
         } else {
-            compression.each_half_elasticity(
-                shrink_cap_hang,
-                (auto_short, auto_short_count, em),
-                stretch,
+            self.shrink
+        };
+        let inside_cap = mark_inside_cap + space_shrink;
+        let stays_inside = || {
+            ends_within(
+                self.x + self.counted + visible - self.width() - self.room - inside_cap,
+                self.placed_rounding() + rounding - self.width_rounding(),
             )
         };
+        if ends_within(
+            self.x + self.counted + prefix_full - self.width() - self.room,
+            self.placed_rounding() + full_rounding(rest) - self.width_rounding(),
+        ) {
+            return Some(stays_inside());
+        }
+        let shrink_cap_hang = inner_punct_cap + auto_cap + space_shrink + mark_em;
+        let allowed_hang = compression.each_half_elasticity(
+            shrink_cap_hang,
+            (auto_short, auto_short_count, em),
+            stretch,
+        );
         if self.x + self.counted + visible > self.width() + self.room + allowed_hang {
             return None;
         }
-        Some(self.fit_with(visible, rounding, inside_cap).fits())
+        Some(stays_inside())
     }
 
     /// Whether the trailing mark of `word`, which would hang, stays within the line instead: a
@@ -4920,6 +4946,17 @@ impl Breaker<'_> {
         };
         // The letters of a phonetic guide take no gap between them, as in the drawn line.
         let in_guide = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.phonetic_guide != crate::text::PhoneticGuide::Outside);
+        let gap_suppressed = |p: &Placed| {
+            matches!(
+                p.piece,
+                Piece::Glyph(g)
+                    if g.gap_island == crate::text::GapIsland::Suppressed
+                        && g.space != SpaceKind::Balanced
+            )
+        };
+        let marks = self.frame.punctuation.map_or(BlankMarks::All, |c| c.marks);
+        let has_auto =
+            |p: &Placed| matches!(p.piece, Piece::Glyph(g) if compressible_auto_space(&g, marks));
         let letter_gaps = LetterGaps::of(self.frame.kinsoku);
         // The moves that set a guide over its base are no text beside a gap.
         let text: Vec<&Placed> = placed
@@ -4933,11 +4970,14 @@ impl Breaker<'_> {
                         return false;
                     };
                     let one_guide = in_guide(a) && in_guide(b);
+                    let suppressed_non_auto =
+                        !has_auto(a) && (gap_suppressed(a) || gap_suppressed(b));
                     !one_guide
                         && !labeled(a)
                         && !labeled(b)
                         && !bmp_emoji(a)
                         && !bmp_emoji(b)
+                        && !suppressed_non_auto
                         && !stretches(&a.piece)
                         && (full_width(a)
                             || full_width(b)
@@ -12910,6 +12950,81 @@ mod tests {
             24,
             false,
         );
+    }
+
+    #[test]
+    fn mode15_hanging_punctuation_includes_plain_space_shrink_and_unshrunk_prefix() {
+        use crate::kinsoku::Kinsoku;
+        use crate::props::EastAsianScript;
+
+        let mk = |s: &str, suppressed_latin: bool| -> Vec<Piece> {
+            s.chars()
+                .map(|ch| {
+                    let ascii = ch.is_ascii();
+                    let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+                    g.advance = Length::from_units(if ascii { 60 } else { 120 });
+                    if suppressed_latin && ascii {
+                        g.gap_island = crate::text::GapIsland::Suppressed;
+                    }
+                    Piece::Glyph(g)
+                })
+                .collect()
+        };
+        let run = |text: &str, width: i64, marks: super::BlankMarks, suppressed: bool| {
+            let f = Frame {
+                kinsoku: Some(Kinsoku::of(EastAsianScript::Simplified)),
+                overflow_punct: super::OverflowPunct::Hang,
+                shrink: Shrink {
+                    permille: 250,
+                    stretch_permille: 500,
+                    ..Shrink::default()
+                },
+                space_shrink: super::SpaceShrink::BySpacesAndGaps,
+                punctuation: Some(super::Compression {
+                    ratio: 32,
+                    marks,
+                    trailing_trim: super::TrailingTrim::None,
+                    opening_without_half: super::OpeningWithoutHalf::LineStart,
+                    split_start: super::SplitStart::Whole,
+                    compound_symbols: super::CompoundSymbols::All,
+                    lone_mark: super::LoneMarkStart::AfterShrink,
+                    cap: super::ShrinkCap::EachHalf,
+                }),
+                ..frame(width)
+            };
+            let lines = break_lines(&mk(text, suppressed), &f);
+            (lines[0].written(), lines[0].hung)
+        };
+
+        // 22 CJK (2640) + 3 plain spaces of 60 (180, space_cap=90, shrink=45) = 2820 before 乙。 (240).
+        // Under doNotCompress (BlankMarks::None), elasticity = 90 + 21*120/64 = 129.375;
+        // shrink_cap_hang = 45 + 120 = 165.
+        // At width=2925 (room=105, overrun=135): 165 * 105 / 129.375 = 133.9 < 135 -> wraps (prefix
+        // must not bypass elasticity via shrunk space fit). At width=2930 (room=110, overrun=130):
+        // 165 * 110 / 129.375 = 140.3 >= 130 -> hangs 。.
+        let s6 = "甲乙丙 丁戊己，庚辛壬 癸甲乙丙 丁戊己庚辛壬癸甲乙。丙";
+        assert_eq!(run(s6, 2925, super::BlankMarks::None, false), (25, false));
+        assert_eq!(run(s6, 2930, super::BlankMarks::None, false), (27, true));
+
+        // Under compressPunctuation (1 inner comma = 60, trailing 。 blank half = 60):
+        // shrink_cap_hang = 60 + 45 + 120 = 225, inside_cap = 60 + 45 + 60 = 165.
+        // At width=2905 (room=85, overrun=155): 225 * 85 / 129.375 = 147.8 < 155 -> wraps.
+        // At width=2910 (room=90, overrun=150): 225 * 90 / 129.375 = 156.5 >= 150 and
+        // 150 <= inside_cap(165) -> stays inside (hung=false).
+        assert_eq!(run(s6, 2905, super::BlankMarks::All, false), (25, false));
+        assert_eq!(run(s6, 2910, super::BlankMarks::All, false), (27, false));
+
+        // Non-auto GapIsland::Suppressed boundaries (including CJK|suppressed-space) are excluded
+        // from cjk_gaps in elasticity, lowering the denominator from 123.75 to 91.875.
+        // 12 CJK (1440) + 8 'a' (480) + 3 spaces (180, space_cap=90, shrink=45) = 2100 before 乙。 (240).
+        // At width=2192 (room=92, overrun=148, cap=165): unsuppressed 165*92/123.75 = 122.7 < 148
+        // wraps, while suppressed room > 91.875 allows full cap 165 >= 148 and hangs.
+        let mixed = "甲a乙a丙a丁a戊a己a庚a辛a 壬 癸 子甲乙。丙";
+        assert_eq!(
+            run(mixed, 2192, super::BlankMarks::None, false),
+            (23, false)
+        );
+        assert_eq!(run(mixed, 2192, super::BlankMarks::None, true), (25, true));
     }
 
     #[test]
