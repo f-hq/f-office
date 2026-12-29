@@ -438,13 +438,14 @@ impl Layout<'_> {
 
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
     /// target whose edge check counts Word's shares, where the line's `shift` spreads its free
-    /// space with `shares` (and `mark_shrink`): nothing on another target.
+    /// space with `shares` (or over East Asian `gap_extra` inner gaps when the line has no
+    /// stretched spaces): nothing on another target.
     fn counted_shares(
         &self,
         line: &Line,
         place: LinePlace,
         shift: &Shift,
-        shares: (shift::SpaceShares, MarkShrink),
+        (shares, ea): (shift::SpaceShares, EastAsianSteps),
     ) -> Option<CountedShares> {
         // quirk: EdgeShares::ExactFree (src/quirks.rs)
         let mut lost = self.free_rounding(line);
@@ -452,12 +453,17 @@ impl Layout<'_> {
             let (w_lost, w_per) = width_parts_rounding(self.column.width, place.start, place.width);
             lost = f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
         }
-        shift.counted_shares(
-            line,
-            shares,
-            lost,
-            self.settings.mode_rules.share_rounding(),
-        )
+        let rounding = self.settings.mode_rules.share_rounding();
+        shift
+            .counted_shares(line, (shares, ea.mark_shrink), lost, rounding)
+            .or_else(|| {
+                shift.counted_gap_shares(
+                    line,
+                    (ea.gap_extra, ea.mark_shrink, ea.auto_space, ea.end_share),
+                    lost,
+                    rounding,
+                )
+            })
     }
 
     /// The lowest bottom of any `wrapTopAndBottom` band overlapping a line of box `size` at
@@ -1646,7 +1652,7 @@ impl Layout<'_> {
         let last = self.line_aligned_as_last(line, place);
         let ea = self.punctuation_steps(line, props, &shift, place.width - line.fit_width(), last);
         let (shift, shares, narrowing) = self.narrowed_shift(line, props, shift, ea);
-        let counted_shares = self.counted_shares(line, place, &shift, (shares, ea.mark_shrink));
+        let counted_shares = self.counted_shares(line, place, &shift, (shares, ea));
         let origin = &Origin {
             x: left + self.device.first_line_start(from, own) + shift.offset,
             edge: left,

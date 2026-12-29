@@ -5066,11 +5066,23 @@ fn counted_share_excesses(
         return Vec::new();
     };
     let shrinking = origin.space_extra < Length::ZERO;
+    let east_asian_gaps = shares.is_east_asian_gaps();
     let mut adjusted: Vec<(usize, usize)> = line
         .placed
         .iter()
         .enumerate()
-        .filter(|&(index, placed)| order.is_adjusted(&placed.piece, index, shrinking))
+        .filter(|&(index, placed)| {
+            if east_asian_gaps {
+                index + 1 < line.placed.len()
+                    && crate::layout::line::shift::spread_gap_in(
+                        line,
+                        index + 1,
+                        origin.gap_extra.mode,
+                    )
+            } else {
+                order.is_adjusted(&placed.piece, index, shrinking)
+            }
+        })
         .map(|(index, _)| (order.logical_index(index), index))
         .collect();
     adjusted.sort_by_key(|&(logical, _)| logical);
@@ -8593,32 +8605,32 @@ mod tests {
         assert!(lower.abs() <= crate::grid::DOT, "{lower}");
     }
 
+    fn counted_share_test_line(chars: &[char]) -> crate::lines::Line {
+        use crate::lines::{Line, Piece, Placed};
+        use crate::text::FaceIndex;
+        Line {
+            placed: chars
+                .iter()
+                .map(|&ch| Placed {
+                    piece: Piece::Glyph(crate::text::Glyph::plain(FaceIndex::nth(0), ch)),
+                    x: Length::ZERO,
+                    advance: Length::from_units(100),
+                    leader: None,
+                    tab: None,
+                })
+                .collect(),
+            ..Line::default()
+        }
+    }
+
     #[test]
     fn assigns_counted_share_excesses_in_reading_order_for_rtl_lines() {
         use crate::layout::line::Origin;
         use crate::layout::line::shift::{MarkShrink, Shift};
-        use crate::lines::{Line, Piece, Placed};
         use crate::mode::ShareRounding;
-        use crate::text::FaceIndex;
-        let glyph = |ch| Placed {
-            piece: Piece::Glyph(crate::text::Glyph::plain(FaceIndex::nth(0), ch)),
-            x: Length::ZERO,
-            advance: Length::from_units(100),
-            leader: None,
-            tab: None,
-        };
         // Logical order:  [w0(0), ' '(1), w1(2), ' '(3), w2(4)]
         // Visual (RTL):   [w2(4), ' '(3), w1(2), ' '(1), w0(0)]
-        let visual_line = Line {
-            placed: vec![
-                glyph('\u{05D2}'),
-                glyph(' '),
-                glyph('\u{05D1}'),
-                glyph(' '),
-                glyph('\u{05D0}'),
-            ],
-            ..Line::default()
-        };
+        let visual_line = counted_share_test_line(&['\u{05D2}', ' ', '\u{05D1}', ' ', '\u{05D0}']);
         let logical = [4, 3, 2, 1, 0];
         let rtl = [true; 5];
         let levels = [1u8; 5];
@@ -8661,6 +8673,130 @@ mod tests {
         assert_eq!(excesses[0], None);
         assert_eq!(excesses[2], None);
         assert_eq!(excesses[4], None);
+    }
+
+    #[test]
+    fn assigns_counted_share_excesses_to_east_asian_gaps() {
+        use crate::layout::line::Origin;
+        use crate::layout::line::shift::{
+            AutoSpaceSpread, EndMarkShare, GapExtra, GapSpreadMode, MarkShrink, Shift,
+        };
+        use crate::mode::ShareRounding;
+        let line = counted_share_test_line(&['中', '文', '字']);
+        let (logical, rtl, levels) = ([0, 1, 2], [false; 3], [0u8; 3]);
+        let order = super::VisualOrder {
+            rtl: &rtl,
+            levels: &levels,
+            written: 3,
+            logical: &logical,
+            stretched_bounds: (0, Some(2)),
+            end_spaces: 0,
+        };
+        let shift = Shift {
+            offset: Length::ZERO,
+            spread: Length::from_units(129),
+        };
+        for mode in [
+            GapSpreadMode::EastAsian,
+            GapSpreadMode::EastAsianWithSpaces,
+            GapSpreadMode::AllInner,
+            GapSpreadMode::AllInnerWithSpans,
+        ] {
+            let extra = GapExtra {
+                width: Length::from_units(64),
+                mode,
+                ..GapExtra::default()
+            };
+            let counted = shift
+                .counted_gap_shares(
+                    &line,
+                    (
+                        extra,
+                        MarkShrink::None,
+                        AutoSpaceSpread::default(),
+                        EndMarkShare::default(),
+                    ),
+                    (1, 1),
+                    ShareRounding::RemainderFirst,
+                )
+                .expect("expected counted gap shares");
+            assert!(counted.is_east_asian_gaps());
+            assert_ne!(counted.excess(1), counted.excess(2));
+            let origin = Origin {
+                counted_shares: Some(counted),
+                gap_extra: extra,
+                ..test_origin()
+            };
+            let excesses = super::counted_share_excesses(&line, order, &origin);
+            assert_eq!(
+                excesses,
+                [Some(counted.excess(1)), Some(counted.excess(2)), None]
+            );
+        }
+    }
+
+    #[test]
+    fn guards_counted_gap_shares_on_mixed_lines() {
+        use crate::layout::line::shift::{
+            AutoSpaceSpread, EndMarkShare, GapExtra, GapSpreadMode, MarkShrink, Shift,
+        };
+        use crate::mode::ShareRounding;
+        let line = counted_share_test_line(&['中', '文', '字']);
+        let with_space = counted_share_test_line(&['中', ' ', '文']);
+        let shift = Shift {
+            offset: Length::ZERO,
+            spread: Length::from_units(129),
+        };
+        let base = GapExtra {
+            width: Length::from_units(64),
+            mode: GapSpreadMode::EastAsianWithSpaces,
+            ..GapExtra::default()
+        };
+        let none = (
+            MarkShrink::None,
+            AutoSpaceSpread::default(),
+            EndMarkShare::default(),
+        );
+        let cases = [
+            (
+                &line,
+                GapExtra {
+                    lead_taken: Length::from_units(1),
+                    ..base
+                },
+                none,
+            ),
+            (
+                &line,
+                GapExtra {
+                    mode: GapSpreadMode::ThaiDistribute,
+                    ..base
+                },
+                none,
+            ),
+            (
+                &line,
+                base,
+                (
+                    MarkShrink::None,
+                    AutoSpaceSpread::new(Length::from_units(1), Length::from_units(10)),
+                    EndMarkShare::default(),
+                ),
+            ),
+            (&with_space, base, none),
+        ];
+        for (target, extra, (shrink, auto, end)) in cases {
+            assert!(
+                shift
+                    .counted_gap_shares(
+                        target,
+                        (extra, shrink, auto, end),
+                        (1, 1),
+                        ShareRounding::RemainderFirst
+                    )
+                    .is_none()
+            );
+        }
     }
 
     #[test]

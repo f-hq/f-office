@@ -125,26 +125,81 @@ impl Shift {
             spaces,
             per_space: shares.per_space,
             rounding,
+            east_asian_gaps: false,
+        })
+    }
+
+    /// Like [`Self::counted_shares`], for a justified or distributed East Asian line that has no
+    /// stretched spaces and spreads its entire free space uniformly over `gap_extra` inner gaps
+    /// (with no mark shrink, automatic-space spread, end-mark share, or Phase-2.5 gap lead).
+    pub(in crate::layout) fn counted_gap_shares(
+        &self,
+        line: &Line,
+        (gap_extra, mark_shrink, auto_space, end_share): (
+            GapExtra,
+            MarkShrink,
+            AutoSpaceSpread,
+            EndMarkShare,
+        ),
+        lost: (i128, i128),
+        rounding: ShareRounding,
+    ) -> Option<CountedShares> {
+        let (lost, per) = lost;
+        if self.spread <= Length::ZERO
+            || !mark_shrink.is_zero()
+            || !auto_space.is_zero()
+            || !end_share.is_zero()
+            || gap_extra.width <= Length::ZERO
+            || gap_extra.lead_taken != Length::ZERO
+            || !matches!(
+                gap_extra.mode,
+                GapSpreadMode::EastAsian
+                    | GapSpreadMode::EastAsianWithSpaces
+                    | GapSpreadMode::AllInner
+                    | GapSpreadMode::AllInnerWithSpans
+            )
+            || per <= 0
+            || adjusted_spaces(line, self.spread).is_some()
+        {
+            return None;
+        }
+        let gaps = (0..line.placed.len())
+            .filter(|&index| spread_gap_in(line, index, gap_extra.mode))
+            .count();
+        let gaps = i64::try_from(gaps).ok().filter(|&n| n > 0)?;
+        Some(CountedShares {
+            free: (i128::from(self.spread.units()) * per - lost, per),
+            spaces: gaps,
+            per_space: gap_extra.width,
+            rounding,
+            east_asian_gaps: true,
         })
     }
 }
 
 /// The shares of a justified line's free space that the edge check of right-edge steps counts
-/// under `EdgeShares::ExactFree` ([`Shift::counted_shares`]).
+/// under `EdgeShares::ExactFree` ([`Shift::counted_shares`], [`Shift::counted_gap_shares`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) struct CountedShares {
     /// The free space that the exact advances of the line's glyphs leave, in half-EMUs: a
     /// numerator over a positive denominator.
     free: (i128, i128),
-    /// How many spaces the line stretches.
+    /// How many spaces or East Asian gaps the line stretches.
     spaces: i64,
-    /// What each stretched space takes on the line ([`SpaceShares::per_space`]).
+    /// What each stretched space ([`SpaceShares::per_space`]) or gap ([`GapExtra::width`]) takes
+    /// on the line.
     per_space: Length,
     /// How the shares round to whole parts of a point.
     rounding: ShareRounding,
+    /// Whether the counted shares belong to `gap_extra` inner gaps rather than stretched spaces.
+    east_asian_gaps: bool,
 }
 
 impl CountedShares {
+    /// Whether these counted shares apply to East Asian `gap_extra` inner gaps.
+    pub(in crate::layout) const fn is_east_asian_gaps(&self) -> bool {
+        self.east_asian_gaps
+    }
     /// The sum of the shares of the line's first `k` stretched spaces, in whole parts of
     /// `params::SHARE_PARTS_PER_POINT`.
     fn summed_parts(&self, k: i64) -> i128 {
@@ -555,6 +610,11 @@ pub(in crate::layout) struct EndMarkShare {
 }
 
 impl EndMarkShare {
+    /// Whether the end-mark share adds nothing to any gap on the line.
+    pub(in crate::layout) const fn is_zero(&self) -> bool {
+        self.gap.units() == 0 && self.each.units() == 0 && self.every.units() == 0
+    }
+
     /// What the share adds to the place of the piece at `index` of the line, and so to the
     /// places of every piece after it.
     pub(in crate::layout) fn before(&self, index: usize) -> Length {
@@ -1604,6 +1664,11 @@ pub(in crate::layout) struct AutoSpaceSpread {
 }
 
 impl AutoSpaceSpread {
+    /// Whether no automatic-space adjustment is taken on the line.
+    pub(in crate::layout) const fn is_zero(self) -> bool {
+        self.taken.units() == 0
+    }
+
     /// Constructs an automatic-space spread for unit tests.
     #[cfg(test)]
     pub(in crate::layout) const fn new(taken: Length, total: Length) -> Self {
@@ -2168,6 +2233,7 @@ mod tests {
                 spaces: 3,
                 per_space: Length::from_units(per_space),
                 rounding,
+                east_asian_gaps: false,
             };
             (1..=3).map(|k| shares.excess(k)).collect::<Vec<_>>()
         };
@@ -2211,6 +2277,7 @@ mod tests {
             spaces: 3,
             per_space: Length::from_units(33),
             rounding: SumTowardZero,
+            east_asian_gaps: false,
         };
         assert_eq!(shares.excess(3), excess(6, 33));
     }
