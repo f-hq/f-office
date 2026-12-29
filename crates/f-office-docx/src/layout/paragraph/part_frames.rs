@@ -56,6 +56,14 @@ impl Layout<'_> {
         opened
     }
 
+    /// Notes that an earlier page holds a part of the paragraph whose part frame is open, so
+    /// that the part being filled starts at the top of its column.
+    pub(super) const fn continue_part_frame(&mut self) {
+        if let Some(frame) = self.open_frame.as_mut() {
+            frame.continued = true;
+        }
+    }
+
     /// Draws the side lines and the shading of the part of the paragraph being laid out that
     /// the page or the column being filled holds, down to the cursor, the bottom of its last
     /// line there, when the paragraph has a part frame and the part holds a line. The next part

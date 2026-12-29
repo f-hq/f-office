@@ -266,6 +266,11 @@ impl PageItems {
         self.count == 0
     }
 
+    /// Takes back the page's own fills after the first `count` that came to it.
+    pub(in crate::layout) fn truncate_page_fills(&mut self, count: usize) {
+        self.page_fills.truncate(count);
+    }
+
     /// Number of page-level fills prepended ahead of `entries[0]` when this page is finalized.
     pub(in crate::layout) const fn page_fills_len(&self) -> usize {
         self.page_fills.len()

@@ -84,6 +84,7 @@ pub(crate) struct LayoutState {
     suppress_trailing_page_break: Option<ParagraphId>,
     balance: Option<columns::Balance>,
     section_top: columns::SectionTop,
+    run_on: Option<Rc<columns::RunOn>>,
     page_marks: Option<columns::PageMarks>,
     fragment: Option<super::table::Fragment>,
     cell_carried: bool,
@@ -134,6 +135,10 @@ pub(crate) struct LayoutState {
 
 impl<'a> Layout<'a> {
     /// Detaches all owned mutable fields into a lifetime-free [`LayoutState`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field of the layout that the state keeps"
+    )]
     pub(crate) fn into_state(self) -> LayoutState {
         LayoutState {
             numbering: self.numbering,
@@ -188,6 +193,7 @@ impl<'a> Layout<'a> {
             suppress_trailing_page_break: self.suppress_trailing_page_break,
             balance: self.balance,
             section_top: self.section_top,
+            run_on: self.run_on,
             page_marks: self.page_marks,
             fragment: self.fragment,
             cell_carried: self.cell_carried,
@@ -315,6 +321,7 @@ impl<'a> Layout<'a> {
             suppress_trailing_page_break: state.suppress_trailing_page_break,
             balance: state.balance,
             section_top: state.section_top,
+            run_on: state.run_on,
             page_marks: state.page_marks,
             fragment: state.fragment,
             whole_row_notes: None,

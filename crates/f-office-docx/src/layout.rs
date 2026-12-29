@@ -1869,6 +1869,9 @@ pub struct Layout<'a> {
     balance: Option<columns::Balance>,
     /// Whether the next paragraph is the first one of a section whose columns are balanced.
     section_top: columns::SectionTop,
+    /// Where the next paragraph goes on, when it runs onto the last page of balanced columns
+    /// from the page before: a rewind to the top of that page sets it.
+    run_on: Option<Rc<columns::RunOn>>,
     /// While the first layout of a section of balanced columns keeps them, the mark of the
     /// first paragraph of the section that starts on the newest page.
     page_marks: Option<columns::PageMarks>,
@@ -2376,6 +2379,7 @@ impl<'a> Layout<'a> {
             suppress_trailing_page_break: None,
             balance: None,
             section_top: columns::SectionTop::Placed,
+            run_on: None,
             page_marks: None,
             fragment: None,
             whole_row_notes: None,

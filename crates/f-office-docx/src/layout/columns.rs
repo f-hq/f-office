@@ -34,6 +34,16 @@ pub(super) struct BlockStart {
     pub(super) paragraph: usize,
 }
 
+/// Where a layout goes on inside a paragraph that runs onto the last page of balanced columns:
+/// the paragraph's lines, as they broke for the page, with the pieces that drawings leave them,
+/// and the line that starts the page. The layout from there draws the box of the paragraph as
+/// that of a later part, without its top line.
+pub(super) struct RunOn {
+    pub(super) lines: Vec<crate::lines::Line>,
+    pub(super) narrow: super::paragraph::Narrowed,
+    pub(super) index: usize,
+}
+
 /// Why a section's multi-column blocks are balanced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BalanceKind {
@@ -46,8 +56,8 @@ pub(super) enum BalanceKind {
 /// While the first layout of a section of balanced columns keeps them: how deep the layout of
 /// blocks is, the section's own blocks being the first level, the active endnote index (0 for
 /// body blocks), the chunk of the section's blocks being laid out, and the mark of the first
-/// paragraph of the section's blocks that starts on the newest page, with that page, endnote
-/// index, and where the paragraph's layout starts.
+/// paragraph of the section's blocks that starts on the newest page or runs onto it, with that
+/// page, endnote index, and where the paragraph's layout starts.
 #[derive(Default)]
 pub(super) struct PageMarks {
     depth: usize,
@@ -57,6 +67,9 @@ pub(super) struct PageMarks {
     /// While laying out a section-level paragraph before its first line is drawn: the paragraph's
     /// index, the page count when it began, and the chunk's `run_start`.
     active: Option<(usize, usize, crate::numbering::Numbering, super::TableChain)>,
+    /// The section-level paragraph being laid out, with the numbering and the keep chain before
+    /// its run of paragraphs, for the page that it runs onto.
+    running: Option<(usize, crate::numbering::Numbering, super::TableChain)>,
 }
 
 /// Whether the first paragraph of a section whose columns are balanced is still to come: the
@@ -111,6 +124,10 @@ pub(super) struct Mark {
     column_top: Length,
     column_ends: Vec<Length>,
     section_top: SectionTop,
+    run_on: Option<Rc<RunOn>>,
+    /// The count of the page's own fills, which hold the shading of the part of a paragraph
+    /// that goes on from another column or page.
+    page_fills: usize,
     output: OutputMark,
 }
 
@@ -540,9 +557,9 @@ impl Layout<'_> {
     /// last paragraph below the limit, and that space takes the next section no lower than the
     /// limit.
     /// On the last page of a section that starts on an earlier page, the columns share the text
-    /// from its first paragraph that starts on it in the same way, with the page's top as their top;
-    /// the lines before that paragraph stay in the first column, and the pages before stay as
-    /// they fill.
+    /// from its first line there in the same way, with the page's top as their top, and the pages
+    /// before stay as they fill. Where a paragraph that anchors a drawing runs onto that page, they
+    /// share the text from the next paragraph on.
     /// Whether the current section's multi-column blocks balance before a continuous section break
     /// or, in compatibility mode 15+, before endnotes flushed at the end of this section.
     pub(super) fn section_balance_kind(
@@ -853,6 +870,16 @@ impl Layout<'_> {
         })
     }
 
+    /// Whether a trial of balanced columns fails where widow control would take the first lines
+    /// of the page to the next column: the limit grows until the lines that belong together fit.
+    /// The target that balances by the mean line leaves such lines where they are, as it puts
+    /// the first line of the page there in any case, and the last line of their paragraph can
+    /// stand alone in the next column.
+    pub(super) fn grows_for_widows(&self) -> bool {
+        self.balance
+            .is_some_and(|balance| balance.rule == decisions::ColumnBalance::SmallestStep)
+    }
+
     /// The space after of the last paragraph of a continuous multi-column section, and whether
     /// that paragraph is followed by a hidden empty section-end paragraph. When the last
     /// paragraph itself carries the section break, contextual spacing with the next section's
@@ -899,7 +926,7 @@ impl Layout<'_> {
         start: BlockStart,
         kind: BalanceKind,
     ) -> Length {
-        if start == BlockStart::default() {
+        if start == BlockStart::default() && self.run_on.is_none() {
             self.section_top = SectionTop::Pending;
         }
         self.blocks_from(blocks, start);
@@ -1026,12 +1053,13 @@ impl Layout<'_> {
     ) {
         let page = self.output.pages.len();
         let Some(run_start) = run_start else {
-            self.clear_active_paragraph_mark();
+            self.clear_running_paragraph();
             return;
         };
         let Some(marks) = self.page_marks.as_mut().filter(|marks| marks.depth == 1) else {
             return;
         };
+        marks.running = Some((paragraph, run_start.0.clone(), run_start.1));
         if marks.first.as_ref().is_some_and(|(on, ..)| *on == page) {
             marks.active = Some((paragraph, page, run_start.0.clone(), run_start.1));
             return;
@@ -1094,6 +1122,51 @@ impl Layout<'_> {
         }
     }
 
+    /// Records the line `index` of the section-level paragraph being laid out, whose lines are
+    /// `lines` with the pieces `narrow`, as the start of the page that the paragraph runs onto:
+    /// the columns of that page share the paragraph's lines from there on. A paragraph with
+    /// drawings that wait for a later page (`later`) keeps its lines in the first column.
+    pub(super) fn note_run_on_line(
+        &mut self,
+        (lines, narrow, index): (&[crate::lines::Line], &super::paragraph::Narrowed, usize),
+        later: &[usize],
+    ) {
+        if index == 0 || !later.is_empty() {
+            return;
+        }
+        let page = self.output.pages.len();
+        let Some(marks) = self.page_marks.as_ref().filter(|marks| marks.depth == 1) else {
+            return;
+        };
+        let noted = marks.first.as_ref().is_some_and(|(on, ..)| *on == page);
+        let Some((paragraph, numbering, table_chain)) = marks.running.clone() else {
+            return;
+        };
+        if noted || !self.page_is_empty() || self.column_index != 0 {
+            return;
+        }
+        let (note_index, chunk) = (marks.note_index, marks.chunk);
+        let mut mark = self.mark();
+        mark.row.numbering = numbering;
+        mark.row.table_chain = table_chain;
+        mark.run_on = Some(Rc::new(RunOn {
+            lines: lines.to_vec(),
+            narrow: narrow.clone(),
+            index,
+        }));
+        if let Some(marks) = self.page_marks.as_mut() {
+            marks.first = Some((page, note_index, BlockStart { chunk, paragraph }, mark));
+        }
+    }
+
+    /// Clears the marks of the paragraph being laid out once it finishes.
+    pub(super) fn clear_running_paragraph(&mut self) {
+        self.clear_active_paragraph_mark();
+        if let Some(marks) = self.page_marks.as_mut() {
+            marks.running = None;
+        }
+    }
+
     /// Clears any pending moved-paragraph mark once the paragraph's first line is placed or the
     /// paragraph finishes.
     pub(super) fn clear_active_paragraph_mark(&mut self) {
@@ -1136,10 +1209,11 @@ impl Layout<'_> {
             column_top,
             column_ends,
             section_top,
+            run_on,
             output,
             // Kept by the row mark (`Self::row_mark`), with the border lines, cell clips, and
             // page footnotes among them.
-            items: _,
+            items,
             page_notes: _,
             table_twips: _,
             numbering: _,
@@ -1316,6 +1390,8 @@ impl Layout<'_> {
             column_top: *column_top,
             column_ends: column_ends.clone(),
             section_top: *section_top,
+            run_on: run_on.clone(),
+            page_fills: items.page_fills_len(),
             output: OutputMark::of(output),
         }
     }
@@ -1347,6 +1423,8 @@ impl Layout<'_> {
             column_top,
             column_ends,
             section_top,
+            run_on,
+            page_fills,
             output,
         } = mark;
         let OutputMark {
@@ -1381,6 +1459,8 @@ impl Layout<'_> {
         self.column_top = *column_top;
         self.column_ends.clone_from(column_ends);
         self.section_top = *section_top;
+        self.run_on.clone_from(run_on);
+        self.items.truncate_page_fills(*page_fills);
         self.output.notes.restore_places(note_places);
         self.output.warnings.clone_from(warnings);
         self.output.story_warnings.clone_from(story_warnings);

@@ -82,7 +82,7 @@ fn drawn_edge(border: Border, inner: Length, drawn: Option<DrawnLine>) -> Option
 }
 
 /// For each line of a paragraph, the piece that a drawing beside it leaves.
-type Narrowed = Vec<Option<floating::NarrowedPiece>>;
+pub(super) type Narrowed = Vec<Option<floating::NarrowedPiece>>;
 
 /// Previous-paragraph spacing state carried across a standalone break or natural-overflow
 /// dropped-space checkpoint, distinguishing "not carried" from "carried with `previous = None`".
@@ -860,6 +860,13 @@ impl WidowBreak {
         self.overflow_widow = false;
     }
 
+    /// Forecasts the break again at the next line, which goes on with the paragraph at the top
+    /// of a page.
+    const fn run_on(&mut self) {
+        self.line = None;
+        self.forecast_column = (usize::MAX, 0);
+    }
+
     /// Trims any rebroken trailing empty/page-break line and refreshes `first_line` when `lines`
     /// changed (or `rebroken` is already known).
     fn sync_end(
@@ -1317,17 +1324,17 @@ impl Layout<'_> {
                     super::floating::FloatingFilter::All,
                 );
             }
-            self.clear_active_paragraph_mark();
+            self.clear_running_paragraph();
             return false;
         }
         if let Some((end, moved)) = self.frame_at(paragraphs, &state.resolved, index, rest) {
-            self.clear_active_paragraph_mark();
+            self.clear_running_paragraph();
             state.framed_until = end;
             state.with_frame = moved;
             return true;
         }
         self.place_body_paragraph(paragraphs, rest, state, index, paragraph, &group);
-        self.clear_active_paragraph_mark();
+        self.clear_running_paragraph();
         true
     }
 
@@ -1448,7 +1455,8 @@ impl Layout<'_> {
     /// mode 15). Lines past an explicit page break or past the current page's bottom land on a
     /// fresh page and do not collide.
     fn paragraph_footnote_lands_on_page(&mut self, paragraph: &Paragraph, r: &Resolved) -> bool {
-        if !self.blocks_section_footnotes_on_page()
+        if self.run_on.is_some()
+            || !self.blocks_section_footnotes_on_page()
             || !super::notes::paragraph_has_footnote(paragraph)
         {
             return false;
@@ -1957,6 +1965,9 @@ impl Layout<'_> {
     /// the next page: it starts that page without space above it, as a paragraph does that is
     /// kept with the next one.
     fn page_start(&mut self, paragraph: &Paragraph, resolved: &Resolved, with_frame: bool) {
+        if self.run_on.is_some() {
+            return;
+        }
         let break_before =
             resolved.props.flags().page_break_before || self.held_for_wrap(paragraph);
         let space_before = resolved.props.space_before();
@@ -2149,6 +2160,19 @@ impl Layout<'_> {
         whole
     }
 
+    /// As [`Self::paragraph_top`], without any space before for a paragraph that goes on from
+    /// the page before.
+    fn start_or_run_on_top(
+        &mut self,
+        props: &ParaProps,
+    ) -> (Length, Option<Previous>, Length, Option<FillMeet>) {
+        if self.run_on.is_none() {
+            return self.paragraph_top(props);
+        }
+        self.start_space_before(Length::ZERO);
+        (self.y, None, Length::ZERO, None)
+    }
+
     /// Places the space before of a paragraph that starts here, sets its own space before and
     /// what that space does at the top of a new page, and gives the place where it starts, the
     /// previous paragraph state to preserve on a moved-paragraph mark when a display equation
@@ -2329,8 +2353,7 @@ impl Layout<'_> {
         filter: super::floating::FloatingFilter,
     ) {
         crate::work::count(crate::work::Counter::ParagraphsVisited, 1);
-        self.note_format_changes(paragraph, resolved);
-        self.note_comment_ranges(paragraph);
+        self.note_paragraph_markup(paragraph, resolved);
         let mut props = ParaProps::clone(&resolved.props);
         // A lone page break that draws none of its border lines lays out as a paragraph without
         // borders, so that its shading fills its line as without them.
@@ -2381,6 +2404,34 @@ impl Layout<'_> {
         for drawing in pages.later() {
             self.output.found_later.push((paragraph.id, drawing));
         }
+    }
+
+    /// Notes the format changes and the comments of a paragraph that starts here: not of one that
+    /// goes on from the page before, which noted them there.
+    fn note_paragraph_markup(&mut self, paragraph: &Paragraph, resolved: &Resolved) {
+        if self.run_on.is_none() {
+            self.note_format_changes(paragraph, resolved);
+            self.note_comment_ranges(paragraph);
+        }
+    }
+
+    /// Takes the lines and the pieces beside drawings of a paragraph that goes on from the page
+    /// before, when the layout went back to there, and gives the index of the line to start
+    /// with, 0 for every other paragraph.
+    fn start_run_on(
+        &mut self,
+        (lines, narrow): (&mut Vec<Line>, &mut Narrowed),
+        widows: &mut WidowBreak,
+    ) -> usize {
+        let Some(run_on) = self.run_on.take() else {
+            return 0;
+        };
+        self.held_borders.top = Length::ZERO;
+        self.continue_part_frame();
+        widows.run_on();
+        lines.clone_from(&run_on.lines);
+        narrow.clone_from(&run_on.narrow);
+        run_on.index
     }
 
     /// Lays out a paragraph from its prepared `lines`, with the face of its mark and the
@@ -2450,7 +2501,7 @@ impl Layout<'_> {
         let dropped_end = self.start_trailing_break_end(&props, &lines);
         let mut frame = self.frame_with(resolved, prepared.dropped_lead);
         let mut column_width = self.column.width;
-        let (start, mut overflow_previous, own_before, above) = self.paragraph_top(&props);
+        let (start, mut overflow_previous, own_before, above) = self.start_or_run_on_top(&props);
         let anchors = anchors_drawings(paragraph, later);
         let mut pages = AnchorPages::default();
         let first_on_empty_page = self.page_has_no_line();
@@ -2463,7 +2514,8 @@ impl Layout<'_> {
         let mut widows = self.widow_start(&lines, &frame, &props, mark_face);
         self.text_part = ((self.output.pages.len(), self.column_index), (0, 0));
         let mut narrow: Narrowed = vec![None; lines.len()];
-        let (mut index, mut continues, mut beside_drop_cap) = (0, false, false);
+        let mut index = self.start_run_on((&mut lines, &mut narrow), &mut widows);
+        let (mut continues, mut beside_drop_cap) = (false, false);
         let end_trim = self.paragraph_end_trim(dropped_end, &props, paragraph.id);
         while index < lines.len() {
             let Some(stays) = self.prepare_line_column(
@@ -2473,6 +2525,9 @@ impl Layout<'_> {
             ) else {
                 continue;
             };
+            if !anchors && after_break.is_none() {
+                self.note_run_on_line((&lines, &narrow, index), later);
+            }
             let first = index == widows.first_line;
             let (bidi, line_props) = (props.flags().bidi, resolved.line_props(&props, first));
             let now = self.wrap_for(&frame, (index, first), bidi);
@@ -2629,7 +2684,7 @@ impl Layout<'_> {
         widows.cell_part = self.filled_part();
         let next_break =
             self.continuation_widow_break(lines, index, (frame, props, mark), (widows, overflowed));
-        if next_break == Some(index) && !self.page_has_no_line() {
+        if next_break == Some(index) && (!self.page_has_no_line() || self.grows_for_widows()) {
             self.break_before_line();
             widows.line = None;
             return (self.output.pages.len(), self.column_index) != here;
@@ -2652,7 +2707,8 @@ impl Layout<'_> {
             let lone_overflow = (overflowed || widows.overflow_widow)
                 && lines.len() >= 2
                 && flags.widow_control
-                && !flags.keep_lines;
+                && !flags.keep_lines
+                && (self.balance.is_none() || self.grows_for_widows());
             if lone_overflow {
                 widows.overflow_widow = true;
                 return Some(index);
@@ -2826,6 +2882,7 @@ impl Layout<'_> {
             .first()
             .is_some_and(|line| line.starts_with_page_break(0, lines.len() == 1));
         let applies = leads
+            && self.run_on.is_none()
             && self.column.cell.is_none()
             && self.story.is_none()
             && super::decisions::box_after_leading_break(&self.context.quirks);
@@ -4594,7 +4651,11 @@ impl Layout<'_> {
         ),
     ) -> (Option<Border>, Option<Border>, Option<Border>) {
         let (top, bottom) = group.lines(props);
-        let between = group.between(props);
+        let starts = self.run_on.is_none();
+        let (top, between) = (
+            top.filter(|_| starts),
+            group.between(props).filter(|_| starts),
+        );
         let room = top.map_or(Length::ZERO, |b| b.total_width() + b.space);
         self.held_borders = self.held_borders_of(paragraph.id, (room, bottom));
         self.clear_reserve();

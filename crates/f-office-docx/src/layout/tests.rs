@@ -8649,6 +8649,80 @@ fn balanced_columns_with_visible_section_end_count_trailing_space_after() {
     assert!(!third_in_col1(true));
 }
 
+/// A section of two columns of four lines below "T" on a page of five lines, whose last
+/// paragraph, with the properties `props`, has two lines on that page and those of `rest` on the
+/// next, and "N" in a section of one column after it.
+fn run_on_body(props: &str, rest: &str) -> String {
+    let page = r#"<w:pgSz w:w="8000" w:h="1200"/><w:pgMar w:top="0" w:bottom="0" w:left="0" w:right="0" w:header="0" w:footer="0" w:gutter="0"/>"#;
+    let section = |columns: u8| {
+        format!(
+            r#"<w:sectPr><w:type w:val="continuous"/>{page}<w:cols w:num="{columns}" w:space="0"/></w:sectPr>"#
+        )
+    };
+    let line = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
+    let filler = "abcdef".chars().fold(String::new(), |body, ch| {
+        body + &format!("<w:p><w:pPr>{line}</w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>")
+    });
+    let long: Vec<String> = format!("12{rest}")
+        .chars()
+        .map(|ch| format!("<w:r><w:t>{ch}</w:t></w:r>"))
+        .collect();
+    let (one, two) = (section(1), section(2));
+    format!(
+        "<w:p><w:pPr>{line}{one}</w:pPr><w:r><w:t>T</w:t></w:r></w:p>{filler}
+         <w:p><w:pPr>{props}{line}</w:pPr>{}</w:p>
+         <w:p><w:pPr>{line}{two}</w:pPr></w:p>
+         <w:p><w:pPr>{line}</w:pPr><w:r><w:t>N</w:t></w:r></w:p>{one}",
+        long.join("<w:r><w:br/></w:r>")
+    )
+}
+
+#[test]
+fn balanced_last_page_shares_the_lines_of_a_paragraph_that_runs_onto_it() {
+    use super::testing::{at, du, lay_out};
+    // The lines of "rest", those of them in the second column, and the lines above "N".
+    for (mode, rest, second, lines) in [
+        (15, "3456", "56", 2),
+        (15, "34567", "67", 3),
+        // Widow control keeps three lines together, but not before mode 15.
+        (15, "345", "", 3),
+        (14, "345", "5", 2),
+    ] {
+        let list = lay_out(&run_on_body("", rest), "", Some(mode));
+        let columns: String = rest
+            .chars()
+            .filter(|&ch| at(&list, ch).0 >= du(4000))
+            .collect();
+        assert_eq!(columns, second, "mode {mode}, {rest}");
+        assert_eq!(list.pages().len(), 2);
+        let below = at(&list, 'N').1 - at(&list, '3').1;
+        assert!((below - du(240 * lines)).abs() <= 1, "mode {mode}, {rest}");
+        if let Some(first) = second.chars().next() {
+            assert_eq!(at(&list, first).1, at(&list, '3').1);
+        }
+    }
+}
+
+#[test]
+fn balanced_last_page_shades_each_column_of_a_paragraph_that_runs_onto_it_once() {
+    use super::testing::{du, lay_out, x_du};
+    let shading = r#"<w:shd w:val="clear" w:color="auto" w:fill="DDDDDD"/>"#;
+    // Five lines do not fit below the first limit, so a trial that fails draws the fills too.
+    let list = lay_out(&run_on_body(shading, "34567"), "", Some(15));
+    let mut fills: Vec<(i64, i64)> = (list.pages()[1].items().iter())
+        .filter_map(|item| match item {
+            f_office_paint::Item::Rect(rect) => {
+                Some((x_du(rect.x.units()), x_du(rect.height.units())))
+            }
+            _ => None,
+        })
+        .collect();
+    fills.sort_unstable();
+    // The fills start a little left of the text, in each column alike.
+    let left = fills[0].0;
+    assert_eq!(fills, [(left, du(720)), (left + du(4000), du(480))]);
+}
+
 fn list_label_line(text: &str, with_space_gap: bool) -> Line {
     let u = Length::from_units;
     let mut line = line_of(&format!("1、{text}"));
