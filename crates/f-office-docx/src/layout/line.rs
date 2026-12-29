@@ -38,9 +38,9 @@ use super::TwipsRest;
 use shift::{
     AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShares, MarkShrink, MarkSides,
     Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
-    east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
-    inner_shrink_capacity, narrow_unshrunk_start_overrun, thai_distribute_gap_spread,
-    widen_end_mark_room,
+    east_asian_gap_spread, end_mark_blank, end_mark_counted_room, end_mark_share,
+    has_centered_end_mark, has_thai_glyph, inner_shrink_capacity, narrow_unshrunk_start_overrun,
+    thai_distribute_gap_spread, widen_end_mark_room,
 };
 
 /// What bounds a line's right edge inside the column.
@@ -774,8 +774,7 @@ impl Layout<'_> {
                 return self.overfull_end_mark_steps(
                     line,
                     end_hangs,
-                    free,
-                    past,
+                    (free, place.width, past),
                     (end, true, false),
                     space_cap,
                 );
@@ -787,8 +786,7 @@ impl Layout<'_> {
             return self.overfull_end_mark_steps(
                 line,
                 end_hangs,
-                shift.spread,
-                past,
+                (shift.spread, place.width, past),
                 (end, every_line, spread_as_justified),
                 space_cap,
             );
@@ -955,8 +953,7 @@ impl Layout<'_> {
         &self,
         line: &Line,
         end_hangs: bool,
-        free: Length,
-        past: Length,
+        (free, width, past): (Length, Length, Length),
         (end, every_line, spread_as_justified): (CenteredEnd, bool, bool),
         space_cap: Length,
     ) -> EastAsianSteps {
@@ -965,7 +962,13 @@ impl Layout<'_> {
         }
         let room = free + past;
         if past > Length::ZERO && room >= Length::ZERO {
-            return self.overfull_end_mark_room(line, room, end_hangs, spread_as_justified);
+            return self.overfull_end_mark_room(
+                line,
+                room,
+                (width, past),
+                end_hangs,
+                spread_as_justified,
+            );
         }
         let sides = self.mark_sides();
         if has_centered_end_mark(line, sides) && (past > Length::ZERO || (line.hung && !every_line))
@@ -1025,6 +1028,7 @@ impl Layout<'_> {
         &self,
         line: &Line,
         room: Length,
+        (width, past): (Length, Length),
         end_hangs: bool,
         spread_as_justified: bool,
     ) -> EastAsianSteps {
@@ -1046,8 +1050,12 @@ impl Layout<'_> {
                     ..EastAsianSteps::default()
                 };
             }
+            let counted_room =
+                end_mark_counted_room(&self.device, line, width, past, room, |g, edge| {
+                    self.tell_device_step(g, edge);
+                });
             let end_share =
-                widen_end_mark_room(line, room, self.device.dots(1)).unwrap_or_default();
+                widen_end_mark_room(line, counted_room, self.device.dots(1)).unwrap_or_default();
             return EastAsianSteps {
                 end_share,
                 space_spread: Some(Length::ZERO),

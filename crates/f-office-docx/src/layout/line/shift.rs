@@ -829,6 +829,62 @@ fn dot_spread_gaps(first: usize, at: usize, delta: Length, dot: Length) -> Optio
     })
 }
 
+/// Room past the segment-counted right edge of the ink of `line`'s last visible mark (rounded
+/// to the nearest device dot, half up) when the device steps glyphs by
+/// [`crate::grid::Advances::RightEdge`]. Stops stepping before the final mark so its ink width
+/// (`advance - past`) never triggers a segment restart past the mark itself. Falls back to
+/// `default_room` if the line holds non-glyph pieces (tabs, objects), carries character spacing
+/// or grid pitch, or uses a different advance mode.
+pub(in crate::layout) fn end_mark_counted_room(
+    device: &crate::grid::Device,
+    line: &Line,
+    width: Length,
+    past: Length,
+    default_room: Length,
+    tell_step: impl Fn(&crate::text::Glyph, &mut crate::grid::EdgeSteps),
+) -> Length {
+    let crate::grid::Advances::RightEdge {
+        bias,
+        limit,
+        segment,
+        ..
+    } = device.advances()
+    else {
+        return default_room;
+    };
+    let Some(last) = line.last_visible() else {
+        return default_room;
+    };
+    let Some(end_placed) = line.placed.get(last) else {
+        return default_room;
+    };
+    if past <= Length::ZERO {
+        return default_room;
+    }
+    let Some(before) = line.placed.get(..last) else {
+        return default_room;
+    };
+    let mut edge = crate::grid::EdgeSteps::default();
+    let numbers = (bias, limit, segment);
+    for placed in before {
+        let Piece::Glyph(glyph) = placed.piece else {
+            return default_room;
+        };
+        if glyph.spacing != Length::ZERO || glyph.grid_pitch != Length::ZERO {
+            return default_room;
+        }
+        tell_step(&glyph, &mut edge);
+        let _ = edge.place(device, numbers, placed.x, placed.advance);
+    }
+    let (counted, per) = edge.counted_right_edge(device, end_placed.x, end_placed.advance - past);
+    let dot_units = i128::from(device.dots(1).units().max(1));
+    let step = dot_units * per;
+    let Ok(dots) = i64::try_from((counted + step / 2).div_euclid(step)) else {
+        return default_room;
+    };
+    width - device.dots(dots)
+}
+
 /// How a line that lets its end mark's blank right part hang past the margin widens its gaps
 /// in whole `dot`s when the end mark's blank part exceeds the overrun by `room` (above zero) on
 /// an unjustified line (or a last line before mode 15): the sign-flipped mirror of the character

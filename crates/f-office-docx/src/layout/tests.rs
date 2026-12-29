@@ -10,7 +10,7 @@ use super::line::shift::{
     AutoSpaceSpread, CenteredEnd, GapSpreadMode, MarkShares, MarkShrink, MarkSides, Shift,
     SpaceShares, StartShare, aligned_as_last, centered_end_mode15, compressed_marks,
     compressed_marks_and_auto_space, distribute_gap_spread, east_asian_gap_spread, end_mark_blank,
-    end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
+    end_mark_counted_room, end_mark_share, inner_mark_shrink_before, inner_mark_shrink_leading,
     inner_mark_shrink_trailing, inner_shrink_capacity, narrow_unshrunk_start_overrun, shift,
     spread_gap, spread_gap_in, spread_over_gaps, widen_end_mark_room,
 };
@@ -4393,6 +4393,69 @@ fn widens_unjustified_end_mark_room_in_whole_dots_from_the_end() {
         .collect();
     assert_eq!(gaps, vec![2, 2, 2, 3, 3]);
     assert_eq!(widen_end_mark_room(&line, Length::ZERO, u(1)), None);
+}
+
+#[test]
+fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
+    use crate::grid::{Advances, Device};
+    use crate::profile::Profile;
+
+    let advances = Advances::RightEdge {
+        bias: Length::from_units(127),
+        limit: Length::from_units(4_572),
+        segment: Length::from_units(1_024 * 3_048),
+        point_steps: std::num::NonZeroU32::new(1_024),
+        start: f_office_paint::WriterOffset::NONE,
+    };
+    let device = Device::of(600, &Profile::base().quirks())
+        .unwrap()
+        .with_advances(advances);
+    let dot = device.dots(1);
+
+    let make_line = |text: &str, em: Length| {
+        let mut line = line_of(text);
+        let mut x = Length::ZERO;
+        for placed in &mut line.placed {
+            placed.x = x;
+            placed.advance = em;
+            if let Piece::Glyph(g) = &mut placed.piece {
+                g.advance = em;
+            }
+            x += em;
+        }
+        line
+    };
+
+    // 16 pt (sz=32): 25.5 * em = 3400.0 dots exactly, while the segment-counted anchor before the
+    // end mark gives 2799 + 600 = 3399 dots (+1 dot more room than exact 3400.0).
+    let em16 = Length::from_units(16 * 25_400);
+    let line16 = make_line(&format!("{}。", "甲".repeat(25)), em16);
+    let past16 = em16.div_toward_zero(2);
+    let col16 = Length::from_units(8_318 * 1_270);
+    let default16 = col16 - (em16 * 25 + (em16 - past16));
+    let room16 = end_mark_counted_room(&device, &line16, col16, past16, default16, |_, _| {});
+    assert_eq!(room16, col16 - dot * 3_399);
+    assert_eq!(
+        (room16.units() + dot.units() / 2) / dot.units(),
+        (default16.units() + dot.units() / 2) / dot.units() + 1
+    );
+
+    // 12.5 pt (sz=25): 10 * em = 1041.67 > 1024 dots, while 9.5 * em = 989.58 <= 1024 dots.
+    // Stepping stops before the final mark so the anchor stays at 0 and E rounds to 990 (not 989).
+    let em125 = Length::from_units((25 * 25_400) / 2);
+    let line125 = make_line(&format!("{}。", "甲".repeat(9)), em125);
+    let past125 = em125.div_toward_zero(2);
+    let col125 = dot * 1_000;
+    let default125 = col125 - (em125 * 9 + (em125 - past125));
+    let room125 = end_mark_counted_room(&device, &line125, col125, past125, default125, |_, _| {});
+    assert_eq!(room125, col125 - dot * 990);
+
+    // PdfSteps fallback leaves default_room untouched.
+    let pdf_device = Device::of(600, &Profile::base().quirks()).unwrap();
+    assert_eq!(
+        end_mark_counted_room(&pdf_device, &line16, col16, past16, default16, |_, _| {}),
+        default16
+    );
 }
 
 #[test]

@@ -982,6 +982,11 @@ impl Layout<'_> {
     /// advance, which the edge check counts in its exact places
     /// ([`crate::text::Shaper::advance_rounding`]). The size in dots per em is the size that
     /// the device draws.
+    /// Tells `edge` how `glyph` steps on the device (`DeviceStep::tell`).
+    pub(super) fn tell_device_step(&self, glyph: &crate::text::Glyph, edge: &mut grid::EdgeSteps) {
+        self.device_step(glyph, self.size_of(glyph)).tell(edge);
+    }
+
     fn device_step(&self, glyph: &crate::text::Glyph, size: Length) -> DeviceStep {
         let per_em = self.device.count(size, Rounding::HalfUp);
         let without_bias = self.shaper.steps_without_bias(glyph.face, glyph.ch);
