@@ -339,6 +339,19 @@ enum StrokeCapSource {
     Default,
 }
 
+/// The corner join style of a shape's stroke (`a:round`, `a:miter`, `a:bevel` in `a:ln`,
+/// ECMA-376 Part 1, 20.1.2.2.24 `EG_LineJoinProperties`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LineJoin {
+    /// Round join (`a:round`, or omitted).
+    #[default]
+    Round,
+    /// Miter join (`a:miter`), with its limit in 1/1000ths of a percent (default 800,000 = 8.0×).
+    Miter(i64),
+    /// Bevel join (`a:bevel`).
+    Bevel,
+}
+
 /// The arrowheads of an open stroke: its own or inherited from a theme line style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StrokeEnds {
@@ -383,6 +396,8 @@ struct Stroke {
     dash: StrokeDash,
     /// The line's end cap (`a:ln/@cap`).
     cap: StrokeCapSource,
+    /// The line's corner join (`a:round`, `a:miter`, `a:bevel`).
+    join: LineJoin,
     /// The line's arrowheads (`a:headEnd`, `a:tailEnd`).
     ends: StrokeEnds,
 }
@@ -571,6 +586,7 @@ impl ShapeLook {
                 in_style,
                 dash,
                 cap,
+                join: read_join(doc, own),
                 ends,
             });
         }
@@ -849,6 +865,7 @@ impl ShapeLook {
                 in_style: LineStyleColor::Required(index),
                 dash: StrokeDash::Style(index),
                 cap: StrokeCapSource::Style(index),
+                join: LineJoin::Round,
                 ends: StrokeEnds::Style(index),
             }),
             blank_line: None,
@@ -883,6 +900,7 @@ impl ShapeLook {
                 in_style: LineStyleColor::Own,
                 dash: StrokeDash::Own(None),
                 cap: StrokeCapSource::Default,
+                join: LineJoin::Round,
                 ends: StrokeEnds::Own(LineEnds::default()),
             }),
             blank_line: None,
@@ -1135,11 +1153,12 @@ impl ShapeLook {
     }
 
     /// Whether [`Self::items`] draws the shape's own compound line as one line of its full
-    /// width ([`Feature::CompoundOutline`]): a compound line other than a single one on a
-    /// custom or complex preset geometry, which is still drawn as one stroke.
+    /// width ([`Feature::CompoundOutline`]). Every drawn geometry (`Line`, `Rect`, `RoundRect`,
+    /// `Ellipse`, and `Custom`) now draws compound bands, so this returns `false`.
     #[must_use]
     pub fn compound_left_out(&self) -> bool {
-        self.compound != CompoundLine::Single && matches!(self.geometry, Geometry::Custom(_))
+        let _ = self;
+        false
     }
 
     /// The items that draw the shape in its box `frame`: the fill, then the line centered on
@@ -1510,6 +1529,28 @@ impl ShapeLook {
         )?))
     }
 
+    /// Resolves this shape's stroke end cap, consulting `theme` when inherited from `a:lnRef`.
+    fn resolve_cap(&self, theme: Option<&ShapeTheme>) -> StrokeCap {
+        let Some(stroke) = self.line.as_ref() else {
+            return StrokeCap::Flat;
+        };
+        match stroke.cap {
+            StrokeCapSource::Own(cap) => cap,
+            StrokeCapSource::Style(index) => {
+                theme.and_then(|t| t.line_cap(index)).unwrap_or_default()
+            }
+            StrokeCapSource::Default => StrokeCap::Flat,
+        }
+    }
+
+    /// Returns this shape's corner join style (`LineJoin::Round` when unset).
+    const fn line_join(&self) -> LineJoin {
+        match &self.line {
+            Some(stroke) => stroke.join,
+            None => LineJoin::Round,
+        }
+    }
+
     /// Resolves this shape's dash pattern and end cap for drawn line width `width`, consulting
     /// `theme` when the shape inherits its dash or cap from `a:lnRef`.
     fn resolve_dash(&self, theme: Option<&ShapeTheme>, width: Length) -> Option<DashStyle> {
@@ -1518,13 +1559,7 @@ impl ShapeLook {
             StrokeDash::Own(dash) => dash.as_ref()?,
             StrokeDash::Style(index) => theme?.line_dash(*index)?,
         };
-        let cap = match stroke.cap {
-            StrokeCapSource::Own(cap) => cap,
-            StrokeCapSource::Style(index) => {
-                theme.and_then(|t| t.line_cap(index)).unwrap_or_default()
-            }
-            StrokeCapSource::Default => StrokeCap::Flat,
-        };
+        let cap = self.resolve_cap(theme);
         let drawn = half_width(width) * 2;
         dash.resolve(drawn, cap)
     }
@@ -1718,8 +1753,15 @@ impl ShapeLook {
                 quarters,
             };
             let line = line.map(|(color, width)| (color, half_width(width)));
+            let style = custom::StrokeStyle {
+                parts,
+                join: self.line_join(),
+                cap: self.resolve_cap(theme),
+                dash,
+                ends,
+            };
             let (filled, stroked) =
-                custom::fill_and_stroke(geometry, &place, fill_color, line, dash, ends)?;
+                custom::fill_and_stroke(geometry, &place, fill_color, line, style)?;
             (
                 filled.map(Item::Path),
                 stroked.map(Item::Path).into_iter().collect(),
@@ -1907,10 +1949,19 @@ impl ShapeLook {
     }
 
     /// The outline of a closed preset shape at concentric offset `grow` for a compound band:
-    /// rectangles round outward corners by `grow` (round join) and keep inward corners square.
+    /// rectangles round outward corners by `grow` under round joins, keep square corners under
+    /// miter joins, and chamfer outward corners by `grow` under bevel joins.
     fn compound_outline(&self, shown: Edges<Length>, grow: Length) -> Vec<PathCommand> {
         match self.geometry {
-            Geometry::Rect => rounded(grow_edges(shown, grow), grow.max(Length::ZERO)),
+            Geometry::Rect => match self.line_join() {
+                LineJoin::Round => rounded(grow_edges(shown, grow), grow.max(Length::ZERO)),
+                LineJoin::Bevel if grow > Length::ZERO => {
+                    beveled_rect(grow_edges(shown, grow), grow)
+                }
+                LineJoin::Miter(_) | LineJoin::Bevel => {
+                    rounded(grow_edges(shown, grow), Length::ZERO)
+                }
+            },
             _ => self.outline(shown, grow),
         }
     }
@@ -2158,7 +2209,7 @@ fn grow_edges(edges: Edges<Length>, grow: Length) -> Edges<Length> {
 /// The `(outer, inner)` concentric offsets in `[-half, +half]` of the drawn line bands of a
 /// compound outline whose alternating line and gap proportions are `parts`, ordered from outside
 /// (`+half`) inward to `-half`.
-fn compound_bands(half: Length, parts: &[i64]) -> Vec<(Length, Length)> {
+pub(crate) fn compound_bands(half: Length, parts: &[i64]) -> Vec<(Length, Length)> {
     let total: i64 = parts.iter().sum();
     if total <= 0 || parts.iter().any(|part| *part <= 0) {
         return vec![(half, -half)];
@@ -2689,8 +2740,7 @@ pub fn picture_clip_path(
                 &place,
                 Some(Rgb::BLACK),
                 None,
-                None,
-                LineEnds::default(),
+                custom::StrokeStyle::default(),
             )
             .ok()?;
             let filled = filled?;
@@ -2741,8 +2791,7 @@ pub fn picture_outside_ring(
                 &place,
                 None,
                 Some((color, width.div_toward_zero(2))),
-                None,
-                LineEnds::default(),
+                custom::StrokeStyle::default(),
             )
             .ok()?;
             stroked.map(Item::Path)
@@ -3037,10 +3086,50 @@ fn line(
             in_style,
             dash,
             cap,
+            join: read_join(doc, own),
             ends,
         }),
         styles,
     )
+}
+
+/// Reads the corner join child (`a:round`, `a:miter`, `a:bevel`) of `a:ln`, defaulting to
+/// [`LineJoin::Round`].
+fn read_join(doc: &Document, own: Option<NodeId>) -> LineJoin {
+    let Some(ln) = own else {
+        return LineJoin::Round;
+    };
+    if let Some(miter) = doc.child(ln, A, "miter") {
+        let limit = doc
+            .attribute(miter, None, "lim")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(custom::DEFAULT_MITER_LIMIT);
+        return LineJoin::Miter(limit);
+    }
+    if doc.child(ln, A, "bevel").is_some() {
+        return LineJoin::Bevel;
+    }
+    LineJoin::Round
+}
+
+/// A rectangle `edges` whose four corners are cut at 45 degrees by `chamfer`.
+fn beveled_rect(edges: Edges<Length>, chamfer: Length) -> Vec<PathCommand> {
+    let c = chamfer
+        .min(edges.width().div_toward_zero(2))
+        .min(edges.height().div_toward_zero(2))
+        .max(Length::ZERO);
+    vec![
+        PathCommand::MoveTo(point(edges.left + c, edges.top)),
+        PathCommand::LineTo(point(edges.right - c, edges.top)),
+        PathCommand::LineTo(point(edges.right, edges.top + c)),
+        PathCommand::LineTo(point(edges.right, edges.bottom - c)),
+        PathCommand::LineTo(point(edges.right - c, edges.bottom)),
+        PathCommand::LineTo(point(edges.left + c, edges.bottom)),
+        PathCommand::LineTo(point(edges.left, edges.bottom - c)),
+        PathCommand::LineTo(point(edges.left, edges.top + c)),
+        PathCommand::Close,
+    ]
 }
 
 /// Reads the dash pattern, cap, and open-outline line ends of `own` (`a:ln`), falling back to

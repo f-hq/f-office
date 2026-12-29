@@ -1681,11 +1681,10 @@ fn warns_of_the_dash_and_the_ends_of_a_line_its_own_or_of_its_line_style() {
     assert_holds_no_text(&got);
 }
 
-/// The layout draws a shape's own compound line in its parts on a straight line only, and
-/// warns of one on another outline that it draws, once for each such shape.
+/// Every drawn shape geometry now draws compound outlines in their bands, so none of them
+/// emit `drawingml-compound-outline-not-supported`.
 #[test]
 fn warns_of_a_compound_line_on_an_outline_other_than_a_straight_line() {
-    use f_office_drawingml::Feature;
     let double =
         r#"<a:ln w="38100" cmpd="dbl"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#;
     let hidden = r#"<a:ln w="38100" cmpd="dbl"><a:noFill/></a:ln>"#;
@@ -1695,15 +1694,13 @@ fn warns_of_a_compound_line_on_an_outline_other_than_a_straight_line() {
         styled_shape("ellipse", double, ""),
         styled_shape("rightArrow", double, ""),
         styled_shape("chevron", double, ""),
+        styled_shape("downArrowCallout", double, ""),
         // A line without a fill is not drawn.
         styled_shape("rightArrow", hidden, ""),
     ]
     .concat();
     let got = warnings_with_theme("", &body);
-    let warning = drawing_feature(Feature::CompoundOutline);
-    assert_eq!(got, [(warning.clone(), 2)]);
-    assert_eq!(warning.kind(), "drawingml-compound-outline-not-supported");
-    assert_holds_no_text(&got);
+    assert_eq!(got, []);
 }
 
 #[test]

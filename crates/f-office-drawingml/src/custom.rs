@@ -2,7 +2,8 @@
 //! shapes, which their definitions give in the same form: the guides of a geometry and its
 //! paths in their own coordinates, filled and stroked in the shape's box.
 
-use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rgb, stroke};
+use f_office_paint::stroke::{self, StrokeCap};
+use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rgb};
 use f_office_units::{Edges, Length};
 use f_office_warnings::{Name, Warnings};
 use f_office_xml::enumeration::{Values, another, own};
@@ -11,7 +12,11 @@ use f_office_xml::{Document, NodeId};
 use crate::dash::{DashStyle, MAX_DASHES};
 use crate::guide::{self, Formula, Guides, Operand};
 use crate::line_end::{LineEnds, head_tangent, tail_tangent, trim_polyline};
+use crate::shape::LineJoin;
 use crate::{A, COORDINATE_LIMIT, Warning, element_name, enumeration};
+
+mod compound;
+pub(crate) use compound::DEFAULT_MITER_LIMIT;
 use f_office_units::fixed::{
     self, FULL_TURN, HALF_TURN, ONE, QUARTER_TURN, UNIT, product, rounded,
 };
@@ -997,6 +1002,28 @@ pub fn items(
     items_styled(geometry, place, fill, line, None, LineEnds::default())
 }
 
+/// Styling options for stroking a [`CustomGeometry`] path.
+#[derive(Clone, Copy)]
+pub(crate) struct StrokeStyle<'a> {
+    pub(crate) parts: &'a [i64],
+    pub(crate) join: LineJoin,
+    pub(crate) cap: StrokeCap,
+    pub(crate) dash: Option<&'a DashStyle>,
+    pub(crate) ends: LineEnds,
+}
+
+impl Default for StrokeStyle<'_> {
+    fn default() -> Self {
+        Self {
+            parts: &[1],
+            join: LineJoin::Round,
+            cap: StrokeCap::Flat,
+            dash: None,
+            ends: LineEnds::default(),
+        }
+    }
+}
+
 /// Like [`items`], stroking each stroked subpath with `dash` and drawing `ends` on open subpaths.
 pub(crate) fn items_styled(
     geometry: &CustomGeometry,
@@ -1006,7 +1033,14 @@ pub(crate) fn items_styled(
     dash: Option<&DashStyle>,
     ends: LineEnds,
 ) -> Result<Vec<Item>, OutOfRange> {
-    let (filled, stroked) = fill_and_stroke(geometry, place, fill, line, dash, ends)?;
+    let style = StrokeStyle {
+        parts: &[1],
+        join: LineJoin::Round,
+        cap: dash.map_or(StrokeCap::Flat, |d| d.cap),
+        dash,
+        ends,
+    };
+    let (filled, stroked) = fill_and_stroke(geometry, place, fill, line, style)?;
     Ok(filled.into_iter().chain(stroked).map(Item::Path).collect())
 }
 
@@ -1017,8 +1051,7 @@ pub(crate) fn fill_and_stroke(
     place: &Place,
     fill: Option<Rgb>,
     line: Option<(Rgb, Length)>,
-    dash: Option<&DashStyle>,
-    ends: LineEnds,
+    style: StrokeStyle<'_>,
 ) -> Result<(Option<PathItem>, Option<PathItem>), OutOfRange> {
     let paths = geometry.paths(place.frame, |path| {
         (path.filled && fill.is_some()) || (path.stroked && line.is_some())
@@ -1036,11 +1069,30 @@ pub(crate) fn fill_and_stroke(
     } else {
         None
     };
+    let flipped_handedness = place.flip[0] ^ place.flip[1];
     let stroked = if let Some((color, half)) = line {
         let mut commands = Vec::new();
         for path in paths.iter().filter(|p| p.stroked) {
             for (subpath, closed) in subpaths(path, place)? {
-                stroke_subpath(&subpath, closed, half, dash, ends, &mut commands);
+                if style.parts.len() > 1 {
+                    compound::stroke_compound_subpath(
+                        &subpath,
+                        closed,
+                        half,
+                        style,
+                        flipped_handedness,
+                        &mut commands,
+                    );
+                } else {
+                    stroke_subpath(
+                        &subpath,
+                        closed,
+                        half,
+                        style.dash,
+                        style.ends,
+                        &mut commands,
+                    );
+                }
             }
         }
         (!commands.is_empty()).then_some(PathItem {

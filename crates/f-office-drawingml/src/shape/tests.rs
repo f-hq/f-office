@@ -699,7 +699,7 @@ fn says_which_compound_lines_are_drawn_as_one_line() {
         (RECT, "dbl", false),
         (ellipse, "thickThin", false),
         (rounded, "thinThick", false),
-        (triangle, "tri", true),
+        (triangle, "tri", false),
         (&quarter, "dbl", false),
         (line, "dbl", false),
         (line, "tri", false),
@@ -1443,6 +1443,55 @@ fn draws_compound_outlines_on_closed_preset_shapes() {
     assert_eq!(
         check_subpaths(r#"<a:prstGeom prst="ellipse"/>"#, "thickThin", &[3, 1, 1]).0,
         4
+    );
+}
+
+#[test]
+fn draws_compound_outlines_on_custom_and_preset_geometries_with_joins() {
+    let pt = |n: i64| Length::from_emus(n * 12_700).unwrap();
+    let box_frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: pt(168),
+        bottom: pt(78),
+    };
+    let count_moves = |prst: &str, cmpd: &str, join_xml: &str, parts: &[i64]| -> (usize, usize) {
+        let props = format!(
+            r#"<a:prstGeom prst="{prst}"/><a:noFill/><a:ln w="76200" cmpd="{cmpd}"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill>{join_xml}</a:ln>"#
+        );
+        let (look, _) = shape(&props, "");
+        assert!(!look.compound_left_out());
+        let line = Some((Rgb::BLACK, pt(6)));
+        let items = look.items(box_frame, None, line, parts).unwrap();
+        let [Item::Path(path)] = items.as_slice() else {
+            panic!("expected single compound stroke path, got {items:?}");
+        };
+        let moves = path
+            .commands
+            .iter()
+            .filter(|c| matches!(c, PathCommand::MoveTo(_)))
+            .count();
+        let curves = path
+            .commands
+            .iter()
+            .filter(|c| matches!(c, PathCommand::CubicTo(..)))
+            .count();
+        (moves, curves)
+    };
+    let miter = r#"<a:miter lim="800000"/>"#;
+    let round = count_moves("downArrowCallout", "dbl", "<a:round/>", &[1, 1, 1]);
+    let omitted = count_moves("downArrowCallout", "dbl", "", &[1, 1, 1]);
+    let open = count_moves("bentConnector3", "dbl", "", &[1, 1, 1]);
+    assert_eq!(
+        [
+            count_moves("downArrowCallout", "dbl", miter, &[1, 1, 1]),
+            count_moves("downArrowCallout", "tri", miter, &[1, 1, 2, 1, 1]),
+            count_moves("downArrowCallout", "dbl", "<a:bevel/>", &[1, 1, 1]),
+            count_moves("rect", "dbl", miter, &[1, 1, 1]),
+            (round.0, usize::from(round == omitted && round.1 > 0)),
+            (open.0, usize::from(open.1 > 0)),
+        ],
+        [(4, 0), (6, 0), (4, 0), (4, 0), (4, 1), (2, 1)]
     );
 }
 
