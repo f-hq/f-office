@@ -177,7 +177,7 @@ fn the_people_entries_give_each_author_with_the_account_that_word_recorded() {
         ]
     );
     let plain = word_package("<w:p><w:r><w:t>text</w:t></w:r></w:p>", |builder| builder);
-    assert!(open(&plain).people_entries().is_empty());
+    assert_eq!(open(&plain).people_entries(), Vec::new());
 }
 
 #[test]

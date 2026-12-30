@@ -51,12 +51,9 @@ impl DefinitionKey {
 
     /// The key of the element `node` of `part`, when it is a definition with an ID.
     fn of(part: &XmlPart, node: NodeKey) -> Option<Self> {
-        let make: [(&str, &str, fn(String) -> Self); 3] = [
-            ("style", "styleId", Self::Style),
-            ("abstractNum", "abstractNumId", Self::AbstractList),
-            ("num", "numId", Self::List),
-        ];
-        make.iter().find_map(|(local, attribute, make)| {
+        let kinds: [fn(String) -> Self; 3] = [Self::Style, Self::AbstractList, Self::List];
+        kinds.iter().find_map(|make| {
+            let (local, attribute) = make(String::new()).names();
             part.is(node, W, local)
                 .then(|| part.attribute(node, Some(W), attribute))
                 .flatten()

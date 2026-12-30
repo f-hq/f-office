@@ -117,9 +117,10 @@ fn a_level_change_moves_list_paragraphs_within_the_nine_levels() {
     assert_eq!(body(&applied.source), leveled_body(1));
 }
 
-#[test]
-fn new_lists_take_the_ids_above_the_largest_or_the_lowest_free_from_the_first_of_their_own() {
-    // The numbering part holds the abstract list 0 and the list 1.
+/// Checks that a new list on each of two paragraphs, the first from the ID `first`, takes the
+/// list IDs `named`, and that the numbering part then holds each definition of `defined`. The
+/// numbering part holds the abstract list 0 and the list 1 before.
+fn check_new_lists(first: Option<u32>, named: [&str; 2], defined: &[&str]) {
     let paragraphs =
         "<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r></w:p>";
     let original = word_package(paragraphs, |builder| {
@@ -131,48 +132,50 @@ fn new_lists_take_the_ids_above_the_largest_or_the_lowest_free_from_the_first_of
             NUMBERING,
         )
     });
-    let ids = |first: Option<u32>| {
-        let mut source = open(&original);
-        source.set_first_list_id(first);
-        for paragraph in 0..2 {
-            let list =
-                ListDefinition::new(vec![LevelDefinition::new("decimal", "%1.", 1, (720, 360))]);
-            let edit = Edit::NewList {
-                range: whole(&source, paragraph, paragraph),
-                list,
-            };
-            source.apply(&[edit], None, HistoryMode::New).unwrap();
-        }
-        let numbering = source
-            .definition_markup()
-            .into_iter()
-            .map(|(key, _)| format!("{key:?}"))
-            .collect::<Vec<_>>();
-        (body(&source), numbering)
-    };
-    let (word, numbering) = ids(None);
-    assert!(word.contains(r#"<w:numId w:val="2"/>"#) && word.contains(r#"<w:numId w:val="3"/>"#));
-    assert!(
-        numbering.contains(&r#"AbstractList("2")"#.to_owned()),
-        "{numbering:?}"
+    let mut source = open(&original);
+    source.set_first_list_id(first);
+    for paragraph in 0..2 {
+        let list = ListDefinition::new(vec![LevelDefinition::new("decimal", "%1.", 1, (720, 360))]);
+        let edit = Edit::NewList {
+            range: whole(&source, paragraph, paragraph),
+            list,
+        };
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+    }
+    let lists = body(&source);
+    for id in named {
+        let numbered = format!(r#"<w:numId w:val="{id}"/>"#);
+        assert!(lists.contains(&numbered), "{first:?}: {lists}");
+    }
+    let numbering: Vec<String> = (source.definition_markup().into_iter())
+        .map(|(key, _)| format!("{key:?}"))
+        .collect();
+    for key in defined {
+        assert!(
+            numbering.iter().any(|held| held == key),
+            "{first:?}: {numbering:?}"
+        );
+    }
+}
+
+#[test]
+fn new_lists_take_the_ids_above_the_largest_or_the_lowest_free_from_the_first_of_their_own() {
+    check_new_lists(None, ["2", "3"], &[r#"AbstractList("2")"#]);
+    check_new_lists(
+        Some(1000),
+        ["1000", "1001"],
+        &[
+            r#"AbstractList("1000")"#,
+            r#"AbstractList("1001")"#,
+            r#"List("1001")"#,
+        ],
     );
-    let (own, numbering) = ids(Some(1000));
-    assert!(own.contains(r#"<w:numId w:val="1000"/>"#), "{own}");
-    assert!(own.contains(r#"<w:numId w:val="1001"/>"#), "{own}");
-    for key in [
-        r#"AbstractList("1000")"#,
-        r#"AbstractList("1001")"#,
-        r#"List("1001")"#,
-    ] {
-        assert!(numbering.contains(&key.to_owned()), "{numbering:?}");
-    }
     // Past the largest 32-bit signed integer, a new list takes the lowest number left.
-    let (last, numbering) = ids(Some(2_147_483_647));
-    assert!(last.contains(r#"<w:numId w:val="2147483647"/>"#), "{last}");
-    assert!(last.contains(r#"<w:numId w:val="2"/>"#), "{last}");
-    for key in [r#"AbstractList("2147483647")"#, r#"AbstractList("1")"#] {
-        assert!(numbering.contains(&key.to_owned()), "{numbering:?}");
-    }
+    check_new_lists(
+        Some(2_147_483_647),
+        ["2147483647", "2"],
+        &[r#"AbstractList("2147483647")"#, r#"AbstractList("1")"#],
+    );
 }
 
 #[test]

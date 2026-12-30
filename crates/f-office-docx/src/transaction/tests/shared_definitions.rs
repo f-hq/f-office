@@ -174,7 +174,7 @@ fn markup_of_another_key_or_of_two_elements_is_refused_and_changes_nothing() {
     );
     assert_eq!(refused.err(), Some(Refusal::InvalidValue));
     assert_eq!(source.definition_markup(), before);
-    assert!(source.changed_parts().is_empty());
+    assert_eq!(source.changed_parts(), Vec::new());
 }
 
 #[test]
