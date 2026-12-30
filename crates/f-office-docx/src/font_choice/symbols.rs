@@ -250,6 +250,25 @@ pub(crate) fn character(font: SymbolFont, code: u32) -> Option<char> {
     font.character(char::from(u8::try_from(code).ok()?))
 }
 
+/// The characters at which Apple's Symbol has its glyphs of codes where the symbol map gives
+/// another character: the asterisk and tilde operators, the overline that extends a radical, and
+/// the angle brackets of East Asian text, as the character map of Apple's file has them.
+const APPLE_SYMBOL: [(u32, char); 5] = [
+    (0x2A, '\u{2217}'),
+    (0x60, '\u{F8E5}'),
+    (0x7E, '\u{223C}'),
+    (0xE1, '\u{3008}'),
+    (0xF1, '\u{3009}'),
+];
+
+/// The character other than [`character`] at which a file of the symbol font `font` may have its
+/// glyph of the code `code`.
+fn other_character(font: SymbolFont, code: u32) -> Option<char> {
+    (APPLE_SYMBOL.iter())
+        .find(|&&(of, _)| font == SymbolFont::Symbol && of == code)
+        .map(|&(_, ch)| ch)
+}
+
 /// The place of the code that a key of the tables names, the hexadecimal digits of the code's
 /// private use form, F020 to F0FF, or of the missing glyph that the key
 /// [`SymbolFontEntry::MISSING_GLYPH`] names.
@@ -446,22 +465,26 @@ impl FontChoice<'_> {
     }
 
     /// The glyph of the drawing face for the code `code` of the stand-in face `face`: the glyph
-    /// that the caller's own file has for the code, or else the drawing face's glyph of the
-    /// character that the code stands for, else the glyph for a code that it lacks, and its own
-    /// missing glyph for the missing glyph, which draws a box as the missing glyph of each symbol
-    /// font's file does.
+    /// that the caller's own file has for the code or for its character in Apple's file, or else
+    /// the drawing face's glyph of the character that the code stands for, else the glyph for a
+    /// code that it lacks, and its own missing glyph for the missing glyph, which draws a box as
+    /// the missing glyph of each symbol font's file does.
     fn symbol_glyph(&self, face: &SymbolFace<'_>, code: u32) -> u32 {
         if code == MISSING_GLYPH {
             return MISSING_GLYPH;
         }
         let glyph =
             |ch| (self.db.glyph_id(face.drawing.font, ch)).filter(|&glyph| glyph != MISSING_GLYPH);
-        let own_code = (face.drawing.own_file)
-            .then(|| char::from_u32(PRIVATE_USE_START + code))
-            .flatten();
-        (own_code.and_then(glyph))
-            .or_else(|| character(face.font, code).and_then(glyph))
-            .unwrap_or(face.drawing.lacking)
+        let own_file = |ch: Option<char>| ch.filter(|_| face.drawing.own_file);
+        [
+            own_file(char::from_u32(PRIVATE_USE_START + code)),
+            own_file(other_character(face.font, code)),
+            character(face.font, code),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(glyph)
+        .unwrap_or(face.drawing.lacking)
     }
 
     /// The outline of the code `code` of the stand-in face `face` in its own whole font units:

@@ -192,3 +192,12 @@ fn reads_the_widths_of_the_symbol_fonts_of_each_targets_environment() {
         }
     }
 }
+
+#[test]
+fn finds_the_glyphs_that_apples_symbol_has_at_other_characters() {
+    let tilde = super::other_character(SymbolFont::Symbol, 0x7E);
+    assert_eq!(tilde, Some('\u{223C}'));
+    assert_eq!(super::character(SymbolFont::Symbol, 0x7E), Some('~'));
+    assert_eq!(super::other_character(SymbolFont::Symbol, 0x61), None);
+    assert_eq!(super::other_character(SymbolFont::Wingdings, 0x7E), None);
+}
