@@ -3283,9 +3283,11 @@ impl Layout<'_> {
 
     /// Hanging-punctuation mode for a line of `props` whose right edge inside the column is
     /// `right_edge`. A non-zero right paragraph border descriptor (`w:pBdr/w:right` with a visible
-    /// style, `w:val="nil"`, or `w:val="none"` with `w:space > 0`) disables hanging punctuation in
-    /// all modes, and from `HANGING_PUNCTUATION_JUSTIFIED_MODE` onward a floating wrap to the
-    /// line's right inside the column disables hanging punctuation as well.
+    /// style, `w:val="nil"`, or `w:val="none"` carrying any non-default Word `BRC` field such as
+    /// `w:sz > 0`, `w:space > 0`, explicit non-`auto` `w:color` / `w:themeColor`, `w:shadow="1"`,
+    /// or `w:frame="1"`) disables hanging punctuation in all modes, and from
+    /// `HANGING_PUNCTUATION_JUSTIFIED_MODE` onward a floating wrap to the line's right inside the
+    /// column disables hanging punctuation as well.
     pub(in crate::layout) fn overflow_punct_at(
         &self,
         props: &ParaProps,

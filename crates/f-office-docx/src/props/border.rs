@@ -1047,12 +1047,15 @@ impl Borders {
 pub enum NamedSide {
     /// The side with its line, or a top or bottom [none border](Border::none).
     Line(Border),
-    /// The side with `w:val="nil"`: draws no line and hides any side from a lower level, while
-    /// keeping a non-zero border descriptor that suppresses pre-mode-15 512-character text-piece
-    /// splits.
+    /// The side with `w:val="nil"`, or `w:val="none"` with any non-default Word `BRC` descriptor
+    /// field (`w:sz > 0`, `w:space > 0`, explicit non-`auto` `w:color` or `w:themeColor`,
+    /// `w:shadow="1"`, or `w:frame="1"`): draws no line and hides any side from a lower level,
+    /// while keeping a non-zero border descriptor that suppresses pre-mode-15 512-character
+    /// text-piece splits and disables hanging punctuation on the right side.
     Nil,
-    /// The side without a line or non-zero descriptor (such as `w:val="none"` with zero space):
-    /// draws none, hides any side from a lower level, and clears the border descriptor to zero.
+    /// The side without a line or non-zero descriptor (such as `w:val="none"` with zero width,
+    /// zero space, `auto`/omitted color, and no shadow or frame): draws none, hides any side from
+    /// a lower level, and clears the border descriptor to zero.
     Hidden,
 }
 
@@ -1146,15 +1149,15 @@ impl NamedSides {
     }
 
     /// Whether the resolved right side holds a non-zero Word border descriptor (visible line,
-    /// `w:val="nil"`, or `w:val="none"` with `w:space > 0`).
+    /// `w:val="nil"`, or `w:val="none"` with any non-default `BRC` field).
     #[must_use]
     pub(crate) const fn has_non_zero_right(self) -> bool {
         NamedSide::has_descriptor(self.right)
     }
 
-    /// Whether any resolved side holds a non-zero Word border descriptor (visible line, `w:val="nil"`,
-    /// or `w:val="none"` with `w:space > 0`), which suppresses pre-mode-15 512-character text-piece
-    /// splits.
+    /// Whether any resolved side holds a non-zero Word border descriptor (visible line,
+    /// `w:val="nil"`, or `w:val="none"` with any non-default `BRC` field), which suppresses
+    /// pre-mode-15 512-character text-piece splits.
     #[must_use]
     pub const fn has_non_zero_side(self) -> bool {
         matches!(self.bar, Some(NamedBar::Line | NamedBar::Nil))
@@ -1182,7 +1185,7 @@ pub(super) fn read_borders(reader: &mut PartReader, node: NodeId) -> (Borders, N
     let bar = doc.child(node, W, "bar").map(|side| {
         if has_line(doc, side) {
             NamedBar::Line
-        } else if is_nil(side) {
+        } else if is_nil(side) || has_non_zero_brc_field(reader, side) {
             NamedBar::Nil
         } else {
             NamedBar::Hidden
@@ -1206,7 +1209,7 @@ pub(super) fn read_borders(reader: &mut PartReader, node: NodeId) -> (Borders, N
             .or_else(|| edge.then(|| read_none(reader, side))?);
         Some(match line {
             Some(border) => NamedSide::Line(border),
-            None if is_nil(side) || (!edge && read_none(reader, side).is_some()) => NamedSide::Nil,
+            None if is_nil(side) || has_non_zero_brc_field(reader, side) => NamedSide::Nil,
             None => NamedSide::Hidden,
         })
     };
@@ -1246,6 +1249,28 @@ fn read_none(reader: &mut PartReader, side: NodeId) -> Option<Border> {
     let named = reader.doc.attribute(side, Some(W), "val") == Some("none");
     let space = Length::from_points(reader.whole_number(side, "space").unwrap_or(0))?;
     (named && space > Length::ZERO).then(|| Border::none(space))
+}
+
+/// Whether a border side without a drawn line carries any non-default Word `BRC` descriptor field
+/// (`w:sz > 0`, `w:space > 0`, an explicit non-`auto` `w:color` or `w:themeColor`,
+/// `w:shadow="1"`, or `w:frame="1"`).
+fn has_non_zero_brc_field(reader: &mut PartReader, side: NodeId) -> bool {
+    let doc = reader.doc;
+    let color = doc
+        .attribute(side, Some(W), "color")
+        .is_some_and(|value| !matches!(super::color::parse_color(value), Color::Auto));
+    let theme_color = doc.attribute(side, Some(W), "themeColor").is_some();
+    let shadow = doc
+        .attribute(side, Some(W), "shadow")
+        .and_then(crate::on_off::read)
+        == Some(true);
+    let frame = doc
+        .attribute(side, Some(W), "frame")
+        .and_then(crate::on_off::read)
+        == Some(true);
+    let sz = reader.whole_number(side, "sz").unwrap_or(0) > 0;
+    let space = reader.whole_number(side, "space").unwrap_or(0) > 0;
+    sz || space || color || theme_color || shadow || frame
 }
 
 /// Reads one border side, such as `w:top`, whose style reads through [`BORDER_LINE`]. A side
@@ -1699,5 +1724,51 @@ mod tests {
             Color::Auto,
         );
         assert_eq!(positive.with_min_line_twip(), positive);
+    }
+
+    #[test]
+    fn none_border_with_non_default_brc_fields_keeps_non_zero_descriptor() {
+        use super::{W, read_borders};
+        use crate::reader::PartReader;
+        use f_office_xml::{Document, Limits};
+
+        let read = |attrs: &str| {
+            let xml = format!(r#"<w:pBdr xmlns:w="{W}"><w:right {attrs}/></w:pBdr>"#);
+            let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+            let mut reader = PartReader::new(&doc);
+            let (borders, sides) = read_borders(&mut reader, doc.root().unwrap());
+            (borders.right.is_some(), sides.has_non_zero_right())
+        };
+        let cases = [
+            (r#"w:val="none""#, false),
+            (r#"w:val="none" w:sz="0" w:space="0" w:color="auto""#, false),
+            (
+                r#"w:val="none" w:sz="0" w:space="0" w:color="000000""#,
+                true,
+            ),
+            (
+                r#"w:val="none" w:sz="0" w:space="0" w:color="FFFFFF""#,
+                true,
+            ),
+            (
+                r#"w:val="none" w:sz="0" w:space="0" w:color="auto" w:themeColor="accent1""#,
+                true,
+            ),
+            (r#"w:val="none" w:sz="2" w:space="0" w:color="auto""#, true),
+            (r#"w:val="none" w:sz="0" w:space="4" w:color="auto""#, true),
+            (
+                r#"w:val="none" w:sz="0" w:space="0" w:color="auto" w:shadow="1""#,
+                true,
+            ),
+            (
+                r#"w:val="none" w:sz="0" w:space="0" w:color="auto" w:frame="1""#,
+                true,
+            ),
+            (r#"w:val="nil""#, true),
+        ];
+        assert_eq!(
+            cases.map(|(attrs, _)| read(attrs)),
+            cases.map(|(_, desc)| (false, desc))
+        );
     }
 }

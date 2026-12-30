@@ -811,8 +811,9 @@ impl ParaProps {
     }
 
     /// Whether the paragraph has a non-zero border descriptor (`w:pBdr` with any visible side,
-    /// `w:val="nil"`, or `w:val="none"` with `w:space > 0`), which suppresses pre-mode-15
-    /// 512-character text-piece splits.
+    /// `w:val="nil"`, or `w:val="none"` carrying any non-default Word `BRC` field such as
+    /// `w:sz > 0`, `w:space > 0`, explicit non-`auto` `w:color` / `w:themeColor`, `w:shadow="1"`,
+    /// or `w:frame="1"`), which suppresses pre-mode-15 512-character text-piece splits.
     #[must_use]
     pub fn has_border_descriptor(&self) -> bool {
         self.borders
@@ -825,8 +826,8 @@ impl ParaProps {
     }
 
     /// Whether the paragraph has a non-zero right border descriptor (`w:pBdr/w:right` or `w:end`
-    /// with a visible style, `w:val="nil"`, or `w:val="none"` with `w:space > 0`), which disables
-    /// hanging punctuation (`w:overflowPunct`).
+    /// with a visible style, `w:val="nil"`, or `w:val="none"` carrying any non-default Word `BRC`
+    /// field), which disables hanging punctuation (`w:overflowPunct`).
     #[must_use]
     pub(crate) fn has_right_border_descriptor(&self) -> bool {
         self.borders
