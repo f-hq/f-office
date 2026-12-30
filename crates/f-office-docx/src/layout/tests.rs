@@ -8935,13 +8935,17 @@ fn eq_overstrike_aligns_items_and_ignores_stored_result() {
 #[test]
 fn eq_overstrike_items_and_the_text_after_take_whole_device_dots() {
     // Each fake letter is 5 pt wide, 20 5/6 dots of the test device's 0.24 pt: `ABCD` takes 83
-    // whole dots and `XY` 42, so `XY` starts 20 dots into the box and the text after the box 83
-    // dots after its start, where the exact widths give 20 5/6 and 83 1/3.
+    // whole dots and `XY` 42, so `XY` starts 20 dots into the box, where the exact widths give
+    // 20 5/6. The box keeps its exact width of 20 pt in the layout, and the device's steps round
+    // the text after it only when the line is drawn.
     let dot = crate::grid::base_device().dots(1).units();
     let ac = eq_overstrike_xs(" eq \\o\\ac(ABCD,XY)", false);
     let a = eq_char_x(&ac, 'A');
     assert_eq!(eq_char_x(&ac, 'X') - a, 20 * dot);
-    assert_eq!(eq_char_x(&ac, '|') - a, 83 * dot);
+    assert_eq!(
+        eq_char_x(&ac, '|') - a,
+        Length::from_points(20).unwrap().units()
+    );
 }
 
 #[test]
