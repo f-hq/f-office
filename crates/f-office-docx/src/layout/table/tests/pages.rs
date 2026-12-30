@@ -2681,20 +2681,26 @@ fn lines_that_a_split_row_carries_on_stay_at_the_top_of_their_merged_cell() {
             target,
         )
         .list;
-        let (b, c, i, j, y) = (
-            find(&list, 'b'),
-            find(&list, 'c'),
-            find(&list, 'i'),
-            find(&list, 'j'),
-            find(&list, 'y'),
-        );
-        assert_eq!((b.0, i.0, c.0, j.0, y.0), (0, 0, 1, 1, 1), "{valign}");
+        let (kept, carried) = (find(&list, 'b'), find(&list, 'c'));
+        let (neighbor_kept, neighbor_carried) = (find(&list, 'i'), find(&list, 'j'));
+        let below = find(&list, 'y');
         assert_eq!(
-            b.2, i.2,
+            (
+                kept.0,
+                neighbor_kept.0,
+                carried.0,
+                neighbor_carried.0,
+                below.0
+            ),
+            (0, 0, 1, 1, 1),
+            "{valign}"
+        );
+        assert_eq!(
+            kept.2, neighbor_kept.2,
             "{valign}: the merged cell fills its part on page 0"
         );
         assert_eq!(
-            c.2, j.2,
+            carried.2, neighbor_carried.2,
             "{valign}: the carried line stays at the top of its part"
         );
     }
