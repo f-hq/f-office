@@ -8949,6 +8949,33 @@ fn eq_overstrike_items_and_the_text_after_take_whole_device_dots() {
 }
 
 #[test]
+fn an_eq_overstrike_box_starts_at_the_dot_nearest_its_exact_place() {
+    // The fake face's letters are half an em wide: at 10 pt, 41 2/3 dots of 600 to an inch, which
+    // the steps take as 42. After some counts of letters the steps reach a dot right of the one
+    // nearest to the next letter's exact place. A box starts at the nearest one, where a letter in
+    // its place goes where the steps reach, and the letter after the box goes on 42 dots later.
+    let field = |code: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
+        )
+    };
+    let mut apart = 0;
+    for count in 1..8 {
+        let before = looked_run(20, "", &format!("S{}", "a".repeat(count)));
+        let boxed = before.clone() + &field(" eq \\o\\ac(B,C)") + &looked_run(20, "", "X");
+        let nearest = (i64::try_from(count + 1).unwrap() * 125 + 1) / 3;
+        assert_eq!(
+            dots_on_word_win(&boxed, 'S', "BX"),
+            [nearest, nearest + 42],
+            "{count}"
+        );
+        let letter = dots_on_word_win(&(before + &looked_run(20, "", "B")), 'S', "B");
+        apart += usize::from(letter != [nearest]);
+    }
+    assert!(apart > 0);
+}
+
+#[test]
 fn eq_overstrike_distribute_spreads_multi_char_items() {
     let ad3 = eq_overstrike_xs(" eq \\o\\ad(XYZ,ABCDEF)", false);
     assert_eq!(eq_char_x(&ad3, 'X'), eq_char_x(&ad3, 'A'));
