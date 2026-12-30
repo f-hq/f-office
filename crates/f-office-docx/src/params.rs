@@ -5023,6 +5023,14 @@ pub const FIRST_LINE_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const RUN_ON_LEAD_LINES_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a paragraph draws its list label where hidden
+/// text with a page or column break comes before all that it shows. Before it, the label's place
+/// stays empty.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const HIDDEN_BREAK_LABEL_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which only the last line of a paragraph that draws
 /// a bottom border needs the border's space and width below its text at the foot of a page,
 /// where the target's quirk `FootBorderRoom` asks for that room. Before it, and in a document

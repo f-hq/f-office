@@ -375,6 +375,14 @@ impl ModeRules {
         self.holds_from(params::HIDDEN_MARK_BORDERS_MODE)
     }
 
+    /// Whether a paragraph draws its list label where hidden text with a page or column break
+    /// comes before all that it shows. If not, the label's place stays empty
+    /// (`HIDDEN_BREAK_LABEL_MODE`).
+    #[must_use]
+    pub fn draws_label_at_hidden_break(self) -> bool {
+        self.holds_from(params::HIDDEN_BREAK_LABEL_MODE)
+    }
+
     /// Whether the own alignment of a table's first row places the whole table, and the other
     /// rows' own alignments move nothing, rather than each row lying at its own
     /// (`FIRST_ROW_ALIGNMENT_MODE`).

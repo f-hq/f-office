@@ -2617,6 +2617,7 @@ impl<'a> Layout<'a> {
                 rules,
             );
         }
+        self.blank_label_at_hidden_break(&mut pieces, offset, (paragraph, resolved));
         let mut dropped_lead = false;
         if self.column.cell.is_some() {
             let on_leading = drops_cell_lead.then_some(|| dropped_lead = true);
@@ -2628,7 +2629,7 @@ impl<'a> Layout<'a> {
                 self.settings.mode_rules,
                 self.settings.wrap_trail_spaces,
             );
-            let starts_with_hidden = self.paragraph_starts_with_hidden(paragraph, resolved);
+            let starts_with_hidden = paragraph_starts_with_hidden(paragraph);
             label_after_page_breaks(
                 &mut pieces,
                 offset,
@@ -2639,18 +2640,43 @@ impl<'a> Layout<'a> {
         (pieces, mark_face, features, dropped_lead)
     }
 
-    /// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
-    /// vanished text run or a vanished break) before its first page or column break that shows.
-    fn paragraph_starts_with_hidden(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+    /// Whether a page or column break of hidden text comes before all that a paragraph shows.
+    fn starts_at_hidden_break(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
         paragraph
             .runs
             .iter()
             .flat_map(|run| run.content.iter().map(move |content| (run, content)))
-            .find(|(_, content)| !super::paragraph::shows_nothing(content, false))
-            .is_some_and(|(run, content)| {
-                !matches!(content, Content::PageBreak | Content::ColumnBreak)
-                    || self.run_hidden(run, resolved)
+            .filter(|(_, content)| !super::paragraph::shows_nothing(content, false))
+            .map(|(run, content)| {
+                let breaks = matches!(content, Content::PageBreak | Content::ColumnBreak);
+                (self.run_hidden(run, resolved), breaks)
             })
+            .take_while(|(hidden, _)| *hidden)
+            .any(|(_, breaks)| breaks)
+    }
+
+    /// Takes the text of the list label, the first `label` of a paragraph's `pieces`, out where a
+    /// hidden page or column break starts the paragraph, and keeps its width
+    /// (`HIDDEN_BREAK_LABEL_MODE`).
+    fn blank_label_at_hidden_break(
+        &self,
+        pieces: &mut [Piece],
+        label: usize,
+        (paragraph, resolved): (&Paragraph, &Resolved),
+    ) {
+        if label == 0
+            || self.settings.mode_rules.draws_label_at_hidden_break()
+            || !self.starts_at_hidden_break(paragraph, resolved)
+        {
+            return;
+        }
+        for piece in pieces.iter_mut().take(label) {
+            match piece {
+                Piece::Glyph(glyph) => *piece = label_gap(glyph.advance),
+                Piece::Object { width, .. } => *piece = label_gap(*width),
+                _ => {}
+            }
+        }
     }
 
     /// Places `w:fitText`, phonetic guides, non-breaking space stretch, character-grid cell
@@ -5904,13 +5930,14 @@ fn place_legacy_label(
         LabelAlign::Right => text - width - space,
     };
     if before > Length::ZERO {
-        pieces.insert(label_from, legacy_gap(before));
+        pieces.insert(label_from, label_gap(before));
     }
-    pieces.push(legacy_gap(text - width - before));
+    pieces.push(label_gap(text - width - before));
 }
 
-/// An empty piece of a label of a legacy list level, `width` wide, before or after its text.
-fn legacy_gap(width: Length) -> Piece {
+/// An empty piece of a list label, `width` wide: the room before or after the text of a legacy
+/// list level, or in place of a label's text that is not drawn.
+fn label_gap(width: Length) -> Piece {
     Piece::Object {
         width,
         height: Length::ZERO,
@@ -5922,6 +5949,21 @@ fn legacy_gap(width: Length) -> Piece {
         joins_before: false,
         label: true,
     }
+}
+
+/// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
+/// vanished text run) before its first page or column break.
+fn paragraph_starts_with_hidden(paragraph: &Paragraph) -> bool {
+    paragraph
+        .runs
+        .iter()
+        .flat_map(|run| &run.content)
+        .find_map(|content| match content {
+            Content::PageBreak | Content::ColumnBreak => Some(false),
+            content if !super::paragraph::shows_nothing(content, false) => Some(true),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// Scans the leading page and column breaks in `tail` (where a column break may be preceded by
