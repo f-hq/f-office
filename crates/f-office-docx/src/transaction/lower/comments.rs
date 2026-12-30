@@ -17,7 +17,7 @@ use super::revisions::text::new_text;
 use super::tags::with_start_tag_attributes;
 use crate::kinds;
 use crate::ns::{self, MC, W, W14, W15};
-use crate::text_source::SourcePosition;
+use crate::text_source::{Affinity, SourcePosition};
 use crate::transaction::markup::{elements, index_in_parent};
 use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 
@@ -83,15 +83,12 @@ impl Work<'_> {
             .take_paragraph_id()
             .ok_or(Refusal::NoFreeNumber)?;
         let w = self.main_prefix()?;
-        self.put_mark(
-            range.end,
+        self.put_marks(
+            range,
+            &format!(r#"<{w}:commentRangeStart {w}:id="{id}"/>"#),
             &format!(
                 r#"<{w}:commentRangeEnd {w}:id="{id}"/><{w}:r><{w}:commentReference {w}:id="{id}"/></{w}:r>"#
             ),
-        )?;
-        self.put_mark(
-            range.start,
-            &format!(r#"<{w}:commentRangeStart {w}:id="{id}"/>"#),
         )?;
         self.write_comment(id, (author, date), text, &paragraph_id)?;
         self.write_extended(&paragraph_id, None)
@@ -240,8 +237,21 @@ impl Work<'_> {
                 r#"<{w}:commentRangeEnd {w}:id="{id}"/><{w}:r><{w}:commentReference {w}:id="{id}"/></{w}:r>"#
             );
         }
-        self.put_mark(range.end, &ends)?;
-        self.put_mark(range.start, &starts)
+        self.put_marks(range, &starts, &ends)
+    }
+
+    /// Puts the marks `starts` at the start of `range` and `ends` at its end. A range without
+    /// text gets both at one place, since its two ends may stand on two sides of a run, and
+    /// neither has a side in an empty paragraph. Their place does not depend on the side that the
+    /// range names.
+    fn put_marks(&mut self, range: EditRange, starts: &str, ends: &str) -> Result<(), Refusal> {
+        let place = |at: EditPosition| (at.paragraph, at.offset);
+        if place(range.start) == place(range.end) {
+            let at = EditPosition::new(range.start.paragraph, range.start.offset, Affinity::Before);
+            return self.put_mark(at, &format!("{starts}{ends}"));
+        }
+        self.put_mark(range.end, ends)?;
+        self.put_mark(range.start, starts)
     }
 
     /// Removes the marks of the comments `ids` from the main part.

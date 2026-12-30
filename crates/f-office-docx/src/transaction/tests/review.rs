@@ -6,7 +6,8 @@
 //! tracks its changes.
 
 use super::super::{
-    Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChange, TrackedChangeKind,
+    BlockChange, Edit, EditPosition, EditRange, HistoryMode, SourceDocument, TrackedChange,
+    TrackedChangeKind,
 };
 use super::package::{
     Applied, all_paragraphs, apply_checked, body, open, open_accepted, word_package,
@@ -190,6 +191,23 @@ fn a_range_past_an_inserted_mark_rejects_it_and_joins_the_paragraphs() {
     assert!(!body.contains("w:ins"), "{body}");
     assert_eq!(texts(&applied), ["onetwo"]);
     assert_eq!(selection(&applied), ((0, 1), (0, 4)));
+}
+
+#[test]
+fn the_rejection_of_an_empty_paragraph_of_a_cell_names_one_that_stays_there() {
+    let mark = r#"<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="A"/></w:rPr></w:pPr></w:p>"#;
+    let body = format!(
+        "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"900\"/></w:tblGrid><w:tr><w:tc><w:tcPr/>\
+         {mark}<w:p><w:r><w:t>two</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"
+    );
+    let applied = reviewed(&body, false, (0, 0), (1, 0));
+    assert_eq!(texts(&applied), ["two", ""]);
+    let node = all_paragraphs(&applied.source)[0];
+    let blocks = &applied.commit.changes.blocks;
+    assert!(
+        blocks.contains(&BlockChange::Changed { node }),
+        "{blocks:?}"
+    );
 }
 
 #[test]

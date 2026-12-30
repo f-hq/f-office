@@ -384,3 +384,37 @@ fn the_marks_of_a_comment_in_a_paragraph_that_a_deleted_mark_joins_to_the_next_t
     );
     assert_eq!((range.end.paragraph, range.end.offset), (paragraphs[1], 2));
 }
+
+#[test]
+fn the_marks_of_a_comment_without_text_stand_in_their_order() {
+    let bodies = [
+        "<w:p/>",
+        "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:t>b</w:t></w:r></w:p>",
+    ];
+    for (body_xml, at) in bodies.into_iter().zip([0, 1]) {
+        let docx = edited(&word_package(body_xml, |builder| builder), |source| {
+            vec![comment_on(source, at..at, "Here")]
+        });
+        let xml = part_text(&docx, "word/document.xml").unwrap();
+        let places = ["commentRangeStart", "commentRangeEnd", "commentReference"]
+            .map(|mark| xml.find(mark).unwrap());
+        assert!(places.is_sorted(), "{xml}");
+    }
+}
+
+#[test]
+fn the_marks_of_comments_at_one_place_do_not_depend_on_the_side_that_each_names() {
+    let written = [Affinity::Before, Affinity::After].map(|side| {
+        let docx = edited(&word_package("<w:p/>", |builder| builder), |source| {
+            let paragraph = all_paragraphs(source)[0];
+            let on = |affinity| Edit::AddComment {
+                range: EditRange::caret(EditPosition::new(paragraph, 0, affinity)),
+                text: "Here".to_owned(),
+                date: Some(DATE.to_owned()),
+            };
+            vec![on(Affinity::Before), on(side), on(Affinity::After)]
+        });
+        part_text(&docx, "word/document.xml").unwrap()
+    });
+    assert_eq!(written[0], written[1]);
+}

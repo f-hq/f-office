@@ -240,8 +240,9 @@ struct Before {
     /// it is a paragraph of the text and none when another paragraph reads its content.
     group: Vec<(NodeKey, Option<String>)>,
     /// The paragraphs that hold a revision element of the review, the paragraphs whose marks
-    /// go and those that take their content, each with the outermost table that holds it.
-    touched: Vec<(NodeKey, Option<NodeKey>)>,
+    /// go and those that take their content, each with the outermost table and the cell that
+    /// hold it.
+    touched: Vec<(NodeKey, Option<(NodeKey, NodeKey)>)>,
     /// The outermost tables whose properties or rows the review changes.
     tables: Vec<NodeKey>,
     /// The paragraphs within the rows that the review removes, outside the group, each with
@@ -773,7 +774,10 @@ impl Work<'_> {
         held.retain(|paragraph| seen.insert(*paragraph));
         let touched = held
             .into_iter()
-            .map(|paragraph| (paragraph, self.outermost_table(paragraph)))
+            .map(|paragraph| {
+                let holder = self.outermost_table(paragraph).zip(self.cell_of(paragraph));
+                (paragraph, holder)
+            })
             .collect();
         let rows = self.removed_rows(found, accept);
         let tables = self.changed_tables(found, &rows);
@@ -822,6 +826,15 @@ impl Work<'_> {
             at = self.part.parent(parent);
         }
         None
+    }
+
+    /// The innermost cell that holds `node`, when one does.
+    fn cell_of(&self, node: NodeKey) -> Option<NodeKey> {
+        let mut at = self.part.parent(node);
+        while let Some(parent) = at.filter(|parent| !self.part.is(*parent, W, "tc")) {
+            at = self.part.parent(parent);
+        }
+        at
     }
 
     /// The outermost table that holds `node` in its story.
@@ -1047,12 +1060,21 @@ impl Work<'_> {
         }
     }
 
-    /// Records the paragraphs and tables that the review changed or removed.
+    /// Records the paragraphs and tables that the review changed or removed. A paragraph that
+    /// left a cell changes its table, and a paragraph that stays there says which cell it was.
     fn record_blocks(&mut self, before: &Before) {
-        for (paragraph, table) in &before.touched {
-            let change = match (is_gone(&self.part, *paragraph), table) {
+        for (paragraph, holder) in &before.touched {
+            let change = match (is_gone(&self.part, *paragraph), holder) {
                 (false, _) => BlockChange::Changed { node: *paragraph },
-                (true, Some(table)) => self.block_change(*table),
+                (true, Some((table, cell))) => {
+                    let left = (!is_gone(&self.part, *cell))
+                        .then(|| w_child(&self.part, *cell, "p"))
+                        .flatten();
+                    if let Some(node) = left {
+                        self.changes.record(BlockChange::Changed { node });
+                    }
+                    self.block_change(*table)
+                }
                 (true, None) => BlockChange::Removed { node: *paragraph },
             };
             self.changes.record(change);
