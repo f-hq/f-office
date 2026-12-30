@@ -670,7 +670,15 @@ impl Layout<'_> {
             line,
             rule,
             (ascent, descent, excess, drop, spaced),
-            (height, baseline, depth, last, smartart_tall),
+            (
+                height,
+                text_height,
+                baseline,
+                depth,
+                last,
+                smartart_tall,
+                steps_band.is_some(),
+            ),
         );
         LineBox {
             ascent,
@@ -2333,7 +2341,15 @@ impl Layout<'_> {
         line: &Line,
         rule: LineSpacing,
         (ascent, descent, excess, drop, spaced): (Length, Length, Length, Length, bool),
-        (height, baseline, depth, last, smartart_tall): (Length, Length, Length, bool, bool),
+        (height, text_height, baseline, depth, last, smartart_tall, grid_centered): (
+            Length,
+            Length,
+            Length,
+            Length,
+            bool,
+            bool,
+            bool,
+        ),
     ) -> (
         Option<(Length, Length)>,
         bool,
@@ -2380,8 +2396,8 @@ impl Layout<'_> {
         let text_bottom = self.grid_text_bottom(
             line,
             text_bottom,
-            (rule, excess, depth),
-            (baseline, descent),
+            (rule, excess, depth, end_drop),
+            (height, text_height, text, baseline, descent, grid_centered),
             last,
         );
         let dots = self.whole_dots_baseline(line, rule, (excess, spaced, depth), baseline);
@@ -2395,16 +2411,26 @@ impl Layout<'_> {
 
     /// Where the text of a line ends below its top, from `text_bottom` without a grid: on a
     /// document grid, the grid places the baseline of a line of text of automatic spacing below
-    /// the text's ascent, and the text ends its descent below that baseline. A line of inline
-    /// objects alone placed by [`Self::grid_object_alone_box`] ends `obj_descent` below its
-    /// grid-placed baseline without the paragraph mark's font descent; a taller object beside
-    /// text (`excess` above zero) ends where the object does.
+    /// the text's ascent, and the text ends its descent below that baseline. When
+    /// [`grid_parts_line`] rounded the drawn `baseline` to whole device dots (`grid_centered`),
+    /// the page-foot text bottom uses the unrounded centered bottom inside the grid steps
+    /// (`single + (grown - single) / 2`) rather than the dot-rounded drawn baseline plus descent.
+    /// A line of inline objects alone placed by [`Self::grid_object_alone_box`] ends `obj_descent`
+    /// below its grid-placed baseline without the paragraph mark's font descent; a taller object
+    /// beside text (`excess` above zero) ends where the object does.
     fn grid_text_bottom(
         &self,
         line: &Line,
         text_bottom: Length,
-        (rule, excess, depth): (LineSpacing, Length, Length),
-        (baseline, descent): (Length, Length),
+        (rule, excess, depth, end_drop): (LineSpacing, Length, Length, Length),
+        (height, text_height, text, baseline, descent, grid_centered): (
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+            bool,
+        ),
         last: bool,
     ) -> Length {
         if self.grid_pitch.is_none() || matches!(rule, LineSpacing::Exact(_)) {
@@ -2413,8 +2439,20 @@ impl Layout<'_> {
         if let Some((_, obj_descent)) = self.grid_object_alone_box(line, rule, descent, depth) {
             return baseline + obj_descent + self.foot_border_room(last);
         }
-        if excess <= Length::ZERO && matches!(rule, LineSpacing::Auto(_)) {
-            text_bottom.max(baseline + descent + self.foot_border_room(last))
+        if excess <= Length::ZERO
+            && let LineSpacing::Auto(n) = rule
+        {
+            let bottom = if grid_centered {
+                if n == LINE {
+                    let single = text_height + end_drop;
+                    single + (height - single).div_toward_zero(2)
+                } else {
+                    text + (height - text).div_toward_zero(2) + end_drop
+                }
+            } else {
+                baseline + descent
+            };
+            text_bottom.max(bottom + self.foot_border_room(last))
         } else {
             text_bottom
         }

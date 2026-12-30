@@ -3865,3 +3865,43 @@ fn stops_the_marks_of_the_spaces_at_a_line_s_end_at_the_right_edge_of_the_line_s
         }
     }
 }
+
+#[test]
+fn grid_parts_rounded_foot_fit_uses_unrounded_centered_text_bottom() {
+    // Under GridSingleLine::PartsRounded and GridMultipleLine::PartsRounded, the drawn baseline
+    // rounds to whole device dots, whereas the page-bottom fit check uses the unrounded centered
+    // text bottom inside the grid steps: `single + (grown - single) / 2`.
+    // Fake font at 300 DPI: 12 pt -> 240 twips single; 11.5 pt -> 230 twips single.
+    let fits = |sz_hp: u32, line_auto: u32, pitch: u32, remaining: u32| -> bool {
+        let page_h = 2880 + 1000 + remaining;
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="1000" w:lineRule="exact"/></w:pPr><w:r><w:t>S</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line_auto}" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="{sz_hp}"/></w:rPr><w:t>X</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="12240" w:h="{page_h}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:docGrid w:type="lines" w:linePitch="{pitch}"/></w:sectPr>"#,
+            ),
+            line_auto = line_auto,
+            sz_hp = sz_hp,
+            page_h = page_h,
+            pitch = pitch,
+        );
+        let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        find(&list, 'X').0 == 0
+    };
+    let cases = [
+        // Positive dot-rounding residual: 12 pt on 275 tw -> exact (275+240)/2 = 257.5 tw.
+        (24, 240, 275, 257, 258),
+        // Negative dot-rounding residual: 11.5 pt on 270 tw -> exact (270+230)/2 = 250.0 tw.
+        (23, 240, 270, 249, 250),
+        // Multiple spacing Auto(480): 12 pt on 275 tw -> exact (550+240)/2 = 395.0 tw.
+        (24, 480, 275, 394, 395),
+    ];
+    let got: Vec<_> = cases
+        .into_iter()
+        .map(|(sz, auto, pitch, spill, fit)| {
+            (fits(sz, auto, pitch, spill), fits(sz, auto, pitch, fit))
+        })
+        .collect();
+    assert_eq!(got, vec![(false, true); 3]);
+}
