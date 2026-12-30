@@ -556,6 +556,71 @@ fn operations_that_the_document_holds_already_pass_whoever_made_them() {
     assert_eq!(shared.verdict(&more), Some(false));
 }
 
+/// A room whose two copies made a suggestion each, the second after it had taken the first's,
+/// the update of each, and one update of both.
+fn with_two_updates() -> (Shared, [Vec<u8>; 2], Vec<u8>) {
+    let mut shared = Shared::new(&["one"]);
+    let start = shared.server.export_state_vector();
+    let said = [(1, "x"), (0, "y")].map(|(copy, text)| {
+        let typed = replacing(&shared.room.clients[copy], (0, 0), text);
+        suggest(shared.room.client(copy), typed);
+        let update = shared.room.take(copy).pop().unwrap();
+        let sent = std::slice::from_ref(&update);
+        shared.room.deliver(1 - copy, sent);
+        update
+    });
+    let both = shared.room.clients[0].doc();
+    let both = both.export_updates_since(&start).unwrap();
+    (shared, said, both)
+}
+
+#[test]
+fn an_update_names_the_actors_of_its_operations() {
+    let (mut shared, [first, second], both) = with_two_updates();
+    let version = shared.server.export_version();
+    for (update, wanted) in [
+        (first.as_slice(), Ok(Some(vec![2]))),
+        (&both, Ok(Some(vec![1, 2]))),
+        // It needs the first.
+        (&second, Ok(None)),
+        (b"nothing", Err(CollabError::Malformed)),
+        // The failures leave nothing behind.
+        (&first, Ok(Some(vec![2]))),
+    ] {
+        assert_eq!(shared.server.update_actors(update), wanted);
+    }
+    assert_eq!(shared.server.export_version(), version);
+}
+
+#[test]
+fn the_operations_that_the_document_holds_name_no_actor() {
+    let (mut shared, [first, _], both) = with_two_updates();
+    shared.server.apply_update(&first).unwrap();
+    assert_eq!(shared.server.update_actors(&first), Ok(Some(vec![])));
+    assert_eq!(shared.server.update_actors(&both), Ok(Some(vec![1])));
+}
+
+#[test]
+fn an_update_names_the_actor_that_its_operations_are_forged_under() {
+    let mut shared = Shared::new(&["one"]);
+    let typed = replacing(&shared.room.clients[0], (0, 0), "x");
+    edit(shared.room.client(0), typed);
+    shared.send(0);
+    // The first version's actor, Ada's, which the room knows, and the greatest that there is.
+    for actor in [crate::doc::BASE_ACTOR, 1, u64::MAX - 1] {
+        let doc = LoroDoc::new();
+        configure(&doc);
+        doc.import(&shared.server.export_snapshot().unwrap())
+            .unwrap();
+        let from = doc.oplog_vv();
+        doc.set_peer_id(actor).unwrap();
+        doc.get_text(BODY).insert(0, "y").unwrap();
+        doc.commit();
+        let update = doc.export(loro::ExportMode::updates(&from)).unwrap();
+        assert_eq!(shared.server.update_actors(&update), Ok(Some(vec![actor])));
+    }
+}
+
 #[test]
 fn a_comment_raises_a_document_of_the_first_form() {
     let state = include_bytes!("data/form-1-plain.bin");

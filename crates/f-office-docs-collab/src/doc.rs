@@ -419,6 +419,36 @@ impl CollabDoc {
         Ok(found)
     }
 
+    /// The actors of the operations of the update `update` that this document does not hold yet,
+    /// each once and in order, so that a room takes no operations under the actor of another
+    /// person's copy, which would take the place of that copy's next ones. One update may name
+    /// several: a copy that merges an agent's edits sends them under an actor of their own
+    /// ([`Self::merge_agent_docx`]). An update that this document holds already has none. The actor 0
+    /// is that of the first version, whose operations no copy makes. This document stays as it
+    /// is. `None` when the update needs operations that this document lacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] for bytes that are no update.
+    pub fn update_actors(&mut self, update: &[u8]) -> Result<Option<Vec<u64>>, CollabError> {
+        let claims = self.take_claims()?;
+        let copy = claims.copy();
+        let status = copy.import(update).map_err(|_| CollabError::Malformed)?;
+        if status.pending.is_some() {
+            return Ok(None);
+        }
+        let held = self.doc.oplog_vv();
+        let mut actors: Vec<u64> = copy
+            .oplog_vv()
+            .iter()
+            .filter(|(actor, end)| held.get(actor).is_none_or(|known| known < end))
+            .map(|(actor, _)| *actor)
+            .collect();
+        actors.sort_unstable();
+        self.claims = Some(claims);
+        Ok(Some(actors))
+    }
+
     /// Makes this copy hold what `earlier` holds, a copy of one of its versions, and drops the
     /// operations after it, which no other copy may have taken. The actor and its IDs stay.
     pub(crate) fn go_back_to(&mut self, earlier: &Self) -> Result<(), CollabError> {

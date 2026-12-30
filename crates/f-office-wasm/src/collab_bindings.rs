@@ -27,6 +27,12 @@ fn signer(user_id: Option<String>, connector_id: Option<String>) -> Attribution 
     }
 }
 
+/// The JSON array of the numbers `actors` as decimal strings.
+fn decimals(actors: &[u64]) -> String {
+    let quoted: Vec<String> = actors.iter().map(|actor| format!("\"{actor}\"")).collect();
+    format!("[{}]", quoted.join(","))
+}
+
 /// The shared document of one document for JavaScript, as [`CollabDoc`] says.
 #[wasm_bindgen(js_name = SharedDocument)]
 #[derive(Debug)]
@@ -137,6 +143,21 @@ impl JsSharedDocument {
     ) -> Result<Option<bool>, JsError> {
         let actor = Attribution::from_json(actor_json).map_err(js)?;
         self.0.check_commenter_update(update, &actor).map_err(js)
+    }
+
+    /// The actors of the operations of the update `update` that this copy does not hold yet
+    /// ([`CollabDoc::update_actors`]): a JSON array of decimal strings, in the order of the
+    /// numbers, since a JavaScript number does not hold every actor. It is `[]` for an update
+    /// that this copy holds already, and `undefined` when the update needs operations that
+    /// this copy lacks. This copy stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Throws for bytes that are no update.
+    #[wasm_bindgen(js_name = updateActors)]
+    pub fn update_actors(&mut self, update: &[u8]) -> Result<Option<String>, JsError> {
+        let actors = self.0.update_actors(update).map_err(js)?;
+        Ok(actors.map(|actors| decimals(&actors)))
     }
 
     /// The stored state of the whole document, which [`Self::load`] takes and a checkpoint
@@ -264,7 +285,7 @@ mod tests {
 
     use f_office_docs_collab::CollabDoc;
 
-    use super::{JsAgentBatch, JsSharedDocument, loaded};
+    use super::{JsAgentBatch, JsSharedDocument, decimals, loaded};
 
     /// The file `docx` with `text` typed at the start of its first paragraph.
     fn typed(docx: &[u8], text: &str) -> Vec<u8> {
@@ -331,6 +352,18 @@ mod tests {
         assert_eq!(verdict(&mut second), Some(false));
         assert!(second.apply(&update).unwrap());
         assert_eq!(verdict(&mut second), Some(true));
+    }
+
+    #[test]
+    fn the_actors_of_an_update_are_decimal_strings() {
+        let docx = blank_document(&BlankDocument::default()).unwrap();
+        let (first, mut second, agent) = two_with_an_agent_batch(&docx);
+        let update = first.missing(&second.state_vector()).unwrap();
+        let wanted = format!("[\"{}\"]", agent.actor());
+        assert_eq!(second.update_actors(&update).unwrap(), Some(wanted));
+        assert!(second.apply(&update).unwrap());
+        assert_eq!(second.update_actors(&update).unwrap().unwrap(), "[]");
+        assert_eq!(decimals(&[7, u64::MAX]), r#"["7","18446744073709551615"]"#);
     }
 
     #[test]
