@@ -10,7 +10,11 @@ use f_office_opc::{
 };
 use f_office_units::Length;
 
+use crate::configuration::LanguageTag;
 use crate::ns::{A, PIC, R, W, WP};
+
+/// The language of a blank document that names none.
+const ENGLISH: &str = "en-US";
 
 /// The font of the text of a blank document.
 const FONT: &str = "Arial";
@@ -176,6 +180,12 @@ pub struct BlankDocument {
     /// The East Asian language of the text, which the document defaults give its East Asian
     /// text with that language's font; none gives it English and Arial, as all text.
     pub east_asian: Option<EastAsianDefaults>,
+    /// The language of the text, which the document defaults name for its Latin and its East
+    /// Asian text, so that the document reads the same on every machine; none is English of the
+    /// United States. Japanese, Chinese or Korean gives East Asian text that language, with its
+    /// font where `east_asian` is none, and leaves Latin text in English of the United States, as
+    /// Word set up for that language does.
+    pub language: Option<LanguageTag>,
 }
 
 impl Default for BlankDocument {
@@ -185,6 +195,7 @@ impl Default for BlankDocument {
             landscape: false,
             margins: Length::from_units(Length::UNITS_PER_INCH),
             east_asian: None,
+            language: None,
         }
     }
 }
@@ -221,6 +232,15 @@ impl std::error::Error for BlankError {
 }
 
 impl BlankDocument {
+    /// The tag of the language of the document's Latin text.
+    fn latin_tag(&self) -> &str {
+        self.language
+            .as_ref()
+            .map(LanguageTag::as_str)
+            .filter(|tag| EastAsianDefaults::of_tag(tag).is_none())
+            .unwrap_or(ENGLISH)
+    }
+
     /// The parts of the package, each with its name, in the order of the package: the content
     /// types, the package's relationships, the main document part with one empty paragraph and
     /// its section, the main document part's relationships, and the styles, settings, font table
@@ -265,9 +285,13 @@ impl BlankDocument {
             .map(|&(target, kind, id)| (id, kind, target))
             .collect();
         parts.push(("word/_rels/document.xml.rels", relationships(&named)));
-        parts.push(("word/styles.xml", styles(self.east_asian)));
+        let east_asian = self.east_asian.or_else(|| {
+            let language = self.language.as_ref()?;
+            EastAsianDefaults::of_tag(language.as_str())
+        });
+        parts.push(("word/styles.xml", styles(self.latin_tag(), east_asian)));
         parts.push(("word/settings.xml", settings()));
-        parts.push(("word/fontTable.xml", font_table(self.east_asian)));
+        parts.push(("word/fontTable.xml", font_table(east_asian)));
         parts.push(("word/numbering.xml", numbering()));
         Ok(parts)
     }
@@ -404,17 +428,17 @@ pub(crate) fn format_abstract_num(id: u32, bullet: bool, ns_attr: &str) -> Strin
     )
 }
 
-/// The styles part: the document defaults of 11 pt text in [`FONT`], East Asian text in the
-/// font and the language of `east_asian` when it gives one, and the styles `Normal`,
+/// The styles part: the document defaults of 11 pt text in [`FONT`] in the language `latin_tag`,
+/// East Asian text in the font and the language of `east_asian` when it gives one, and the styles `Normal`,
 /// `Title`, `Heading1` to `Heading3`, `Caption`, `ListParagraph` and `TableGrid`, with the
 /// default character, table and numbering styles. The first style of each type is the default
 /// of its type.
-fn styles(east_asian: Option<EastAsianDefaults>) -> String {
-    let (east_font, east_tag) = east_asian.map_or((FONT, "en-US"), |language| {
+fn styles(latin_tag: &str, east_asian: Option<EastAsianDefaults>) -> String {
+    let (east_font, east_tag) = east_asian.map_or((FONT, latin_tag), |language| {
         (language.font().0, language.tag())
     });
     let mut styles = format!(
-        r#"{DECLARATION}<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{FONT}" w:eastAsia="{east_font}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="{east_tag}" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#
+        r#"{DECLARATION}<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{FONT}" w:eastAsia="{east_font}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="{latin_tag}" w:eastAsia="{east_tag}" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#
     );
     let mut types: Vec<&str> = Vec::new();
     let mut add = |kind: &'static str, id: &str, name: &str, content: &str| {

@@ -144,6 +144,33 @@ mod tests {
         }
     }
 
+    /// The document names its language for its Latin and its East Asian text, so that no
+    /// machine's own language reads it another way. Without one it is English.
+    #[test]
+    fn names_the_language_of_its_text() {
+        for (language, latin, east_asian, font) in [
+            (None, "en-US", "en-US", "Arial"),
+            (Some("de-DE"), "de-DE", "de-DE", "Arial"),
+            (Some("en-SG"), "en-SG", "en-SG", "Arial"),
+            (Some("ja-JP"), "en-US", "ja-JP", "Yu Mincho"),
+            (Some("zh-Hant"), "en-US", "zh-TW", "PMingLiU"),
+        ] {
+            let mut options = BlankDocument::default();
+            options.language = language.map(|tag| tag.parse().unwrap());
+            let docx = blank_document(&options).unwrap();
+            let package = Package::open(&docx, &Limits::default()).unwrap();
+            let styles = String::from_utf8(package.part("word/styles.xml").unwrap().to_vec());
+            let styles = styles.unwrap();
+            let lang =
+                format!(r#"<w:lang w:val="{latin}" w:eastAsia="{east_asian}" w:bidi="ar-SA"/>"#);
+            assert!(styles.contains(&lang), "{language:?}: {styles}");
+            assert!(
+                styles.contains(&format!(r#"w:eastAsia="{font}""#)),
+                "{language:?}"
+            );
+        }
+    }
+
     #[test]
     fn writes_the_east_asian_text_defaults_and_font_of_its_language() {
         use super::EastAsianDefaults as L;
