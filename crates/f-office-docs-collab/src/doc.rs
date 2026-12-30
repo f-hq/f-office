@@ -109,6 +109,8 @@ pub struct CollabDoc {
     next_id: u64,
     /// The operations that this copy has handed to the room or taken from it, by actor.
     handed: VersionVector,
+    /// The updates that this copy took and that wait for operations that it lacks.
+    waiting: Vec<Vec<u8>>,
     /// What the updates that the room is to check claim ([`Self::update_attributions`]).
     claims: Option<Claims>,
     /// What the undos of this copy read of the document's past ([`Self::settle_undo`]).
@@ -193,6 +195,7 @@ impl CollabDoc {
             _events: events,
             next_id: 0,
             handed,
+            waiting: Vec::new(),
             claims: None,
             past: None,
         }
@@ -271,9 +274,15 @@ impl CollabDoc {
     /// Returns [`CollabError::Malformed`] for bytes that are no update.
     pub fn apply_update(&mut self, update: &[u8]) -> Result<Vec<CollabDelta>, CollabError> {
         let before = self.doc.oplog_vv();
-        self.doc
+        let status = self
+            .doc
             .import(update)
             .map_err(|_| CollabError::Malformed)?;
+        if status.pending.is_some() {
+            self.waiting.push(update.to_vec());
+        } else if !status.success.is_empty() {
+            self.drop_taken();
+        }
         // What the update brought is the room's: it needs no handing over. An actor whose
         // operations this copy still has to hand over keeps them.
         for (actor, counter) in self.doc.oplog_vv().iter() {
@@ -283,6 +292,15 @@ impl CollabDoc {
             }
         }
         Ok(self.take_deltas())
+    }
+
+    /// Forgets the updates that waited for operations that this copy holds now.
+    fn drop_taken(&mut self) {
+        let held = self.doc.oplog_vv();
+        self.waiting.retain(|update| {
+            LoroDoc::decode_import_blob_meta(update, false)
+                .is_ok_and(|meta| !held.includes_vv(&meta.partial_end_vv))
+        });
     }
 
     /// The bytes of the document's first version.
@@ -488,12 +506,16 @@ impl CollabDoc {
     }
 
     /// Makes this copy hold what `earlier` holds, a copy of one of its versions, and drops the
-    /// operations after it, which no other copy may have taken. The actor and its IDs stay.
+    /// operations after it, which no other copy may have taken. The actor and its IDs stay, and
+    /// so do the updates that wait.
     pub(crate) fn go_back_to(&mut self, earlier: &Self) -> Result<(), CollabError> {
         let mut back = Self::load(&earlier.export_snapshot()?)?;
         back.set_actor(self.actor())?;
         back.next_id = self.next_id;
         back.handed = self.handed.clone();
+        for update in std::mem::take(&mut self.waiting) {
+            back.apply_update(&update)?;
+        }
         *self = back;
         Ok(())
     }
@@ -569,11 +591,12 @@ impl CollabDoc {
         let signed = pen.signed();
         fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
         let before = self.doc.oplog_vv();
-        let update = fork.export(ExportMode::updates(&before))?;
         self.doc
-            .import_with(&update, AGENT_ORIGIN)
+            .import_with(&fork.export(ExportMode::updates(&before))?, AGENT_ORIGIN)
             .map_err(|_| CollabError::Malformed)?;
         self.raise_schema(signed)?;
+        // The rise of the form is an operation of this copy, which the others need too.
+        let update = self.doc.export(ExportMode::updates(&before))?;
         let after = self.doc.oplog_vv();
         let counter_of = |vv: &VersionVector| vv.get(&actor).copied().unwrap_or(0);
         Ok(AgentBatch {

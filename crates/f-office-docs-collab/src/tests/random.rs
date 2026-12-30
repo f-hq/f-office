@@ -68,14 +68,14 @@ impl Seeded {
 }
 
 /// The byte of the character `chars` of the text `text`.
-fn byte(text: &str, chars: usize) -> usize {
+pub(super) fn byte(text: &str, chars: usize) -> usize {
     text.char_indices()
         .nth(chars)
         .map_or(text.len(), |(at, _)| at)
 }
 
 /// A random place in a random paragraph of `source`, of the body or of a cell.
-fn place(seeded: &mut Seeded, source: &SourceDocument) -> (NodeKey, String, usize) {
+pub(super) fn place(seeded: &mut Seeded, source: &SourceDocument) -> (NodeKey, String, usize) {
     let paragraphs = source.paragraphs();
     let paragraph = paragraphs[seeded.below(paragraphs.len())];
     let text = source.text(paragraph).unwrap().text().to_owned();
@@ -84,7 +84,7 @@ fn place(seeded: &mut Seeded, source: &SourceDocument) -> (NodeKey, String, usiz
 }
 
 /// A random range within one paragraph of `source`.
-fn span(seeded: &mut Seeded, source: &SourceDocument) -> EditRange {
+pub(super) fn span(seeded: &mut Seeded, source: &SourceDocument) -> EditRange {
     let (paragraph, text, from) = place(seeded, source);
     let count = text.chars().count();
     let to = (from + 1 + seeded.below(12)).min(count);
@@ -283,7 +283,7 @@ pub(super) fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
 /// Random edits of the definitions of `source`: a heading style that a paragraph takes, which
 /// the first edit adds to the styles part, a new list of a paragraph, or Word's switch of Track
 /// Changes turned the other way.
-fn definition_edits(seeded: &mut Seeded, source: &SourceDocument) -> Vec<Edit> {
+pub(super) fn definition_edits(seeded: &mut Seeded, source: &SourceDocument) -> Vec<Edit> {
     let (paragraph, _, _) = place(seeded, source);
     let at = EditRange::caret(EditPosition::new(paragraph, 0, Affinity::After));
     match seeded.below(3) {
@@ -583,12 +583,13 @@ impl Session {
     }
 }
 
-/// Writes the file `docx` of the checkpoint after step `step` of the session of seed `seed`
+/// Writes the file `docx` of the checkpoint after step `step` of the session of seed `seed` of
+/// the kind `room`
 /// into the folder that the variable `F_OFFICE_COLLAB_CHECKPOINTS` names, if it names one, so
 /// that Word can open the files of every checkpoint.
-fn keep_checkpoint(seed: u64, step: usize, docx: &[u8]) {
+pub(super) fn keep_checkpoint(room: &str, seed: u64, step: usize, docx: &[u8]) {
     if let Some(folder) = std::env::var_os("F_OFFICE_COLLAB_CHECKPOINTS") {
-        let path = std::path::Path::new(&folder).join(format!("room-{seed:02}-{step:03}.docx"));
+        let path = std::path::Path::new(&folder).join(format!("{room}-{seed:03}-{step:03}.docx"));
         std::fs::write(path, docx).unwrap();
     }
 }
@@ -601,19 +602,18 @@ fn run(seed: u64) {
         if step % CHECKPOINT == 0 {
             session.checkpoint();
             let docx = session.room.clients[0].doc().export_docx().unwrap();
-            keep_checkpoint(seed, step, &docx);
+            keep_checkpoint("room", seed, step, &docx);
         }
     }
 }
 
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy() {
-    // The sessions run at the same time, on `THREADS` threads.
+/// Runs the sessions of the seeds below `count` at the same time, on [`THREADS`] threads.
+fn run_all(count: u64) {
     let failed: Vec<u64> = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..THREADS)
             .map(|part| {
                 scope.spawn(move || {
-                    (part..SESSIONS)
+                    (part..count)
                         .step_by(usize::try_from(THREADS).unwrap())
                         .filter(|&seed| std::panic::catch_unwind(|| run(seed)).is_err())
                         .collect::<Vec<u64>>()
@@ -626,6 +626,17 @@ fn random_sessions_end_with_one_document_on_every_copy() {
             .collect()
     });
     assert_eq!(failed, [0; 0], "the seeds of the sessions that failed");
+}
+
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy() {
+    run_all(SESSIONS);
+}
+
+#[test]
+#[ignore = "takes minutes: run it after a change of the crate"]
+fn many_random_sessions_end_with_one_document_on_every_copy() {
+    run_all(960);
 }
 
 /// Text typed within a deletion of another person of the same name took the deletion's mark.

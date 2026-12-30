@@ -19,11 +19,11 @@ use crate::stamp::{
 use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, TABLES, configure};
 
 /// A room of the editor Ada (0) and the commenter Bo (1), with the room's own copy.
-struct Shared {
-    room: Room,
-    server: CollabDoc,
+pub(super) struct Shared {
+    pub(super) room: Room,
+    pub(super) server: CollabDoc,
     /// Whom the commenter's updates name.
-    commenter: Attribution,
+    pub(super) commenter: Attribution,
 }
 
 impl Shared {
@@ -40,13 +40,13 @@ impl Shared {
         }
     }
 
-    fn new(paragraphs: &[&str]) -> Self {
+    pub(super) fn new(paragraphs: &[&str]) -> Self {
         Self::of(&document(paragraphs, Some((1, 2))))
     }
 
     /// Takes the update of copy `from` into the room and the other copy, and gives whether it
     /// passes as one of the commenter; none when the copy made none.
-    fn send(&mut self, from: usize) -> Option<bool> {
+    pub(super) fn send(&mut self, from: usize) -> Option<bool> {
         let update = self.room.take(from).pop()?;
         let verdict = self
             .server
@@ -58,7 +58,7 @@ impl Shared {
     }
 
     /// Runs `edit` on the commenter's copy, tracked, and checks that the room takes it.
-    fn passes(&mut self, edit: impl std::borrow::Borrow<Edit>) {
+    pub(super) fn passes(&mut self, edit: impl std::borrow::Borrow<Edit>) {
         let edit = edit.borrow();
         let said = format!("{edit:?}");
         attempt(self.room.client(1), edit).expect(&said);
@@ -133,7 +133,7 @@ impl Shared {
         (verdict, found)
     }
 
-    fn verdict(&mut self, update: &[u8]) -> Option<bool> {
+    pub(super) fn verdict(&mut self, update: &[u8]) -> Option<bool> {
         let before = self.server.export_version();
         let verdict = self
             .server
@@ -144,7 +144,7 @@ impl Shared {
     }
 
     /// What the room says of the operations that `forge` writes into a copy of its document.
-    fn forged(&mut self, forge: impl FnOnce(&LoroDoc)) -> Option<bool> {
+    pub(super) fn forged(&mut self, forge: impl FnOnce(&LoroDoc)) -> Option<bool> {
         let doc = LoroDoc::new();
         configure(&doc);
         doc.import(&self.server.export_snapshot().unwrap()).unwrap();
@@ -157,11 +157,11 @@ impl Shared {
     }
 }
 
-fn bo() -> Attribution {
+pub(super) fn bo() -> Attribution {
     Attribution::user(BO)
 }
 
-fn refusal() -> CollabError {
+pub(super) fn refusal() -> CollabError {
     CollabError::Engine(EditRefusal::NotAllowed)
 }
 
@@ -174,7 +174,7 @@ fn attempt(client: &mut Client, edit: &Edit) -> Result<Commit, CollabError> {
 }
 
 /// The value of a tracked change by `name` of the attribution `by`.
-fn stamp(name: &str, by: &Attribution, xml: Option<&str>) -> String {
+pub(super) fn stamp(name: &str, by: &Attribution, xml: Option<&str>) -> String {
     let stamp = Stamp {
         author_name: name.to_owned(),
         date: DATE.to_owned(),
@@ -956,7 +956,7 @@ fn a_comment_raises_a_document_of_the_first_form() {
 }
 
 /// The ID of the first paragraph of the body of `doc`.
-fn first_id(doc: &LoroDoc) -> String {
+pub(super) fn first_id(doc: &LoroDoc) -> String {
     doc.get_text(BODY)
         .to_delta()
         .into_iter()

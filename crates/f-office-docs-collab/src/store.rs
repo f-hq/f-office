@@ -493,9 +493,25 @@ const fn is_ended(block: &BlockContent) -> bool {
     !matches!(block, BlockContent::Paragraph(paragraph) if paragraph.id.is_none())
 }
 
+/// The characters of a block, which is the same block before and after an edit when it holds
+/// the same text. An empty paragraph is like every other one, so that it tells nothing of the
+/// blocks beside it.
+struct Whole<'a>(&'a [Placed<'a>]);
+
+impl PartialEq for Whole<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && !matches!(self.0, [one] if one.ch == PARAGRAPH_MARK)
+    }
+}
+
+/// The blocks of the characters `blocks`, to compare whole.
+fn wholes<'a>(blocks: &'a [Vec<Placed<'a>>]) -> Vec<Whole<'a>> {
+    blocks.iter().map(|block| Whole(block)).collect()
+}
+
 /// The changes that make the characters of the blocks `new` of the characters of the blocks
-/// `old`, as the text holds them: blocks that both share stay whole, and the characters of the
-/// stretches of blocks between them are compared one by one. The places are those of the
+/// `old`, as the text holds them: blocks with text that both share stay whole, and the characters
+/// of the stretches of blocks between them are compared one by one. The places are those of the
 /// characters of all the blocks, one after the other.
 pub(crate) fn block_diff(old: &[BlockContent], new: &[BlockContent]) -> Vec<Change> {
     let old: Vec<Vec<Placed<'_>>> = old
@@ -515,7 +531,7 @@ pub(crate) fn block_diff(old: &[BlockContent], new: &[BlockContent]) -> Vec<Chan
     };
     let (old_starts, new_starts) = (starts(&old), starts(&new));
     let mut changes = Vec::new();
-    for stretch in diff(&old, &new) {
+    for stretch in diff(&wholes(&old), &wholes(&new)) {
         let place = |starts: &[usize], index: usize| starts.get(index).copied().unwrap_or(0);
         let old_from = place(&old_starts, stretch.old);
         let new_from = place(&new_starts, stretch.insert.start);

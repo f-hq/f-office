@@ -424,8 +424,8 @@ impl Check<'_> {
         if old == new {
             return true;
         }
-        if own {
-            return old.record == new.record && brings(scope, &old.elements, &new.elements);
+        if own && old.record == new.record {
+            return brings(scope, &old.elements, &new.elements);
         }
         let value = |look: &Look| look.record.as_deref().map(LoroValue::from);
         if old.record.is_some() && !self.owns(key, value(old).as_ref()) {
@@ -434,6 +434,16 @@ impl Check<'_> {
         let Some(original) = old.original(scope) else {
             return false;
         };
+        if own {
+            // The edit engine records the formatting of what the same account inserted under
+            // another name, as a guest does on the text of another guest.
+            let signed = new.record.is_none() || self.signs(value(new).as_ref(), true);
+            return signed
+                && brings(scope, &old.elements, &new.elements)
+                && new.original(scope).is_some_and(|recorded| {
+                    brings(scope, &original, &recorded) || brings(scope, &old.elements, &recorded)
+                });
+        }
         if new.record.is_none() {
             return new.elements == original;
         }
@@ -476,6 +486,14 @@ impl Check<'_> {
                 }
             };
             if !allowed {
+                return Ok(false);
+            }
+        }
+        let moves = |item: &TextDelta| !matches!(item, TextDelta::Retain { .. });
+        if touched.text.iter().any(moves) {
+            let old = before.as_ref();
+            let old = old.map_or_else(|| vec![false], |story| self.blocks_left(story));
+            if old != self.blocks_left(&after) {
                 return Ok(false);
             }
         }
@@ -524,11 +542,11 @@ impl Check<'_> {
 
     /// The IDs of the paragraphs whose marks are among the characters `range` of the story `story`
     /// and which the story need not hold: those of a paragraph without properties but for the
-    /// commenter's suggestions ([`Self::is_nothing`]) that holds
-    /// nothing but the commenter's suggestions, where the edit engine has an empty paragraph
-    /// anyway: alone in the story, or between a table and another or the story's end
-    /// ([`complete`](crate::content::complete)). The first suggestion there writes the
-    /// paragraph's mark, and its withdrawal takes the mark away.
+    /// commenter's suggestions ([`Self::is_nothing`]) after which nothing but the commenter's
+    /// suggestions stands before the next table or the story's end. The edit engine ends a
+    /// paragraph there anyway ([`complete`](crate::content::complete)), so that the first
+    /// suggestion there writes the paragraph's mark, and its withdrawal takes the mark away;
+    /// [`Self::blocks_left`] tells whether the paragraphs stay as many.
     fn unwritten(&self, story: &Story, range: Range<usize>) -> Result<Vec<String>, CollabError> {
         let mut found = Vec::new();
         if !story
@@ -540,29 +558,68 @@ impl Check<'_> {
             return Ok(found);
         }
         let chars = chars_of(&story.text, 0..story.len())?;
-        let is_own = |one: &&(char, Attributes)| self.suggests(story, one);
-        let is_table = |next: Option<&(char, Attributes)>| {
-            next.is_none_or(|(_, marks)| marks.contains_key(TABLE_ID))
-        };
         for at in range {
             let Some((PARAGRAPH_MARK, marks)) = chars.get(at) else {
                 continue;
             };
-            let (left, right) = (chars.get(..at), chars.get(at + 1..));
+            let next = chars
+                .get(at + 1..)
+                .unwrap_or_default()
+                .iter()
+                .find(|one| !self.suggests(story, one));
             if let Some(id) = string_of(marks.get(PARAGRAPH_ID))
                 && properties(Some(story), &id).is_some_and(|held| self.is_nothing(&held))
-                && is_table(
-                    left.unwrap_or_default()
-                        .iter()
-                        .rev()
-                        .find(|one| !is_own(one)),
-                )
-                && is_table(right.unwrap_or_default().iter().find(|one| !is_own(one)))
+                && next.is_none_or(|(_, marks)| marks.contains_key(TABLE_ID))
             {
                 found.push(id);
             }
         }
         Ok(found)
+    }
+
+    /// The blocks that the edit engine reads of `story` once the commenter's suggestions are
+    /// rejected, each as whether it is a table ([`complete`](crate::content::complete)): a mark
+    /// that they suggested joins its paragraph to the next one, and their text alone leaves an
+    /// empty paragraph where no mark ends it.
+    fn blocks_left(&self, story: &Story) -> Vec<bool> {
+        let mut blocks = Vec::new();
+        // Whether the paragraph that the text goes on with stays: one with text that stands, or
+        // one without a mark, also when the commenter suggested all of its text.
+        let (mut standing, mut unended) = (false, false);
+        for item in story.text.to_delta() {
+            let TextDelta::Insert { insert, attributes } = item else {
+                continue;
+            };
+            let marks: Attributes = attributes.unwrap_or_default().into_iter().collect();
+            if marks.contains_key(TABLE_ID) {
+                if standing || unended || blocks.last() == Some(&true) {
+                    blocks.push(false);
+                }
+                blocks.push(true);
+                (standing, unended) = (false, false);
+                continue;
+            }
+            // A mark of a paragraph stands alone, unless a forged one has the same ID.
+            let text = insert.split(PARAGRAPH_MARK).any(|text| !text.is_empty());
+            if text {
+                standing |= !self.signs(marks.get(INSERTED), false);
+                unended = true;
+            }
+            let count = insert.matches(PARAGRAPH_MARK).count();
+            if count == 0 {
+                continue;
+            }
+            if self.suggests(story, &(PARAGRAPH_MARK, marks)) {
+                unended = false;
+            } else {
+                blocks.extend(std::iter::repeat_n(false, count));
+                (standing, unended) = (false, false);
+            }
+        }
+        if standing || unended || blocks.last() != Some(&false) {
+            blocks.push(false);
+        }
+        blocks
     }
 
     /// Whether the characters `old` of the story `before`, now the characters `new` of `after`,

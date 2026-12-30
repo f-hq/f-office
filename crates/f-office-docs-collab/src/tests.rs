@@ -5,7 +5,9 @@ mod cases;
 mod commenter;
 mod definitions;
 mod random;
+mod regressions;
 mod review;
+mod unified;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

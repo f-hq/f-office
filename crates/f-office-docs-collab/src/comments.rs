@@ -297,7 +297,9 @@ impl Bridge {
     /// The shared position of the place `position` of `source`: the character before the place,
     /// on its right, for a place that keeps the text before it, and else the character after
     /// the place, on its left, so that text typed at the place by others goes after or before
-    /// it.
+    /// it. A place at the end of the text has no character after it: that of the last paragraph
+    /// after a table, whose mark the text gets with its first change, stays where it is by the
+    /// table before it.
     pub(crate) fn encode_position(
         &self,
         doc: &LoroDoc,
@@ -305,8 +307,11 @@ impl Bridge {
         position: EditPosition,
     ) -> Result<Vec<u8>, CollabError> {
         let (text, index) = self.text_place(doc, source, position)?;
+        let is_end = index == text.len_unicode();
         let (index, side) = match index.checked_sub(1) {
-            Some(before) if position.affinity == Affinity::Before => (before, Side::Right),
+            Some(before) if position.affinity == Affinity::Before || is_end => {
+                (before, Side::Right)
+            }
             _ => (index, Side::Left),
         };
         let cursor = text.get_cursor(index, side).ok_or(CollabError::NotShared)?;
@@ -355,7 +360,16 @@ impl Bridge {
         let (start, end) = range?;
         let place = |shared: &[u8]| self.resolve_position(doc, source, shared).ok().flatten();
         let (start, end) = (place(start)?, place(end)?);
-        let backward = start.paragraph == end.paragraph && end.offset < start.offset;
+        let backward = if start.paragraph == end.paragraph {
+            end.offset < start.offset
+        } else {
+            // The text that stands first tells which paragraph does.
+            let paragraphs = source.paragraphs();
+            let first = paragraphs
+                .iter()
+                .find(|one| [start.paragraph, end.paragraph].contains(one));
+            first == Some(&end.paragraph)
+        };
         Some(if backward {
             EditRange::new(start, start)
         } else {
