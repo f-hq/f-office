@@ -123,7 +123,11 @@ mod tests {
         assert_eq!(account(&[]), None);
         // The ID that the file records for an author links them under any name.
         assert_eq!(account(&["Bo Word", "S::bo@example.com::1f"]), Some("bo"));
-        assert_eq!(account(&["A. Lovelace", "S::bo@example.com::1f"]), None, "two people");
+        assert_eq!(
+            account(&["A. Lovelace", "S::bo@example.com::1f"]),
+            None,
+            "two people"
+        );
     }
 
     #[test]
