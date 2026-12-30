@@ -12,6 +12,7 @@
 //! them with as few edits as it can, outside the engine's history, so that the layout lays out
 //! only the paragraphs that changed.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -22,11 +23,15 @@ use f_office::transaction::{
 use loro::{ContainerID, ContainerTrait, Index, LoroDoc, LoroText};
 
 use crate::CollabError;
+use crate::comments::Comments;
 use crate::content::{BlockContent, BlockKind, Marks, complete, paragraph_of};
 use crate::delta::CollabDelta;
 use crate::diff::diff;
-use crate::engine::{EngineBlock, block_node, engine_blocks, format_edits, text_edits};
-use crate::store::{Story, TABLES, signed, stored_chars};
+use crate::engine::{
+    EngineBlock, block_node, engine_blocks, format_edits, property_edit, text_edits,
+};
+use crate::stamp::Pen;
+use crate::store::{COMMENTS, Story, TABLES, signed, stored_chars};
 use crate::table::{
     CellKey, EngineTable, SharedTable, TableIds, cell_story, engine_table, ensure_cell_story,
     shared_table, table_ids, write_cell_entry, write_table,
@@ -47,6 +52,9 @@ pub(crate) trait EngineHost {
     ///
     /// Returns the engine's refusal.
     fn transact(&mut self, edits: &[Edit]) -> Result<Commit, CollabError>;
+
+    /// Sets the revision author of the source, whose name a new comment takes.
+    fn set_author(&mut self, author: Option<String>);
 }
 
 impl EngineHost for SourceDocument {
@@ -57,6 +65,10 @@ impl EngineHost for SourceDocument {
     fn transact(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {
         self.apply(edits, None, f_office::transaction::HistoryMode::Outside)
             .map_err(CollabError::from)
+    }
+
+    fn set_author(&mut self, author: Option<String>) {
+        self.set_revision_author(author);
     }
 }
 
@@ -159,12 +171,19 @@ fn relationships(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("rels"))
 }
 
+/// Whether the part `name` is one that the edits of comments change: a comments part, the list
+/// of the people in them, or the content types, which name a new part.
+fn comment_part(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    file.starts_with("comments") || matches!(file, "people.xml" | "[Content_Types].xml")
+}
+
 /// Whether the edit `edit` leaves the blocks of its story as they were: text replaced within one
 /// paragraph, or an object put into one.
 fn keeps_blocks(edit: &Edit) -> bool {
     match edit {
         Edit::ReplaceText { range, .. } => range.start.paragraph == range.end.paragraph,
-        Edit::InsertObject { .. } => true,
+        Edit::InsertObject { .. } | Edit::SetRevisions { .. } => true,
         _ => false,
     }
 }
@@ -186,6 +205,8 @@ struct Work {
     paragraphs: BTreeSet<String>,
     tables: BTreeSet<String>,
     cells: BTreeSet<(String, CellKey)>,
+    /// Whether comments changed.
+    comments: bool,
     /// Whether the copy reads the whole document again.
     all: bool,
 }
@@ -215,6 +236,7 @@ impl Work {
                         },
                     ));
                 }
+                CollabDelta::Comment { .. } => work.comments = true,
                 CollabDelta::Document => work.all = true,
             }
         }
@@ -243,9 +265,6 @@ impl Work {
     }
 }
 
-/// The ID that the bridge gives a new paragraph mark, table, row or column.
-pub(crate) type Ids<'a> = &'a mut dyn FnMut() -> String;
-
 /// The bridge of one copy (**Collaboration bridge**).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Bridge {
@@ -253,6 +272,11 @@ pub(crate) struct Bridge {
     tables: HashMap<String, Known>,
     table_of: HashMap<NodeKey, String>,
     cells: HashMap<NodeKey, (String, CellKey)>,
+    /// Whether the shared document holds none of the tracked changes of its first version, since
+    /// its form is the first and the file had some: then the bridge neither reads nor writes
+    /// tracked changes and comments.
+    pub(crate) plain: bool,
+    pub(crate) comments: Comments,
 }
 
 impl Bridge {
@@ -262,7 +286,7 @@ impl Bridge {
     pub(crate) fn import(
         doc: &LoroDoc,
         source: &SourceDocument,
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<Self, CollabError> {
         let mut bridge = Self::default();
         let nodes = source.body_blocks();
@@ -274,7 +298,7 @@ impl Bridge {
             (0, stored),
             &nodes,
             (None, None),
-            ids,
+            pen,
         )?;
         bridge.body = entries;
         Ok(bridge)
@@ -282,13 +306,18 @@ impl Bridge {
 
     /// Makes the shared document `doc` hold the whole body of `source` and its tables, as the
     /// edits of an agent that wrote a new file do: each block that both share keeps its IDs,
-    /// and the characters of the others change one by one.
+    /// and the characters of the others change one by one. `comments` are the comments of the
+    /// shared document by their IDs in the file that the agent read.
     pub(crate) fn rewrite(
         doc: &LoroDoc,
         source: &SourceDocument,
-        ids: Ids<'_>,
+        comments: Comments,
+        pen: &mut Pen<'_>,
     ) -> Result<Self, CollabError> {
-        let mut bridge = Self::default();
+        let mut bridge = Self {
+            comments,
+            ..Self::default()
+        };
         let story = Story::body(doc);
         let stored = story.read_all()?;
         let nodes = source.body_blocks();
@@ -298,9 +327,10 @@ impl Bridge {
             (0, &stored),
             &nodes,
             (None, None),
-            ids,
+            pen,
         )?;
         bridge.body = entries;
+        bridge.write_comments(doc, source, pen)?;
         Ok(bridge)
     }
 
@@ -309,17 +339,30 @@ impl Bridge {
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a commit that changed what the shared document
-    /// does not hold: another story than the body, or a part other than relationships.
+    /// does not hold: another story than the body, a part other than relationships and those
+    /// of the comments, or a comment of the first version that a shared document of the first
+    /// form does not hold.
     pub(crate) fn write_commit(
         &mut self,
         doc: &LoroDoc,
         source: &SourceDocument,
         changes: &ChangeSet,
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
-        if changes.story != StoryKey::Body || changes.parts.iter().any(|part| !relationships(part))
+        let commented = changes.parts.iter().any(|part| comment_part(part));
+        let shared = |part: &String| relationships(part) || (!self.plain && comment_part(part));
+        if changes.story != StoryKey::Body
+            || !changes.parts.iter().all(shared)
+            || (commented && !self.comments.keeps_unshared(source))
         {
             return Err(CollabError::NotShared);
+        }
+        if changes
+            .blocks
+            .iter()
+            .any(|block| !matches!(block, BlockChange::Changed { .. }))
+        {
+            pen.learn(doc);
         }
         let nodes = source.body_blocks();
         let body_nodes: HashSet<NodeKey> = self
@@ -337,7 +380,7 @@ impl Bridge {
         for node in touched {
             self.classify(source, node, &body_nodes, &mut dirty);
         }
-        self.write_body(doc, source, &nodes, &dirty.body, ids)?;
+        self.write_body(doc, source, &nodes, &dirty.body, pen)?;
         for id in &dirty.tables {
             let Some(known) = self.tables.get(id).cloned() else {
                 continue;
@@ -351,14 +394,17 @@ impl Bridge {
                 .filter(|(table, _)| table == id)
                 .map(|(_, key)| key.clone())
                 .collect();
-            self.write_table_of((doc, source), known.node, id, Some(&cells), ids)?;
+            self.write_table_of((doc, source), known.node, id, Some(&cells), pen)?;
         }
         for ((id, key), cell) in &dirty.cells {
             if !dirty.tables.contains(id) && attached(source, *cell) {
-                self.write_cell((doc, source), id, key, *cell, ids)?;
+                self.write_cell((doc, source), id, key, *cell, pen)?;
             }
         }
         self.prune(source);
+        if commented || !self.comments.is_empty() {
+            self.write_comments(doc, source, pen)?;
+        }
         Ok(())
     }
 
@@ -399,7 +445,7 @@ impl Bridge {
         source: &SourceDocument,
         nodes: &[Block],
         dirty: &HashSet<NodeKey>,
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let keys: Vec<Option<NodeKey>> = nodes.iter().copied().map(block_node).collect();
         let same = |entry: &Entry, key: Option<&Option<NodeKey>>| {
@@ -441,7 +487,7 @@ impl Bridge {
         );
         let region = nodes.get(first..new_end).ok_or(CollabError::Diverged)?;
         let entries =
-            self.write_story((doc, source), &story, (start, &stored), region, around, ids)?;
+            self.write_story((doc, source), &story, (start, &stored), region, around, pen)?;
         self.body.splice(first..old_end, entries);
         Ok(())
     }
@@ -456,9 +502,14 @@ impl Bridge {
         (start, stored): (usize, &[BlockContent]),
         nodes: &[Block],
         around: (Option<BlockKind>, Option<BlockKind>),
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<Vec<Entry>, CollabError> {
-        let engine = engine_blocks(source, nodes, &|node| self.table_of.get(&node).cloned())?;
+        let engine = engine_blocks(
+            source,
+            nodes,
+            &|node| self.table_of.get(&node).cloned(),
+            self.plain,
+        )?;
         let held = held(&engine, around);
         let new: Vec<BlockContent> = engine
             .iter()
@@ -466,7 +517,7 @@ impl Bridge {
             .filter(|(_, held)| **held)
             .map(|(block, _)| block.content.clone())
             .collect();
-        let mut written = story.write(start, stored, &new, ids)?.into_iter();
+        let mut written = story.write(start, stored, &new, pen)?.into_iter();
         let mut entries = Vec::with_capacity(engine.len());
         let mut new_tables = Vec::new();
         for (block, held) in engine.iter().zip(held) {
@@ -483,7 +534,7 @@ impl Bridge {
             entries.push(Entry::of(block.node, &content));
         }
         for (node, id) in new_tables {
-            self.write_table_of((doc, source), node, &id, None, ids)?;
+            self.write_table_of((doc, source), node, &id, None, pen)?;
         }
         Ok(entries)
     }
@@ -497,18 +548,18 @@ impl Bridge {
         node: NodeKey,
         id: &str,
         cells: Option<&BTreeSet<CellKey>>,
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let tables = doc.get_map(TABLES);
-        let engine = engine_table(source, node)?;
+        let engine = engine_table(source, node, self.plain)?;
         let known = self
             .tables
             .get(id)
             .filter(|known| known.node == node)
             .map_or_default(|known| known.ids.clone());
         let shared = shared_table(&tables, id);
-        let table = table_ids(&engine, &known, shared.as_ref(), ids);
-        let returned = write_table(&tables, id, &engine, &table)?;
+        let table = table_ids(&engine, &known, shared.as_ref(), &mut || pen.id());
+        let returned = write_table(&tables, id, &engine, &table, pen)?;
         self.remember(node, id, &known, &table);
         for cell in engine.rows.iter().flat_map(|row| &row.cells) {
             let Some(key) = table.cells.get(&cell.node) else {
@@ -516,7 +567,7 @@ impl Bridge {
             };
             let fresh = !known.cells.contains_key(&cell.node) || returned.contains(&key.key());
             if fresh || cells.is_none_or(|cells| cells.contains(key)) {
-                self.write_cell((doc, source), id, key, cell.node, ids)?;
+                self.write_cell((doc, source), id, key, cell.node, pen)?;
             }
         }
         Ok(())
@@ -530,18 +581,18 @@ impl Bridge {
         id: &str,
         key: &CellKey,
         cell: NodeKey,
-        ids: Ids<'_>,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let tables = doc.get_map(TABLES);
         if let Some(known) = self.tables.get(id) {
-            let engine = engine_table(source, known.node)?;
+            let engine = engine_table(source, known.node, self.plain)?;
             if let Some(found) = engine
                 .rows
                 .iter()
                 .flat_map(|row| &row.cells)
                 .find(|other| other.node == cell)
             {
-                write_cell_entry(&tables, id, key, found)?;
+                write_cell_entry(&tables, id, key, found, pen)?;
             }
         }
         let story = ensure_cell_story(&tables, id, key)?;
@@ -553,7 +604,7 @@ impl Bridge {
             (0, &stored),
             &nodes,
             (None, None),
-            ids,
+            pen,
         )?;
         Ok(())
     }
@@ -655,6 +706,11 @@ impl Bridge {
             }
         }
         self.prune(host.source());
+        // A comment moves with its text, and one whose text was gone comes back with it.
+        let commented = !self.comments.is_empty() || !doc.get_map(COMMENTS).is_empty();
+        if !self.plain && (work.all || work.comments || commented) {
+            self.sync_comments(doc, host, &mut commits)?;
+        }
         Ok(commits)
     }
 
@@ -727,7 +783,7 @@ impl Bridge {
         for index in work
             .paragraphs
             .iter()
-            .filter_map(|id| self.paragraph_index(id))
+            .flat_map(|id| self.paragraph_indexes(id))
         {
             first = first.min(index);
             last = last.max(index + 1);
@@ -762,11 +818,14 @@ impl Bridge {
         (first, last)
     }
 
-    /// The index of the body's block that is the paragraph with the ID `id`.
-    fn paragraph_index(&self, id: &str) -> Option<usize> {
+    /// The indexes of the body's blocks that are paragraphs with the ID `id`: one, or several
+    /// after several copies brought one paragraph back.
+    fn paragraph_indexes<'a>(&'a self, id: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.body
             .iter()
-            .position(|entry| entry.marked_paragraph() && entry.id.as_deref() == Some(id))
+            .enumerate()
+            .filter(move |(_, entry)| entry.marked_paragraph() && entry.id.as_deref() == Some(id))
+            .map(|(index, _)| index)
     }
 
     /// The blocks from `first` to `last`, grown so that they start at a paragraph after a block
@@ -810,9 +869,12 @@ impl Bridge {
         (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
     ) -> Result<Vec<Entry>, CollabError> {
         let region = before.get(first..last).ok_or(CollabError::Diverged)?;
-        let old = engine_blocks(host.source(), region, &|node| {
-            self.table_of.get(&node).cloned()
-        })?;
+        let old = engine_blocks(
+            host.source(),
+            region,
+            &|node| self.table_of.get(&node).cloned(),
+            self.plain,
+        )?;
         let edits = text_edits(&old, wanted)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
@@ -837,7 +899,7 @@ impl Bridge {
         for (block, content) in region.iter().zip(wanted) {
             match (*block, content) {
                 (Block::Paragraph(node), BlockContent::Paragraph(paragraph)) => {
-                    let engine = paragraph_of(&host.source().paragraph_elements(node)?);
+                    let engine = paragraph_of(&host.source().paragraph_elements(node)?, self.plain);
                     format.extend(format_edits(node, &engine, paragraph)?);
                 }
                 (Block::Table(node), BlockContent::Table(Some(id))) => {
@@ -881,17 +943,17 @@ impl Bridge {
             self.remember(node, id, &known, &known);
             return Ok(());
         };
-        let engine = engine_table(host.source(), node)?;
+        let engine = engine_table(host.source(), node, self.plain)?;
         let edits = row_edits(&engine, &known, &shared)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
         }
-        let engine = engine_table(host.source(), node)?;
+        let engine = engine_table(host.source(), node, self.plain)?;
         let edits = grid_edits(node, &engine, &known, &shared)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
         }
-        let engine = engine_table(host.source(), node)?;
+        let engine = engine_table(host.source(), node, self.plain)?;
         let table = grid_ids(&engine, &shared)?;
         let edits = table_property_edits(node, &engine, &shared);
         if !edits.is_empty() {
@@ -952,7 +1014,7 @@ impl Bridge {
     ) -> Result<(LoroText, usize), CollabError> {
         let paragraph = position.paragraph;
         let (text, entries) = if self.body.iter().any(|entry| entry.node == paragraph) {
-            (Story::body(doc).text, self.body.clone())
+            (Story::body(doc).text, Cow::Borrowed(self.body.as_slice()))
         } else {
             let (id, key, cell) = self
                 .cell_holding(source, paragraph)
@@ -960,10 +1022,10 @@ impl Bridge {
             let story =
                 cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
             let entries = cell_entries(source, &story, cell)?;
-            (story.text, entries)
+            (story.text, Cow::Owned(entries))
         };
         let mut start = 0;
-        for entry in &entries {
+        for entry in entries.iter() {
             if entry.node == paragraph {
                 let own = source.text(paragraph)?;
                 let chars = own
@@ -992,7 +1054,7 @@ impl Bridge {
         let entries = self.story_entries(doc, source, container)?;
         let mut start = 0;
         let mut after_table = false;
-        for entry in &entries {
+        for entry in entries.iter() {
             let paragraph = matches!(entry.kind, BlockKind::Paragraph);
             match (paragraph, entry.offset_of(start, index)) {
                 (true, _) if after_table => {
@@ -1015,9 +1077,9 @@ impl Bridge {
         doc: &LoroDoc,
         source: &SourceDocument,
         container: &ContainerID,
-    ) -> Option<Vec<Entry>> {
+    ) -> Option<Cow<'_, [Entry]>> {
         if *container == Story::body(doc).text.id() {
-            return Some(self.body.clone());
+            return Some(Cow::Borrowed(&self.body));
         }
         let keys = path_keys(&doc.get_path_to_container(container)?);
         let [tables, id, cells, key, ..] = keys.as_slice() else {
@@ -1029,7 +1091,7 @@ impl Bridge {
         let key = CellKey::parse(key)?;
         let cell = self.cell_node(id, &key)?;
         let story = cell_story(&doc.get_map(TABLES), id, &key)?;
-        cell_entries(source, &story, cell).ok()
+        cell_entries(source, &story, cell).ok().map(Cow::Owned)
     }
 
     /// The cell that holds the paragraph `paragraph` of `source`, with its table's ID and its
@@ -1317,20 +1379,12 @@ fn owner_edits(owner: PropertyOwner, current: &Marks, wanted: &Marks) -> Vec<Edi
     let mut edits = Vec::new();
     for (name, markup) in wanted {
         if current.get(name) != Some(markup) {
-            edits.push(Edit::SetPropertyElement {
-                owner,
-                name: name.clone(),
-                xml: Some(markup.clone()),
-            });
+            edits.push(property_edit(owner, name, Some(markup)));
         }
     }
     for name in current.keys() {
         if !wanted.contains_key(name) {
-            edits.push(Edit::SetPropertyElement {
-                owner,
-                name: name.clone(),
-                xml: None,
-            });
+            edits.push(property_edit(owner, name, None));
         }
     }
     edits

@@ -22,6 +22,7 @@ use crate::content::{
     items_of, link_of, paragraph_of,
 };
 use crate::diff::{Change, diff, differing_stretches};
+use crate::stamp::{DELETED, INSERTED, is_revision_key, revision_of};
 
 /// The width in twips of the one column of a table that the bridge adds, before the table takes
 /// the grid of the shared document.
@@ -32,6 +33,8 @@ const NEW_TABLE_WIDTH: u32 = 1440;
 pub(crate) struct EngineBlock {
     pub(crate) node: NodeKey,
     pub(crate) content: BlockContent,
+    /// Whether a tracked change deleted some of its text.
+    deleted: bool,
 }
 
 /// The element of the block `block`.
@@ -43,22 +46,28 @@ pub(crate) fn block_node(block: Block) -> Option<NodeKey> {
 }
 
 /// The blocks `blocks` of the source `source` with their content, each table with the ID that
-/// `table_id` gives its element.
+/// `table_id` gives its element, and without tracked changes when `plain`.
 pub(crate) fn engine_blocks(
     source: &SourceDocument,
     blocks: &[Block],
     table_id: &dyn Fn(NodeKey) -> Option<String>,
+    plain: bool,
 ) -> Result<Vec<EngineBlock>, CollabError> {
     blocks
         .iter()
         .map(|block| match *block {
-            Block::Paragraph(node) => Ok(EngineBlock {
-                node,
-                content: BlockContent::Paragraph(paragraph_of(&source.paragraph_elements(node)?)),
-            }),
+            Block::Paragraph(node) => {
+                let elements = source.paragraph_elements(node)?;
+                Ok(EngineBlock {
+                    node,
+                    deleted: elements.spans.iter().any(|span| span.deleted.is_some()),
+                    content: BlockContent::Paragraph(paragraph_of(&elements, plain)),
+                })
+            }
             Block::Table(node) => Ok(EngineBlock {
                 node,
                 content: BlockContent::Table(table_id(node)),
+                deleted: false,
             }),
             _ => Err(CollabError::NotShared),
         })
@@ -108,6 +117,7 @@ impl<'a> Stretch<'a> {
             Ok(EngineBlock {
                 node,
                 content: BlockContent::Paragraph(paragraph),
+                ..
             }) => Ok((*node, paragraph)),
             _ => Err(CollabError::Diverged),
         }
@@ -169,7 +179,9 @@ impl<'a> Stretch<'a> {
 
 /// The text edits that make the blocks `old` of the engine hold the blocks `new`, both in the
 /// form that the engine holds, each story's paragraphs with their ends and with a paragraph
-/// after each table. A new table comes as a table of one cell, which takes its grid after.
+/// after each table. A new table comes as a table of one cell, which takes its grid after. The
+/// tracked changes of a paragraph with deleted text go first when its text changes, since no
+/// edit writes text next to deleted text, and the formatting edits set them again.
 pub(crate) fn text_edits(
     old: &[EngineBlock],
     new: &[BlockContent],
@@ -177,12 +189,74 @@ pub(crate) fn text_edits(
     let old_items: Vec<Item> = old.iter().flat_map(|block| block.content.items()).collect();
     let new_items = items_of(new);
     let stretch = Stretch::new(old);
-    let mut edits = Vec::new();
-    for change in changes(&old_items, &new_items).into_iter().rev() {
+    let changes = changes(&old_items, &new_items);
+    let mut edits = freeing_edits(&stretch, &changes)?;
+    for change in changes.into_iter().rev() {
         let inserted = new_items.get(change.insert.clone()).unwrap_or_default();
         change_edits(&stretch, (change.old, change.delete), inserted, &mut edits)?;
     }
     Ok(edits)
+}
+
+/// The edits that take away the tracked changes of the paragraphs with deleted text that
+/// `changes` touch.
+fn freeing_edits(stretch: &Stretch<'_>, changes: &[Change]) -> Result<Vec<Edit>, CollabError> {
+    let mut edits = Vec::new();
+    let mut next = 0;
+    for change in changes {
+        let first = stretch.locate(change.old)?.0.saturating_sub(1);
+        let last = match stretch.locate(change.old + change.delete) {
+            Ok((last, _)) => last,
+            Err(_) => stretch.blocks.len().saturating_sub(1),
+        };
+        for index in first.max(next)..=last {
+            if stretch.block(index)?.deleted {
+                edits.push(set_revisions(
+                    EditRange::new(
+                        stretch.place(index, 0, Affinity::After)?,
+                        stretch.end_of(index)?,
+                    ),
+                    None,
+                    None,
+                ));
+            }
+        }
+        next = next.max(last + 1);
+    }
+    Ok(edits)
+}
+
+/// The edit that makes the content of `range` inserted by the change of the shown value
+/// `inserted` and deleted by that of `deleted`.
+fn set_revisions(range: EditRange, inserted: Option<&str>, deleted: Option<&str>) -> Edit {
+    let mark = |value: Option<&str>| Some(revision_of(value?)?.0.mark());
+    Edit::SetRevisions {
+        range,
+        inserted: mark(inserted),
+        deleted: mark(deleted),
+    }
+}
+
+/// The edit that sets the property `name` of `owner` to the value `value` as the edit engine
+/// holds it, or removes it.
+pub(crate) fn property_edit(owner: PropertyOwner, name: &str, value: Option<&String>) -> Edit {
+    let name = name.to_owned();
+    let revision = value
+        .filter(|_| is_revision_key(&name))
+        .and_then(|value| revision_of(value));
+    match revision {
+        Some((stamp, xml)) => Edit::SetPropertyRevision {
+            owner,
+            name,
+            xml: xml.unwrap_or_default().to_owned(),
+            mark: stamp.mark(),
+        },
+        None => Edit::SetPropertyElement {
+            owner,
+            name,
+            xml: value.cloned(),
+        },
+    }
 }
 
 /// The changes that make the items `old` the items `new`. A change of whole paragraphs right
@@ -534,21 +608,54 @@ pub(crate) fn format_edits(
     };
     let (engine_marks, wanted_marks) = (engine.char_marks(), wanted.char_marks());
     let mut edits = link_edits(&engine_marks, &wanted_marks, &range);
+    let relinked = !edits.is_empty() && engine_marks.iter().any(|marks| is_revised(marks));
+    if relinked {
+        // A hyperlink goes around and within no tracked change: they go first and come again.
+        edits.insert(0, set_revisions(range(0, engine_marks.len()), None, None));
+    }
     for key in mark_keys(&engine_marks, &wanted_marks) {
         let current: Vec<Option<&String>> =
             engine_marks.iter().map(|marks| marks.get(key)).collect();
         let target: Vec<Option<&String>> =
             wanted_marks.iter().map(|marks| marks.get(key)).collect();
         for (from, to) in differing_stretches(&current, &target) {
-            edits.push(Edit::SetPropertyElement {
-                owner: PropertyOwner::Runs(range(from, to)),
-                name: key.clone(),
-                xml: target.get(from).copied().flatten().cloned(),
-            });
+            edits.push(property_edit(
+                PropertyOwner::Runs(range(from, to)),
+                key,
+                target.get(from).copied().flatten(),
+            ));
         }
+    }
+    let current = if relinked {
+        vec![(None, None); engine_marks.len()]
+    } else {
+        revisions(&engine_marks)
+    };
+    let target = revisions(&wanted_marks);
+    for (from, to) in differing_stretches(&current, &target) {
+        let (inserted, deleted) = target.get(from).copied().unwrap_or_default();
+        edits.push(set_revisions(range(from, to), inserted, deleted));
     }
     edits.extend(property_edits(node, &engine.properties, &wanted.properties));
     Ok(edits)
+}
+
+/// The shown values of the insertion and of the deletion of each character of the marks `marks`.
+fn revisions<'a>(marks: &[&'a Marks]) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+    marks
+        .iter()
+        .map(|marks| {
+            (
+                marks.get(INSERTED).map(String::as_str),
+                marks.get(DELETED).map(String::as_str),
+            )
+        })
+        .collect()
+}
+
+/// Whether a tracked change inserted or deleted a character of the marks `marks`.
+fn is_revised(marks: &Marks) -> bool {
+    marks.contains_key(INSERTED) || marks.contains_key(DELETED)
 }
 
 /// The edits that make the characters whose marks are `engine` hold the hyperlinks of the
@@ -585,7 +692,7 @@ fn link_edits(
 fn mark_keys<'a>(engine: &[&'a Marks], wanted: &[&'a Marks]) -> Vec<&'a String> {
     let mut keys: Vec<&String> = Vec::new();
     for key in engine.iter().chain(wanted).flat_map(|marks| marks.keys()) {
-        if !matches!(key.as_str(), LINK | OBJECT) && !keys.contains(&key) {
+        if !matches!(key.as_str(), LINK | OBJECT | INSERTED | DELETED) && !keys.contains(&key) {
             keys.push(key);
         }
     }
@@ -608,22 +715,14 @@ fn property_edits(node: NodeKey, current: &Marks, wanted: &Marks) -> Vec<Edit> {
         if current.get(key) != Some(value)
             && let Some((owner, name)) = owner_of(key)
         {
-            edits.push(Edit::SetPropertyElement {
-                owner,
-                name,
-                xml: Some(value.clone()),
-            });
+            edits.push(property_edit(owner, &name, Some(value)));
         }
     }
     for key in current.keys() {
         if !wanted.contains_key(key)
             && let Some((owner, name)) = owner_of(key)
         {
-            edits.push(Edit::SetPropertyElement {
-                owner,
-                name,
-                xml: None,
-            });
+            edits.push(property_edit(owner, &name, None));
         }
     }
     edits

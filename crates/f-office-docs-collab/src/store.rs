@@ -20,6 +20,7 @@ use crate::content::{
     TABLE_MARK,
 };
 use crate::diff::{Change, diff, differing_stretches};
+use crate::stamp::{DELETED, INSERTED, Pen, shown_value};
 
 /// The root text of the body.
 pub(crate) const BODY: &str = "body";
@@ -29,6 +30,9 @@ pub(crate) const BODY_PARAGRAPHS: &str = "paragraphs";
 
 /// The root map of the tables.
 pub(crate) const TABLES: &str = "tables";
+
+/// The root map of the comments.
+pub(crate) const COMMENTS: &str = "comments";
 
 /// The root map of the document's own values.
 pub(crate) const META: &str = "meta";
@@ -41,10 +45,10 @@ pub(crate) const STORY_PARAGRAPHS: &str = "paragraphs";
 
 /// Sets the expansion of the marks of `doc`: the marks of a run's properties grow over the text
 /// typed after them, as typing at the end of bold text in Word makes bold text, and the marks
-/// of a link, an object, a paragraph's ID and a table's ID never grow.
+/// of a link, an object, a paragraph's ID, a table's ID and a tracked change never grow.
 pub(crate) fn configure(doc: &LoroDoc) {
     let mut styles = StyleConfigMap::new();
-    for key in [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID] {
+    for key in [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED] {
         styles.insert(
             key.into(),
             StyleConfig {
@@ -139,22 +143,27 @@ impl Story {
         self.read(0..self.len())
     }
 
-    /// The properties of the paragraph `id`.
-    pub(crate) fn properties(&self, id: &str) -> Marks {
+    /// The properties of the paragraph `id` as the edit engine holds them.
+    fn properties(&self, id: &str) -> Marks {
+        shown_values(&self.stored_properties(id))
+    }
+
+    /// The properties of the paragraph `id` as the map holds them.
+    fn stored_properties(&self, id: &str) -> Marks {
         map_at(&self.paragraphs, id).map_or_else(Marks::new, |map| string_values(&map))
     }
 
     /// Makes the blocks of the characters from `start` on, `old` as it reads them, the blocks
     /// `new` of the source: the characters that both share stay, the others are deleted and
     /// inserted, then the marks and the properties of the paragraphs that differ are set, and a
-    /// new paragraph mark or table character takes a new ID from `ids`. Gives the blocks as
+    /// new paragraph mark or table character takes a new ID from `pen`. Gives the blocks as
     /// the story holds them now, with their IDs.
     pub(crate) fn write(
         &self,
         start: usize,
         old: &[BlockContent],
         new: &[BlockContent],
-        ids: &mut dyn FnMut() -> String,
+        pen: &mut Pen<'_>,
     ) -> Result<Vec<BlockContent>, CollabError> {
         let old_keys: Vec<Vec<char>> = old.iter().map(stored_chars).collect();
         let new_keys: Vec<Vec<char>> = new.iter().map(BlockContent::story_chars).collect();
@@ -180,14 +189,18 @@ impl Story {
             }
             shift += signed(insert.len()) - signed(delete);
         }
-        self.write_marks(start, new, ids)?;
+        self.write_marks(start, new, pen)?;
         let written = self.read(start..start + new_chars.len())?;
+        let mut end = start;
         for (block, source) in written.iter().zip(new) {
+            end += source.story_len();
             if let (BlockContent::Paragraph(stored), BlockContent::Paragraph(wanted)) =
                 (block, source)
                 && let Some(id) = &stored.id
+                && self.properties(id) != wanted.properties
             {
-                self.write_properties(id, &stored.properties, &wanted.properties)?;
+                let id = self.own_id(id, end - 1, pen)?;
+                self.write_properties(&id, &wanted.properties, pen)?;
             }
         }
         self.read(start..start + new_chars.len())
@@ -195,31 +208,42 @@ impl Story {
 
     /// Sets the marks of the characters from `start` on, which hold the characters of `new`,
     /// to the marks of `new`, and gives each paragraph mark and table character without an ID a
-    /// new one from `ids`.
+    /// new one from `pen`.
     fn write_marks(
         &self,
         start: usize,
         new: &[BlockContent],
-        ids: &mut dyn FnMut() -> String,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let length: usize = new.iter().map(BlockContent::story_len).sum();
         let stored = self.char_attributes(start..start + length)?;
         let wanted = wanted_marks(new);
-        self.write_ids(start, &stored, ids)?;
+        self.write_ids(start, &stored, pen)?;
         for key in written_keys(&stored, &wanted) {
-            let target: Vec<Option<Option<&String>>> = wanted
+            let target: Vec<Option<Option<String>>> = wanted
                 .iter()
-                .map(|marks| marks.map(|marks| marks.get(key)))
+                .map(|marks| marks.map(|marks| marks.get(key).cloned()))
                 .collect();
-            let current: Vec<Option<Option<&String>>> = target
+            let current: Vec<Option<Option<String>>> = target
                 .iter()
                 .zip(&stored)
-                .map(|(target, (_, attributes))| target.map(|_| attributes.get(key)))
+                .map(|(target, (_, attributes))| {
+                    let held = || shown_value(key, attributes.get(key)?);
+                    target.as_ref().map(|_| held())
+                })
                 .collect();
             for (from, to) in differing_stretches(&current, &target) {
                 let range = start + from..start + to;
-                match target.get(from).copied().flatten().flatten() {
-                    Some(value) => self.text.mark(range, key, value.as_str())?,
+                match target.get(from).cloned().flatten().flatten() {
+                    Some(value) => {
+                        let text: String = stored
+                            .get(from..to)
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|(ch, _)| *ch)
+                            .collect();
+                        self.text.mark(range, key, pen.sign(key, &value, &text))?;
+                    }
                     None => self.text.unmark(range, key)?,
                 }
             }
@@ -228,12 +252,12 @@ impl Story {
     }
 
     /// Gives each paragraph mark and table character from `start` on, `stored` as the text
-    /// holds them, that has no ID a new one from `ids`.
+    /// holds them, that has no ID a new one from `pen`.
     fn write_ids(
         &self,
         start: usize,
         stored: &[(char, Marks)],
-        ids: &mut dyn FnMut() -> String,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         for (index, (ch, attributes)) in stored.iter().enumerate() {
             let key = match *ch {
@@ -243,7 +267,7 @@ impl Story {
             };
             if !attributes.contains_key(key) {
                 let at = start + index;
-                self.text.mark(at..at + 1, key, ids())?;
+                self.text.mark(at..at + 1, key, pen.id())?;
             }
         }
         Ok(())
@@ -271,28 +295,41 @@ impl Story {
         Ok(chars)
     }
 
-    /// Makes the properties of the paragraph `id`, `stored` as it holds them, `wanted`.
+    /// The ID of the paragraph mark at the character `at`, `id`, or a new one from `pen` that
+    /// it gives the mark when another paragraph mark has the same: two copies that undo one
+    /// deletion each bring its marks back with their IDs.
+    fn own_id(&self, id: &str, at: usize, pen: &mut Pen<'_>) -> Result<String, CollabError> {
+        let holders: usize = self
+            .text
+            .to_delta()
+            .into_iter()
+            .filter_map(|item| match item {
+                TextDelta::Insert {
+                    insert,
+                    attributes: Some(attributes),
+                } if string_of(attributes.get(PARAGRAPH_ID)).as_deref() == Some(id) => {
+                    Some(insert.chars().count())
+                }
+                _ => None,
+            })
+            .sum();
+        if holders < 2 {
+            return Ok(id.to_owned());
+        }
+        let own = pen.id();
+        self.text.mark(at..at + 1, PARAGRAPH_ID, own.as_str())?;
+        Ok(own)
+    }
+
+    /// Makes the properties of the paragraph `id` those of `wanted`.
     fn write_properties(
         &self,
         id: &str,
-        stored: &Marks,
         wanted: &Marks,
+        pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
-        if stored == wanted {
-            return Ok(());
-        }
         let map = self.paragraphs.ensure_mergeable_map(id)?;
-        for (key, value) in wanted {
-            if stored.get(key) != Some(value) {
-                map.insert(key, value.as_str())?;
-            }
-        }
-        for key in stored.keys() {
-            if !wanted.contains_key(key) {
-                map.delete(key)?;
-            }
-        }
-        Ok(())
+        write_values(&map, wanted, pen)
     }
 }
 
@@ -381,13 +418,43 @@ pub(crate) fn signed(value: usize) -> isize {
     isize::try_from(value).unwrap_or(isize::MAX)
 }
 
-/// The marks of a run's characters among the marks `attributes` of a piece of a text.
+/// The values `stored` as the edit engine holds them.
+pub(crate) fn shown_values(stored: &Marks) -> Marks {
+    stored
+        .iter()
+        .filter_map(|(key, value)| Some((key.clone(), shown_value(key, value)?)))
+        .collect()
+}
+
+/// Makes the strings of `map` those of `wanted`, each value that changes signed by `pen`. A
+/// tracked change of a form that the edit engine does not take stays.
+pub(crate) fn write_values(
+    map: &LoroMap,
+    wanted: &Marks,
+    pen: &mut Pen<'_>,
+) -> Result<(), CollabError> {
+    let stored = shown_values(&string_values(map));
+    for (key, value) in wanted {
+        if stored.get(key) != Some(value) {
+            map.insert(key, pen.sign(key, value, ""))?;
+        }
+    }
+    for key in stored.keys() {
+        if !wanted.contains_key(key) {
+            map.delete(key)?;
+        }
+    }
+    Ok(())
+}
+
+/// The marks of a run's characters among the marks `attributes` of a piece of a text, as the
+/// edit engine holds them.
 fn run_marks<'a>(attributes: impl IntoIterator<Item = (&'a String, &'a LoroValue)>) -> Marks {
     attributes
         .into_iter()
         .filter(|(key, _)| !matches!(key.as_str(), PARAGRAPH_ID | TABLE_ID))
         .filter_map(|(key, value)| match value {
-            LoroValue::String(value) => Some((key.clone(), value.to_string())),
+            LoroValue::String(value) => Some((key.clone(), shown_value(key, value)?)),
             _ => None,
         })
         .collect()

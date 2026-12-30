@@ -21,8 +21,9 @@ use f_office::transaction::{NodeKey, PropertyElement, Refusal, SourceDocument, V
 use loro::{Container, LoroList, LoroMap, LoroValue, ValueOrContainer};
 
 use crate::CollabError;
-use crate::content::Marks;
-use crate::store::{Story, map_at, string_values};
+use crate::content::{Marks, element_value};
+use crate::stamp::Pen;
+use crate::store::{Story, map_at, shown_values, string_values, write_values};
 
 /// The key of the properties of a table, a row or a cell.
 const PROPERTIES: &str = "p";
@@ -76,15 +77,16 @@ impl CellKey {
     }
 }
 
-/// The properties `elements` as keys, but those whose local name is among `left_out`.
-fn keys_of(elements: &[PropertyElement], left_out: &[&str]) -> Marks {
+/// The properties `elements` as keys, but those whose local name is among `left_out`, and
+/// without tracked changes when `plain`.
+fn keys_of(elements: &[PropertyElement], left_out: &[&str], plain: bool) -> Marks {
     elements
         .iter()
         .filter(|element| {
             let local = element.name.rsplit(':').next().unwrap_or(&element.name);
             !left_out.contains(&local)
         })
-        .map(|element| (element.name.clone(), element.xml.clone()))
+        .filter_map(|element| Some((element.name.clone(), element_value(element, plain)?)))
         .collect()
 }
 
@@ -117,14 +119,15 @@ pub(crate) struct EngineCell {
     pub(crate) properties: Marks,
 }
 
-/// The table `table` of the source `source`.
+/// The table `table` of the source `source`, without its tracked changes when `plain`.
 pub(crate) fn engine_table(
     source: &SourceDocument,
     table: NodeKey,
+    plain: bool,
 ) -> Result<EngineTable, Refusal> {
     let elements = source.table_elements(table)?;
     Ok(EngineTable {
-        properties: keys_of(&elements.properties, &[]),
+        properties: keys_of(&elements.properties, &[], plain),
         columns: elements.columns,
         rows: elements
             .rows
@@ -133,8 +136,8 @@ pub(crate) fn engine_table(
                 node: row.row,
                 before: row.before,
                 after: row.after,
-                properties: keys_of(&row.properties, &[]),
-                exceptions: keys_of(&row.exceptions, &[]),
+                properties: keys_of(&row.properties, &[], plain),
+                exceptions: keys_of(&row.exceptions, &[], plain),
                 cells: row
                     .cells
                     .into_iter()
@@ -143,7 +146,7 @@ pub(crate) fn engine_table(
                         start: cell.start,
                         span: cell.span,
                         merge: cell.merge,
-                        properties: keys_of(&cell.properties, &MERGE_ACROSS),
+                        properties: keys_of(&cell.properties, &MERGE_ACROSS, plain),
                     })
                     .collect(),
             })
@@ -289,10 +292,10 @@ fn number_at(map: Option<&LoroMap>, key: &str) -> Option<i64> {
     }
 }
 
-/// The keys of the map at the key `key` of `map`.
+/// The keys of the map at the key `key` of `map` with their values as the edit engine holds them.
 fn marks_at(map: Option<&LoroMap>, key: &str) -> Marks {
     map.and_then(|map| map_at(map, key))
-        .map_or_else(Marks::new, |found| string_values(&found))
+        .map_or_else(Marks::new, |found| shown_values(&string_values(&found)))
 }
 
 /// The keys of `map` that hold a value or a container.
@@ -322,7 +325,8 @@ fn record_of(cell: &LoroMap) -> Option<Record> {
 }
 
 /// The live IDs of a list of all IDs with the index of each among them, and the place of each
-/// ID among all.
+/// ID among all. A table keeps a row and a column: when several copies removed them all at the
+/// same time, each leaving another one, the first of the list stays.
 struct Sequence {
     live: Vec<String>,
     index: HashMap<String, usize>,
@@ -334,9 +338,14 @@ impl Sequence {
         let mut live = Vec::new();
         let mut index = HashMap::new();
         let mut place = HashMap::new();
+        let kept = if all.iter().all(|id| gone.contains(id)) {
+            all.first()
+        } else {
+            None
+        };
         for (at, id) in all.iter().enumerate() {
             place.entry(id.clone()).or_insert(at);
-            if !gone.contains(id) && !index.contains_key(id) {
+            if (!gone.contains(id) || kept == Some(id)) && !index.contains_key(id) {
                 index.insert(id.clone(), live.len());
                 live.push(id.clone());
             }
@@ -731,23 +740,16 @@ fn write_count(map: &LoroMap, key: &str, count: usize) -> Result<(), CollabError
 }
 
 /// Makes the map at the key `key` of `parent` hold the keys `wanted` with their values.
-fn write_marks(parent: &LoroMap, key: &str, wanted: &Marks) -> Result<(), CollabError> {
-    let stored = marks_at(Some(parent), key);
-    if &stored == wanted {
+fn write_marks(
+    parent: &LoroMap,
+    key: &str,
+    wanted: &Marks,
+    pen: &mut Pen<'_>,
+) -> Result<(), CollabError> {
+    if &marks_at(Some(parent), key) == wanted {
         return Ok(());
     }
-    let map = parent.ensure_mergeable_map(key)?;
-    for (name, value) in wanted {
-        if stored.get(name) != Some(value) {
-            map.insert(name, value.as_str())?;
-        }
-    }
-    for name in stored.keys() {
-        if !wanted.contains_key(name) {
-            map.delete(name)?;
-        }
-    }
-    Ok(())
+    write_values(&parent.ensure_mergeable_map(key)?, wanted, pen)
 }
 
 /// Makes the shared table `id` of `tables` hold the engine's table `table` with the IDs `ids`:
@@ -761,9 +763,10 @@ pub(crate) fn write_table(
     id: &str,
     table: &EngineTable,
     ids: &TableIds,
+    pen: &mut Pen<'_>,
 ) -> Result<HashSet<String>, CollabError> {
     let map = tables.ensure_mergeable_map(id)?;
-    write_marks(&map, PROPERTIES, &table.properties)?;
+    write_marks(&map, PROPERTIES, &table.properties, pen)?;
     let gone = map.ensure_mergeable_map(GONE)?;
     write_sequence(&map.ensure_mergeable_list(COLUMNS)?, &gone, &ids.columns)?;
     write_sequence(&map.ensure_mergeable_list(ROWS)?, &gone, &ids.rows)?;
@@ -780,8 +783,8 @@ pub(crate) fn write_table(
     let mut fresh = HashSet::new();
     for (row, row_id) in table.rows.iter().zip(&ids.rows) {
         let data = row_data.ensure_mergeable_map(row_id)?;
-        write_marks(&data, PROPERTIES, &row.properties)?;
-        write_marks(&data, EXCEPTIONS, &row.exceptions)?;
+        write_marks(&data, PROPERTIES, &row.properties, pen)?;
+        write_marks(&data, EXCEPTIONS, &row.exceptions, pen)?;
         write_count(&data, BEFORE, row.before)?;
         write_count(&data, AFTER, row.after)?;
         for cell in &row.cells {
@@ -789,7 +792,7 @@ pub(crate) fn write_table(
                 continue;
             };
             let entry = cells.ensure_mergeable_map(&key.key())?;
-            write_marks(&entry, PROPERTIES, &cell.properties)?;
+            write_marks(&entry, PROPERTIES, &cell.properties, pen)?;
             if !held.contains(&key.key()) {
                 fresh.insert(key.key());
             }
@@ -820,6 +823,7 @@ pub(crate) fn write_cell_entry(
     id: &str,
     key: &CellKey,
     cell: &EngineCell,
+    pen: &mut Pen<'_>,
 ) -> Result<bool, CollabError> {
     let cells = tables
         .ensure_mergeable_map(id)?
@@ -828,7 +832,7 @@ pub(crate) fn write_cell_entry(
         return Ok(false);
     }
     let entry = cells.ensure_mergeable_map(&key.key())?;
-    write_marks(&entry, PROPERTIES, &cell.properties)?;
+    write_marks(&entry, PROPERTIES, &cell.properties, pen)?;
     if cell.span == 1 && cell.merge == VerticalMerge::None && record_of(&entry).is_some() {
         entry.delete(MERGE)?;
     }
@@ -980,6 +984,14 @@ mod tests {
             Sequence::new(&strings(Some(&list)), &gone_ids).live,
             ids(&["b", "c"])
         );
+    }
+
+    #[test]
+    fn a_sequence_whose_ids_all_went_keeps_the_first() {
+        let all = ids(&["a", "b"]);
+        let gone: HashSet<String> = all.iter().cloned().collect();
+        assert_eq!(Sequence::new(&all, &gone).live, ids(&["a"]));
+        assert_eq!(Sequence::new(&[], &gone).live, ids(&[]));
     }
 
     #[test]

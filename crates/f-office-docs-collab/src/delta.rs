@@ -4,7 +4,8 @@
 use loro::event::{ContainerDiff, Diff};
 use loro::{ContainerID, Index, TextDelta};
 
-use crate::store::{BODY, BODY_PARAGRAPHS, STORY_PARAGRAPHS, STORY_TEXT, TABLES};
+use crate::comments::comment_of_key;
+use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, STORY_PARAGRAPHS, STORY_TEXT, TABLES};
 use crate::table::{CELLS, CellKey};
 
 /// One change that an update made to the shared document (**Collab delta**), in the order of
@@ -41,6 +42,11 @@ pub enum CollabDelta {
         row: String,
         /// The ID of the cell's first column.
         column: String,
+    },
+    /// The comment `id`: its text, the place that it marks, or whether its thread is resolved.
+    Comment {
+        /// The comment's ID in the shared document.
+        id: String,
     },
     /// Something else of the document, which the copy reads again whole.
     Document,
@@ -80,6 +86,13 @@ pub(crate) fn deltas_of(diff: &ContainerDiff<'_>, deltas: &mut Vec<CollabDelta>)
         ([BODY_PARAGRAPHS, id, ..], _) => deltas.push(CollabDelta::Paragraph {
             id: (*id).to_owned(),
         }),
+        ([COMMENTS], Diff::Map(map)) => {
+            deltas.extend(map.updated.keys().map(|key| CollabDelta::Comment {
+                id: comment_of_key(key).to_owned(),
+            }));
+        }
+        // The form and the first version, which change nothing of the content.
+        ([META, ..], _) => {}
         ([TABLES], Diff::Map(map)) => deltas.extend(
             map.updated
                 .keys()

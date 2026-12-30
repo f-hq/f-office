@@ -1,0 +1,410 @@
+//! Tests of the tracked changes and the comments of a shared document: those of a file, those
+//! that a copy makes, what the other copies and the exported file hold, whom the updates name,
+//! and a shared document of the first form.
+
+use super::*;
+
+/// The account of the first copy's person.
+const ADA: &str = "user-ada-1";
+
+/// The account of the second copy's person.
+const BO: &str = "user-bo-2";
+
+/// The date of the tests' changes.
+const DATE: &str = "2026-12-30T10:00:00Z";
+
+/// Makes `client` the copy of the person `name` of the account `account`, or of a guest.
+fn sign_in(client: &mut Client, name: &str, account: Option<&str>) {
+    SourceHost::set_revision_author(client, Some(name.to_owned()));
+    client.set_attribution(account.map_or_else(Attribution::unverified, Attribution::user));
+    client.set_clock(|| Some(DATE.to_owned()));
+}
+
+/// A room of Ada and Bo with the paragraphs `paragraphs`.
+fn room(paragraphs: &[&str]) -> Room {
+    let mut room = Room::new(&document(paragraphs, Some((1, 2))), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Bo", Some(BO));
+    room
+}
+
+/// Runs `edit` on `client` in Suggesting mode.
+fn suggest(client: &mut Client, change: Edit) {
+    SourceHost::set_own_tracking(client, true);
+    edit(client, change);
+    SourceHost::set_own_tracking(client, false);
+}
+
+/// The edit of `client` that puts `text` in place of characters `from` to `to` of its first
+/// paragraph.
+fn replacing(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
+    Edit::ReplaceText {
+        range: range(client, (0, from), (0, to)),
+        text: text.to_owned(),
+    }
+}
+
+/// The edit of `client` that puts a comment on characters `from` to `to` of its first paragraph.
+fn commenting(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
+    Edit::AddComment {
+        range: range(client, (0, from), (0, to)),
+        text: text.to_owned(),
+        date: Some(DATE.to_owned()),
+    }
+}
+
+/// The ID of the first comment of `client`.
+fn first_comment(client: &Client) -> String {
+    client.source().comment_threads()[0].comment.id.clone()
+}
+
+/// The tracked changes of `client`: the author and the text of each.
+fn changes(client: &Client) -> Vec<(String, String)> {
+    client
+        .source()
+        .tracked_changes()
+        .into_iter()
+        .map(|change| (change.author, change.text))
+        .collect()
+}
+
+/// The parts of the file `docx` whose text names `needle`.
+fn parts_naming(docx: &[u8], needle: &str) -> Vec<String> {
+    let package = f_office_opc::Package::open(docx, &f_office_opc::Limits::default()).unwrap();
+    package
+        .part_names()
+        .filter(|name| {
+            let bytes = package.part(name).unwrap();
+            String::from_utf8_lossy(bytes).contains(needle)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A file with a tracked insertion, a tracked deletion and a comment with a reply, by Word users.
+fn reviewed() -> Vec<u8> {
+    let docx = document(&["one two", "three"], Some((1, 2)));
+    let mut source = open_source(&docx).unwrap();
+    source.set_revision_author(Some("Word User".to_owned()));
+    source.set_revision_date(Some(DATE.to_owned()));
+    source.set_own_tracking(true);
+    let paragraph = body_paragraphs(&source)[0];
+    let range = EditRange::new(
+        position_on(&source, paragraph, 0, Affinity::After),
+        position_on(&source, paragraph, 3, Affinity::Before),
+    );
+    replace(&mut source, range, "ONE");
+    source.set_own_tracking(false);
+    let paragraph = body_paragraphs(&source)[1];
+    let on = EditRange::new(
+        position_on(&source, paragraph, 0, Affinity::After),
+        position_on(&source, paragraph, 5, Affinity::Before),
+    );
+    let comment = Edit::AddComment {
+        range: on,
+        text: "Why three?".to_owned(),
+        date: Some(DATE.to_owned()),
+    };
+    source.apply(&[comment], None, HistoryMode::New).unwrap();
+    let reply = Edit::ReplyToComment {
+        comment: source.comment_threads()[0].comment.id.clone(),
+        text: "Because".to_owned(),
+        date: Some(DATE.to_owned()),
+    };
+    source.apply(&[reply], None, HistoryMode::New).unwrap();
+    source.write_package(&docx, &Limits::default()).unwrap()
+}
+
+/// What the update of `client`'s own operations claims, as the room reads it.
+fn claims(server: &mut CollabDoc, update: &[u8]) -> String {
+    server.update_attributions(update).unwrap().unwrap()
+}
+
+/// The claim of the account `account`.
+fn claim(account: &str) -> String {
+    format!(r#"[{{"user_id":"{account}","connector_id":null,"verified":true}}]"#)
+}
+
+/// The claims of an insertion and a deletion of the account `account`.
+fn claims_of_two(account: &str) -> String {
+    let one = claim(account);
+    let one = one.trim_matches(['[', ']']);
+    format!("[{one},{one}]")
+}
+
+/// The room's copy of the shared document of `room`.
+fn server(room: &Room) -> CollabDoc {
+    CollabDoc::load(&room.clients[0].doc().export_snapshot().unwrap()).unwrap()
+}
+
+/// The update of `room`'s copy `index`, which it gives every other copy.
+fn sent(room: &mut Room, index: usize) -> Vec<u8> {
+    let update = room.take(index).pop().unwrap();
+    for to in 0..room.clients.len() {
+        if to != index {
+            room.deliver(to, std::slice::from_ref(&update));
+        }
+    }
+    update
+}
+
+#[test]
+fn the_tracked_changes_and_comments_of_a_file_come_in_as_no_accounts() {
+    let docx = reviewed();
+    let mut room = Room::new(&docx, &[1, 2]);
+    room.check();
+    let changes = changes(&room.clients[0]);
+    assert!(changes.iter().all(|(author, _)| author == "Word User"));
+    let state = format!("{:?}", room.clients[0].doc().loro().get_deep_value());
+    assert!(state.contains("Why three?") && state.contains(r#"\"verified\":false"#));
+    assert!(!state.contains(r#"\"verified\":true"#));
+    let threads = room.clients[1].source().comment_threads();
+    assert_eq!(threads[0].replies[0].text, "Because");
+    assert_eq!(threads[0].comment.date.as_deref(), Some(DATE));
+    type_at(room.client(0), 1, 5, "!");
+    room.sync();
+    room.check();
+    let exported = open_source(&room.clients[1].doc().export_docx().unwrap()).unwrap();
+    assert_eq!(exported.tracked_changes().len(), changes.len());
+}
+
+#[test]
+fn a_suggestion_reaches_the_other_copy_with_its_author_and_date() {
+    let mut room = room(&["one two"]);
+    let change = replacing(room.client(0), (4, 7), "three");
+    suggest(room.client(0), change);
+    // Bo types within the word that goes at the same time.
+    type_at(room.client(1), 0, 5, "XY");
+    room.sync();
+    room.check();
+    assert_eq!(texts(room.clients[0].source())[0], "one tXYwothree");
+    let mut found = changes(&room.clients[1]);
+    found.sort();
+    let ada = |text: &str| ("Ada".to_owned(), text.to_owned());
+    // What Bo typed within the deleted word at the same time goes with it.
+    assert_eq!(found, [ada("tXYwo"), ada("three")]);
+}
+
+/// Ada suggests another word, and Bo accepts (`accept`) or rejects the change and then undoes
+/// it: every copy follows, and the room finds no claim in what Bo sends.
+fn check_decision(accept: bool) {
+    let mut room = room(&["one two"]);
+    let mut server = server(&room);
+    let change = replacing(room.client(0), (4, 7), "three");
+    suggest(room.client(0), change);
+    let update = sent(&mut room, 0);
+    assert_eq!(claims(&mut server, &update), claims_of_two(ADA));
+    server.apply_update(&update).unwrap();
+    let suggested = dump(room.clients[1].source());
+    let range = range(&room.clients[1], (0, 0), (0, 12));
+    let (decision, kept) = if accept {
+        (Edit::AcceptRevisions { range }, "one three")
+    } else {
+        (Edit::RejectRevisions { range }, "one two")
+    };
+    edit(room.client(1), decision);
+    let update = sent(&mut room, 1);
+    assert_eq!(claims(&mut server, &update), "[]");
+    server.apply_update(&update).unwrap();
+    room.check();
+    assert_eq!(texts(room.clients[0].source())[0], kept);
+    assert_eq!(changes(&room.clients[0]), []);
+    SourceHost::undo(room.client(1)).unwrap();
+    let update = sent(&mut room, 1);
+    assert_eq!(claims(&mut server, &update), "[]");
+    room.check();
+    assert_eq!(dump(room.clients[0].source()), suggested);
+}
+
+#[test]
+fn an_acceptance_reaches_the_other_copy_and_an_undo_takes_it_back() {
+    check_decision(true);
+}
+
+#[test]
+fn a_rejection_reaches_the_other_copy_and_an_undo_takes_it_back() {
+    check_decision(false);
+}
+
+#[test]
+fn a_comment_keeps_its_text_and_takes_replies_a_resolution_and_a_removal() {
+    let mut room = room(&["one two three"]);
+    let comment = commenting(room.client(0), (4, 7), "Which?");
+    edit(room.client(0), comment);
+    type_at(room.client(1), 0, 0, "zero ");
+    room.sync();
+    room.check();
+    let source = room.clients[1].source();
+    let on = source.comment_threads()[0].range.unwrap();
+    let text = source.text(on.start.paragraph).unwrap();
+    assert_eq!(&text.text()[on.start.offset..on.end.offset], "two");
+    for (client, text) in [(1, "This"), (0, "That")] {
+        let comment = first_comment(&room.clients[client]);
+        edit(
+            room.client(client),
+            Edit::ReplyToComment {
+                comment,
+                text: text.to_owned(),
+                date: Some(DATE.to_owned()),
+            },
+        );
+    }
+    room.sync();
+    room.check();
+    let threads = room.clients[0].source().comment_threads();
+    assert_eq!(threads[0].replies.len(), 2);
+    let comment = first_comment(&room.clients[1]);
+    let resolved = Edit::ResolveComment {
+        comment,
+        resolved: true,
+    };
+    edit(room.client(1), resolved);
+    room.sync();
+    room.check();
+    assert!(room.clients[0].source().comment_threads()[0].resolved);
+    let comment = first_comment(&room.clients[0]);
+    edit(room.client(0), Edit::DeleteComment { comment });
+    room.sync();
+    room.check();
+    assert_eq!(room.clients[1].source().comment_threads(), []);
+    SourceHost::undo(room.client(0)).unwrap();
+    room.sync();
+    room.check();
+    let threads = room.clients[1].source().comment_threads();
+    assert_eq!(threads[0].replies.len(), 2);
+    assert!(threads[0].resolved);
+}
+
+#[test]
+fn an_exported_file_names_no_account_and_no_address() {
+    let mut room = room(&["one two"]);
+    sign_in(room.client(1), "bo@example.com", Some(BO));
+    for index in 0..2 {
+        let change = replacing(room.client(index), (0, 1), "x");
+        suggest(room.client(index), change);
+        let comment = commenting(room.client(index), (3, 5), "note");
+        edit(room.client(index), comment);
+    }
+    room.sync();
+    room.check();
+    let docx = room.clients[0].doc().export_docx().unwrap();
+    for needle in [ADA, BO, "bo@example.com"] {
+        assert_eq!(parts_naming(&docx, needle), [""; 0], "{needle}");
+    }
+    assert_ne!(parts_naming(&docx, "Ada"), [""; 0]);
+    assert_eq!(room.clients[1].doc().export_docx().unwrap(), docx);
+}
+
+#[test]
+fn an_update_names_the_author_of_each_change_that_it_adds() {
+    let mut room = room(&["one two"]);
+    let mut server = server(&room);
+    let comment = commenting(room.client(0), (0, 3), "Mine");
+    edit(room.client(0), comment);
+    let update = sent(&mut room, 0);
+    let known = server.export_version();
+    // A reading changes nothing, so a second one finds the same.
+    assert_eq!(claims(&mut server, &update), claim(ADA));
+    assert_eq!(claims(&mut server, &update), claim(ADA));
+    assert_eq!(server.export_version(), known);
+    server.apply_update(&update).unwrap();
+    assert_eq!(claims(&mut server, &update), "[]");
+    sign_in(room.client(1), "Guest", None);
+    let change = replacing(room.client(1), (0, 0), "g");
+    suggest(room.client(1), change);
+    let update = sent(&mut room, 1);
+    assert_eq!(
+        claims(&mut server, &update),
+        r#"[{"user_id":null,"connector_id":null,"verified":false}]"#
+    );
+}
+
+#[test]
+fn an_update_that_lacks_operations_has_no_claims_and_bytes_that_are_none_are_refused() {
+    let mut room = room(&["one two"]);
+    let mut server = server(&room);
+    type_at(room.client(0), 0, 0, "plain ");
+    let first = sent(&mut room, 0);
+    assert_eq!(claims(&mut server, &first), "[]");
+    type_at(room.client(0), 0, 0, "more ");
+    let second = sent(&mut room, 0);
+    assert_eq!(server.update_attributions(&second), Ok(None));
+    assert_eq!(
+        server.update_attributions(b"no update"),
+        Err(CollabError::Malformed)
+    );
+    server.apply_update(&first).unwrap();
+    assert_eq!(claims(&mut server, &second), "[]");
+}
+
+#[test]
+fn a_stamp_of_another_person_on_new_words_is_a_claim() {
+    let mut room = room(&["one two"]);
+    let mut server = server(&room);
+    let change = replacing(room.client(0), (3, 3), " more");
+    suggest(room.client(0), change);
+    let update = sent(&mut room, 0);
+    server.apply_update(&update).unwrap();
+    let forger = server.loro().fork();
+    crate::store::configure(&forger);
+    let text = forger.get_text("body");
+    let stamp = crate::store::Story::body(&forger)
+        .text
+        .to_delta()
+        .into_iter()
+        .find_map(|item| match item {
+            loro::TextDelta::Insert {
+                attributes: Some(attributes),
+                ..
+            } => attributes.get("ins").cloned(),
+            _ => None,
+        })
+        .unwrap();
+    let from = forger.oplog_vv();
+    text.insert(0, "forged").unwrap();
+    text.mark(0..6, "ins", stamp).unwrap();
+    forger.commit();
+    let claimed = forger.export(loro::ExportMode::updates(&from)).unwrap();
+    assert_eq!(claims(&mut server, &claimed), claim(ADA));
+    // The refused update leaves nothing behind.
+    type_at(room.client(1), 0, 0, "open ");
+    let update = sent(&mut room, 1);
+    assert_eq!(claims(&mut server, &update), "[]");
+}
+
+#[test]
+fn an_agent_signs_what_is_new_in_its_file_and_keeps_the_rest() {
+    let mut room = room(&["one two"]);
+    let comment = commenting(room.client(0), (0, 3), "Mine");
+    edit(room.client(0), comment);
+    let change = replacing(room.client(0), (3, 3), " more");
+    suggest(room.client(0), change);
+    room.sync();
+    let mut server = server(&room);
+    let version = server.export_version();
+    let file = server.export_docx().unwrap();
+    let mut source = open_source(&file).unwrap();
+    source.set_revision_author(Some("Helper".to_owned()));
+    source.set_own_tracking(true);
+    let paragraph = body_paragraphs(&source)[0];
+    let at = EditRange::caret(typing(&source, paragraph, 0));
+    replace(&mut source, at, "Agent ");
+    let reply = Edit::ReplyToComment {
+        comment: source.comment_threads()[0].comment.id.clone(),
+        text: "Done".to_owned(),
+        date: None,
+    };
+    source.apply(&[reply], None, HistoryMode::New).unwrap();
+    let file = source.write_package(&file, &Limits::default()).unwrap();
+    let mut writer = CollabDoc::load(&server.export_snapshot().unwrap()).unwrap();
+    let batch = writer.merge_agent_docx(&version, &file, &agent()).unwrap();
+    let found = claims(&mut server, &batch.change.update);
+    let own = r#"{"user_id":"owner","connector_id":"connector","verified":true}"#;
+    assert_eq!(found, format!("[{own},{own}]"));
+    room.deliver(0, std::slice::from_ref(&batch.change.update));
+    room.deliver(1, std::slice::from_ref(&batch.change.update));
+    room.check();
+    let threads = room.clients[0].source().comment_threads();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].replies[0].author, "Helper");
+}

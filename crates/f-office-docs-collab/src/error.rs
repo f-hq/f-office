@@ -19,11 +19,9 @@ pub enum CollabError {
     Malformed,
     /// The shared document holds a form that this version does not read.
     Schema(i64),
-    /// The source tracks its changes, or the person's own edits are to be tracked, as in
-    /// Suggesting mode, which the shared document does not take yet.
-    TrackedChanges,
     /// A commit changed what the shared document does not hold, such as a part other than the
-    /// main part and its relationships.
+    /// main part, its relationships and its comments, or a tracked change or a comment that a
+    /// shared document of the first form does not hold.
     NotShared,
     /// The edit engine's document differs from the shared document where the bridge found them
     /// the same, so that the copy must read the shared document again.
@@ -42,9 +40,6 @@ impl fmt::Display for CollabError {
                     f,
                     "the shared document has the form {version}, which this version does not read"
                 )
-            }
-            Self::TrackedChanges => {
-                f.write_str("a shared document does not take tracked changes yet")
             }
             Self::NotShared => f.write_str("the change is not one that the shared document holds"),
             Self::Diverged => {
@@ -81,7 +76,6 @@ impl From<CollabError> for EditRefusal {
     fn from(error: CollabError) -> Self {
         match error {
             CollabError::Engine(refusal) => refusal,
-            CollabError::TrackedChanges => Self::SharedSuggestion,
             CollabError::NotShared => Self::NotShareable,
             CollabError::Crdt(_)
             | CollabError::File(_)
@@ -103,7 +97,6 @@ mod tests {
             CollabError::File("full".to_owned()),
             CollabError::Malformed,
             CollabError::Schema(9),
-            CollabError::TrackedChanges,
             CollabError::NotShared,
             CollabError::Diverged,
         ];
@@ -119,11 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn a_suggestion_in_a_shared_document_and_the_engine_s_own_refusal_keep_their_words() {
-        assert_eq!(
-            EditRefusal::from(CollabError::TrackedChanges).user_message(),
-            "Suggestions are not available in shared documents yet."
-        );
+    fn the_engine_s_own_refusal_keeps_its_words() {
         let own = EditRefusal::Refused(Refusal::Locked);
         assert_eq!(EditRefusal::from(CollabError::Engine(own.clone())), own);
     }

@@ -155,6 +155,10 @@ impl SourceHost for LayoutHost {
         self.engine.set_revision_author(author);
     }
 
+    fn set_revision_date(&mut self, date: Option<String>) {
+        self.engine.set_revision_date(date);
+    }
+
     fn set_own_tracking(&mut self, on: bool) {
         self.engine.set_own_tracking(on);
     }

@@ -3,19 +3,20 @@
 
 mod cases;
 mod random;
+mod review;
 
 use std::fmt::Write as _;
 
 use f_office::transaction::{
     Affinity, Block, Commit, Edit, EditPosition, EditRange, HistoryMode, NewTable, NodeKey,
-    PropertyElement, Refusal, RunProperty, SourceDocument,
+    PropertyElement, Refusal, RunProperty, SourceDocument, ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
 
 use crate::content::paragraph_of;
 use crate::doc::open_source;
-use crate::{CollabDoc, CollabError, CollabHost};
+use crate::{Attribution, CollabDoc, CollabError, CollabHost};
 
 /// A copy of the document in a room.
 pub(super) type Client = CollabHost<SourceDocument>;
@@ -312,12 +313,47 @@ pub(super) fn join(snapshot: &[u8], actor: u64) -> Client {
     client
 }
 
-/// What the body of `source` holds, written out without its nodes, so that two sources of one
-/// content give one text.
+/// The attribution of the agent of the tests.
+pub(super) fn agent() -> Attribution {
+    Attribution::agent("owner", "connector")
+}
+
+/// What the body of `source` and its comments hold, written out without its nodes and its
+/// comments' IDs, so that two sources of one content give one text.
 pub(super) fn dump(source: &SourceDocument) -> String {
     let mut out = String::new();
     dump_blocks(source, &source.body_blocks(), 0, &mut out);
+    out.push_str(&dump_comments(source));
     out
+}
+
+/// The comment threads of `source` whose text the body holds, in one order.
+pub(super) fn dump_comments(source: &SourceDocument) -> String {
+    let place = |at: EditPosition| {
+        let text = source.text(at.paragraph).unwrap();
+        (text.text().to_owned(), at.offset)
+    };
+    let said = |comment: &ThreadComment| {
+        format!("{} {:?} {:?}", comment.author, comment.date, comment.text)
+    };
+    let mut threads: Vec<String> = source
+        .comment_threads()
+        .iter()
+        .filter_map(|thread| {
+            let range = thread.range?;
+            let mut replies: Vec<String> = thread.replies.iter().map(said).collect();
+            replies.sort();
+            Some(format!(
+                "comment {} {replies:?} {} {:?} {:?}\n",
+                said(&thread.comment),
+                thread.resolved,
+                place(range.start),
+                place(range.end)
+            ))
+        })
+        .collect();
+    threads.sort();
+    threads.concat()
 }
 
 /// Writes the blocks `blocks` of `source` into `out`, indented by `depth`.
@@ -326,7 +362,7 @@ fn dump_blocks(source: &SourceDocument, blocks: &[Block], depth: usize, out: &mu
     for block in blocks {
         match *block {
             Block::Paragraph(node) => {
-                let paragraph = paragraph_of(&source.paragraph_elements(node).unwrap());
+                let paragraph = paragraph_of(&source.paragraph_elements(node).unwrap(), false);
                 writeln!(out, "{indent}p {:?}", paragraph.properties).unwrap();
                 for run in &paragraph.runs {
                     let text: String = run.chars.iter().collect();
@@ -456,37 +492,6 @@ fn a_copy_joins_from_an_update_of_the_whole_document() {
 }
 
 #[test]
-fn a_copy_refuses_its_own_edits_while_they_are_to_be_tracked() {
-    let docx = document(&["one"], None);
-    let mut room = Room::new(&docx, &[1, 2]);
-    let suggesting = room.client(0);
-    SourceHost::set_own_tracking(suggesting, true);
-    let edit = Edit::ReplaceText {
-        range: range(suggesting, (0, 3), (0, 3)),
-        text: " a".to_owned(),
-    };
-    let refused = SourceHost::apply(suggesting, &[edit], None, HistoryMode::New);
-    assert!(matches!(refused, Err(CollabError::TrackedChanges)));
-    type_at(room.client(1), 0, 0, "zero ");
-    room.sync();
-    room.check();
-    let source = room.clients[0].source();
-    assert_eq!(
-        (
-            texts(source),
-            source.own_tracking(),
-            source.tracked_changes().len()
-        ),
-        (vec!["zero one".to_owned()], false, 0),
-        "the other copy's edit comes in untracked"
-    );
-    SourceHost::set_own_tracking(room.client(0), false);
-    type_at(room.client(0), 0, 8, " a");
-    room.sync();
-    room.check();
-}
-
-#[test]
 fn an_update_waits_for_the_composition_of_an_input_method() {
     let docx = document(&["one two"], None);
     let mut room = Room::new(&docx, &[1, 2]);
@@ -571,6 +576,10 @@ impl SourceHost for Refusing {
 
     fn set_revision_author(&mut self, author: Option<String>) {
         SourceHost::set_revision_author(&mut self.source, author);
+    }
+
+    fn set_revision_date(&mut self, date: Option<String>) {
+        SourceHost::set_revision_date(&mut self.source, date);
     }
 
     fn set_own_tracking(&mut self, on: bool) {
@@ -688,7 +697,7 @@ fn agent_batch_calls_refuse_once_the_source_no_longer_follows() {
     let mut copy = join_refusing(&snapshot, 2);
     let version = copy.doc().export_version();
     let edited = copy.doc().export_docx().unwrap();
-    let (batch, _) = copy.merge_agent_docx(&version, &edited).unwrap();
+    let (batch, _) = copy.merge_agent_docx(&version, &edited, &agent()).unwrap();
     let _ = copy.take_update().unwrap();
 
     // Diverge the copy so its source stays behind the shared document.
@@ -700,7 +709,8 @@ fn agent_batch_calls_refuse_once_the_source_no_longer_follows() {
 
     let doc_version_before = copy.doc().export_version();
     assert_eq!(
-        copy.merge_agent_docx(&version, &edited).unwrap_err(),
+        copy.merge_agent_docx(&version, &edited, &agent())
+            .unwrap_err(),
         refused
     );
     assert_eq!(copy.undo_agent_batch(&batch.id).unwrap_err(), refused);

@@ -13,19 +13,30 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use f_office::transaction::SourceDocument;
-use f_office::{Limits, Options, PreparedDocument};
+use f_office::{Limits, MarkupMode, Options, PreparedDocument};
 use loro::{
     CommitOptions, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue, Subscription,
     ValueOrContainer, VersionVector,
 };
 
 use crate::CollabError;
+use crate::attributions::Claims;
 use crate::bridge::{Bridge, ENGINE_ORIGIN};
+use crate::comments::Comments;
 use crate::delta::{CollabDelta, deltas_of};
+use crate::stamp::{Attribution, Pen};
 use crate::store::{META, configure};
 
-/// The form of the shared document that this version writes and reads.
-const SCHEMA: i64 = 1;
+/// The form of the shared document that this version writes: with the tracked changes and the
+/// comments of the document.
+const SCHEMA: i64 = 2;
+/// The first form, which this version reads too: without tracked changes and comments. A shared
+/// document of it takes the form [`SCHEMA`] with its first tracked change or comment.
+const FIRST_SCHEMA: i64 = 1;
+/// The key that names a shared document that began in the first form.
+const RAISED_KEY: &str = "raised";
+/// The origin of the commit that raises the form, which no undo takes back.
+pub(crate) const FORM_ORIGIN: &str = "f-office/form";
 /// The key of the form in the map of the document's own values.
 const SCHEMA_KEY: &str = "schema";
 /// The key of the bytes of the first version.
@@ -84,6 +95,8 @@ pub struct CollabDoc {
     next_id: u64,
     /// The operations that this copy has handed to the room or taken from it, by actor.
     handed: VersionVector,
+    /// What the updates that the room is to check claim ([`Self::update_attributions`]).
+    claims: Option<Claims>,
 }
 
 impl std::fmt::Debug for CollabDoc {
@@ -97,12 +110,13 @@ impl std::fmt::Debug for CollabDoc {
 
 impl CollabDoc {
     /// The shared document of the DOCX file `docx`, as its first version, with a new actor of
-    /// its own for the edits after it.
+    /// its own for the edits after it. Its tracked changes and its comments come in with the
+    /// names and the dates that the file gives them, as no account's
+    /// ([`Attribution::unverified`]).
     ///
     /// # Errors
     ///
-    /// Returns [`CollabError::File`] for a file that the engine does not read,
-    /// [`CollabError::TrackedChanges`] for a document that tracks its changes, and the CRDT's
+    /// Returns [`CollabError::File`] for a file that the engine does not read, and the CRDT's
     /// errors.
     pub fn from_docx(docx: &[u8]) -> Result<Self, CollabError> {
         let source = open_source(docx)?;
@@ -134,7 +148,7 @@ impl CollabDoc {
         else {
             return Err(CollabError::Malformed);
         };
-        if schema != SCHEMA {
+        if !matches!(schema, FIRST_SCHEMA | SCHEMA) {
             return Err(CollabError::Schema(schema));
         }
         Ok(Self::around(doc))
@@ -145,7 +159,7 @@ impl CollabDoc {
         let deltas = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&deltas);
         let events = doc.subscribe_root(Arc::new(move |event| {
-            if event.origin == ENGINE_ORIGIN {
+            if matches!(event.origin, ENGINE_ORIGIN | FORM_ORIGIN) {
                 return;
             }
             let mut deltas = sink.lock().unwrap_or_else(PoisonError::into_inner);
@@ -160,6 +174,7 @@ impl CollabDoc {
             _events: events,
             next_id: 0,
             handed,
+            claims: None,
         }
     }
 
@@ -272,12 +287,95 @@ impl CollabDoc {
     /// [`CollabError::Diverged`] when the first version does not lead to the current one.
     pub fn export_docx(&self) -> Result<Vec<u8>, CollabError> {
         let base = self.base_docx()?;
-        let mut source = open_source(&base)?;
-        let mut bridge = base_bridge(&source, &base)?;
-        bridge.apply(&self.doc, &[CollabDelta::Document], &mut source)?;
+        let (source, _) = self.current(&self.doc, &base)?;
         source
             .write_package(&base, &Limits::default())
             .map_err(|error| CollabError::File(error.to_string()))
+    }
+
+    /// The source of the version that `doc`, this document or a fork of it, holds, made from
+    /// the first version `base`, and its bridge.
+    fn current(&self, doc: &LoroDoc, base: &[u8]) -> Result<(SourceDocument, Bridge), CollabError> {
+        let mut source = open_source(base)?;
+        let mut bridge = self.bridge(&source, base)?;
+        if bridge.plain {
+            // The tracked changes of the first version, which the shared document does not
+            // hold, stay in the file as they are.
+            source = open_in(base, MarkupMode::NoMarkup)?;
+            bridge = base_bridge(&source, base)?.0;
+            bridge.plain = true;
+        }
+        bridge.apply(doc, &[CollabDelta::Document], &mut source)?;
+        Ok((source, bridge))
+    }
+
+    /// The bridge of the source `source` of the first version `base` and this document.
+    pub(crate) fn bridge(
+        &self,
+        source: &SourceDocument,
+        base: &[u8],
+    ) -> Result<Bridge, CollabError> {
+        let (mut bridge, revised) = base_bridge(source, base)?;
+        if self.schema() == Some(FIRST_SCHEMA) || self.is_raised() {
+            bridge.plain = revised;
+            bridge.comments.leave_out(source);
+        }
+        Ok(bridge)
+    }
+
+    /// The form of the shared document.
+    fn schema(&self) -> Option<i64> {
+        match self.doc.get_map(META).get(SCHEMA_KEY) {
+            Some(ValueOrContainer::Value(LoroValue::I64(schema))) => Some(schema),
+            _ => None,
+        }
+    }
+
+    /// Whether the shared document began in the first form and took the next one.
+    fn is_raised(&self) -> bool {
+        self.doc.get_map(META).get(RAISED_KEY).is_some()
+    }
+
+    /// Raises a shared document of the first form to the form of this version, as a tracked
+    /// change or a comment needs it, so that a version that reads only the first form opens it
+    /// no more. No undo takes the form back.
+    pub(crate) fn raise_schema(&self) -> Result<(), CollabError> {
+        if self.schema() != Some(FIRST_SCHEMA) {
+            return Ok(());
+        }
+        let meta = self.doc.get_map(META);
+        meta.insert(SCHEMA_KEY, SCHEMA)?;
+        meta.insert(RAISED_KEY, true)?;
+        self.doc
+            .commit_with(CommitOptions::new().origin(FORM_ORIGIN));
+        Ok(())
+    }
+
+    /// Whom each tracked change, comment and reply that the update `update` adds, or whose
+    /// attribution it changes, names as its author, as a JSON array of objects with the keys
+    /// `user_id`, `connector_id` and `verified`, for a room that takes an update only from the
+    /// one that it names. One that this document held before, such as one that the undo of an
+    /// acceptance brings back or that comes a second time, is left out, unless it now stands on
+    /// other text. This document stays as it is. `None` when the update needs operations that
+    /// this document lacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] for bytes that are no update.
+    pub fn update_attributions(&mut self, update: &[u8]) -> Result<Option<String>, CollabError> {
+        // The claims are read on a copy, and one that a failure left half done is dropped.
+        let mut claims = match self.claims.take() {
+            Some(claims) => claims,
+            None => Claims::of(&self.doc)?,
+        };
+        claims.follow(&self.doc)?;
+        let Some(found) = claims.read(&self.doc, update)? else {
+            return Ok(None);
+        };
+        self.claims = Some(claims);
+        serde_json::to_string(&found)
+            .map(Some)
+            .map_err(|error| CollabError::Crdt(error.to_string()))
     }
 
     /// The actor of this copy's operations.
@@ -306,7 +404,8 @@ impl CollabDoc {
 
     /// Writes the DOCX file `docx`, which an agent made from the document as it was at the
     /// version `version`, as the agent's change: each character that the agent changed from
-    /// that version, so that what others wrote since stays where it is.
+    /// that version, so that what others wrote since stays where it is. The tracked changes and
+    /// the comments that are new in the file are those of `agent`.
     ///
     /// # Errors
     ///
@@ -316,20 +415,35 @@ impl CollabDoc {
         &mut self,
         version: &[u8],
         docx: &[u8],
+        agent: &Attribution,
     ) -> Result<AgentBatch, CollabError> {
         let read = Frontiers::decode(version).map_err(|_| CollabError::Malformed)?;
         let fork = self.doc.fork_at(&read)?;
         configure(&fork);
         let source = open_source(docx)?;
         let actor = fork.peer_id();
-        let mut counter = 0u64;
-        let mut ids = || {
-            let id = format!("{actor:x}.{counter}");
-            counter += 1;
-            id
+        let base = self.base_docx()?;
+        let known = self.bridge(&open_source(&base)?, &base)?;
+        if known.plain && is_revised(&source, docx)? {
+            return Err(CollabError::NotShared);
+        }
+        let comments = if known.plain || !has_comments(&fork, &source) {
+            Comments::default()
+        } else {
+            self.current(&fork, &base)?
+                .1
+                .comments
+                .kept_in(&fork, &source)
         };
-        Bridge::rewrite(&fork, &source, &mut ids)?;
+        let mut next = 0;
+        let mut pen = Pen::new(actor, &mut next, None, agent.clone());
+        pen.learn(&fork);
+        Bridge::rewrite(&fork, &source, comments, &mut pen)?;
+        let signed = pen.signed();
         fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+        if signed {
+            self.raise_schema()?;
+        }
         let before = self.doc.oplog_vv();
         let update = fork.export(ExportMode::updates(&before))?;
         self.doc
@@ -390,17 +504,16 @@ impl CollabDoc {
         std::mem::take(&mut *self.deltas.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The Loro document and the source of the IDs of this copy's new paragraph marks, tables,
-    /// rows and columns: its actor and a count.
-    pub(crate) fn with_ids(&mut self) -> (&LoroDoc, impl FnMut() -> String + '_) {
+    /// The Loro document and the pen of this copy's own changes, which signs as `attribution`
+    /// with the name `author`.
+    pub(crate) fn with_pen(
+        &mut self,
+        author: Option<String>,
+        attribution: Attribution,
+    ) -> (&LoroDoc, Pen<'_>) {
         let actor = self.doc.peer_id();
-        let next = &mut self.next_id;
-        let ids = move || {
-            let id = format!("{actor:x}.{next}");
-            *next += 1;
-            id
-        };
-        (&self.doc, ids)
+        let pen = Pen::new(actor, &mut self.next_id, author, attribution);
+        (&self.doc, pen)
     }
 
     /// Commits what this copy wrote of the engine's changes.
@@ -410,43 +523,62 @@ impl CollabDoc {
     }
 }
 
-/// The edit engine's source of the DOCX file `docx`.
+/// The edit engine's source of the DOCX file `docx`, whose deleted text is part of its text, as
+/// the shared document holds it.
 ///
 /// # Errors
 ///
-/// Returns [`CollabError::File`] for a file that the engine does not read, and
-/// [`CollabError::TrackedChanges`] for a document that tracks its changes.
+/// Returns [`CollabError::File`] for a file that the engine does not read.
 pub(crate) fn open_source(docx: &[u8]) -> Result<SourceDocument, CollabError> {
-    let source = PreparedDocument::open(docx, &Options::default())
+    open_in(docx, MarkupMode::InlineMarkup)
+}
+
+/// The edit engine's source of the DOCX file `docx`, whose text is read in the markup mode
+/// `mode`.
+fn open_in(docx: &[u8], mode: MarkupMode) -> Result<SourceDocument, CollabError> {
+    let mut options = Options::default();
+    options.markup_mode = mode;
+    PreparedDocument::open(docx, &options)
         .and_then(|prepared| prepared.source_document())
-        .map_err(|error| CollabError::File(error.to_string()))?;
-    if source.tracks_revisions() {
-        return Err(CollabError::TrackedChanges);
-    }
-    Ok(source)
+        .map_err(|error| CollabError::File(error.to_string()))
+}
+
+/// Whether the shared document `doc` or the file of `source` holds comments.
+fn has_comments(doc: &LoroDoc, source: &SourceDocument) -> bool {
+    !doc.get_map(crate::store::COMMENTS).is_empty() || !source.comment_threads().is_empty()
+}
+
+/// Whether the source `source` of the file `docx` holds tracked changes.
+fn is_revised(source: &SourceDocument, docx: &[u8]) -> Result<bool, CollabError> {
+    Ok(base_bridge(source, docx)?.1)
 }
 
 /// Writes the first version, `source` read from `docx`, into the empty document `doc` as the
-/// actor of the first version, and gives the bridge of the two.
-fn write_base(doc: &LoroDoc, source: &SourceDocument, docx: &[u8]) -> Result<Bridge, CollabError> {
+/// actor of the first version, and gives the bridge of the two and whether the first version
+/// holds tracked changes.
+fn write_base(
+    doc: &LoroDoc,
+    source: &SourceDocument,
+    docx: &[u8],
+) -> Result<(Bridge, bool), CollabError> {
     configure(doc);
     doc.set_peer_id(BASE_ACTOR)?;
     let meta = doc.get_map(META);
     meta.insert(SCHEMA_KEY, SCHEMA)?;
     meta.insert(BASE_KEY, LoroValue::Binary(docx.to_vec().into()))?;
-    let mut counter = 0u64;
-    let mut ids = || {
-        let id = format!("{BASE_ACTOR:x}.{counter}");
-        counter += 1;
-        id
-    };
-    let bridge = Bridge::import(doc, source, &mut ids)?;
+    let mut next = 0;
+    let mut pen = Pen::new(BASE_ACTOR, &mut next, None, Attribution::unverified());
+    let mut bridge = Bridge::import(doc, source, &mut pen)?;
+    let revised = pen.signed();
+    // The comments come after the body, so that the body's IDs do not depend on them.
+    bridge.write_comments(doc, source, &mut pen)?;
     doc.commit_with(CommitOptions::new().origin(ENGINE_ORIGIN));
-    Ok(bridge)
+    Ok((bridge, revised))
 }
 
 /// The bridge of the source `source` of the first version `docx` and of every shared document
-/// of it, found by writing the first version into a document of its own.
-pub(crate) fn base_bridge(source: &SourceDocument, docx: &[u8]) -> Result<Bridge, CollabError> {
+/// of it, found by writing the first version into a document of its own, and whether the first
+/// version holds tracked changes.
+fn base_bridge(source: &SourceDocument, docx: &[u8]) -> Result<(Bridge, bool), CollabError> {
     write_base(&LoroDoc::new(), source, docx)
 }

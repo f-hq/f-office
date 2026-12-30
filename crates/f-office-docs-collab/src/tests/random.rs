@@ -1,28 +1,32 @@
 //! Random sessions of several copies: people who type, delete, format, split and join
-//! paragraphs, change tables and undo and redo, an agent whose edits of a file the room's copy
+//! paragraphs, change tables, suggest changes, accept and reject them, comment, reply, resolve
+//! and undo and redo, an agent whose edits of a file the room's copy
 //! merges, and updates that arrive late, twice, out of order or never, and copies that go
 //! offline and join again by their state vectors. At each checkpoint every copy holds the same
-//! document, and its file opens again as that document.
+//! document, and its file opens again as that document. The room reads each update before it
+//! takes it, and finds that it names no one but its sender.
 
 use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
     Affinity, Block, Edit, EditPosition, EditRange, HistoryMode, NodeKey, ParagraphProperty,
-    RunProperty, SourceDocument,
+    RunProperty, SourceDocument, ThreadComment,
 };
 use f_office::{Alignment, Limits};
 use f_office_docs::editor::SourceHost;
 
-use super::{Room, document, tables};
+use super::{Room, agent, document, tables};
 use crate::doc::open_source;
-use crate::{BatchId, CollabError};
+use crate::{Attribution, BatchId, CollabDoc, CollabError};
 
 /// The copies of a session: the room's copy, which merges the agent's edits, a browser and a
 /// desktop.
 const COPIES: usize = 3;
 /// The sessions, each from its own seed.
-const SESSIONS: u64 = 24;
+const SESSIONS: u64 = 48;
+/// The parts of the sessions, each a test of its own.
+const PARTS: u64 = 4;
 /// The steps of a session.
 const STEPS: usize = 90;
 /// The steps between two checkpoints.
@@ -214,6 +218,39 @@ fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     })
 }
 
+/// A random edit of the review of `source`: a new comment, a reply, a resolution or a removal of
+/// one, or an acceptance or a rejection of tracked changes.
+fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+    let threads = source.comment_threads();
+    let on = threads.get(seeded.below(threads.len().max(1)));
+    let comment = |comment: &ThreadComment| comment.id.clone();
+    Some(match seeded.below(8) {
+        0..=1 => Edit::AddComment {
+            range: span(seeded, source),
+            text: words(seeded),
+            date: Some(format!("2026-12-30T10:00:0{}Z", seeded.below(10))),
+        },
+        2 => Edit::ReplyToComment {
+            comment: comment(&on?.comment),
+            text: words(seeded),
+            date: None,
+        },
+        3 => Edit::ResolveComment {
+            comment: comment(&on?.comment),
+            resolved: !on?.resolved,
+        },
+        4 => Edit::DeleteComment {
+            comment: comment(on?.replies.first().unwrap_or(&on?.comment)),
+        },
+        5..=6 => Edit::AcceptRevisions {
+            range: span(seeded, source),
+        },
+        _ => Edit::RejectRevisions {
+            range: span(seeded, source),
+        },
+    })
+}
+
 /// An update on its way from one copy to another.
 struct Frame {
     to: usize,
@@ -234,6 +271,20 @@ struct Session {
     offline: [bool; COPIES],
     agent: Option<AgentJob>,
     batches: Vec<BatchId>,
+    /// The room's own copy, which reads whom each update names before it takes it.
+    server: CollabDoc,
+}
+
+/// The name of the person of each copy: two people of one name are two.
+const NAMES: [&str; COPIES] = ["Ada", "Bo", "Ada"];
+
+/// Whom copy `copy` signs as: two accounts and a guest.
+fn signer(copy: usize) -> Attribution {
+    match copy {
+        0 => Attribution::user("account-0"),
+        1 => Attribution::unverified(),
+        _ => Attribution::user("account-2"),
+    }
 }
 
 impl Session {
@@ -242,9 +293,17 @@ impl Session {
             &["first paragraph", "", "third one", "the last"],
             Some((2, 2)),
         );
+        let mut room = Room::new(&docx, &[0x11, 0x22, 0x33]);
+        for (copy, client) in room.clients.iter_mut().enumerate() {
+            SourceHost::set_revision_author(client, Some(NAMES[copy].to_owned()));
+            client.set_attribution(signer(copy));
+            client.set_clock(|| Some("2026-12-30T10:00:00Z".to_owned()));
+        }
+        let server = CollabDoc::load(&room.clients[0].doc().export_snapshot().unwrap()).unwrap();
         Self {
             seeded: Seeded(seed),
-            room: Room::new(&docx, &[0x11, 0x22, 0x33]),
+            room,
+            server,
             frames: VecDeque::new(),
             offline: [false; COPIES],
             agent: None,
@@ -255,6 +314,7 @@ impl Session {
     /// Puts the new updates of copy `from` on their way to the other copies.
     fn send(&mut self, from: usize) {
         for update in self.room.take(from) {
+            self.check_claims(from, &update);
             for to in (0..COPIES).filter(|&to| to != from) {
                 self.frames.push_back(Frame {
                     to,
@@ -264,10 +324,26 @@ impl Session {
         }
     }
 
+    /// Checks that the update `update` of copy `from` names no one but the person of the copy,
+    /// or the agent whose edits the copy merges, and gives it to the room's copy.
+    fn check_claims(&mut self, from: usize, update: &[u8]) {
+        let claims = self.server.update_attributions(update).unwrap().unwrap();
+        let claims: Vec<Attribution> = serde_json::from_str(&claims).unwrap();
+        for claim in claims {
+            assert!(
+                claim == signer(from) || (from == 0 && claim == agent()),
+                "copy {from} names {claim:?}"
+            );
+        }
+        self.server.apply_update(update).unwrap();
+    }
+
     /// One random step.
     fn step(&mut self) {
         let copy = self.seeded.below(COPIES);
-        match self.seeded.below(20) {
+        let what = self.seeded.below(20);
+        eprintln!("STEP copy {copy} what {what}");
+        match what {
             0..=8 => self.edit(copy),
             9..=13 => self.deliver(),
             14 => {
@@ -294,9 +370,16 @@ impl Session {
     /// A random edit of copy `copy`.
     fn edit(&mut self, copy: usize) {
         let client = self.room.client(copy);
-        let Some(edit) = random_edit(&mut self.seeded, client.source()) else {
+        let edit = if self.seeded.chance(30) {
+            review_edit(&mut self.seeded, client.source())
+        } else {
+            random_edit(&mut self.seeded, client.source())
+        };
+        let Some(edit) = edit else {
             return;
         };
+        eprintln!("EDIT {edit:?}");
+        SourceHost::set_own_tracking(client, self.seeded.chance(40));
         match SourceHost::apply(client, &[edit], None, HistoryMode::New) {
             Ok(_) | Err(CollabError::Engine(_)) => {}
             Err(error) => panic!("the edit failed: {error:?}"),
@@ -338,7 +421,7 @@ impl Session {
             let (batch, _) = self
                 .room
                 .client(0)
-                .merge_agent_docx(&job.version, &job.file)
+                .merge_agent_docx(&job.version, &job.file, &agent())
                 .unwrap();
             self.batches.push(batch.id);
             return;
@@ -347,6 +430,8 @@ impl Session {
         let version = doc.export_version();
         let file = doc.export_docx().unwrap();
         let mut source = open_source(&file).unwrap();
+        source.set_revision_author(Some("Helper".to_owned()));
+        source.set_own_tracking(self.seeded.chance(50));
         for _ in 0..=self.seeded.below(4) {
             if let Some(edit) = random_edit(&mut self.seeded, &source) {
                 let _ = source.apply(&[edit], None, HistoryMode::New);
@@ -398,23 +483,45 @@ fn keep_checkpoint(seed: u64, step: usize, docx: &[u8]) {
     }
 }
 
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy() {
-    for seed in 0..SESSIONS {
-        let run = std::panic::catch_unwind(|| {
-            let mut session = Session::new(0xC011_AB00 + seed);
-            for step in 1..=STEPS {
-                session.step();
-                if step % CHECKPOINT == 0 {
-                    session.checkpoint();
-                    keep_checkpoint(
-                        seed,
-                        step,
-                        &session.room.clients[0].doc().export_docx().unwrap(),
-                    );
-                }
-            }
-        });
-        assert!(run.is_ok(), "the random session of seed {seed} failed");
+/// Runs the session of seed `seed` and checks each of its checkpoints.
+fn run(seed: u64) {
+    let mut session = Session::new(0xC011_AB00 + seed);
+    for step in 1..=STEPS {
+        session.step();
+        if step % CHECKPOINT == 0 {
+            session.checkpoint();
+            let docx = session.room.clients[0].doc().export_docx().unwrap();
+            keep_checkpoint(seed, step, &docx);
+        }
     }
+}
+
+/// Runs every session whose seed leaves `part` over by [`PARTS`]: the parts run at the same
+/// time.
+fn run_part(part: u64) {
+    let failed: Vec<u64> = (part..SESSIONS)
+        .step_by(usize::try_from(PARTS).unwrap())
+        .filter(|&seed| std::panic::catch_unwind(|| run(seed)).is_err())
+        .collect();
+    assert_eq!(failed, [0; 0], "the seeds of the sessions that failed");
+}
+
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy_part_1() {
+    run_part(0);
+}
+
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy_part_2() {
+    run_part(1);
+}
+
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy_part_3() {
+    run_part(2);
+}
+
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy_part_4() {
+    run_part(3);
 }

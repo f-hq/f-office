@@ -3,7 +3,7 @@
 //! as [`crate::JsRenderer`], so that the room on the server and a page load the CRDT of a
 //! document, exchange its updates and write its checkpoints without a second module.
 
-use f_office_docs_collab::{AgentBatch, BatchId, CollabDoc};
+use f_office_docs_collab::{AgentBatch, Attribution, BatchId, CollabDoc};
 use wasm_bindgen::prelude::*;
 
 use crate::docs_bindings::js;
@@ -18,6 +18,15 @@ fn loaded(state: &[u8], base: &[u8]) -> Result<CollabDoc, String> {
     Ok(doc)
 }
 
+/// Whom the changes of the account `user_id` through the connector `connector_id` name.
+fn signer(user_id: Option<String>, connector_id: Option<String>) -> Attribution {
+    match (user_id, connector_id) {
+        (Some(user), Some(connector)) => Attribution::agent(user, connector),
+        (Some(user), None) => Attribution::user(user),
+        (None, _) => Attribution::unverified(),
+    }
+}
+
 /// The shared document of one document for JavaScript, as [`CollabDoc`] says.
 #[wasm_bindgen(js_name = SharedDocument)]
 #[derive(Debug)]
@@ -30,8 +39,7 @@ impl JsSharedDocument {
     ///
     /// # Errors
     ///
-    /// Throws for a file that the engine does not read, and for a document that tracks its
-    /// changes.
+    /// Throws for a file that the engine does not read.
     #[wasm_bindgen(js_name = fromDocx)]
     pub fn from_docx(docx: &[u8]) -> Result<Self, JsError> {
         CollabDoc::from_docx(docx).map(Self).map_err(js)
@@ -98,6 +106,19 @@ impl JsSharedDocument {
         Ok(self.0.export_version() != before)
     }
 
+    /// Whom each tracked change, comment and reply that the update `update` adds, or whose
+    /// attribution it changes, names as its author ([`CollabDoc::update_attributions`]): a JSON
+    /// array of objects with the keys `user_id`, `connector_id` and `verified`, or `undefined`
+    /// when the update needs operations that this copy lacks. This copy stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Throws for bytes that are no update.
+    #[wasm_bindgen(js_name = updateAttributions)]
+    pub fn update_attributions(&mut self, update: &[u8]) -> Result<Option<String>, JsError> {
+        self.0.update_attributions(update).map_err(js)
+    }
+
     /// The stored state of the whole document, which [`Self::load`] takes and a checkpoint
     /// keeps.
     ///
@@ -128,7 +149,9 @@ impl JsSharedDocument {
     }
 
     /// Writes the `.docx` file `docx`, which an agent made from the document as it was at the
-    /// version `version`, as the agent's change ([`CollabDoc::merge_agent_docx`]).
+    /// version `version`, as the agent's change ([`CollabDoc::merge_agent_docx`]). Its new
+    /// tracked changes and comments name the account `owner_user_id` and the connector
+    /// `connector_id`, or no one without an account.
     ///
     /// # Errors
     ///
@@ -139,9 +162,11 @@ impl JsSharedDocument {
         &mut self,
         version: &[u8],
         docx: &[u8],
+        owner_user_id: Option<String>,
+        connector_id: Option<String>,
     ) -> Result<JsAgentBatch, JsError> {
         self.0
-            .merge_agent_docx(version, docx)
+            .merge_agent_docx(version, docx, &signer(owner_user_id, connector_id))
             .map(JsAgentBatch)
             .map_err(js)
     }
@@ -247,7 +272,12 @@ mod tests {
         second.set_actor(2).unwrap();
         let read = first.version();
         let agent = first
-            .merge_agent_docx(&read, &typed(&first.export_docx().unwrap(), "agent"))
+            .merge_agent_docx(
+                &read,
+                &typed(&first.export_docx().unwrap(), "agent"),
+                Some("owner".to_owned()),
+                Some("connector".to_owned()),
+            )
             .unwrap();
         (first, second, agent)
     }
@@ -260,6 +290,10 @@ mod tests {
         assert!(end > start);
         assert!(!second.holds_batch(actor, start, end));
         let missing = first.missing(&second.state_vector()).unwrap();
+        assert_eq!(
+            second.update_attributions(&missing).unwrap().as_deref(),
+            Some("[]")
+        );
         assert!(second.apply(&missing).unwrap());
         assert!(!second.apply(&missing).unwrap());
         assert!(second.holds_batch(actor, start, end));

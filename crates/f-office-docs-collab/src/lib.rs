@@ -3,7 +3,9 @@
 //! and in the room on the server, so that every copy shows the same document once it has seen
 //! the same updates, in whatever order they came.
 
+mod attributions;
 mod bridge;
+mod comments;
 mod content;
 mod delta;
 mod diff;
@@ -11,6 +13,7 @@ mod doc;
 mod engine;
 mod error;
 mod host;
+mod stamp;
 mod store;
 mod table;
 #[cfg(test)]
@@ -20,3 +23,4 @@ pub use delta::CollabDelta;
 pub use doc::{AgentBatch, BatchId, CollabChange, CollabDoc};
 pub use error::CollabError;
 pub use host::CollabHost;
+pub use stamp::Attribution;

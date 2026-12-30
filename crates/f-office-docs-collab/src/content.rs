@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use f_office::LinkTarget;
 use f_office::transaction::{ParagraphElements, PropertyElement, TextSpan};
 
+use crate::stamp::{DELETED, INSERTED, Stamp, revision_value};
+
 /// The keys and values of the marks of one character, or of the properties of a paragraph.
 pub(crate) type Marks = BTreeMap<String, String>;
 
@@ -243,13 +245,29 @@ fn plain_object(markup: &str, ch: char) -> bool {
         .is_some_and(|(prefix, own)| !prefix.contains(' ') && own == local)
 }
 
-/// The marks of the characters of the text span `span`.
-fn span_marks(span: &TextSpan, chars: &[char]) -> Marks {
+/// The value of the property element `element` as the edit engine holds it: its markup, or that
+/// of a tracked change with its author and its date; none for a tracked change that the shared
+/// document does not hold (`plain`).
+pub(crate) fn element_value(element: &PropertyElement, plain: bool) -> Option<String> {
+    match &element.revision {
+        None => Some(element.xml.clone()),
+        Some(_) if plain => None,
+        Some(mark) => Some(revision_value(&Stamp::shown(mark), Some(&element.xml))),
+    }
+}
+
+/// The marks of the characters of the text span `span`, without tracked changes when `plain`.
+fn span_marks(span: &TextSpan, chars: &[char], plain: bool) -> Marks {
     let mut marks: Marks = span
         .run
         .iter()
-        .map(|element| (element.name.clone(), element.xml.clone()))
+        .filter_map(|element| Some((element.name.clone(), element_value(element, plain)?)))
         .collect();
+    for (key, mark) in [(INSERTED, &span.inserted), (DELETED, &span.deleted)] {
+        if let Some(mark) = mark.as_ref().filter(|_| !plain) {
+            marks.insert(key.to_owned(), revision_value(&Stamp::shown(mark), None));
+        }
+    }
     if let Some(link) = &span.link {
         marks.insert(
             LINK.to_owned(),
@@ -265,12 +283,17 @@ fn span_marks(span: &TextSpan, chars: &[char]) -> Marks {
 }
 
 /// The properties of a paragraph as keys: its own by [`PARAGRAPH_KEY`] and its mark's by
-/// [`MARK_KEY`].
-pub(crate) fn property_keys(own: &[PropertyElement], mark: &[PropertyElement]) -> Marks {
+/// [`MARK_KEY`], without tracked changes when `plain`.
+fn property_keys(own: &[PropertyElement], mark: &[PropertyElement], plain: bool) -> Marks {
     let keyed = |prefix: &str, elements: &[PropertyElement]| {
         elements
             .iter()
-            .map(|element| (format!("{prefix}{}", element.name), element.xml.clone()))
+            .filter_map(|element| {
+                Some((
+                    format!("{prefix}{}", element.name),
+                    element_value(element, plain)?,
+                ))
+            })
             .collect::<Vec<_>>()
     };
     keyed(PARAGRAPH_KEY, own)
@@ -279,12 +302,13 @@ pub(crate) fn property_keys(own: &[PropertyElement], mark: &[PropertyElement]) -
         .collect()
 }
 
-/// The paragraph that the elements `elements` of the source give.
-pub(crate) fn paragraph_of(elements: &ParagraphElements) -> Paragraph {
+/// The paragraph that the elements `elements` of the source give, without its tracked changes
+/// when `plain`.
+pub(crate) fn paragraph_of(elements: &ParagraphElements, plain: bool) -> Paragraph {
     let mut paragraph = Paragraph {
         id: None,
         runs: Vec::new(),
-        properties: property_keys(&elements.properties, &elements.mark),
+        properties: property_keys(&elements.properties, &elements.mark, plain),
     };
     let text = elements.text.as_str();
     let mut at = 0;
@@ -297,7 +321,7 @@ pub(crate) fn paragraph_of(elements: &ParagraphElements) -> Paragraph {
         let start = span.range.start.max(at);
         if let Some(piece) = text.get(start..span.range.end) {
             let chars: Vec<char> = piece.chars().collect();
-            let marks = span_marks(span, &chars);
+            let marks = span_marks(span, &chars, plain);
             paragraph.push(chars, marks);
         }
         at = at.max(span.range.end);

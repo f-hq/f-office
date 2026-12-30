@@ -10,8 +10,8 @@ use f_office::{Alignment, Limits};
 use f_office_docs::editor::SourceHost;
 
 use super::{
-    Client, Room, body_paragraphs, chars_before, delete, document, edit, enter, format,
-    position_on, range, tables, texts, type_at, type_each,
+    Client, Room, agent, body_paragraphs, chars_before, delete, document, dump, edit, enter,
+    format, position_on, range, tables, texts, type_at, type_each,
 };
 use crate::content::paragraph_of;
 use crate::doc::open_source;
@@ -60,7 +60,7 @@ fn first_text(room: &Room) -> String {
 fn marks(client: &Client, paragraph: usize, key: &str) -> Vec<Option<String>> {
     let source = client.source();
     let node = body_paragraphs(source)[paragraph];
-    let content = paragraph_of(&source.paragraph_elements(node).unwrap());
+    let content = paragraph_of(&source.paragraph_elements(node).unwrap(), false);
     content
         .char_marks()
         .into_iter()
@@ -94,7 +94,7 @@ fn with_value(marks: &[Option<String>], value: &str) -> Vec<usize> {
 fn properties(client: &Client, paragraph: usize) -> Vec<String> {
     let source = client.source();
     let node = body_paragraphs(source)[paragraph];
-    paragraph_of(&source.paragraph_elements(node).unwrap())
+    paragraph_of(&source.paragraph_elements(node).unwrap(), false)
         .properties
         .into_iter()
         .map(|(key, value)| format!("{key}={value}"))
@@ -751,6 +751,35 @@ fn e4_two_widths_of_one_column_give_one_width() {
     );
 }
 
+/// The edit that removes the row `row` of the first table of `client`.
+fn remove_row(client: &mut Client, row: usize) {
+    let table = tables(client.source())[0];
+    let cell = client.source().table_elements(table).unwrap().rows[row].cells[0].cell;
+    edit(
+        client,
+        Edit::DeleteRows {
+            first: cell,
+            last: cell,
+        },
+    );
+}
+
+#[test]
+fn e5_two_copies_that_remove_each_others_last_row_keep_the_first() {
+    let docx = document(&["before"], Some((2, 2)));
+    concurrent(
+        &docx,
+        |a| remove_row(a, 0),
+        |b| remove_row(b, 1),
+        |room, _| {
+            for client in &room.clients {
+                assert!(dump(client.source()).contains("r0c0"));
+                assert!(!dump(client.source()).contains("r1c0"));
+            }
+        },
+    );
+}
+
 /// Undoes the last step of `client`.
 fn undo(client: &mut Client) {
     SourceHost::undo(client).unwrap();
@@ -836,7 +865,10 @@ fn f4_an_agents_batch_goes_in_one_step_that_the_actor_can_undo() {
     let version = room.clients[1].doc().export_version();
     let file = agent_file(&room.clients[1], 50);
     type_at(room.client(0), 0, 9, " human");
-    let (batch, _) = room.client(1).merge_agent_docx(&version, &file).unwrap();
+    let (batch, _) = room
+        .client(1)
+        .merge_agent_docx(&version, &file, &agent())
+        .unwrap();
     room.sync();
     room.check();
     let with_agent = texts(room.clients[0].source());
@@ -908,7 +940,9 @@ fn an_agents_rewrite_of_a_paragraph_keeps_what_a_person_typed_in_it() {
             .unwrap();
         let file = source.write_package(&file, &Limits::default()).unwrap();
         type_at(room.client(0), 0, 4, "very ");
-        room.client(1).merge_agent_docx(&version, &file).unwrap();
+        room.client(1)
+            .merge_agent_docx(&version, &file, &agent())
+            .unwrap();
         room.sync();
         room.check();
         assert_eq!(first_text(&room), "The very quick red fox");

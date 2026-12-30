@@ -76,6 +76,10 @@ pub trait SourceHost {
     /// ([`SourceDocument::set_revision_author`]).
     fn set_revision_author(&mut self, author: Option<String>);
 
+    /// Sets the date that the tracked changes of the edits record
+    /// ([`SourceDocument::set_revision_date`]).
+    fn set_revision_date(&mut self, date: Option<String>);
+
     /// Turns the tracking of the writer's own edits on or off
     /// ([`SourceDocument::set_own_tracking`]).
     fn set_own_tracking(&mut self, on: bool);
@@ -136,6 +140,10 @@ impl SourceHost for SourceDocument {
 
     fn set_revision_author(&mut self, author: Option<String>) {
         Self::set_revision_author(self, author);
+    }
+
+    fn set_revision_date(&mut self, date: Option<String>) {
+        Self::set_revision_date(self, date);
     }
 
     fn set_own_tracking(&mut self, on: bool) {

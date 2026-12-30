@@ -5,17 +5,15 @@
 //! person wrote.
 
 use f_office::MarkupMode;
-use f_office::transaction::{
-    Affinity, Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument,
-};
+use f_office::transaction::{Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
 use f_office_docs::editor::SourceHost;
-use loro::cursor::{Cursor, Side};
 use loro::{LoroDoc, UndoManager};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
 use crate::delta::CollabDelta;
-use crate::doc::{AgentBatch, BatchId, CollabDoc, base_bridge};
+use crate::doc::{AgentBatch, BatchId, CollabDoc, FORM_ORIGIN};
+use crate::stamp::{Attribution, public_name};
 
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
 const SKIPPED_STEPS: usize = 64;
@@ -33,6 +31,10 @@ impl<H: SourceHost> EngineHost for Engine<'_, H> {
             .apply(edits, None, HistoryMode::Outside)
             .map_err(|failure| CollabError::Engine(failure.into()))
     }
+
+    fn set_author(&mut self, author: Option<String>) {
+        self.0.set_revision_author(author);
+    }
 }
 
 /// The owner of the editor's source in a live room (**Room client**).
@@ -47,11 +49,13 @@ pub struct CollabHost<H> {
     /// The updates of other copies that came while the source showed a composition, in their
     /// order.
     held: Vec<Vec<u8>>,
-    /// Whether the person's own edits are to be tracked, as in Suggesting mode, which the
-    /// shared document does not hold yet. The source host's own tracking stays off, so that the
-    /// edits of other copies stay untracked, and each edit of the person is refused while it
-    /// is on.
+    /// Whether the person's own edits are tracked, as in Suggesting mode. The source host's own
+    /// tracking is on only while an edit of the person runs.
     tracking: bool,
+    /// Who the person is, for the tracked changes and the comments that they make.
+    attribution: Attribution,
+    /// What gives the time of a tracked change.
+    clock: Option<fn() -> Option<String>>,
     /// Why the source stopped following the shared document, after which the copy must join the
     /// room again ([`Self::failure`]).
     failure: Option<CollabError>,
@@ -78,10 +82,11 @@ impl<H: SourceHost> CollabHost<H> {
     pub fn join(mut host: H, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
         host.set_own_tracking(false);
         let base = doc.base_docx()?;
-        let mut bridge = base_bridge(host.source(), &base)?;
+        let mut bridge = doc.bridge(host.source(), &base)?;
         let commits = bridge.apply(doc.loro(), &[CollabDelta::Document], &mut Engine(&mut host))?;
         let mut undo = UndoManager::new(doc.loro());
         undo.set_merge_interval(0);
+        undo.add_exclude_origin_prefix(FORM_ORIGIN);
         let client = Self {
             host,
             doc,
@@ -90,6 +95,8 @@ impl<H: SourceHost> CollabHost<H> {
             composing: false,
             held: Vec::new(),
             tracking: false,
+            attribution: Attribution::unverified(),
+            clock: None,
             failure: None,
         };
         Ok((client, joined(commits)))
@@ -126,6 +133,19 @@ impl<H: SourceHost> CollabHost<H> {
                 self.keep_failure(error.clone());
             }
         })
+    }
+
+    /// Sets who the person is: the tracked changes and the comments that they make from now on
+    /// name the account of `attribution`, which the room checks. A person without an account
+    /// is unverified, as every copy is until this is set.
+    pub fn set_attribution(&mut self, attribution: Attribution) {
+        self.attribution = attribution;
+    }
+
+    /// Sets what gives the time now, as `w:date` holds it, such as `2026-12-25T10:11:12Z`: the
+    /// date of the person's tracked changes, which have none without it.
+    pub fn set_clock(&mut self, clock: fn() -> Option<String>) {
+        self.clock = Some(clock);
     }
 
     /// The source host.
@@ -214,8 +234,9 @@ impl<H: SourceHost> CollabHost<H> {
 
     /// Writes the DOCX file `docx`, which an agent made from the document as it was at the
     /// version `version`, as the agent's change ([`CollabDoc::merge_agent_docx`]), makes the
-    /// source hold it, and hands its update over with this copy's own operations ([`Self::take_update`]). The change is no step
-    /// of this copy's history: the agent's batch has an undo of its own.
+    /// source hold it, and hands its update over with this copy's own operations
+    /// ([`Self::take_update`]). The change is no step of this copy's history: the agent's batch
+    /// has an undo of its own.
     ///
     /// # Errors
     ///
@@ -224,9 +245,10 @@ impl<H: SourceHost> CollabHost<H> {
         &mut self,
         version: &[u8],
         docx: &[u8],
+        agent: &Attribution,
     ) -> Result<(AgentBatch, Option<Commit>), CollabError> {
         self.check_follows()?;
-        let batch = self.doc.merge_agent_docx(version, docx)?;
+        let batch = self.doc.merge_agent_docx(version, docx, agent)?;
         let taken = self.follow(&batch.change.deltas);
         let commit = self.followed(taken)?;
         Ok((batch, commit))
@@ -270,18 +292,8 @@ impl<H: SourceHost> CollabHost<H> {
     /// follows the shared document.
     pub fn encode_position(&self, position: EditPosition) -> Result<Vec<u8>, CollabError> {
         self.check_follows()?;
-        let source = self.host.source();
-        let (text, index) = self.bridge.text_place(self.doc.loro(), source, position)?;
-        // A shared position names a character and its side: the character before the place,
-        // on its right, for a place that keeps the text before it, and else the character
-        // after the place, on its left, so that text typed at the place by others goes after or
-        // before it.
-        let (index, side) = match index.checked_sub(1) {
-            Some(before) if position.affinity == Affinity::Before => (before, Side::Right),
-            _ => (index, Side::Left),
-        };
-        let cursor = text.get_cursor(index, side).ok_or(CollabError::NotShared)?;
-        Ok(cursor.encode())
+        self.bridge
+            .encode_position(self.doc.loro(), self.host.source(), position)
     }
 
     /// The place of the source that the shared position `shared` names now; none when its text
@@ -294,22 +306,8 @@ impl<H: SourceHost> CollabHost<H> {
     /// [`Self::failure`] once the source no longer follows the shared document.
     pub fn resolve_position(&self, shared: &[u8]) -> Result<Option<EditPosition>, CollabError> {
         self.check_follows()?;
-        let cursor = Cursor::decode(shared).map_err(|_| CollabError::Malformed)?;
-        let Ok(found) = self.doc.loro().get_cursor_pos(&cursor) else {
-            return Ok(None);
-        };
-        let (index, affinity) = if cursor.side == Side::Right {
-            let after = usize::from(found.current.side == Side::Right);
-            (found.current.pos + after, Affinity::Before)
-        } else {
-            (found.current.pos, Affinity::After)
-        };
-        Ok(self.bridge.source_place(
-            self.doc.loro(),
-            self.host.source(),
-            (&cursor.container, index),
-            affinity,
-        ))
+        self.bridge
+            .resolve_position(self.doc.loro(), self.host.source(), shared)
     }
 
     /// The shared range of `range`: the shared positions of its start and its end.
@@ -331,13 +329,41 @@ impl<H: SourceHost> CollabHost<H> {
             self.undo.group_end();
             self.undo.group_start()?;
         }
-        let written = {
-            let (doc, mut ids) = self.doc.with_ids();
-            self.bridge
-                .write_commit(doc, self.host.source(), &commit.changes, &mut ids)
+        let author = self.host.source().revision_author().map(str::to_owned);
+        let (written, signed) = {
+            let (doc, mut pen) = self.doc.with_pen(author, self.attribution.clone());
+            let written =
+                self.bridge
+                    .write_commit(doc, self.host.source(), &commit.changes, &mut pen);
+            (written, pen.signed())
         };
         self.doc.commit_engine();
+        if signed {
+            self.doc.raise_schema()?;
+        }
         written
+    }
+
+    /// Runs `edit` on the source host as an edit of the person: tracked in Suggesting mode, and
+    /// with the time now for its tracked changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::NotShared`] in Suggesting mode for a shared document that holds
+    /// no tracked changes.
+    fn own_edit(
+        &mut self,
+        edit: impl FnOnce(&mut H) -> Result<Commit, H::Failure>,
+    ) -> Result<Commit, CollabError> {
+        if self.tracking && self.bridge.plain {
+            return Err(CollabError::NotShared);
+        }
+        self.host
+            .set_revision_date(self.clock.and_then(|now| now()));
+        self.host.set_own_tracking(self.tracking);
+        let commit = edit(&mut self.host);
+        self.host.set_own_tracking(false);
+        commit.map_err(|failure| CollabError::Engine(failure.into()))
     }
 
     /// Undoes or redoes this copy's last step through `step`, skipping steps that changed
@@ -381,13 +407,7 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         selection: Option<EditRange>,
         mode: HistoryMode,
     ) -> Result<Commit, CollabError> {
-        if self.tracking {
-            return Err(CollabError::TrackedChanges);
-        }
-        let commit = self
-            .host
-            .apply(edits, selection, HistoryMode::New)
-            .map_err(|failure| CollabError::Engine(failure.into()))?;
+        let commit = self.own_edit(|host| host.apply(edits, selection, HistoryMode::New))?;
         self.composing = false;
         let Err(error) = self.write(&commit, mode) else {
             return Ok(commit);
@@ -411,13 +431,7 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     }
 
     fn compose(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {
-        if self.tracking {
-            return Err(CollabError::TrackedChanges);
-        }
-        let commit = self
-            .host
-            .compose(edits)
-            .map_err(|failure| CollabError::Engine(failure.into()))?;
+        let commit = self.own_edit(|host| host.compose(edits))?;
         self.composing = true;
         Ok(commit)
     }
@@ -431,12 +445,19 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         Ok(commit)
     }
 
+    /// Sets the name of the person, which goes into the DOCX file: one that holds an email
+    /// address gives a neutral name.
     fn set_revision_author(&mut self, author: Option<String>) {
-        self.host.set_revision_author(author);
+        self.host
+            .set_revision_author(author.as_deref().map(public_name));
     }
 
-    /// Keeps the source host's own tracking off and records the switch: while it is on, each
-    /// edit of the person is refused ([`CollabError::TrackedChanges`]).
+    fn set_revision_date(&mut self, date: Option<String>) {
+        self.host.set_revision_date(date);
+    }
+
+    /// Records the switch: the source host tracks only while an edit of the person runs, so
+    /// that the edits of other copies come in as they are.
     fn set_own_tracking(&mut self, on: bool) {
         self.tracking = on;
     }
