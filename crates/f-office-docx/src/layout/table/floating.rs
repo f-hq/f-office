@@ -708,7 +708,7 @@ impl Layout<'_> {
             narrowest: NARROWEST_WRAP,
             start_past,
             kind: SquareKind::Table(body),
-            anchor_order: None,
+            anchor_order: Some(self.output.found.legacy_para_seq),
         };
         let end_square = make_square(end_top, end_bottom);
         if broke {

@@ -340,7 +340,7 @@ impl Layout<'_> {
                 StartPastWrap::Whole
             },
             kind: SquareKind::Square,
-            anchor_order: None,
+            anchor_order: Some(self.output.found.legacy_para_seq),
         }
     }
 

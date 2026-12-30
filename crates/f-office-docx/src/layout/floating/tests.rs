@@ -2306,6 +2306,104 @@ fn shifts_legacy_column_wrap_none_on_deferred_line() {
     assert_ne!(unshifted, shifted);
 }
 
+fn floating_shape_x_for(body: &str, mode: u32) -> i64 {
+    find(
+        &crate::layout::testing::passes_mode(body, Some(mode)).list,
+        'X',
+    )
+    .1
+}
+
+fn col_shape_para(wrap: &str, rel_h: &str) -> String {
+    format!(
+        "<w:p><w:r>{}</w:r></w:p>",
+        column_shift_box("X", (rel_h, 14), (40, 20), wrap)
+    )
+}
+
+#[test]
+fn column_relative_floating_shape_shifts_beside_floating_table() {
+    let tbl = |v_anchor: &str, x_spec: &str| {
+        let spec = if x_spec.is_empty() {
+            r#"w:tblpX="0""#.to_owned()
+        } else {
+            format!(r#"w:tblpXSpec="{x_spec}""#)
+        };
+        format!(
+            concat!(
+                r#"<w:tbl><w:tblPr>"#,
+                r#"<w:tblpPr w:horzAnchor="text" w:vertAnchor="{v_anchor}" w:leftFromText="180" w:rightFromText="180" {spec} w:tblpY="0"/>"#,
+                r#"<w:tblW w:w="4000" w:type="dxa"/></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+                r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>T</w:t></w:r></w:p></w:tc></w:tr>"#,
+                r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>U</w:t></w:r></w:p></w:tc></w:tr>"#,
+                r#"</w:tbl>"#,
+            ),
+            v_anchor = v_anchor,
+            spec = spec
+        )
+    };
+    let none = col_shape_para("<wp:wrapNone/>", "column");
+    let unshifted = floating_shape_x_for(&none, 15);
+    let tbl_none = format!("{}{none}", tbl("text", ""));
+    let shifted = floating_shape_x_for(&tbl_none, 14);
+    assert!(shifted > unshifted);
+    let cases = [
+        (tbl_none.clone(), 11, shifted),
+        (
+            format!(
+                "{}{}",
+                tbl("text", ""),
+                col_shape_para(SQUARE_WRAP, "column")
+            ),
+            14,
+            shifted,
+        ),
+        (tbl_none, 15, unshifted),
+        (
+            format!(
+                "{}{}",
+                tbl("text", ""),
+                col_shape_para("<wp:wrapNone/>", "margin")
+            ),
+            14,
+            unshifted,
+        ),
+        (format!("{}{none}", tbl("text", "right")), 14, unshifted),
+        (format!("{none}{}", tbl("margin", "")), 14, unshifted),
+    ];
+    for (body, mode, want) in cases {
+        assert_eq!(floating_shape_x_for(&body, mode), want, "mode={mode}");
+    }
+}
+
+#[test]
+fn column_relative_floating_shape_shifts_beside_frame() {
+    let frame = |wrap: &str, align: &str| {
+        let x = if align.is_empty() {
+            r#"w:x="0""#.to_owned()
+        } else {
+            format!(r#"w:xAlign="{align}""#)
+        };
+        format!(
+            r#"<w:p><w:pPr><w:framePr w:w="4000" w:h="1200" w:hRule="exact" w:hSpace="180" w:wrap="{wrap}" w:hAnchor="text" w:vAnchor="text" {x} w:y="0"/></w:pPr><w:r><w:t>F</w:t></w:r></w:p>"#
+        )
+    };
+    let none = col_shape_para("<wp:wrapNone/>", "column");
+    let unshifted = floating_shape_x_for(&none, 15);
+    let frm_none = format!("{}{none}", frame("around", ""));
+    let shifted = floating_shape_x_for(&frm_none, 14);
+    assert!(shifted > unshifted);
+    let cases = [
+        (frm_none, 15, unshifted),
+        (format!("{}{none}", frame("notBeside", "")), 14, unshifted),
+        (format!("{}{none}", frame("around", "right")), 14, unshifted),
+    ];
+    for (body, mode, want) in cases {
+        assert_eq!(floating_shape_x_for(&body, mode), want, "mode={mode}");
+    }
+}
+
 #[test]
 fn sizes_wrap_none_empty_space_only_and_custom_geom_shapes() {
     let shape_width = |geom: &str, blocks: &str| {
