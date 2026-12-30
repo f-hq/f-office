@@ -114,9 +114,9 @@ fn a_change_that_the_mode_hides_lists_with_its_shown_text_and_is_reviewed_by_it(
             assert_eq!(texts, ["bcd", "xyz", "\n"]);
             let range = changes[1].shown;
             if accept {
-                Edit::AcceptRevisions { range }
+                Edit::AcceptRevisions { range, scope: None }
             } else {
-                Edit::RejectRevisions { range }
+                Edit::RejectRevisions { range, scope: None }
             }
         };
         let shown = apply_checked(&original, |source| vec![review(source)]);

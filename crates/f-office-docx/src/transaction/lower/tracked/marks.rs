@@ -164,7 +164,11 @@ impl Work<'_> {
     }
 
     /// Whether the mark of `paragraph` is an insertion of `author`.
-    fn mark_inserted_by(&self, paragraph: NodeKey, author: &str) -> bool {
+    pub(in crate::transaction::lower) fn mark_inserted_by(
+        &self,
+        paragraph: NodeKey,
+        author: &str,
+    ) -> bool {
         w_child(&self.part, paragraph, "pPr")
             .and_then(|properties| w_child(&self.part, properties, "rPr"))
             .and_then(|mark| w_child(&self.part, mark, "ins"))

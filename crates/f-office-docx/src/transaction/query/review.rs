@@ -12,7 +12,8 @@ use super::super::lower::text_map;
 use super::super::markup::{elements, w_child};
 use super::super::navigation::path;
 use super::super::shown::showing_all;
-use super::super::{EditPosition, EditRange, SourceDocument};
+use super::super::{EditPosition, EditRange, PositionMap, SourceDocument};
+use super::formatted::{FormatChange, format_changes};
 use crate::ns::{self, W, W14, W15};
 use crate::on_off::on_only_for_1_or_true;
 use crate::text_source::{Affinity, TextSourceMap};
@@ -72,8 +73,36 @@ pub enum TrackedChangeKind {
     MoveFrom,
     /// Text moved to here (`w:moveTo`).
     MoveTo,
-    /// The properties of runs changed (`w:rPrChange`).
+    /// The properties of runs or of paragraphs' marks changed (`w:rPrChange`).
     Formatting,
+    /// The properties of paragraphs changed (`w:pPrChange`).
+    ParagraphFormatting,
+}
+
+impl TrackedChangeKind {
+    /// The changes that the review of a change of this kind takes.
+    #[must_use]
+    pub const fn scope(self) -> ChangeScope {
+        match self {
+            Self::Insertion | Self::Deletion | Self::MoveFrom | Self::MoveTo => ChangeScope::Text,
+            Self::Formatting => ChangeScope::Characters,
+            Self::ParagraphFormatting => ChangeScope::Paragraphs,
+        }
+    }
+}
+
+/// Which of the tracked changes on a range of text a review takes (**Change scope**), so that the
+/// review of one listed change leaves the others on the same text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChangeScope {
+    /// The insertions, the deletions and the moves, with the changes of the formatting of what
+    /// they hold, and the changes of the tables that hold the text.
+    Text,
+    /// The changes of the formatting of the characters and of the paragraphs' marks.
+    Characters,
+    /// The changes of the formatting of the paragraphs.
+    Paragraphs,
 }
 
 /// A run of tracked changes of one kind by one author with nothing untracked between them
@@ -89,6 +118,8 @@ pub struct TrackedChange {
     pub date: Option<String>,
     /// The text that it changes, a paragraph's mark as `\n`.
     pub text: String,
+    /// What a change of formatting changed; empty for a change of text.
+    pub formats: Vec<FormatChange>,
     /// The text that it changes: a paragraph's mark from the end of its paragraph to the start
     /// of the next one, and a caret where the markup mode hides the text.
     pub range: EditRange,
@@ -106,6 +137,39 @@ struct Atom {
     start: EditPosition,
     end: EditPosition,
     text: String,
+    formats: Vec<FormatChange>,
+}
+
+impl Atom {
+    /// The atom of the change `change` of the kind `kind`, from `start` to `end`, on `text`.
+    fn new(
+        part: &XmlPart,
+        (kind, change): (TrackedChangeKind, NodeKey),
+        (start, end): (EditPosition, EditPosition),
+        text: String,
+    ) -> Self {
+        Self {
+            kind,
+            author: attribute(part, change, "author").unwrap_or_default(),
+            date: attribute(part, change, "date"),
+            start,
+            end,
+            text,
+            formats: match kind.scope() {
+                ChangeScope::Text => Vec::new(),
+                ChangeScope::Characters | ChangeScope::Paragraphs => format_changes(part, change),
+            },
+        }
+    }
+
+    /// Whether it goes on where `last` ends, as one change.
+    fn joins(&self, last: &TrackedChange) -> bool {
+        last.kind == self.kind
+            && last.author == self.author
+            && last.formats == self.formats
+            && last.shown.end.paragraph == self.start.paragraph
+            && last.shown.end.offset == self.start.offset
+    }
 }
 
 /// The kind of a mark of a comment in the main part.
@@ -268,8 +332,10 @@ impl SourceDocument {
     }
 
     /// The tracked changes of the body in reading order: of its text, of the elements in its
-    /// text and of its paragraphs' marks, and the changes of the properties of its runs, those
-    /// that the source's markup mode hides among them. A body without an element of a change costs one walk of its
+    /// text and of its paragraphs' marks, and the changes of the properties of its runs, its
+    /// marks and its paragraphs, those that the source's markup mode hides among them. A
+    /// change of paragraphs starts where the first of them does and comes before a change of
+    /// the text there, and neighboring paragraphs with the same change make one. A body without an element of a change costs one walk of its
     /// nodes, and the list reads the text of a paragraph only when the paragraph holds such an
     /// element.
     #[must_use]
@@ -285,6 +351,8 @@ impl SourceDocument {
         let places = self.shown_places();
         let paragraphs = self.paragraphs_shown_in(mode);
         let mut changes: Vec<TrackedChange> = Vec::new();
+        // The last change of paragraphs, with the index of the last paragraph that it changes.
+        let mut last_of_paragraphs: Option<(usize, usize)> = None;
         for (index, paragraph) in paragraphs.iter().enumerate() {
             if !holds_element(part, &[*paragraph], is_change) {
                 continue;
@@ -293,31 +361,25 @@ impl SourceDocument {
                 continue;
             };
             let next = paragraphs.get(index + 1).copied();
-            for atom in atoms(part, &map, next) {
-                let joins = changes.last().is_some_and(|last| {
-                    last.kind == atom.kind
-                        && last.author == atom.author
-                        && last.shown.end.paragraph == atom.start.paragraph
-                        && last.shown.end.offset == atom.start.offset
+            if let Some(atom) = paragraph_atom(part, &map) {
+                let last = last_of_paragraphs
+                    .filter(|(paragraph, _)| paragraph + 1 == index)
+                    .map(|(_, at)| at);
+                let joined = last.filter(|at| {
+                    changes.get(*at).is_some_and(|last| {
+                        last.author == atom.author && last.formats == atom.formats
+                    })
                 });
-                match changes.last_mut() {
-                    Some(last) if joins => {
-                        last.text.push_str(&atom.text);
-                        last.shown = EditRange::new(last.shown.start, atom.end);
-                        last.range = places.map_range(last.shown);
-                    }
-                    _ => {
-                        let shown = EditRange::new(atom.start, atom.end);
-                        changes.push(TrackedChange {
-                            kind: atom.kind,
-                            author: atom.author,
-                            date: atom.date,
-                            text: atom.text,
-                            range: places.map_range(shown),
-                            shown,
-                        });
-                    }
-                }
+                let at = joined.unwrap_or(changes.len());
+                take_atom(&mut changes, joined, atom, &places);
+                last_of_paragraphs = Some((index, at));
+            }
+            for atom in atoms(part, &map, next) {
+                let joined = changes
+                    .iter()
+                    .rposition(|last| last.kind != TrackedChangeKind::ParagraphFormatting)
+                    .filter(|at| changes.get(*at).is_some_and(|last| atom.joins(last)));
+                take_atom(&mut changes, joined, atom, &places);
             }
         }
         changes
@@ -456,6 +518,49 @@ impl SourceDocument {
     }
 }
 
+/// Adds `atom` to the change `joined` of `changes`, or as a change of its own, whose range in the
+/// text of the source's markup mode `places` gives.
+fn take_atom(
+    changes: &mut Vec<TrackedChange>,
+    joined: Option<usize>,
+    atom: Atom,
+    places: &PositionMap,
+) {
+    if let Some(last) = joined.and_then(|at| changes.get_mut(at)) {
+        if atom.kind == TrackedChangeKind::ParagraphFormatting {
+            last.text.push('\n');
+        }
+        last.text.push_str(&atom.text);
+        last.shown = EditRange::new(last.shown.start, atom.end);
+        last.range = places.map_range(last.shown);
+        return;
+    }
+    let shown = EditRange::new(atom.start, atom.end);
+    changes.push(TrackedChange {
+        kind: atom.kind,
+        author: atom.author,
+        date: atom.date,
+        text: atom.text,
+        formats: atom.formats,
+        range: places.map_range(shown),
+        shown,
+    });
+}
+
+/// The change of the properties of the paragraph of `map`, which takes all of its text.
+fn paragraph_atom(part: &XmlPart, map: &TextSourceMap) -> Option<Atom> {
+    let paragraph = map.paragraph();
+    let change = w_child(part, paragraph, "pPr")
+        .and_then(|properties| w_child(part, properties, "pPrChange"))?;
+    let text = map.text().to_owned();
+    let ends = (
+        EditPosition::new(paragraph, 0, Affinity::After),
+        EditPosition::new(paragraph, text.len(), Affinity::Before),
+    );
+    let kind = TrackedChangeKind::ParagraphFormatting;
+    Some(Atom::new(part, (kind, change), ends, text))
+}
+
 /// Whether an element of WordprocessingML within the nodes `roots`, such as the body or the
 /// paragraphs whose text a paragraph reads, has a local name that `wanted` takes. The walk reads
 /// the names of the nodes only, which costs far less than their text.
@@ -475,9 +580,9 @@ fn holds_element(part: &XmlPart, roots: &[NodeKey], wanted: fn(&str) -> bool) ->
 
 /// Whether `local` is the local name of an element that the list of tracked changes reads: a
 /// change of text, of an element in the text or of a paragraph's mark, or the change of the
-/// properties of a run.
+/// properties of a run, a mark or a paragraph.
 fn is_change(local: &str) -> bool {
-    local == "rPrChange" || REVISIONS.iter().any(|(name, _)| *name == local)
+    matches!(local, "rPrChange" | "pPrChange") || REVISIONS.iter().any(|(name, _)| *name == local)
 }
 
 /// The kind and the comment's ID of `node` when it is a mark of a comment in the main part.
@@ -548,23 +653,20 @@ fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom
         let Some((kind, change)) = change_of(part, node, paragraph) else {
             continue;
         };
-        found.push(Atom {
-            kind,
-            author: attribute(part, change, "author").unwrap_or_default(),
-            date: attribute(part, change, "date"),
-            start: EditPosition::new(paragraph, start, Affinity::After),
-            end: EditPosition::new(paragraph, end, Affinity::Before),
-            text: map.text().get(start..end).unwrap_or_default().to_owned(),
-        });
+        let ends = (
+            EditPosition::new(paragraph, start, Affinity::After),
+            EditPosition::new(paragraph, end, Affinity::Before),
+        );
+        let text = map.text().get(start..end).unwrap_or_default().to_owned();
+        found.push(Atom::new(part, (kind, change), ends, text));
     }
     let mark = w_child(part, paragraph, "pPr")
         .and_then(|properties| w_child(part, properties, "rPr"))
         .and_then(|properties| {
-            REVISIONS.iter().find_map(|(local, kind)| {
-                part.children(properties)
-                    .find(|child| part.is(*child, W, local))
-                    .map(|change| (*kind, change))
-            })
+            REVISIONS
+                .iter()
+                .chain(&[("rPrChange", TrackedChangeKind::Formatting)])
+                .find_map(|(local, kind)| Some((*kind, w_child(part, properties, local)?)))
         });
     if let Some((kind, change)) = mark {
         let length = map.text().len();
@@ -572,14 +674,13 @@ fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom
             EditPosition::new(paragraph, length, Affinity::Before),
             |next| EditPosition::new(next, 0, Affinity::Before),
         );
-        found.push(Atom {
-            kind,
-            author: attribute(part, change, "author").unwrap_or_default(),
-            date: attribute(part, change, "date"),
-            start: EditPosition::new(paragraph, length, Affinity::After),
-            end,
-            text: "\n".to_owned(),
-        });
+        let start = EditPosition::new(paragraph, length, Affinity::After);
+        found.push(Atom::new(
+            part,
+            (kind, change),
+            (start, end),
+            "\n".to_owned(),
+        ));
     }
     found
 }

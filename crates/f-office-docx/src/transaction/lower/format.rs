@@ -11,6 +11,7 @@ use super::super::markup::{check_unlocked, w_child};
 use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 use super::Work;
 use super::order::{PARAGRAPH, PARAGRAPH_BORDERS, RUN, is_color};
+use super::records::Recorded;
 use crate::ns::W;
 use crate::params;
 use crate::text_source::{Affinity, SourcePosition};
@@ -208,7 +209,7 @@ const MARK_KEPT: [&str; 6] = ["ins", "del", "moveFrom", "moveTo", "rStyle", "rPr
 
 /// The children of a run's properties that a copy of properties keeps of its own and does not
 /// take: the tracked changes of a mark and the record of earlier properties.
-const RUN_OWN: [&str; 5] = ["ins", "del", "moveFrom", "moveTo", "rPrChange"];
+pub(super) const RUN_OWN: [&str; 5] = ["ins", "del", "moveFrom", "moveTo", "rPrChange"];
 
 /// The children of a paragraph's properties that a clear keeps: its style, its mark's
 /// properties, its section end and its record of earlier properties.
@@ -216,7 +217,7 @@ const PARAGRAPH_KEPT: [&str; 4] = ["pStyle", "rPr", "sectPr", "pPrChange"];
 
 /// The children of a paragraph's properties that a copy of properties keeps of its own and does
 /// not take.
-const PARAGRAPH_OWN: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
+pub(super) const PARAGRAPH_OWN: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
 
 /// The name of an alignment in `ST_Jc` as Word writes it in a transitional document.
 const fn alignment_name(alignment: Alignment) -> &'static str {
@@ -379,9 +380,12 @@ impl Work<'_> {
         self.text_map(paragraph)?;
         check_unlocked(&self.part, paragraph)?;
         let mark = self.mark_properties(paragraph)?;
-        for property in properties {
-            self.set_run_property(mark, property)?;
-        }
+        self.recorded((paragraph, mark), Recorded::Mark, |work| {
+            for property in properties {
+                work.set_run_property(mark, property)?;
+            }
+            Ok(())
+        })?;
         self.remove_if_empty(mark)?;
         self.remove_empty_paragraph_properties(paragraph)?;
         self.changes
@@ -390,8 +394,8 @@ impl Work<'_> {
     }
 
     /// Calls `change` with the properties of each run of `range` and of each mark that it
-    /// holds, made when missing, and whether they are a mark's, then removes those that it
-    /// leaves empty.
+    /// holds, made when missing, and whether they are a mark's, records what they were while
+    /// the edits are tracked, then removes those that it leaves empty.
     pub(super) fn each_run(
         &mut self,
         range: EditRange,
@@ -402,12 +406,16 @@ impl Work<'_> {
             for run in runs {
                 check_unlocked(&self.part, run)?;
                 let properties = self.run_properties(run)?;
-                change(self, properties, false)?;
+                self.recorded((paragraph, properties), Recorded::Run, |work| {
+                    change(work, properties, false)
+                })?;
                 self.remove_if_empty(properties)?;
             }
             if mark {
                 let properties = self.mark_properties(paragraph)?;
-                change(self, properties, true)?;
+                self.recorded((paragraph, properties), Recorded::Mark, |work| {
+                    change(work, properties, true)
+                })?;
                 self.remove_if_empty(properties)?;
                 self.remove_empty_paragraph_properties(paragraph)?;
             }
@@ -427,7 +435,9 @@ impl Work<'_> {
         for paragraph in self.formatted_paragraphs(range)? {
             check_unlocked(&self.part, paragraph)?;
             let properties = self.paragraph_properties(paragraph)?;
-            change(self, properties)?;
+            self.recorded((paragraph, properties), Recorded::Paragraph, |work| {
+                change(work, properties)
+            })?;
             self.remove_if_empty(properties)?;
             self.changes
                 .record(BlockChange::Changed { node: paragraph });
@@ -840,7 +850,7 @@ impl Work<'_> {
     /// Gives the properties `target` copies of the children of `source`, in the order `order`:
     /// its own children go but those of `kept`, and the copy takes no child of `not_taken`.
     /// A child of another namespace goes before the record of earlier properties.
-    fn copy_children(
+    pub(super) fn copy_children(
         &mut self,
         source: Option<NodeKey>,
         target: NodeKey,

@@ -21,6 +21,7 @@ mod shared_definitions;
 mod shown;
 mod staged;
 mod tables;
+mod tracked_format;
 mod tracking;
 
 use std::collections::HashMap;

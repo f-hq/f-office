@@ -8,6 +8,7 @@ use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart};
 
 pub(super) mod format;
+pub(super) mod formatted;
 pub(super) mod review;
 
 use super::{EditPosition, EditRange, PageOrientation, SourceDocument};

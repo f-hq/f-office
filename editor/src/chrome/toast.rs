@@ -38,8 +38,8 @@ pub(super) const fn review_message(command: &Command) -> Option<MessageKey> {
         return None;
     };
     Some(match command {
-        EditorCommand::AcceptChange(_) => MessageKey::EditorReviewAccepted,
-        EditorCommand::RejectChange(_) => MessageKey::EditorReviewRejected,
+        EditorCommand::AcceptChange(..) => MessageKey::EditorReviewAccepted,
+        EditorCommand::RejectChange(..) => MessageKey::EditorReviewRejected,
         EditorCommand::AcceptAllChanges(_) => MessageKey::EditorReviewAcceptedAll,
         EditorCommand::RejectAllChanges(_) => MessageKey::EditorReviewRejectedAll,
         EditorCommand::ResolveComment { resolved: true, .. } => {

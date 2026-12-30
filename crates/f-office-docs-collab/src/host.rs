@@ -588,10 +588,6 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         selection: Option<EditRange>,
         mode: HistoryMode,
     ) -> Result<Commit, CollabError> {
-        let plain: Option<Vec<Edit>> = self
-            .commenting
-            .then(|| edits.iter().map(plain_split).collect());
-        let edits = plain.as_deref().unwrap_or(edits);
         let commit = self.own_edit(|host| host.apply(edits, selection, HistoryMode::New))?;
         self.composing = false;
         let place = edits.iter().any(takes_text).then(|| self.place());
@@ -708,18 +704,6 @@ fn history_of(doc: &CollabDoc) -> (UndoManager, MarkedHistory) {
     undo.add_exclude_origin_prefix(FORM_ORIGIN);
     let marked = MarkedHistory::of(&mut undo);
     (undo, marked)
-}
-
-/// The edit `edit` of a commenter: a split of a paragraph gives the new paragraph no other style
-/// than the split one has, since the style is no suggestion that a rejection takes back.
-fn plain_split(edit: &Edit) -> Edit {
-    match edit {
-        Edit::SplitParagraph { at } => Edit::ReplaceParagraphs {
-            range: EditRange::caret(*at),
-            paragraphs: vec![String::new(), String::new()],
-        },
-        edit => edit.clone(),
-    }
 }
 
 /// Whether `edit` can take text away: each edit but one that puts text at a caret.

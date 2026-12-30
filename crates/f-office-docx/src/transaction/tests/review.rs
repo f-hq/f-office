@@ -47,9 +47,9 @@ fn reviewed(body: &str, accept: bool, start: Place, end: Place) -> Applied {
     apply_checked(&original, |source| {
         let range = range(source, start, end);
         vec![if accept {
-            Edit::AcceptRevisions { range }
+            Edit::AcceptRevisions { range, scope: None }
         } else {
-            Edit::RejectRevisions { range }
+            Edit::RejectRevisions { range, scope: None }
         }]
     })
 }
@@ -161,7 +161,11 @@ fn a_range_that_meets_no_tracked_change_changes_nothing() {
     let before = source.main().to_bytes();
     let range = range(&source, (0, 0), (0, 1));
     let commit = source
-        .apply(&[Edit::AcceptRevisions { range }], None, HistoryMode::New)
+        .apply(
+            &[Edit::AcceptRevisions { range, scope: None }],
+            None,
+            HistoryMode::New,
+        )
         .unwrap();
     assert_eq!(source.main().to_bytes(), before);
     assert_eq!(commit.selection, Some(range));
@@ -291,7 +295,11 @@ fn a_review_is_no_tracked_change_and_needs_no_author() {
     assert!(source.tracks_revisions());
     let range = range(&source, (0, 0), (0, 5));
     source
-        .apply(&[Edit::AcceptRevisions { range }], None, HistoryMode::New)
+        .apply(
+            &[Edit::AcceptRevisions { range, scope: None }],
+            None,
+            HistoryMode::New,
+        )
         .unwrap();
     let body = body(&source);
     assert!(!body.contains("w:ins") && !body.contains("w:del"), "{body}");
@@ -374,6 +382,7 @@ fn the_range_of_a_listed_change_reviews_that_change_alone() {
     let applied = apply_checked(&original, |source| {
         vec![Edit::RejectRevisions {
             range: source.tracked_changes()[1].shown,
+            scope: None,
         }]
     });
     assert_eq!(texts(&applied), ["abcdxye", "f"]);
@@ -411,6 +420,7 @@ fn an_inserted_mark_and_the_inserted_text_after_it_make_one_change() {
     let applied = apply_checked(&original, |source| {
         vec![Edit::AcceptRevisions {
             range: source.tracked_changes()[0].shown,
+            scope: None,
         }]
     });
     assert_eq!(

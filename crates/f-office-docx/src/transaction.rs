@@ -12,6 +12,7 @@
 //! only rises: a worker's result for an older revision never replaces a newer one.
 
 mod elements;
+mod formatting;
 mod history;
 pub(crate) mod lower;
 mod markup;
@@ -41,6 +42,7 @@ pub use elements::{
     RowElements, SpanLink, TableElements, TextSpan, VerticalMerge,
 };
 pub use f_office_xml::{NodeKey, XmlPart};
+pub use formatting::{is_formatting, recorded_formatting};
 pub use history::HistoryLimits;
 pub use lower::clipboard::Fragment;
 pub use lower::definitions::BuiltInStyle;
@@ -63,7 +65,10 @@ mod query;
 pub use lower::settings::DocumentProtection;
 pub(crate) use query::Formats;
 pub use query::format::{ListKind, SelectionFormat, TabStop, TriState};
-pub use query::review::{CommentThread, ThreadComment, TrackedChange, TrackedChangeKind};
+pub use query::formatted::FormatChange;
+pub use query::review::{
+    ChangeScope, CommentThread, ThreadComment, TrackedChange, TrackedChangeKind,
+};
 pub use query::{FindQuery, PageSetup, WordCount};
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the
@@ -476,12 +481,17 @@ pub enum Edit {
         /// The text whose tracked changes are accepted, in the text that shows every change
         /// ([`TrackedChange::shown`]).
         range: EditRange,
+        /// Which of them, such as those of one listed change ([`TrackedChangeKind::scope`]);
+        /// none for every one.
+        scope: Option<ChangeScope>,
     },
     /// Rejects the tracked changes that `range` meets, as Word's Reject command does on a
     /// selection, with the changes that [`Edit::AcceptRevisions`] takes.
     RejectRevisions {
         /// The text whose tracked changes are rejected, as [`Edit::AcceptRevisions`] takes it.
         range: EditRange,
+        /// Which of them, as [`Edit::AcceptRevisions`] takes it.
+        scope: Option<ChangeScope>,
     },
     /// Accepts or rejects every tracked change of the document, or every one of `author`, as
     /// Word's Accept All Changes and Reject All Changes do: those of the body, of its text
@@ -1402,6 +1412,7 @@ impl SourceDocument {
             tracking,
         )
         .with_author(self.author.as_deref(), self.date.as_deref())
+        .with_formats(&self.formats)
         .with_own_tracking(self.own_tracking)
         .with_first_list_id(self.first_list_id)
         .with_outside(mode == HistoryMode::Outside);
@@ -1477,6 +1488,7 @@ impl SourceDocument {
             tracking,
         )
         .with_author(self.author.as_deref(), self.date.as_deref())
+        .with_formats(&self.formats)
         .with_own_tracking(self.own_tracking)
         .with_first_list_id(self.first_list_id);
         for edit in edits {

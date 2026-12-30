@@ -46,11 +46,12 @@ use gpui_component::{
 
 use super::avatar_stack::{AGENT_CORNER, avatar_colors, initial};
 use super::command_table::{MARKUP_DISPLAYS, RunCommand, markup_label_for};
+use super::format_words::format_words;
 use super::icons::Icon;
 use super::{ChromeState, Command, EditorShell, PresenceAction, ReviewItems};
 use crate::contract::{
-    CommentThread, EditPosition, EditRange, EditingAccess, EditingMode, EditorCommand, Selection,
-    ThreadComment, TrackedChange, TrackedChangeKind, UiDialog,
+    ChangeScope, CommentThread, EditPosition, EditRange, EditingAccess, EditingMode, EditorCommand,
+    Selection, ThreadComment, TrackedChange, TrackedChangeKind, UiDialog,
 };
 use crate::dates::utc_now_text;
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
@@ -110,18 +111,21 @@ pub fn review_entries(
     order: impl Fn(EditPosition, EditPosition) -> Ordering,
 ) -> Vec<ReviewEntry> {
     let mut placed: Vec<(Option<EditPosition>, ReviewEntry)> = Vec::new();
-    let mut index = 0;
     // The threads that show on a change's card.
     let mut answered = BTreeSet::new();
-    while let Some(change) = changes.get(index) {
-        let with = changes
-            .get(index + 1)
-            .filter(|next| replaces(change, next) && made_by.get(index) == made_by.get(index + 1))
-            .map(|_| index + 1);
+    for (index, with) in change_cards(changes, made_by) {
+        let Some(change) = changes.get(index) else {
+            continue;
+        };
         let text = whole_change(change, with.and_then(|with| changes.get(with)));
         let mut replies = Vec::new();
         for (at, thread) in threads.iter().enumerate() {
-            let replies_here = !thread.resolved && thread.shown.is_some_and(|on| answers(on, text));
+            let replies_here = !thread.resolved
+                && thread.shown.is_some_and(|on| match change.kind.scope() {
+                    // A comment within a paragraph is none on the paragraph's formatting.
+                    ChangeScope::Paragraphs => on == text,
+                    _ => answers(on, text),
+                });
             if replies_here && answered.insert(at) {
                 replies.push(at);
             }
@@ -134,7 +138,6 @@ pub fn review_entries(
                 replies,
             },
         ));
-        index += if with.is_some() { 2 } else { 1 };
     }
     for (index, thread) in threads.iter().enumerate() {
         if answered.contains(&index) {
@@ -152,6 +155,37 @@ pub fn review_entries(
         (None, None) => Ordering::Equal,
     });
     placed.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// The cards of `changes`, each the index of its change and of the insertion that replaces the
+/// text of a deletion: first those of the changes of text and of characters, then those of
+/// paragraphs, which a comment on both answers last.
+fn change_cards(
+    changes: &[TrackedChange],
+    made_by: &[Option<Attribution>],
+) -> Vec<(usize, Option<usize>)> {
+    let (paragraphs, others): (Vec<usize>, Vec<usize>) = (0..changes.len()).partition(|index| {
+        changes
+            .get(*index)
+            .is_some_and(|change| change.kind.scope() == ChangeScope::Paragraphs)
+    });
+    let mut cards = Vec::new();
+    let mut left = others.as_slice();
+    while let [index, rest @ ..] = left {
+        let with = rest.first().copied().filter(|next| {
+            let pair = (changes.get(*index), changes.get(*next));
+            matches!(pair, (Some(change), Some(next)) if replaces(change, next))
+                && made_by.get(*index) == made_by.get(*next)
+        });
+        cards.push((*index, with));
+        left = if with.is_some() {
+            rest.get(1..).unwrap_or_default()
+        } else {
+            rest
+        };
+    }
+    cards.extend(paragraphs.into_iter().map(|index| (index, None)));
+    cards
 }
 
 /// The text of a change and of the insertion `with` that replaces it, in the text that shows
@@ -222,7 +256,7 @@ fn change_words(change: &TrackedChange, with: Option<&TrackedChange>, cx: &App) 
         (TrackedChangeKind::MoveFrom | TrackedChangeKind::MoveTo, _) => {
             one(MessageKey::EditorReviewMove)
         }
-        _ => t(cx, MessageKey::EditorReviewFormat),
+        _ => format_words(&change.formats, cx),
     }
 }
 
@@ -347,8 +381,8 @@ enum Origin {
 enum OpenCard {
     /// The thread of the comment with this ID.
     Thread(String),
-    /// The change of this text, in the text that shows every change.
-    Change(EditRange),
+    /// The change of this text, in the text that shows every change, and its scope.
+    Change(EditRange, ChangeScope),
 }
 
 /// A group of threads at the end of the panel, which have no place beside the text.
@@ -526,7 +560,7 @@ impl EditorShell {
         let date = utc_now_text();
         let comment = match &open {
             OpenCard::Thread(comment) => Some(comment.clone()),
-            OpenCard::Change(change) => self.state(cx).review.reply_on(*change),
+            OpenCard::Change(change, _) => self.state(cx).review.reply_on(*change),
         };
         let reply = match (comment, open) {
             (Some(comment), _) | (None, OpenCard::Thread(comment)) => {
@@ -536,7 +570,9 @@ impl EditorShell {
                     date,
                 }
             }
-            (None, OpenCard::Change(change)) => EditorCommand::ReplyToChange { change, text, date },
+            (None, OpenCard::Change(change, _)) => {
+                EditorCommand::ReplyToChange { change, text, date }
+            }
         };
         if self.run_editor(reply, window, cx).is_some() {
             self.review_panel
@@ -561,7 +597,7 @@ impl EditorShell {
             Some(OpenCard::Thread(comment)) => (state.review.threads.iter())
                 .find(|thread| thread.comment.id == *comment && !thread.resolved)
                 .map(|thread| thread.comment.id.clone()),
-            Some(OpenCard::Change(change)) => state.review.reply_on(*change),
+            Some(OpenCard::Change(change, _)) => state.review.reply_on(*change),
             None => None,
         };
         if thread != self.review_panel.replying {
@@ -618,11 +654,11 @@ impl EditorShell {
     /// nothing, so that its field keeps the focus.
     fn open_change(
         &mut self,
-        (shown, range): (EditRange, EditRange),
+        ((shown, scope), range): ((EditRange, ChangeScope), EditRange),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let card = OpenCard::Change(shown);
+        let card = OpenCard::Change(shown, scope);
         if self.review_panel.open.as_ref() == Some(&card) {
             return;
         }
@@ -1127,7 +1163,8 @@ impl EditorShell {
             EditRange::new(change.range.start, with.range.end)
         });
         let shown = whole_change(change, with);
-        let open = self.review_panel.open == Some(OpenCard::Change(shown));
+        let scope = change.kind.scope();
+        let open = self.review_panel.open == Some(OpenCard::Change(shown, scope));
         let mut row = author_row(
             writer,
             &format!("change-{index}"),
@@ -1143,7 +1180,7 @@ impl EditorShell {
                 cx,
             )
             .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-                shell.run_editor(EditorCommand::AcceptChange(shown), window, cx);
+                shell.run_editor(EditorCommand::AcceptChange(shown, scope), window, cx);
             }));
             row = row.child(named(format!("review-accept-{index}"), button));
         }
@@ -1155,7 +1192,7 @@ impl EditorShell {
                 cx,
             )
             .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-                shell.run_editor(EditorCommand::RejectChange(shown), window, cx);
+                shell.run_editor(EditorCommand::RejectChange(shown, scope), window, cx);
             }));
             row = row.child(named(format!("review-reject-{index}"), button));
         }
@@ -1181,7 +1218,7 @@ impl EditorShell {
             body = body.child(self.render_reply(index, cx));
         }
         body.on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-            shell.open_change((shown, range), window, cx);
+            shell.open_change(((shown, scope), range), window, cx);
         }))
         .into_any_element()
     }
@@ -1653,8 +1690,8 @@ mod tests {
     };
     use crate::chrome::{ChromeState, ReviewItems, test_chrome_state};
     use crate::contract::{
-        Affinity, EditPosition, EditingMode, EditorCommand, EditorSession, Selection,
-        TrackedChangeKind,
+        Affinity, Alignment, EditPosition, EditRange, EditingMode, EditorCommand, EditorSession,
+        Selection, TrackedChangeKind,
     };
     use crate::presence::{ActorKind, Avatar, Role};
     use crate::roster::{Collaborator, Roster};
@@ -1898,6 +1935,53 @@ mod tests {
                     replies: Vec::new(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_paragraph_parts_no_replacement_and_takes_no_reply_to_its_text() {
+        let mut session = session("one two");
+        run(
+            &mut session,
+            EditorCommand::SetEditingMode(EditingMode::Suggesting),
+        );
+        select(&mut session, 0, 3);
+        run(&mut session, EditorCommand::InsertText("1".to_owned()));
+        run(&mut session, EditorCommand::Align(Alignment::Center));
+        let items = ReviewItems::of(&session);
+        let replacing = EditRange::new(items.changes[1].shown.start, items.changes[2].shown.end);
+        run(
+            &mut session,
+            EditorCommand::ReplyToChange {
+                change: replacing,
+                text: "Why?".to_owned(),
+                date: None,
+            },
+        );
+        let items = ReviewItems::of(&session);
+        let mut entries = items.entries.clone();
+        entries.sort_by_key(|entry| match entry {
+            ReviewEntry::Change { change, .. } => *change,
+            ReviewEntry::Thread(_) => usize::MAX,
+        });
+        assert_eq!(
+            entries,
+            [
+                ReviewEntry::Change {
+                    change: 0,
+                    with: None,
+                    replies: Vec::new(),
+                },
+                ReviewEntry::Change {
+                    change: 1,
+                    with: Some(2),
+                    replies: vec![0],
+                },
+            ]
+        );
+        assert_eq!(
+            items.changes[0].kind,
+            TrackedChangeKind::ParagraphFormatting
         );
     }
 

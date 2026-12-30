@@ -15,6 +15,7 @@ pub(crate) mod numbers;
 pub(crate) mod order;
 pub(crate) mod people;
 pub(crate) mod picture;
+mod records;
 pub(crate) mod review;
 mod reviewing;
 mod revise;
@@ -27,6 +28,8 @@ pub(super) mod table;
 pub(crate) mod tags;
 pub(crate) mod toc;
 mod tracked;
+
+use records::Recorded;
 
 use std::ops::Range;
 
@@ -45,6 +48,7 @@ use super::{
 use crate::ns::{W, W14, XML};
 use crate::revisions::MarkupMode;
 use crate::text_source::{Affinity, Changes, Piece, SourcePosition, Stop, TextSourceMap};
+use crate::transaction::Formats;
 use numbers::NextNumbers;
 
 /// A transaction at work on its copy of the version.
@@ -70,6 +74,9 @@ pub(super) struct Work<'d> {
     /// The first ID of the lists and the abstract lists that the edits add, when they take IDs
     /// of the source's own.
     first_list_id: Option<u32>,
+    /// The styles, the numbering and the theme of the source, with which it reads the look of
+    /// its text; none for a transaction that only reads.
+    formats: Option<&'d Formats>,
     /// Whether the transaction comes from outside the editing, whose edits are never tracked.
     outside: bool,
     /// How the source shows its text, for a transaction from outside the editing whose places
@@ -119,6 +126,15 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::ReplaceParagraphs { .. }
             | Edit::SplitParagraph { .. }
             | Edit::MergeParagraphs { .. }
+            | Edit::SetRunProperties { .. }
+            | Edit::ClearRunProperties { .. }
+            | Edit::SetMarkProperties { .. }
+            | Edit::SetParagraphProperties { .. }
+            | Edit::ClearParagraphProperties { .. }
+            | Edit::CopyFormatting { .. }
+            | Edit::SetList { .. }
+            | Edit::ChangeListLevel { .. }
+            | Edit::NewList { .. }
     )
 }
 
@@ -428,6 +444,7 @@ impl<'d> Work<'d> {
             tracking,
             own_tracking: false,
             first_list_id: None,
+            formats: None,
             outside: false,
             display: None,
         }
@@ -439,6 +456,14 @@ impl<'d> Work<'d> {
         Self {
             author,
             date,
+            ..self
+        }
+    }
+
+    /// The transaction, which reads the look of the text with `formats`.
+    pub(super) fn with_formats(self, formats: &'d Formats) -> Self {
+        Self {
+            formats: Some(formats),
             ..self
         }
     }
@@ -602,13 +627,13 @@ impl<'d> Work<'d> {
             | Edit::SetRowGrid { .. }
             | Edit::InsertObject { .. } => self.elements(edit),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
-            Edit::AcceptRevisions { range } => {
+            Edit::AcceptRevisions { range, scope } => {
                 let range = self.positions.map_range(*range);
-                self.review_range(range, true).map(Some)
+                self.review_range(range, *scope, true).map(Some)
             }
-            Edit::RejectRevisions { range } => {
+            Edit::RejectRevisions { range, scope } => {
                 let range = self.positions.map_range(*range);
-                self.review_range(range, false).map(Some)
+                self.review_range(range, *scope, false).map(Some)
             }
             Edit::ReviewAll { author, accept } => {
                 self.review_all(author.as_deref(), *accept).map(|()| None)
@@ -1266,14 +1291,11 @@ impl<'d> Work<'d> {
         check_range(&map, &(at.offset..at.offset))?;
         self.check_unjoined(at.paragraph)?;
         check_unlocked(&self.part, at.paragraph)?;
-        if self.tracks() {
-            if is_empty(&map) && self.list_level(at.paragraph).is_some() {
-                return Err(Refusal::UntrackedEdit);
-            }
-            return self.split_tracked(at, true);
-        }
         if !self.outside && is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
             return Ok(at);
+        }
+        if self.tracks() {
+            return self.split_tracked(at, true);
         }
         self.split_keeping_list(at)
     }
@@ -1482,10 +1504,11 @@ impl<'d> Work<'d> {
             .try_for_each(|element| self.renumber(element))
     }
 
-    /// Adds a paragraph after `paragraph` with its attributes, its properties without their
-    /// record of earlier properties, its section end, the mark properties `caret` where a run
-    /// held the place of the split, and, at the end of the paragraph, the style that follows
-    /// its style. The paragraph keeps its own identity attributes, which the new one does not
+    /// Adds a paragraph after `paragraph` with its attributes, its properties with their
+    /// formatting record, its section end, the mark properties `caret` where a run held the
+    /// place of the split, and, at the end of the paragraph, the style that follows its style.
+    /// While the edits are tracked, its mark is the one that stood there: it takes the
+    /// properties and the style at the end of the paragraph alone, as changes of formatting. The paragraph keeps its own identity attributes, which the new one does not
     /// take.
     fn new_paragraph_after(
         &mut self,
@@ -1504,7 +1527,7 @@ impl<'d> Work<'d> {
         let properties = match w_child(&self.part, paragraph, "pPr") {
             Some(properties) => {
                 let copy = self.part.copy_node(properties, true, new, 0)?;
-                self.remove_children(copy, &["pPrChange"])?;
+                self.renumber_within(copy)?;
                 self.order_children(copy, order::PARAGRAPH)?;
                 self.remove_children(properties, &["sectPr"])?;
                 copy
@@ -1512,15 +1535,37 @@ impl<'d> Work<'d> {
             None => self.new_properties(new)?,
         };
         if let CaretMark::Run(run) = caret {
-            self.set_mark(properties, run)?;
+            if !self.tracks() {
+                self.set_mark(properties, run)?;
+            } else if at_end {
+                self.change_mark(new, properties, run)?;
+            }
         }
         if at_end {
-            self.follow_style(properties)?;
+            self.recorded((new, properties), Recorded::Paragraph, |work| {
+                work.follow_style(properties)
+            })?;
         }
         if self.part.child_count(properties) == 0 {
             self.remove(properties)?;
         }
         Ok(new)
+    }
+
+    /// Gives the mark of `paragraph`, whose properties are `properties`, the formatting of the run
+    /// properties `run` as a change of its formatting, so that text typed at it goes on as the
+    /// text before it and a rejection gives the mark its formatting back.
+    fn change_mark(
+        &mut self,
+        paragraph: NodeKey,
+        properties: NodeKey,
+        run: Option<NodeKey>,
+    ) -> Result<(), Refusal> {
+        let mark = self.ensure_child(properties, order::PARAGRAPH, "rPr")?;
+        self.recorded((paragraph, mark), Recorded::Mark, |work| {
+            work.copy_children(run, mark, order::RUN, (&MARK_ONLY, &MARK_ONLY))
+        })?;
+        self.remove_if_empty(mark)
     }
 
     /// Gives the paragraph properties `properties` the mark properties of the run properties

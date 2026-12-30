@@ -2,7 +2,7 @@
 //! tracked changes, and the edits of comment threads, each as the person's access allows.
 
 use f_office::transaction::{
-    Affinity, CommentThread, Edit, EditPosition, EditRange, HistoryMode, TrackedChange,
+    Affinity, ChangeScope, CommentThread, Edit, EditPosition, EditRange, HistoryMode, TrackedChange,
 };
 
 use super::EditorSession;
@@ -17,8 +17,8 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
         cmd,
         EditorCommand::SetEditingMode(_)
             | EditorCommand::SetMarkupDisplay(_)
-            | EditorCommand::AcceptChange(_)
-            | EditorCommand::RejectChange(_)
+            | EditorCommand::AcceptChange(..)
+            | EditorCommand::RejectChange(..)
             | EditorCommand::AcceptAllChanges(_)
             | EditorCommand::RejectAllChanges(_)
             | EditorCommand::ReplyToChange { .. }
@@ -77,17 +77,25 @@ impl<H: SourceHost> EditorSession<H> {
                     date,
                 })
             }
-            EditorCommand::AcceptChange(range) => {
+            EditorCommand::AcceptChange(range, scope) => {
                 if self.editing_access != EditingAccess::Edit {
                     return Err(EditRefusal::NotAllowed);
                 }
-                self.review(Edit::AcceptRevisions { range })
+                self.review(Edit::AcceptRevisions {
+                    range,
+                    scope: Some(scope),
+                })
             }
-            EditorCommand::RejectChange(range) => {
-                if self.editing_access != EditingAccess::Edit && !self.all_own_changes(range)? {
+            EditorCommand::RejectChange(range, scope) => {
+                if self.editing_access != EditingAccess::Edit
+                    && !self.all_own_changes(range, scope)?
+                {
                     return Err(EditRefusal::NotAllowed);
                 }
-                self.review(Edit::RejectRevisions { range })
+                self.review(Edit::RejectRevisions {
+                    range,
+                    scope: Some(scope),
+                })
             }
             EditorCommand::AddComment { text, date } => {
                 let range = self.comment_range()?;
@@ -190,21 +198,24 @@ impl<H: SourceHost> EditorSession<H> {
         ))
     }
 
-    /// Whether the person wrote every tracked change that the review of `range` takes, the
-    /// changes of the properties of the paragraphs and the tables that it meets among them.
-    fn all_own_changes(&self, range: EditRange) -> Result<bool, EditRefusal> {
+    /// Whether the person wrote every tracked change that the review of `range` within `scope`
+    /// takes, the changes of the properties of the tables that it meets among them.
+    fn all_own_changes(&self, range: EditRange, scope: ChangeScope) -> Result<bool, EditRefusal> {
         let Some(author) = self.source().revision_author() else {
             return Ok(false);
         };
-        let authors = self.source().review_authors(range)?;
+        let authors = self.source().review_authors(range, Some(scope))?;
         if authors.iter().any(|found| found != author) {
             return Ok(false);
         }
         let source = self.source();
         let mut met = self.tracked_changes();
         met.retain(|change| {
-            source.order(change.shown.start, range.end).is_lt()
-                && source.order(range.start, change.shown.end).is_lt()
+            // A change of an empty paragraph takes no text, and is the listed change itself.
+            let same = change.shown == range;
+            let meets = source.order(change.shown.start, range.end).is_lt()
+                && source.order(range.start, change.shown.end).is_lt();
+            change.kind.scope() == scope && (same || meets)
         });
         Ok(self.document.host.made_changes(&met))
     }

@@ -24,6 +24,7 @@ mod connect_agent_popover;
 pub mod dialogs;
 mod documents_panel;
 pub mod find_bar;
+mod format_words;
 mod header;
 pub mod icons;
 mod link_chip;

@@ -2,7 +2,11 @@
 //! suggestion in Suggesting, no change in Viewing, the acceptance and the rejection of the
 //! listed changes, and the comment threads, each as the person's access allows.
 
-use f_office::transaction::{CommentThread, EditRange, TrackedChange, TrackedChangeKind};
+use f_office::transaction::{
+    BuiltInStyle, ChangeScope, CommentThread, EditRange, FormatChange, TrackedChange,
+    TrackedChangeKind,
+};
+use f_office::{Alignment, HighlightColor};
 
 use super::*;
 
@@ -222,9 +226,15 @@ fn a_listed_change_is_accepted_or_rejected_by_its_range() {
     run(&mut session, EditorCommand::DeleteSelection);
     let listed = session.tracked_changes();
     assert_eq!(listed.len(), 2, "{listed:?}");
-    run(&mut session, EditorCommand::RejectChange(listed[0].shown));
+    run(
+        &mut session,
+        EditorCommand::RejectChange(listed[0].shown, ChangeScope::Text),
+    );
     let left = session.tracked_changes()[0].shown;
-    run(&mut session, EditorCommand::AcceptChange(left));
+    run(
+        &mut session,
+        EditorCommand::AcceptChange(left, ChangeScope::Text),
+    );
     assert_eq!(session.tracked_changes(), Vec::<TrackedChange>::new());
     assert_eq!(text(&session), "Hello world!");
 }
@@ -259,11 +269,11 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
     session.set_editing_access(EditingAccess::Comment);
     let theirs = session.tracked_changes()[0].shown;
     assert_eq!(
-        session.dispatch(EditorCommand::AcceptChange(theirs)),
+        session.dispatch(EditorCommand::AcceptChange(theirs, ChangeScope::Text)),
         Err(EditRefusal::NotAllowed)
     );
     assert_eq!(
-        session.dispatch(EditorCommand::RejectChange(theirs)),
+        session.dispatch(EditorCommand::RejectChange(theirs, ChangeScope::Text)),
         Err(EditRefusal::NotAllowed)
     );
     let ids: Vec<(String, String)> = session
@@ -285,7 +295,10 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
     select(&mut session, 0, 0, 0);
     type_text(&mut session, "A ");
     let own = session.tracked_changes()[0].shown;
-    run(&mut session, EditorCommand::RejectChange(own));
+    run(
+        &mut session,
+        EditorCommand::RejectChange(own, ChangeScope::Text),
+    );
     assert_eq!(session.comment_threads().len(), 1);
 }
 
@@ -336,17 +349,20 @@ fn a_commenter_cannot_reject_a_change_of_the_properties_of_another_person() {
     session.set_editing_access(EditingAccess::Comment);
     let own = session.tracked_changes()[0].shown;
     assert_eq!(
-        session.dispatch(EditorCommand::RejectChange(own)),
+        session.dispatch(EditorCommand::RejectChange(own, ChangeScope::Text)),
         Err(EditRefusal::NotAllowed)
     );
     let theirs = EditRange::new(place(&session, 1, 0), place(&session, 1, 5));
     assert_eq!(
-        session.dispatch(EditorCommand::RejectChange(theirs)),
+        session.dispatch(EditorCommand::RejectChange(theirs, ChangeScope::Paragraphs)),
         Err(EditRefusal::NotAllowed)
     );
     assert!(main_xml(&session).contains("w:pPrChange"));
     session.set_editing_access(EditingAccess::Edit);
-    run(&mut session, EditorCommand::RejectChange(own));
+    run(
+        &mut session,
+        EditorCommand::RejectChange(own, ChangeScope::Text),
+    );
     assert!(!main_xml(&session).contains("w:tblPrChange"));
     assert_eq!(text(&session), "Cell\nHello world");
 }
@@ -538,4 +554,131 @@ fn a_reply_to_a_change_is_a_comment_on_its_text() {
     assert_eq!(session.tracked_changes().len(), 2, "the change waits");
     session.set_editing_access(EditingAccess::View);
     assert!(session.dispatch(reply("No")).is_err());
+}
+
+/// A session in Suggesting mode on the text `Hello world`.
+fn suggesting() -> EditorSession {
+    let mut session = named_session();
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    session
+}
+
+/// Runs `command` on a word in Suggesting mode, which makes one suggestion of the kind `kind`
+/// that names its change, and rejects it, which puts the formatting back.
+fn check_suggested(kind: TrackedChangeKind, command: EditorCommand) {
+    let name = format!("{command:?}");
+    let mut session = suggesting();
+    select(&mut session, 0, 0, 5);
+    let before = session.selection_format();
+    run(&mut session, command);
+    let changes = session.tracked_changes();
+    let made: Vec<_> = changes
+        .iter()
+        .map(|change| (change.kind, change.author.as_str()))
+        .collect();
+    assert_eq!(made, [(kind, PERSON)], "{name}");
+    assert_ne!(changes[0].formats, [FormatChange::Other], "{name}");
+    assert_ne!(session.selection_format(), before, "{name}");
+    run(
+        &mut session,
+        EditorCommand::RejectChange(changes[0].shown, kind.scope()),
+    );
+    assert_eq!(session.tracked_changes(), [], "{name}");
+    assert_eq!(session.selection_format(), before, "{name}");
+}
+
+#[test]
+fn each_command_of_characters_makes_a_suggestion_that_its_rejection_takes_back() {
+    for command in [
+        EditorCommand::ToggleBold,
+        EditorCommand::ToggleItalic,
+        EditorCommand::ToggleUnderline,
+        EditorCommand::ToggleStrikethrough,
+        EditorCommand::ToggleSuperscript,
+        EditorCommand::SetFontFamily("Georgia".to_owned()),
+        EditorCommand::SetFontSize(40),
+        EditorCommand::GrowFont,
+        EditorCommand::SetTextColor(Some("FF0000".to_owned())),
+        EditorCommand::SetHighlight(Some(HighlightColor::Yellow)),
+    ] {
+        check_suggested(TrackedChangeKind::Formatting, command);
+    }
+}
+
+#[test]
+fn each_command_of_paragraphs_makes_a_suggestion_that_its_rejection_takes_back() {
+    for command in [
+        EditorCommand::Align(Alignment::Center),
+        EditorCommand::SetLineSpacing(LineSpacingPreset::Double),
+        EditorCommand::ToggleSpaceBefore,
+        EditorCommand::ToggleSpaceAfter,
+        EditorCommand::IncreaseIndent,
+        EditorCommand::ApplyStyle(BuiltInStyle::Heading(1)),
+        EditorCommand::ToggleBulletedList,
+        EditorCommand::ToggleNumberedList,
+    ] {
+        check_suggested(TrackedChangeKind::ParagraphFormatting, command);
+    }
+}
+
+#[test]
+fn bold_pressed_twice_leaves_no_suggestion() {
+    let mut session = suggesting();
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::ToggleBold);
+    assert_eq!(
+        session.tracked_changes()[0].formats,
+        [FormatChange::Bold(true)]
+    );
+    run(&mut session, EditorCommand::ToggleBold);
+    assert_eq!(session.tracked_changes(), []);
+}
+
+#[test]
+fn text_typed_in_bold_is_one_suggestion_of_text() {
+    let mut session = suggesting();
+    select(&mut session, 0, 11, 11);
+    run(&mut session, EditorCommand::ToggleBold);
+    type_text(&mut session, "!");
+    assert_eq!(changes(&session).len(), 1);
+    let xml = main_xml(&session);
+    assert!(
+        xml.contains("<w:b/>") && !xml.contains("rPrChange"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_commenter_suggests_formatting_and_rejects_only_their_own() {
+    let mut session = named_session();
+    session.set_editing_access(EditingAccess::Comment);
+    session.set_revision_author(Some("Bo".to_owned()));
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::ToggleBold);
+    session.set_revision_author(Some(PERSON.to_owned()));
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::Align(Alignment::Center));
+    let listed = session.tracked_changes();
+    let theirs = listed.iter().find(|change| change.author == "Bo").unwrap();
+    let own = listed
+        .iter()
+        .find(|change| change.author == PERSON)
+        .unwrap();
+    assert_eq!(
+        session.dispatch(EditorCommand::RejectChange(
+            theirs.shown,
+            theirs.kind.scope()
+        )),
+        Err(EditRefusal::NotAllowed)
+    );
+    // The paragraph's change is theirs alone, though Bo's stands on the same text.
+    run(
+        &mut session,
+        EditorCommand::RejectChange(own.shown, own.kind.scope()),
+    );
+    assert_eq!(session.tracked_changes().len(), 1);
+    assert_eq!(session.tracked_changes()[0].author, "Bo");
 }

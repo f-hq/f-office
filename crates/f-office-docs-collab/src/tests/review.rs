@@ -2,7 +2,11 @@
 //! that a copy makes, what the other copies and the exported file hold, whom the updates name,
 //! and a shared document of the first form.
 
-use f_office::MarkupMode;
+use f_office::transaction::{
+    BuiltInStyle, FormatChange, ListDefinition, ParagraphProperty, RunProperty, TrackedChange,
+    TrackedChangeKind,
+};
+use f_office::{Alignment, MarkupMode};
 
 use super::*;
 
@@ -200,9 +204,9 @@ fn check_decision(accept: bool) {
     let suggested = dump(room.clients[1].source());
     let range = range(&room.clients[1], (0, 0), (0, 12));
     let (decision, kept) = if accept {
-        (Edit::AcceptRevisions { range }, "one three")
+        (Edit::AcceptRevisions { range, scope: None }, "one three")
     } else {
-        (Edit::RejectRevisions { range }, "one two")
+        (Edit::RejectRevisions { range, scope: None }, "one two")
     };
     edit(room.client(1), decision);
     let update = sent(&mut room, 1);
@@ -645,4 +649,213 @@ fn an_undo_of_a_replacement_puts_the_comment_back_on_the_first_words() {
     room.sync();
     SourceHost::undo(room.client(0)).unwrap();
     check_marked(&mut room, "two");
+}
+
+/// The edit of `client` that makes characters `from` to `to` of its first paragraph bold.
+fn bolding(client: &Client, (from, to): (usize, usize)) -> Edit {
+    Edit::SetRunProperties {
+        range: range(client, (0, from), (0, to)),
+        properties: vec![RunProperty::Bold(Some(true))],
+    }
+}
+
+/// The edit of `client` that sets `alignment` on its paragraphs `first` to `last`.
+fn aligning(client: &Client, (first, last): (usize, usize), alignment: Alignment) -> Edit {
+    Edit::SetParagraphProperties {
+        range: range(client, (first, 0), (last, 1)),
+        properties: vec![ParagraphProperty::Alignment(Some(alignment))],
+    }
+}
+
+/// The attributions of the changes of formatting of `client`, by their kind.
+fn formatted_by(client: &Client, kind: TrackedChangeKind) -> Vec<Option<Attribution>> {
+    let mut changes = client.source().tracked_changes();
+    changes.retain(|change| change.kind == kind);
+    client.change_attributions(&changes)
+}
+
+/// Reviews the only change of the kind `kind` of `client`.
+fn review_only(client: &mut Client, kind: TrackedChangeKind, accept: bool) {
+    let mut changes = client.source().tracked_changes();
+    changes.retain(|change| change.kind == kind);
+    assert_eq!(changes.len(), 1);
+    let (range, scope) = (changes[0].shown, Some(kind.scope()));
+    let decision = if accept {
+        Edit::AcceptRevisions { range, scope }
+    } else {
+        Edit::RejectRevisions { range, scope }
+    };
+    edit(client, decision);
+}
+
+#[test]
+fn suggested_formatting_reaches_the_other_copy_with_the_account_that_made_it() {
+    let mut room = room(&["one two", "three"]);
+    let mut server = server(&room);
+    let bold = bolding(room.client(0), (0, 3));
+    suggest(room.client(0), bold);
+    let update = sent(&mut room, 0);
+    assert_eq!(claims(&mut server, &update), claim(ADA));
+    server.apply_update(&update).unwrap();
+    let center = aligning(room.client(1), (0, 1), Alignment::Center);
+    suggest(room.client(1), center);
+    let update = sent(&mut room, 1);
+    let claimed = claims(&mut server, &update);
+    assert!(claimed.contains(BO) && !claimed.contains(ADA), "{claimed}");
+    server.apply_update(&update).unwrap();
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let ada = Some(Attribution::user(ADA));
+        let bo = Some(Attribution::user(BO));
+        assert_eq!(formatted_by(client, TrackedChangeKind::Formatting), [ada]);
+        assert_eq!(
+            formatted_by(client, TrackedChangeKind::ParagraphFormatting),
+            [bo]
+        );
+    }
+}
+
+/// Ada suggests formatting of the kind `kind`, and Bo accepts (`accept`) or rejects it and then
+/// undoes it: every copy follows, and the room finds no claim in what Bo sends.
+fn check_format_decision(kind: TrackedChangeKind, accept: bool) {
+    let mut room = room(&["one two", "three"]);
+    let mut server = server(&room);
+    let plain = dump(room.clients[1].source());
+    let change = if kind == TrackedChangeKind::Formatting {
+        bolding(room.client(0), (0, 3))
+    } else {
+        aligning(room.client(0), (0, 0), Alignment::End)
+    };
+    suggest(room.client(0), change);
+    let update = sent(&mut room, 0);
+    server.apply_update(&update).unwrap();
+    let suggested = dump(room.clients[1].source());
+    review_only(room.client(1), kind, accept);
+    let update = sent(&mut room, 1);
+    assert_eq!(claims(&mut server, &update), "[]");
+    server.apply_update(&update).unwrap();
+    room.check();
+    assert_eq!(changes(&room.clients[0]), []);
+    let left = dump(room.clients[0].source());
+    assert_eq!(left == plain, !accept, "{left:?}");
+    SourceHost::undo(room.client(1)).unwrap();
+    let update = sent(&mut room, 1);
+    assert_eq!(claims(&mut server, &update), "[]");
+    room.check();
+    assert_eq!(dump(room.clients[0].source()), suggested);
+}
+
+#[test]
+fn an_accepted_format_reaches_every_copy_and_an_undo_takes_it_back() {
+    check_format_decision(TrackedChangeKind::Formatting, true);
+    check_format_decision(TrackedChangeKind::ParagraphFormatting, true);
+}
+
+#[test]
+fn a_rejected_format_reaches_every_copy_and_an_undo_takes_it_back() {
+    check_format_decision(TrackedChangeKind::Formatting, false);
+    check_format_decision(TrackedChangeKind::ParagraphFormatting, false);
+}
+
+#[test]
+fn formatting_suggested_by_two_people_at_once_gives_every_copy_one_change() {
+    let mut room = room(&["one two"]);
+    let bold = bolding(room.client(0), (0, 7));
+    suggest(room.client(0), bold);
+    let italic = Edit::SetRunProperties {
+        range: range(room.client(1), (0, 0), (0, 7)),
+        properties: vec![RunProperty::Italic(Some(true))],
+    };
+    suggest(room.client(1), italic);
+    room.sync();
+    room.check();
+    let source = room.clients[0].source();
+    let listed = source.tracked_changes();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        listed[0].formats,
+        [FormatChange::Bold(true), FormatChange::Italic(true)]
+    );
+    review_only(room.client(0), TrackedChangeKind::Formatting, false);
+    room.sync();
+    room.check();
+    let xml = String::from_utf8(room.clients[1].source().main().to_bytes()).unwrap();
+    assert!(!xml.contains("<w:b/>") && !xml.contains("<w:i/>"), "{xml}");
+}
+
+#[test]
+fn a_file_with_suggested_formatting_comes_in_again_as_it_went_out() {
+    let mut room = room(&["one two", "three"]);
+    let bold = bolding(room.client(0), (0, 3));
+    suggest(room.client(0), bold);
+    let center = aligning(room.client(0), (1, 1), Alignment::Center);
+    suggest(room.client(0), center);
+    room.sync();
+    let files: Vec<Vec<u8>> = room
+        .clients
+        .iter()
+        .map(|client| client.doc().export_docx().unwrap())
+        .collect();
+    assert_eq!(
+        files[0], files[1],
+        "the numbers of the changes are the same"
+    );
+    let again = Room::new(&files[0], &[1, 2]);
+    let listed = |client: &Client| -> Vec<(TrackedChangeKind, String, Vec<FormatChange>)> {
+        let changes = client.source().tracked_changes();
+        let of = |change: TrackedChange| (change.kind, change.author, change.formats);
+        changes.into_iter().map(of).collect()
+    };
+    assert_eq!(listed(&again.clients[1]), listed(&room.clients[0]));
+    assert_eq!(listed(&again.clients[1]).len(), 2);
+    assert_eq!(parts_naming(&files[0], ADA), [""; 0]);
+}
+
+#[test]
+fn a_suggested_heading_and_a_suggested_list_reach_every_copy_with_their_definitions() {
+    let mut room = room(&["one", "two"]);
+    let plain = dump(room.clients[1].source());
+    let heading = BuiltInStyle::Heading(4);
+    let edits = [
+        vec![
+            Edit::AddStyle { style: heading },
+            Edit::SetParagraphProperties {
+                range: range(room.client(0), (0, 0), (0, 1)),
+                properties: vec![ParagraphProperty::Style(heading.id())],
+            },
+        ],
+        vec![Edit::NewList {
+            range: range(room.client(0), (1, 0), (1, 1)),
+            list: ListDefinition::numbers(),
+        }],
+    ];
+    SourceHost::set_own_tracking(room.client(0), true);
+    for edits in edits {
+        SourceHost::apply(room.client(0), &edits, None, HistoryMode::New).unwrap();
+    }
+    SourceHost::set_own_tracking(room.client(0), false);
+    room.sync();
+    room.check();
+    let formats: Vec<Vec<FormatChange>> = room.clients[1]
+        .source()
+        .tracked_changes()
+        .into_iter()
+        .map(|change| change.formats)
+        .collect();
+    assert_eq!(
+        formats,
+        [
+            vec![FormatChange::Style(heading.id())],
+            vec![FormatChange::List(true)],
+        ]
+    );
+    let reject = Edit::ReviewAll {
+        author: Some("Ada".to_owned()),
+        accept: false,
+    };
+    edit(room.client(1), reject);
+    room.sync();
+    room.check();
+    assert_eq!(dump(room.clients[0].source()), plain);
 }

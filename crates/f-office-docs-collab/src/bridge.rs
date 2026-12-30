@@ -1127,11 +1127,9 @@ impl Bridge {
         source: &SourceDocument,
         paragraph: NodeKey,
     ) -> Option<Story> {
-        if self.body.iter().any(|entry| entry.node == paragraph) {
-            return Some(Story::body(doc));
-        }
-        let (id, key, _) = self.cell_holding(source, paragraph)?;
-        cell_story(&doc.get_map(TABLES), &id, &key)
+        self.story_with_entries(doc, source, paragraph)
+            .ok()
+            .map(|(story, _)| story)
     }
 
     /// The text of the story that holds the paragraph of `position` and the place of
@@ -1148,17 +1146,7 @@ impl Bridge {
         position: EditPosition,
     ) -> Result<(LoroText, usize), CollabError> {
         let paragraph = position.paragraph;
-        let (text, entries) = if self.body.iter().any(|entry| entry.node == paragraph) {
-            (Story::body(doc).text, Cow::Borrowed(self.body.as_slice()))
-        } else {
-            let (id, key, cell) = self
-                .cell_holding(source, paragraph)
-                .ok_or(CollabError::NotShared)?;
-            let story =
-                cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
-            let entries = cell_entries(source, &story, cell)?;
-            (story.text, Cow::Owned(entries))
-        };
+        let (Story { text, .. }, entries) = self.story_with_entries(doc, source, paragraph)?;
         let mut start = 0;
         for entry in entries.iter() {
             if entry.node == paragraph {
@@ -1174,6 +1162,38 @@ impl Bridge {
             start += entry.len;
         }
         Err(CollabError::NotShared)
+    }
+
+    /// The story of `doc` that holds the paragraph `paragraph` of `source`, with its entries.
+    fn story_with_entries(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        paragraph: NodeKey,
+    ) -> Result<(Story, Cow<'_, [Entry]>), CollabError> {
+        if self.body.iter().any(|entry| entry.node == paragraph) {
+            return Ok((Story::body(doc), Cow::Borrowed(self.body.as_slice())));
+        }
+        let (id, key, cell) = self
+            .cell_holding(source, paragraph)
+            .ok_or(CollabError::NotShared)?;
+        let story = cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
+        let entries = cell_entries(source, &story, cell)?;
+        Ok((story, Cow::Owned(entries)))
+    }
+
+    /// The value of the property `key` of the paragraph `paragraph` of `source`, or of its mark,
+    /// as `doc` stores it; none when `doc` holds none.
+    pub(crate) fn stored_property(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        paragraph: NodeKey,
+        key: &str,
+    ) -> Option<String> {
+        let (story, entries) = self.story_with_entries(doc, source, paragraph).ok()?;
+        let entry = entries.iter().find(|entry| entry.node == paragraph)?;
+        story.stored_properties(entry.id.as_deref()?).remove(key)
     }
 
     /// The place of the source at the character `index` of the text `container`, on the side

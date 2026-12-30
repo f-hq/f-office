@@ -514,9 +514,15 @@ fn a_rejected_enter_joins_the_paragraphs_again_and_an_accepted_one_keeps_them() 
             EditPosition::new(both[1], 0, Affinity::Before),
         );
         let review = if reject {
-            Edit::RejectRevisions { range: mark }
+            Edit::RejectRevisions {
+                range: mark,
+                scope: None,
+            }
         } else {
-            Edit::AcceptRevisions { range: mark }
+            Edit::AcceptRevisions {
+                range: mark,
+                scope: None,
+            }
         };
         source.apply(&[review], None, HistoryMode::New).unwrap();
         let body = body(&source);
@@ -616,21 +622,6 @@ fn a_deletion_across_paragraphs_marks_their_text_and_the_mark_between_deleted() 
     assert_eq!(
         (caret.paragraph, caret.offset),
         (all_paragraphs(&applied.source)[1], 5)
-    );
-}
-
-#[test]
-fn enter_in_an_empty_list_item_has_no_tracked_form() {
-    let original = tracking(concat!(
-        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>"#,
-        "</w:p>"
-    ));
-    let mut source = open(&original);
-    source.set_revision_author(Some(AUTHOR.to_owned()));
-    let edit = entered(&source, 0);
-    assert_eq!(
-        source.apply(&[edit], None, HistoryMode::New),
-        Err(Refusal::UntrackedEdit)
     );
 }
 

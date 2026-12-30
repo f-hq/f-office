@@ -31,7 +31,7 @@ const ADDS: u8 = 1;
 const CHANGES: u8 = 2;
 
 /// Why a tracked edit of text failed: the markup of its tracked change, or a refusal.
-enum Fault {
+pub(super) enum Fault {
     Track(TrackFault),
     Refused(Refusal),
 }
@@ -43,7 +43,7 @@ impl From<TrackFault> for Fault {
 }
 
 /// The refusal of the fault `fault`.
-fn refusal(fault: Fault) -> Refusal {
+pub(super) fn refusal(fault: Fault) -> Refusal {
     match fault {
         Fault::Refused(refusal) => refusal,
         Fault::Track(TrackFault::Depth { .. }) => Refusal::Xml(XmlError::TooDeep),

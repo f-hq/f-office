@@ -158,7 +158,7 @@ impl Story {
     }
 
     /// The properties of the paragraph `id` as the map holds them.
-    fn stored_properties(&self, id: &str) -> Marks {
+    pub(crate) fn stored_properties(&self, id: &str) -> Marks {
         map_at(&self.paragraphs, id).map_or_else(Marks::new, |map| string_values(&map))
     }
 

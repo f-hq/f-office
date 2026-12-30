@@ -1,5 +1,5 @@
 //! Whether an update is one that a commenter may send (**Commenter update**). A commenter
-//! suggests and comments, and changes nothing else: with every tracked change of theirs
+//! suggests, also formatting, and comments, and changes nothing else: with every tracked change of theirs
 //! rejected, the document reads as before, character by character and property by property.
 //!
 //! The room does not trust the editor that wrote the update, so the check reads what the update
@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use f_office::transaction::{ChangeScope, is_formatting, recorded_formatting};
 use loro::cursor::{Cursor, PosType, Side};
 use loro::event::Diff;
 use loro::{
@@ -24,12 +25,14 @@ use crate::comments::{
     CommentContent, RANGE, RESOLVED, comment_of_key, is_content_key, key_of, range_at,
 };
 use crate::content::{
-    MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
+    LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
 };
 use crate::delta::{keys_of, path_keys};
 use crate::doc::{BASE_ACTOR, is_raise};
-use crate::stamp::{Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, revision_of};
-use crate::stamp::{Stamp, is_revision_key};
+use crate::stamp::{
+    Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
+    RUN_REVISION, Stamp, is_revision_key, revision_of,
+};
 use crate::store::{
     BODY, BODY_PARAGRAPHS, COMMENTS, META, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES, map_at,
     paragraph_ids, stories, string_of,
@@ -41,6 +44,97 @@ const PLAIN_OBJECTS: [(char, &str); 2] = [('\t', "<w:tab/>"), ('\n', "<w:br/>")]
 
 /// The local name of the element of a paragraph's section, which no suggestion brings.
 const SECTION: &str = "sectPr";
+
+/// The key of the property of a paragraph that ends a section.
+const SECTION_KEY: &str = "p:w:sectPr";
+
+/// The marks of a character that are none of its formatting.
+const NO_LOOK: [&str; 6] = [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED];
+
+/// The formatting of a character, a paragraph's mark or a paragraph, each element by its name,
+/// with the formatting record beside it (**Formatting record**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Look {
+    elements: BTreeMap<String, String>,
+    record: Option<String>,
+}
+
+impl Look {
+    /// The look of the values `values`, whose record has the key `record`: those that `name`
+    /// names. None when one of them is no string.
+    fn of<'v>(
+        values: impl Iterator<Item = (&'v String, Option<String>)>,
+        record: &str,
+        name: impl Fn(&str) -> Option<&str>,
+    ) -> Option<Self> {
+        let mut look = Self {
+            elements: BTreeMap::new(),
+            record: None,
+        };
+        for (key, value) in values {
+            if key == record {
+                look.record = Some(value?);
+            } else if let Some(name) = name(key) {
+                look.elements.insert(name.to_owned(), value?);
+            }
+        }
+        Some(look)
+    }
+
+    /// The look of a character with the marks `marks`.
+    fn of_character(marks: &Attributes) -> Option<Self> {
+        let values = marks
+            .iter()
+            .map(|(key, value)| (key, string_of(Some(value))));
+        Self::of(values, RUN_REVISION, |key| {
+            (!NO_LOOK.contains(&key)).then_some(key)
+        })
+    }
+
+    /// The look of a paragraph's mark with the properties `held` of the paragraph.
+    fn of_mark(held: &Marks) -> Option<Self> {
+        let values = held.iter().map(|(key, value)| (key, Some(value.clone())));
+        Self::of(values, MARK_REVISION, |key| {
+            key.strip_prefix(MARK_KEY)
+                .filter(|_| !matches!(key, MARK_INSERTED | MARK_DELETED))
+        })
+    }
+
+    /// The look of a paragraph with the properties `held`.
+    fn of_paragraph(held: &Marks) -> Option<Self> {
+        let values = held.iter().map(|(key, value)| (key, Some(value.clone())));
+        Self::of(values, PARAGRAPH_REVISION, |key| {
+            key.strip_prefix(PARAGRAPH_KEY)
+                .filter(|_| key != SECTION_KEY)
+        })
+    }
+
+    /// The elements that the rejection of its record leaves: those that the record of `scope`
+    /// holds, or its own without one; none for a record of another form.
+    fn original(&self, scope: ChangeScope) -> Option<BTreeMap<String, String>> {
+        let Some(record) = &self.record else {
+            return Some(self.elements.clone());
+        };
+        let held = recorded_formatting(scope, revision_of(record)?.1?)?;
+        Some(
+            held.into_iter()
+                .map(|element| (element.name, element.xml))
+                .collect(),
+        )
+    }
+}
+
+/// Whether each element of `new` that is none of `old` is formatting of the kind `scope` that a
+/// copy reads.
+fn brings(
+    scope: ChangeScope,
+    old: &BTreeMap<String, String>,
+    new: &BTreeMap<String, String>,
+) -> bool {
+    new.iter()
+        .filter(|(name, xml)| old.get(*name) != Some(xml))
+        .all(|(name, xml)| is_formatting(scope, &[(name, xml)]))
+}
 
 /// The marks of one character.
 type Attributes = BTreeMap<String, LoroValue>;
@@ -313,6 +407,41 @@ impl Check<'_> {
                 && (new.is_none() || self.signs(new, property)))
     }
 
+    /// Whether the formatting of the kind `scope`, whose record has the key `key`, may go from
+    /// `old` to `new`: the commenter suggests it on what they did not insert (`own`), so that
+    /// the rejection of the record gives what the rejection of the old one gave, or they take
+    /// their suggestion back. A record of another person stays as it is, and what the commenter
+    /// inserted takes any formatting, since its rejection takes that along.
+    fn formats(
+        &self,
+        (scope, key): (ChangeScope, &str),
+        (old, new): (Option<&Look>, Option<&Look>),
+        own: bool,
+    ) -> bool {
+        let (Some(old), Some(new)) = (old, new) else {
+            return false;
+        };
+        if old == new {
+            return true;
+        }
+        if own {
+            return old.record == new.record && brings(scope, &old.elements, &new.elements);
+        }
+        let value = |look: &Look| look.record.as_deref().map(LoroValue::from);
+        if old.record.is_some() && !self.owns(key, value(old).as_ref()) {
+            return false;
+        }
+        let Some(original) = old.original(scope) else {
+            return false;
+        };
+        if new.record.is_none() {
+            return new.elements == original;
+        }
+        self.signs(value(new).as_ref(), true)
+            && new.original(scope).as_ref() == Some(&original)
+            && brings(scope, &old.elements, &new.elements)
+    }
+
     /// Whether the change `touched` of the story `place` is one of a commenter.
     fn story(&mut self, place: &Place, touched: &Touched) -> Result<bool, CollabError> {
         let Some(after) = place.story(self.after) else {
@@ -378,8 +507,24 @@ impl Check<'_> {
         self.signs(inserted.as_ref(), true)
     }
 
+    /// Whether the properties `held` of a paragraph are none once the commenter's suggestions of
+    /// formatting are rejected.
+    fn is_nothing(&self, held: &Marks) -> bool {
+        let is_own = |key: &str| {
+            let record = held.get(key).map(|value| value.as_str().into());
+            record.is_none() || self.owns(key, record.as_ref())
+        };
+        let others = [MARK_INSERTED, MARK_DELETED, SECTION_KEY];
+        held.is_empty()
+            || (!others.iter().any(|key| held.contains_key(*key))
+                && is_own(MARK_REVISION)
+                && is_own(PARAGRAPH_REVISION)
+                && self.formats_paragraph(&Marks::new(), held))
+    }
+
     /// The IDs of the paragraphs whose marks are among the characters `range` of the story `story`
-    /// and which the story need not hold: those of a paragraph without properties that holds
+    /// and which the story need not hold: those of a paragraph without properties but for the
+    /// commenter's suggestions ([`Self::is_nothing`]) that holds
     /// nothing but the commenter's suggestions, where the edit engine has an empty paragraph
     /// anyway: alone in the story, or between a table and another or the story's end
     /// ([`complete`](crate::content::complete)). The first suggestion there writes the
@@ -405,7 +550,7 @@ impl Check<'_> {
             };
             let (left, right) = (chars.get(..at), chars.get(at + 1..));
             if let Some(id) = string_of(marks.get(PARAGRAPH_ID))
-                && properties(Some(story), &id).is_some_and(|held| held.is_empty())
+                && properties(Some(story), &id).is_some_and(|held| self.is_nothing(&held))
                 && is_table(
                     left.unwrap_or_default()
                         .iter()
@@ -421,7 +566,7 @@ impl Check<'_> {
     }
 
     /// Whether the characters `old` of the story `before`, now the characters `new` of `after`,
-    /// changed in no more than the commenter's suggestion to delete them.
+    /// changed in no more than the commenter's suggestions to delete and to format them.
     fn keeps(
         &self,
         before: Option<&Story>,
@@ -432,15 +577,35 @@ impl Check<'_> {
         };
         let old = chars_of(&before.text, old)?;
         let new = chars_of(&after.text, new)?;
-        Ok(old.len() == new.len()
-            && old.iter().zip(&new).all(|((_, old), (_, new))| {
-                let rest = |marks: &Attributes| {
-                    let mut rest = marks.clone();
-                    rest.remove(DELETED);
-                    rest
-                };
-                self.deletes(old.get(DELETED), new.get(DELETED), false) && rest(old) == rest(new)
-            }))
+        if old.len() != new.len() {
+            return Ok(false);
+        }
+        // Neighbors that change alike are read once.
+        let mut pairs: Vec<(&Attributes, &Attributes)> = old
+            .iter()
+            .zip(&new)
+            .map(|((_, old), (_, new))| (old, new))
+            .collect();
+        pairs.dedup();
+        Ok(pairs
+            .into_iter()
+            .all(|(old, new)| self.keeps_character(old, new)))
+    }
+
+    /// Whether the marks of a character that stays may go from `old` to `new`.
+    fn keeps_character(&self, old: &Attributes, new: &Attributes) -> bool {
+        let same = NO_LOOK
+            .iter()
+            .filter(|key| **key != DELETED)
+            .all(|key| old.get(*key) == new.get(*key));
+        let own = self.owns(INSERTED, old.get(INSERTED));
+        let looks = [old, new].map(Look::of_character);
+        same && self.deletes(old.get(DELETED), new.get(DELETED), false)
+            && self.formats(
+                (ChangeScope::Characters, RUN_REVISION),
+                (looks[0].as_ref(), looks[1].as_ref()),
+                own,
+            )
     }
 
     /// Whether the characters `range` of the story `story` are ones that the commenter suggests
@@ -488,7 +653,9 @@ impl Check<'_> {
         if key == OBJECT {
             return PLAIN_OBJECTS.contains(&(ch, value.as_str()));
         }
-        key != PARAGRAPH_ID && self.looks.hold(self.before, key, &value)
+        key != PARAGRAPH_ID
+            && (self.looks.hold(self.before, key, &value)
+                || is_formatting(ChangeScope::Characters, &[(key, &value)]))
     }
 
     /// Whether the characters `range` of the story `story`, which are gone, are the commenter's
@@ -543,12 +710,10 @@ impl Check<'_> {
                 own && (old_del.is_none() || self.owns(MARK_DELETED, old_del.as_ref()))
             }
             _ if held && !own => {
-                let rest = |marks: &Marks| {
-                    let mut rest = marks.clone();
-                    rest.remove(MARK_DELETED);
-                    rest
-                };
-                self.deletes(old_del.as_ref(), new_del.as_ref(), true) && rest(&old) == rest(&new)
+                old_ins == new_ins
+                    && old.get(SECTION_KEY) == new.get(SECTION_KEY)
+                    && self.deletes(old_del.as_ref(), new_del.as_ref(), true)
+                    && self.formats_paragraph(&old, &new)
             }
             _ => {
                 let deleted = if held {
@@ -566,6 +731,22 @@ impl Check<'_> {
         }
     }
 
+    /// Whether the formatting of a paragraph that stays, and that of its mark, may go from that of
+    /// the properties `old` to that of `new`.
+    fn formats_paragraph(&self, old: &Marks, new: &Marks) -> bool {
+        let marks = [old, new].map(Look::of_mark);
+        let own = [old, new].map(Look::of_paragraph);
+        self.formats(
+            (ChangeScope::Characters, MARK_REVISION),
+            (marks[0].as_ref(), marks[1].as_ref()),
+            false,
+        ) && self.formats(
+            (ChangeScope::Paragraphs, PARAGRAPH_REVISION),
+            (own[0].as_ref(), own[1].as_ref()),
+            false,
+        )
+    }
+
     /// Whether a paragraph that the commenter suggests may have the property `key` of the value
     /// `value`.
     fn is_property(&mut self, key: &str, value: &str) -> bool {
@@ -577,7 +758,14 @@ impl Check<'_> {
                     .strip_prefix(PARAGRAPH_KEY)
                     .and_then(|name| name.rsplit(':').next())
                     == Some(SECTION);
-                !section && self.looks.hold(self.before, key, value)
+                let brings = |prefix: &str, scope| {
+                    key.strip_prefix(prefix)
+                        .is_some_and(|name| is_formatting(scope, &[(name, value)]))
+                };
+                !section
+                    && (self.looks.hold(self.before, key, value)
+                        || brings(MARK_KEY, ChangeScope::Characters)
+                        || brings(PARAGRAPH_KEY, ChangeScope::Paragraphs))
             }
         }
     }
@@ -749,9 +937,10 @@ fn writes_own_marks(
                     ..
                 }) => {
                     let taken = *style_value == LoroValue::Null;
-                    if matches!(style_key.as_str(), INSERTED | DELETED)
+                    let is_record = style_key.as_str() == RUN_REVISION;
+                    if (is_record || matches!(style_key.as_str(), INSERTED | DELETED))
                         && !taken
-                        && !check.signs(Some(style_value), false)
+                        && !check.signs(Some(style_value), is_record)
                     {
                         return Ok(false);
                     }
@@ -783,13 +972,15 @@ fn is_same(check: &Check<'_>, id: &ContainerID) -> bool {
         (Some(Container::Text(old)), Some(Container::Text(new))) => {
             old.to_delta() == new.to_delta()
         }
-        // The undo of a split takes away the properties of the paragraph that it made.
+        // The undo of a split takes away the properties of the paragraph that it made, and that
+        // of a suggested format those of a paragraph that had none.
         (Some(Container::Map(old)), Some(Container::Map(new))) => {
             old.get_deep_value() == new.get_deep_value()
                 || (new.is_empty()
-                    && old
+                    && (old
                         .get(MARK_INSERTED)
-                        .is_some_and(|value| check.owns(MARK_INSERTED, value.as_value())))
+                        .is_some_and(|value| check.owns(MARK_INSERTED, value.as_value()))
+                        || check.is_nothing(&crate::store::string_values(&old))))
         }
         _ => false,
     }

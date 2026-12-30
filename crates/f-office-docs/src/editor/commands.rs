@@ -1,8 +1,8 @@
 //! Unified typed editor commands, view state, and command outcomes.
 
 use f_office::transaction::{
-    BuiltInStyle, CellBorderSides, EditPosition, EditRange, FindQuery, Fragment, PageSetup,
-    TabStopKind,
+    BuiltInStyle, CellBorderSides, ChangeScope, EditPosition, EditRange, FindQuery, Fragment,
+    PageSetup, TabStopKind,
 };
 use f_office::{
     Alignment, BorderLine, BorderStyle, HighlightColor, Length, LineSpacing, LineStyle, MarkupMode,
@@ -761,12 +761,11 @@ pub enum EditorCommand {
     /// Show the document's tracked changes as the display says, for this person alone; the
     /// document keeps them.
     SetMarkupDisplay(MarkupDisplay),
-    /// Accept the tracked changes that the range of the text with every change shown meets
-    /// (`TrackedChange::shown`).
-    AcceptChange(EditRange),
-    /// Reject the tracked changes that the range of the text with every change shown meets
-    /// (`TrackedChange::shown`).
-    RejectChange(EditRange),
+    /// Accept the tracked changes of the scope that the range of the text with every change shown
+    /// meets, those of one listed change (`TrackedChange::shown`, `TrackedChangeKind::scope`).
+    AcceptChange(EditRange, ChangeScope),
+    /// Reject the tracked changes that [`Self::AcceptChange`] takes.
+    RejectChange(EditRange, ChangeScope),
     /// Accept every tracked change of the document, or every one of the author with this name.
     AcceptAllChanges(Option<String>),
     /// Reject every tracked change of the document, or every one of the author with this name.

@@ -12,6 +12,7 @@ use super::super::markup::{check_unlocked, w_child};
 use super::super::{BlockChange, Edit, EditRange, Refusal};
 use super::Work;
 use super::order::{LIST_REFERENCE, PARAGRAPH, w_prefix};
+use super::records::Recorded;
 use crate::kinds;
 use crate::ns::W;
 use crate::params::LIST_LEVELS;
@@ -216,28 +217,43 @@ impl Work<'_> {
         check_unlocked(&self.part, paragraph)?;
         match list {
             Some(place) => {
-                let properties = self.paragraph_properties(paragraph)?;
-                let reference = self.ensure_child(properties, PARAGRAPH, "numPr")?;
                 let (level, id) = (place.level.to_string(), place.list.to_string());
-                self.set_child(reference, LIST_REFERENCE, "ilvl", &[("val", &level)])?;
-                self.set_child(reference, LIST_REFERENCE, "numId", &[("val", &id)])?;
+                self.change_reference(paragraph, |work, reference| {
+                    work.set_child(reference, LIST_REFERENCE, "ilvl", &[("val", &level)])?;
+                    work.set_child(reference, LIST_REFERENCE, "numId", &[("val", &id)])
+                        .map(drop)
+                })?;
             }
             None if self.style_list(paragraph).is_some() => {
-                let properties = self.paragraph_properties(paragraph)?;
-                let reference = self.ensure_child(properties, PARAGRAPH, "numPr")?;
-                self.remove_children(reference, &["ilvl"])?;
-                self.set_child(reference, LIST_REFERENCE, "numId", &[("val", "0")])?;
+                self.change_reference(paragraph, |work, reference| {
+                    work.remove_children(reference, &["ilvl"])?;
+                    work.set_child(reference, LIST_REFERENCE, "numId", &[("val", "0")])
+                        .map(drop)
+                })?;
             }
-            None => {
-                if let Some(reference) = self.list_reference(paragraph) {
-                    self.remove(reference)?;
-                }
+            None if self.list_reference(paragraph).is_some() => {
+                self.change_reference(paragraph, Self::remove)?;
                 self.remove_empty_paragraph_properties(paragraph)?;
             }
+            None => {}
         }
         self.changes
             .record(BlockChange::Changed { node: paragraph });
         Ok(())
+    }
+
+    /// Calls `change` with the list reference of `paragraph`, made when missing, and records
+    /// what the paragraph's properties were while the edits are tracked.
+    fn change_reference(
+        &mut self,
+        paragraph: NodeKey,
+        change: impl FnOnce(&mut Self, NodeKey) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let properties = self.paragraph_properties(paragraph)?;
+        self.recorded((paragraph, properties), Recorded::Paragraph, |work| {
+            let reference = work.ensure_child(properties, PARAGRAPH, "numPr")?;
+            change(work, reference)
+        })
     }
 
     /// Moves `paragraph`, when it is in a list, by `levels` levels within the levels of a list.
@@ -253,10 +269,11 @@ impl Work<'_> {
             return Ok(());
         }
         check_unlocked(&self.part, paragraph)?;
-        let properties = self.paragraph_properties(paragraph)?;
-        let reference = self.ensure_child(properties, PARAGRAPH, "numPr")?;
         let value = moved.to_string();
-        self.set_child(reference, LIST_REFERENCE, "ilvl", &[("val", &value)])?;
+        self.change_reference(paragraph, |work, reference| {
+            work.set_child(reference, LIST_REFERENCE, "ilvl", &[("val", &value)])
+                .map(drop)
+        })?;
         self.changes
             .record(BlockChange::Changed { node: paragraph });
         Ok(())

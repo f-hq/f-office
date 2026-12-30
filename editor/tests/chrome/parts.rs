@@ -1685,6 +1685,30 @@ fn a_suggestion_takes_replies_on_its_card(cx: &mut TestAppContext) {
     assert_eq!(changes(&doc, cx).len(), 2, "the suggestions wait");
 }
 
+/// Accept and Reject on the card of a paragraph's formatting decide it alone, and leave the
+/// suggestion of its text on its own card.
+#[gpui::test]
+fn a_card_of_formatting_decides_its_own_change(cx: &mut TestAppContext) {
+    for (button, centered) in [("review-accept-0", true), ("review-reject-0", false)] {
+        let (_, doc, cx) = open_session(cx, "see the plan");
+        run_on(
+            &doc,
+            EditorCommand::SetEditingMode(EditingMode::Suggesting),
+            cx,
+        );
+        select_bytes(&doc, 12, 12, cx);
+        run_on(&doc, EditorCommand::InsertText(" now".to_owned()), cx);
+        run_on(&doc, EditorCommand::Align(Alignment::Center), cx);
+        assert_eq!(changes(&doc, cx).len(), 2);
+        click(cx, button);
+        let left = changes(&doc, cx);
+        assert_eq!(left.len(), 1, "{button}");
+        assert_eq!(left[0].kind, TrackedChangeKind::Insertion, "{button}");
+        let alignment = doc.read_with(cx, |doc, _| doc.session.selection_format().alignment);
+        assert_eq!(alignment == Some(Alignment::Center), centered, "{button}");
+    }
+}
+
 /// The panel's head filters the cards by author and accepts or rejects the changes of that
 /// author, or of everyone. The display without markup shows the final text and keeps the cards.
 #[gpui::test]

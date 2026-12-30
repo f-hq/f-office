@@ -13,6 +13,7 @@ use super::super::{
     Affinity, BuiltInStyle, ChangeSet, EditPosition, EditRange, FirstLine, Refusal, SourceDocument,
     SourceParts, TabStopKind,
 };
+use super::formatted::{SHOWN, differing};
 use super::whole_twips;
 use crate::block_formats::{FontLook, font_look};
 use crate::body::ParagraphIds;
@@ -198,6 +199,40 @@ pub(crate) struct FormatContext {
 pub(crate) struct Formats(Option<Rc<FormatContext>>);
 
 impl Formats {
+    /// Whether the properties `now` and `saved` of `paragraph`, of its mark or of one of its
+    /// runs, as `kind` says, give the same look after the cascade: they differ only in
+    /// properties that [`SelectionFormat`] shows, and there show the same.
+    pub(crate) fn show_alike(
+        &self,
+        part: &XmlPart,
+        paragraph: NodeKey,
+        (now, saved): (NodeKey, NodeKey),
+        of_paragraph: bool,
+    ) -> bool {
+        let Some(context) = self.0.as_deref() else {
+            return false;
+        };
+        let differing = differing(part, Some(now), Some(saved));
+        if differing.iter().any(|name| !SHOWN.contains(&name.as_str())) {
+            return false;
+        }
+        if of_paragraph {
+            let look = |own| {
+                let cascaded = context.cascaded(part, paragraph, Some(own));
+                selection_format(&[], &[context.shown_paragraph(cascaded, None)], None)
+            };
+            return look(now) == look(saved);
+        }
+        // The letters' spacing stands under the name of the lines' spacing, and shows nowhere.
+        if differing.iter().any(|name| name == "spacing") {
+            return false;
+        }
+        let cascaded = context.paragraph(part, paragraph);
+        let look =
+            |own| selection_format(&[context.run_text(part, &cascaded, Some(own))], &[], None);
+        look(now) == look(saved)
+    }
+
     /// The format context of the document that `parsed` holds, as its reader read it.
     pub(crate) fn of(parsed: &crate::ParsedDocx) -> Self {
         Self(Some(Rc::new(FormatContext {
@@ -534,7 +569,18 @@ impl FormatContext {
     /// The cascade of the paragraph `paragraph` of `part`: the document defaults, the style of
     /// the table cell that holds it, its style, its list level and its own properties.
     fn paragraph(&self, part: &XmlPart, paragraph: NodeKey) -> Cascaded {
-        let own = self.read(part, child(part, paragraph, "pPr"), ParaProps::read);
+        self.cascaded(part, paragraph, child(part, paragraph, "pPr"))
+    }
+
+    /// The cascade of the paragraph `paragraph` of `part` as [`Self::paragraph`] gives it, with
+    /// the properties `properties` in place of its own.
+    fn cascaded(
+        &self,
+        part: &XmlPart,
+        paragraph: NodeKey,
+        properties: Option<NodeKey>,
+    ) -> Cascaded {
+        let own = self.read(part, properties, ParaProps::read);
         let cell = self.cell_style(part, paragraph);
         cascade::paragraph(
             (&self.styles, &self.settings, &self.numbering),
@@ -578,19 +624,41 @@ impl FormatContext {
     /// its character style and then its own properties over the paragraph's run properties; for
     /// the mark, the mark's.
     fn text(&self, part: &XmlPart, paragraph: &Cascaded, sample: Sample) -> ShownText {
-        let props = match sample {
+        match sample {
             Sample::Run(run) => {
                 let properties = run.and_then(|run| child(part, run, "rPr"));
-                let style = properties
-                    .and_then(|properties| child(part, properties, "rStyle"))
-                    .and_then(|style| part.attribute(style, Some(W), "val"));
-                let own = self.read(part, properties, RunProps::read);
-                cascade::character(&self.styles, &paragraph.run, style, &own)
+                self.run_text(part, paragraph, properties)
             }
-            Sample::Mark => {
-                crate::layout::mark_run_props(&self.styles, &paragraph.run, &paragraph.props)
-            }
-        };
+            Sample::Mark => self.shown_text(&crate::layout::mark_run_props(
+                &self.styles,
+                &paragraph.run,
+                &paragraph.props,
+            )),
+        }
+    }
+
+    /// The formatting of the text of a run whose properties are `properties`, in a paragraph
+    /// whose cascade is `paragraph`.
+    fn run_text(
+        &self,
+        part: &XmlPart,
+        paragraph: &Cascaded,
+        properties: Option<NodeKey>,
+    ) -> ShownText {
+        let style = properties
+            .and_then(|properties| child(part, properties, "rStyle"))
+            .and_then(|style| part.attribute(style, Some(W), "val"));
+        let own = self.read(part, properties, RunProps::read);
+        self.shown_text(&cascade::character(
+            &self.styles,
+            &paragraph.run,
+            style,
+            &own,
+        ))
+    }
+
+    /// The formatting that the properties `props` after the cascade show.
+    fn shown_text(&self, props: &RunProps) -> ShownText {
         let family = |slot: Option<&FontRef>| {
             slot.and_then(|font| {
                 requested_family(&self.theme, &self.shaper, font, props.east_asian_script())
@@ -600,7 +668,7 @@ impl FormatContext {
         ShownText {
             east_asian_family: family(props.font_east_asia.as_deref()),
             complex_family: family(props.font_cs.as_deref()),
-            look: font_look(&self.theme, &self.shaper, &props),
+            look: font_look(&self.theme, &self.shaper, props),
         }
     }
 

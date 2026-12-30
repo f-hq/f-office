@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use f_office_xml::{NodeKey, escaped};
+use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{index_in_parent, w_child, w_name};
 use super::super::{EditRange, Refusal};
@@ -67,7 +67,7 @@ pub(crate) const RUN: &[&str] = &[
 /// The children of a paragraph's properties (`w:pPr`), in the order of `CT_PPr` (ECMA-376
 /// Part 1, 17.3.1.26): those of `CT_PPrBase`, then the mark's properties, the section's end and
 /// the record of earlier properties.
-pub(super) const PARAGRAPH: &[&str] = &[
+pub(crate) const PARAGRAPH: &[&str] = &[
     "pStyle",
     "keepNext",
     "keepLines",
@@ -105,6 +105,15 @@ pub(super) const PARAGRAPH: &[&str] = &[
     "sectPr",
     "pPrChange",
 ];
+
+/// The place of the element `node` in the order `order` of the children of its properties; the last
+/// for an element that the order does not name, such as one of another namespace.
+pub(crate) fn rank_of(part: &XmlPart, node: NodeKey, order: &[&str]) -> usize {
+    part.name(node)
+        .filter(|name| name.namespace == Some(W))
+        .and_then(|name| order.iter().position(|known| *known == name.local))
+        .unwrap_or(order.len())
+}
 
 /// The children of a paragraph's borders (`w:pBdr`), in the order of `CT_PBdr` (ECMA-376
 /// Part 1, 17.3.1.24).

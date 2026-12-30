@@ -157,6 +157,10 @@ pub(crate) fn kept_children<T: MarkupTree>(
 /// takes `CT_PPrBase`, which has no `w:rPr`, `w:sectPr` or nested `w:pPrChange`).
 pub(crate) const NOT_IN_PPR_BASE: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
 
+/// The children of a `w:rPr` that the record of a change of its properties leaves out: an earlier
+/// change and the tracked changes of a paragraph's mark.
+const NOT_IN_RPR_BASE: [&str; 5] = ["ins", "del", "moveFrom", "moveTo", "rPrChange"];
+
 /// The children of the properties `target`, a `w:pPr` when `is_ppr` holds and else a `w:rPr`,
 /// as the change of the properties keeps them: without the children that its schema leaves
 /// out.
@@ -166,8 +170,11 @@ pub(crate) fn original_props<T: MarkupTree>(tree: &T, target: T::Node, is_ppr: b
             NOT_IN_PPR_BASE.iter().any(|local| tree.is(child, W, local))
         })
     } else {
-        // CT_RPrChange/w:rPr takes CT_RPrOriginal (no nested rPrChange).
-        kept_children(tree, target, &|child| tree.is(child, W, "rPrChange"))
+        // CT_RPrChange/w:rPr takes CT_RPrOriginal (no nested rPrChange), and the tracked changes
+        // of a paragraph's mark are none of its formatting.
+        kept_children(tree, target, &|child| {
+            NOT_IN_RPR_BASE.iter().any(|local| tree.is(child, W, local))
+        })
     }
 }
 

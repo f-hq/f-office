@@ -5,10 +5,10 @@
 //! `f-office`, with zero UI mocks or duplicate definitions.
 
 pub use f_office::transaction::{
-    Affinity, BreakKind, BuiltInStyle, CellBorderSides, CommentThread, EditPosition, EditRange,
-    FindQuery, FirstLine, Fragment, ListKind, NodeKey, PageOrientation, PageSetup, Refusal,
-    SelectionFormat, SourceDocument, TabStop, TabStopKind, ThreadComment, TrackedChange,
-    TrackedChangeKind, TriState, WordCount,
+    Affinity, BreakKind, BuiltInStyle, CellBorderSides, ChangeScope, CommentThread, EditPosition,
+    EditRange, FindQuery, FirstLine, FormatChange, Fragment, ListKind, NodeKey, PageOrientation,
+    PageSetup, Refusal, SelectionFormat, SourceDocument, TabStop, TabStopKind, ThreadComment,
+    TrackedChange, TrackedChangeKind, TriState, WordCount,
 };
 pub use f_office::{
     Alignment, BorderStyle, DashStyle, HighlightColor, LineSpacing, LineStyle, VerticalAlign,

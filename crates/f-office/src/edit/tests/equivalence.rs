@@ -219,9 +219,9 @@ fn the_review_of_a_whole_tracked_change_writes_the_same_parts_by_list_and_by_sou
         let edited = by_source(&original, None, |paragraph| {
             let range = range(paragraph, 0..11);
             vec![if accept {
-                Edit::AcceptRevisions { range }
+                Edit::AcceptRevisions { range, scope: None }
             } else {
-                Edit::RejectRevisions { range }
+                Edit::RejectRevisions { range, scope: None }
             }]
         });
         assert_same_parts(&listed, &edited, written);

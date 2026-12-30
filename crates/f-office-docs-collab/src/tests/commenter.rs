@@ -3,7 +3,8 @@
 //! suggestions and the comments of others does not, and the editor of a commenter refuses what
 //! the room would refuse.
 
-use f_office::transaction::TrackedChangeKind;
+use f_office::Alignment;
+use f_office::transaction::{ParagraphProperty, TrackedChangeKind};
 use f_office_docs::editor::EditRefusal;
 use loro::{ContainerTrait as _, LoroDoc, LoroValue};
 use proptest::prelude::*;
@@ -66,8 +67,9 @@ impl Shared {
 
     /// Takes four steps `step` of the commenter's history, each of which passes.
     fn walks(&mut self, step: fn(&mut Client) -> Result<Option<Commit>, CollabError>) {
-        for _ in 0..4 {
-            assert!(step(self.room.client(1)).unwrap().is_some());
+        for index in 0..4 {
+            let done = step(self.room.client(1));
+            assert!(matches!(done, Ok(Some(_))), "step {index}: {done:?}");
             assert_eq!(self.send(1), Some(true));
         }
     }
@@ -328,9 +330,7 @@ fn a_direct_edit_a_format_and_a_change_of_a_table_do_not_pass() {
         },
         Edit::SetParagraphProperties {
             range: whole(client),
-            properties: vec![f_office::transaction::ParagraphProperty::SpaceAfter(Some(
-                240,
-            ))],
+            properties: vec![ParagraphProperty::SpaceAfter(Some(240))],
         },
         Edit::InsertRows {
             cell,
@@ -356,6 +356,227 @@ fn a_direct_edit_a_format_and_a_change_of_a_table_do_not_pass() {
         assert_eq!(done.unwrap_err(), refusal());
     }
     shared.room.check();
+}
+
+/// The edit of `client` that sets `properties` on characters `from` to `to` of its first
+/// paragraph.
+fn styling(client: &Client, (from, to): (usize, usize), properties: Vec<RunProperty>) -> Edit {
+    Edit::SetRunProperties {
+        range: range(client, (0, from), (0, to)),
+        properties,
+    }
+}
+
+/// The edit of `client` that sets `alignment` on its first paragraph.
+fn aligned(client: &Client, alignment: Alignment) -> Edit {
+    Edit::SetParagraphProperties {
+        range: range(client, (0, 0), (0, 1)),
+        properties: vec![ParagraphProperty::Alignment(Some(alignment))],
+    }
+}
+
+#[test]
+fn formatting_that_a_commenter_suggests_and_takes_back_passes() {
+    let mut shared = Shared::new(&["one two", "three"]);
+    let plain = dump(shared.room.clients[0].source());
+    let bold = vec![RunProperty::Bold(Some(true))];
+    let color = vec![RunProperty::Color(Some("00B050".to_owned()))];
+    shared.passes(styling(&shared.room.clients[1], (0, 3), bold.clone()));
+    // Over a part of what they formatted, and on.
+    shared.passes(styling(&shared.room.clients[1], (2, 5), color.clone()));
+    let mark = body_paragraphs(shared.room.clients[1].source())[1];
+    shared.passes(Edit::SetMarkProperties {
+        paragraph: mark,
+        properties: bold.clone(),
+    });
+    shared.passes(aligned(&shared.room.clients[1], Alignment::Center));
+    shared.walks(SourceHost::undo);
+    assert_eq!(dump(shared.room.clients[0].source()), plain);
+    shared.walks(SourceHost::redo);
+    // What they insert takes any look.
+    let word = replacing(&shared.room.clients[1], (7, 7), " new");
+    shared.passes(word);
+    shared.passes(styling(&shared.room.clients[1], (8, 11), color));
+    shared.passes(Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    });
+    assert_eq!(dump(shared.room.clients[0].source()), plain);
+    shared.room.check();
+}
+
+#[test]
+fn formatting_that_another_person_suggested_stays_theirs() {
+    let mut shared = Shared::new(&["one two"]);
+    let bold = styling(
+        &shared.room.clients[0],
+        (0, 3),
+        vec![RunProperty::Bold(Some(true))],
+    );
+    suggest(shared.room.client(0), bold);
+    let center = aligned(&shared.room.clients[0], Alignment::Center);
+    suggest(shared.room.client(0), center);
+    shared.send(0);
+    let italic = || vec![RunProperty::Italic(Some(true))];
+    shared.refused(|client| styling(client, (0, 7), italic()));
+    shared.refused(|client| aligned(client, Alignment::End));
+    // Beside it the commenter suggests as before.
+    shared.passes(styling(&shared.room.clients[1], (4, 7), italic()));
+    shared.room.check();
+}
+
+#[test]
+fn a_forged_formatting_record_does_not_pass() {
+    let mut shared = Shared::new(&["one two"]);
+    let of = |by: &Attribution, saved: &str| {
+        let xml = format!("<w:rPrChange><w:rPr>{saved}</w:rPr></w:rPrChange>");
+        stamp("Bo", by, Some(&xml))
+    };
+    let mut look = |bold: &str, record: Option<String>| {
+        shared.forged(|doc| {
+            let text = doc.get_text(BODY);
+            text.mark(0..3, "w:b", bold).unwrap();
+            if let Some(record) = record {
+                text.mark(0..3, "w:rPrChange", record).unwrap();
+            }
+        })
+    };
+    let ada = Attribution::user(ADA);
+    assert_eq!(look("<w:b/>", Some(of(&bo(), ""))), Some(true));
+    let forged = [
+        // No record, one by another person, and one that lies about what the text was.
+        ("<w:b/>", None),
+        ("<w:b/>", Some(of(&ada, ""))),
+        ("<w:b/>", Some(of(&bo(), "<w:i/>"))),
+        ("<w:b/>", Some(stamp("Bo", &bo(), Some("<w:rPrChange/>")))),
+        // An element that no copy reads, or that is no formatting.
+        (r#"<w:b w:val="maybe"/>"#, Some(of(&bo(), ""))),
+        ("<w:i/>", Some(of(&bo(), ""))),
+        ("<w:b/></w:rPr><w:t>x</w:t>", Some(of(&bo(), ""))),
+    ];
+    for (bold, record) in forged {
+        let said = format!("{bold} {record:?}");
+        assert_eq!(look(bold, record), Some(false), "{said}");
+    }
+}
+
+#[test]
+fn a_formatting_record_that_no_file_may_hold_does_not_pass() {
+    let mut shared = Shared::new(&["one two"]);
+    // The text is bold and italic, and the paragraph is centered and kept with the next.
+    let look = Edit::SetRunProperties {
+        range: whole(&shared.room.clients[0]),
+        properties: vec![
+            RunProperty::Bold(Some(true)),
+            RunProperty::Italic(Some(true)),
+        ],
+    };
+    edit(shared.room.client(0), look);
+    let place = Edit::SetParagraphProperties {
+        range: whole(&shared.room.clients[0]),
+        properties: vec![
+            ParagraphProperty::KeepNext(Some(true)),
+            ParagraphProperty::Alignment(Some(Alignment::Center)),
+        ],
+    };
+    edit(shared.room.client(0), place);
+    shared.send(0);
+    let mut characters = |record: &str| {
+        let record = stamp("Bo", &bo(), Some(record));
+        shared.forged(|doc| {
+            let text = doc.get_text(BODY);
+            text.mark(0..3, "w:u", r#"<w:u w:val="single"/>"#).unwrap();
+            text.mark(0..3, "w:rPrChange", record).unwrap();
+        })
+    };
+    let run = |saved: &str| format!("<w:rPrChange><w:rPr>{saved}</w:rPr></w:rPrChange>");
+    assert_eq!(characters(&run("<w:b/><w:i/>")), Some(true));
+    let hostile = [
+        "<w:pPrChange><w:pPr><w:b/><w:i/></w:pPr></w:pPrChange>".to_owned(),
+        run("<!-- junk --><w:b/><w:i/>"),
+        run("<w:b/><w:b/><w:i/>"),
+        run("<w:b/>junk<w:i/>"),
+        run("<?junk?><w:b/><w:i/>"),
+        run("<w:i/><w:b/>"),
+    ];
+    for record in hostile {
+        assert_eq!(characters(&record), Some(false), "{record}");
+    }
+    let mut paragraphs = |record: &str| {
+        let record = stamp("Bo", &bo(), Some(record));
+        shared.forged(|doc| {
+            let map = doc.get_map(BODY_PARAGRAPHS);
+            let map = map.ensure_mergeable_map(&first_id(doc)).unwrap();
+            map.insert("p:w:keepLines", "<w:keepLines/>").unwrap();
+            map.insert("p:w:pPrChange", record).unwrap();
+        })
+    };
+    let center = r#"<w:jc w:val="center"/>"#;
+    let own = |saved: &str| format!("<w:pPrChange><w:pPr>{saved}</w:pPr></w:pPrChange>");
+    let honest = own(&format!("<w:keepNext/>{center}"));
+    assert_eq!(paragraphs(&honest), Some(true));
+    let hostile = [
+        honest.replace("pPr", "rPr"),
+        own(&format!("<!-- junk --><w:keepNext/>{center}")),
+        own(&format!("<w:keepNext/><w:keepNext/>{center}")),
+        own(&format!("{center}<w:keepNext/>")),
+    ];
+    for record in hostile {
+        assert_eq!(paragraphs(&record), Some(false), "{record}");
+    }
+}
+
+#[test]
+fn a_commenter_formats_text_whose_file_spaces_and_orders_its_properties_freely() {
+    let docx = document(&["one two"], Some((1, 2)));
+    let mut source = open_source(&docx).unwrap();
+    let paragraph = body_paragraphs(&source)[0];
+    let on = EditRange::new(
+        position_on(&source, paragraph, 0, Affinity::After),
+        position_on(&source, paragraph, 7, Affinity::Before),
+    );
+    let look = Edit::SetRunProperties {
+        range: on,
+        properties: vec![
+            RunProperty::Bold(Some(true)),
+            RunProperty::Italic(Some(true)),
+        ],
+    };
+    source.apply(&[look], None, HistoryMode::New).unwrap();
+    let bold = source.write_package(&docx, &Limits::default()).unwrap();
+    let mut operation = f_office::edit::Operation::new(f_office::edit::Verb::Replace);
+    operation.part = Some("word/document.xml".to_owned());
+    let xml = String::from_utf8(source.main().to_bytes()).unwrap();
+    let loose = xml.replace("<w:b/><w:i/>", "\n  <w:i/>\n  <w:b/>\n");
+    assert_ne!(loose, xml);
+    operation.payload = Some(f_office::edit::Payload::Value(loose));
+    let options = f_office::edit::EditOptions::default();
+    let target = f_office::Target::default();
+    let docx = f_office::edit::apply(&bold, &[], &[operation], target, &options)
+        .unwrap()
+        .value
+        .docx;
+    let mut shared = Shared::of(&docx);
+    let before = dump(shared.room.clients[0].source());
+    let underline = vec![RunProperty::Underline(Some(f_office::Underline::Single))];
+    shared.passes(styling(&shared.room.clients[1], (0, 3), underline));
+    shared.passes(Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    });
+    assert_eq!(dump(shared.room.clients[0].source()), before);
+}
+
+/// Whether a change of formatting by another person than `name` stands in `source`, which
+/// `name`, a commenter, may not change.
+fn holds_formatting_of_others(source: &SourceDocument, name: &str) -> bool {
+    source.tracked_changes().iter().any(|change| {
+        change.author != name
+            && matches!(
+                change.kind,
+                TrackedChangeKind::Formatting | TrackedChangeKind::ParagraphFormatting
+            )
+    })
 }
 
 #[test]
@@ -433,6 +654,7 @@ fn an_undo_of_what_another_person_accepted_is_refused() {
     let two = replacing(&shared.room.clients[1], (3, 3), " two");
     shared.passes(two);
     let accept = Edit::AcceptRevisions {
+        scope: None,
         range: whole(&shared.room.clients[0]),
     };
     edit(shared.room.client(0), accept);
@@ -518,7 +740,10 @@ fn a_split_that_another_person_formatted_goes_by_its_rejection_alone() {
         }
     });
     let split = shared.room.clients[1].source().tracked_changes()[0].shown;
-    shared.passes(Edit::RejectRevisions { range: split });
+    shared.passes(Edit::RejectRevisions {
+        range: split,
+        scope: None,
+    });
     assert_eq!(texts(shared.room.clients[0].source())[0], "one two");
     shared.room.check();
 }
@@ -626,6 +851,7 @@ fn operations_that_the_document_holds_already_pass_whoever_made_them() {
     let theirs = replacing(&shared.room.clients[0], (4, 7), "TWO");
     suggest(shared.room.client(0), theirs);
     let accept = Edit::AcceptRevisions {
+        scope: None,
         range: whole(&shared.room.clients[0]),
     };
     edit(shared.room.client(0), accept);
@@ -1105,9 +1331,9 @@ fn a_suggestion_that_an_agent_moves_stays_its_authors() {
 /// Whether `edit` stays within paragraphs of `source` that have the same properties: a join of
 /// others would take what one of them has, which is no suggestion.
 fn joins_equals(source: &SourceDocument, edit: &Edit) -> bool {
-    let (first, last) = match edit {
-        Edit::MergeParagraphs { first, second } => (*first, *second),
-        Edit::ReplaceText { range, .. } => (range.start.paragraph, range.end.paragraph),
+    let joined = match edit {
+        Edit::MergeParagraphs { first, second } => vec![*first, *second],
+        Edit::ReplaceText { range, .. } => source.paragraphs_of(*range).unwrap_or_default(),
         _ => return true,
     };
     let look = |node| {
@@ -1115,7 +1341,8 @@ fn joins_equals(source: &SourceDocument, edit: &Edit) -> bool {
         held.retain(|key, _| !matches!(key.as_str(), MARK_INSERTED | MARK_DELETED));
         held
     };
-    look(first) == look(last)
+    let looks: Vec<_> = joined.into_iter().map(look).collect();
+    looks.windows(2).all(|pair| pair[0] == pair[1])
 }
 
 /// Runs `edit` on `client`, or an undo (`back`) or a redo without one, and gives why the client
@@ -1188,11 +1415,12 @@ impl Session {
         let joins = edit
             .as_ref()
             .is_none_or(|edit| joins_equals(client.source(), edit));
+        let others = holds_formatting_of_others(client.source(), "Bo");
         let refused = run(client, edit.as_ref(), kind == 0, tracked);
         // Every suggestion that the edit engine takes is one that the room takes.
         let suggests = from == 1 && (2..=6).contains(&kind);
         assert!(
-            !suggests || !joins || refused != Some(EditRefusal::NotAllowed),
+            !suggests || !joins || others || refused != Some(EditRefusal::NotAllowed),
             "refused {edit:?}"
         );
         if let Some(update) = self.shared.room.take(from).pop() {

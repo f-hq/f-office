@@ -25,8 +25,8 @@ use crate::comments::{CommentContent, is_content_key};
 use crate::content::{PARAGRAPH_ID, PARAGRAPH_MARK};
 use crate::doc::BASE_ACTOR;
 use crate::stamp::{
-    Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MarkedTexts, holds,
-    is_revision_key, marked_texts, revision_of,
+    Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, MarkedTexts,
+    PARAGRAPH_REVISION, RUN_REVISION, holds, is_revision_key, marked_texts, revision_of,
 };
 use crate::store::{COMMENTS, configure, map_at, string_of, string_values};
 
@@ -508,11 +508,8 @@ fn forked(doc: &LoroDoc) -> LoroDoc {
     copy
 }
 
-/// The mark of a tracked change of a run's properties.
-const RUN_REVISION: &str = "w:rPrChange";
-
-/// The key of the shared document that holds a tracked change of the kind `kind`; none for a kind
-/// that it does not know.
+/// The key of the shared document that marks the characters of a tracked change of the kind
+/// `kind`; none for a kind whose changes mark no characters.
 fn key_of(kind: TrackedChangeKind) -> Option<&'static str> {
     match kind {
         TrackedChangeKind::Insertion | TrackedChangeKind::MoveTo => Some(INSERTED),
@@ -532,8 +529,47 @@ impl Bridge {
         source: &SourceDocument,
         change: &TrackedChange,
     ) -> Option<Attribution> {
-        let key = key_of(change.kind)?;
-        let EditRange { start, end, .. } = change.shown;
+        let mut found: Option<Attribution> = None;
+        for value in self.change_values(doc, source, change)? {
+            let attribution = revision_of(&value)?.0.attribution();
+            if found.as_ref().is_some_and(|known| *known != attribution) {
+                return None;
+            }
+            found = Some(attribution);
+        }
+        found
+    }
+
+    /// The values of the shared document that hold the tracked change `change` of `source`: of
+    /// its characters and marks, or of the paragraphs whose formatting it changes.
+    fn change_values(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        change: &TrackedChange,
+    ) -> Option<Vec<String>> {
+        if let Some(key) = key_of(change.kind) {
+            return self.character_values(doc, source, (change.shown, key));
+        }
+        let paragraphs = source.formatted_paragraphs_of(change.shown).ok()?;
+        Some(
+            paragraphs
+                .into_iter()
+                .filter_map(|paragraph| {
+                    self.stored_property(doc, source, paragraph, PARAGRAPH_REVISION)
+                })
+                .collect(),
+        )
+    }
+
+    /// The values of the mark `key` on the characters of the range `range` of `source`.
+    fn character_values(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        (range, key): (EditRange, &str),
+    ) -> Option<Vec<String>> {
+        let EditRange { start, end, .. } = range;
         let (text, from) = self.text_place(doc, source, start).ok()?;
         let to = self
             .text_place(doc, source, end)
@@ -541,7 +577,7 @@ impl Bridge {
             .filter(|(other, _)| other.id() == text.id())
             .map_or(from, |(_, to)| to)
             .max(from + 1);
-        let mut found: Option<Attribution> = None;
+        let mut values = Vec::new();
         for item in text.slice_delta(from, to, PosType::Unicode).ok()? {
             let TextDelta::Insert { insert, attributes } = item else {
                 continue;
@@ -554,16 +590,9 @@ impl Bridge {
             } else {
                 string_of(attributes.get(key))
             };
-            let Some(value) = value else {
-                continue;
-            };
-            let attribution = revision_of(&value)?.0.attribution();
-            if found.as_ref().is_some_and(|known| *known != attribution) {
-                return None;
-            }
-            found = Some(attribution);
+            values.extend(value);
         }
-        found
+        Some(values)
     }
 
     /// The value of the tracked change `key` of the mark of the paragraph `id`, in the story of
@@ -580,6 +609,7 @@ impl Bridge {
         let key = match key {
             INSERTED => MARK_INSERTED,
             DELETED => MARK_DELETED,
+            RUN_REVISION => MARK_REVISION,
             _ => return None,
         };
         string_values(&map_at(&story.paragraphs, id)?).remove(key)

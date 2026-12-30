@@ -27,9 +27,9 @@ use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
 use f_office_editor::contract::{
-    Affinity, BuiltInStyle, DocHost, EditPosition, EditRange, EditingMode, EditorCommand,
-    EditorSession, HostAction, HostCapabilities, LineSpacing, MarkupDisplay, Rect, Selection,
-    SyncStatus, ThemeMode, UiDialog,
+    Affinity, Alignment, BuiltInStyle, ChangeScope, DocHost, EditPosition, EditRange, EditingMode,
+    EditorCommand, EditorSession, HostAction, HostCapabilities, LineSpacing, MarkupDisplay, Rect,
+    Selection, SyncStatus, ThemeMode, UiDialog,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
@@ -547,7 +547,11 @@ fn states() -> Vec<AppState> {
             act: |cx, app| {
                 review_of_three(cx, app);
                 let change = state(cx, app).review.changes[0].shown;
-                run(cx, app, EditorCommand::AcceptChange(change));
+                run(
+                    cx,
+                    app,
+                    EditorCommand::AcceptChange(change, ChangeScope::Text),
+                );
                 assert_eq!(state(cx, app).review.changes.len(), 3);
                 "the change is in the text, and Undo stands beside the words".to_owned()
             },
@@ -661,6 +665,14 @@ fn states() -> Vec<AppState> {
                 assert_eq!(selected.as_deref(), Some("weekmonth"), "the card opened");
                 "the reply is on the card of the suggestion, with a field for more".to_owned()
             },
+        },
+        AppState {
+            name: "review-formatting",
+            shows: "Suggested formatting: each card names what it changes",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: suggest_formatting,
         },
         AppState {
             name: "review-one-author",
@@ -1010,6 +1022,37 @@ fn suggest(cx: &mut HeadlessAppContext, app: &OpenApp) {
     select(cx, app, start, start + "week".len());
     run(cx, app, typed("month"));
     run(cx, app, mode(EditingMode::Editing));
+}
+
+/// Makes words of the body bold and larger and centers it, turns a bullet into a heading, and
+/// suggests a word, each as a suggestion of the person.
+fn suggest_formatting(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    suggest(cx, app);
+    run(
+        cx,
+        app,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    let start = offset(1, "goals");
+    select(cx, app, start, start + "goals".len());
+    run(cx, app, EditorCommand::ToggleBold);
+    run(cx, app, EditorCommand::SetFontSize(32));
+    run(cx, app, EditorCommand::Align(Alignment::Center));
+    let start = offset(1, "owner");
+    select(cx, app, start, start + "owner".len());
+    run(cx, app, EditorCommand::ToggleItalic);
+    let words: Vec<usize> = state(cx, app)
+        .review
+        .changes
+        .iter()
+        .map(|change| change.formats.len())
+        .collect();
+    assert_eq!(
+        words,
+        [1, 2, 1, 0, 0],
+        "center, bold and size, italic, text"
+    );
+    "each card names its change".to_owned()
 }
 
 /// Comments on "goals of the next quarter" in the body as the person.

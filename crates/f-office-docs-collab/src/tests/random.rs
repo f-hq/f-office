@@ -11,8 +11,9 @@ use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, BuiltInStyle, Edit, EditPosition, EditRange, HistoryMode, LevelDefinition,
-    ListDefinition, NodeKey, ParagraphProperty, RunProperty, SourceDocument, ThreadComment,
+    Affinity, Block, BuiltInStyle, ChangeScope, Edit, EditPosition, EditRange, HistoryMode,
+    LevelDefinition, ListDefinition, NodeKey, ParagraphProperty, RunProperty, SourceDocument,
+    ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
@@ -255,9 +256,11 @@ pub(super) fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
         },
         5..=6 => Edit::AcceptRevisions {
             range: span(seeded, source),
+            scope: scope(seeded),
         },
         7 => Edit::RejectRevisions {
             range: span(seeded, source),
+            scope: scope(seeded),
         },
         8 => {
             let changes = source.tracked_changes();
@@ -304,6 +307,16 @@ fn definition_edits(seeded: &mut Seeded, source: &SourceDocument) -> Vec<Edit> {
             on: !source.tracks_revisions(),
         }],
     }
+}
+
+/// The scope of a review of one listed change, or none.
+fn scope(seeded: &mut Seeded) -> Option<ChangeScope> {
+    [
+        None,
+        Some(ChangeScope::Text),
+        Some(ChangeScope::Characters),
+        Some(ChangeScope::Paragraphs),
+    ][seeded.below(4)]
 }
 
 /// An update on its way from one copy to another.

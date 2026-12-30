@@ -30,6 +30,15 @@ pub(crate) const MARK_INSERTED: &str = "m:w:ins";
 /// The key of the property of a paragraph whose mark a tracked change deleted.
 pub(crate) const MARK_DELETED: &str = "m:w:del";
 
+/// The key of the mark of a character whose run's formatting a tracked change changed.
+pub(crate) const RUN_REVISION: &str = "w:rPrChange";
+
+/// The key of the property of a paragraph the formatting of whose mark a tracked change changed.
+pub(crate) const MARK_REVISION: &str = "m:w:rPrChange";
+
+/// The key of the property of a paragraph whose formatting a tracked change changed.
+pub(crate) const PARAGRAPH_REVISION: &str = "p:w:pPrChange";
+
 /// The separator of the stamp and the element of a tracked change of a property.
 const SEPARATOR: char = '\u{1f}';
 

@@ -20,7 +20,8 @@ use crate::transaction::markup::{
 };
 use crate::transaction::shown::{markup_map, showing_all};
 use crate::transaction::{
-    BlockChange, EditPosition, EditRange, PositionMap, Refusal, SourceDocument, TextChange,
+    BlockChange, ChangeScope, EditPosition, EditRange, PositionMap, Refusal, SourceDocument,
+    TextChange,
 };
 
 /// The tracked changes of a paragraph's mark, and the tracked changes that hold runs.
@@ -218,15 +219,14 @@ impl<'p> Meeting<'p> {
     }
 
     /// Takes the changes of the properties of the paragraph `paragraph`, which the review
-    /// touches, and the tracked changes of its mark when the review takes it (`mark`).
+    /// touches, and the changes of its mark when the review takes it (`mark`).
     fn meet_properties(&mut self, paragraph: NodeKey, mark: bool) {
         let Some(properties) = w_child(self.part, paragraph, "pPr") else {
             return;
         };
         let mark_properties = w_child(self.part, properties, "rPr");
         for change in reviewed_within(self.part, properties) {
-            let of_mark = self.part.parent(change) == mark_properties
-                && MARKS.iter().any(|local| self.part.is(change, W, local));
+            let of_mark = self.part.parent(change) == mark_properties;
             if mark || !of_mark {
                 self.found.insert(change);
             }
@@ -257,7 +257,7 @@ struct Before {
 type Met = (Vec<NodeKey>, BTreeSet<NodeKey>, Vec<NodeKey>);
 
 impl SourceDocument {
-    /// The authors of the tracked changes that the review of `range` takes
+    /// The authors of the tracked changes that the review of `range` within `scope` takes
     /// (`Edit::AcceptRevisions` and `Edit::RejectRevisions`), an empty name for a change
     /// without one. They hold the authors of the changes of the properties of the paragraphs,
     /// the cells, the rows and the tables that the range meets, which
@@ -268,14 +268,18 @@ impl SourceDocument {
     /// Returns the refusal of the review before it changes anything, such as
     /// [`Refusal::OffText`] or [`Refusal::Backward`] when `range` does not name a forward span
     /// of the current version's text with every change shown.
-    pub fn review_authors(&self, range: EditRange) -> Result<BTreeSet<String>, Refusal> {
+    pub fn review_authors(
+        &self,
+        range: EditRange,
+        scope: Option<ChangeScope>,
+    ) -> Result<BTreeSet<String>, Refusal> {
         let mut work = Work::new(
             (self.main.clone(), self.parts.clone()),
             (self.markup_mode, &self.definitions),
             self.numbers.clone(),
             false,
         );
-        let (_, found, _) = work.showing_all(|work| work.meet_range(range))?;
+        let (_, found, _) = work.showing_all(|work| work.meet_range(range, scope))?;
         Ok(found
             .into_iter()
             .map(|node| {
@@ -300,13 +304,15 @@ impl Work<'_> {
     }
 
     /// Accepts (`accept`) or rejects the tracked changes that `range` of the text with every
-    /// change shown meets, and gives the range over the same text after the review.
+    /// change shown meets, those of `scope` or of every one, and gives the range over the same
+    /// text after the review.
     pub(super) fn review_range(
         &mut self,
         range: EditRange,
+        scope: Option<ChangeScope>,
         accept: bool,
     ) -> Result<EditRange, Refusal> {
-        let met = self.showing_all(|work| work.meet_range(range))?;
+        let met = self.showing_all(|work| work.meet_range(range, scope))?;
         let mode = self.markup_mode;
         let range = markup_map(&self.part, showing_all(mode), mode).map_range(range);
         Ok(self
@@ -487,9 +493,9 @@ impl Work<'_> {
         found
     }
 
-    /// What the review of `range` meets, after each tracked change that holds content on both
+    /// What the review of `range` meets within `scope`, after each tracked change that holds content on both
     /// sides of an end of a range that is no caret splits there.
-    fn meet_range(&mut self, range: EditRange) -> Result<Met, Refusal> {
+    fn meet_range(&mut self, range: EditRange, scope: Option<ChangeScope>) -> Result<Met, Refusal> {
         let paragraphs = self.reviewed_paragraphs(range)?;
         let caret =
             range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset;
@@ -497,8 +503,41 @@ impl Work<'_> {
             self.split_changes_at(range.start)?;
             self.split_changes_at(range.end)?;
         }
-        let (found, touched) = self.met_changes(range, &paragraphs, caret);
+        let (mut found, touched) = self.met_changes(range, &paragraphs, caret);
+        if let Some(scope) = scope {
+            found.retain(|node| self.scope_of(*node) == scope);
+        }
         Ok((paragraphs, found, touched))
+    }
+
+    /// The scope of the tracked change `node`: a change of a run's properties belongs to the
+    /// change of the text that holds the run, and those of the tables' properties, which no
+    /// card lists, to the text's.
+    fn scope_of(&self, node: NodeKey) -> ChangeScope {
+        if self.part.is(node, W, "pPrChange") || self.part.is(node, W, "numberingChange") {
+            return ChangeScope::Paragraphs;
+        }
+        if !self.part.is(node, W, "rPrChange") {
+            return ChangeScope::Text;
+        }
+        let properties = self.part.parent(node);
+        let of_changed_mark = properties.is_some_and(|properties| {
+            MARKS
+                .iter()
+                .any(|local| w_child(&self.part, properties, local).is_some())
+        });
+        let mut at = properties;
+        while let Some(parent) = at.filter(|parent| !self.part.is(*parent, W, "p")) {
+            if MARKS.iter().any(|local| self.part.is(parent, W, local)) {
+                return ChangeScope::Text;
+            }
+            at = self.part.parent(parent);
+        }
+        if of_changed_mark {
+            ChangeScope::Text
+        } else {
+            ChangeScope::Characters
+        }
     }
 
     /// The paragraphs of `range` in the order of its story, with the paragraphs whose content

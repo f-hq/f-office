@@ -38,6 +38,10 @@ const PR_CHANGES: [(&str, &str); 8] = [
     ("tcPrChange", "tcPr"),
 ];
 
+/// The tracked changes of a paragraph's mark, which its properties hold and a change of its
+/// formatting does not take back.
+const MARK_CHANGES: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
+
 /// The references of a section's headers and footers, which a section's change does not record.
 const SECTION_REFERENCES: [&str; 2] = ["headerReference", "footerReference"];
 
@@ -699,6 +703,7 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
     };
     let saved_inner = w_child(part, change_node, local).map_or_default(|saved| {
         part.element_children(saved)
+            .filter(|&child| local != "rPr" || !is_mark_change(part, child))
             .map(|child| markup(part, child))
             .collect::<String>()
     });
@@ -706,9 +711,15 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
     format!("{open_tag}{head}{saved_inner}{tail}{close_tag}")
 }
 
+/// Whether `node` is a tracked change of a paragraph's mark.
+fn is_mark_change(part: &XmlPart, node: NodeKey) -> bool {
+    MARK_CHANGES.iter().any(|local| part.is(node, W, local))
+}
+
 /// The children of the properties `pr_node` of the local name `local` that a rejection of
 /// their change keeps around the saved ones, which the change does not record: before them the
-/// references of a section's headers and footers (`CT_SectPrBase`), and after them the
+/// tracked changes of a paragraph's mark, which its `w:rPr` holds, and the references of a
+/// section's headers and footers (`CT_SectPrBase`), and after them the
 /// properties of a paragraph's mark, rejected too, and its section (`CT_PPrBase`).
 fn kept_by_reject(
     part: &XmlPart,
@@ -723,6 +734,7 @@ fn kept_by_reject(
             .collect()
     };
     match local {
+        "rPr" => (kept(&MARK_CHANGES), String::new()),
         "pPr" => (String::new(), kept(&["rPr", "sectPr"])),
         "sectPr" => (kept(&SECTION_REFERENCES), String::new()),
         _ => (String::new(), String::new()),
@@ -755,7 +767,8 @@ fn rewrite_revision(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> String
 }
 
 /// Rewrites a child inside a rejected `<w:del>` / `<w:moveFrom>`, converting `<w:delText>` to
-/// `<w:t>` and `<w:delInstrText>` to `<w:instrText>` while preserving all other bytes.
+/// `<w:t>` and `<w:delInstrText>` to `<w:instrText>` and putting back the formatting that a
+/// matching change replaced, while preserving all other bytes.
 fn unwrap_deleted_child(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> String {
     if is_dropped_comment_anchor(part, node, ctx) {
         return String::new();
@@ -766,15 +779,15 @@ fn unwrap_deleted_child(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> St
             return rename_element_tags(&bytes, &(0..bytes.len()), from, to);
         }
     }
+    let rejected = ReviewCtx {
+        accept: false,
+        ..ctx
+    };
+    if is_pr_with_matching_change(part, node, ctx.targets) {
+        return rewrite_pr_element(part, node, rejected);
+    }
     if is_revision(part, node) && matches_target(part, node, ctx.targets) {
-        return rewrite_revision(
-            part,
-            node,
-            ReviewCtx {
-                accept: false,
-                ..ctx
-            },
-        );
+        return rewrite_revision(part, node, rejected);
     }
     if part.element_children(node).next().is_none() {
         return markup(part, node);
