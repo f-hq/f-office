@@ -1632,16 +1632,12 @@ impl<'t> TableGrid<'t> {
                 }
             })
             .map(|slot| {
-                let mut slot = if self.right_to_left() {
+                let slot = if self.right_to_left() {
                     slot.mirrored()
                 } else {
                     slot
                 };
-                // The text room and the side lines follow the slot's left and right as they
-                // stand, mirrored or not.
-                slot.text_room = self.table_rules.cell_text_room(&slot.cell_parts());
-                slot.sides = SideLines::of(&self.device, &slot);
-                slot
+                slot.placed(&self.table_rules, &self.device)
             })
             .collect()
     }

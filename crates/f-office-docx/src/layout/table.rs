@@ -410,6 +410,14 @@ impl Slot<'_> {
         }
     }
 
+    /// The slot with the room of its text on the target of `rules` and its side lines on
+    /// `device`, which follow its left and right as they stand, mirrored or not.
+    fn placed(mut self, rules: &TableRules, device: &crate::grid::Device) -> Self {
+        self.text_room = rules.cell_text_room(&self.cell_parts());
+        self.sides = borders::SideLines::of(device, &self);
+        self
+    }
+
     /// The text column of the cell, in the room that [`decisions::cell_text_room`] gives it.
     fn column(&self) -> Column {
         let room = self.text_room;
