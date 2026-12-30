@@ -750,6 +750,26 @@ impl Bridge {
         }
     }
 
+    /// Makes the engine's document hold the definitions and the switch of Track Changes of the
+    /// shared document `doc` when `work` names them, with one transaction outside its history,
+    /// whose commit goes to `commits`.
+    fn sync_definitions(
+        &self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        work: &Work,
+        commits: &mut Vec<Commit>,
+    ) -> Result<(), CollabError> {
+        if !(work.all || work.definitions) {
+            return Ok(());
+        }
+        let edits = definitions::edits(doc, host.source(), &self.base)?;
+        if !edits.is_empty() {
+            commits.push(host.transact(&edits)?);
+        }
+        Ok(())
+    }
+
     /// Makes the engine's document hold the changes `deltas` of the shared document `doc`,
     /// with transactions outside its history, and gives their commits.
     ///
@@ -770,12 +790,7 @@ impl Bridge {
         let mut commits = Vec::new();
         // The definitions come first, so that the body's paragraphs find the styles and the
         // lists that they name.
-        if work.all || work.definitions {
-            let edits = definitions::edits(doc, host.source(), &self.base)?;
-            if !edits.is_empty() {
-                commits.push(host.transact(&edits)?);
-            }
-        }
+        self.sync_definitions(doc, host, &work, &mut commits)?;
         let mut synced = HashSet::new();
         self.sync_body(doc, host, &work, (&mut commits, &mut synced))?;
         for id in &work.tables {

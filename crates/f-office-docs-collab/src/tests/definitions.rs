@@ -286,17 +286,28 @@ fn a_shared_document_of_the_second_form_with_changes_and_comments_takes_definiti
 }
 
 #[test]
-fn a_shared_document_of_the_first_form_takes_definitions_and_keeps_its_changes_out() {
+fn a_shared_document_of_the_first_form_takes_definitions() {
     let mut room = room_of(FIRST_FORM);
     styled(room.client(0), 0, BuiltInStyle::Heading(6), "Heading6");
     room.sync();
     room.check();
     assert!(all_of_form(&room, 3));
-    // The file of this form keeps the tracked changes of its first version, which its copies do
-    // not show, so that the copies are compared with each other and the file by what it defines.
+}
+
+/// A room of the shared document of the first form whose file holds tracked changes, after its
+/// second copy gave its second paragraph the style of the fourth heading level.
+fn styled_first_form() -> Room {
     let mut room = room_of(FIRST_FORM_REVIEWED);
     styled(room.client(1), 1, BuiltInStyle::Heading(4), "Heading4");
     room.sync();
+    room
+}
+
+#[test]
+fn the_file_of_the_first_form_takes_the_copies_definitions_and_keeps_its_tracked_changes() {
+    // The file of this form keeps the tracked changes of its first version, which its copies do
+    // not show, so that the copies are compared with each other and the file by what it defines.
+    let room = styled_first_form();
     assert_eq!(
         dump(room.clients[0].source()),
         dump(room.clients[1].source())
@@ -313,6 +324,11 @@ fn a_shared_document_of_the_first_form_takes_definitions_and_keeps_its_changes_o
     );
     assert!(defines(&room.clients[0], &style("Heading4")));
     assert!(all_of_form(&room, 3));
+}
+
+#[test]
+fn a_shared_document_of_the_first_form_refuses_the_switch_and_tracked_changes() {
+    let mut room = styled_first_form();
     let switched = SourceHost::apply(
         room.client(0),
         &[Edit::SetTrackRevisions { on: true }],
