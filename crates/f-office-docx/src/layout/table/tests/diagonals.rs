@@ -9,6 +9,7 @@ use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
 use crate::params;
 use crate::quirks::CheckBoxStrokes::MiddleLines;
+use crate::quirks::DiagonalEnds;
 use crate::quirks::TableLines::RoundsCenters;
 
 const PURPLE: Rgb = Rgb {
@@ -423,6 +424,93 @@ fn diagonal_groups_take_page_offsets_on_middle_lines_target() {
         path_bounds(paths_of(shifted.pages()[0].items(), BLUE)[0].1);
     assert_eq!(moved_dashed_x - base_dashed_x, shift);
     assert_eq!(moved_dashed_y - base_dashed_y, shift);
+}
+
+/// The ends down of the diagonal in the middle row of three rows of exactly 447 twips, all lines
+/// single of 1.5 pt, on Word's machine under the variant `ends` of `DiagonalEnds`, with the tops
+/// of the table's lines across and their heights, and the machine's dot.
+fn middle_row_diagonal(ends: DiagonalEnds) -> ((Length, Length), Vec<(Length, Length)>, Length) {
+    let side = |tag: &str| format!(r#"<w:{tag} w:val="single" w:sz="12" w:color="404040"/>"#);
+    let tbl_pr = format!(
+        r#"<w:tblW w:w="3600" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders>"#,
+        side("top"),
+        side("left"),
+        side("bottom"),
+        side("right"),
+        side("insideH"),
+        side("insideV"),
+    );
+    let plain = format!(
+        r#"<w:tcPr><w:tcW w:w="3600" w:type="dxa"/></w:tcPr>{}"#,
+        p("row")
+    );
+    let diagonal = format!(
+        r#"<w:tcPr><w:tcW w:w="3600" w:type="dxa"/>
+           <w:tcBorders><w:tl2br w:val="single" w:sz="8" w:color="C00000"/></w:tcBorders></w:tcPr>{}"#,
+        p("diagonal")
+    );
+    let height = r#"<w:trHeight w:val="447" w:hRule="exact"/>"#;
+    let xml = table(
+        &tbl_pr,
+        &[3600],
+        &[
+            (height, &[&plain]),
+            (height, &[&diagonal]),
+            (height, &[&plain]),
+        ],
+    );
+    let word = crate::profile::testing::Machine::Word.profile().unwrap();
+    let device = word.device();
+    let profile = word.with_variant(MiddleLines).with_variant(ends);
+    let items = pass_with(
+        &xml,
+        (NORMAL, None),
+        None,
+        Numbering::default(),
+        (device, profile.quirks()),
+    )
+    .list
+    .pages()[0]
+        .items()
+        .to_vec();
+    let mut lines: Vec<(Length, Length)> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.width > Length::from_points(50).expect("50 pt") => {
+                Some((r.y, r.height))
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable();
+    let commands = paths_of(&items, RED)[0].1;
+    let end = |command: &PathCommand| match command {
+        PathCommand::MoveTo(pt) | PathCommand::LineTo(pt) => pt.y,
+        other => panic!("expected a point, got {other:?}"),
+    };
+    (
+        (end(&commands[0]), end(&commands[1])),
+        lines,
+        device.dots(1),
+    )
+}
+
+#[test]
+fn diagonal_ends_the_lines_width_rounded_to_the_nearest_dot_inside_the_lines_above_and_below() {
+    // A line of 1.5 pt is 12 1/2 dots wide and drawn 12 dots thick, so the diagonal ends 13 dots
+    // inside the outer edge of the line above it and of the next row's line below it: one dot
+    // below the line above, and one dot above the line below. The middle row ends exactly half
+    // a dot past a whole dot, where the dot nearest the row's end lies below the line's top.
+    let ((start, end), lines, dot) = middle_row_diagonal(DiagonalEnds::LineEdges);
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    let (top, thick) = lines[1];
+    assert_eq!(thick, dot * 12);
+    assert_eq!(start, top + thick + dot);
+    assert_eq!(end, lines[2].0 - dot);
+    let ((old_start, old_end), old_lines, _) = middle_row_diagonal(DiagonalEnds::RowDots);
+    assert_eq!(old_lines, lines);
+    assert_eq!(old_start, start);
+    assert!(old_end >= lines[2].0, "{old_end:?} {lines:?}");
 }
 
 #[test]

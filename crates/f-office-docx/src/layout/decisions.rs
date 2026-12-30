@@ -35,6 +35,7 @@ use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::ContextAfterTable;
+use crate::quirks::DiagonalEnds;
 use crate::quirks::DocumentEastAsianText;
 use crate::quirks::EmDashCompound;
 use crate::quirks::FitPageHeight;
@@ -3398,6 +3399,18 @@ pub(in crate::layout) fn page_foot_as_table_end(quirks: &Quirks) -> bool {
         PageFootLines::DrawnWidth => false,
         // quirk: PageFootLines::AsTableEnd (src/quirks.rs)
         PageFootLines::AsTableEnd => true,
+    }
+}
+
+/// Whether a table cell's diagonal border ends down against a line above or below it that is
+/// one plain line at that line's outer edge, moved toward the cell by the line's width rounded
+/// to the nearest dot (`DiagonalEnds::LineEdges`); else at the dot of the row's top with the room
+/// of its top border and at the top of the bottom border or the dot nearest the row's end.
+pub(in crate::layout) fn diagonal_line_edges(quirks: &Quirks) -> bool {
+    match quirks.diagonal_ends {
+        DiagonalEnds::RowDots => false,
+        // quirk: DiagonalEnds::LineEdges (src/quirks.rs)
+        DiagonalEnds::LineEdges => true,
     }
 }
 

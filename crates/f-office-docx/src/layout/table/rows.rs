@@ -5,7 +5,7 @@ use std::ops::Range;
 use f_office_paint::Item;
 use f_office_units::{Edges, Length};
 
-use super::borders::{OutlineEnd, OutlinePart, RowTop};
+use super::borders::{DiagonalFoot, OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
 use super::merges::{
     Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions,
@@ -1416,7 +1416,8 @@ impl Layout<'_> {
                     contents.records.get(i).cloned().unwrap_or((0..0, false));
                 let laid_from = contents.laid_from.get_mut(i).and_then(Option::take);
                 let diagonal = (!slot.diagonals.is_empty()).then(|| {
-                    let box_edges = self.cell_diagonal_box(slot, row_top, inner, bottom, false);
+                    let box_edges =
+                        self.cell_diagonal_box(slot, row_top, inner, bottom, DiagonalFoot::RowEnd);
                     OpenDiagonal {
                         diagonals: slot.diagonals,
                         left: box_edges.left,

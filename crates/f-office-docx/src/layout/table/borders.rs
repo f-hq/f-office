@@ -24,6 +24,8 @@ mod diagonals;
 mod joints;
 mod plain_rows;
 
+pub(super) use diagonals::DiagonalFoot;
+
 /// Where the table's own outline ends below a row of a table with cell spacing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OutlineEnd {

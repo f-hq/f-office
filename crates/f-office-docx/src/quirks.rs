@@ -10444,6 +10444,28 @@ pub enum LinkBoxes {
 }
 quirk!(LinkBoxes: LayoutPlaces);
 
+/// Where a table cell's diagonal border ends down, against the cell's line above it and the
+/// line below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagonalEnds {
+    /// At the dot of the row's top with the room of the top border, and at the top of the
+    /// bottom border where the row draws it itself, else at the dot nearest the row's end. This
+    /// is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RowDots,
+    /// Against a line above or below that is one plain line, at that line's outer edge as it is
+    /// drawn, moved toward the cell by the line's width rounded to the nearest dot, a half up.
+    /// Below a row whose next row draws the line between them, that line lies where the next
+    /// row's top line starts.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    LineEdges,
+}
+quirk!(DiagonalEnds: RowDots, LineEdges);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12600,6 +12622,8 @@ pub struct Quirks {
     pub(crate) synthetic_bold_face: SyntheticBoldFace,
     /// See [`LinkBoxes`].
     pub(crate) link_boxes: LinkBoxes,
+    /// See [`DiagonalEnds`].
+    pub(crate) diagonal_ends: DiagonalEnds,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -13137,6 +13161,7 @@ pub const NAMES: &[&str] = &[
     StartMarkShare::NAME,
     SyntheticBoldFace::NAME,
     LinkBoxes::NAME,
+    DiagonalEnds::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -13714,6 +13739,7 @@ impl Quirks {
             start_mark_share: one(variant)?,
             synthetic_bold_face: one(variant)?,
             link_boxes: one(variant)?,
+            diagonal_ends: one(variant)?,
         })
     }
 }
@@ -14259,6 +14285,7 @@ impl Quirks {
             |quirks| chosen(quirks.start_mark_share),
             |quirks| chosen(quirks.synthetic_bold_face),
             |quirks| chosen(quirks.link_boxes),
+            |quirks| chosen(quirks.diagonal_ends),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

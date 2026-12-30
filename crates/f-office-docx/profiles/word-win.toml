@@ -3218,6 +3218,13 @@ value = "Steps"
 [quirks.PageFootLines]
 value = "AsTableEnd"
 
+# A cell's diagonal border ends down against a line above or below it that is one plain line at
+# that line's outer edge, moved toward the cell by the line's width rounded to the nearest dot, a
+# half up; below a row whose next row draws the line between them, that line starts where the
+# row's lines down end.
+[quirks.DiagonalEnds]
+value = "LineEdges"
+
 # Before compatibility mode 15, a compressed mark that starts its line, and whose script splits a
 # mark's share between its two sides inside the line (a Traditional Chinese comma, full stop,
 # semicolon or colon, a Japanese colon), gives up half its share before it, past the line's start,
