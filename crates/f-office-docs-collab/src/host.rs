@@ -5,7 +5,10 @@
 //! person wrote.
 
 use f_office::MarkupMode;
-use f_office::transaction::{Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument};
+use f_office::transaction::{
+    Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument, ThreadComment,
+    TrackedChange,
+};
 use f_office_docs::editor::SourceHost;
 use loro::{LoroDoc, UndoManager};
 
@@ -168,6 +171,12 @@ impl<H: SourceHost> CollabHost<H> {
     /// date of the person's tracked changes, which have none without it.
     pub fn set_clock(&mut self, clock: fn() -> Option<String>) {
         self.clock = Some(clock);
+    }
+
+    /// Who the person is ([`Self::set_attribution`]).
+    #[must_use]
+    pub const fn attribution(&self) -> &Attribution {
+        &self.attribution
     }
 
     /// The source host.
@@ -351,6 +360,26 @@ impl<H: SourceHost> CollabHost<H> {
         ))
     }
 
+    /// Who made each of the tracked changes `changes` of the source, as the shared document
+    /// holds it: none for a change that it does not hold, and for one that several people made.
+    #[must_use]
+    pub fn change_attributions(&self, changes: &[TrackedChange]) -> Vec<Option<Attribution>> {
+        let shown = self.host.source().shown();
+        let source = shown.as_ref().unwrap_or_else(|| self.host.source());
+        let doc = self.doc.loro();
+        changes
+            .iter()
+            .map(|change| self.bridge.change_attribution(doc, source, change))
+            .collect()
+    }
+
+    /// Who wrote the comment or the reply `comment`, by its ID in the source, as the shared
+    /// document holds it: none for one that it does not hold.
+    #[must_use]
+    pub fn comment_attribution(&self, comment: &str) -> Option<Attribution> {
+        self.bridge.comment_attribution(self.doc.loro(), comment)
+    }
+
     /// Writes the commit `commit`, which the source host made, into the shared document as one
     /// step of this copy's history, or as part of the last when `mode` joins it.
     fn write(&mut self, commit: &Commit, mode: HistoryMode) -> Result<(), CollabError> {
@@ -491,6 +520,22 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
 
     fn set_revision_date(&mut self, date: Option<String>) {
         self.host.set_revision_date(date);
+    }
+
+    /// Whether the person's account made each of `changes`: another person may have their name.
+    /// A person without an account owns the changes without one that carry their name.
+    fn made_changes(&self, changes: &[TrackedChange]) -> bool {
+        self.host.made_changes(changes)
+            && self
+                .change_attributions(changes)
+                .iter()
+                .all(|named| named.as_ref() == Some(&self.attribution))
+    }
+
+    /// Whether the person's account wrote `comment`, as [`Self::made_changes`] says.
+    fn wrote_comment(&self, comment: &ThreadComment) -> bool {
+        self.host.wrote_comment(comment)
+            && self.comment_attribution(&comment.id).as_ref() == Some(&self.attribution)
     }
 
     /// Records the switch: the source host tracks only while an edit of the person runs, so

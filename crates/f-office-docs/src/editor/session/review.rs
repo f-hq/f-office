@@ -61,8 +61,9 @@ impl<H: SourceHost> EditorSession<H> {
                 })
             }
             EditorCommand::RejectAllChanges(author) => {
-                let own = author.is_some() && author.as_deref() == self.source().revision_author();
-                if self.editing_access != EditingAccess::Edit && !own {
+                if self.editing_access != EditingAccess::Edit
+                    && !self.all_own_of(author.as_deref())
+                {
                     return Err(EditRefusal::NotAllowed);
                 }
                 self.review(Edit::ReviewAll {
@@ -197,18 +198,35 @@ impl<H: SourceHost> EditorSession<H> {
             return Ok(false);
         };
         let authors = self.source().review_authors(range)?;
-        Ok(authors.iter().all(|found| found == author))
+        if authors.iter().any(|found| found != author) {
+            return Ok(false);
+        }
+        let source = self.source();
+        let mut met = self.tracked_changes();
+        met.retain(|change| {
+            source.order(change.shown.start, range.end).is_lt()
+                && source.order(range.start, change.shown.end).is_lt()
+        });
+        Ok(self.document.host.made_changes(&met))
+    }
+
+    /// Whether `author` is the person's name, and the person made every tracked change that
+    /// carries it.
+    fn all_own_of(&self, author: Option<&str>) -> bool {
+        if author.is_none() || author != self.source().revision_author() {
+            return false;
+        }
+        let mut theirs = self.tracked_changes();
+        theirs.retain(|change| Some(change.author.as_str()) == author);
+        self.document.host.made_changes(&theirs)
     }
 
     /// Whether the person wrote the comment `comment`.
     fn own_comment(&self, comment: &str) -> bool {
-        let Some(author) = self.source().revision_author() else {
-            return false;
-        };
         self.source().comment_threads().iter().any(|thread| {
             std::iter::once(&thread.comment)
                 .chain(&thread.replies)
-                .any(|found| found.id == comment && found.author == author)
+                .any(|found| found.id == comment && self.document.host.wrote_comment(found))
         })
     }
 }

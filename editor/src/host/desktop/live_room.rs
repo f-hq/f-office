@@ -557,6 +557,11 @@ pub(super) struct RoomPeople {
 }
 
 impl RoomPeople {
+    /// The reader's person, once the room has said who it is.
+    pub(super) fn own_actor(&self) -> Option<&str> {
+        self.own_actor.as_deref()
+    }
+
     /// Starts again after a hello for the person `actor_id`; the room's snapshot follows.
     pub(super) fn greet(&mut self, actor_id: String) {
         self.own_actor = Some(actor_id);

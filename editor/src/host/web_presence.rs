@@ -144,7 +144,7 @@ fn offset_of(value: &JsValue, name: &str) -> Result<Option<usize>, String> {
 }
 
 /// The text field `name` of `object`.
-fn text(object: &JsValue, name: &str) -> Result<String, String> {
+pub(super) fn text(object: &JsValue, name: &str) -> Result<String, String> {
     field(object, name)
         .as_string()
         .ok_or_else(|| format!("{name} is not a text"))

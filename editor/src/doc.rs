@@ -19,11 +19,12 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
-    Affinity, BlockChange, ChangeSet, Commit, EditPosition, EditRange, Fragment, NodeKey, VersionId,
+    Affinity, BlockChange, ChangeSet, CommentThread, Commit, EditPosition, EditRange, Fragment,
+    NodeKey, TrackedChange, VersionId,
 };
 use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
-use f_office_docs_collab::{CollabDoc, CollabError};
+use f_office_docs_collab::{Attribution, CollabDoc, CollabError};
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_docx::{
     ArtPictures, DirtyPage, EditableLayoutEngine, IncrementalEditUpdate, Options, ReflowReason,
@@ -43,9 +44,11 @@ use crate::contract::{
     CommandOutcome, EditRefusal, EditingAccess, EditorCommand, EditorSession, SelectionFormat,
     SourceDocument, StoryOffset, TextPlace, TextRange,
 };
+use crate::dates::utc_now_text;
 use crate::export::PdfExportJob;
 use crate::flat_text::FlatText;
 use crate::perf::EditTiming;
+use crate::roster::Signatures;
 use crate::work::{self, Counter};
 
 /// The time that one idle slice of the tail reflow may take: it lays out a page at a time, at
@@ -572,6 +575,43 @@ impl DocSession {
     /// ([`EditorSession::set_revision_author`]).
     pub fn set_revision_author(&mut self, author: Option<String>) {
         self.session.set_revision_author(author);
+    }
+
+    /// Names the person's account, none for a person without one: in a live room their tracked
+    /// changes and comments carry it, with the time of the change.
+    pub fn set_account(&mut self, account: Option<&str>) {
+        if let Some(room) = self.session.host_mut().room_mut() {
+            room.set_attribution(account.map_or_else(Attribution::unverified, Attribution::user));
+            room.set_clock(utc_now_text);
+        }
+    }
+
+    /// Who the person is in the live room; none for a document in no room.
+    #[must_use]
+    pub fn own_attribution(&self) -> Option<&Attribution> {
+        Some(self.session.host().room()?.attribution())
+    }
+
+    /// Who made the tracked changes `changes` and wrote the comments of `threads`, as the live
+    /// room's shared document holds them; nobody for a document in no room.
+    #[must_use]
+    pub fn signatures(&self, changes: &[TrackedChange], threads: &[CommentThread]) -> Signatures {
+        let Some(room) = self.session.host().room() else {
+            return Signatures::default();
+        };
+        let comments = threads
+            .iter()
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies))
+            .filter_map(|comment| {
+                let attribution = room.comment_attribution(&comment.id)?;
+                Some((comment.id.clone(), attribution))
+            })
+            .collect();
+        Signatures {
+            own: self.own_attribution().cloned(),
+            changes: room.change_attributions(changes),
+            comments,
+        }
     }
 
     /// The place of the pages' text that shows `position` of the document's source, in the

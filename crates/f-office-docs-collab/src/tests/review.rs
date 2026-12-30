@@ -508,3 +508,60 @@ fn the_tracked_changes_of_a_document_of_the_first_form_stay_in_its_file() {
     assert_eq!(source.comment_threads().len(), 1);
     assert_eq!(texts(&source)[1], "a three");
 }
+
+/// The attributions of the tracked changes of `client` with the text `text`.
+fn made_by(client: &Client, text: &str) -> Vec<Option<Attribution>> {
+    let mut changes = client.source().tracked_changes();
+    changes.retain(|change| change.text == text);
+    client.change_attributions(&changes)
+}
+
+/// A room of two people of the name Ada, the first with an account and the second a guest, who
+/// each suggest a letter; the first comments on it.
+fn two_of_one_name() -> Room {
+    let mut room = Room::new(&reviewed(), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Ada", None);
+    let change = replacing(room.client(0), (5, 5), "a");
+    suggest(room.client(0), change);
+    let comment = commenting(room.client(0), (5, 6), "Mine");
+    edit(room.client(0), comment);
+    room.sync();
+    let change = replacing(room.client(1), (7, 7), "b");
+    suggest(room.client(1), change);
+    room.sync();
+    room
+}
+
+#[test]
+fn a_change_names_the_account_that_made_it_and_never_the_name_in_the_file() {
+    let mut room = two_of_one_name();
+    for mode in [MarkupMode::InlineMarkup, MarkupMode::NoMarkup] {
+        for client in &mut room.clients {
+            SourceHost::set_markup_mode(client, mode).unwrap();
+            assert_eq!(made_by(client, "a"), [Some(Attribution::user(ADA))]);
+            assert_eq!(made_by(client, "b"), [Some(Attribution::unverified())]);
+        }
+    }
+}
+
+#[test]
+fn a_person_owns_what_their_account_made_and_not_what_carries_their_name() {
+    let room = two_of_one_name();
+    let owns = |client: &Client, text: &str| {
+        let mut changes = client.source().tracked_changes();
+        changes.retain(|change| change.text == text);
+        assert_eq!(changes.len(), 1);
+        client.made_changes(&changes)
+    };
+    let own = |text: &str| [0, 1].map(|index| owns(&room.clients[index], text));
+    assert_eq!(own("a"), [true, false]);
+    assert_eq!(own("b"), [false, true]);
+    let wrote = [0, 1].map(|index| {
+        let client = &room.clients[index];
+        let threads = client.source().comment_threads();
+        let mine = threads.iter().map(|thread| &thread.comment);
+        mine.filter(|comment| client.wrote_comment(comment)).count()
+    });
+    assert_eq!(wrote, [1, 0]);
+}

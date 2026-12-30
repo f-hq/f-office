@@ -10,15 +10,19 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use loro::cursor::Side;
+use f_office::transaction::{EditRange, SourceDocument, TrackedChange, TrackedChangeKind};
+use loro::cursor::{PosType, Side};
 use loro::{
-    Container, ContainerID, ExportMode, Frontiers, ID, IdSpan, JsonChange, JsonMapOp, JsonOp,
-    JsonOpContent, JsonTextOp, LoroDoc, LoroValue, TextDelta, VersionVector,
+    Container, ContainerID, ContainerTrait as _, ExportMode, Frontiers, ID, IdSpan, JsonChange,
+    JsonMapOp, JsonOp, JsonOpContent, JsonTextOp, LoroDoc, LoroValue, TextDelta, VersionVector,
 };
 
 use crate::CollabError;
+use crate::bridge::Bridge;
 use crate::comments::{CommentContent, is_content_key};
-use crate::stamp::{Attribution, MarkedTexts, holds, is_revision_key, marked_texts, revision_of};
+use crate::stamp::{
+    Attribution, DELETED, INSERTED, MarkedTexts, holds, is_revision_key, marked_texts, revision_of,
+};
 use crate::store::{COMMENTS, configure, string_of};
 
 /// A value that an operation writes: a tracked change of characters or of a property, or the
@@ -385,6 +389,58 @@ fn forked(doc: &LoroDoc) -> LoroDoc {
     let copy = doc.fork();
     configure(&copy);
     copy
+}
+
+/// The mark of a tracked change of a run's properties.
+const RUN_REVISION: &str = "w:rPrChange";
+
+/// The key of the shared document that holds a tracked change of the kind `kind`; none for a kind
+/// that it does not know.
+fn key_of(kind: TrackedChangeKind) -> Option<&'static str> {
+    match kind {
+        TrackedChangeKind::Insertion | TrackedChangeKind::MoveTo => Some(INSERTED),
+        TrackedChangeKind::Deletion | TrackedChangeKind::MoveFrom => Some(DELETED),
+        TrackedChangeKind::Formatting => Some(RUN_REVISION),
+        _ => None,
+    }
+}
+
+impl Bridge {
+    /// The attribution of the tracked change `change` of `source`, the source with its shown
+    /// text; none when the shared document does not hold it, or holds it with the attributions
+    /// of several people, so that nobody is named for the text of another.
+    pub(crate) fn change_attribution(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        change: &TrackedChange,
+    ) -> Option<Attribution> {
+        let key = key_of(change.kind)?;
+        let EditRange { start, end, .. } = change.shown;
+        let (text, from) = self.text_place(doc, source, start).ok()?;
+        let to = self
+            .text_place(doc, source, end)
+            .ok()
+            .filter(|(other, _)| other.id() == text.id())
+            .map_or(from, |(_, to)| to)
+            .max(from + 1);
+        let mut found: Option<Attribution> = None;
+        for item in text.slice_delta(from, to, PosType::Unicode).ok()? {
+            let TextDelta::Insert { attributes, .. } = item else {
+                continue;
+            };
+            let attributes = attributes.unwrap_or_default();
+            let Some(LoroValue::String(value)) = attributes.get(key) else {
+                continue;
+            };
+            let attribution = revision_of(value)?.0.attribution();
+            if found.as_ref().is_some_and(|known| *known != attribution) {
+                return None;
+            }
+            found = Some(attribution);
+        }
+        found
+    }
 }
 
 #[cfg(test)]

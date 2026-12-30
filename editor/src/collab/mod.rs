@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use f_office::transaction::{ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument};
+use f_office::transaction::{
+    ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument, ThreadComment, TrackedChange,
+};
 use f_office::{
     ArtPictures, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate, MarkupMode,
 };
@@ -161,6 +163,27 @@ impl SourceHost for SessionHost {
         match self {
             Self::Solo(host) => host.set_revision_author(author),
             Self::Room(room) => room.set_revision_author(author),
+        }
+    }
+
+    fn set_revision_date(&mut self, date: Option<String>) {
+        match self {
+            Self::Solo(host) => host.set_revision_date(date),
+            Self::Room(room) => room.set_revision_date(date),
+        }
+    }
+
+    fn made_changes(&self, changes: &[TrackedChange]) -> bool {
+        match self {
+            Self::Solo(host) => host.made_changes(changes),
+            Self::Room(room) => room.made_changes(changes),
+        }
+    }
+
+    fn wrote_comment(&self, comment: &ThreadComment) -> bool {
+        match self {
+            Self::Solo(host) => host.wrote_comment(comment),
+            Self::Room(room) => room.wrote_comment(comment),
         }
     }
 

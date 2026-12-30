@@ -132,6 +132,12 @@ impl DesktopHost {
         self.drive.as_ref()?.room.as_ref()?.role
     }
 
+    /// The ID of the person's account in the window's live room, once the room has said it: a
+    /// Drive window opens only for a signed-in person.
+    pub(in crate::host::desktop) fn room_account(&self) -> Option<&str> {
+        self.drive.as_ref()?.room.as_ref()?.people.own_actor()
+    }
+
     /// The version that the window shows with nothing unsaved: none for a window of another
     /// document, while it holds unsaved edits and while a save runs.
     fn shown_seq(&self) -> Option<u64> {

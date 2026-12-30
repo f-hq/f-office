@@ -18,22 +18,27 @@
 //! ([`ReviewPanelMode`](crate::contract::ReviewPanelMode)); opened with nothing open, it shows the resolved threads. Each card offers what the person's access and the editing mode
 //! allow: Viewing changes nothing, a commenter suggests, comments and rejects their own changes,
 //! and an editor reviews every change. Each author's avatar takes the color of their changes on
-//! the pages, which is Word's, also when the room shows the person in another color. A card says **Verified** for the signed-in person and the people of the room, and
-//! **Imported from Word** for a name that only the opened file gives ([`Origin`]).
+//! the pages, which is Word's, also when the room shows the person in another color. A card says
+//! **Verified** for an account that the live room checked and the editor can name, **via** the person
+//! for an agent, and **Imported from Word** for a name that only the opened file gives
+//! ([`Origin`]). The name in the document alone never verifies a person.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use f_office_docs_collab::Attribution;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
     FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rgb,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Escape, InputEvent, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
 };
 
 use super::avatar_stack::{AGENT_CORNER, avatar_colors, initial};
@@ -46,7 +51,8 @@ use crate::contract::{
 };
 use crate::dates::utc_now_text;
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
-use crate::presence::{ActorKind, Avatar, Role};
+use crate::presence::{ActorKind, Avatar};
+use crate::roster::account_of;
 use crate::theme::{self, ChromeTheme};
 
 /// The width of a card, as Google Docs draws its comment cards.
@@ -90,10 +96,10 @@ pub enum ReviewEntry {
 /// The cards of `threads` and `changes` in reading order by `order`, the order of two places
 /// of the source: a deletion of one author right before their insertion makes one card, an open
 /// thread on the text of a change shows on the change's card, and a thread whose text was deleted
-/// comes last.
+/// comes last. `made_by` names who made each change, as [`Signatures::changes`] does.
 pub fn review_entries(
     threads: &[CommentThread],
-    changes: &[TrackedChange],
+    (changes, made_by): (&[TrackedChange], &[Option<Attribution>]),
     order: impl Fn(EditPosition, EditPosition) -> Ordering,
 ) -> Vec<ReviewEntry> {
     let mut placed: Vec<(Option<EditPosition>, ReviewEntry)> = Vec::new();
@@ -103,7 +109,7 @@ pub fn review_entries(
     while let Some(change) = changes.get(index) {
         let with = changes
             .get(index + 1)
-            .filter(|next| replaces(change, next))
+            .filter(|next| replaces(change, next) && made_by.get(index) == made_by.get(index + 1))
             .map(|_| index + 1);
         let text = whole_change(change, with.and_then(|with| changes.get(with)));
         let mut replies = Vec::new();
@@ -233,6 +239,8 @@ struct Allowed<'a> {
     edits: bool,
     /// The person's name.
     me: Option<&'a str>,
+    /// Who the person is in a live room.
+    own: Option<&'a Attribution>,
 }
 
 impl<'a> Allowed<'a> {
@@ -241,12 +249,14 @@ impl<'a> Allowed<'a> {
             changes: state.view.editing_mode != EditingMode::Viewing,
             edits: state.access == EditingAccess::Edit,
             me: state.review.author.as_deref(),
+            own: state.review.signed.own.as_ref(),
         }
     }
 
-    /// Whether the person wrote what `author` wrote.
-    fn own(self, author: &str) -> bool {
-        self.me == Some(author)
+    /// Whether the person is `writer`: in a live room by the account, which another person of
+    /// the same name does not have.
+    fn own(self, writer: Writer<'_>) -> bool {
+        self.me == Some(writer.name) && (self.own.is_none() || self.own == writer.signed)
     }
 
     fn comments(self) -> bool {
@@ -257,23 +267,72 @@ impl<'a> Allowed<'a> {
         self.changes && self.edits
     }
 
-    fn rejects(self, author: &str) -> bool {
-        self.changes && (self.edits || self.own(author))
+    /// Whether the person may reject a change or delete a comment of `writer`.
+    fn withdraws(self, writer: Writer<'_>) -> bool {
+        self.changes && (self.edits || self.own(writer))
+    }
+}
+
+/// Who wrote a change or a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Writer<'a> {
+    /// The name in the document, which anybody can write.
+    name: &'a str,
+    /// The attribution in the live room's shared document.
+    signed: Option<&'a Attribution>,
+}
+
+impl<'a> Writer<'a> {
+    /// The writer of the change `index` of `review`.
+    fn of_change(review: &'a ReviewItems, index: usize) -> Option<Self> {
+        let change = review.changes.get(index)?;
+        Some(Writer {
+            name: &change.author,
+            signed: review.signed.changes.get(index).and_then(Option::as_ref),
+        })
     }
 
-    fn deletes(self, comment: &ThreadComment) -> bool {
-        self.changes && (self.edits || self.own(&comment.author))
+    /// The writer of `comment` of `review`.
+    fn of_comment(review: &'a ReviewItems, comment: &'a ThreadComment) -> Self {
+        Writer {
+            name: &comment.author,
+            signed: review.signed.comments.get(&comment.id),
+        }
+    }
+
+    /// The person of `state`, who writes a new comment.
+    fn me(state: &'a ChromeState) -> Self {
+        Writer {
+            name: state.review.author.as_deref().unwrap_or_default(),
+            signed: state.review.signed.own.as_ref(),
+        }
+    }
+
+    /// The writer's account, which only a verified attribution names.
+    fn account(self) -> Option<&'a str> {
+        account_of(self.signed?)
+    }
+
+    /// Whether an agent wrote it.
+    fn is_agent(self) -> bool {
+        self.account().is_some()
+            && self
+                .signed
+                .is_some_and(|signed| signed.connector_id.is_some())
     }
 }
 
 /// Where the name on a card comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Origin {
-    /// The signed-in person or a person of the room wrote it in this session.
+    /// The account of a person whom the live room checked, or the signed-in person of a document
+    /// in no room, who wrote it in this session.
     Verified,
+    /// An agent whom the live room checked.
+    Agent,
     /// Only the opened file gives the name.
     Imported,
-    /// Neither is certain, such as a file that already held the name of a person of the room.
+    /// None of these, such as a guest of a link, or an account that the editor cannot name yet.
     Unknown,
 }
 
@@ -575,7 +634,10 @@ impl EditorShell {
                     with,
                     replies,
                 } => {
-                    let Some(found) = review.changes.get(*change) else {
+                    let (Some(found), Some(writer)) = (
+                        review.changes.get(*change),
+                        Writer::of_change(review, *change),
+                    ) else {
                         continue;
                     };
                     let with = with.and_then(|with| review.changes.get(with));
@@ -585,7 +647,8 @@ impl EditorShell {
                         .collect();
                     panel = panel.child(self.render_change(
                         index,
-                        (found, with, &replies),
+                        (found, writer),
+                        (with, &replies),
                         allowed,
                         &colors,
                         cx,
@@ -729,7 +792,11 @@ impl EditorShell {
         let author = self.review_panel.shown_author(&state.review);
         let has_changes = (state.review.changes.iter())
             .any(|change| author.is_none_or(|author| change.author == author));
-        let rejects = author.map_or(allowed.accepts(), |author| allowed.rejects(author));
+        let mut theirs = (0..state.review.changes.len())
+            .filter_map(|index| Writer::of_change(&state.review, index))
+            .filter(|writer| author.is_none_or(|author| writer.name == author));
+        let rejects = allowed.accepts()
+            || (author.is_some() && theirs.all(|writer| allowed.withdraws(writer)));
         if !has_changes || !rejects {
             return None;
         }
@@ -769,7 +836,6 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let me = allowed.me.unwrap_or_default();
         let has_text = !self.review_panel.draft.read(cx).value().trim().is_empty();
         let buttons = div()
             .flex()
@@ -811,7 +877,13 @@ impl EditorShell {
                     shell.close_dialog(window, cx);
                 }
             }))
-            .child(author_row(me, None, colors, cx))
+            .child(author_row(
+                Writer::me(colors.state),
+                "draft",
+                None,
+                colors,
+                cx,
+            ))
             .child(field(&self.review_panel.draft, cx))
             .child(buttons)
             .into_any_element()
@@ -921,8 +993,10 @@ impl EditorShell {
         let mut list = div().flex().flex_col().gap(px(GAP));
         let mut action = action;
         for comment in std::iter::once(&thread.comment).chain(&thread.replies) {
+            let writer = Writer::of_comment(&colors.state.review, comment);
             let mut row = author_row(
-                &comment.author,
+                writer,
+                &format!("comment-{}", comment.id),
                 shown_date(comment.date.as_deref()),
                 colors,
                 cx,
@@ -930,7 +1004,7 @@ impl EditorShell {
             if let Some(action) = action.take() {
                 row = row.child(action);
             }
-            if allowed.deletes(comment) {
+            if allowed.withdraws(writer) {
                 let id = comment.id.clone();
                 let name = format!("review-delete-{id}");
                 let button = icon_action(
@@ -956,11 +1030,12 @@ impl EditorShell {
 
     /// The card of a change, or of a deletion and the insertion `with` that replaces it, with
     /// Accept and Reject as the person may, the replies to it, and the reply field while it is
-    /// the open card.
+    /// the open card. `index` is the place of the card in the panel.
     fn render_change(
         &self,
         index: usize,
-        (change, with, replies): (&TrackedChange, Option<&TrackedChange>, &[&CommentThread]),
+        (change, writer): (&TrackedChange, Writer<'_>),
+        (with, replies): (Option<&TrackedChange>, &[&CommentThread]),
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
         cx: &mut Context<Self>,
@@ -972,7 +1047,8 @@ impl EditorShell {
         let shown = whole_change(change, with);
         let open = self.review_panel.open == Some(OpenCard::Change(shown));
         let mut row = author_row(
-            &change.author,
+            writer,
+            &format!("change-{index}"),
             shown_date(change.date.as_deref()),
             colors,
             cx,
@@ -989,7 +1065,7 @@ impl EditorShell {
             }));
             row = row.child(named(format!("review-accept-{index}"), button));
         }
-        if allowed.rejects(&change.author) {
+        if allowed.withdraws(writer) {
             let button = icon_action(
                 ("review-reject", index),
                 Icon::Close,
@@ -1122,39 +1198,79 @@ impl<'a> Colors<'a> {
         }
     }
 
-    /// The person or the agent of the room with the name `author`.
-    fn in_room(&self, author: &str) -> Option<&'a Avatar> {
+    /// The session of the room of the account of `writer`; none for an agent, which shares the
+    /// account of its person.
+    fn in_room(&self, writer: Writer<'_>) -> Option<&'a Avatar> {
+        let account = writer.account().filter(|_| !writer.is_agent())?;
         self.state
             .collaborators
             .iter()
-            .find(|avatar| avatar.display_name == author)
+            .find(|avatar| avatar.actor_id == account && avatar.kind == ActorKind::Person)
     }
 
-    /// The fill of `author`'s avatar and the color of its initial.
-    fn avatar(&self, author: &str) -> (u32, u32) {
+    /// The name of the account `account`: that of the person, or as the app or the room names
+    /// it; none while neither does.
+    fn account_name(&self, account: &str) -> Option<&'a str> {
+        let review = &self.state.review;
+        let roster = self.state.roster.person(account);
+        if let Some(person) = roster.filter(|person| !person.display_name.is_empty()) {
+            return Some(&person.display_name);
+        }
+        if review.signed.own.as_ref().and_then(account_of) == Some(account) {
+            return review.author.as_deref();
+        }
+        self.state
+            .collaborators
+            .iter()
+            .find(|avatar| avatar.actor_id == account && avatar.kind == ActorKind::Person)
+            .map(|avatar| avatar.display_name.as_str())
+    }
+
+    /// The fill of `writer`'s avatar and the color of its initial.
+    fn avatar(&self, writer: Writer<'_>) -> (u32, u32) {
         let color = self
             .state
             .review
-            .color(author)
-            .or_else(|| self.in_room(author).map(|avatar| avatar.color_rgb))
+            .color(writer.name)
+            .or_else(|| self.in_room(writer).map(|avatar| avatar.color_rgb))
             .unwrap_or(NEUTRAL);
         avatar_colors(color, self.dark)
     }
 
-    /// Where the name `author` comes from. A visitor who may only view writes nothing, so a card
-    /// with their name is not theirs.
-    fn origin(&self, author: &str) -> Origin {
+    /// Where the name of `writer` comes from. In a live room only the account that the room
+    /// checked verifies it, whatever name the document holds.
+    fn origin(&self, writer: Writer<'_>) -> Origin {
         let review = &self.state.review;
-        let me = review.author.as_deref() == Some(author);
-        let known = (me && self.state.author_signed_in)
-            || self
-                .in_room(author)
-                .is_some_and(|avatar| avatar.role != Role::Viewer);
-        match (known, review.file_authors.contains(author)) {
+        let in_file = review.file_authors.contains(writer.name);
+        if review.signed.own.is_some() {
+            return match writer.account() {
+                Some(_) if writer.is_agent() => Origin::Agent,
+                Some(account) if self.account_name(account).is_some() => Origin::Verified,
+                Some(_) => Origin::Unknown,
+                // A guest may have the name of an author of the file.
+                None if in_file && !Allowed::of(self.state).own(writer) => Origin::Imported,
+                None => Origin::Unknown,
+            };
+        }
+        let me = review.author.as_deref() == Some(writer.name);
+        match (me && self.state.author_signed_in, in_file) {
             (true, false) => Origin::Verified,
             (false, true) if !me => Origin::Imported,
             _ => Origin::Unknown,
         }
+    }
+
+    /// The name that a card shows for `writer`: the account's name now, and for an agent, a
+    /// guest and an account that the editor cannot name the name in the document.
+    fn shown_name<'b>(&self, writer: Writer<'b>) -> &'b str
+    where
+        'a: 'b,
+    {
+        writer
+            .account()
+            .filter(|_| !writer.is_agent())
+            .and_then(|account| self.account_name(account))
+            .unwrap_or(writer.name)
     }
 }
 
@@ -1174,26 +1290,29 @@ fn card(cx: &App) -> gpui::Div {
 }
 
 /// The row of an author: their avatar, their name and the date of what they wrote, and room on
-/// the right for the card's buttons.
+/// the right for the card's buttons. The name of an account with an email address that the reader
+/// may see shows it on hover; `key` names the row among the panel's.
 fn author_row(
-    author: &str,
+    writer: Writer<'_>,
+    key: &str,
     date: Option<SharedString>,
     colors: &Colors<'_>,
     cx: &App,
 ) -> gpui::Div {
     let palette = ChromeTheme::palette(cx);
-    let (fill, ink) = colors.avatar(author);
-    let agent = colors
-        .in_room(author)
-        .filter(|avatar| avatar.kind == ActorKind::Agent);
-    let corner = if agent.is_some() {
+    let (fill, ink) = colors.avatar(writer);
+    let author = colors.shown_name(writer);
+    let origin = colors.origin(writer);
+    let corner = if origin == Origin::Agent {
         AGENT_CORNER
     } else {
         AVATAR / 2.0
     };
-    let origin = colors.origin(author);
-    let via = agent
-        .and_then(|agent| agent.on_behalf_of.as_deref())
+    let email = (writer.account().filter(|_| !writer.is_agent()))
+        .and_then(|account| colors.state.roster.person(account)?.email.clone())
+        .map(SharedString::from);
+    let via = (writer.account().filter(|_| writer.is_agent()))
+        .and_then(|account| colors.account_name(account))
         .map(|person| {
             t_fmt(
                 cx,
@@ -1231,15 +1350,21 @@ fn author_row(
                 .gap_x(px(4.0))
                 .child(
                     div()
+                        .id(SharedString::from(format!("review-author-{key}")))
                         .min_w_0()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(SharedString::from(author.to_owned())),
+                        .child(SharedString::from(author.to_owned()))
+                        .when_some(email, |name, email| {
+                            name.tooltip(move |window, cx| {
+                                Tooltip::new(email.clone()).build(window, cx)
+                            })
+                        }),
                 )
-                .children((origin == Origin::Verified).then(|| verified_mark(cx))),
+                .children((origin == Origin::Verified).then(|| verified_mark(key, cx))),
         )
         .children(details.map(|detail| {
             div()
@@ -1257,10 +1382,11 @@ fn author_row(
 }
 
 /// The mark beside a verified name: a small check and the word.
-fn verified_mark(cx: &App) -> gpui::Div {
+fn verified_mark(key: &str, cx: &App) -> gpui::Div {
     let color = ChromeTheme::palette(cx).muted_foreground.hsla();
+    let name = format!("review-verified-{key}");
     div()
-        .debug_selector(|| "review-verified".to_owned())
+        .debug_selector(move || name)
         .flex()
         .flex_row()
         .flex_none()
@@ -1337,15 +1463,22 @@ fn icon_action(id: impl Into<ElementId>, icon: Icon, tooltip: SharedString, cx: 
 mod tests {
     use std::rc::Rc;
 
-    use super::{Colors, NEUTRAL, Origin, ReviewEntry, avatar_colors, shown_date, shown_text};
-    use crate::chrome::{ReviewItems, test_chrome_state};
+    use f_office_docs_collab::Attribution;
+
+    use super::{
+        Allowed, Colors, NEUTRAL, Origin, ReviewEntry, Writer, avatar_colors, shown_date,
+        shown_text,
+    };
+    use crate::chrome::{ChromeState, ReviewItems, test_chrome_state};
     use crate::contract::{
         Affinity, EditPosition, EditingMode, EditorCommand, EditorSession, Selection,
         TrackedChangeKind,
     };
     use crate::presence::{ActorKind, Avatar, Role};
+    use crate::roster::{Collaborator, Roster};
 
-    /// A person of the room with the name `name`, whom the room shows in the color `color_rgb`.
+    /// A person of the room with the account `name`, whom the room shows in the color
+    /// `color_rgb`.
     fn in_room(name: &str, color_rgb: u32) -> Avatar {
         Avatar {
             actor_id: name.to_owned(),
@@ -1361,33 +1494,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_card_takes_the_color_of_the_pages_before_the_color_of_the_room() {
-        let mut state = test_chrome_state("Plan", None);
-        state.collaborators = vec![in_room("Ada", 0x0088_1798), in_room("Bo", 0x0000_5e50)];
-        Rc::make_mut(&mut state.review).colors = vec![("Ada".to_owned(), 0x0000_78d4)];
-        let colors = Colors {
-            state: &state,
-            dark: false,
-        };
-        let of = |color| avatar_colors(color, false);
-        assert_eq!(colors.avatar("Ada"), of(0x0000_78d4));
-        assert_eq!(colors.avatar("Bo"), of(0x0000_5e50));
-        assert_eq!(colors.avatar("Cy"), of(NEUTRAL));
+    /// The account `user_id` of the name `name`.
+    fn account(user_id: &str, name: &str) -> Collaborator {
+        Collaborator {
+            user_id: user_id.to_owned(),
+            display_name: name.to_owned(),
+            avatar_url: None,
+            email: None,
+            is_agent: false,
+        }
+    }
+
+    fn colors(state: &ChromeState) -> Colors<'_> {
+        Colors { state, dark: false }
     }
 
     #[test]
-    fn a_name_of_the_room_that_the_opened_file_held_is_not_verified() {
+    fn a_card_takes_the_color_of_the_pages_before_the_color_of_the_room() {
         let mut state = test_chrome_state("Plan", None);
-        state.collaborators = vec![in_room("Ada", 1), in_room("Bo", 2)];
-        Rc::make_mut(&mut state.review).file_authors = ["Ada", "Cy"].map(str::to_owned).into();
-        let colors = Colors {
-            state: &state,
-            dark: false,
+        state.collaborators = vec![in_room("ada", 0x0088_1798), in_room("bo", 0x0000_5e50)];
+        Rc::make_mut(&mut state.review).colors = vec![("Ada".to_owned(), 0x0000_78d4)];
+        let colors = colors(&state);
+        let of = |color| avatar_colors(color, false);
+        let (ada, bo) = (Attribution::user("ada"), Attribution::user("bo"));
+        let shown = |name, signed| colors.avatar(Writer { name, signed });
+        assert_eq!(shown("Ada", Some(&ada)), of(0x0000_78d4));
+        assert_eq!(shown("Bo", Some(&bo)), of(0x0000_5e50));
+        assert_eq!(shown("Bo", None), of(NEUTRAL));
+    }
+
+    #[test]
+    fn only_the_account_of_the_room_verifies_a_name() {
+        let mut state = test_chrome_state("Plan", None);
+        state.collaborators = vec![in_room("bo", 2)];
+        state.roster = Rc::new(Roster::of(vec![account("ada", "Ada L.")]));
+        let review = Rc::make_mut(&mut state.review);
+        review.file_authors = ["Ada".to_owned()].into();
+        review.author = Some("Me".to_owned());
+        review.signed.own = Some(Attribution::user("me"));
+        let colors = colors(&state);
+        let of = |name, signed: &Attribution| {
+            let writer = Writer {
+                name,
+                signed: Some(signed),
+            };
+            (colors.origin(writer), colors.shown_name(writer).to_owned())
         };
-        assert_eq!(colors.origin("Ada"), Origin::Unknown);
-        assert_eq!(colors.origin("Bo"), Origin::Verified);
-        assert_eq!(colors.origin("Cy"), Origin::Imported);
+        let guest = Attribution::unverified();
+        let mut claimed = Attribution::user("ada");
+        claimed.verified = false;
+        assert_eq!(
+            of("Ada", &Attribution::user("ada")),
+            (Origin::Verified, "Ada L.".to_owned())
+        );
+        assert_eq!(
+            of("x", &Attribution::user("bo")),
+            (Origin::Verified, "bo".to_owned())
+        );
+        assert_eq!(
+            of("Me", &Attribution::user("me")),
+            (Origin::Verified, "Me".to_owned())
+        );
+        assert_eq!(
+            of("Cy", &Attribution::user("cy")),
+            (Origin::Unknown, "Cy".to_owned())
+        );
+        assert_eq!(
+            of("Claude", &Attribution::agent("ada", "c")),
+            (Origin::Agent, "Claude".to_owned())
+        );
+        assert_eq!(of("Ada", &guest), (Origin::Imported, "Ada".to_owned()));
+        assert_eq!(of("Ada", &claimed), (Origin::Imported, "Ada".to_owned()));
+        assert_eq!(of("Me", &guest), (Origin::Unknown, "Me".to_owned()));
+        assert_eq!(of("Bo", &guest), (Origin::Unknown, "Bo".to_owned()));
+    }
+
+    #[test]
+    fn a_person_withdraws_what_their_account_wrote_and_not_what_carries_their_name() {
+        let (me, other) = (Attribution::user("me"), Attribution::user("other"));
+        let allowed = Allowed {
+            changes: true,
+            edits: false,
+            me: Some("Ada"),
+            own: Some(&me),
+        };
+        let writer = |name, signed| Writer { name, signed };
+        assert!(allowed.withdraws(writer("Ada", Some(&me))));
+        assert!(!allowed.withdraws(writer("Ada", Some(&other))));
+        assert!(!allowed.withdraws(writer("Ada", None)));
+        let alone = Allowed {
+            own: None,
+            ..allowed
+        };
+        assert!(alone.withdraws(writer("Ada", None)));
+        assert!(!alone.withdraws(writer("Bo", None)));
     }
 
     /// A session of one paragraph with `text`, whose writer is named, and whose text shows the

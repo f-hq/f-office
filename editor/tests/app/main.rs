@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use documents::{built, typed};
+use f_office::transaction::{Edit, HistoryMode, SourceDocument};
+use f_office_docs::editor::SourceHost;
+use f_office_docs_collab::{Attribution, CollabDoc, CollabHost};
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
@@ -31,7 +34,7 @@ use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
     AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
 };
-use f_office_editor::presence::{ActorKind, Presence, Role};
+use f_office_editor::roster::Collaborator;
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
@@ -112,6 +115,8 @@ fn offset(paragraph: usize, at: &str) -> usize {
 /// with the chrome that its page chose.
 struct SheetHost {
     chrome: ChromeConfig,
+    /// The accounts that the editor asked to name.
+    asked: Vec<String>,
 }
 
 impl DocHost for SheetHost {
@@ -149,6 +154,14 @@ impl AppHost for SheetHost {
 
     fn author_signed_in(&self, _: &App) -> bool {
         true
+    }
+
+    fn account_id(&self, _: &App) -> Option<String> {
+        Some(PERSON_ID.to_owned())
+    }
+
+    fn collaborators_needed(&mut self, user_ids: &[String]) {
+        self.asked.extend_from_slice(user_ids);
     }
 }
 
@@ -456,6 +469,14 @@ fn states() -> Vec<AppState> {
             act: review_of_three,
         },
         AppState {
+            name: "review-room",
+            shows: "A room: a colleague by the name of the account, a guest with the person's name",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: review_of_a_guest,
+        },
+        AppState {
             name: "review-simple-markup",
             shows: "Simple Markup: the final text with a bar beside each changed line",
             width: 1280.0,
@@ -542,50 +563,122 @@ const WRITER: &str = "Grace Hopper";
 /// The agent of the room in the scenes of the review.
 const AGENT: &str = "Claude";
 
-/// Opens the file of [`open_reviewed_file`] with an agent in the room, and lets the agent and the
-/// person suggest a word each.
-fn review_of_three(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
-    open_reviewed_file(cx, app);
-    let agent = Presence {
-        session_id: "s1".to_owned(),
-        actor_id: "a1".to_owned(),
-        display_name: AGENT.to_owned(),
-        email: None,
-        avatar_url: None,
-        color_rgb: 0x0088_1798,
-        role: Role::Editor,
-        kind: ActorKind::Agent,
-        on_behalf_of: Some(PERSON.to_owned()),
-        selection: None,
-        view_top: None,
-        view_top_cursor: None,
-        inactive_ms: 0.0,
+/// The account of the person in the scenes of a room.
+const PERSON_ID: &str = "user-ada";
+
+/// The account of another person of the room, and their name in the app.
+const COLLEAGUE: (&str, &str) = ("user-kat", "Katherine Johnson");
+
+/// Another copy of the live room of `state`, that of `name` with the attribution `who`.
+fn room_copy(state: &[u8], (name, who): (&str, Attribution)) -> CollabHost<SourceDocument> {
+    let shared = CollabDoc::load(state).expect("the room's document reads");
+    let mut options = f_office::Options::default();
+    options.markup_mode = f_office::MarkupMode::InlineMarkup;
+    let base = shared.base_docx().expect("the room holds its file");
+    let source = f_office::PreparedDocument::open(&base, &options)
+        .and_then(|prepared| prepared.source_document())
+        .expect("the file reads");
+    let (mut copy, _) = CollabHost::join(source, shared).expect("the copy joins");
+    copy.set_revision_author(Some(name.to_owned()));
+    copy.set_attribution(who);
+    copy.set_clock(|| Some("2026-12-30T09:00:00Z".to_owned()));
+    copy.set_own_tracking(true);
+    copy
+}
+
+/// The update of the copy `copy` that suggests `word` before `before` in the body.
+fn suggested(copy: &mut CollabHost<SourceDocument>, before: &str, word: &str) -> Vec<u8> {
+    let paragraph = copy.source().paragraphs()[1];
+    let text = PARAGRAPHS[1].find(before).expect("the text is there");
+    let at = EditPosition::new(paragraph, text, Affinity::After);
+    let edit = Edit::ReplaceText {
+        range: EditRange::caret(at),
+        text: word.to_owned(),
     };
-    let suggesting = EditorCommand::SetEditingMode(EditingMode::Suggesting);
-    run(cx, app, suggesting);
-    // Both words stand before the file's own suggestion.
-    for (author, before, word) in [
-        (AGENT, "owner", "accountable "),
-        (PERSON, "sets", "clearly "),
-    ] {
-        cx.update_window(app.handle, |_, _, cx| {
-            app.view.update(cx, |view, cx| {
-                view.set_remote_presences(vec![agent.clone()], false, cx);
-                view.set_revision_author(Some(author.to_owned()), cx);
-                let paragraph = view.session().source().paragraphs()[1];
-                let text = PARAGRAPHS[1].find(before).expect("the text is there");
-                let at = EditPosition::new(paragraph, text, Affinity::After);
-                for command in [
-                    EditorCommand::SetSelection(Selection::new(at, at)),
-                    typed(word),
-                ] {
-                    view.dispatch(command, cx).expect("the command runs");
-                }
-            });
-        })
-        .expect("the window is open");
-    }
+    SourceHost::apply(copy, &[edit], None, HistoryMode::New).expect("the copy takes the word");
+    let update = copy.take_update().expect("the copy follows");
+    update.expect("the copy made operations")
+}
+
+/// Opens the file of [`reviewed_docx`] in a live room, where each of `others` suggests a word at
+/// its place, and the person suggests one too.
+fn open_room(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    others: Vec<((&str, Attribution), &str, &str)>,
+) {
+    let shared = CollabDoc::from_docx(&reviewed_docx()).expect("the file is shared");
+    let state = shared
+        .export_snapshot()
+        .expect("the room's document writes");
+    let updates: Vec<Vec<u8>> = others
+        .into_iter()
+        .map(|(who, before, word)| suggested(&mut room_copy(&state, who), before, word))
+        .collect();
+    let doc = DocSession::open_room(app.fonts.clone(), app.face_count, &state, Some(0))
+        .expect("the room opens");
+    replace_file(cx, app, doc);
+    cx.update_window(app.handle, |_, _, cx| {
+        app.view.update(cx, |view, cx| {
+            for update in &updates {
+                view.apply_room_update(update, cx)
+                    .expect("the room's update fits");
+            }
+        });
+    })
+    .expect("the window is open");
+    // The word stands before the file's own suggestion.
+    run(
+        cx,
+        app,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    let start = PARAGRAPHS[1].find("sets").expect("the text is there");
+    cx.update_window(app.handle, |_, _, cx| {
+        app.view.update(cx, |view, cx| {
+            let paragraph = view.session().source().paragraphs()[1];
+            let at = EditPosition::new(paragraph, start, Affinity::After);
+            for command in [
+                EditorCommand::SetSelection(Selection::new(at, at)),
+                typed("clearly "),
+            ] {
+                view.dispatch(command, cx).expect("the command runs");
+            }
+        });
+    })
+    .expect("the window is open");
     run(cx, app, EditorCommand::SetEditingMode(EditingMode::Editing));
+}
+
+/// Names the accounts of the room, as the page answers the editor.
+fn name_accounts(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let people = [(PERSON_ID, PERSON), COLLEAGUE].map(|(id, name)| Collaborator {
+        user_id: id.to_owned(),
+        display_name: name.to_owned(),
+        avatar_url: None,
+        email: None,
+        is_agent: false,
+    });
+    cx.update_window(app.handle, |_, _, cx| {
+        app.hosted.update(cx, |hosted, cx| {
+            hosted.set_collaborators(people.to_vec(), cx);
+        });
+    })
+    .expect("the window is open");
+}
+
+/// The accounts that the editor asked its host to name so far.
+fn asked(cx: &mut HeadlessAppContext, app: &OpenApp) -> Vec<String> {
+    cx.read_entity(&app.hosted, |hosted, _| hosted.host().asked.clone())
+}
+
+/// Opens the file of [`reviewed_docx`] in a live room with an agent of the person, and lets the
+/// agent and the person suggest a word each.
+fn review_of_three(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    let agent = (AGENT, Attribution::agent(PERSON_ID, "connector-1"));
+    open_room(cx, app, vec![(agent, "owner", "accountable ")]);
+    assert_eq!(asked(cx, app), [PERSON_ID]);
+    name_accounts(cx, app);
     let review = state(cx, app).review;
     assert_eq!(review.changes.len(), 4, "{:?}", review.changes);
     assert_eq!(review.authors.len(), 3, "{:?}", review.authors);
@@ -596,6 +689,34 @@ fn review_of_three(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
     assert!(review.file_authors.contains(WRITER));
     assert!(!review.file_authors.contains(PERSON));
     "three authors in three colors, each with the mark of its origin".to_owned()
+}
+
+/// Opens the file of [`reviewed_docx`] in a live room where a colleague suggests a word, under an
+/// old name, and a guest suggests one under the person's name: only the colleague is verified, by
+/// the name of their account.
+fn review_of_a_guest(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    let colleague = ("K. Coleman", Attribution::user(COLLEAGUE.0));
+    let guest = (PERSON, Attribution::unverified());
+    open_room(
+        cx,
+        app,
+        vec![
+            (colleague, "owner", "accountable "),
+            (guest, "date", "fixed "),
+        ],
+    );
+    assert_eq!(asked(cx, app), [COLLEAGUE.0, PERSON_ID], "each once");
+    name_accounts(cx, app);
+    let review = state(cx, app).review;
+    let of = |text: &str| {
+        let index = review.changes.iter().position(|change| change.text == text);
+        review.signed.changes[index.expect("the change is there")].clone()
+    };
+    assert_eq!(of("clearly "), Some(Attribution::user(PERSON_ID)));
+    assert_eq!(of("accountable "), Some(Attribution::user(COLLEAGUE.0)));
+    assert_eq!(of("fixed "), Some(Attribution::unverified()));
+    assert_eq!(of("month"), Some(Attribution::unverified()));
+    "the guest with the person's name has no mark".to_owned()
 }
 
 /// Shows the final text of the file of [`review_of_three`] in `display`.
@@ -655,9 +776,8 @@ fn comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
     assert!(review.has_open());
 }
 
-/// Opens a file with another person's comment and suggested replacement in place of the open one,
-/// as the hosts do.
-fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
+/// The document with another person's comment and suggested replacement, as a file.
+fn reviewed_docx() -> Vec<u8> {
     let mut writer = EditorSession::from_docx_bytes(&document()).expect("the file opens");
     writer.set_revision_author(Some(WRITER.to_owned()));
     let paragraph = writer.source().paragraphs()[1];
@@ -678,9 +798,19 @@ fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
     writer.dispatch(suggest).expect("the mode changes");
     select(&mut writer, "week");
     writer.dispatch(typed("month")).expect("the text goes in");
-    let docx = writer.to_docx_bytes().expect("the file writes");
+    writer.to_docx_bytes().expect("the file writes")
+}
+
+/// Opens the file of [`reviewed_docx`] in place of the open one, as the hosts do.
+fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let docx = reviewed_docx();
     let doc = DocSession::open_docx_bytes(app.fonts.clone(), app.face_count, &docx, Some(0))
         .expect("the file opens");
+    replace_file(cx, app, doc);
+}
+
+/// Puts `doc` in place of the open file, as the hosts do.
+fn replace_file(cx: &mut HeadlessAppContext, app: &OpenApp, doc: DocSession) {
     cx.update_window(app.handle, |_, _, cx| {
         app.hosted.update(cx, |hosted, cx| {
             hosted.replace_document(doc, Replacement::AnotherFile, 0.0, cx);
@@ -806,7 +936,11 @@ fn open_app(
     let kept = slot.clone();
     let window: WindowHandle<EditorShell> = cx
         .open_window(size(px(width), px(HEIGHT)), move |window, cx| {
-            let hosted = hosted_view(doc, viewport, SheetHost { chrome }, families, window, cx);
+            let host = SheetHost {
+                chrome,
+                asked: Vec::new(),
+            };
+            let hosted = hosted_view(doc, viewport, host, families, window, cx);
             *kept.borrow_mut() = Some(hosted.clone());
             cx.new(|cx| EditorShell::new(hosted, window, cx))
         })

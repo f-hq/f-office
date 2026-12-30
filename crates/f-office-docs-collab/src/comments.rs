@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
-use crate::stamp::{Pen, Stamp};
-use crate::store::COMMENTS;
+use crate::stamp::{Attribution, Pen, Stamp};
+use crate::store::{COMMENTS, string_of};
 
 /// The separator of a comment's ID and the name of one of its values.
 const SEPARATOR: char = '\u{1f}';
@@ -301,6 +301,14 @@ impl Bridge {
             (found.current.pos, Affinity::After)
         };
         Ok(self.source_place(doc, source, (&cursor.container, index), affinity))
+    }
+
+    /// The attribution of the engine's comment or reply `engine`; none when the shared document
+    /// does not hold it.
+    pub(crate) fn comment_attribution(&self, doc: &LoroDoc, engine: &str) -> Option<Attribution> {
+        let id = self.comments.shared_id(engine)?;
+        let content = string_of(doc.get_map(COMMENTS).get(&id)?.as_value())?;
+        Some(CommentContent::parse(&content)?.stamp().attribution())
     }
 
     /// The range of `source` that a comment with the shared positions `range` marks; none when

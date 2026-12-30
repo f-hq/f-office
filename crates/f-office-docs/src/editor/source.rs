@@ -4,7 +4,9 @@
 //! an editor, the layout engine is, so that each transaction is laid out as it commits.
 
 use f_office::MarkupMode;
-use f_office::transaction::{Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument};
+use f_office::transaction::{
+    Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument, ThreadComment, TrackedChange,
+};
 
 use super::EditRefusal;
 
@@ -92,6 +94,22 @@ pub trait SourceHost {
     /// Returns the host's failure when it cannot show the document in `mode`, and then keeps
     /// the mode before.
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, Self::Failure>;
+
+    /// Whether the writer made each of the tracked changes `changes` of the source: those that
+    /// carry their name, unless the host knows who made a change.
+    fn made_changes(&self, changes: &[TrackedChange]) -> bool {
+        let author = self.source().revision_author();
+        author.is_some()
+            && changes
+                .iter()
+                .all(|change| Some(change.author.as_str()) == author)
+    }
+
+    /// Whether the writer wrote the comment `comment` of the source: one that carries their
+    /// name, unless the host knows who wrote a comment.
+    fn wrote_comment(&self, comment: &ThreadComment) -> bool {
+        self.source().revision_author() == Some(comment.author.as_str())
+    }
 
     /// Whether a transaction is left to undo: in the source's history, unless the host keeps
     /// the history of its own.

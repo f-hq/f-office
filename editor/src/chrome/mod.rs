@@ -63,6 +63,8 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
 };
 
+use f_office::transaction::SourceDocument;
+
 use crate::clipboard::PasteKind;
 use crate::contract::{
     CommandOutcome, CommentThread, EditRange, EditRefusal, EditingAccess, EditorCommand,
@@ -71,6 +73,7 @@ use crate::contract::{
     WordCount,
 };
 use crate::presence::Avatar;
+use crate::roster::{Roster, Signatures};
 use crate::theme::{self, ChromeTheme};
 use command::Command;
 use command_table::{
@@ -487,6 +490,8 @@ pub struct ChromeState {
     pub review: Rc<ReviewItems>,
     /// Whether [`ReviewItems::author`] is the name of a signed-in account.
     pub author_signed_in: bool,
+    /// The accounts that the editor can name.
+    pub roster: Rc<Roster>,
 }
 
 /// What the review panel shows of the current version: its comment threads and its tracked
@@ -507,6 +512,8 @@ pub struct ReviewItems {
     pub colors: Vec<(String, u32)>,
     /// The authors whom the file held when it opened.
     pub file_authors: BTreeSet<String>,
+    /// Who made the changes and the comments, as the live room's shared document holds them.
+    pub signed: Signatures,
 }
 
 impl ReviewItems {
@@ -528,15 +535,26 @@ impl ReviewItems {
     /// The comment threads and the tracked changes of the session's current version, with the
     /// name of its writer and the cards in reading order.
     pub fn of<H: SourceHost>(session: &EditorSession<H>) -> ReviewItems {
-        let source = session.source();
-        let threads = session.comment_threads();
-        let changes = session.tracked_changes();
-        let entries = review_entries(&threads, &changes, |one, other| source.order(one, other));
+        let items = (session.comment_threads(), session.tracked_changes());
+        ReviewItems::new(session.source(), items, Signatures::default())
+    }
+
+    /// The comment threads `threads` and the tracked changes `changes` of `source`, which the
+    /// people of `signed` made, with the cards in reading order.
+    pub fn new(
+        source: &SourceDocument,
+        (threads, changes): (Vec<CommentThread>, Vec<TrackedChange>),
+        signed: Signatures,
+    ) -> ReviewItems {
+        let entries = review_entries(&threads, (&changes, &signed.changes), |one, other| {
+            source.order(one, other)
+        });
         let mut items = ReviewItems {
             threads,
             changes,
             author: source.revision_author().map(str::to_owned),
             entries,
+            signed,
             ..ReviewItems::default()
         };
         items.authors = items.list_authors();
@@ -1974,5 +1992,6 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         access: EditingAccess::Edit,
         review: Rc::default(),
         author_signed_in: false,
+        roster: Rc::default(),
     }
 }

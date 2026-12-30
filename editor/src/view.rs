@@ -55,6 +55,7 @@ use crate::presence::Presences;
 use crate::raster_worker::RasterWorker;
 #[cfg(target_family = "wasm")]
 use crate::raster_worker::Reply;
+use crate::roster::Roster;
 use crate::table_drag::{TABLE_LINE_REACH, TableDrag, resize_shape};
 use crate::theme::ChromeTheme;
 use crate::viewport::paint::{PageColors, PagePaint, paint_pages, viewport_point, window_bounds};
@@ -172,6 +173,10 @@ pub struct EditorView {
     pub(crate) drop_listener: Option<crate::clipboard::web::DropListener>,
     /// The other sessions in the document.
     pub(crate) presences: Presences,
+    /// The accounts that the page or the window named, for the cards of the review.
+    roster: Rc<Roster>,
+    /// The person's account, none for a person without one.
+    account: Option<String>,
     /// The body's text whose byte offsets the places of the other sessions are, which follows
     /// the text that the view shows at each edit.
     pub(crate) presence_text: Arc<FlatText>,
@@ -256,6 +261,8 @@ impl EditorView {
             #[cfg(target_family = "wasm")]
             drop_listener: None,
             presences: Presences::new(),
+            roster: Rc::default(),
+            account: None,
             presence_text,
             following_changed: false,
             reader_typed_at: None,
@@ -550,17 +557,20 @@ impl EditorView {
         if let Some(read) = cache.as_ref()
             && read.version == version
             && read.items.author.as_deref() == author
+            && read.items.signed.own.as_ref() == self.doc.own_attribution()
         {
             return Rc::clone(&read.items);
         }
         let colors = session.host().engine().author_colors();
+        let (threads, changes) = (session.comment_threads(), session.tracked_changes());
+        let signed = self.doc.signatures(&changes, &threads);
         let items = Rc::new(ReviewItems {
             colors: colors
                 .into_iter()
                 .map(|(name, [red, green, blue])| (name, u32::from_be_bytes([0, red, green, blue])))
                 .collect(),
             file_authors: self.doc.file_authors().clone(),
-            ..ReviewItems::of(session)
+            ..ReviewItems::new(source, (threads, changes), signed)
         });
         *cache = Some(ReadReview {
             version,
@@ -731,6 +741,33 @@ impl EditorView {
             self.doc.set_revision_author(author);
             cx.notify();
         }
+    }
+
+    /// Names the person's account, none for a person without one ([`DocSession::set_account`]).
+    pub fn set_account(&mut self, account: Option<String>, cx: &mut Context<Self>) {
+        if self.account != account {
+            self.doc.set_account(account.as_deref());
+            self.account = account;
+            cx.notify();
+        }
+    }
+
+    /// Puts the session `doc` in place of the document, with the person's account.
+    pub(crate) fn put_document(&mut self, doc: DocSession) {
+        self.doc = doc;
+        self.doc.set_account(self.account.as_deref());
+    }
+
+    /// The accounts that the editor can name.
+    #[must_use]
+    pub fn roster(&self) -> &Rc<Roster> {
+        &self.roster
+    }
+
+    /// Takes the accounts that the editor can name, in place of those before.
+    pub fn set_roster(&mut self, roster: Roster, cx: &mut Context<Self>) {
+        self.roster = Rc::new(roster);
+        cx.notify();
     }
 
     /// Resolved [`SelectionFormat`] at the current caret or selection.

@@ -62,6 +62,7 @@ use super::message::{
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
 use super::web_presence::{following_object, local_presence_object};
+use super::web_roster::needed_object;
 use super::{AppHost, HostedView, Replacement, log_error};
 use crate::chrome::command::theme_of_name;
 use crate::chrome::command_table::TopMenu;
@@ -74,6 +75,7 @@ use crate::contract::{
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob, PdfExportJob};
 use crate::presence::{LocalPresence, Presence, Role};
+use crate::roster::Collaborator;
 use crate::view::EditorView;
 
 /// The host of the editor in a web page.
@@ -87,6 +89,8 @@ pub struct WebHost {
     callbacks: PageCallbacks,
     /// The person's name, which their suggestions and comments record.
     author: Option<String>,
+    /// The ID of the person's account, which the live room checks on what they write.
+    user_id: Option<String>,
     /// What the person may do with the document, from their role in the file's room.
     access: EditingAccess,
 }
@@ -105,6 +109,7 @@ struct PageCallbacks {
     presence_change: Option<Function>,
     follow_change: Option<Function>,
     collab_change: Option<Function>,
+    collaborators_needed: Option<Function>,
 }
 
 impl PageCallbacks {
@@ -122,6 +127,7 @@ impl PageCallbacks {
             ("onPresenceChange", &mut self.presence_change),
             ("onFollowChange", &mut self.follow_change),
             ("onCollabChange", &mut self.collab_change),
+            ("onCollaboratorsNeeded", &mut self.collaborators_needed),
         ] {
             if let Ok(callback) = field(state, name).dyn_into::<Function>() {
                 *slot = Some(callback);
@@ -166,6 +172,7 @@ impl WebHost {
             on_action,
             callbacks: PageCallbacks::default(),
             author: None,
+            user_id: None,
             access: EditingAccess::Edit,
         };
         host.apply(options);
@@ -191,6 +198,10 @@ impl WebHost {
         if let Some(author) = field(state, "author").as_string() {
             let author = author.trim();
             self.author = (!author.is_empty()).then(|| author.to_owned());
+        }
+        let user_id = field(state, "userId");
+        if !user_id.is_undefined() {
+            self.user_id = user_id.as_string().filter(|id| !id.is_empty());
         }
         if let Some(name) = field(state, "role").as_string() {
             match Role::parse(&name) {
@@ -636,6 +647,14 @@ impl AppHost for WebHost {
         self.author.clone()
     }
 
+    fn account_id(&self, _: &App) -> Option<String> {
+        self.user_id.clone()
+    }
+
+    fn author_signed_in(&self, _: &App) -> bool {
+        self.user_id.is_some()
+    }
+
     fn carry_out(
         &mut self,
         action: &HostAction,
@@ -817,6 +836,14 @@ impl AppHost for WebHost {
     fn collab_changed(&mut self) {
         if let Some(callback) = &self.callbacks.collab_change
             && let Err(error) = call(callback, "onCollabChange", &JsValue::UNDEFINED)
+        {
+            log_error(&error);
+        }
+    }
+
+    fn collaborators_needed(&mut self, user_ids: &[String]) {
+        if let Some(callback) = &self.callbacks.collaborators_needed
+            && let Err(error) = call(callback, "onCollaboratorsNeeded", &needed_object(user_ids))
         {
             log_error(&error);
         }
@@ -1034,6 +1061,16 @@ pub fn add_hosted_fonts(font_files: &[Vec<u8>], cx: &mut App) -> Result<usize, S
 pub fn set_hosted_presences(list: Vec<Presence>, fades: bool, cx: &mut App) -> Result<(), String> {
     let view = hosted()?.read(cx).view().clone();
     view.update(cx, |view, cx| view.set_remote_presences(list, fades, cx));
+    Ok(())
+}
+
+/// Names the accounts `people` in the page's editor ([`HostedView::set_collaborators`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn set_hosted_collaborators(people: Vec<Collaborator>, cx: &mut App) -> Result<(), String> {
+    hosted()?.update(cx, |hosted, cx| hosted.set_collaborators(people, cx));
     Ok(())
 }
 

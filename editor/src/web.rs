@@ -39,9 +39,11 @@ use crate::host::web::{
     hosted_in_room, hosted_jump, hosted_local_presence, hosted_room_state_vector,
     hosted_take_room_update, keep_hosted, page_messages, page_theme, page_ui_font_bytes,
     page_ui_font_fallbacks, parse_byte_buffers, parse_messages, parse_string_list,
-    replace_hosted_document, set_hosted_presences, start_unit, ui_font, update_host,
+    replace_hosted_document, set_hosted_collaborators, set_hosted_presences, start_unit, ui_font,
+    update_host,
 };
 use crate::host::web_presence::{local_presence_object, presences_of, reduced_motion};
+use crate::host::web_roster::collaborators_of;
 use crate::host::{Replacement, font_families, hosted_view, open_document};
 use crate::i18n::Catalog;
 use crate::latency::web::EventStamps;
@@ -990,6 +992,20 @@ pub async fn set_remote_presences(presences: JsValue) -> Result<(), JsValue> {
     let list = presences_of(&presences).map_err(|error| JsValue::from_str(&error))?;
     let fades = !reduced_motion();
     with_application(|cx| set_hosted_presences(list, fades, cx))
+}
+
+/// Names the accounts of the page's list `people` in the editor, in place of those before, as the
+/// answer to `onCollaboratorsNeeded` ([`crate::host::web_roster`]).
+///
+/// # Errors
+///
+/// The editor has not started, or the list does not read; the editor then keeps the accounts
+/// before.
+#[wasm_bindgen]
+pub async fn set_collaborators(people: JsValue) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let people = collaborators_of(&people).map_err(|error| JsValue::from_str(&error))?;
+    with_application(|cx| set_hosted_collaborators(people, cx))
 }
 
 /// What the reader's session shares with the live room now, as `onPresenceChange` gives it:

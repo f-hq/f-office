@@ -7,15 +7,19 @@
 use std::time::Duration;
 
 use f_office_docs_collab::CollabDoc;
-use f_office_editor::contract::{Affinity, EditPosition, EditRange, EditorCommand, Selection};
+use f_office_editor::contract::{
+    Affinity, EditPosition, EditRange, EditingMode, EditorCommand, Selection,
+};
 use f_office_editor::doc::{DocSession, load_test_fonts};
+use f_office_editor::host::Replacement;
 use f_office_editor::presence::{
     ActorKind, FLAG_FADE_OUT_MS, FLAG_HOLD_MS, Presence, Role, SharedPosition, SharedSelection,
 };
+use f_office_editor::roster::Collaborator;
 use f_office_editor::view::EditorView;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use crate::support::{place_caret, plain, text};
+use crate::support::{open_shell, place_caret, plain, text};
 use crate::window::open_session;
 
 /// The paragraphs of the room's document.
@@ -375,4 +379,81 @@ fn a_caret_that_only_the_readers_typing_moved_shows_no_flag(cx: &mut TestAppCont
     assert!(flag("s1").abs() < 1e-6, "{flags:?}");
     assert!(flag("s2").abs() < 1e-6, "{flags:?}");
     assert!((flag("s3") - 1.0).abs() < 1e-6, "{flags:?}");
+}
+
+/// Suggests `word` at the start of the paragraph `paragraph` of `doc` as `name` with the account
+/// `account`, and gives the update for the room.
+fn suggest_as(
+    doc: &mut DocSession,
+    (name, account): (&str, Option<&str>),
+    paragraph: usize,
+    word: &str,
+) -> Vec<u8> {
+    doc.set_revision_author(Some(name.to_owned()));
+    doc.set_account(account);
+    let start = doc.source().paragraphs()[paragraph];
+    let at = EditPosition::new(start, 0, Affinity::After);
+    for command in [
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+        EditorCommand::SetSelection(Selection::new(at, at)),
+        EditorCommand::InsertText(word.to_owned()),
+    ] {
+        doc.dispatch(command).expect("the command runs");
+    }
+    let update = doc.take_room_update().expect("the copy follows");
+    update.expect("the suggestion made operations")
+}
+
+/// The panel draws the mark of a verified person on the cards of their account alone, and only
+/// once the host named the account: not on the card of a guest of the same name, nor on another
+/// card after a comment moved the places of the cards.
+#[gpui::test]
+fn the_card_of_the_account_that_the_room_checked_has_the_mark(cx: &mut TestAppContext) {
+    let mut noted = join(&room_state());
+    noted.set_revision_author(Some("Word User".to_owned()));
+    noted
+        .dispatch(EditorCommand::AddComment {
+            text: "First".to_owned(),
+            date: None,
+        })
+        .expect("the comment goes in");
+    let state = CollabDoc::from_docx(&noted.build_docx_bytes().expect("the file writes"))
+        .and_then(|shared| shared.export_snapshot())
+        .expect("the room writes its document");
+    let updates = [
+        suggest_as(&mut join(&state), ("Bo", Some("user-bo")), 1, "one "),
+        suggest_as(&mut join(&state), ("Bo", None), 2, "two "),
+    ];
+    let (rig, cx) = open_shell(cx, &plain(&PARAGRAPHS));
+    rig.hosted.update(cx, |hosted, cx| {
+        hosted.replace_document(join(&state), Replacement::AnotherFile, 0.0, cx);
+    });
+    for update in &updates {
+        rig.view.update(cx, |view, cx| {
+            view.apply_room_update(update, cx).expect("the update fits");
+        });
+    }
+    cx.run_until_parked();
+    let marks = |cx: &mut VisualTestContext| {
+        [
+            "review-verified-change-0",
+            "review-verified-change-1",
+            "review-verified-change-2",
+        ]
+        .map(|mark| cx.debug_bounds(mark).is_some())
+    };
+    assert!(cx.debug_bounds("review-change-1").is_some());
+    assert_eq!(marks(cx), [false, false, false], "nobody named the account");
+    rig.hosted.update(cx, |hosted, cx| {
+        let person = Collaborator {
+            user_id: "user-bo".to_owned(),
+            display_name: "Bo Kay".to_owned(),
+            avatar_url: None,
+            email: Some("bo@example.com".to_owned()),
+            is_agent: false,
+        };
+        hosted.set_collaborators(vec![person], cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(marks(cx), [false, true, false]);
 }

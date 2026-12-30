@@ -2198,6 +2198,8 @@ dependencies = [
  "f-office",
  "f-office-docs",
  "loro",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

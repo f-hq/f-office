@@ -74,6 +74,7 @@ pub fn open<'a>(
 pub struct ShellRig {
     pub shell: Entity<EditorShell>,
     pub view: Entity<EditorView>,
+    pub hosted: Entity<HostedView<NullHost>>,
     pub shell_notifies: Rc<Cell<usize>>,
 }
 
@@ -95,19 +96,20 @@ pub fn open_shell<'a>(
     assert!(face_count > 0, "the tests need fonts");
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts, face_count).expect("the document opens");
-    let slot: Rc<RefCell<Option<Entity<EditorView>>>> = Rc::default();
+    let slot: Rc<RefCell<Option<Entity<HostedView<NullHost>>>>> = Rc::default();
     let kept = slot.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
         let hosted = hosted_view(doc, viewport, NullHost::default(), families, window, cx);
         let _ = bind_keys(&hosted, cx);
         let focus = hosted.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        *kept.borrow_mut() = Some(hosted.read(cx).view().clone());
+        *kept.borrow_mut() = Some(hosted.clone());
         EditorShell::new(hosted, window, cx)
     });
     cx.simulate_resize(size(px(1600.0), px(900.0)));
     cx.run_until_parked();
-    let view = slot.borrow().clone().expect("the window made EditorView");
+    let hosted = slot.borrow().clone().expect("the window made EditorView");
+    let view = hosted.read_with(cx, |hosted, _| hosted.view().clone());
     // The first paint gives the viewport its size; the frame after places the pages.
     view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
@@ -125,6 +127,7 @@ pub fn open_shell<'a>(
         ShellRig {
             shell,
             view,
+            hosted,
             shell_notifies,
         },
         cx,

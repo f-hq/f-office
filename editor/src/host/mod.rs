@@ -14,6 +14,8 @@ pub mod message;
 pub mod web;
 #[cfg(target_family = "wasm")]
 pub mod web_presence;
+#[cfg(target_family = "wasm")]
+pub mod web_roster;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -49,6 +51,7 @@ use crate::export::{DocumentRevision, DocxExportJob};
 use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency;
 use crate::presence::LocalPresence;
+use crate::roster::{Collaborator, Roster};
 use crate::view::EditorView;
 use crate::viewport::Viewport;
 
@@ -87,6 +90,13 @@ pub trait AppHost: DocHost + 'static {
     /// The person's name, which their suggestions and comments record, as Word records its
     /// user name: none while the host knows no name, and then the session refuses both.
     fn revision_author(&self, cx: &App) -> Option<String> {
+        let _ = cx;
+        None
+    }
+
+    /// The ID of the person's account in the document's live room, which checks it: none for a
+    /// person without an account, such as a guest of a link.
+    fn account_id(&self, cx: &App) -> Option<String> {
         let _ = cx;
         None
     }
@@ -398,6 +408,13 @@ pub trait AppHost: DocHost + 'static {
     /// the document.
     fn collab_changed(&mut self) {}
 
+    /// Hears the IDs `user_ids` of the accounts that the changes and the comments of the live
+    /// room's document name and that the editor cannot name yet, each once for one document; the
+    /// host answers with [`HostedView::set_collaborators`].
+    fn collaborators_needed(&mut self, user_ids: &[String]) {
+        let _ = user_ids;
+    }
+
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
     fn chrome_changed(&mut self, compact: bool) {
@@ -569,6 +586,8 @@ pub struct HostedView<H: AppHost> {
     presence_sent_at: f64,
     /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
     presence_send: Option<Task<()>>,
+    /// The accounts of the open document that the host was asked to name.
+    asked_people: BTreeSet<String>,
     /// How many times another file took the place of the open one.
     file: u64,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
@@ -651,6 +670,7 @@ impl<H: AppHost> HostedView<H> {
                 this.zoom = zoom;
                 this.host.zoom_changed(zoom);
             }
+            this.ask_collaborators(cx);
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
@@ -717,21 +737,24 @@ impl<H: AppHost> HostedView<H> {
             presence: None,
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
+            asked_people: BTreeSet::new(),
             file: 0,
             _subscriptions: [events, edits],
         }
     }
 
     /// Gives the session the person's access and name as the host knows them now
-    /// ([`AppHost::editing_access`], [`AppHost::revision_author`]). The host's changes of
+    /// ([`AppHost::editing_access`], [`AppHost::revision_author`], [`AppHost::account_id`]). The host's changes of
     /// either, such as a role that the live room gives or a new state of the page, call it, and
     /// each frame calls it for the changes that only redraw the view, such as a sign-in.
     pub fn take_person(&mut self, cx: &mut Context<Self>) {
         let access = self.host.editing_access();
         let author = self.host.revision_author(cx);
+        let account = self.host.account_id(cx);
         self.view.update(cx, |view, cx| {
             view.set_editing_access(access, cx);
             view.set_revision_author(author, cx);
+            view.set_account(account, cx);
         });
     }
 
@@ -755,8 +778,11 @@ impl<H: AppHost> HostedView<H> {
         opened_at: f64,
         cx: &mut Context<Self>,
     ) {
+        self.asked_people.clear();
         if replacement == Replacement::AnotherFile {
             self.file += 1;
+            // Another file has other people, whom the person may not see here.
+            self.set_collaborators(Vec::new(), cx);
         }
         self.view.update(cx, |view, cx| {
             let (anchor, focus) = view.flat_selection();
@@ -765,7 +791,7 @@ impl<H: AppHost> HostedView<H> {
             let settings = view.session().view_state().clone();
             let access = view.session().editing_access();
             let author = view.session().source().revision_author().map(str::to_owned);
-            view.doc = doc;
+            view.put_document(doc);
             view.doc.set_editing_access(access);
             view.doc.set_revision_author(author);
             view.start_document_epoch();
@@ -802,7 +828,35 @@ impl<H: AppHost> HostedView<H> {
             self.text = None;
             self.fonts_need_scan = false;
         }
+        self.ask_collaborators(cx);
         cx.notify();
+    }
+
+    /// Asks the host for the accounts that the changes and the comments of the live room's
+    /// document name and that the editor cannot name yet, each once for one document.
+    fn ask_collaborators(&mut self, cx: &App) {
+        let view = self.view.read(cx);
+        if !view.doc().in_room() {
+            return;
+        }
+        let items = view.review_items();
+        let needed: Vec<String> = items
+            .signed
+            .accounts()
+            .into_iter()
+            .filter(|id| view.roster().person(id).is_none() && !self.asked_people.contains(*id))
+            .map(str::to_owned)
+            .collect();
+        if !needed.is_empty() {
+            self.host.collaborators_needed(&needed);
+            self.asked_people.extend(needed);
+        }
+    }
+
+    /// Takes the accounts `people` that the host can name, in place of those before.
+    pub fn set_collaborators(&mut self, people: Vec<Collaborator>, cx: &mut Context<Self>) {
+        self.view
+            .update(cx, |view, cx| view.set_roster(Roster::of(people), cx));
     }
 
     /// Tells the host what the reader's session shares when it changed: at once when the last
@@ -1292,7 +1346,8 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             following: view.presences().following().map(SharedString::from),
             access: session.editing_access(),
             review: view.review_items(),
-            author_signed_in: self.host.author_signed_in(cx) || view.doc().in_room(),
+            author_signed_in: self.host.author_signed_in(cx),
+            roster: Rc::clone(view.roster()),
             file: self.file,
             format,
         }
