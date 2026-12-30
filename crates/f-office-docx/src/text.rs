@@ -2215,13 +2215,7 @@ impl<'a> Shaper<'a> {
         if saw_other || props.font_hansi.is_some() {
             push(self.need_for_slot(font_slot(props, false), props, Script::Latin));
         }
-        if saw_ea
-            || props.font_east_asia.is_some()
-            || (matches!(
-                self.settings.default_latin_slot,
-                decisions::DefaultLatinSlot::EastAsian
-            ) && !label)
-        {
+        if saw_ea || props.font_east_asia.is_some() || self.default_latin_east_asian(label) {
             let ea = props.east_asian();
             push(self.need_for_slot(font_slot(&ea, true), &ea, Script::EastAsian));
         }
@@ -3492,13 +3486,19 @@ impl<'a> Shaper<'a> {
         self.face_at(&mark, true, false, Script::Latin)
     }
 
-    /// Whether non-complex Latin text in the current measurement routes through the East Asian
-    /// font slot (`w:docDefaults` sets an East Asian `w:lang/@w:val`, outside list labels).
-    const fn latin_uses_east_asian(&self) -> bool {
+    /// Whether non-complex Latin text routes through the East Asian font slot (`w:docDefaults`
+    /// sets an East Asian `w:lang/@w:val`, outside list labels).
+    const fn default_latin_east_asian(&self, label: bool) -> bool {
         matches!(
             self.settings.default_latin_slot,
             decisions::DefaultLatinSlot::EastAsian
-        ) && !self.label
+        ) && !label
+    }
+
+    /// Whether non-complex Latin text in the current measurement routes through the East Asian
+    /// font slot (`w:docDefaults` sets an East Asian `w:lang/@w:val`, outside list labels).
+    const fn latin_uses_east_asian(&self) -> bool {
+        self.default_latin_east_asian(self.label)
     }
 
     /// The face slot of `ch` in the current measurement: routes ASCII and other non-complex
