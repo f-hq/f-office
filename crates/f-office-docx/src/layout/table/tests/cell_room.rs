@@ -22,7 +22,7 @@ fn cell_room_uses_the_larger_sum_instead_of_clamping_each_side() {
             .zip(expected)
         {
             let target = on_base_with(|p| p.with_variant(room));
-            assert_eq!(n_lines(&body, 15, target, 12), lines);
+            assert_eq!(n_lines(&body, 15, &target, 12), lines);
         }
     }
 }
@@ -32,10 +32,10 @@ fn cell_room_uses_the_larger_sum_instead_of_clamping_each_side() {
 fn n_lines(
     body: &str,
     mode: u32,
-    target: (crate::grid::Device, crate::quirks::Quirks),
+    target: &(crate::grid::Device, crate::quirks::Quirks),
     count: usize,
 ) -> usize {
-    let pass = pass_with(body, ("", Some(mode)), None, Numbering::default(), target);
+    let pass = pass_with(body, ("", Some(mode)), None, Numbering::default(), *target);
     let glyphs = find_all(&pass.list, 'n');
     assert_eq!(glyphs.len(), count);
     glyphs
@@ -61,7 +61,7 @@ fn cell_room_cuts_half_the_side_lines_down_to_a_whole_twip() {
         let body = table(props, &[grid], &[("", &[&p("nnn nnn")])]);
         for mode in [14, 15] {
             assert_eq!(
-                n_lines(&body, mode, target, 6),
+                n_lines(&body, mode, &target, 6),
                 lines,
                 "grid {grid}, mode {mode}"
             );
