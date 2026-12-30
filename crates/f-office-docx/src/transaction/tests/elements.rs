@@ -114,7 +114,7 @@ fn a_paragraph_reads_as_its_spans_with_the_properties_of_their_runs() {
         elements
             .spans
             .iter()
-            .all(|span| !span.contained && !span.tracked)
+            .all(|span| !span.contained && span.inserted.is_none() && span.deleted.is_none())
     );
 }
 

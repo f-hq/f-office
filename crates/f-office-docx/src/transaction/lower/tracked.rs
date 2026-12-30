@@ -94,7 +94,7 @@ impl<'d> Work<'d> {
         check_range(&map, &bytes)?;
         let stamp = RevisionStamp {
             author: self.revision_author()?,
-            date: None,
+            date: self.date,
         };
         if bytes.is_empty() {
             if text.is_empty() {

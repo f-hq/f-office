@@ -7,8 +7,9 @@
 //! (`w15:commentEx`).
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
-use f_office_xml::NodeKey;
+use f_office_xml::{NodeKey, escaped};
 
 use super::Work;
 use super::revisions::comment_markup;
@@ -154,27 +155,7 @@ impl Work<'_> {
     pub(super) fn delete_comment(&mut self, comment: &str) -> Result<(), Refusal> {
         let found = self.find_comment(comment)?;
         let (ids, paragraph_ids) = self.thread_of(comment, found.paragraph_id)?;
-        for mark in self.marks_of(&ids) {
-            let gone = if self.part.is(mark, W, "commentReference") {
-                self.part
-                    .parent(mark)
-                    .filter(|run| {
-                        self.part.is(*run, W, "r")
-                            && self
-                                .part
-                                .children(*run)
-                                .filter(|child| self.part.name(*child).is_some())
-                                .all(|child| child == mark || self.part.is(child, W, "rPr"))
-                    })
-                    .unwrap_or(mark)
-            } else {
-                mark
-            };
-            if let Some(parent) = self.part.parent(gone) {
-                self.record_paragraph_of(parent);
-            }
-            self.remove(gone)?;
-        }
+        self.remove_marks(&ids)?;
         let comments = self.comments_part()?;
         let part = self.parts.xml_mut(&comments).ok_or(Refusal::NoSuchPart)?;
         let gone: Vec<NodeKey> = elements(part)
@@ -201,6 +182,64 @@ impl Work<'_> {
             for node in gone {
                 remove_node(part, node)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Puts the marks of the comment `comment` and of the replies of its thread on `range`, and
+    /// takes them from where they stood: those of the comment, then those of its replies in the
+    /// order of the comments part.
+    pub(super) fn move_comment(&mut self, comment: &str, range: EditRange) -> Result<(), Refusal> {
+        for at in [range.start, range.end] {
+            let map = self.text_map(at.paragraph)?;
+            super::check_range(&map, &(at.offset..at.offset))?;
+        }
+        let found = self.find_comment(comment)?;
+        let (ids, _) = self.thread_of(comment, found.paragraph_id)?;
+        self.remove_marks(&ids)?;
+        let name = self.comments_part()?;
+        let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
+        let replies: Vec<String> = elements(part)
+            .filter(|node| part.is(*node, W, "comment"))
+            .filter_map(|node| part.attribute(node, Some(W), "id"))
+            .filter(|id| ids.contains(*id) && *id != comment)
+            .map(escaped)
+            .collect();
+        let w = self.main_prefix()?;
+        let (mut starts, mut ends) = (String::new(), String::new());
+        for id in std::iter::once(&escaped(comment)).chain(&replies) {
+            let _ = write!(starts, r#"<{w}:commentRangeStart {w}:id="{id}"/>"#);
+            let _ = write!(
+                ends,
+                r#"<{w}:commentRangeEnd {w}:id="{id}"/><{w}:r><{w}:commentReference {w}:id="{id}"/></{w}:r>"#
+            );
+        }
+        self.put_mark(range.end, &ends)?;
+        self.put_mark(range.start, &starts)
+    }
+
+    /// Removes the marks of the comments `ids` from the main part.
+    fn remove_marks(&mut self, ids: &BTreeSet<String>) -> Result<(), Refusal> {
+        for mark in self.marks_of(ids) {
+            let gone = if self.part.is(mark, W, "commentReference") {
+                self.part
+                    .parent(mark)
+                    .filter(|run| {
+                        self.part.is(*run, W, "r")
+                            && self
+                                .part
+                                .children(*run)
+                                .filter(|child| self.part.name(*child).is_some())
+                                .all(|child| child == mark || self.part.is(child, W, "rPr"))
+                    })
+                    .unwrap_or(mark)
+            } else {
+                mark
+            };
+            if let Some(parent) = self.part.parent(gone) {
+                self.record_paragraph_of(parent);
+            }
+            self.remove(gone)?;
         }
         Ok(())
     }

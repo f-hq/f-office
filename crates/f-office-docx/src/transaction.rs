@@ -37,8 +37,8 @@ pub use crate::sources::StoryKey;
 
 pub use crate::text_source::{Affinity, TextSourceMap};
 pub use elements::{
-    Block, CellElements, GridSlot, ParagraphElements, PropertyElement, PropertyOwner, RowElements,
-    SpanLink, TableElements, TextSpan, VerticalMerge,
+    Block, CellElements, GridSlot, ParagraphElements, PropertyElement, PropertyOwner, RevisionMark,
+    RowElements, SpanLink, TableElements, TextSpan, VerticalMerge,
 };
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use history::HistoryLimits;
@@ -541,6 +541,41 @@ pub enum Edit {
         /// The child as XML text, or none to remove it.
         xml: Option<String>,
     },
+    /// Sets the child `name` of the properties that `owner` names to the tracked change `xml`,
+    /// such as `w:rPrChange` or a mark's `w:ins`, as [`Edit::SetPropertyElement`] does, by the
+    /// author and on the date of `mark` and with the next annotation number, whatever the
+    /// markup says of them.
+    SetPropertyRevision {
+        /// The properties that change.
+        owner: PropertyOwner,
+        /// The qualified name of the child, such as `w:rPrChange`.
+        name: String,
+        /// The child as XML text.
+        xml: String,
+        /// Its author and its date.
+        mark: RevisionMark,
+    },
+    /// Makes the content of `range`, which lies in one paragraph, content that `inserted`
+    /// inserted and `deleted` deleted, or that no tracked change holds where they are none: the
+    /// tracked insertions, deletions and moves that hold it split at the ends of the range and
+    /// give way to the new ones. The text of the paragraph stays as it is, and so do the
+    /// changes of properties. The edit is no tracked change of its own.
+    SetRevisions {
+        /// The content.
+        range: EditRange,
+        /// Who inserted it.
+        inserted: Option<RevisionMark>,
+        /// Who deleted it.
+        deleted: Option<RevisionMark>,
+    },
+    /// Puts the marks of the comment `comment` and of the replies of its thread on `range`, and
+    /// takes them from where they stood. The edit is no tracked change.
+    MoveComment {
+        /// The ID (`w:id`) of the comment.
+        comment: String,
+        /// The text that the comment is on; a caret puts the comment at one place.
+        range: EditRange,
+    },
     /// Sets the grid of the table `table` (`w:tblGrid`) to one column for each width of
     /// `widths`, in twips: the columns of the grid take the widths in their order, new columns
     /// go at the end and the columns past the list go. The rows keep their cells, so that an
@@ -797,7 +832,8 @@ pub enum HistoryMode {
     Join,
     /// The transaction makes no entry and empties the history, since an undo of an entry
     /// before it would bring back a version without its change: a change that comes from
-    /// outside the editing, such as another person's edit in a live room.
+    /// outside the editing, such as another person's edit in a live room. Its edits are never
+    /// tracked: the change says itself what of it is a tracked change.
     Outside,
 }
 
@@ -997,6 +1033,8 @@ pub struct SourceDocument {
     /// The name that the tracked changes of its edits record, while the document tracks its
     /// changes (**Revision author**).
     author: Option<String>,
+    /// The date that the tracked changes of its edits record (**Revision date**).
+    date: Option<String>,
     /// Whether a version tracks its changes, as the source read the switch with its parts or a
     /// transaction last read it or set it, so that the next transaction from that version need
     /// not read the settings part again.
@@ -1030,6 +1068,7 @@ impl SourceDocument {
             formats: Formats::default(),
             composed: None,
             author: None,
+            date: None,
             tracking: None,
             own_tracking: false,
             sections: std::cell::RefCell::new(None),
@@ -1180,6 +1219,13 @@ impl SourceDocument {
         self.author.as_deref()
     }
 
+    /// Sets the revision date: the date and time that the tracked changes of the edits record,
+    /// as `w:date` holds it, such as `2026-12-25T10:11:12Z`. Without one they record none. The
+    /// date is no part of the document, as the revision author is none.
+    pub fn set_revision_date(&mut self, date: Option<String>) {
+        self.date = date;
+    }
+
     /// Tracks the edits of the source's writer as changes of the revision author while `on`,
     /// whatever the switch of the settings part says, as Word's Track Changes does for one
     /// writer alone (**Own tracking**): the edits then follow the tracking policy of a document
@@ -1317,8 +1363,9 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref())
-        .with_own_tracking(self.own_tracking);
+        .with_author(self.author.as_deref(), self.date.as_deref())
+        .with_own_tracking(self.own_tracking)
+        .with_outside(mode == HistoryMode::Outside);
         for edit in edits {
             work.edit(edit)?;
         }
@@ -1390,7 +1437,7 @@ impl SourceDocument {
             self.numbers.clone(),
             tracking,
         )
-        .with_author(self.author.as_deref())
+        .with_author(self.author.as_deref(), self.date.as_deref())
         .with_own_tracking(self.own_tracking);
         for edit in edits {
             work.edit(edit)?;

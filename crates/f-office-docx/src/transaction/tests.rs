@@ -15,6 +15,7 @@ mod package;
 mod people;
 mod query;
 mod review;
+mod revise;
 mod rich;
 mod shown;
 mod staged;

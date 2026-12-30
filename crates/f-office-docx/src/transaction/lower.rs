@@ -17,6 +17,7 @@ pub(crate) mod people;
 pub(crate) mod picture;
 pub(crate) mod review;
 mod reviewing;
+mod revise;
 pub(crate) mod revisions;
 pub(crate) mod rewrite;
 pub(super) mod rich;
@@ -57,11 +58,15 @@ pub(super) struct Work<'d> {
     selection: Option<EditRange>,
     /// The revision author of the source, if one is set.
     author: Option<&'d str>,
+    /// The revision date of the source, if one is set.
+    date: Option<&'d str>,
     /// Whether the transaction's version tracks its changes.
     tracking: bool,
     /// Whether the transaction tracks its edits whatever its version's switch says (**Own
     /// tracking**).
     own_tracking: bool,
+    /// Whether the transaction comes from outside the editing, whose edits are never tracked.
+    outside: bool,
 }
 
 /// What a finished transaction did.
@@ -90,6 +95,8 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::ReplyToComment { .. }
             | Edit::ResolveComment { .. }
             | Edit::DeleteComment { .. }
+            | Edit::MoveComment { .. }
+            | Edit::SetRevisions { .. }
     )
 }
 
@@ -405,14 +412,26 @@ impl<'d> Work<'d> {
             positions: PositionMap::default(),
             selection: None,
             author: None,
+            date: None,
             tracking,
             own_tracking: false,
+            outside: false,
         }
     }
 
-    /// The transaction, whose tracked changes record the revision author `author`.
-    pub(super) fn with_author(self, author: Option<&'d str>) -> Self {
-        Self { author, ..self }
+    /// The transaction, whose tracked changes record the revision author `author` and the
+    /// revision date `date`.
+    pub(super) fn with_author(self, author: Option<&'d str>, date: Option<&'d str>) -> Self {
+        Self {
+            author,
+            date,
+            ..self
+        }
+    }
+
+    /// The transaction, whose edits are never tracked when it comes from `outside` the editing.
+    pub(super) fn with_outside(self, outside: bool) -> Self {
+        Self { outside, ..self }
     }
 
     /// The transaction, which tracks its edits whatever its version's switch says while
@@ -425,9 +444,9 @@ impl<'d> Work<'d> {
     }
 
     /// Whether the edits of the transaction become tracked changes: its version tracks its
-    /// changes, or the writer tracks their own edits.
+    /// changes, or the writer tracks their own edits, and it comes from the editing.
     const fn tracks(&self) -> bool {
-        self.tracking || self.own_tracking
+        !self.outside && (self.tracking || self.own_tracking)
     }
 
     /// Checks that the edit `edit` may change the source as the source tracks its changes or
@@ -534,6 +553,7 @@ impl<'d> Work<'d> {
                 self.paste(range, fragment, *text_only).map(Some)
             }
             Edit::SetPropertyElement { .. }
+            | Edit::SetPropertyRevision { .. }
             | Edit::SetGridColumns { .. }
             | Edit::SetRowGrid { .. }
             | Edit::InsertObject { .. } => self.elements(edit),
@@ -568,6 +588,19 @@ impl<'d> Work<'d> {
                 .map(|()| None),
             Edit::ResolveComment { comment, resolved } => {
                 self.resolve_comment(comment, *resolved).map(|()| None)
+            }
+            Edit::MoveComment { comment, range } => {
+                let range = self.positions.map_range(*range);
+                self.move_comment(comment, range).map(|()| None)
+            }
+            Edit::SetRevisions {
+                range,
+                inserted,
+                deleted,
+            } => {
+                let range = self.positions.map_range(*range);
+                self.set_revisions(range, inserted.as_ref(), deleted.as_ref())
+                    .map(|()| None)
             }
             Edit::DeleteComment { comment } => self.delete_comment(comment).map(|()| None),
         }

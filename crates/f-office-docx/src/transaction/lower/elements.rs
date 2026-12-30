@@ -6,8 +6,11 @@
 
 use f_office_xml::NodeKey;
 
+use super::super::elements::{is_revision, revisions_within};
 use super::super::markup::{check_unlocked, w_child};
-use super::super::{BlockChange, Edit, EditPosition, EditRange, PropertyOwner, Refusal};
+use super::super::{
+    BlockChange, Edit, EditPosition, EditRange, PropertyOwner, Refusal, RevisionMark,
+};
 use super::Work;
 use super::order::{
     CELL, PARAGRAPH, ROW, ROW_PROPERTIES, RUN, TABLE, TABLE_CHILDREN, TABLE_EXCEPTIONS,
@@ -35,8 +38,14 @@ impl Work<'_> {
     pub(super) fn elements(&mut self, edit: &Edit) -> Result<Option<EditRange>, Refusal> {
         match edit {
             Edit::SetPropertyElement { owner, name, xml } => {
-                self.set_property_element(*owner, name, xml.as_deref())
+                self.set_property_element(*owner, name, xml.as_deref(), None)
             }
+            Edit::SetPropertyRevision {
+                owner,
+                name,
+                xml,
+                mark,
+            } => self.set_property_element(*owner, name, Some(xml), Some(mark)),
             Edit::SetGridColumns { table, widths } => {
                 self.set_grid_columns(*table, widths).map(|()| None)
             }
@@ -57,22 +66,24 @@ impl Work<'_> {
         }
     }
 
-    /// Sets the child `name` of the properties of `owner` to `markup`, or removes it for `None`.
+    /// Sets the child `name` of the properties of `owner` to `markup`, or removes it for
+    /// `None`; a tracked change takes the author and the date of `mark`.
     fn set_property_element(
         &mut self,
         owner: PropertyOwner,
         name: &str,
         markup: Option<&str>,
+        mark: Option<&RevisionMark>,
     ) -> Result<Option<EditRange>, Refusal> {
         if let PropertyOwner::Runs(range) = owner {
             let range = self.positions.map_range(range);
             self.each_run(range, |work, properties, _| {
-                work.put_property_element(properties, RUN, name, markup)
+                work.put_property_element(properties, RUN, name, (markup, mark))
             })?;
             return Ok(Some(range));
         }
         let target = self.property_target(owner, name)?;
-        self.put_property_element(target.properties, target.order, name, markup)?;
+        self.put_property_element(target.properties, target.order, name, (markup, mark))?;
         if target.removable {
             self.remove_if_empty(target.properties)?;
         }
@@ -183,13 +194,14 @@ impl Work<'_> {
     /// Puts the element `markup` in place of the child `name` of `parent`, or at its place in
     /// `order` when `parent` has none, or removes that child for `None`. An element of another
     /// namespace than WordprocessingML goes before the record of earlier properties, the last
-    /// name of `order`, or at the end.
+    /// name of `order`, or at the end. Each tracked change that the element is or holds takes
+    /// the next annotation number, and one that it is the author and the date of `mark`.
     fn put_property_element(
         &mut self,
         parent: NodeKey,
         order: &[&str],
         name: &str,
-        markup: Option<&str>,
+        (markup, mark): (Option<&str>, Option<&RevisionMark>),
     ) -> Result<(), Refusal> {
         let (namespace, local) = self.resolve_name(parent, name)?;
         let own = self
@@ -219,9 +231,40 @@ impl Work<'_> {
         };
         let keys = self.part.replace_children(parent, range, markup)?;
         match keys.as_slice() {
-            [element] if self.part.is(*element, &namespace, local) => Ok(()),
+            [element] if self.part.is(*element, &namespace, local) => {
+                self.sign_element(*element, mark)
+            }
             _ => Err(Refusal::InvalidValue),
         }
+    }
+
+    /// Gives each tracked change that `element` is or holds the next annotation number, and
+    /// `element` itself, which then is one, the author and the date of `mark`.
+    fn sign_element(
+        &mut self,
+        element: NodeKey,
+        mark: Option<&RevisionMark>,
+    ) -> Result<(), Refusal> {
+        for change in revisions_within(&self.part, element) {
+            self.renumber(change)?;
+        }
+        let Some(mark) = mark else {
+            return Ok(());
+        };
+        if !is_revision(&self.part, element) {
+            return Err(Refusal::InvalidValue);
+        }
+        self.part
+            .set_attribute(element, Some(W), "author", &mark.author)?;
+        match &mark.date {
+            Some(date) => {
+                self.part.set_attribute(element, Some(W), "date", date)?;
+            }
+            None => {
+                self.part.remove_attribute(element, Some(W), "date")?;
+            }
+        }
+        Ok(())
     }
 
     /// Inserts the element `markup` at `at` in a run of its own, and gives the place after it.

@@ -336,6 +336,12 @@ impl EditableLayoutEngine {
         self.projection.source.set_revision_author(author);
     }
 
+    /// Sets the revision date of the engine's source, which the tracked changes of its edits
+    /// record ([`SourceDocument::set_revision_date`]). It changes no page.
+    pub fn set_revision_date(&mut self, date: Option<String>) {
+        self.projection.source.set_revision_date(date);
+    }
+
     /// Tracks the edits of the engine's writer as changes of the revision author while `on`,
     /// whatever the document's switch of Track Changes says
     /// ([`SourceDocument::set_own_tracking`]). It changes no page.

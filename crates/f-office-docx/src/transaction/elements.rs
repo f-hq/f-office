@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart};
 
+use super::lower::review::REVISION_LOCALS;
 use super::markup::w_child;
 use super::{EditRange, Refusal, SourceDocument};
 use crate::LinkTarget;
@@ -36,8 +37,13 @@ pub enum Block {
 pub struct PropertyElement {
     /// The qualified name, such as `w:b`.
     pub name: String,
-    /// The element as XML text, with all that it holds.
+    /// The element as XML text, with all that it holds. A tracked change that it is or holds
+    /// has no annotation number (`w:id`) here, which each copy of a document gives its own, and
+    /// one that it is has no author and no date, which `revision` gives.
     pub xml: String,
+    /// Who made the tracked change that the element is, such as `w:rPrChange`, and when; none
+    /// for another element.
+    pub revision: Option<RevisionMark>,
 }
 
 impl PropertyElement {
@@ -47,7 +53,37 @@ impl PropertyElement {
         Self {
             name: name.into(),
             xml: xml.into(),
+            revision: None,
         }
+    }
+}
+
+/// Who made a tracked change and when (**Revision mark**), as the change's element says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub struct RevisionMark {
+    /// The author (`w:author`), empty for a change without one.
+    pub author: String,
+    /// The date (`w:date`), when the change has one.
+    pub date: Option<String>,
+}
+
+impl RevisionMark {
+    /// The mark of a change by `author` on `date`.
+    #[must_use]
+    pub fn new(author: impl Into<String>, date: Option<String>) -> Self {
+        Self {
+            author: author.into(),
+            date,
+        }
+    }
+
+    /// The mark of the tracked change `node` of `part`.
+    fn of(part: &XmlPart, node: NodeKey) -> Self {
+        Self::new(
+            part.attribute(node, Some(W), "author").unwrap_or_default(),
+            part.attribute(node, Some(W), "date").map(str::to_owned),
+        )
     }
 }
 
@@ -80,8 +116,10 @@ pub struct TextSpan {
     /// Whether a container of runs other than a hyperlink holds it: a content control, a smart
     /// tag, a simple field or custom XML.
     pub contained: bool,
-    /// Whether a tracked insertion or move holds it.
-    pub tracked: bool,
+    /// Who inserted it or moved it here, when a tracked change says so.
+    pub inserted: Option<RevisionMark>,
+    /// Who deleted it or moved it away, when a tracked change says so.
+    pub deleted: Option<RevisionMark>,
 }
 
 /// A paragraph of the source as its text and the elements of its properties (**Paragraph
@@ -238,11 +276,56 @@ fn property_elements_where(
     };
     part.children(properties)
         .filter(|child| part.name(*child).is_some() && keep(*child))
-        .filter_map(|child| {
-            let markup = String::from_utf8(part.node_bytes(child)).ok()?;
-            Some(PropertyElement::new(written_name(&markup)?, markup))
-        })
+        .filter_map(|child| property_element(part, child))
         .collect()
+}
+
+/// Whether `node` is a tracked change.
+pub(super) fn is_revision(part: &XmlPart, node: NodeKey) -> bool {
+    REVISION_LOCALS.iter().any(|local| part.is(node, W, local))
+}
+
+/// The tracked changes within `node`, itself among them.
+pub(super) fn revisions_within(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
+    let mut found = Vec::new();
+    let mut stack = vec![node];
+    while let Some(at) = stack.pop() {
+        if is_revision(part, at) {
+            found.push(at);
+        }
+        stack.extend(
+            part.children(at)
+                .filter(|child| part.name(*child).is_some()),
+        );
+    }
+    found
+}
+
+/// The element `node` of `part` as a property element.
+fn property_element(part: &XmlPart, node: NodeKey) -> Option<PropertyElement> {
+    let revisions = revisions_within(part, node);
+    if revisions.is_empty() {
+        let markup = String::from_utf8(part.node_bytes(node)).ok()?;
+        return Some(PropertyElement::new(written_name(&markup)?, markup));
+    }
+    // A copy of the part costs a few references, and gives the element as it is without what
+    // belongs to this copy of the document alone.
+    let mut bare = part.clone();
+    for change in &revisions {
+        bare.remove_attribute(*change, Some(W), "id").ok()?;
+    }
+    let revision = is_revision(part, node).then(|| RevisionMark::of(part, node));
+    if revision.is_some() {
+        for local in ["author", "date"] {
+            bare.remove_attribute(node, Some(W), local).ok()?;
+        }
+    }
+    let markup = String::from_utf8(bare.node_bytes(node)).ok()?;
+    Some(PropertyElement {
+        name: written_name(&markup)?,
+        xml: markup,
+        revision,
+    })
 }
 
 /// The qualified name of the element that `markup` starts with.
@@ -274,7 +357,22 @@ fn enclosing(part: &XmlPart, node: NodeKey, local: &str) -> Option<NodeKey> {
 const OTHER_CONTAINERS: [&str; 4] = ["sdt", "smartTag", "fldSimple", "customXml"];
 
 /// The elements of a tracked insertion or move to a place.
-const TRACKED: [&str; 2] = ["ins", "moveTo"];
+const INSERTED: [&str; 2] = ["ins", "moveTo"];
+
+/// The elements of a tracked deletion or move away from a place.
+const DELETED: [&str; 2] = ["del", "moveFrom"];
+
+/// The mark of the innermost element of `locals` that holds `node` within its paragraph.
+fn enclosing_revision(part: &XmlPart, node: NodeKey, locals: [&str; 2]) -> Option<RevisionMark> {
+    let mut at = part.parent(node);
+    while let Some(element) = at.filter(|element| !part.is(*element, W, "p")) {
+        if locals.iter().any(|local| part.is(element, W, local)) {
+            return Some(RevisionMark::of(part, element));
+        }
+        at = part.parent(element);
+    }
+    None
+}
 
 impl SourceDocument {
     /// The blocks of the body, in the order of the text.
@@ -331,7 +429,8 @@ impl SourceDocument {
                 link,
                 object: None,
                 contained,
-                tracked: piece.enclosing_ins.is_some(),
+                inserted: enclosing_revision(part, piece.node, INSERTED),
+                deleted: enclosing_revision(part, piece.node, DELETED),
             });
         }
         for stop in walk.stops.iter().filter(|stop| stop.width > 0) {
@@ -343,9 +442,6 @@ impl SourceDocument {
             let contained = OTHER_CONTAINERS
                 .iter()
                 .any(|local| enclosing(part, stop.node, local).is_some());
-            let tracked = TRACKED
-                .iter()
-                .any(|local| enclosing(part, stop.node, local).is_some());
             let link =
                 enclosing(part, stop.node, "hyperlink").and_then(|link| self.span_link(part, link));
             spans.push(TextSpan {
@@ -354,7 +450,8 @@ impl SourceDocument {
                 link,
                 object,
                 contained,
-                tracked,
+                inserted: enclosing_revision(part, stop.node, INSERTED),
+                deleted: enclosing_revision(part, stop.node, DELETED),
             });
         }
         spans.sort_by_key(|span| span.range.start);

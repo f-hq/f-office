@@ -184,7 +184,10 @@ impl Work<'_> {
             .numbers
             .take_annotation()
             .ok_or(Refusal::NoFreeNumber)?;
-        let stamp = RevisionStamp { author, date: None };
+        let stamp = RevisionStamp {
+            author,
+            date: self.date,
+        };
         let local = change.local();
         Ok(MarkRecord {
             local,

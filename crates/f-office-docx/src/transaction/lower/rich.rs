@@ -607,7 +607,7 @@ impl Work<'_> {
     }
 
     /// The runs within `node`, outside the elements of other stories.
-    fn runs_within(&self, node: NodeKey) -> Vec<NodeKey> {
+    pub(super) fn runs_within(&self, node: NodeKey) -> Vec<NodeKey> {
         let mut runs = Vec::new();
         let mut stack: Vec<NodeKey> = self.part.children(node).collect();
         stack.reverse();
