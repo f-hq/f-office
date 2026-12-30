@@ -1056,7 +1056,7 @@ impl Layout<'_> {
                 width,
                 past,
                 room,
-                |g, edge| self.tell_device_step(g, edge),
+                |g, edge, numbers, at| self.place_device_step(g, edge, numbers, at),
                 |g| self.shaper.bold_counted_extra_without_auto_space(g),
             );
             let end_share =

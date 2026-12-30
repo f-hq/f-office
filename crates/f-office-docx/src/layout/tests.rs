@@ -4433,13 +4433,18 @@ fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
     let past16 = em16.div_toward_zero(2);
     let col16 = Length::from_units(8_318 * 1_270);
     let default16 = col16 - (em16 * 25 + (em16 - past16));
+    let place_plain =
+        |_: &crate::text::Glyph,
+         edge: &mut crate::grid::EdgeSteps,
+         numbers: (Length, Length, Length),
+         (x, adv): (Length, Length)| { edge.place(&device, numbers, x, adv) };
     let room16 = end_mark_counted_room(
         &device,
         &line16,
         col16,
         past16,
         default16,
-        |_, _| {},
+        place_plain,
         |_| None,
     );
     assert_eq!(room16, col16 - dot * 3_399);
@@ -4461,7 +4466,7 @@ fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
         col125,
         past125,
         default125,
-        |_, _| {},
+        place_plain,
         |_| None,
     );
     assert_eq!(room125, col125 - dot * 990);
@@ -4475,11 +4480,80 @@ fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
             col16,
             past16,
             default16,
-            |_, _| {},
+            place_plain,
             |_| None
         ),
         default16
     );
+}
+
+#[test]
+fn end_mark_counted_room_passes_each_glyph_size_through_place_step() {
+    use crate::grid::{Advances, Device};
+    use crate::profile::Profile;
+
+    let advances = Advances::RightEdge {
+        bias: Length::from_units(127),
+        limit: Length::from_units(4_572),
+        segment: Length::from_units(1_024 * 3_048),
+        point_steps: std::num::NonZeroU32::new(1_024),
+        start: f_office_paint::WriterOffset::NONE,
+    };
+    let device = Device::of(600, &Profile::base().quirks())
+        .unwrap()
+        .with_advances(advances);
+    let dot = device.dots(1);
+    // 10.5 pt (sz=21): drawn size is 88 dots (10.56 pt != 10.5 pt), so calling edge.at_size
+    // activates drawn_distance scaling inside edge.place, matching DeviceStep::place.
+    let em105 = Length::from_units((21 * 25_400) / 2);
+    let drawn105 = device.snap(em105);
+    assert_ne!(drawn105, em105);
+    let mut line = line_of(&format!("{}。", "甲".repeat(30)));
+    let mut x = Length::ZERO;
+    for placed in &mut line.placed {
+        placed.x = x;
+        placed.advance = em105;
+        if let Piece::Glyph(g) = &mut placed.piece {
+            g.advance = em105;
+        }
+        x += em105;
+    }
+    let past = em105.div_toward_zero(2);
+    let col = dot * 2_600;
+    let default_room = col - (x - past);
+    let calls = std::cell::Cell::new(0usize);
+    let room_scaled = end_mark_counted_room(
+        &device,
+        &line,
+        col,
+        past,
+        default_room,
+        |_, edge, numbers, (gx, adv)| {
+            calls.set(calls.get() + 1);
+            edge.at_size(em105, drawn105);
+            edge.place(&device, numbers, gx, adv)
+        },
+        |_| None,
+    );
+    assert_eq!(calls.get(), 30);
+    let mut expected = crate::grid::EdgeSteps::default();
+    let numbers = (
+        Length::from_units(127),
+        Length::from_units(4_572),
+        Length::from_units(1_024 * 3_048),
+    );
+    for placed in line.placed.get(..30).unwrap_or_default() {
+        expected.at_size(em105, drawn105);
+        let _ = expected.place(&device, numbers, placed.x, placed.advance);
+    }
+    let Some(end) = line.placed.get(30) else {
+        assert_eq!(line.placed.len(), 31);
+        return;
+    };
+    let (counted, per) = expected.counted_right_edge(&device, end.x, end.advance - past);
+    let step = i128::from(dot.units()) * per;
+    let dots = i64::try_from((counted + step / 2).div_euclid(step)).unwrap_or(0);
+    assert_eq!(room_scaled, col - dot * dots);
 }
 
 #[test]
@@ -4520,6 +4594,11 @@ fn end_mark_counted_room_counts_half_of_trailing_bold_extra() {
         }
         (line, x)
     };
+    let place_plain =
+        |_: &crate::text::Glyph,
+         edge: &mut crate::grid::EdgeSteps,
+         numbers: (Length, Length, Length),
+         (x, adv): (Length, Length)| { edge.place(&device, numbers, x, adv) };
 
     // Bold trailing mark at 16 pt (256 upm): half of its synthetic bold extra is 0.2604 dots,
     // which keeps frac 0.000 at 3399 (not 3400 as a full extra would).
@@ -4533,7 +4612,7 @@ fn end_mark_counted_room_counts_half_of_trailing_bold_extra() {
             col16,
             half16,
             default16,
-            |_, _| {},
+            place_plain,
             |_| bold16
         ),
         col16 - dot * 3_399
@@ -4552,7 +4631,7 @@ fn end_mark_counted_room_counts_half_of_trailing_bold_extra() {
             col_mixed,
             half16,
             default_mixed,
-            |_, _| {},
+            place_plain,
             |_| None
         ),
         col_mixed - dot * 3_132
@@ -4564,7 +4643,7 @@ fn end_mark_counted_room_counts_half_of_trailing_bold_extra() {
             col_mixed,
             half16,
             default_mixed,
-            |_, _| {},
+            place_plain,
             |_| bold16
         ),
         col_mixed - dot * 3_133

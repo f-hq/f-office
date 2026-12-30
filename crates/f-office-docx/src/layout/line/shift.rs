@@ -842,7 +842,12 @@ pub(in crate::layout) fn end_mark_counted_room(
     width: Length,
     past: Length,
     default_room: Length,
-    tell_step: impl Fn(&crate::text::Glyph, &mut crate::grid::EdgeSteps),
+    place_step: impl Fn(
+        &crate::text::Glyph,
+        &mut crate::grid::EdgeSteps,
+        (Length, Length, Length),
+        (Length, Length),
+    ) -> Length,
     end_bold_extra: impl Fn(&crate::text::Glyph) -> Option<(i64, i64)>,
 ) -> Length {
     let crate::grid::Advances::RightEdge {
@@ -878,8 +883,7 @@ pub(in crate::layout) fn end_mark_counted_room(
         if glyph.spacing != Length::ZERO || glyph.grid_pitch != Length::ZERO {
             return default_room;
         }
-        tell_step(&glyph, &mut edge);
-        let _ = edge.place(device, numbers, placed.x, placed.advance);
+        let _ = place_step(&glyph, &mut edge, numbers, (placed.x, placed.advance));
     }
     let (counted, per) = edge.counted_right_edge(device, end_placed.x, end_placed.advance - past);
     let (counted, per) = match end_bold_extra(&end_glyph) {
