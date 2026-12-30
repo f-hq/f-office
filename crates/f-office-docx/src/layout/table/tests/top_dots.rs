@@ -235,27 +235,12 @@ fn runs_a_rows_lines_down_on_to_the_line_at_the_page_foot() {
         side("insideH"),
         side("insideV"),
     );
-    let first = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
-    let second = r#"<w:cantSplit/><w:trHeight w:val="13100" w:hRule="exact"/>"#;
-    let body = table(
-        &borders,
-        &[2000, 2000],
-        &[(first, &[&p("a"), &p("b")]), (second, &[&p("c"), &p("d")])],
-    ) + r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#;
     let word = crate::profile::testing::Machine::Word.profile().unwrap();
     let device = word.device();
     let end = Length::from_twips(1134 + 240).unwrap();
     let foot = device.snap(end);
     for variant in [LineDownEnds::RowLineDot, LineDownEnds::Snapped] {
-        let profile = word.with_variant(variant);
-        let list = pass_with(
-            &body,
-            (NORMAL, None),
-            None,
-            Numbering::default(),
-            (device, profile.quirks()),
-        )
-        .list;
+        let list = page_foot_table(&borders, &word.with_variant(variant)).list;
         assert_eq!(list.pages().len(), 2, "{variant:?}");
         // Each rectangle's top, width and height on the first page.
         let rects: Vec<(Length, Length, Length)> = list.pages()[0]
@@ -313,22 +298,7 @@ fn places_the_line_at_a_page_foot_below_a_plain_row_as_the_line_that_closes_the_
             side("insideH", 4),
             side("insideV", 4),
         );
-        let first = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
-        let second = r#"<w:cantSplit/><w:trHeight w:val="13100" w:hRule="exact"/>"#;
-        let body = table(
-            &borders,
-            &[2000, 2000],
-            &[(first, &[&p("a"), &p("b")]), (second, &[&p("c"), &p("d")])],
-        ) + r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#;
-        let profile = word.with_variant(variant);
-        let list = pass_with(
-            &body,
-            (NORMAL, None),
-            None,
-            Numbering::default(),
-            (device, profile.quirks()),
-        )
-        .list;
+        let list = page_foot_table(&borders, &word.with_variant(variant)).list;
         assert_eq!(list.pages().len(), 2, "{color} {variant:?}");
         // The top and the height of the lowest line across of each page: of its pieces between
         // the lines down, which are far wider than the ends of the lines down through it.
@@ -368,6 +338,26 @@ fn places_the_line_at_a_page_foot_below_a_plain_row_as_the_line_that_closes_the_
     let black = lowest("000000", PageFootLines::AsTableEnd);
     assert_eq!(black, lowest("000000", PageFootLines::DrawnWidth));
     assert_eq!(black[0], drawn[0]);
+}
+
+/// The layout under `profile` of a table of two columns with the borders `borders`, whose first
+/// row of exactly 240 twips ends its page below a top margin of 1,134 twips, since its second
+/// row cannot split and does not fit below it.
+fn page_foot_table(borders: &str, profile: &crate::profile::Profile) -> crate::layout::Pass {
+    let first = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
+    let second = r#"<w:cantSplit/><w:trHeight w:val="13100" w:hRule="exact"/>"#;
+    let body = table(
+        borders,
+        &[2000, 2000],
+        &[(first, &[&p("a"), &p("b")]), (second, &[&p("c"), &p("d")])],
+    ) + r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#;
+    pass_with(
+        &body,
+        (NORMAL, None),
+        None,
+        Numbering::default(),
+        (profile.device(), profile.quirks()),
+    )
 }
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
