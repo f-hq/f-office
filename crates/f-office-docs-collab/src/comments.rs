@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use f_office::transaction::{
-    Affinity, CommentThread, Commit, Edit, EditPosition, EditRange, SourceDocument, ThreadComment,
+    Affinity, CommentThread, Commit, Edit, EditPosition, EditRange, NodeKey, SourceDocument,
+    ThreadComment,
 };
 use loro::cursor::{Cursor, Side};
 use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
@@ -252,6 +253,11 @@ impl Comments {
     }
 }
 
+/// The places of the start and the end of `range`, whatever side of its character each is on.
+fn places(range: EditRange) -> [(NodeKey, usize); 2] {
+    [range.start, range.end].map(|at| (at.paragraph, at.offset))
+}
+
 /// The IDs of the comments and the replies of `threads` in the engine.
 fn engine_ids(threads: &[CommentThread]) -> BTreeSet<String> {
     threads
@@ -384,11 +390,8 @@ impl Bridge {
         let Some(range) = thread.range else {
             return Ok(());
         };
-        let place = |at: EditPosition| (at.paragraph, at.offset);
-        let marked = self
-            .comment_range(doc, source, range_at(map, &id).as_ref())
-            .map(|now| (place(now.start), place(now.end)));
-        if marked != Some((place(range.start), place(range.end))) {
+        let marked = self.comment_range(doc, source, range_at(map, &id).as_ref());
+        if marked.map(places) != Some(places(range)) {
             let start =
                 EditPosition::new(range.start.paragraph, range.start.offset, Affinity::After);
             let end = EditPosition::new(range.end.paragraph, range.end.offset, Affinity::Before);

@@ -10,6 +10,7 @@ use super::rewrite::Rewrite;
 use super::tags::{open_and_close_tags, rename_element_tags, start_tag_end};
 use crate::ns::W;
 use crate::source_tree::SourceTree;
+use crate::transaction::elements::is_revision;
 use crate::transaction::markup::w_child;
 
 /// Range-marker elements associated with moves or custom XML revisions, removed when accepting
@@ -200,7 +201,7 @@ fn node_drops_content(part: &XmlPart, node: NodeKey, targets: Targets<'_>, accep
     if part.is(node, W, "tbl") && table_is_removed(part, node, targets, accept) {
         return true;
     }
-    if is_revision_element(part, node) && matches_target(part, node, targets) {
+    if is_revision(part, node) && matches_target(part, node, targets) {
         let local = local_name(part, node);
         let is_ins = crate::revisions::is_insertion_element(local);
         let is_del = is_deletion_element(local);
@@ -220,16 +221,12 @@ fn is_dropped_comment_anchor(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) 
 fn has_revision_id(part: &XmlPart, root: NodeKey, id: &str) -> bool {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if is_revision_element(part, node) && part.attribute(node, Some(W), "id") == Some(id) {
+        if is_revision(part, node) && part.attribute(node, Some(W), "id") == Some(id) {
             return true;
         }
         stack.extend(part.element_children(node));
     }
     false
-}
-
-fn is_revision_element(part: &XmlPart, node: NodeKey) -> bool {
-    REVISION_LOCALS.iter().any(|local| part.is(node, W, local))
 }
 
 fn matches_target(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
@@ -245,7 +242,7 @@ fn matches_target(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
 fn subtree_matches(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> bool {
     let mut stack = vec![node];
     while let Some(cur) = stack.pop() {
-        if (is_revision_element(part, cur) && matches_target(part, cur, ctx.targets))
+        if (is_revision(part, cur) && matches_target(part, cur, ctx.targets))
             || is_dropped_comment_anchor(part, cur, ctx)
         {
             return true;
@@ -331,7 +328,7 @@ fn try_rewrite_node(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> Option
     if is_pr_with_matching_change(part, node, ctx.targets) {
         return Some(rewrite_element(part, node, ctx));
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
+    if is_revision(part, node) && matches_target(part, node, ctx.targets) {
         return Some(rewrite_revision(part, node, ctx));
     }
     if (part.is(node, W, "ins") || part.is(node, W, "moveTo")) && subtree_matches(part, node, ctx) {
@@ -657,7 +654,7 @@ fn rewrite_element(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> String 
     if is_pr_with_matching_change(part, node, ctx.targets) {
         return rewrite_pr_element(part, node, ctx);
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
+    if is_revision(part, node) && matches_target(part, node, ctx.targets) {
         return rewrite_revision(part, node, ctx);
     }
     // Recurse into children while preserving exact surrounding tags.
@@ -769,7 +766,7 @@ fn unwrap_deleted_child(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> St
             return rename_element_tags(&bytes, &(0..bytes.len()), from, to);
         }
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
+    if is_revision(part, node) && matches_target(part, node, ctx.targets) {
         return rewrite_revision(
             part,
             node,
