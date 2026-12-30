@@ -1158,71 +1158,65 @@ impl WaveLines {
     }
 }
 
-/// Emits the stroked cubic-spline path items for a wavy underline of `kind` and `color` over
-/// `span` on `baseline`.
+/// The items of a wavy underline of `kind` and `color` over `span` on `baseline`: a group of the
+/// pieces of its strokes ([`wave_pieces`]), whose every point the target's writer places
+/// ([`GroupPlaces::Points`]). Nothing for a span without a dot.
 fn wave_items(
     device: &Device,
     (kind, color): (Underline, Rgb),
     wave: WaveLines,
     span: (Length, Length),
     baseline: Length,
-) -> Vec<Item> {
-    let x0 = device.snap(span.0);
-    let x1 = device.snap(span.1);
-    if x1 <= x0 {
-        return Vec::new();
-    }
+) -> Option<Item> {
+    let ends = (device.snap(span.0), device.snap(span.1));
     let width = match kind {
         Underline::WavyHeavy => device.snap(params::UNDERLINE_WAVY_HEAVY_WIDTH),
         _ => device.snap(params::UNDERLINE_WAVE_WIDTH),
     };
     let half = width.div_toward_zero(2).max(Length::from_units(1));
-    let mut items = Vec::new();
-    match kind {
-        Underline::WavyDouble => {
-            let upper_top = baseline + wave.top;
-            let upper_bot = upper_top + wave.double_amp;
-            let lower_top = upper_bot + wave.double_gap;
-            let lower_bot = lower_top + wave.double_amp;
-            for band in [(upper_top, upper_bot), (lower_top, lower_bot)] {
-                if let Some(item) = wave_stroke(device, (x0, x1), band, half, color) {
-                    items.push(item);
-                }
-            }
-        }
-        Underline::Wave | Underline::WavyHeavy => {
-            let top = baseline + wave.top;
-            let bot = top + wave.amp;
-            if let Some(item) = wave_stroke(device, (x0, x1), (top, bot), half, color) {
-                items.push(item);
-            }
-        }
-        _ => {}
-    }
-    items
+    let top = baseline + wave.top;
+    let lower = top + wave.double_amp + wave.double_gap;
+    let bands = match kind {
+        Underline::WavyDouble => vec![
+            (top, top + wave.double_amp),
+            (lower, lower + wave.double_amp),
+        ],
+        _ => vec![(top, top + wave.amp)],
+    };
+    let items: Vec<Item> = bands
+        .into_iter()
+        .flat_map(|band| wave_pieces(&wave_vertices(device, ends, band), half))
+        .map(|commands| {
+            Item::Path(PathItem {
+                commands,
+                color,
+                fill_rule: FillRule::NonZero,
+            })
+        })
+        .collect();
+    (!items.is_empty()).then(|| {
+        Item::Group(Group {
+            places: GroupPlaces::Points,
+            ..Group::new(items)
+        })
+    })
 }
 
-/// Builds one page-phase-locked wavy underline path over snapped `[x0, x1]` oscillating between
-/// `(top, bot)` with half-stroke-width `half`.
-///
-/// Zigzag vertices lie at `x_k = k * UNDERLINE_WAVE_HALF_PERIOD` in whole dots (even `k` at
-/// `top`, odd `k` at `bot`), linearly clipped at `x0` and `x1`, smoothed by a cardinal spline
-/// (`UNDERLINE_WAVE_SPLINE_PARTS`), and expanded with flat caps and round joins.
-fn wave_stroke(
+/// The vertices of the zigzag of a wavy underline from `x0` to `x1`, both whole dots, between
+/// `top` and `bot`: they lie at `x_k = k * UNDERLINE_WAVE_HALF_PERIOD` in whole dots from the
+/// page's left edge, at `top` for an even `k` and at `bot` for an odd one, and the zigzag is cut
+/// at `x0` and `x1`. Nothing for a span without a dot.
+fn wave_vertices(
     device: &Device,
     (x0, x1): (Length, Length),
     (top, bot): (Length, Length),
-    half: Length,
-    color: Rgb,
-) -> Option<Item> {
+) -> Vec<Point> {
     let hp_dots = dots_of(device, device.snap(params::UNDERLINE_WAVE_HALF_PERIOD)).max(1);
-    let x0_dots = dots_of(device, x0);
-    let x1_dots = dots_of(device, x1);
+    let (x0_dots, x1_dots) = (dots_of(device, x0), dots_of(device, x1));
     if x1_dots <= x0_dots {
-        return None;
+        return Vec::new();
     }
-    let top_dots = dots_of(device, top);
-    let bot_dots = dots_of(device, bot);
+    let (top_dots, bot_dots) = (dots_of(device, top), dots_of(device, bot));
     let grid_y = |k: i64| {
         if k.rem_euclid(2) == 0 {
             top_dots
@@ -1230,37 +1224,53 @@ fn wave_stroke(
             bot_dots
         }
     };
-    let interp_y = |x_dots: i64| {
-        let k = x_dots.div_euclid(hp_dots);
-        let rem = x_dots.rem_euclid(hp_dots);
-        let y0 = grid_y(k);
-        let y1 = grid_y(k + 1);
-        y0 + div_round((y1 - y0) * rem, hp_dots)
+    // The height at a cut lies `share` dots of a half period on the way from the vertex `from`
+    // inside the wave to the vertex `to` that the cut leaves out, half a dot rounded toward `to`.
+    let cut = |x: Length, (from, to): (i64, i64), share: i64| {
+        let (y, end) = (grid_y(from), grid_y(to));
+        let moved = div_round((end - y).abs() * share, hp_dots) * (end - y).signum();
+        Point {
+            x,
+            y: device.dots(y + moved),
+        }
     };
-
     let first_k = x0_dots.div_euclid(hp_dots) + 1;
     let last_k = (x1_dots - 1).div_euclid(hp_dots);
-    let mut vertices = Vec::new();
-    vertices.push(Point {
-        x: x0,
-        y: device.dots(interp_y(x0_dots)),
+    let inner = (first_k..=last_k).map(|k| Point {
+        x: device.dots(k * hp_dots),
+        y: device.dots(grid_y(k)),
     });
-    for k in first_k..=last_k {
-        vertices.push(Point {
-            x: device.dots(k * hp_dots),
-            y: device.dots(grid_y(k)),
-        });
-    }
-    vertices.push(Point {
-        x: x1,
-        y: device.dots(interp_y(x1_dots)),
-    });
+    let head = cut(x0, (first_k, first_k - 1), first_k * hp_dots - x0_dots);
+    let tail = cut(x1, (last_k, last_k + 1), x1_dots - last_k * hp_dots);
+    std::iter::once(head)
+        .chain(inner)
+        .chain(std::iter::once(tail))
+        .collect()
+}
 
+/// The filled outlines of a wave through `vertices`, `half` its width on each side: one for
+/// each piece of [`params::UNDERLINE_WAVE_PIECE_POINTS`] vertices from the first on, which starts
+/// at the vertex that ends the piece before it. Each piece is a curve of its own
+/// ([`wave_curve`]) with flat ends.
+fn wave_pieces(vertices: &[Point], half: Length) -> Vec<Vec<PathCommand>> {
+    let segments = params::UNDERLINE_WAVE_PIECE_POINTS - 1;
+    (0..vertices.len().saturating_sub(1))
+        .step_by(segments)
+        .filter_map(|from| {
+            let to = (from + segments + 1).min(vertices.len());
+            vertices.get(from..to)
+        })
+        .map(|piece| wave_ribbon(&wave_curve(piece), half))
+        .filter(|commands| !commands.is_empty())
+        .collect()
+}
+
+/// The points along the cardinal spline through `vertices`
+/// ([`params::UNDERLINE_WAVE_SPLINE_PARTS`]), whose ends take the tangent to their neighbor.
+fn wave_curve(vertices: &[Point]) -> Vec<Point> {
     let parts = params::UNDERLINE_WAVE_SPLINE_PARTS;
     let last = vertices.len().saturating_sub(1);
-    let mut polyline = Vec::new();
-    let &first = vertices.first()?;
-    polyline.push(first);
+    let mut curve: Vec<Point> = vertices.first().copied().into_iter().collect();
     for i in 0..last {
         let (Some(&prev), Some(&start), Some(&end), Some(&next)) = (
             vertices.get(i.saturating_sub(1)),
@@ -1278,17 +1288,9 @@ fn wave_stroke(
             x: end.x - (next.x - start.x).div_round(parts),
             y: end.y - (next.y - start.y).div_round(parts),
         };
-        polyline.extend(stroke::cubic_points([start, c1, c2, end]));
+        curve.extend(stroke::cubic_points([start, c1, c2, end]));
     }
-    let commands = wave_ribbon(&polyline, half);
-    if commands.is_empty() {
-        return None;
-    }
-    Some(Item::Path(PathItem {
-        commands,
-        color,
-        fill_rule: FillRule::NonZero,
-    }))
+    curve
 }
 
 /// Expands a left-to-right curve `points` into a single simple closed outline `half` wide on
@@ -1553,12 +1555,12 @@ fn stroke_outline((from, to): (Point, Point), thick: Length) -> Option<Vec<PathC
 
 #[cfg(test)]
 mod tests {
-    use f_office_paint::{Item, Rect, Rgb};
+    use f_office_paint::{GroupPlaces, Item, Rect, Rgb};
     use f_office_units::Length;
 
     use super::{
         DoubleLines, UnderlineSeg, WaveLines, dashed, double_box, double_lines, pixel_line,
-        unified_double, unified_wave, wave_items,
+        unified_double, unified_wave, wave_curve, wave_items, wave_vertices,
     };
     use crate::grid::Device;
     use crate::layout::decisions::SingleUnderline;
@@ -1879,70 +1881,79 @@ mod tests {
         (min_y / dot, max_y / dot)
     }
 
-    #[test]
-    fn emits_one_or_two_paths_for_wave_kinds_locked_to_page_grid() {
+    /// The strokes of an underline of `kind` with the wave box `wave` from `span.0` to `span.1`
+    /// dots, on a baseline 100 dots down the page.
+    fn wave_strokes(kind: Underline, wave: WaveLines, span: (i64, i64)) -> Vec<Item> {
         let dev = device();
-        let wave = WaveLines {
-            top: dev.dots(5),
-            amp: dev.dots(6),
-            double_amp: dev.dots(2),
-            double_gap: dev.dots(2),
+        let span = (dev.dots(span.0), dev.dots(span.1));
+        let drawn = wave_items(&dev, (kind, Rgb::BLACK), wave, span, dev.dots(100));
+        let Some(Item::Group(group)) = drawn else {
+            panic!("a wave is a group");
         };
-        let baseline = dev.dots(100);
-        let span = (dev.dots(600), dev.dots(650));
-        let single_wave = wave_items(&dev, (Underline::Wave, Rgb::BLACK), wave, span, baseline);
-        assert_eq!(single_wave.len(), 1);
-        assert_eq!(
-            wave_items(
-                &dev,
-                (Underline::WavyHeavy, Rgb::BLACK),
-                wave,
-                span,
-                baseline
-            )
-            .len(),
-            1
-        );
-        assert_eq!(
-            wave_items(
-                &dev,
-                (Underline::WavyDouble, Rgb::BLACK),
-                wave,
-                span,
-                baseline
-            )
-            .len(),
-            2
-        );
-        // Centerline [105..111] +/- 1 dot = [104..112].
-        assert_eq!(
-            path_y_bounds_in_dots(&single_wave[0], dev.dots(1).units()),
-            (104, 112)
-        );
+        assert_eq!(group.places, GroupPlaces::Points);
+        group.items
+    }
+
+    /// A wave box of `amp` dots whose top lies `top` dots below the baseline, with two waves of
+    /// `double_amp` dots.
+    fn wave_box(top: i64, amp: i64, double_amp: i64) -> WaveLines {
+        let dev = device();
+        WaveLines {
+            top: dev.dots(top),
+            amp: dev.dots(amp),
+            double_amp: dev.dots(double_amp),
+            double_gap: dev.dots(amp - 2 * double_amp),
+        }
     }
 
     #[test]
-    fn emits_steep_heavy_wave_within_stroke_bounds() {
+    fn draws_waves_as_strokes_that_the_writer_places() {
+        // Centerlines [105..111] +/- 1 dot, [127..154] +/- 4 dots, and the first of two
+        // waves [105..107] +/- 1 dot.
+        for (kind, wave, strokes, bounds) in [
+            (Underline::Wave, wave_box(5, 6, 2), 1, (104, 112)),
+            (Underline::WavyHeavy, wave_box(27, 27, 12), 1, (123, 158)),
+            (Underline::WavyDouble, wave_box(5, 6, 2), 2, (104, 108)),
+        ] {
+            let drawn = wave_strokes(kind, wave, (600, 650));
+            assert_eq!(drawn.len(), strokes, "{kind:?}");
+            let dot = device().dots(1).units();
+            assert_eq!(path_y_bounds_in_dots(&drawn[0], dot), bounds, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn rounds_a_wave_cut_halfway_away_from_the_point_inside_it() {
+        // Half of a wave of 7 dots is 3.5 dots: each cut lies 4 dots from the next point inside
+        // the wave, upward and downward, at its start and at its end.
         let dev = device();
-        let steep = WaveLines {
-            top: dev.dots(27),
-            amp: dev.dots(27),
-            double_amp: dev.dots(12),
-            double_gap: dev.dots(3),
+        for (span, first, last) in [((605, 625), 107, 108), ((615, 635), 108, 107)] {
+            let span = (dev.dots(span.0), dev.dots(span.1));
+            let points = wave_vertices(&dev, span, (dev.dots(104), dev.dots(111)));
+            let ends = points.first().zip(points.last()).map(|(a, b)| (a.y, b.y));
+            assert_eq!(ends, Some((dev.dots(first), dev.dots(last))));
+        }
+    }
+
+    #[test]
+    fn breaks_a_wave_into_strokes_of_64_points_from_its_start() {
+        // A wave from dot 605 has its first point there and one at each tenth dot after it, so
+        // its 64th point, which ends the first stroke, is dot 1,230.
+        let dev = device();
+        let span = (dev.dots(605), dev.dots(1_300));
+        let points = wave_vertices(&dev, span, (dev.dots(105), dev.dots(111)));
+        assert_eq!(points[63].x, dev.dots(1_230));
+        for (end, strokes) in [(1_230, 1), (1_231, 2), (1_860, 2), (1_861, 3)] {
+            let drawn = wave_strokes(Underline::Wave, wave_box(5, 6, 2), (605, end));
+            assert_eq!(drawn.len(), strokes, "to dot {end}");
+        }
+        // Each stroke is a curve of its own: it leaves the wave's turn at a slant, and not
+        // along the page as one curve through all the points does.
+        let rise = |curve: &[f_office_paint::Point]| {
+            let turn = curve.iter().position(|p| p.x == dev.dots(1_230));
+            turn.map(|at| (curve[at].y - curve[at + 1].y).units())
         };
-        let items = wave_items(
-            &dev,
-            (Underline::WavyHeavy, Rgb::BLACK),
-            steep,
-            (dev.dots(600), dev.dots(650)),
-            dev.dots(100),
-        );
-        assert_eq!(items.len(), 1);
-        // Centerline [127..154] +/- 4 dots = [123..158].
-        assert_eq!(
-            path_y_bounds_in_dots(&items[0], dev.dots(1).units()),
-            (123, 158)
-        );
+        assert!(rise(&wave_curve(&points[63..])) > rise(&wave_curve(&points)));
     }
 
     #[test]

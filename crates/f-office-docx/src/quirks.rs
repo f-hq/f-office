@@ -1027,7 +1027,8 @@ pub enum UnderlineForms {
     /// `wavyHeavy` and `wavyDouble` underlines as page-phase-locked cubic splines inside the
     /// double underline's box (`params::UNDERLINE_WAVE_HALF_PERIOD`,
     /// `params::UNDERLINE_WAVE_WIDTH`, `params::UNDERLINE_WAVY_HEAVY_WIDTH`,
-    /// `params::UNDERLINE_WAVE_SPLINE_PARTS`); and a double line through the text as two lines
+    /// `params::UNDERLINE_WAVE_SPLINE_PARTS`), in strokes of
+    /// `params::UNDERLINE_WAVE_PIECE_POINTS`; and a double line through the text as two lines
     /// as thick as the single one, one its thickness above it and one its thickness below.
     ///
     /// - class: undocumented

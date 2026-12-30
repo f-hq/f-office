@@ -2685,6 +2685,14 @@ pub const UNDERLINE_WAVY_HEAVY_WIDTH: Length = point_parts(96, PERCENT);
 /// - status: measured
 pub const UNDERLINE_WAVE_SPLINE_PARTS: i64 = 4;
 
+/// The points of the zigzag of a wavy underline that one stroke runs through. A longer wave is
+/// several strokes, each of which starts at the point that ends the stroke before it and is a
+/// curve of its own.
+///
+/// - unit: points
+/// - status: measured
+pub const UNDERLINE_WAVE_PIECE_POINTS: usize = 64;
+
 /// The share of a face's depth below the baseline in whole pixels of the device at which the
 /// top of the single underline of a face made for East Asian text lies, before
 /// [`EAST_ASIAN_UNDERLINE_DROP`] (quirk `EastAsianUnderline::PixelDescent`): a numerator and a
