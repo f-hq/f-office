@@ -1268,6 +1268,84 @@ fn a_change_of_the_markup_mode_gives_the_pages_of_a_layout_from_scratch() {
     }
 }
 
+/// The tracked changes of a long document, on its first page and on a late one: a deletion and
+/// an insertion, and with `merged` a deleted paragraph on the late page, whose text No Markup
+/// shows in no paragraph.
+fn reviewed_body(merged: bool) -> String {
+    let changed = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">every </w:t></w:r><w:del w:id="1" w:author="Zoe"><w:r><w:delText>week</w:delText></w:r></w:del>"#,
+        r#"<w:ins w:id="2" w:author="Zoe"><w:r><w:t>month</w:t></w:r></w:ins></w:p>"#,
+    );
+    let gone = concat!(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="3" w:author="Zoe"/></w:rPr></w:pPr>"#,
+        r#"<w:del w:id="4" w:author="Zoe"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>"#,
+    );
+    [
+        changed,
+        &paragraphs_body(350),
+        if merged { gone } else { "" },
+        changed,
+        &paragraphs_body(60),
+    ]
+    .concat()
+}
+
+/// A change of the markup mode and a first comment, which read the whole document again, lay out
+/// the pages only through the page after the viewport horizon, also when the new mode hides a
+/// paragraph of a late page: the pages that show the document are those of a layout from
+/// scratch, and the steps lay out the rest to that layout.
+#[test]
+fn a_document_read_again_pauses_after_the_horizon() {
+    let modes = [MarkupMode::InlineMarkup, MarkupMode::NoMarkup];
+    for merged in [false, true] {
+        for (before, after) in [(modes[0], modes[1]), (modes[1], modes[0])] {
+            let (mut engine, fonts, art) = open_in(&reviewed_body(merged), before);
+            let fonts = (&fonts, &art);
+            engine.set_viewport_horizon(Some(1));
+            assert!(engine.pages().len() >= 10, "{} pages", engine.pages().len());
+            let (_, update) = engine.set_markup_mode(after, fonts).unwrap();
+            assert!(
+                update.reflowed_pages <= 4,
+                "{merged} {before:?}: {update:?}"
+            );
+            assert_steps_give_a_fresh_layout(&mut engine, fonts, after);
+        }
+    }
+}
+
+/// Checks that the pages of `engine` before the first that waits are those of a layout from
+/// scratch in the markup mode `mode`, and that the steps of the tail reflow lay out the rest.
+fn assert_steps_give_a_fresh_layout(
+    engine: &mut EditableLayoutEngine,
+    (fonts, art): (&FontDb, &ArtPictures),
+    mode: MarkupMode,
+) {
+    let shown = engine.pending_tail_page().unwrap();
+    assert!(shown >= 3, "{shown} pages show the document");
+    let main = String::from_utf8(engine.source().main().to_bytes()).unwrap();
+    let options = Options {
+        markup_mode: mode,
+        ..Options::default()
+    };
+    let bytes = docx_of_main(main, "");
+    let fresh = EditableLayoutEngine::open_bytes(&bytes, options, (fonts, art), None).unwrap();
+    assert!(
+        engine.pages().get(..shown) == fresh.pages().get(..shown),
+        "a page before the first that waits differs"
+    );
+    let mut steps = 0;
+    while let Some(update) = engine.step_tail_reflow(3, (fonts, art)) {
+        assert!(update.reflowed_pages <= 5, "{update:?}");
+        steps += 1;
+    }
+    assert!(steps >= 2, "{steps} steps");
+    check_fresh_in(engine, (fonts, art), mode);
+    assert_eq!(
+        engine.text_map().story(TextStory::Body),
+        fresh.text_map().story(TextStory::Body)
+    );
+}
+
 /// A step that defines a style that paragraphs named before, which the engine read as a
 /// missing style, lays out the whole document again with it.
 #[test]

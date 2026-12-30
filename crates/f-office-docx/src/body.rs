@@ -1460,6 +1460,12 @@ impl ParagraphIds {
     pub fn next(&self) -> ParagraphId {
         ParagraphId(self.0.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// A source of IDs that come after every ID that this one gave, for another reading of the
+    /// same document.
+    pub(crate) fn after(&self) -> Self {
+        Self(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 /// A paragraph with its direct properties.

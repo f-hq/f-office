@@ -1132,9 +1132,18 @@ impl ParsedDocx {
         options: &Options,
         profile: &profile::Profile,
     ) -> Result<Self, Error> {
+        Self::parse_with_ids(package, options, profile, ParagraphIds::default())
+    }
+
+    /// [`Self::parse`] with `paragraph_ids`, the one source of paragraph IDs of the document,
+    /// which every part reader takes.
+    pub(crate) fn parse_with_ids(
+        package: &Package,
+        options: &Options,
+        profile: &profile::Profile,
+        paragraph_ids: ParagraphIds,
+    ) -> Result<Self, Error> {
         let mut warnings = equivalent_entries(package);
-        // The one source of paragraph IDs of the document, which every part reader takes.
-        let paragraph_ids = ParagraphIds::default();
         let (quirks, device, reader, zone_minutes) = quirks_and_device(profile)?;
         let reader = reader
             .with_markup_mode(options.markup_mode)

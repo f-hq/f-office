@@ -16,11 +16,11 @@ use std::sync::Arc;
 use f_office_fonts::FontDb;
 use f_office_opc::{Package, relationships_part};
 
-use super::Windows;
+use super::{Windows, keep_identities};
 use crate::authors::AuthorPalette;
 use crate::editable_layout::{
     DocFeatureFlags, EditableLayoutEngine, IncrementalEditUpdate, compute_buffer_fills,
-    read_rel_target_lens,
+    read_rel_target_lens, same_paragraph_blocks,
 };
 use crate::image_loader::PackageImageLoader;
 use crate::layout::ReflowReason;
@@ -192,10 +192,13 @@ impl EditableLayoutEngine {
         let package = package
             .with_parts([(self.parsed.main.as_str(), main.as_slice())])
             .map_err(Error::Package)?;
-        let mut parsed = ParsedDocx::parse(&package, &self.options, &self.profile)?;
+        let ids = self.parsed.paragraph_ids.after();
+        let mut parsed = ParsedDocx::parse_with_ids(&package, &self.options, &self.profile, ids)?;
         let root = part.root_element().map_err(Error::Xml)?;
         let document = part.document_of(root).map_err(Error::Xml)?;
         parsed.body = parsed.read_body_again(&package, document)?.body;
+        // A paragraph that both readings hold is the same paragraph for the pages that stay.
+        keep_identities(part, &self.parsed.body.blocks, &mut parsed.body.blocks);
         let lens = read_rel_target_lens(&package, &parsed.main)?;
         let fills = compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &lens);
         let windows = self.projection.windows_of(&parsed);
@@ -226,12 +229,22 @@ impl EditableLayoutEngine {
         }
     }
 
-    /// Puts the whole document read again, `whole`, in place, and lays it out again.
+    /// Puts the whole document read again, `whole`, in place, and lays it out again: with a
+    /// viewport horizon, through the page after it. The paragraphs after that page wait for the
+    /// tail reflow, whose steps lay out every one of them. While they wait, the cached pages
+    /// after the pause stay; when the paragraphs from there on are other ones than before, as
+    /// after a change of the markup mode that hides a deleted paragraph, a document that opens
+    /// in steps lays out as when it opens, with no page after the pause.
     pub(super) fn put_reparsed(
         &mut self,
         whole: Reparsed,
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> IncrementalEditUpdate {
+        let (old, new) = (&self.parsed.body.blocks, &whole.parsed.body.blocks);
+        let same = same_paragraph_blocks(old, new);
+        let first_same = old.len() - same;
+        let block_delta =
+            isize::try_from(new.len()).unwrap_or(0) - isize::try_from(old.len()).unwrap_or(0);
         self.package = whole.package;
         self.doc_flags = DocFeatureFlags::of(&whole.parsed, &[&whole.parsed.body.blocks]);
         self.parsed = whole.parsed;
@@ -239,6 +252,20 @@ impl EditableLayoutEngine {
         self.buffer_fills = whole.fills;
         self.projection.windows = whole.windows;
         self.html_divs_cache = None;
-        self.run_full_layout(ReflowReason::Document, (fonts, art))
+        let Some(last_shown) = self.viewport_horizon else {
+            return self.run_full_layout(ReflowReason::Document, (fonts, art));
+        };
+        if !self.starts_by_page_after(last_shown, first_same) && self.opens_in_steps() {
+            self.forget_layout();
+            return self.open_in_steps(last_shown, (fonts, art));
+        }
+        self.reflow_from_body_start((same, block_delta), (fonts, art))
+    }
+
+    /// Whether the body block `block` starts on a cached page through the page after
+    /// `last_shown`, so that a reflow from the body's start can pause right after that page.
+    fn starts_by_page_after(&self, last_shown: usize, block: usize) -> bool {
+        let next = self.checkpoints.get(last_shown.saturating_add(2));
+        next.is_none_or(|checkpoint| block <= checkpoint.place().block)
     }
 }

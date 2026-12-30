@@ -421,6 +421,24 @@ impl EditableLayoutEngine {
             })
     }
 
+    /// Forgets the pages, with all that their layout kept, before a layout of the document as
+    /// when it opens.
+    fn forget_layout(&mut self) {
+        self.pages = Vec::new();
+        self.stamps = Vec::new();
+        self.text_map = TextMap::default();
+        self.slots = ShiftList::new(Vec::new(), Counter::BlocksVisited);
+        self.checkpoints = ShiftList::new(Vec::new(), Counter::CheckpointsInspected);
+        self.recorded_notes = RecordedNotes::default();
+        self.body_line_count = 0;
+        self.ended_line_count = 0;
+        self.checkpoint_disabled = CheckpointDisabled::NONE;
+        self.kept_earlier = None;
+        self.shown_styles = HeaderStyles::default();
+        self.deferred_fields_dirty = false;
+        self.tail = TailReflow::default();
+    }
+
     /// Lays out the body from its start through the page after `last_visible_page` and pauses
     /// at the next page that starts cleanly, with no page after it: the paragraphs from there to
     /// the body's end wait for the tail reflow, which adds their pages
