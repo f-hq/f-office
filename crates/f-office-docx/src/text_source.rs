@@ -594,8 +594,13 @@ impl TextSourceMap {
         if !self.walk.text.is_char_boundary(at) {
             return None;
         }
+        // An element without a text node, such as `<w:t/>`, has no place in its text.
         let pieces = self.walk.pieces.iter().enumerate();
-        let mut touching = pieces.filter(|(_, piece)| piece.start <= at && at <= piece.end());
+        let mut touching = pieces.filter(|(index, piece)| {
+            piece.start <= at
+                && at <= piece.end()
+                && self.nodes.get(*index).is_some_and(|nodes| !nodes.is_empty())
+        });
         let found = match affinity {
             Affinity::Before => touching.next(),
             Affinity::After => touching.next_back(),

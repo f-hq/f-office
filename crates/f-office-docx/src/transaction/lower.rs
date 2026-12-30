@@ -281,13 +281,15 @@ const SPLITTABLE: [&str; 9] = [
 ];
 
 /// The elements that hold runs and go when an edit leaves them without content.
-const EMPTIED: [&str; 8] = [
+const EMPTIED: [&str; 10] = [
     "r",
     "hyperlink",
     "smartTag",
     "customXml",
     "ins",
+    "del",
     "moveTo",
+    "moveFrom",
     "fldSimple",
     "dir",
 ];
@@ -989,7 +991,7 @@ impl<'d> Work<'d> {
         Ok(())
     }
 
-    /// Removes each of `nodes` that is a `w:t` element without text, or an element of
+    /// Removes each of `nodes` that is a `w:t` or `w:delText` element without text, or an element of
     /// [`EMPTIED`] without content, and the elements around each that it leaves so.
     fn remove_emptied(&mut self, nodes: Vec<NodeKey>) -> Result<(), Refusal> {
         let mut stack = nodes;
@@ -1003,10 +1005,10 @@ impl<'d> Work<'d> {
         Ok(())
     }
 
-    /// Whether `node` is a `w:t` element without text, or an element of [`EMPTIED`] whose
+    /// Whether `node` is a `w:t` or `w:delText` element without text, or an element of [`EMPTIED`] whose
     /// children are its properties only.
     fn emptied(&self, node: NodeKey) -> bool {
-        if self.part.is(node, W, "t") {
+        if self.part.is(node, W, "t") || self.part.is(node, W, "delText") {
             return self
                 .part
                 .children(node)

@@ -260,3 +260,41 @@ fn a_comment_moves_with_its_replies() {
     );
     assert_eq!(xml.matches("<w:commentRangeStart").count(), 2, "{xml}");
 }
+
+#[test]
+fn deleted_text_that_goes_takes_its_tracked_change_along() {
+    let mut source = marked(
+        r#"<w:p><w:del w:id="1" w:author="Bo"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>"#,
+    );
+    let whole = bytes_of(&source, 0..4);
+    let edit = |range, text: &str| Edit::ReplaceText {
+        range,
+        text: text.to_owned(),
+    };
+    source
+        .apply(&[edit(whole, "")], None, HistoryMode::Outside)
+        .unwrap();
+    assert_eq!(body(&source), "<w:p></w:p>");
+    let start = bytes_of(&source, 0..0);
+    source
+        .apply(&[edit(start, "new")], None, HistoryMode::Outside)
+        .unwrap();
+    assert_eq!(spans(&source), [("new".into(), String::new(), String::new())]);
+}
+
+#[test]
+fn text_goes_in_beside_a_text_element_without_text() {
+    for (xml, at, wanted) in [
+        ("<w:p><w:r><w:t>a</w:t></w:r><w:r><w:t/></w:r></w:p>", 1, "ab"),
+        ("<w:p><w:r><w:t/></w:r></w:p>", 0, "b"),
+    ] {
+        let mut source = marked(xml);
+        let edit = Edit::ReplaceText {
+            range: bytes_of(&source, at..at),
+            text: "b".to_owned(),
+        };
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+        let paragraph = paragraphs(source.main())[0];
+        assert_eq!(source.text(paragraph).unwrap().text(), wanted);
+    }
+}

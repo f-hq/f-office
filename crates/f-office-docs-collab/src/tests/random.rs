@@ -341,9 +341,7 @@ impl Session {
     /// One random step.
     fn step(&mut self) {
         let copy = self.seeded.below(COPIES);
-        let what = self.seeded.below(20);
-        eprintln!("STEP copy {copy} what {what}");
-        match what {
+        match self.seeded.below(20) {
             0..=8 => self.edit(copy),
             9..=13 => self.deliver(),
             14 => {
@@ -378,7 +376,6 @@ impl Session {
         let Some(edit) = edit else {
             return;
         };
-        eprintln!("EDIT {edit:?}");
         SourceHost::set_own_tracking(client, self.seeded.chance(40));
         match SourceHost::apply(client, &[edit], None, HistoryMode::New) {
             Ok(_) | Err(CollabError::Engine(_)) => {}

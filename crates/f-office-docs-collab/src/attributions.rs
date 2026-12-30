@@ -10,15 +10,16 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use loro::cursor::Side;
 use loro::{
     Container, ContainerID, ExportMode, Frontiers, ID, IdSpan, JsonChange, JsonMapOp, JsonOp,
-    JsonOpContent, JsonTextOp, LoroDoc, LoroValue, VersionVector,
+    JsonOpContent, JsonTextOp, LoroDoc, LoroValue, TextDelta, VersionVector,
 };
 
 use crate::CollabError;
 use crate::comments::{CommentContent, is_content_key};
 use crate::stamp::{Attribution, MarkedTexts, holds, is_revision_key, marked_texts, revision_of};
-use crate::store::{COMMENTS, configure};
+use crate::store::{COMMENTS, configure, string_of};
 
 /// A value that an operation writes: a tracked change of characters or of a property, or the
 /// content of a comment.
@@ -97,12 +98,49 @@ fn changes_since(doc: &LoroDoc, from: &VersionVector) -> Result<Vec<JsonChange>,
     Ok(changes)
 }
 
-/// The stretches of the text `text` of `doc` whose characters the mark `key` with the value
-/// `value` holds.
-fn stretches(doc: &LoroDoc, text: &ContainerID, (key, value): (&str, &str)) -> BTreeSet<String> {
-    marked(doc, text)
-        .remove(&(key.to_owned(), value.to_owned()))
-        .unwrap_or_default()
+/// The characters of the text `text` of `doc` that the mark `key` with the value `value`
+/// holds, each with its place and its ID.
+fn held_chars(
+    doc: &LoroDoc,
+    text: &ContainerID,
+    (key, value): (&str, &str),
+) -> Vec<(usize, ID, char)> {
+    let mut found = Vec::new();
+    let Some(Container::Text(text)) = doc.get_container(text.clone()) else {
+        return found;
+    };
+    let mut at = 0;
+    for item in text.to_delta() {
+        let TextDelta::Insert { insert, attributes } = item else {
+            continue;
+        };
+        let holds = string_of(attributes.unwrap_or_default().get(key)).as_deref() == Some(value);
+        for ch in insert.chars() {
+            if holds && let Some(id) = text.get_cursor(at, Side::Middle).and_then(|at| at.id) {
+                found.push((at, id, ch));
+            }
+            at += 1;
+        }
+    }
+    found
+}
+
+/// The stretches of the characters `after` that are not among the characters `before`.
+fn new_stretches(before: &HashSet<ID>, after: &[(usize, ID, char)]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut open = String::new();
+    let mut next = 0;
+    for (at, _, ch) in after.iter().filter(|(_, id, _)| !before.contains(id)) {
+        if *at != next && !open.is_empty() {
+            found.insert(std::mem::take(&mut open));
+        }
+        open.push(*ch);
+        next = at + 1;
+    }
+    if !open.is_empty() {
+        found.insert(open);
+    }
+    found
 }
 
 /// The stretches of the text `text` of `doc` that each tracked change holds.
@@ -297,20 +335,19 @@ impl Claims {
         if !matches!(name.0, crate::stamp::INSERTED | crate::stamp::DELETED) {
             return Ok(true);
         }
-        let before = stretches(doc, text, name);
-        let mut after = stretches(&self.copy, text, name);
-        if before == after {
+        let before: HashSet<ID> = held_chars(doc, text, name)
+            .into_iter()
+            .map(|(_, id, _)| id)
+            .collect();
+        let mut new = new_stretches(&before, &held_chars(&self.copy, text, name));
+        if new.is_empty() {
             // The marks show nothing new, since the text held them or others win over them:
             // what counts is the text that the writer put them on.
             for writer in writers {
                 let version = self.copy.fork_at(&Frontiers::from(*writer))?;
-                after.extend(stretches(&version, text, name));
+                new.extend(new_stretches(&before, &held_chars(&version, text, name)));
             }
         }
-        let new: Vec<&String> = after
-            .iter()
-            .filter(|stretch| !holds(&before, stretch))
-            .collect();
         if new.is_empty() {
             return Ok(true);
         }
