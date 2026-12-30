@@ -131,7 +131,7 @@ pub enum Role {
     Editor,
     /// A person who can comment.
     Commenter,
-    /// A person who can only view, such as a visitor who is not signed in.
+    /// A person who can only view. A visitor who is not signed in has the role of the link.
     Viewer,
 }
 

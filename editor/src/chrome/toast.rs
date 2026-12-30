@@ -250,13 +250,12 @@ impl EditorShell {
                 .shadow_md()
                 .text_size(px(size::TEXT - 1.0))
                 .text_color(palette.foreground.hsla())
-                .child(message.clone())
+                .child(LiveRegion::new("undo-toast-said", message))
                 .child(
                     div()
                         .debug_selector(|| "undo-toast-undo".to_owned())
                         .child(undo),
                 )
-                .child(LiveRegion::new("undo-toast-said", message))
                 .into_any_element(),
         )
     }

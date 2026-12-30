@@ -57,6 +57,7 @@ use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::presence::{ActorKind, Avatar};
 use crate::roster::account_of;
 use crate::theme::{self, ChromeTheme};
+use crate::view::same_place;
 
 /// The width of a card, as Google Docs draws its comment cards.
 pub const CARD_WIDTH: f32 = 282.0;
@@ -164,8 +165,7 @@ pub(super) fn whole_change(change: &TrackedChange, with: Option<&TrackedChange>)
 /// Whether a comment on the text `on` answers the change of the text `change`: it starts where
 /// the change does and ends within it.
 fn answers(on: EditRange, change: EditRange) -> bool {
-    let place = |at: EditPosition| (at.paragraph, at.offset);
-    let starts = place(on.start) == place(change.start) && place(on.end) != place(on.start);
+    let starts = same_place(on.start, change.start) && !same_place(on.end, on.start);
     let ends = if on.end.paragraph == change.end.paragraph {
         on.end.offset <= change.end.offset
     } else {

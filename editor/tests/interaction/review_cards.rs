@@ -254,7 +254,10 @@ fn the_undo_toast_takes_the_decision_back_and_only_that(cx: &mut TestAppContext)
 
     click(cx, "review-accept-0");
     assert_eq!(changes(cx), 0);
-    assert!(shows(cx, "undo-toast"));
+    let toast = cx.debug_bounds("undo-toast").unwrap();
+    let undo = cx.debug_bounds("undo-toast-undo").unwrap();
+    let after = f32::from(toast.right() - undo.right());
+    assert!((0.0..8.0).contains(&after), "Undo ends the toast: {after}");
     click(cx, "undo-toast-undo");
     assert_eq!(changes(cx), 1, "the suggestion is back");
     assert!(!shows(cx, "undo-toast"), "the toast goes with its undo");

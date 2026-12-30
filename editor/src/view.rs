@@ -601,9 +601,7 @@ impl EditorView {
         let mut emptied = BTreeSet::new();
         for thread in threads {
             let id = &thread.comment.id;
-            let place = |at: EditPosition| (at.paragraph, at.offset);
-            let has_text =
-                (thread.shown).is_some_and(|shown| place(shown.start) != place(shown.end));
+            let has_text = (thread.shown).is_some_and(|shown| !same_place(shown.start, shown.end));
             if has_text {
                 with_text.insert(id.clone());
             } else if with_text.contains(id) {
@@ -1644,6 +1642,11 @@ fn populate_page_menu_groups(
 }
 
 /// The viewer core's zoom of a zoom level of the editor's contract.
+/// Whether `one` and `other` are the same place of the text, on whichever side of it.
+pub(crate) fn same_place(one: EditPosition, other: EditPosition) -> bool {
+    (one.paragraph, one.offset) == (other.paragraph, other.offset)
+}
+
 fn viewer_zoom(level: ZoomLevel) -> f_office_docs::Zoom {
     match level.percent() {
         Some(percent) => f_office_docs::Zoom::Fixed(f64::from(percent) / 100.0),
