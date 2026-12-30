@@ -127,6 +127,7 @@ fn sample_state() -> ChromeState {
         view: EditorViewState::default(),
         access: EditingAccess::Edit,
         review: Rc::default(),
+        author_signed_in: false,
         fonts: FontChoices {
             headings: "Aptos Display".into(),
             body: "Aptos".into(),

@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use f_office::transaction::{ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument};
-use f_office::{ArtPictures, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate};
+use f_office::{
+    ArtPictures, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate, MarkupMode,
+};
 use f_office_docs::editor::{EditRefusal, LayoutHost, SourceHost};
 use f_office_docs_collab::{CollabDoc, CollabError, CollabHost};
 
@@ -166,6 +168,13 @@ impl SourceHost for SessionHost {
         match self {
             Self::Solo(host) => host.set_own_tracking(on),
             Self::Room(room) => room.set_own_tracking(on),
+        }
+    }
+
+    fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditRefusal> {
+        match self {
+            Self::Solo(host) => host.set_markup_mode(mode).map_err(Into::into),
+            Self::Room(room) => room.set_markup_mode(mode).map_err(Into::into),
         }
     }
 

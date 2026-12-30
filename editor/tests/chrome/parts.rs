@@ -15,9 +15,9 @@ use f_office_editor::chrome::{
 };
 use f_office_editor::contract::{
     Affinity, Alignment, CommandOutcome, CommentThread, EditPosition, EditRefusal, EditingAccess,
-    EditingMode, EditorCommand, EditorSession, HostAction, HostCapabilities, MeasurementUnit,
-    NodeKey, PageSetup, Selection, SourceDocument, TrackedChange, TrackedChangeKind, TriState,
-    UiDialog,
+    EditingMode, EditorCommand, EditorSession, HostAction, HostCapabilities, MarkupDisplay,
+    MeasurementUnit, NodeKey, PageSetup, Selection, SourceDocument, TrackedChange,
+    TrackedChangeKind, TriState, UiDialog,
 };
 use f_office_editor::doc::editing_options;
 use gpui::{
@@ -1548,6 +1548,7 @@ fn suggesting_makes_cards_that_accept_and_reject(cx: &mut TestAppContext) {
         [ReviewEntry::Change {
             change: 0,
             with: Some(1),
+            replies: Vec::new(),
         }],
         "the deletion and the insertion make one Replace card"
     );
@@ -1628,4 +1629,94 @@ fn the_access_locks_the_modes_and_the_cards(cx: &mut TestAppContext) {
         cx.debug_bounds("review-panel").is_some(),
         "a viewer still reads the cards"
     );
+}
+
+/// A suggestion of Grace and one of the person, in the text "see the plan".
+fn two_suggestions(doc: &Entity<SessionDoc>, cx: &mut VisualTestContext) {
+    run_on(
+        doc,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+        cx,
+    );
+    for (author, at, text) in [("Grace Hopper", 0, "So "), (AUTHOR, 15, " now")] {
+        doc.update(cx, |doc, _| {
+            doc.session.set_revision_author(Some(author.to_owned()));
+        });
+        select_bytes(doc, at, at, cx);
+        run_on(doc, EditorCommand::InsertText(text.to_owned()), cx);
+    }
+    assert_eq!(changes(doc, cx).len(), 2);
+}
+
+/// A click on a suggestion's card opens the field for a reply. The reply is a comment on the
+/// suggestion's text, which shows on the card and not on a card of its own, and a second reply
+/// goes to its thread.
+#[gpui::test]
+fn a_suggestion_takes_replies_on_its_card(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    two_suggestions(&doc, cx);
+    assert!(cx.debug_bounds("review-reply-0").is_none());
+    click(cx, "review-change-0");
+    assert_eq!(doc.read_with(cx, |doc, _| doc.selected_text()), "So ");
+    assert!(cx.debug_bounds("review-reply-0").is_some());
+    for (index, text) in ["Why so?", "Just so"].into_iter().enumerate() {
+        click(cx, "review-reply-field");
+        cx.simulate_input(text);
+        cx.simulate_keystrokes(&key("secondary-enter"));
+        let posted = threads(&doc, cx);
+        assert_eq!(posted.len(), 1, "one thread answers the suggestion");
+        assert_eq!(posted[0].replies.len(), index);
+    }
+    assert_eq!(
+        state(&shell, cx).review.entries,
+        [
+            ReviewEntry::Change {
+                change: 0,
+                with: None,
+                replies: vec![0],
+            },
+            ReviewEntry::Change {
+                change: 1,
+                with: None,
+                replies: Vec::new(),
+            },
+        ]
+    );
+    assert_eq!(changes(&doc, cx).len(), 2, "the suggestions wait");
+}
+
+/// The panel's head filters the cards by author and accepts or rejects the changes of that
+/// author, or of everyone. The display without markup shows the final text and keeps the cards.
+#[gpui::test]
+fn the_head_filters_accepts_all_and_hides_the_markup(cx: &mut TestAppContext) {
+    let (shell, doc, cx) = open_session(cx, "see the plan");
+    two_suggestions(&doc, cx);
+    assert!(cx.debug_bounds("review-author").is_some());
+    let hide = EditorCommand::SetMarkupDisplay(MarkupDisplay::None);
+    run_on(&doc, hide.clone(), cx);
+    assert_eq!(
+        checked(&Command::Editor(hide), &state(&shell, cx)),
+        Some(true)
+    );
+    assert_eq!(changes(&doc, cx).len(), 2);
+    assert!(cx.debug_bounds("review-change-1").is_some());
+
+    shell.update(cx, |shell, cx| {
+        shell.show_author(Some("Grace Hopper".to_owned()), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("review-change-0").is_some());
+    assert!(cx.debug_bounds("review-change-1").is_none());
+    click(cx, "review-reject-all");
+    let left = changes(&doc, cx);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].author, AUTHOR);
+    assert!(
+        cx.debug_bounds("review-change-0").is_some(),
+        "the filter ends with the author's last card"
+    );
+    click(cx, "review-accept-all");
+    assert!(changes(&doc, cx).is_empty());
+    assert!(cx.debug_bounds("review-panel").is_none());
+    assert_eq!(doc.read_with(cx, |doc, _| doc.text()), "see the plan now");
 }

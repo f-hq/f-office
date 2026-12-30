@@ -40,7 +40,7 @@ const HIT_COMPACT: f32 = 28.0;
 const AVATAR_GAP: f32 = 6.0;
 
 /// The radius of the corners of an agent's square avatar.
-const AGENT_CORNER: f32 = 6.0;
+pub(super) const AGENT_CORNER: f32 = 6.0;
 
 /// The width of the ring around the avatar of the person whom the view follows.
 const RING: f32 = 2.0;

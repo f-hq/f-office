@@ -289,6 +289,8 @@ pub struct Presence {
     pub role: Role,
     /// Whether the session is a person's or an agent's.
     pub kind: ActorKind,
+    /// The name of the person for whom an agent works.
+    pub on_behalf_of: Option<String>,
     /// The session's selection.
     pub selection: Option<SharedSelection>,
     /// The byte of the body's flat text at the start of the first line of the session's view,
@@ -384,6 +386,8 @@ pub struct Avatar {
     pub role: Role,
     /// Whether it is a person or an agent.
     pub kind: ActorKind,
+    /// The name of the person for whom an agent works.
+    pub on_behalf_of: Option<String>,
     /// Whether the person is idle: no action for [`IDLE_AFTER_MS`].
     pub idle: bool,
     /// Whether the person edits: their role shows a caret, which the card says as Editing and
@@ -579,6 +583,7 @@ impl Presences {
                     color_rgb: last.color_rgb,
                     role: last.role,
                     kind: last.kind,
+                    on_behalf_of: last.on_behalf_of.clone(),
                     idle,
                     editing: last.role.shows_caret(),
                     opacity: arriving * if idle { IDLE_OPACITY } else { 1.0 },
@@ -990,6 +995,7 @@ mod tests {
             display_name: format!("Person {actor}"),
             email: None,
             avatar_url: None,
+            on_behalf_of: None,
             color_rgb: 0x00a3_5a00,
             role: Role::Editor,
             kind: ActorKind::Person,

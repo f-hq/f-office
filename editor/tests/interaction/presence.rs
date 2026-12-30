@@ -32,6 +32,7 @@ fn presence(session_id: &str, actor_id: &str, caret: usize) -> Presence {
         display_name: format!("Person {actor_id}"),
         email: None,
         avatar_url: None,
+        on_behalf_of: None,
         color_rgb: 0x1a73e8,
         role: Role::Editor,
         kind: ActorKind::Person,

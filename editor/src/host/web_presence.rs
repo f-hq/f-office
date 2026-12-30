@@ -78,6 +78,7 @@ fn presence_of(item: &JsValue) -> Result<Presence, String> {
         color_rgb: color as u32,
         role,
         kind,
+        on_behalf_of: field(item, "onBehalfOf").as_string(),
         selection: selection_of(&field(item, "selection"))?,
         view_top,
         view_top_cursor: view_top.and(cursor_of(&field(item, "viewTopCursor"), "viewTopCursor")?),

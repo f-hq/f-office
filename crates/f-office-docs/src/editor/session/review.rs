@@ -1,4 +1,4 @@
-//! The review of a document: the switch of the editing mode, the acceptance and the rejection of
+//! The review of a document: the switches of the editing mode and of the markup display, the acceptance and the rejection of
 //! tracked changes, and the edits of comment threads, each as the person's access allows.
 
 use f_office::transaction::{
@@ -16,8 +16,12 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
     matches!(
         cmd,
         EditorCommand::SetEditingMode(_)
+            | EditorCommand::SetMarkupDisplay(_)
             | EditorCommand::AcceptChange(_)
             | EditorCommand::RejectChange(_)
+            | EditorCommand::AcceptAllChanges(_)
+            | EditorCommand::RejectAllChanges(_)
+            | EditorCommand::ReplyToChange { .. }
             | EditorCommand::AddComment { .. }
             | EditorCommand::ReplyToComment { .. }
             | EditorCommand::ResolveComment { .. }
@@ -38,6 +42,40 @@ impl<H: SourceHost> EditorSession<H> {
                 }
                 self.switch_mode(mode);
                 Ok(CommandOutcome::ViewUpdated)
+            }
+            EditorCommand::SetMarkupDisplay(markup) => {
+                if self.view_state.markup_display != markup {
+                    let commit = self.document.set_markup_mode(markup.mode())?;
+                    self.view_state.markup_display = markup;
+                    self.follow_places(&commit);
+                }
+                Ok(CommandOutcome::ViewUpdated)
+            }
+            EditorCommand::AcceptAllChanges(author) => {
+                if self.editing_access != EditingAccess::Edit {
+                    return Err(EditRefusal::NotAllowed);
+                }
+                self.review(Edit::ReviewAll {
+                    author,
+                    accept: true,
+                })
+            }
+            EditorCommand::RejectAllChanges(author) => {
+                let own = author.is_some() && author.as_deref() == self.source().revision_author();
+                if self.editing_access != EditingAccess::Edit && !own {
+                    return Err(EditRefusal::NotAllowed);
+                }
+                self.review(Edit::ReviewAll {
+                    author,
+                    accept: false,
+                })
+            }
+            EditorCommand::ReplyToChange { change, text, date } => {
+                self.review(Edit::CommentOnRevision {
+                    range: change,
+                    text,
+                    date,
+                })
             }
             EditorCommand::AcceptChange(range) => {
                 if self.editing_access != EditingAccess::Edit {

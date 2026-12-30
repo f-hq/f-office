@@ -197,6 +197,8 @@ export interface DocsEditorPresence {
   readonly role: DocsEditorPresenceRole;
   /** Whether the session is an AI agent's; its avatar is a square. */
   readonly isAgent?: boolean;
+  /** The name of the person for whom an agent works, which its review cards show. */
+  readonly onBehalfOf?: string;
   /** The session's selection, a caret when `anchor` and `focus` are equal. */
   readonly selection?: DocsEditorSelection | null;
   /** The shared position at the start of the first line of the session's view, which a jump to

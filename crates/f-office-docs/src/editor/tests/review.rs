@@ -222,8 +222,8 @@ fn a_listed_change_is_accepted_or_rejected_by_its_range() {
     run(&mut session, EditorCommand::DeleteSelection);
     let listed = session.tracked_changes();
     assert_eq!(listed.len(), 2, "{listed:?}");
-    run(&mut session, EditorCommand::RejectChange(listed[0].range));
-    let left = session.tracked_changes()[0].range;
+    run(&mut session, EditorCommand::RejectChange(listed[0].shown));
+    let left = session.tracked_changes()[0].shown;
     run(&mut session, EditorCommand::AcceptChange(left));
     assert_eq!(session.tracked_changes(), Vec::<TrackedChange>::new());
     assert_eq!(text(&session), "Hello world!");
@@ -257,7 +257,7 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
     type_text(&mut session, "?");
     session.set_revision_author(Some(PERSON.to_owned()));
     session.set_editing_access(EditingAccess::Comment);
-    let theirs = session.tracked_changes()[0].range;
+    let theirs = session.tracked_changes()[0].shown;
     assert_eq!(
         session.dispatch(EditorCommand::AcceptChange(theirs)),
         Err(EditRefusal::NotAllowed)
@@ -284,7 +284,7 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
     run(&mut session, EditorCommand::DeleteComment(id_of(PERSON)));
     select(&mut session, 0, 0, 0);
     type_text(&mut session, "A ");
-    let own = session.tracked_changes()[0].range;
+    let own = session.tracked_changes()[0].shown;
     run(&mut session, EditorCommand::RejectChange(own));
     assert_eq!(session.comment_threads().len(), 1);
 }
@@ -302,7 +302,7 @@ fn a_commenter_cannot_reject_a_change_of_the_properties_of_another_person() {
     select(&mut session, 0, 4, 4);
     type_text(&mut session, "!");
     session.set_editing_access(EditingAccess::Comment);
-    let own = session.tracked_changes()[0].range;
+    let own = session.tracked_changes()[0].shown;
     assert_eq!(
         session.dispatch(EditorCommand::RejectChange(own)),
         Err(EditRefusal::NotAllowed)
@@ -387,4 +387,123 @@ fn a_closed_review_panel_opens_for_the_persons_new_comment() {
     let (text, date) = ("Mine".to_owned(), None);
     run(&mut session, EditorCommand::AddComment { text, date });
     assert!(panel_shows(&session));
+}
+
+/// A session with a suggested deletion of "Hello" by the person and an insertion by Bo.
+fn two_authors() -> EditorSession {
+    let mut session = named_session();
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    select(&mut session, 0, 0, 5);
+    run(&mut session, EditorCommand::DeleteSelection);
+    session.set_revision_author(Some("Bo".to_owned()));
+    select(&mut session, 0, 11, 11);
+    type_text(&mut session, "!");
+    session.set_revision_author(Some(PERSON.to_owned()));
+    assert_eq!(session.tracked_changes().len(), 2);
+    session
+}
+
+#[test]
+fn a_display_without_markup_shows_the_final_text_and_changes_no_document() {
+    let mut session = two_authors();
+    let xml = main_xml(&session);
+    select(&mut session, 0, 5, 8);
+    run(
+        &mut session,
+        EditorCommand::SetMarkupDisplay(MarkupDisplay::None),
+    );
+    assert_eq!(session.view_state().markup_display, MarkupDisplay::None);
+    assert_eq!(text(&session), " world!");
+    assert_eq!(session.selection_range().start.offset, 0);
+    assert_eq!(session.selection_range().end.offset, 3);
+    assert_eq!(main_xml(&session), xml);
+    assert_eq!(session.tracked_changes().len(), 2, "the cards stay");
+}
+
+#[test]
+fn a_viewer_changes_the_markup_display_and_everyone_gets_the_marks_back() {
+    let mut session = two_authors();
+    for (display, shown) in [
+        (MarkupDisplay::None, " world!"),
+        (MarkupDisplay::All, "Hello world!"),
+    ] {
+        run(&mut session, EditorCommand::SetMarkupDisplay(display));
+        assert_eq!(text(&session), shown);
+    }
+    // Viewing changes nothing, and the display is no change.
+    session.set_editing_access(EditingAccess::View);
+    run(
+        &mut session,
+        EditorCommand::SetMarkupDisplay(MarkupDisplay::Simple),
+    );
+    assert_eq!(text(&session), " world!");
+}
+
+#[test]
+fn accept_all_and_reject_all_take_the_changes_of_one_author_or_of_everyone() {
+    let mut session = two_authors();
+    run(
+        &mut session,
+        EditorCommand::AcceptAllChanges(Some("Bo".to_owned())),
+    );
+    assert_eq!(
+        changes(&session),
+        [(
+            TrackedChangeKind::Deletion,
+            PERSON.to_owned(),
+            "Hello".to_owned()
+        )]
+    );
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(session.tracked_changes().len(), 2, "one undo takes it back");
+    run(&mut session, EditorCommand::RejectAllChanges(None));
+    assert_eq!(session.tracked_changes(), Vec::<TrackedChange>::new());
+    assert_eq!(text(&session), "Hello world");
+}
+
+#[test]
+fn a_commenter_rejects_all_of_their_own_changes_alone() {
+    let mut session = two_authors();
+    session.set_editing_access(EditingAccess::Comment);
+    for refused in [
+        EditorCommand::AcceptAllChanges(None),
+        EditorCommand::AcceptAllChanges(Some(PERSON.to_owned())),
+        EditorCommand::RejectAllChanges(None),
+        EditorCommand::RejectAllChanges(Some("Bo".to_owned())),
+    ] {
+        assert_eq!(session.dispatch(refused), Err(EditRefusal::NotAllowed));
+    }
+    run(
+        &mut session,
+        EditorCommand::RejectAllChanges(Some(PERSON.to_owned())),
+    );
+    assert_eq!(text(&session), "Hello world!");
+    assert_eq!(session.tracked_changes().len(), 1);
+}
+
+#[test]
+fn a_reply_to_a_change_is_a_comment_on_its_text() {
+    let mut session = two_authors();
+    let change = session.tracked_changes()[0].shown;
+    let reply = |text: &str| EditorCommand::ReplyToChange {
+        change,
+        text: text.to_owned(),
+        date: None,
+    };
+    run(
+        &mut session,
+        EditorCommand::SetMarkupDisplay(MarkupDisplay::None),
+    );
+    run(&mut session, reply("Keep the greeting?"));
+    let threads = session.comment_threads();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].comment.author, PERSON);
+    let shown = threads[0].shown.unwrap();
+    assert_eq!((shown.start.offset, shown.end.offset), (0, 5));
+    assert_eq!(session.tracked_changes().len(), 2, "the change waits");
+    session.set_editing_access(EditingAccess::View);
+    assert!(session.dispatch(reply("No")).is_err());
 }

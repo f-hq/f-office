@@ -45,7 +45,7 @@ pub enum Command {
 
 /// The families of commands that differ only in a value, such as the alignments; a page hides a
 /// whole family, its menu items and its toolbar control, by the family's name.
-pub const FAMILIES: [&str; 19] = [
+pub const FAMILIES: [&str; 20] = [
     "zoom",
     "theme",
     "unit",
@@ -65,6 +65,7 @@ pub const FAMILIES: [&str; 19] = [
     "borderWidth",
     "borderColor",
     "mode",
+    "markup",
 ];
 
 /// The family of a command that differs from others only in a value, such as `align` for every
@@ -76,6 +77,7 @@ pub fn family(command: &Command) -> Option<&'static str> {
     };
     Some(match command {
         E::SetZoom(_) => "zoom",
+        E::SetMarkupDisplay(_) => "markup",
         E::SetTheme(_) => "theme",
         E::SetMeasurementUnit(_) => "unit",
         E::ApplyStyle(_) => "style",

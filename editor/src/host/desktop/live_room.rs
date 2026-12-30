@@ -162,6 +162,8 @@ pub(super) struct Peer {
     pub(super) role: Role,
     /// Whether the session is a person's or an agent's.
     pub(super) kind: ActorKind,
+    /// The name of the person for whom an agent works.
+    pub(super) on_behalf_of: Option<String>,
     /// The version whose text the positions are offsets of, none with no position.
     pub(super) file_seq: Option<u64>,
     /// The session's selection, none for a session that shows no caret.
@@ -210,6 +212,7 @@ struct WirePeer {
     role: String,
     #[serde(default)]
     is_agent: bool,
+    on_behalf_of: Option<String>,
     #[serde(default)]
     inactive_ms: f64,
 }
@@ -238,6 +241,7 @@ fn peer_of(value: Value) -> Result<Peer, String> {
         } else {
             ActorKind::Person
         },
+        on_behalf_of: wire.on_behalf_of,
         file_seq: wire.file_seq,
         selection: wire.selection.map(|selection| SharedSelection {
             anchor: selection.anchor,
@@ -618,6 +622,7 @@ impl RoomPeople {
                     color_rgb: peer.color_rgb,
                     role: peer.role,
                     kind: peer.kind,
+                    on_behalf_of: peer.on_behalf_of.clone(),
                     selection: peer.selection.clone().filter(|_| located),
                     view_top: peer.view_top.filter(|_| located),
                     view_top_cursor: peer.view_top_cursor.clone().filter(|_| located),

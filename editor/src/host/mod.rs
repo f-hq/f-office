@@ -91,6 +91,13 @@ pub trait AppHost: DocHost + 'static {
         None
     }
 
+    /// Whether [`Self::revision_author`] is the name of an account that is signed in, and not one
+    /// that the machine or the page gives.
+    fn author_signed_in(&self, cx: &App) -> bool {
+        let _ = cx;
+        false
+    }
+
     /// Carries out `action` in the app itself, such as a file dialog of the desktop, and says
     /// whether it did; an action that it leaves goes to [`DocHost::send_action`].
     fn carry_out(
@@ -1088,6 +1095,9 @@ fn view_setting_commands(
     commands.push(EditorCommand::SetZoom(settings.zoom));
     commands.push(EditorCommand::SetTheme(settings.theme));
     commands.push(EditorCommand::SetMeasurementUnit(settings.unit));
+    if settings.markup_display != fresh.markup_display {
+        commands.push(EditorCommand::SetMarkupDisplay(settings.markup_display));
+    }
     if replacement == Replacement::NewVersion {
         commands.push(EditorCommand::SetReviewPanel(settings.review_panel));
         commands.extend(settings.active_dialog.and_then(reopen_command));
@@ -1282,6 +1292,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             following: view.presences().following().map(SharedString::from),
             access: session.editing_access(),
             review: view.review_items(),
+            author_signed_in: self.host.author_signed_in(cx) || view.doc().in_room(),
             file: self.file,
             format,
         }

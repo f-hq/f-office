@@ -25,8 +25,8 @@ use f_office_editor::chrome::{ChromeConfig, ChromeTarget as _, EditorShell, bind
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditingMode, EditorCommand,
-    HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MeasurementUnit,
-    NumberingChoice, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
+    HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MarkupDisplay,
+    MeasurementUnit, NumberingChoice, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
@@ -220,6 +220,12 @@ fn prepare_for_command_on_view(
     // Every row starts in Editing, which a row of the mode menu may have left: the new document
     // of each row keeps the view's settings, the mode too.
     dispatch(E::SetEditingMode(EditingMode::Editing), cx);
+    // The same goes for the markup display, which starts as All Markup.
+    let markup = match command {
+        Command::Editor(E::SetMarkupDisplay(MarkupDisplay::All)) => MarkupDisplay::None,
+        _ => MarkupDisplay::All,
+    };
+    dispatch(E::SetMarkupDisplay(markup), cx);
     match command {
         Command::Paste(_) => {
             cx.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));

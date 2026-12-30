@@ -10,7 +10,9 @@ use std::sync::Arc;
 use f_office::transaction::{
     Commit, DocumentProtection, Edit, EditRange, HistoryMode, SourceDocument,
 };
-use f_office::{BlankDocument, Limits, Options, PreparedDocument, WriteError, blank_document};
+use f_office::{
+    BlankDocument, Limits, MarkupMode, Options, PreparedDocument, WriteError, blank_document,
+};
 
 use super::ranges::{Ends, TrackedRanges};
 use super::session::OpenError;
@@ -315,6 +317,18 @@ impl<H: SourceHost> DocumentEditor<H> {
                 None => commit.clone(),
             });
         }
+        Ok(commit)
+    }
+
+    /// Shows the document in the markup mode `mode`, and moves the tracked ranges and the
+    /// selection with its text. The document stays as it is, and its revision too.
+    pub(super) fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditRefusal> {
+        let commit = self.host.set_markup_mode(mode).map_err(Into::into)?;
+        self.ranges.follow(&commit, self.host.source());
+        self.selection = Selection::new(
+            commit.positions.map(self.selection.anchor),
+            commit.positions.map(self.selection.focus),
+        );
         Ok(commit)
     }
 

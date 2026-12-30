@@ -278,6 +278,7 @@ export function presenceFields(presence: DocsEditorPresence): Record<string, unk
   if (presence.email !== undefined) fields["email"] = presence.email;
   if (presence.avatarUrl !== undefined) fields["avatarUrl"] = presence.avatarUrl;
   if (presence.isAgent !== undefined) fields["isAgent"] = presence.isAgent;
+  if (presence.onBehalfOf !== undefined) fields["onBehalfOf"] = presence.onBehalfOf;
   if (presence.selection !== undefined) {
     fields["selection"] =
       presence.selection === null

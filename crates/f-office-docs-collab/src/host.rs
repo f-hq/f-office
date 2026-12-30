@@ -4,6 +4,7 @@
 //! copy's own edits through the shared document, so that an undo never takes back what another
 //! person wrote.
 
+use f_office::MarkupMode;
 use f_office::transaction::{
     Affinity, Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument,
 };
@@ -438,6 +439,14 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     /// edit of the person is refused ([`CollabError::TrackedChanges`]).
     fn set_own_tracking(&mut self, on: bool) {
         self.tracking = on;
+    }
+
+    /// Shows the document in the markup mode `mode` for this copy alone: the shared document
+    /// holds no markup mode.
+    fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, CollabError> {
+        self.host
+            .set_markup_mode(mode)
+            .map_err(|failure| CollabError::Engine(failure.into()))
     }
 
     fn can_undo(&self) -> bool {

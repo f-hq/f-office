@@ -23,13 +23,15 @@ use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
 use f_office_editor::contract::{
-    Affinity, BuiltInStyle, DocHost, EditPosition, EditingMode, EditorCommand, EditorSession,
-    HostAction, HostCapabilities, LineSpacing, Rect, Selection, SyncStatus, ThemeMode, UiDialog,
+    Affinity, BuiltInStyle, DocHost, EditPosition, EditRange, EditingMode, EditorCommand,
+    EditorSession, HostAction, HostCapabilities, LineSpacing, MarkupDisplay, Rect, Selection,
+    SyncStatus, ThemeMode, UiDialog,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
     AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
 };
+use f_office_editor::presence::{ActorKind, Presence, Role};
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
@@ -143,6 +145,10 @@ impl AppHost for SheetHost {
 
     fn revision_author(&self, _: &App) -> Option<String> {
         Some(PERSON.to_owned())
+    }
+
+    fn author_signed_in(&self, _: &App) -> bool {
+        true
     }
 }
 
@@ -433,7 +439,178 @@ fn states() -> Vec<AppState> {
                 "the text keeps its marks, and the page is centered".to_owned()
             },
         },
+        AppState {
+            name: "review-authors",
+            shows: "A file from Word, an agent of the room and the person: their colors and marks",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: review_of_three,
+        },
+        AppState {
+            name: "review-authors-dark",
+            shows: "Dark: a file from Word, an agent of the room and the person",
+            width: 1280.0,
+            theme: ThemeMode::Dark,
+            embedded: false,
+            act: review_of_three,
+        },
+        AppState {
+            name: "review-simple-markup",
+            shows: "Simple Markup: the final text with a bar beside each changed line",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| final_text(cx, app, MarkupDisplay::Simple),
+        },
+        AppState {
+            name: "review-no-markup",
+            shows: "No Markup: the final text alone, and the cards still wait",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| final_text(cx, app, MarkupDisplay::None),
+        },
+        AppState {
+            name: "review-reply",
+            shows: "A suggestion's card with a reply, open for another one",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                review_of_three(cx, app);
+                let changes = &state(cx, app).review.changes;
+                // The Replace card holds the file's deletion and its insertion.
+                let (deleted, inserted) = (changes[2].shown, changes[3].shown);
+                let change = EditRange::new(deleted.start, inserted.end);
+                let reply = EditorCommand::ReplyToChange {
+                    change,
+                    text: "Weekly is fine for the small team.".to_owned(),
+                    date: Some("2026-12-29T11:12:13Z".to_owned()),
+                };
+                run(cx, app, reply);
+                click(cx, app.handle, 1130.0, 612.0);
+                let selected = state(cx, app).find_seed;
+                assert_eq!(selected.as_deref(), Some("weekmonth"), "the card opened");
+                "the reply is on the card of the suggestion, with a field for more".to_owned()
+            },
+        },
+        AppState {
+            name: "review-one-author",
+            shows: "The cards of one author alone, whom Accept all and Reject all take",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                review_of_three(cx, app);
+                cx.update_window(app.handle, |_, _, cx| {
+                    app.shell.update(cx, |shell, cx| {
+                        shell.show_author(Some(WRITER.to_owned()), cx);
+                    });
+                })
+                .expect("the window is open");
+                "the head names the author, and the others' cards are away".to_owned()
+            },
+        },
+        AppState {
+            name: "review-all-accepted",
+            shows: "After Accept all: no change and no card is left, the comment is resolved",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                review_of_three(cx, app);
+                run(cx, app, EditorCommand::AcceptAllChanges(None));
+                let comment = state(cx, app).review.threads[0].comment.id.clone();
+                let resolve = EditorCommand::ResolveComment {
+                    comment,
+                    resolved: true,
+                };
+                run(cx, app, resolve);
+                let shown = state(cx, app);
+                assert!(shown.review.changes.is_empty());
+                assert!(!shown.review.shows_panel(shown.view.review_panel));
+                "the panel closed with the last open card".to_owned()
+            },
+        },
     ]
+}
+
+/// The writer of the file that the scenes of the review open.
+const WRITER: &str = "Grace Hopper";
+
+/// The agent of the room in the scenes of the review.
+const AGENT: &str = "Claude";
+
+/// Opens the file of [`open_reviewed_file`] with an agent in the room, and lets the agent and the
+/// person suggest a word each.
+fn review_of_three(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    open_reviewed_file(cx, app);
+    let agent = Presence {
+        session_id: "s1".to_owned(),
+        actor_id: "a1".to_owned(),
+        display_name: AGENT.to_owned(),
+        email: None,
+        avatar_url: None,
+        color_rgb: 0x0088_1798,
+        role: Role::Editor,
+        kind: ActorKind::Agent,
+        on_behalf_of: Some(PERSON.to_owned()),
+        selection: None,
+        view_top: None,
+        view_top_cursor: None,
+        inactive_ms: 0.0,
+    };
+    let suggesting = EditorCommand::SetEditingMode(EditingMode::Suggesting);
+    run(cx, app, suggesting);
+    // Both words stand before the file's own suggestion.
+    for (author, before, word) in [
+        (AGENT, "owner", "accountable "),
+        (PERSON, "sets", "clearly "),
+    ] {
+        cx.update_window(app.handle, |_, _, cx| {
+            app.view.update(cx, |view, cx| {
+                view.set_remote_presences(vec![agent.clone()], false, cx);
+                view.set_revision_author(Some(author.to_owned()), cx);
+                let paragraph = view.session().source().paragraphs()[1];
+                let text = PARAGRAPHS[1].find(before).expect("the text is there");
+                let at = EditPosition::new(paragraph, text, Affinity::After);
+                for command in [
+                    EditorCommand::SetSelection(Selection::new(at, at)),
+                    typed(word),
+                ] {
+                    view.dispatch(command, cx).expect("the command runs");
+                }
+            });
+        })
+        .expect("the window is open");
+    }
+    run(cx, app, EditorCommand::SetEditingMode(EditingMode::Editing));
+    let review = state(cx, app).review;
+    assert_eq!(review.changes.len(), 4, "{:?}", review.changes);
+    assert_eq!(review.authors.len(), 3, "{:?}", review.authors);
+    let colors: Vec<u32> = [WRITER, AGENT, PERSON]
+        .map(|author| review.color(author).expect("the pages color the author"))
+        .to_vec();
+    assert!(colors[0] != colors[1] && colors[1] != colors[2]);
+    assert!(review.file_authors.contains(WRITER));
+    assert!(!review.file_authors.contains(PERSON));
+    "three authors in three colors, each with the mark of its origin".to_owned()
+}
+
+/// Shows the final text of the file of [`review_of_three`] in `display`.
+fn final_text(cx: &mut HeadlessAppContext, app: &OpenApp, display: MarkupDisplay) -> String {
+    review_of_three(cx, app);
+    run(cx, app, EditorCommand::SetMarkupDisplay(display));
+    let shown = state(cx, app);
+    assert_eq!(shown.view.markup_display, display);
+    assert_eq!(shown.review.changes.len(), 4, "the cards stay");
+    let text = cx.read_entity(&app.view, |view, _| {
+        view.session().source().plain_text(None)
+    });
+    assert!(text.contains("reads the plan every month."), "{text}");
+    assert!(!text.contains("week"), "{text}");
+    "the text reads as if every change were accepted".to_owned()
 }
 
 /// The person who comments and suggests in the scenes of the review.
@@ -482,7 +659,7 @@ fn comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
 /// as the hosts do.
 fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
     let mut writer = EditorSession::from_docx_bytes(&document()).expect("the file opens");
-    writer.set_revision_author(Some("Grace Hopper".to_owned()));
+    writer.set_revision_author(Some(WRITER.to_owned()));
     let paragraph = writer.source().paragraphs()[1];
     let select = |writer: &mut EditorSession, text: &str| {
         let start = PARAGRAPHS[1].find(text).expect("the text is there");

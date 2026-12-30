@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use f_office::transaction::{ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument};
 use f_office::{
-    ArtPictures, EditFailure, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate,
+    ArtPictures, EditFailure, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate, MarkupMode,
 };
 
 use super::SourceHost;
@@ -157,5 +157,13 @@ impl SourceHost for LayoutHost {
 
     fn set_own_tracking(&mut self, on: bool) {
         self.engine.set_own_tracking(on);
+    }
+
+    fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditFailure> {
+        let (commit, update) = self
+            .engine
+            .set_markup_mode(mode, (&self.fonts, &self.art))?;
+        self.keep_commit(&commit, update);
+        Ok(commit)
     }
 }

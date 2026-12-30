@@ -158,6 +158,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         EditorCommand::SetColumns(columns) => Some(state.page_setup.columns == *columns),
         EditorCommand::TogglePaintFormat => Some(view.paint_format_active),
         EditorCommand::SetEditingMode(mode) => Some(view.editing_mode == *mode),
+        EditorCommand::SetMarkupDisplay(markup) => Some(view.markup_display == *markup),
         EditorCommand::ToggleReviewPanel => Some(state.review.shows_panel(view.review_panel)),
         EditorCommand::SetBorderPenStyle(style) => Some(view.border_pen.style == *style),
         EditorCommand::SetBorderPenWidth(width) => {

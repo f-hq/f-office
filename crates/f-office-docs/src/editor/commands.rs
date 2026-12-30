@@ -5,7 +5,7 @@ use f_office::transaction::{
     TabStopKind,
 };
 use f_office::{
-    Alignment, BorderLine, BorderStyle, HighlightColor, Length, LineSpacing, LineStyle,
+    Alignment, BorderLine, BorderStyle, HighlightColor, Length, LineSpacing, LineStyle, MarkupMode,
 };
 
 use super::Selection;
@@ -190,6 +190,35 @@ pub enum ReviewPanelMode {
     Hidden,
 }
 
+/// How the pages show the document's tracked changes (**Markup display**), as Word's Display for
+/// Review.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MarkupDisplay {
+    /// Every change in the text, a deleted text too, in the color of its author.
+    #[default]
+    All,
+    /// The text with every change accepted, and a bar beside each line that holds one.
+    Simple,
+    /// The text with every change accepted.
+    None,
+}
+
+impl MarkupDisplay {
+    /// Every display, in the order of Word's list.
+    pub const ALL: [Self; 3] = [Self::Simple, Self::All, Self::None];
+
+    /// The markup mode in which the pages show the document.
+    #[must_use]
+    pub const fn mode(self) -> MarkupMode {
+        match self {
+            Self::All => MarkupMode::InlineMarkup,
+            Self::Simple => MarkupMode::SimpleMarkup,
+            Self::None => MarkupMode::NoMarkup,
+        }
+    }
+}
+
 impl ReviewPanelMode {
     /// Whether the panel shows for a document that `has_open` items: a comment thread that is
     /// not resolved, or a tracked change.
@@ -328,6 +357,8 @@ pub struct EditorViewState {
     pub editing_mode: EditingMode,
     /// When the review panel shows.
     pub review_panel: ReviewPanelMode,
+    /// How the pages show the tracked changes.
+    pub markup_display: MarkupDisplay,
 }
 
 impl Default for EditorViewState {
@@ -345,6 +376,7 @@ impl Default for EditorViewState {
             border_pen: BorderPen::default(),
             editing_mode: EditingMode::default(),
             review_panel: ReviewPanelMode::default(),
+            markup_display: MarkupDisplay::default(),
         }
     }
 }
@@ -725,10 +757,28 @@ pub enum EditorCommand {
     /// Switch the editing mode, as the person's [`EditingAccess`] allows: Suggesting turns on
     /// the tracking of the person's own edits, under their name.
     SetEditingMode(EditingMode),
-    /// Accept the tracked changes that the range meets.
+    /// Show the document's tracked changes as the display says, for this person alone; the
+    /// document keeps them.
+    SetMarkupDisplay(MarkupDisplay),
+    /// Accept the tracked changes that the range of the text with every change shown meets
+    /// (`TrackedChange::shown`).
     AcceptChange(EditRange),
-    /// Reject the tracked changes that the range meets.
+    /// Reject the tracked changes that the range of the text with every change shown meets
+    /// (`TrackedChange::shown`).
     RejectChange(EditRange),
+    /// Accept every tracked change of the document, or every one of the author with this name.
+    AcceptAllChanges(Option<String>),
+    /// Reject every tracked change of the document, or every one of the author with this name.
+    RejectAllChanges(Option<String>),
+    /// Add a comment of the person on a tracked change, as a reply to it.
+    ReplyToChange {
+        /// The change's text, in the text with every change shown (`TrackedChange::shown`).
+        change: EditRange,
+        /// The reply's text.
+        text: String,
+        /// The reply's date, as `w:date` holds it, from the host's clock.
+        date: Option<String>,
+    },
     /// Add a comment of the person on the selection, or on the word at the caret.
     AddComment {
         /// The comment's text.
@@ -875,7 +925,8 @@ command_kinds! {
     TogglePagination, ToggleBulletedList, ToggleNumberedList, ApplyBullets, ApplyNumbering,
     AddTabStop, MoveTabStop, RemoveTabStop, InsertOrEditLink, ApplyLink, RemoveLink, CopyLink,
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
-    ReplaceAll, CloseFind, SetEditingMode, AcceptChange, RejectChange, AddComment,
+    ReplaceAll, CloseFind, SetEditingMode, SetMarkupDisplay, AcceptChange, RejectChange,
+    AcceptAllChanges, RejectAllChanges, ReplyToChange, AddComment,
     ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
     ToggleWordCountPill, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,

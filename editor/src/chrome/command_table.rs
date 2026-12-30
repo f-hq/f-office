@@ -27,8 +27,8 @@ use super::palette::STANDARD_COLORS;
 use super::{dialogs, find_bar, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    Alignment, BuiltInStyle, EditingMode, EditorCommand, HostAction, TableEdit, ThemeMode,
-    ZoomLevel,
+    Alignment, BuiltInStyle, EditingMode, EditorCommand, HostAction, MarkupDisplay, TableEdit,
+    ThemeMode, ZoomLevel,
 };
 use crate::host::message::kind_name;
 use crate::i18n::{MessageKey, t};
@@ -239,6 +239,7 @@ pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
         "Line weight" => Some(MessageKey::EditorMenuLineWeight),
         "Border color" => Some(MessageKey::EditorMenuBorderColor),
         "Mode" => Some(MessageKey::EditorMenuMode),
+        "Markup mode" => Some(MessageKey::ViewerMarkupLabel),
         _ => None,
     };
     match key {
@@ -359,6 +360,7 @@ pub fn localized_command_label(
             E::SaveNow => t(cx, MessageKey::CommonSave),
             E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
             E::SetEditingMode(mode) => mode_label_for(*mode, cx),
+            E::SetMarkupDisplay(markup) => markup_label_for(*markup, cx),
             E::OpenCommentDraft => t(cx, MessageKey::EditorCmdComment),
             E::ToggleReviewPanel => t(cx, MessageKey::EditorCmdReviewPanel),
             _ => canonical.clone(),
@@ -405,6 +407,35 @@ pub const EDITING_MODES: [EditingMode; 3] = [
     EditingMode::Suggesting,
     EditingMode::Viewing,
 ];
+
+/// The markup displays of View > Markup mode and the review panel's list, in their order.
+pub const MARKUP_DISPLAYS: [MarkupDisplay; 3] = [
+    MarkupDisplay::All,
+    MarkupDisplay::Simple,
+    MarkupDisplay::None,
+];
+
+/// The name of a markup display for a page that embeds the editor, and its English label.
+fn markup_name(markup: MarkupDisplay) -> (&'static str, &'static str) {
+    match markup {
+        MarkupDisplay::Simple => ("simple", "Simple Markup"),
+        MarkupDisplay::None => ("none", "No Markup"),
+        _ => ("all", "All Markup"),
+    }
+}
+
+/// The localized name of a markup display.
+#[must_use]
+pub fn markup_label_for(markup: MarkupDisplay, cx: &App) -> SharedString {
+    t(
+        cx,
+        match markup {
+            MarkupDisplay::Simple => MessageKey::ViewerMarkupSimple,
+            MarkupDisplay::None => MessageKey::ViewerMarkupNo,
+            _ => MessageKey::ViewerMarkupAll,
+        },
+    )
+}
 
 /// The name of an editing mode for a page that embeds the editor, such as `suggesting`.
 pub fn mode_name(mode: EditingMode) -> &'static str {
@@ -718,6 +749,16 @@ fn build_rows() -> Vec<CommandRow> {
             E::SetEditingMode(mode),
             mode_label(mode),
             mode_key(mode),
+        );
+    }
+    r.at(View, &["Markup mode"], 0, 0);
+    for markup in MARKUP_DISPLAYS {
+        let (name, label) = markup_name(markup);
+        r.editor(
+            format!("markup:{name}"),
+            E::SetMarkupDisplay(markup),
+            label,
+            &[],
         );
     }
     r.at(View, &[], 0, 0);

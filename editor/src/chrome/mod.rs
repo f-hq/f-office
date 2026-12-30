@@ -50,7 +50,7 @@ pub use account_popover::{
     MAX_SIGN_IN_CODE_LEN, pasted_code,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -65,9 +65,10 @@ use gpui_component::{
 
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, CommentThread, EditRefusal, EditingAccess, EditorCommand, EditorSession,
-    EditorViewState, HostAction, HostCapabilities, PageSetup, ReviewPanelMode, Selection,
-    SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog, WordCount,
+    CommandOutcome, CommentThread, EditRange, EditRefusal, EditingAccess, EditorCommand,
+    EditorSession, EditorViewState, HostAction, HostCapabilities, PageSetup, ReviewPanelMode,
+    Selection, SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog,
+    WordCount,
 };
 use crate::presence::Avatar;
 use crate::theme::{self, ChromeTheme};
@@ -484,6 +485,8 @@ pub struct ChromeState {
     pub access: EditingAccess,
     /// The comment threads and the tracked changes that the review panel shows.
     pub review: Rc<ReviewItems>,
+    /// Whether [`ReviewItems::author`] is the name of a signed-in account.
+    pub author_signed_in: bool,
 }
 
 /// What the review panel shows of the current version: its comment threads and its tracked
@@ -498,6 +501,12 @@ pub struct ReviewItems {
     pub author: Option<String>,
     /// The cards of the threads and the changes, in reading order.
     pub entries: Vec<ReviewEntry>,
+    /// The authors of the cards, each once, in reading order.
+    pub authors: Vec<String>,
+    /// The color of each author's changes on the pages, as `0xRRGGBB`.
+    pub colors: Vec<(String, u32)>,
+    /// The authors whom the file held when it opened.
+    pub file_authors: BTreeSet<String>,
 }
 
 impl ReviewItems {
@@ -523,12 +532,82 @@ impl ReviewItems {
         let threads = session.comment_threads();
         let changes = session.tracked_changes();
         let entries = review_entries(&threads, &changes, |one, other| source.order(one, other));
-        ReviewItems {
+        let mut items = ReviewItems {
             threads,
             changes,
             author: source.revision_author().map(str::to_owned),
             entries,
+            ..ReviewItems::default()
+        };
+        items.authors = items.list_authors();
+        items
+    }
+
+    /// The authors of the cards, each once, in reading order.
+    fn list_authors(&self) -> Vec<String> {
+        let mut authors: Vec<String> = Vec::new();
+        for entry in &self.entries {
+            for author in self.authors_of(entry) {
+                if !authors.iter().any(|known| known == author) {
+                    authors.push(author.to_owned());
+                }
+            }
         }
+        authors
+    }
+
+    /// The authors of the card `entry`: that of its change, and those of its comments.
+    fn authors_of<'a>(&'a self, entry: &'a ReviewEntry) -> impl Iterator<Item = &'a str> {
+        let (change, threads) = match entry {
+            ReviewEntry::Thread(thread) => (None, std::slice::from_ref(thread)),
+            ReviewEntry::Change {
+                change, replies, ..
+            } => (self.changes.get(*change), replies.as_slice()),
+        };
+        let comments = threads
+            .iter()
+            .filter_map(|thread| self.threads.get(*thread))
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies))
+            .map(|comment| comment.author.as_str());
+        change
+            .map(|change| change.author.as_str())
+            .into_iter()
+            .chain(comments)
+    }
+
+    /// Whether `author` wrote a part of the card `entry`.
+    pub fn is_by(&self, entry: &ReviewEntry, author: &str) -> bool {
+        self.authors_of(entry).any(|name| name == author)
+    }
+
+    /// The color of `author`'s changes on the pages, as `0xRRGGBB`.
+    pub fn color(&self, author: &str) -> Option<u32> {
+        self.colors
+            .iter()
+            .find(|(name, _)| name == author)
+            .map(|(_, color)| *color)
+    }
+
+    /// The ID of the first comment that answers the change of the text `shown`, in the text that
+    /// shows every change.
+    pub fn reply_on(&self, shown: EditRange) -> Option<String> {
+        self.entries.iter().find_map(|entry| {
+            let ReviewEntry::Change {
+                change,
+                with,
+                replies,
+            } = entry
+            else {
+                return None;
+            };
+            let change = self.changes.get(*change)?;
+            let with = with.and_then(|with| self.changes.get(with));
+            if review_panel::whole_change(change, with) != shown {
+                return None;
+            }
+            let thread = self.threads.get(*replies.first()?)?;
+            Some(thread.comment.id.clone())
+        })
     }
 }
 
@@ -994,6 +1073,7 @@ fn runs_from_a_field(command: &Command) -> bool {
                 | EditorCommand::ToggleFormattingMarks
                 | EditorCommand::ToggleCompactChrome
                 | EditorCommand::ToggleReviewPanel
+                | EditorCommand::SetMarkupDisplay(_)
                 | EditorCommand::SetZoom(_)
                 | EditorCommand::ZoomIn
                 | EditorCommand::ZoomOut
@@ -1893,5 +1973,6 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         following: None,
         access: EditingAccess::Edit,
         review: Rc::default(),
+        author_signed_in: false,
     }
 }

@@ -3,6 +3,7 @@
 //! the document has one writer. The source document is its own owner in the session's tests; in
 //! an editor, the layout engine is, so that each transaction is laid out as it commits.
 
+use f_office::MarkupMode;
 use f_office::transaction::{Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument};
 
 use super::EditRefusal;
@@ -79,6 +80,15 @@ pub trait SourceHost {
     /// ([`SourceDocument::set_own_tracking`]).
     fn set_own_tracking(&mut self, on: bool);
 
+    /// Reads the text of the document in the markup mode `mode` from now on, and shows it so
+    /// ([`SourceDocument::set_markup_mode`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns the host's failure when it cannot show the document in `mode`, and then keeps
+    /// the mode before.
+    fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, Self::Failure>;
+
     /// Whether a transaction is left to undo: in the source's history, unless the host keeps
     /// the history of its own.
     fn can_undo(&self) -> bool {
@@ -130,6 +140,10 @@ impl SourceHost for SourceDocument {
 
     fn set_own_tracking(&mut self, on: bool) {
         Self::set_own_tracking(self, on);
+    }
+
+    fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, Refusal> {
+        Ok(Self::set_markup_mode(self, mode))
     }
 }
 

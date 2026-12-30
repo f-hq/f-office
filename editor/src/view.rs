@@ -20,8 +20,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use f_office_docs::TextRange;
-use f_office_docx::TextStory;
 use f_office_docx::transaction::VersionId;
+use f_office_docx::{MarkupMode, TextStory};
 use f_office_fonts::FontDb;
 use f_office_raster::RasterResponse;
 use gpui::{
@@ -44,7 +44,7 @@ use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
-    EditorSession, HostAction, Selection, SelectionFormat, ZoomLevel,
+    EditorSession, HostAction, MarkupDisplay, Selection, SelectionFormat, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
@@ -191,8 +191,8 @@ pub struct EditorView {
 /// The review's items of one version of one document. Each document counts its versions from the
 /// same number, so the version alone names none.
 struct ReadReview {
-    /// The document epoch and the source's version that the items are of.
-    version: (u64, VersionId),
+    /// The document epoch, the source's version and the markup mode that the items are of.
+    version: (u64, VersionId, MarkupMode),
     items: Rc<ReviewItems>,
 }
 
@@ -534,12 +534,17 @@ impl EditorView {
     }
 
     /// The comment threads and the tracked changes of the session's current version, with the
-    /// person's name: the list read last while the document, its version and the name stay, or
+    /// person's name, the colors of the authors on the pages and the authors of the opened file:
+    /// the list read last while the document, its version, its markup and the name stay, or
     /// else a new one. The review panel and the marks of the comments' text share it.
     pub fn review_items(&self) -> Rc<ReviewItems> {
         let session = self.doc.session();
         let source = session.source();
-        let version = (self.viewport.document_epoch(), source.version());
+        let version = (
+            self.viewport.document_epoch(),
+            source.version(),
+            source.markup(),
+        );
         let author = source.revision_author();
         let mut cache = self.review.borrow_mut();
         if let Some(read) = cache.as_ref()
@@ -548,7 +553,15 @@ impl EditorView {
         {
             return Rc::clone(&read.items);
         }
-        let items = Rc::new(ReviewItems::of(session));
+        let colors = session.host().engine().author_colors();
+        let items = Rc::new(ReviewItems {
+            colors: colors
+                .into_iter()
+                .map(|(name, [red, green, blue])| (name, u32::from_be_bytes([0, red, green, blue])))
+                .collect(),
+            file_authors: self.doc.file_authors().clone(),
+            ..ReviewItems::of(session)
+        });
         *cache = Some(ReadReview {
             version,
             items: Rc::clone(&items),
@@ -568,8 +581,12 @@ impl EditorView {
 
     /// The text of the open comments on the pages near the viewport, each in its author's fill.
     /// The view marks it over the pages, whose layout draws none, so that every way of laying
-    /// out a page shows it: the steps of an open, an edit's reflow and a whole layout.
+    /// out a page shows it: the steps of an open, an edit's reflow and a whole layout. Simple
+    /// Markup and No Markup mark no comment, as in Word.
     fn comment_ranges(&self) -> Vec<(TextRange, MarkKind)> {
+        if self.doc.session().view_state().markup_display != MarkupDisplay::All {
+            return Vec::new();
+        }
         let Some(shown) = self.near_paragraphs() else {
             return Vec::new();
         };

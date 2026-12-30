@@ -709,7 +709,7 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
 
 /// Whether `cmd` changes no document, so that it runs in Viewing too: a save, a change of the
 /// selection, a copy, a step of Find, the end of Format Painter, the end of a composition that
-/// leaves its text out, and the switch of the editing mode.
+/// leaves its text out, and the switches of the editing mode and of the markup display.
 const fn reads_only(cmd: &EditorCommand) -> bool {
     matches!(
         cmd,
@@ -726,5 +726,6 @@ const fn reads_only(cmd: &EditorCommand) -> bool {
             | EditorCommand::CloseFind
             | EditorCommand::ImeCancel
             | EditorCommand::SetEditingMode(_)
+            | EditorCommand::SetMarkupDisplay(_)
     )
 }

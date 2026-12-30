@@ -576,6 +576,10 @@ impl SourceHost for Refusing {
     fn set_own_tracking(&mut self, on: bool) {
         SourceHost::set_own_tracking(&mut self.source, on);
     }
+
+    fn set_markup_mode(&mut self, mode: f_office::MarkupMode) -> Result<Commit, Self::Failure> {
+        SourceHost::set_markup_mode(&mut self.source, mode)
+    }
 }
 
 /// The copy of actor `actor` of the shared document of the snapshot `snapshot`, as [`join`]

@@ -11,7 +11,7 @@
 
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -259,6 +259,8 @@ pub struct DocSession {
     /// Why the engine could not lay out the last transaction of a command, which the session
     /// then refused, until a later transaction is laid out.
     layout_error: Option<String>,
+    /// The authors of the tracked changes and the comments that the opened file held.
+    file_authors: BTreeSet<String>,
     /// The body's story text of the last layout, as the session maps by it.
     body_text: BodyText,
     /// The body's text as one string of the current version of the source, which the
@@ -351,6 +353,11 @@ impl DocSession {
         let engine =
             EditableLayoutEngine::open_bytes(bytes, options, (&fonts, &art), first_shown_page)
                 .map_err(|err| anyhow!("f-office-docx initial layout failed: {err}"))?;
+        let file_authors = engine
+            .author_colors()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         let layout = LayoutHost::new(engine, fonts, art);
         let host = match room {
             None => SessionHost::Solo(Box::new(layout)),
@@ -398,6 +405,7 @@ impl DocSession {
             outline_waits,
             has_notes,
             layout_error: None,
+            file_authors,
             body_text,
             flat,
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
@@ -751,9 +759,14 @@ impl DocSession {
     ) -> std::result::Result<CommandOutcome, EditRefusal> {
         let t0 = Instant::now();
         let before = self.source().version();
+        let markup = self.source().markup();
         let taken = self.session.dispatch(cmd);
         // A font that waited for its face through a composition goes to its text after it.
         let gave = self.session.give_waiting_fonts();
+        if self.source().markup() != markup {
+            // The same version reads as another text, which no change names.
+            self.flat = Arc::new(FlatText::of(self.session.source()));
+        }
         self.take_session_layout(before, t0);
         for refusal in [taken.as_ref().err(), gave.as_ref().err()] {
             if let Some(EditRefusal::Host(reason)) = refusal {
@@ -765,6 +778,12 @@ impl DocSession {
             self.lay_out_selection();
         }
         Ok(outcome)
+    }
+
+    /// The authors of the tracked changes and the comments that the opened file held.
+    #[must_use]
+    pub const fn file_authors(&self) -> &BTreeSet<String> {
+        &self.file_authors
     }
 
     /// Whether the document is in a live room.

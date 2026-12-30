@@ -2582,6 +2582,10 @@ impl AppHost for DesktopHost {
         account::person_name(cx).or_else(|| system_user_name().clone())
     }
 
+    fn author_signed_in(&self, cx: &App) -> bool {
+        account::person_name(cx).is_some()
+    }
+
     fn on_attached(
         &mut self,
         view: &Entity<EditorView>,
