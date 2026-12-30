@@ -2647,3 +2647,55 @@ fn nested_table_rewinds_closing_row_alignment_and_aligns_carried_vmerge() {
         }
     }
 }
+
+#[test]
+fn lines_that_a_split_row_carries_on_stay_at_the_top_of_their_merged_cell() {
+    use crate::quirks::SplitMergeAlign;
+
+    // 62 filler lines (12,400 twips) leave 560 twips on page 0, room for two lines of 240
+    // twips. Row 1 splits there: the merged cell keeps a and b on page 0 and carries c to page
+    // 1, beside the last three lines of its neighbor. Row 2 ends the merged cell on page 1,
+    // so its part there is four lines high, and c stays at its top, level with j.
+    let line = |ch: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+        )
+    };
+    let neighbor: String = ["h", "i", "j", "k", "l"].map(line).concat();
+    let cont = "<w:tcPr><w:vMerge/></w:tcPr><w:p/>";
+    let target = on_base_with(|p| p.with_variant(SplitMergeAlign::PagePart));
+    for valign in ["center", "bottom"] {
+        let merged = format!(
+            r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="{valign}"/></w:tcPr>{}{}{}"#,
+            line("a"),
+            line("b"),
+            line("c"),
+        );
+        let rows: [(&str, &[&str]); 2] = [("", &[&merged, &neighbor]), ("", &[cont, &line("y")])];
+        let body = filler(62) + &table("", &[2000, 2000], &rows);
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let (b, c, i, j, y) = (
+            find(&list, 'b'),
+            find(&list, 'c'),
+            find(&list, 'i'),
+            find(&list, 'j'),
+            find(&list, 'y'),
+        );
+        assert_eq!((b.0, i.0, c.0, j.0, y.0), (0, 0, 1, 1, 1), "{valign}");
+        assert_eq!(
+            b.2, i.2,
+            "{valign}: the merged cell fills its part on page 0"
+        );
+        assert_eq!(
+            c.2, j.2,
+            "{valign}: the carried line stays at the top of its part"
+        );
+    }
+}

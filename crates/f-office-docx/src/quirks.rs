@@ -3143,7 +3143,8 @@ pub enum SplitMergeAlign {
     /// - status: derived
     WholeCell,
     /// In the merged cell's part on the page: its rows there, from its first row's top down to
-    /// the page's last row.
+    /// the page's last row. The content that the merged cell carries on to a later page stays at
+    /// the top of its part there, also on the page where the merged cell ends.
     ///
     /// - class: undocumented
     /// - status: derived

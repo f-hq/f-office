@@ -1432,6 +1432,7 @@ impl Layout<'_> {
                     items: items.clone(),
                     align: slot.align(),
                     carried: contents.carried.get_mut(i).and_then(Option::take),
+                    carried_on: false,
                     fills: contents.fills.get(i).copied().flatten(),
                     clip: self.region_clip(slot, (row_top, inner)),
                     turned: (!slot.upright()).then_some((index, row_top.at, inner)),
@@ -1499,11 +1500,10 @@ impl Layout<'_> {
         }
     }
 
-    /// Lays out the text of each region of turned text of `regions` over the region, from the
-    /// top of the region's first row to `bottom` ([`Self::turned_content`]).
     /// Moves the content of each merged region that ends in the row whose bottom is `bottom`,
     /// with the rests `end`, for its alignment, and notes each move, which a trial of the row
-    /// takes back.
+    /// takes back. Content that a region carried on from an earlier page does not move on a
+    /// target that aligns a merged cell in its part on the page.
     fn align_closed_regions(
         &mut self,
         shape: &Shape,
@@ -1512,7 +1512,11 @@ impl Layout<'_> {
         (bottom, end, moved_on): (Length, Option<RowRests>, bool),
     ) {
         merges.aligned.clear();
-        for open in closed {
+        // On a target that aligns a merged cell in its part on the page where it starts, the
+        // content that a region carried on from an earlier page stays at the top of its part
+        // here, also when the region ends with room below it.
+        let page_part = decisions::page_part_merges(&self.context.quirks, ()).is_some();
+        for open in closed.iter().filter(|open| !(page_part && open.carried_on)) {
             let (align_bottom, drawn) = open.align_bottom.within(bottom);
             let free = bottom - align_bottom;
             let shift = align(open.align, free);
@@ -1608,6 +1612,8 @@ impl Layout<'_> {
         moves
     }
 
+    /// Lays out the text of each region of turned text of `regions` over the region, from the
+    /// top of the region's first row to `bottom` ([`Self::turned_content`]).
     fn turned_regions(&mut self, shape: &Shape, merges: &Merges, regions: &[Open], bottom: Length) {
         for open in regions {
             let Some((row, outer_top, top)) = open.turned else {

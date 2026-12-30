@@ -2603,6 +2603,8 @@ fn next_regions(
                 fills: *fills,
                 align,
                 carried: None,
+                // Its content on the next page is the rest that the row carries on there.
+                carried_on: true,
                 // The parts of a row that splits show uncut.
                 clip: None,
                 turned: None,

@@ -46,6 +46,9 @@ pub(super) struct Open {
     /// The lines of that content that go on on the next page, when the page ends inside the
     /// region.
     pub(super) carried: Option<Carried>,
+    /// Whether the content of the region on the current page is content that it carried on
+    /// from an earlier page, over a page break between its rows or in a row that split.
+    pub(super) carried_on: bool,
     /// The clip of the first cell, on a target that cuts what a cell draws, which the row
     /// that ends the region completes.
     pub(super) clip: Option<RegionClip>,
@@ -413,6 +416,7 @@ impl Layout<'_> {
                 open.bottom = here.bottom + exact;
                 open.items = start..self.items.len();
                 open.carried = rest;
+                open.carried_on = true;
                 if let Some(diag) = open.diagonal.as_mut() {
                     diag.left += dx;
                     diag.right += dx;
