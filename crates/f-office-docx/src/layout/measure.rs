@@ -4053,7 +4053,9 @@ impl Layout<'_> {
     }
 
     /// Flushes pending text and records an anchor mark for a floating drawing that waits for the
-    /// line of its anchor (leaving none when no piece precedes it on the first line).
+    /// line of its anchor (leaving none when no piece precedes it on the first line). Drawings
+    /// after a page or column break in the same paragraph are always marked so they wait for the
+    /// break segment's page or column regardless of vertical anchor origin or wrap mode.
     fn measure_floating_anchor(
         &mut self,
         drawing: &crate::floating::Floating,
@@ -4062,7 +4064,10 @@ impl Layout<'_> {
     ) {
         self.measure_pending(pending.take(), pieces);
         self.close_math_border(pieces);
-        if !pieces.is_empty() && self.marks_anchor(drawing) {
+        let after_break = pieces
+            .iter()
+            .any(|piece| matches!(piece, Piece::PageBreak | Piece::ColumnBreak));
+        if !pieces.is_empty() && (after_break || self.marks_anchor(drawing)) {
             pieces.push(Piece::Anchor(*drawings));
         }
         *drawings += 1;

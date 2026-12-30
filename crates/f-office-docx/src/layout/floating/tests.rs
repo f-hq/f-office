@@ -4641,3 +4641,210 @@ fn tabbed_line_past_narrow_left_wrap_piece_moves_right_of_float() {
     // Margin left (72 pt) + box left (18.5 pt) + box width (~78.7 pt) = ~169.2 pt.
     assert!(fx > Length::from_points(165).unwrap().units(), "fx={fx}");
 }
+
+fn collect_solid_fills(
+    page_index: usize,
+    items: &[f_office_paint::Item],
+    rgb: f_office_paint::Rgb,
+    out: &mut Vec<(usize, i64)>,
+) {
+    use f_office_paint::Item;
+    for item in items {
+        match item {
+            Item::Rect(rect) if rect.color == rgb => {
+                out.push((page_index, rect.x.units()));
+            }
+            Item::Path(path) if path.color == rgb => {
+                if let Some((x, _)) = shape_corner(std::slice::from_ref(item)) {
+                    out.push((page_index, x));
+                }
+            }
+            Item::Group(group) => collect_solid_fills(page_index, &group.items, rgb, out),
+            _ => {}
+        }
+    }
+}
+
+/// Returns `(page_index, left_x_units)` for every solid fill item matching `rgb`.
+fn solid_fill_places(pass: &crate::layout::Pass, rgb: f_office_paint::Rgb) -> Vec<(usize, i64)> {
+    let mut out = Vec::new();
+    for (page_index, page) in pass.list.pages().iter().enumerate() {
+        collect_solid_fills(page_index, page.items(), rgb, &mut out);
+    }
+    out
+}
+
+const BREAK_SECT: &str = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+const INCH_EMU: i64 = 914_400;
+
+fn colored_anchor(
+    id: u32,
+    color_hex: &str,
+    (h_from, x_tenths_in): (&str, i64),
+    (v_from, y_tenths_in): (&str, i64),
+    wrap: &str,
+    cols: bool,
+) -> String {
+    let cx = if cols { INCH_EMU * 4 / 5 } else { INCH_EMU };
+    let cy = INCH_EMU / 2;
+    let x = x_tenths_in * INCH_EMU / 10;
+    let y = y_tenths_in * INCH_EMU / 10;
+    format!(
+        r#"<w:r><w:drawing><wp:anchor xmlns:wp="{WP}" distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{rel}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{h_from}"><wp:posOffset>{x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{v_from}"><wp:posOffset>{y}</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="S{id}"/><a:graphic xmlns:a="{A}"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="{WPS}"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{color_hex}"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        rel = 251_658_240 + id,
+    )
+}
+
+#[test]
+fn places_floating_shapes_after_page_break_on_post_break_page_for_all_origins_and_wraps() {
+    use f_office_paint::Rgb;
+    let wraps = [
+        "<wp:wrapNone/>",
+        SQUARE_WRAP,
+        r#"<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"#,
+        "<wp:wrapTopAndBottom/>",
+    ];
+    let origins = ["paragraph", "line", "page", "margin", "topMargin"];
+    let red_rgb = Rgb { r: 255, g: 0, b: 0 };
+    let blue_rgb = Rgb { r: 0, g: 0, b: 255 };
+    for wrap in wraps {
+        for v_from in origins {
+            let red = colored_anchor(1, "FF0000", ("page", 10), (v_from, 10), wrap, false);
+            let blue = colored_anchor(2, "0000FF", ("page", 30), (v_from, 20), wrap, false);
+            let body = format!(
+                r#"<w:p>{red}<w:r><w:br w:type="page"/></w:r>{blue}<w:r><w:t>Post</w:t></w:r></w:p>{BREAK_SECT}"#
+            );
+            let pass = passes(&body);
+            assert_eq!(pass.list.pages().len(), 2, "wrap={wrap} v_from={v_from}");
+            assert_eq!(
+                solid_fill_places(&pass, red_rgb)
+                    .iter()
+                    .map(|&(p, _)| p)
+                    .collect::<Vec<_>>(),
+                vec![0],
+                "red page for wrap={wrap} v_from={v_from}"
+            );
+            assert_eq!(
+                solid_fill_places(&pass, blue_rgb)
+                    .iter()
+                    .map(|&(p, _)| p)
+                    .collect::<Vec<_>>(),
+                vec![1],
+                "blue page for wrap={wrap} v_from={v_from}"
+            );
+        }
+    }
+}
+
+fn fill_pages(pass: &crate::layout::Pass) -> (usize, usize, usize) {
+    use f_office_paint::Rgb;
+    let red = solid_fill_places(pass, Rgb { r: 255, g: 0, b: 0 })[0].0;
+    let blue = solid_fill_places(pass, Rgb { r: 0, g: 0, b: 255 })[0].0;
+    let green = solid_fill_places(pass, Rgb { r: 0, g: 170, b: 0 })
+        .first()
+        .map_or(usize::MAX, |&(p, _)| p);
+    (red, blue, green)
+}
+
+#[test]
+fn keeps_trailing_page_break_drawings_on_previous_page() {
+    let red = colored_anchor(
+        1,
+        "FF0000",
+        ("page", 10),
+        ("paragraph", 10),
+        "<wp:wrapNone/>",
+        false,
+    );
+    let blue = colored_anchor(
+        2,
+        "0000FF",
+        ("page", 30),
+        ("paragraph", 20),
+        "<wp:wrapNone/>",
+        false,
+    );
+    let green = colored_anchor(
+        3,
+        "00AA00",
+        ("page", 50),
+        ("paragraph", 30),
+        "<wp:wrapNone/>",
+        false,
+    );
+
+    let empty = format!(r#"<w:p>{red}<w:r><w:br w:type="page"/></w:r>{blue}</w:p>{BREAK_SECT}"#);
+    let pass = passes(&empty);
+    assert_eq!(pass.list.pages().len(), 1);
+    assert_eq!(fill_pages(&pass), (0, 0, usize::MAX));
+
+    let two_empty = format!(
+        r#"<w:p>{red}<w:r><w:br w:type="page"/></w:r>{blue}<w:r><w:br w:type="page"/></w:r>{green}</w:p>{BREAK_SECT}"#
+    );
+    let pass = passes(&two_empty);
+    assert_eq!(pass.list.pages().len(), 2);
+    assert_eq!(fill_pages(&pass), (0, 1, 1));
+
+    let two_text = format!(
+        r#"<w:p>{red}<w:r><w:br w:type="page"/></w:r>{blue}<w:r><w:br w:type="page"/></w:r>{green}<w:r><w:t>Post</w:t></w:r></w:p>{BREAK_SECT}"#
+    );
+    let pass = passes(&two_text);
+    assert_eq!(pass.list.pages().len(), 3);
+    assert_eq!(fill_pages(&pass), (0, 1, 2));
+}
+
+#[test]
+fn advances_drawings_after_column_breaks_and_mixed_breaks() {
+    use f_office_paint::Rgb;
+    let sect_2col = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+    let cr = colored_anchor(
+        1,
+        "FF0000",
+        ("column", 2),
+        ("paragraph", 10),
+        "<wp:wrapNone/>",
+        true,
+    );
+    let cb = colored_anchor(
+        2,
+        "0000FF",
+        ("column", 2),
+        ("paragraph", 20),
+        "<wp:wrapNone/>",
+        true,
+    );
+    let cg = colored_anchor(
+        3,
+        "00AA00",
+        ("column", 2),
+        ("paragraph", 30),
+        "<wp:wrapNone/>",
+        true,
+    );
+    let col1_x = (Length::UNITS_PER_POINT * 864) / 10;
+    let col2_x = (Length::UNITS_PER_POINT * 3384) / 10;
+    let tol = Length::UNITS_PER_POINT;
+    let near = |a: i64, b: i64| (a - b).abs() < tol;
+
+    let col_body = format!(
+        r#"<w:p>{cr}<w:r><w:br w:type="column"/></w:r>{cb}<w:r><w:br w:type="column"/></w:r>{cg}</w:p>{sect_2col}"#
+    );
+    let pass = passes(&col_body);
+    assert_eq!(pass.list.pages().len(), 2);
+    let (rp, rx) = solid_fill_places(&pass, Rgb { r: 255, g: 0, b: 0 })[0];
+    let (bp, bx) = solid_fill_places(&pass, Rgb { r: 0, g: 0, b: 255 })[0];
+    let (gp, gx) = solid_fill_places(&pass, Rgb { r: 0, g: 170, b: 0 })[0];
+    assert_eq!((rp, bp, gp), (0, 0, 1));
+    assert!(near(rx, col1_x) && near(bx, col2_x) && near(gx, col1_x));
+
+    let mixed = format!(
+        r#"<w:p>{cr}<w:r><w:br w:type="page"/></w:r>{cb}<w:r><w:br w:type="column"/></w:r>{cg}</w:p>{sect_2col}"#
+    );
+    let pass = passes(&mixed);
+    assert_eq!(pass.list.pages().len(), 2);
+    let (rp, rx) = solid_fill_places(&pass, Rgb { r: 255, g: 0, b: 0 })[0];
+    let (bp, bx) = solid_fill_places(&pass, Rgb { r: 0, g: 0, b: 255 })[0];
+    let (gp, gx) = solid_fill_places(&pass, Rgb { r: 0, g: 170, b: 0 })[0];
+    assert_eq!((rp, bp, gp), (0, 1, 1));
+    assert!(near(rx, col1_x) && near(bx, col1_x) && near(gx, col2_x));
+}

@@ -98,8 +98,9 @@ impl Layout<'_> {
     }
 
     /// Indices of floating drawings in `paragraph` that wait for the line holding their anchor
-    /// mark on one of `lines` after the first: those recorded in `later`, those placed from their
-    /// line, and wrapped drawings whose placement from `top` would overflow the current page.
+    /// mark on one of `lines` after the first: those after a page or column break in the same
+    /// paragraph, those recorded in `later`, those placed from their line, and wrapped drawings
+    /// whose placement from `top` would overflow the current page.
     fn waiting_drawings(
         &mut self,
         paragraph: &Paragraph,
@@ -107,17 +108,23 @@ impl Layout<'_> {
         later: &[usize],
     ) -> Vec<usize> {
         let can_defer = !self.page_has_no_line();
-        let marks: Vec<usize> = lines.iter().skip(1).flat_map(anchor_marks).collect();
-        marks
-            .into_iter()
-            .filter(|&index| {
-                later.contains(&index)
+        let mut after_break = lines.first().is_some_and(Line::breaks_page_or_column);
+        let mut waiting = Vec::new();
+        for line in lines.iter().skip(1) {
+            for index in anchor_marks(line) {
+                let defer = after_break
+                    || later.contains(&index)
                     || floatings(paragraph).nth(index).is_some_and(|drawing| {
                         self.waits_for_line(drawing)
                             || (can_defer && self.single_drawing_overflows_page(drawing, top, None))
-                    })
-            })
-            .collect()
+                    });
+                if defer {
+                    waiting.push(index);
+                }
+            }
+            after_break |= line.breaks_page_or_column();
+        }
+        waiting
     }
 
     /// Forecasts the wrap bands and boxes that `paragraph`'s non-waiting wrapped floating drawings
