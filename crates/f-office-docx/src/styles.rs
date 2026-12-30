@@ -737,6 +737,17 @@ impl Styles {
         self.template_run_defaults
     }
 
+    /// Whether `w:docDefaults`'s Latin language (`w:lang/@w:val`) names an East Asian language
+    /// (`ja*`, `zh*`, `ko*`). When set, Word routes non-complex run text and paragraph marks
+    /// through the East Asian font slot (`w:eastAsia` / `w:eastAsiaTheme`).
+    pub(crate) fn default_latin_is_east_asian(&self) -> bool {
+        self.default_run
+            .lang
+            .as_deref()
+            .and_then(crate::props::EastAsianScript::of)
+            .is_some()
+    }
+
     /// The ID of the default paragraph style, when the styles part names one.
     #[must_use]
     pub fn default_paragraph_style(&self) -> Option<&str> {

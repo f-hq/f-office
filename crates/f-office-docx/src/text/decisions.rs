@@ -156,6 +156,9 @@ pub struct ShaperSettings {
     /// Whether the styles part has no `w:rPrDefault`, so that the runs take the default run
     /// properties of Word's template.
     pub(crate) template_run_defaults: bool,
+    /// Whether `w:docDefaults` sets an East Asian Latin language (`w:lang/@w:val`), routing
+    /// non-complex run text through the East Asian font slot (`w:eastAsia` / `w:eastAsiaTheme`).
+    pub(crate) default_latin_east_asian: bool,
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
@@ -215,6 +218,7 @@ impl ShaperSettings {
             dot,
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
+            default_latin_east_asian: false,
             no_leading,
             line_dot: None,
             dot_steps: None,
@@ -268,6 +272,17 @@ impl ShaperSettings {
     #[must_use]
     pub(crate) const fn with_template_run_defaults(mut self, template_run_defaults: bool) -> Self {
         self.template_run_defaults = template_run_defaults;
+        self
+    }
+
+    /// Returns a copy for a document whose `w:docDefaults` Latin language (`w:lang/@w:val`) is
+    /// an East Asian language when `default_latin_east_asian` holds.
+    #[must_use]
+    pub(crate) const fn with_default_latin_east_asian(
+        mut self,
+        default_latin_east_asian: bool,
+    ) -> Self {
+        self.default_latin_east_asian = default_latin_east_asian;
         self
     }
 

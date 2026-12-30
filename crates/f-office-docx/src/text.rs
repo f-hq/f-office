@@ -2215,7 +2215,10 @@ impl<'a> Shaper<'a> {
         if saw_other || props.font_hansi.is_some() {
             push(self.need_for_slot(font_slot(props, false), props, Script::Latin));
         }
-        if saw_ea || props.font_east_asia.is_some() {
+        if saw_ea
+            || props.font_east_asia.is_some()
+            || (self.settings.default_latin_east_asian && !label)
+        {
             let ea = props.east_asian();
             push(self.need_for_slot(font_slot(&ea, true), &ea, Script::EastAsian));
         }
@@ -3468,6 +3471,50 @@ impl<'a> Shaper<'a> {
         self.face_at(props, ascii, false, Script::Latin)
     }
 
+    /// Returns the face for an empty paragraph mark when `w:docDefaults` sets an East Asian
+    /// Latin language (`w:lang/@w:val`): resolves `w:eastAsia` / `w:eastAsiaTheme` directly
+    /// (without falling back to `w:ascii`/`w:hAnsi`, without East Asian glyph substitution, and
+    /// without the unnamed-theme `MS Mincho` fallback).
+    pub fn east_asian_mark_face(&mut self, props: &RunProps) -> Option<FaceIndex> {
+        let font = props.font_east_asia.as_deref().cloned().filter(|slot| {
+            !(matches!(slot, FontRef::MinorEastAsia | FontRef::MajorEastAsia)
+                && self.settings.theme_script(props.east_asian_script()) == ThemeScript::Unnamed
+                && self.theme().family_for(slot, None).is_none())
+        });
+        let mark = RunProps {
+            font_ascii: font.clone(),
+            font_hansi: font,
+            ..props.clone()
+        };
+        self.face_at(&mark, true, false, Script::Latin)
+    }
+
+    /// Whether non-complex Latin text in the current measurement routes through the East Asian
+    /// font slot (`w:docDefaults` sets an East Asian `w:lang/@w:val`, outside list labels).
+    const fn latin_uses_east_asian(&self) -> bool {
+        self.settings.default_latin_east_asian && !self.label
+    }
+
+    /// The face slot of `ch` in the current measurement: routes ASCII and other non-complex
+    /// characters to the East Asian slot when [`Self::latin_uses_east_asian`] holds.
+    fn slot_for(
+        &self,
+        ch: char,
+        small: bool,
+        all_complex: bool,
+        hinted: Option<HintedSet>,
+    ) -> FaceSlot {
+        let slot = face_slot(ch, small, (all_complex, hinted));
+        if !self.latin_uses_east_asian() {
+            return slot;
+        }
+        match slot {
+            FaceSlot::Ascii | FaceSlot::Other => FaceSlot::EastAsian,
+            FaceSlot::SmallAscii | FaceSlot::SmallOther => FaceSlot::SmallEastAsian,
+            other => other,
+        }
+    }
+
     /// Returns the face for the complex script characters of a run: its complex script font,
     /// size, bold and italic, as every character of a run with complex formatting takes them.
     /// Where the target's quirk says so, an italic run takes the upright face of its weight
@@ -4017,7 +4064,8 @@ impl<'a> Shaper<'a> {
         };
         let complex = props.uses_complex_formatting();
         let hinted = self.hinted_set(props);
-        let east_asian = text.chars().any(|ch| takes_east_asian_face(ch, hinted));
+        let east_asian = self.latin_uses_east_asian()
+            || text.chars().any(|ch| takes_east_asian_face(ch, hinted));
         let math_fallback = (props.math == Some(true)
             && (!self.is_math_font_slot(font_slot(props, true), props)
                 || !self.is_math_font_slot(font_slot(props, false), props)))
@@ -4042,6 +4090,14 @@ impl<'a> Shaper<'a> {
                     self.complex_others_face(props, letters, true)
                 });
         let east_asian_props = east_asian.then(|| props.east_asian());
+        let default_latin_ea = self.latin_uses_east_asian();
+        let ea_script = |ea: &RunProps| {
+            if default_latin_ea && ea.font_ascii.is_none() {
+                Script::Latin
+            } else {
+                Script::EastAsian
+            }
+        };
         RunFaces {
             ascii: self.face(props, true),
             other: self.face(props, false),
@@ -4053,11 +4109,11 @@ impl<'a> Shaper<'a> {
             small_complex_others,
             east_asian: east_asian_props
                 .as_ref()
-                .and_then(|ea| self.face_at(ea, true, false, Script::EastAsian)),
+                .and_then(|ea| self.face_at(ea, true, false, ea_script(ea))),
             small_east_asian: small_caps
                 .then_some(east_asian_props.as_ref())
                 .flatten()
-                .and_then(|ea| self.face_at(ea, true, true, Script::EastAsian)),
+                .and_then(|ea| self.face_at(ea, true, true, ea_script(ea))),
             rtl_digits: props
                 .has_digit_face()
                 .then(|| self.face(&props.complex_digits(), true))
@@ -4511,13 +4567,17 @@ impl<'a> Shaper<'a> {
                     self.has_glyph(face, ch)
                 }
             };
-            glyph.side = font_side(
-                ch,
-                all_complex,
-                hint,
-                (split_latin, split_complex),
-                has_glyph,
-            );
+            glyph.side = if self.latin_uses_east_asian() && !all_complex {
+                FontSide::EastAsian
+            } else {
+                font_side(
+                    ch,
+                    all_complex,
+                    hint,
+                    (split_latin, split_complex),
+                    has_glyph,
+                )
+            };
             if self.glyph_lacks_punctuation_half(glyph, Some(effective_ea), &mut last_punct_face) {
                 glyph.punctuation_half = PunctuationHalf::Absent;
             }
@@ -4758,7 +4818,7 @@ impl<'a> Shaper<'a> {
         let &lead = chars.iter().find(|&&ch| {
             ShapedScript::of(ch) == Some(ShapedScript::Arabic) && !settings.leaves_out(ch, false)
         })?;
-        let slot = face_slot(lead, false, (props.uses_complex_formatting(), faces.hinted));
+        let slot = self.slot_for(lead, false, props.uses_complex_formatting(), faces.hinted);
         let face = faces.get(slot)?;
         // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
         let face = (!self.has_glyph(face, lead))
@@ -4801,7 +4861,7 @@ impl<'a> Shaper<'a> {
             format_characters.note_all(letters, out.len());
             return;
         };
-        let slot = face_slot(lead, false, (props.uses_complex_formatting(), faces.hinted));
+        let slot = self.slot_for(lead, false, props.uses_complex_formatting(), faces.hinted);
         let Some(face) = faces.of(slot, lead) else {
             if let Some(map) = char_offsets {
                 map.fill(stretch.range.clone(), out.len());
@@ -4886,6 +4946,11 @@ impl<'a> Shaper<'a> {
                     return emoji_face;
                 }
             }
+        }
+        if slot.is_east_asian()
+            && let Some(substitute) = self.east_asian_substitute(face, slot, props, lead)
+        {
+            return self.with_primary_script_rise(face, substitute, props);
         }
         // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
         (!self.has_glyph(face, lead))
@@ -6085,7 +6150,7 @@ impl<'a> Shaper<'a> {
     /// substitute face: that face's missing glyph with its advance, and for a free variation
     /// selector the face's blank glyph ([`Shaper::blank_glyph`]).
     fn selector_glyph(&mut self, faces: &RunFaces, ch: char, props: &RunProps) -> Option<Glyph> {
-        let slot = face_slot(ch, false, (props.uses_complex_formatting(), faces.hinted));
+        let slot = self.slot_for(ch, false, props.uses_complex_formatting(), faces.hinted);
         let Some(face) = faces.of(slot, ch) else {
             self.note_slot_not_drawn(faces, props, slot);
             return None;
@@ -6163,7 +6228,7 @@ impl<'a> Shaper<'a> {
                 shaper.sticky_block_substitute = None;
             }
         };
-        let slot = face_slot(ch, small, (all_complex, faces.hinted));
+        let slot = self.slot_for(ch, small, all_complex, faces.hinted);
         let Some(face) = faces.of(slot, ch) else {
             clear_sticky(self);
             self.note_slot_not_drawn(faces, props, slot);
@@ -6197,24 +6262,7 @@ impl<'a> Shaper<'a> {
         }
         if slot.is_east_asian()
             // quirk: SubstituteFaces::ByBlock (src/quirks.rs)
-            && let Some(substitute) = (!self.keeps_east_asian(face))
-                    .then(|| {
-                        let mut missed = Vec::new();
-                        let found = self
-                            .substitute_face(
-                                &substitute::EAST_ASIAN_SUBSTITUTE,
-                                slot,
-                                props,
-                                ch,
-                                &mut missed,
-                            )
-                            .or_else(|| self.glyph_stand_in_face(&missed, face, slot, props, ch));
-                        if found.is_none() {
-                            self.record_faceless(missed);
-                        }
-                        found
-                    })
-                    .flatten()
+            && let Some(substitute) = self.east_asian_substitute(face, slot, props, ch)
         {
             clear_sticky(self);
             return (
@@ -6304,13 +6352,43 @@ impl<'a> Shaper<'a> {
             return LineSizing::ByFace;
         }
         let substituted = faces
-            .of(face_slot(ch, small, (all_complex, faces.hinted)), ch)
+            .of(self.slot_for(ch, small, all_complex, faces.hinted), ch)
             .is_some_and(|own| own != drawn && !self.has_glyph(own, ch));
         if substituted {
             LineSizing::Nothing
         } else {
             LineSizing::ByFace
         }
+    }
+
+    /// Substitutes the East Asian fallback (`MS Mincho`) when `face` in an East Asian slot is
+    /// not an East Asian face ([`Self::keeps_east_asian`]).
+    fn east_asian_substitute(
+        &mut self,
+        face: FaceIndex,
+        slot: FaceSlot,
+        props: &RunProps,
+        ch: char,
+    ) -> Option<FaceIndex> {
+        if self.keeps_east_asian(face)
+            && !(self.latin_uses_east_asian() && props.font_east_asia.is_none())
+        {
+            return None;
+        }
+        let mut missed = Vec::new();
+        let found = self
+            .substitute_face(
+                &substitute::EAST_ASIAN_SUBSTITUTE,
+                slot,
+                props,
+                ch,
+                &mut missed,
+            )
+            .or_else(|| self.glyph_stand_in_face(&missed, face, slot, props, ch));
+        if found.is_none() {
+            self.record_faceless(missed);
+        }
+        found
     }
 
     /// Whether the face of the East Asian slot keeps a character that MS Mincho has, by the

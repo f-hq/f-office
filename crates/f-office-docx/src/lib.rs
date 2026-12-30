@@ -1090,6 +1090,7 @@ impl ParsedDocx {
         text::ShaperSettings::of(&self.settings, &self.quirks, self.device.dot_size())
             .with_sea_line_break(profile.sea_line_break())
             .with_template_run_defaults(self.styles.template_run_defaults())
+            .with_default_latin_east_asian(self.styles.default_latin_is_east_asian())
             .with_language(profile.language())
     }
 

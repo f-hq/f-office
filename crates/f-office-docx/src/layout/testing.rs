@@ -933,6 +933,7 @@ pub(super) fn in_passes(
             .with_border_styles(border_styles),
         styles_doc.root().unwrap(),
     );
+    let shaper = shaper.with_default_latin_east_asian(styles.default_latin_is_east_asian());
     let mut settings = Settings {
         mode_rules,
         ..Settings::default()

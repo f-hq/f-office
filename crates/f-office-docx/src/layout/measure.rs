@@ -2472,7 +2472,13 @@ impl Layout<'_> {
                     sized.size = props.size_cs;
                     self.shaper.face(&sized, true)
                 }
-                decisions::MarkFaceKind::Ascii => self.shaper.face(props, true),
+                decisions::MarkFaceKind::Ascii => {
+                    if self.styles.default_latin_is_east_asian() {
+                        self.shaper.east_asian_mark_face(props)
+                    } else {
+                        self.shaper.face(props, true)
+                    }
+                }
             },
         )
     }

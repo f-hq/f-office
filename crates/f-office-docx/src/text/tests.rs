@@ -12426,3 +12426,190 @@ fn machine_authoring_language_governs_absent_east_asian_punctuation_and_fallback
         assert_eq!(para_tag, tag, "{tag}");
     }
 }
+
+#[test]
+fn default_latin_east_asian_routes_non_complex_runs_and_marks_to_east_asian_slot() {
+    use crate::props::FontRef;
+    use crate::styles::{FontTable, Settings, Styles, Theme};
+    use crate::{ChosenFace, FaceMetrics, FontId, Shaper};
+
+    let parse_styles = |xml: &str| {
+        let doc = f_office_xml::Document::parse(xml.as_bytes(), &f_office_xml::Limits::default())
+            .expect("styles xml");
+        Styles::read(
+            &mut crate::reader::PartReader::new(&doc),
+            doc.root().unwrap(),
+        )
+    };
+    let with_defaults_lang = |val: &str| {
+        parse_styles(&format!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="{val}"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+        ))
+    };
+    for tag in [
+        "ja", "ja-JP", "zh", "zh-CN", "zh-TW", "zh-HK", "ko", "ko-KR",
+    ] {
+        assert!(
+            with_defaults_lang(tag).default_latin_is_east_asian(),
+            "{tag}"
+        );
+    }
+    for tag in ["en-US", "fr-FR", "de-DE"] {
+        assert!(
+            !with_defaults_lang(tag).default_latin_is_east_asian(),
+            "{tag}"
+        );
+    }
+    let normal_only = parse_styles(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:lang w:val="ja"/></w:rPr></w:style></w:styles>"#,
+    );
+    assert!(!normal_only.default_latin_is_east_asian());
+
+    struct NamedFonts;
+    impl crate::Fonts for NamedFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+            let index = match family.as_str() {
+                "Arial" => 1,
+                "MS Gothic" => 2,
+                "Calibri" => 3,
+                "Times New Roman" => 4,
+                "Courier New" => 5,
+                "MS Mincho" => 6,
+                _ => return None,
+            };
+            let _ = (bold, italic);
+            Some(ChosenFace {
+                font: FontId::from_index(index),
+                metrics: FaceMetrics {
+                    units_per_em: 1000,
+                    east_asian: matches!(family.as_str(), "MS Gothic" | "MS Mincho"),
+                    ..FaceMetrics::default()
+                },
+                synthetic_bold: crate::SyntheticBold::NotMade,
+                synthetic_italic: false,
+                stands_in: false,
+            })
+        }
+        fn glyph(&self, _font: FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+        fn advance(&self, _font: FontId, _glyph: u32) -> Option<u16> {
+            Some(500)
+        }
+        fn family_name(&self, font: FontId) -> Option<String> {
+            let name = match font.index() {
+                1 => "Arial",
+                2 => "MS Gothic",
+                3 => "Calibri",
+                4 => "Times New Roman",
+                5 => "Courier New",
+                6 => "MS Mincho",
+                _ => return None,
+            };
+            Some(name.to_owned())
+        }
+        fn classification(&self, font: FontId) -> Option<f_office_fonts::FaceClassification> {
+            Some(f_office_fonts::FaceClassification {
+                panose: [0; 10],
+                east_asian: matches!(font.index(), 2 | 6),
+            })
+        }
+    }
+
+    let profile = crate::profile::Profile::base();
+    let settings = Settings::default();
+    let shaper_settings =
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+            .with_default_latin_east_asian(true);
+    let theme = Theme::default();
+    let table = FontTable::default();
+    let mut shaper = Shaper::new(&NamedFonts, &theme, &table, &shaper_settings);
+
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Arial".to_owned())),
+        font_hansi: Some(FontRef::Name("Arial".to_owned())),
+        font_east_asia: Some(Box::new(FontRef::Name("MS Gothic".to_owned()))),
+        font_cs: Some(Box::new(FontRef::Name("Courier New".to_owned()))),
+        ..RunProps::default()
+    };
+
+    // Regular ASCII + high-ANSI run routes to MS Gothic (font 2) with FontSide::EastAsian.
+    let mut body_glyphs = Vec::new();
+    shaper.measure(&props, "PV é", &mut body_glyphs);
+    assert!(!body_glyphs.is_empty());
+    for g in &body_glyphs {
+        let face = shaper.faces().get(g.face).unwrap();
+        assert_eq!(face.font, FontId::from_index(2));
+        assert_eq!(g.side, super::FontSide::EastAsian);
+    }
+
+    // Non-East-Asian w:eastAsia substitutes MS Mincho (font 6).
+    let non_ea_props = RunProps {
+        font_east_asia: Some(Box::new(FontRef::Name("Arial".to_owned()))),
+        ..props.clone()
+    };
+    let mut sub_glyphs = Vec::new();
+    shaper.measure(&non_ea_props, "PV", &mut sub_glyphs);
+    assert!(!sub_glyphs.is_empty());
+    for g in &sub_glyphs {
+        let face = shaper.faces().get(g.face).unwrap();
+        assert_eq!(face.font, FontId::from_index(6));
+    }
+
+    // List labels keep the ASCII font (Arial, font 1).
+    let mut label_glyphs = Vec::new();
+    shaper.measure_label(&props, "1.", &mut label_glyphs);
+    assert!(!label_glyphs.is_empty());
+    for g in &label_glyphs {
+        let face = shaper.faces().get(g.face).unwrap();
+        assert_eq!(face.font, FontId::from_index(1));
+    }
+
+    // Complex-script runs (<w:cs/>) keep the complex-script font (Courier New, font 5).
+    let cs_props = RunProps {
+        complex: Some(true),
+        ..props.clone()
+    };
+    let mut cs_glyphs = Vec::new();
+    shaper.measure(&cs_props, "PV", &mut cs_glyphs);
+    for g in &cs_glyphs {
+        let face = shaper.faces().get(g.face).unwrap();
+        assert_eq!(face.font, FontId::from_index(5));
+    }
+
+    // Empty paragraph mark resolves w:eastAsia directly (MS Gothic, or Times New Roman when absent).
+    let mark_ea = shaper.east_asian_mark_face(&props).unwrap();
+    assert_eq!(
+        shaper.faces().get(mark_ea).unwrap().font,
+        FontId::from_index(2)
+    );
+    // Absent w:rFonts substitutes MS Mincho for text, while empty paragraph mark resolves
+    // Times New Roman directly (even if w:ascii is set to Arial).
+    let no_ea_props = RunProps {
+        font_east_asia: None,
+        font_ascii: None,
+        font_hansi: None,
+        ..RunProps::default()
+    };
+    let mut no_rfonts_glyphs = Vec::new();
+    shaper.measure(&no_ea_props, "PV", &mut no_rfonts_glyphs);
+    assert!(!no_rfonts_glyphs.is_empty());
+    for g in &no_rfonts_glyphs {
+        let face = shaper.faces().get(g.face).unwrap();
+        assert_eq!(face.font, FontId::from_index(6));
+    }
+    let mark_default = shaper.east_asian_mark_face(&no_ea_props).unwrap();
+    assert_eq!(
+        shaper.faces().get(mark_default).unwrap().font,
+        FontId::from_index(4)
+    );
+    let ascii_only_props = RunProps {
+        font_east_asia: None,
+        ..props.clone()
+    };
+    let mark_ascii_only = shaper.east_asian_mark_face(&ascii_only_props).unwrap();
+    assert_eq!(
+        shaper.faces().get(mark_ascii_only).unwrap().font,
+        FontId::from_index(4)
+    );
+}
