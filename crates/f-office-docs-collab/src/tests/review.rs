@@ -567,7 +567,7 @@ fn a_person_owns_what_their_account_made_and_not_what_carries_their_name() {
 }
 
 /// The text that the first comment of `client` marks.
-fn marked(client: &Client) -> String {
+pub(super) fn marked(client: &Client) -> String {
     let source = client.source();
     let on = source.comment_threads()[0].range.unwrap();
     assert_eq!(on.start.paragraph, on.end.paragraph);

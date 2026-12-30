@@ -8,7 +8,7 @@ use loro::{ContainerTrait as _, LoroDoc, LoroValue};
 use proptest::prelude::*;
 
 use super::random::{Seeded, random_edit, review_edit};
-use super::review::{ADA, BO, DATE, commenting, replacing, reviewed, sign_in, suggest};
+use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
 use crate::content::{MARK_KEY, PARAGRAPH_ID};
 use crate::stamp::{INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, revision_value};
@@ -378,6 +378,31 @@ fn an_undo_of_what_another_person_accepted_is_refused() {
     shared.passes(three);
     assert!(SourceHost::undo(shared.room.client(1)).unwrap().is_some());
     assert_eq!(shared.send(1), Some(true));
+    shared.room.check();
+}
+
+#[test]
+fn an_undo_of_a_withdrawal_puts_the_comment_of_another_person_back_and_passes() {
+    let mut shared = Shared::new(&["one"]);
+    let two = replacing(&shared.room.clients[1], (3, 3), " two");
+    shared.passes(two);
+    let theirs = commenting(&shared.room.clients[0], (4, 7), "Ada's");
+    edit(shared.room.client(0), theirs);
+    shared.send(0);
+    let withdrawal = replacing(&shared.room.clients[1], (3, 7), "");
+    shared.passes(withdrawal);
+    let marks = |shared: &Shared| [0, 1].map(|copy| marked(&shared.room.clients[copy]));
+    assert_eq!(marks(&shared), ["", ""]);
+    let steps = [
+        (SourceHost::undo as fn(&mut Client) -> _, "two"),
+        (SourceHost::redo, ""),
+        (SourceHost::undo, "two"),
+    ];
+    for (step, text) in steps {
+        assert!(step(shared.room.client(1)).unwrap().is_some());
+        assert_eq!(shared.send(1), Some(true));
+        assert_eq!(marks(&shared), [text; 2]);
+    }
     shared.room.check();
 }
 
