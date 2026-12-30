@@ -6674,24 +6674,8 @@ impl EdgeGlyphs {
         };
         match letter {
             PhoneticGuide::Outside => self.end_guide(device, x),
-            PhoneticGuide::OverstrikeStart => {
-                self.end_guide(device, x);
-                self.guide = Some(GuideSteps::new(&self.edge, ShiftsInside::GoOn));
-            }
-            PhoneticGuide::Base => {
-                self.end_guide(device, x);
-                self.guide = Some(GuideSteps::new(&self.edge, ShiftsInside::Restart));
-                // After guides alone since the line's start, the steps count from the last one's end.
-                let after_guide = self
-                    .edge
-                    .last_placed()
-                    .map(|(end, at)| at + device.snap(x - end));
-                let start = self.edge.end(device, x).or(after_guide);
-                self.edge.tab();
-                if let Some(start) = start {
-                    self.edge.with_stop_nudge(start - x);
-                }
-            }
+            PhoneticGuide::OverstrikeStart => self.start_guide(device, x, ShiftsInside::GoOn),
+            PhoneticGuide::Base => self.start_guide(device, x, ShiftsInside::Restart),
             PhoneticGuide::Guide => {
                 if let Some(GuideSteps {
                     first: Some((exact, at)),
@@ -6709,6 +6693,24 @@ impl EdgeGlyphs {
         {
             guide.gain += glyph.fit_rounding;
             guide.counted = Some(guide.counted.unwrap_or_default() + glyph.counted);
+        }
+    }
+
+    /// Starts a phonetic guide, a fitted text or an overstrike at the exact place `x`, whose
+    /// shifts inside do as `shifts` says. Its first glyph goes to the dot nearest to `x` as the
+    /// steps before it count that place, and the steps start anew there.
+    fn start_guide(&mut self, device: &Device, x: Length, shifts: ShiftsInside) {
+        self.end_guide(device, x);
+        self.guide = Some(GuideSteps::new(&self.edge, shifts));
+        // After guides alone since the line's start, the steps count from the last one's end.
+        let after_guide = self
+            .edge
+            .last_placed()
+            .map(|(end, at)| at + device.snap(x - end));
+        let start = self.edge.end(device, x).or(after_guide);
+        self.edge.tab();
+        if let Some(start) = start {
+            self.edge.with_stop_nudge(start - x);
         }
     }
 
