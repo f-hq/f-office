@@ -151,6 +151,45 @@ fn ends_the_arc_of_the_preset_arc_where_its_own_guides_put_the_end() {
 }
 
 #[test]
+fn draws_left_and_right_braces_with_zero_adj1_inside_their_box() {
+    // With `adj1 = 0`, `y1` is 0 so the four brace arcs have `hR = 0` and must stay strictly
+    // inside `[0, width]` rather than flipping across `hc` at `stAng = cd2`.
+    let red = Rgb { r: 255, g: 0, b: 0 };
+    for prst in ["leftBrace", "rightBrace"] {
+        let mut warnings = Warnings::new();
+        let geom = geometry(prst, &[("adj1", "val 0"), ("adj2", "val 50000")], &mut warnings)
+            .unwrap();
+        assert!(warnings.is_empty());
+        let drawn = items(&geom, &place(400, 1_000), Some(red), None).unwrap();
+        let Item::Path(fill) = &drawn[0] else {
+            panic!("{drawn:?}");
+        };
+        let endpoints: Vec<(i64, i64)> = fill
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PathCommand::MoveTo(p)
+                | PathCommand::LineTo(p)
+                | PathCommand::QuadTo(_, p)
+                | PathCommand::CubicTo(_, _, p) => Some((p.x.units(), p.y.units())),
+                PathCommand::Close => None,
+            })
+            .collect();
+        assert!(
+            endpoints.iter().all(|&(x, y)| (0..=400).contains(&x) && (0..=1_000).contains(&y)),
+            "{prst} endpoints out of box: {endpoints:?}"
+        );
+        // Both braces must reach their tip edge (`x = 0` for `leftBrace`, `x = 400` for
+        // `rightBrace`) at the midpoint `y = 500`.
+        let tip_x = if prst == "leftBrace" { 0 } else { 400 };
+        assert!(
+            endpoints.contains(&(tip_x, 500)),
+            "{prst} missing tip ({tip_x}, 500) in {endpoints:?}"
+        );
+    }
+}
+
+#[test]
 fn lays_the_text_rectangle_of_a_preset_on_its_box() {
     let points = |p: i64| Length::from_points(p).unwrap();
     let (width, height) = (points(180), points(90));

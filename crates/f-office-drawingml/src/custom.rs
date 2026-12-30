@@ -841,10 +841,10 @@ fn arc(
     if swing.abs() > FULL_TURN {
         return Err(OutOfRange);
     }
-    if swing == 0 {
+    let [wr, hr] = radii;
+    if swing == 0 || (wr == 0 && hr == 0) {
         return Ok(Vec::new());
     }
-    let [wr, hr] = radii;
     let from = parametric(angle, radii);
     let sweep = parametric(angle + swing, radii) - from;
     let [sin, cos] = fixed::sin_cos(from);
@@ -923,8 +923,12 @@ pub fn circle_arc(
 
 /// The angle `t` of the point (`wr` cos t, `hr` sin t) of an ellipse of the radii `[wr, hr]`
 /// that is seen from the ellipse's center at `angle`, in 60,000ths of a degree, in the same
-/// turn as `angle`: a value.
+/// turn as `angle`: a value. When either radius is 0, the ellipse is degenerate and `angle`
+/// is used directly as the parametric angle, matching Word for Windows.
 fn parametric(angle: i128, [wr, hr]: [i128; 2]) -> i128 {
+    if wr == 0 || hr == 0 {
+        return angle;
+    }
     let [sin, cos] = fixed::sin_cos(angle);
     let t = fixed::angle_of(hr * cos, wr * sin);
     let gap = t - angle;
