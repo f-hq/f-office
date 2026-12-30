@@ -306,10 +306,11 @@ fn lay_out_with_fonts(
     lay_out_on(fonts, body, space_for_ul, context)
 }
 
-fn lay_out_on(
+fn lay_out_on_compat(
     fonts: &dyn crate::Fonts,
     body: &str,
     space_for_ul: bool,
+    compat_mode: Option<u8>,
     (device, quirks): (crate::grid::Device, crate::quirks::Quirks),
 ) -> DisplayList {
     use crate::body::Body;
@@ -321,8 +322,13 @@ fn lay_out_on(
     use crate::text::{Shaper, ShaperSettings};
 
     let ul = if space_for_ul { "<w:spaceForUL/>" } else { "" };
+    let mode = compat_mode.map_or_else(String::new, |m| {
+        format!(
+            r#"<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{m}"/>"#
+        )
+    });
     let settings_xml =
-        format!(r#"<w:settings xmlns:w="{W}"><w:compat>{ul}</w:compat></w:settings>"#);
+        format!(r#"<w:settings xmlns:w="{W}"><w:compat>{ul}{mode}</w:compat></w:settings>"#);
     let settings_doc = parse(&settings_xml);
     let settings = Settings::read(
         &mut PartReader::new(&settings_doc),
@@ -357,6 +363,15 @@ fn lay_out_on(
     )
     .run_with_wraps(&body)
     .list
+}
+
+fn lay_out_on(
+    fonts: &dyn crate::Fonts,
+    body: &str,
+    space_for_ul: bool,
+    (device, quirks): (crate::grid::Device, crate::quirks::Quirks),
+) -> DisplayList {
+    lay_out_on_compat(fonts, body, space_for_ul, None, (device, quirks))
 }
 
 #[test]
@@ -823,4 +838,146 @@ fn baseline(list: &DisplayList, ch: char) -> i64 {
         })
         .next()
         .unwrap()
+}
+
+/// Inline DrawingML box run of height `cy_emu` EMUs with optional run font size (half-points)
+/// for vertical-alignment tests.
+fn inline_box_run_sized(cy_emu: u32, run_sz_hp: Option<u32>) -> String {
+    let rpr = run_sz_hp.map_or_else(String::new, |sz| {
+        format!(
+            r#"<w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="{sz}"/></w:rPr>"#
+        )
+    });
+    format!(
+        concat!(
+            r#"<w:r>{rpr}<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">"#,
+            r#"<wp:extent cx="216000" cy="{cy_emu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="box"/>"#,
+            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+            r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="216000" cy="{cy_emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        ),
+        rpr = rpr,
+        cy_emu = cy_emu,
+    )
+}
+
+/// Lays out an `"EastAsian"` 12 pt paragraph containing an inline box of height `cy_emu` (with
+/// optional object-run font size and compatibility mode) under `align` and spacing `spacing_attr`
+/// (optional `docGrid` pitch in twips), followed by a reference paragraph `"n"`, on a 600-DPI
+/// `CenteredLine::MiddlesShared` target.
+fn aligned_inline_object_list(
+    align: &str,
+    cy_emu: u32,
+    spacing_attr: &str,
+    grid_pitch: Option<u32>,
+    object_run: Option<(u32, u8)>,
+) -> (DisplayList, i64) {
+    use crate::quirks::ObjectLineMultiple;
+    let fonts = r#"<w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/>"#;
+    let grid = grid_pitch.map_or_else(String::new, |p| {
+        format!(r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="{p}"/></w:sectPr>"#)
+    });
+    let obj = inline_box_run_sized(cy_emu, object_run.map(|(sz, _)| sz));
+    let body = format!(
+        concat!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing_attr}/><w:textAlignment w:val="{align}"/></w:pPr>"#,
+            r#"<w:r><w:rPr>{fonts}<w:sz w:val="24"/></w:rPr><w:t>e</w:t></w:r>{obj}</w:p>"#,
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {single}/></w:pPr><w:r><w:rPr>{fonts}<w:sz w:val="24"/></w:rPr><w:t>n</w:t></w:r></w:p>{grid}"#,
+        ),
+        spacing_attr = spacing_attr,
+        align = align,
+        fonts = fonts,
+        obj = obj,
+        single = SINGLE,
+        grid = grid,
+    );
+    let (_, quirks) = crate::layout::testing::on_base_with(|profile| {
+        let profile = profile.with_variant(CenteredLine::MiddlesShared);
+        if object_run.is_some() {
+            profile.with_variant(ObjectLineMultiple::ObjectRun)
+        } else {
+            profile
+        }
+    });
+    let device = crate::grid::Device::of(600, &quirks).unwrap();
+    let dot = device.dots(1).units();
+    (
+        lay_out_on_compat(
+            &MixedMetricFonts,
+            &body,
+            false,
+            object_run.map(|(_, mode)| mode),
+            (device, quirks),
+        ),
+        dot,
+    )
+}
+
+#[test]
+fn aligned_inline_object_keeps_full_shifted_ascent_on_grid_and_single() {
+    // EastAsian 12 pt has win_top=10.3125, above_win_top=1.80, m.ascent=12.1125, m.descent=3.4875.
+    // With cy=210461 EMU (16.57 pt) on docGrid linePitch=360 (18 pt), `top` raises text by
+    // 6.26 pt so shifted_top=18.37 pt > 18 pt, taking 2 grid slots (36 pt), matching `baseline`.
+    let (base_grid, _) = aligned_inline_object_list("baseline", 210_461, SINGLE, Some(360), None);
+    let (top_grid, _) = aligned_inline_object_list("top", 210_461, SINGLE, Some(360), None);
+    assert_eq!(baseline(&top_grid, 'n'), baseline(&base_grid, 'n'));
+
+    // Without docGrid, with a 24 pt object (304800 EMU), `top` adds EastAsian's 1.80 pt
+    // above_win_top (15 dots at 600 DPI) above the 24 pt object while `center` stays at 24 pt.
+    let (top_24, dot) = aligned_inline_object_list("top", 304_800, SINGLE, None, None);
+    let (center_24, _) = aligned_inline_object_list("center", 304_800, SINGLE, None, None);
+    assert_eq!(
+        (baseline(&top_24, 'n') - baseline(&center_24, 'n')) / dot,
+        15
+    );
+}
+
+#[test]
+fn aligned_inline_object_scales_unaligned_single_under_multiple_spacing() {
+    // Under 1.5x multiple spacing (Auto 360) with a 24 pt object (304800 EMU), `center` drops
+    // EastAsian's unaligned descent ((36 + 38) / 256 * 12 pt = 3.46875 pt = 28.9 dots -> 28 dots
+    // truncated) unscaled while keeping 0.5 * unaligned_single, rather than shrinking the 1.5x
+    // multiple spacing by 0.5 * descent (which would drop 43 dots).
+    let (base_mult, dot) = aligned_inline_object_list("baseline", 304_800, MULTIPLE, None, None);
+    let (center_mult, _) = aligned_inline_object_list("center", 304_800, MULTIPLE, None, None);
+    assert_eq!(
+        (baseline(&base_mult, 'n') - baseline(&center_mult, 'n')) / dot,
+        28
+    );
+}
+
+#[test]
+fn aligned_inline_object_keeps_object_run_floor_without_double_count() {
+    // Tall 46 pt object (584200 EMU) with a 24 pt object run (31.2 pt single) beside 12 pt text:
+    // under single spacing, `center` uses the 46 pt shifted object height without adding the
+    // 15.6 pt object-run excess on top (matching a 12 pt object run at 46 pt).
+    let (center_24run_46, dot) =
+        aligned_inline_object_list("center", 584_200, SINGLE, None, Some((48, 15)));
+    let (center_12run_46, _) =
+        aligned_inline_object_list("center", 584_200, SINGLE, None, Some((24, 15)));
+    assert_eq!(
+        baseline(&center_24run_46, 'n'),
+        baseline(&center_12run_46, 'n')
+    );
+
+    // Shorter 20 pt object (254000 EMU, taller than 12 pt text but shorter than the 24 pt object
+    // run's 31.2 pt single line): `center` keeps the 31.2 pt object-run floor, matching `baseline`.
+    let (base_24run_20, _) =
+        aligned_inline_object_list("baseline", 254_000, SINGLE, None, Some((48, 15)));
+    let (center_24run_20, _) =
+        aligned_inline_object_list("center", 254_000, SINGLE, None, Some((48, 15)));
+    assert_eq!(
+        baseline(&center_24run_20, 'n'),
+        baseline(&base_24run_20, 'n')
+    );
+
+    // Under 1.5x multiple spacing with the 46 pt object, the 24 pt object run scales 31.2 pt by
+    // 1.5x and adds (46 - 31.2) once, differing from a 12 pt object run by +0.5 * 15.6 pt = 65 dots
+    // (rather than adding the full 15.6 pt object-run ascent twice).
+    let (mult_24run_46, _) =
+        aligned_inline_object_list("center", 584_200, MULTIPLE, None, Some((48, 15)));
+    let (mult_12run_46, _) =
+        aligned_inline_object_list("center", 584_200, MULTIPLE, None, Some((24, 15)));
+    let diff_dots = (baseline(&mult_24run_46, 'n') - baseline(&mult_12run_46, 'n')) / dot;
+    assert!((64..=66).contains(&diff_dots), "diff_dots={diff_dots}");
 }

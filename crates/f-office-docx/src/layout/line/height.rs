@@ -222,6 +222,23 @@ struct LineMetrics {
     /// it is whole, in parts of `params::HEIGHT_PARTS_PER_POINT` of a point; 0 outside a turned
     /// frame.
     turned_room: (Length, (Length, Option<i64>)),
+    /// Extra ascent above the text's own ascent contributed by a taller inline object run
+    /// (`apply_object_run_height`, compatibility mode 15+); 0 when the text's single line is
+    /// already at least as tall as every inline object run.
+    object_run_ascent_extra: Length,
+}
+
+/// Resolved ascent, descent, rise, and inline-object room after vertical alignment and
+/// turned-frame adjustments.
+struct AlignedLineRoom {
+    ascent: Length,
+    descent: Length,
+    rise: Length,
+    whole_single: Option<i64>,
+    lifted: Length,
+    excess: Length,
+    whole_face_room: Option<i64>,
+    turned_descent: Length,
 }
 
 /// The height of a line of the spacing `n` in 240ths whose single line is `single` whole parts
@@ -553,23 +570,20 @@ impl Layout<'_> {
         let fit_room = decisions::fit_room(&self.context.quirks, || {
             self.fit_room(line, (m.ascent, m.descent), rule)
         });
-        // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
-        let (ascent, descent_before_turn, whole_single, centered_once) =
-            self.apply_centered_metrics(line, props, (m.ascent, m.descent, m.whole_single));
-        let (ascent, descent, whole_single) = self.turned_room(
-            line,
-            (ascent, descent_before_turn, whole_single),
-            m.turned_room,
+        let room_out = self.aligned_object_room(line, props, rule, &m);
+        let (mut ascent, descent, rise, whole_single) = (
+            room_out.ascent,
+            room_out.descent,
+            room_out.rise,
+            room_out.whole_single,
         );
-        let turned_descent = descent - descent_before_turn;
-        let (mut ascent, rise, whole_single, lifted) =
-            Self::object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
+        let (lifted, excess, whole_face_room, turned_descent) = (
+            room_out.lifted,
+            room_out.excess,
+            room_out.whole_face_room,
+            room_out.turned_descent,
+        );
         let text = ascent + descent;
-        let (face_room, whole_face_room) = Self::face_room_once(rule, m.face_room);
-        let note_drop = Self::note_drop_once(rule, m.note_drop);
-        let rise =
-            rise + note_drop + Self::room_once(rule, m.shift_room) + face_room + centered_once;
-        let excess = self.object_excess(line, rule, ascent, descent);
         let room = self.device.held_box_room(below_text(rule, excess, m.drop));
         let (height, baseline) = line_box(
             &self.device,
@@ -1476,6 +1490,7 @@ impl Layout<'_> {
             shift_room,
             face_room: self.face_room(&text, whole_text),
             turned_room: (size, self.turned_east_asian_room(&faces)),
+            object_run_ascent_extra: Length::ZERO,
         };
         self.apply_object_run_metrics(&mut metrics, alone, &object_faces, object_depth);
         metrics
@@ -1751,6 +1766,7 @@ impl Layout<'_> {
                 .descent
                 .max(object_depth)
                 .min(single - metrics.ascent);
+            metrics.object_run_ascent_extra = (single - below) - metrics.ascent;
             metrics.ascent = single - below;
             metrics.descent = below;
             metrics.rise = Length::ZERO;
@@ -1892,6 +1908,59 @@ impl Layout<'_> {
             .collect::<Option<Vec<i64>>>()?
             .into_iter()
             .max()
+    }
+
+    /// Applies vertical text alignment, turned-frame room, inline object rise/excess, and unscaled
+    /// vertical room (`face_room`, `note_drop`, `shift_room`, and `centered_once`) to `m`. When
+    /// vertical alignment already absorbed inline objects into the shifted box
+    /// (`centered_objects`), skips unshifted `object_rise` and `object_excess`.
+    fn aligned_object_room(
+        &self,
+        line: &Line,
+        props: &ParaProps,
+        rule: LineSpacing,
+        m: &LineMetrics,
+    ) -> AlignedLineRoom {
+        // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
+        let (ascent, descent_before_turn, whole_single, centered_once, centered_objects) = self
+            .apply_centered_metrics(
+                line,
+                props,
+                (
+                    m.ascent,
+                    m.descent,
+                    m.whole_single,
+                    m.object_run_ascent_extra,
+                ),
+            );
+        let (ascent, descent, whole_single) = self.turned_room(
+            line,
+            (ascent, descent_before_turn, whole_single),
+            m.turned_room,
+        );
+        let turned_descent = descent - descent_before_turn;
+        let (ascent, rise, whole_single, lifted, excess) = if centered_objects {
+            (ascent, m.rise, whole_single, Length::ZERO, Length::ZERO)
+        } else {
+            let (ascent, rise, whole_single, lifted) =
+                Self::object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
+            let excess = self.object_excess(line, rule, ascent, descent);
+            (ascent, rise, whole_single, lifted, excess)
+        };
+        let (face_room, whole_face_room) = Self::face_room_once(rule, m.face_room);
+        let note_drop = Self::note_drop_once(rule, m.note_drop);
+        let rise =
+            rise + note_drop + Self::room_once(rule, m.shift_room) + face_room + centered_once;
+        AlignedLineRoom {
+            ascent,
+            descent,
+            rise,
+            whole_single,
+            lifted,
+            excess,
+            whole_face_room,
+            turned_descent,
+        }
     }
 
     /// The ascent, the rise and the whole single line of a line of spacing `rule` with the

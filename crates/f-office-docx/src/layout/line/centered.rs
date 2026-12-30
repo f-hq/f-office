@@ -153,6 +153,10 @@ pub(in crate::layout) struct Centered {
     /// which the page rounds. `None` under another alignment and on a line of another height rule
     /// or with a piece that is not unshifted text.
     pub(in crate::layout) face: Option<CenteredFace>,
+    /// Whether `ascent_delta` and `descent` already incorporate inline objects alongside text on
+    /// this aligned line, so `object_rise` and `object_excess` should not re-apply unshifted
+    /// inline object heights.
+    pub(in crate::layout) absorbs_objects: bool,
 }
 
 /// The face of a centered line of automatic multiple spacing above single spacing whose pieces
@@ -171,6 +175,17 @@ pub(in crate::layout) struct CenteredFace {
     pub(in crate::layout) pixels: Length,
 }
 
+/// Kind of piece collected for vertical line alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlignedPieceKind {
+    /// Text glyph (including two-rows-in-one).
+    Text,
+    /// Inline object (`Piece::Object`).
+    Object,
+    /// Equation piece (stays fixed on the line baseline).
+    Math,
+}
+
 /// Vertical metrics of one aligned piece on a line.
 struct AlignedPiece {
     /// Win top above the baseline (or inline object height / math ink height above the baseline).
@@ -186,8 +201,8 @@ struct AlignedPiece {
     bottom: Length,
     /// Whether this piece is a list label (excluded from line-bottom descent).
     label: bool,
-    /// Whether this piece belongs to an equation (stays fixed on the line baseline).
-    math: bool,
+    /// Whether this piece is text, an inline object, or an equation.
+    kind: AlignedPieceKind,
     /// When the piece is plain unshifted non-equation text, its `(win_top, line_descent)` key so
     /// single-face `center` lines defer to [`Layout::centered_face`].
     plain_key: Option<(Length, Length)>,
@@ -208,7 +223,7 @@ impl AlignedPiece {
     /// Geometric vertical shift of this piece relative to the unaligned baseline (negative is up,
     /// positive is down), using `OS/2` win metrics without `VDMX` pixel rounding.
     fn geometric_shift(&self, middle: CenteredMiddle) -> Length {
-        if self.math {
+        if self.kind == AlignedPieceKind::Math {
             return Length::ZERO;
         }
         match middle.anchor {
@@ -226,7 +241,7 @@ impl AlignedPiece {
         at_least: bool,
         device: &crate::grid::Device,
     ) -> Length {
-        if self.math {
+        if self.kind == AlignedPieceKind::Math {
             return self.line_descent;
         }
         match middle.anchor {
@@ -311,27 +326,52 @@ impl Layout<'_> {
     }
 
     /// Applies any ascent or descent change from [`Self::centered_line`] to a line's unaligned
-    /// `(ascent, descent, whole_single)`, returning the updated triple and the unscaled single-line
-    /// height delta to add once under `Auto(n)` multiple spacing (`n > LINE`).
+    /// `(ascent, descent, whole_single, object_run_ascent_extra)`, returning the updated triple,
+    /// the unscaled single-line height delta to add once under `Auto(n)` multiple spacing
+    /// (`n > LINE`), and whether inline objects on the line have already been absorbed into the
+    /// shifted ascent and descent.
     pub(in crate::layout) fn apply_centered_metrics(
         &self,
         line: &Line,
         props: &ParaProps,
-        (ascent, descent, whole_single): (Length, Length, Option<i64>),
-    ) -> (Length, Length, Option<i64>, Length) {
+        (ascent, descent, whole_single, object_run_ascent_extra): (
+            Length,
+            Length,
+            Option<i64>,
+            Length,
+        ),
+    ) -> (Length, Length, Option<i64>, Length, bool) {
         self.centered_line(line, props).map_or(
-            (ascent, descent, whole_single, Length::ZERO),
+            (ascent, descent, whole_single, Length::ZERO, false),
             |centered| {
-                let new_ascent = (ascent + centered.ascent_delta).max(Length::ZERO);
+                // `ascent` may already include extra height above text from a taller inline object
+                // run (`apply_object_run_height`). Apply `ascent_delta` (measured from text pieces)
+                // to the pre-object-run text ascent, then keep the object-run single-line floor
+                // `ascent + descent` when the aligned box is shorter.
+                let text_ascent = ascent - object_run_ascent_extra;
+                let aligned_ascent = (text_ascent + centered.ascent_delta).max(Length::ZERO);
                 let new_descent = centered.descent.unwrap_or(descent);
+                let new_ascent = if object_run_ascent_extra > Length::ZERO {
+                    aligned_ascent.max(ascent + descent - new_descent)
+                } else {
+                    aligned_ascent
+                };
                 let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
                 let once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
                     .then_some((new_ascent + new_descent) - (ascent + descent))
                     .unwrap_or(Length::ZERO);
-                let whole = (centered.ascent_delta == Length::ZERO && centered.descent.is_none())
-                    .then_some(whole_single)
-                    .flatten();
-                (new_ascent, new_descent, whole, once)
+                let whole = (!centered.absorbs_objects
+                    && centered.ascent_delta == Length::ZERO
+                    && centered.descent.is_none())
+                .then_some(whole_single)
+                .flatten();
+                (
+                    new_ascent,
+                    new_descent,
+                    whole,
+                    once,
+                    centered.absorbs_objects,
+                )
             },
         )
     }
@@ -363,6 +403,7 @@ impl Layout<'_> {
             ascent_delta: Length::ZERO,
             descent: None,
             face: None,
+            absorbs_objects: false,
         })
     }
 
@@ -397,7 +438,7 @@ impl Layout<'_> {
             line_descent: win_descent,
             bottom: self.device.dots(bottom_anchor(desc_dots, false)),
             label: glyph.label,
-            math: true,
+            kind: AlignedPieceKind::Math,
             plain_key: None,
             unshifted: false,
         }
@@ -430,7 +471,7 @@ impl Layout<'_> {
                     line_descent,
                     bottom,
                     label: glyph.label,
-                    math: false,
+                    kind: AlignedPieceKind::Text,
                     plain_key: Some((win_top, line_descent)),
                     unshifted: unshifted_text(face),
                 })
@@ -445,7 +486,7 @@ impl Layout<'_> {
                     line_descent: win_descent,
                     bottom: Length::ZERO,
                     label: false,
-                    math: false,
+                    kind: AlignedPieceKind::Object,
                     plain_key: None,
                     unshifted: false,
                 })
@@ -472,7 +513,7 @@ impl Layout<'_> {
                     line_descent: win_descent,
                     bottom: self.device.dots(bottom_anchor(desc_dots, false)),
                     label: false,
-                    math: true,
+                    kind: AlignedPieceKind::Math,
                     plain_key: None,
                     unshifted: false,
                 })
@@ -490,7 +531,7 @@ impl Layout<'_> {
             let Some(piece) = self.aligned_piece(&placed.piece, lock_math) else {
                 continue;
             };
-            if piece.math {
+            if piece.kind == AlignedPieceKind::Math {
                 let (top, descent) = math_box.unwrap_or((Length::ZERO, Length::ZERO));
                 math_box = Some((top.max(piece.win_top), descent.max(piece.win_descent)));
             } else {
@@ -506,7 +547,7 @@ impl Layout<'_> {
                 line_descent: win_descent,
                 bottom: self.device.dots(bottom_anchor(desc_dots, false)),
                 label: false,
-                math: true,
+                kind: AlignedPieceKind::Math,
                 plain_key: None,
                 unshifted: false,
             });
@@ -514,19 +555,27 @@ impl Layout<'_> {
         pieces
     }
 
-    /// Computes the shifted ascent delta and shifted non-label descent for a non-exact aligned
-    /// line without structured math.
+    /// Computes the shifted ascent delta, shifted non-label descent, and whether inline objects
+    /// alongside text were absorbed into the shifted box for a non-exact aligned line without
+    /// structured math.
     fn aligned_box_deltas(
         &self,
         pieces: &[AlignedPiece],
         middle: CenteredMiddle,
         rule: LineSpacing,
-    ) -> (Length, Option<Length>) {
-        if pieces.iter().any(|p| p.math) {
-            return (Length::ZERO, None);
+    ) -> (Length, Option<Length>, bool) {
+        if pieces.iter().any(|p| p.kind == AlignedPieceKind::Math) {
+            return (Length::ZERO, None, false);
         }
+        let has_object = pieces.iter().any(|p| p.kind == AlignedPieceKind::Object);
+        let has_text = pieces.iter().any(|p| p.kind == AlignedPieceKind::Text);
+        let absorbs_objects = has_object && has_text;
+        // `m.ascent` from `line_metrics` excludes inline objects; measure `baseline_top` over
+        // non-object pieces when text is present so `m.ascent + (shifted_top - baseline_top)`
+        // reaches the full shifted top of both text and inline objects.
         let baseline_top = pieces
             .iter()
+            .filter(|p| !absorbs_objects || p.kind != AlignedPieceKind::Object)
             .map(|p| p.win_top + p.above_win_top)
             .max()
             .unwrap_or(Length::ZERO);
@@ -554,7 +603,7 @@ impl Layout<'_> {
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO);
         let descent = (shifted_descent != baseline_descent).then_some(shifted_descent);
-        (ascent_delta, descent)
+        (ascent_delta, descent, absorbs_objects)
     }
 
     /// Shared-line alignment for non-exact lines under `top`, `center`, or `bottom`.
@@ -587,7 +636,8 @@ impl Layout<'_> {
             TextAlignment::Auto | TextAlignment::Baseline => return None,
         };
         let middle = CenteredMiddle { anchor, lock_math };
-        let (ascent_delta, descent) = self.aligned_box_deltas(&pieces, middle, rule);
+        let (ascent_delta, descent, absorbs_objects) =
+            self.aligned_box_deltas(&pieces, middle, rule);
         let face = match anchor {
             CenteredAnchor::Middle { tallest, top } if pieces.iter().all(|p| p.unshifted) => {
                 let below = descent.or_else(|| {
@@ -609,6 +659,7 @@ impl Layout<'_> {
             ascent_delta,
             descent,
             face,
+            absorbs_objects,
         })
     }
 }
@@ -704,7 +755,7 @@ const fn rows_piece(rows: RowsBox, label: bool) -> AlignedPiece {
         line_descent: rows.below,
         bottom: rows.moves.bottom,
         label,
-        math: false,
+        kind: AlignedPieceKind::Text,
         plain_key: None,
         unshifted: false,
     }
