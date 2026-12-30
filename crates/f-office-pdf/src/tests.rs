@@ -1959,18 +1959,28 @@ fn keeps_ctm_unscaled_when_stroking_a_scaled_or_slanted_glyph_run() {
     let pdf = write_pdf(&list, &fonts).unwrap();
     let page = &read(&pdf)[0];
     assert_eq!(page.shown.len(), places.len());
-    for (shown, (x, y)) in page.shown.iter().zip(places) {
-        assert!(reads_as(shown.x, x) && reads_as(shown.y, y), "{shown:?}");
-    }
-    assert!(!page.stroked.is_empty());
+    assert!(
+        page.shown
+            .iter()
+            .zip(places)
+            .all(|(shown, (x, y))| reads_as(shown.x, x) && reads_as(shown.y, y))
+    );
     assert_eq!(page.stroked.len(), page.stroked_ctm_dets.len());
-    for (&(color, width, join), &det) in page.stroked.iter().zip(&page.stroked_ctm_dets) {
-        assert_eq!(color, [0, 0, 0, 255]);
-        assert!((width - 2.0).abs() < 1e-4, "{width}");
-        assert!(matches!(join, Join::Miter));
-        // CTM must stay unit-scale so PDF's `w` stroke width is not distorted by `Turn`.
-        assert!((det - 1.0).abs() < 1e-5, "CTM det={det}");
-    }
+    assert!(
+        !page.stroked.is_empty()
+            && page.stroked.iter().zip(&page.stroked_ctm_dets).all(
+                |(&(color, width, join), &det)| {
+                    // CTM must stay unit-scale so PDF's `w` stroke width is not distorted by `Turn`.
+                    color == [0, 0, 0, 255]
+                        && (width - 2.0).abs() < 1e-4
+                        && matches!(join, Join::Miter)
+                        && (det - 1.0).abs() < 1e-5
+                }
+            ),
+        "stroked={:?} dets={:?}",
+        page.stroked,
+        page.stroked_ctm_dets
+    );
 }
 
 #[test]
