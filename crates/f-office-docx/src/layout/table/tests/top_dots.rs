@@ -294,8 +294,9 @@ fn places_the_line_at_a_page_foot_below_a_plain_row_as_the_line_that_closes_the_
     // page's foot. Below a plain row, whose lines are all single and `auto`, the target that
     // places that line as the line that closes the table starts it 13 dots above its end, one
     // dot higher than its drawn width above it, and keeps its drawn width; below a row of black
-    // lines, which is not plain, it lies at its drawn width above its end either way. The line
-    // that closes the table on the next page does not move.
+    // lines, which is not plain, it lies at its drawn width above its end either way. The lines
+    // down end at the line's top, and their ends start there, also where it lies above the dot
+    // of the row's end. The line that closes the table on the next page does not move.
     use crate::quirks::PageFootLines;
     let word = crate::profile::testing::Machine::Word.profile().unwrap();
     let device = word.device();
@@ -344,6 +345,19 @@ fn places_the_line_at_a_page_foot_below_a_plain_row_as_the_line_that_closes_the_
                     .unwrap()
             })
             .collect();
+        // The lines down end at the top of the line at the first page's foot, and their ends
+        // fill the line's whole height: no piece ends inside it, and each piece that ends at
+        // its bottom starts at its top.
+        let (top, bottom) = (pages[0].0, pages[0].0 + pages[0].1);
+        for item in list.pages()[0].items() {
+            if let Item::Rect(r) = item {
+                let end = r.y + r.height;
+                assert!(!(top < end && end < bottom), "{color} {variant:?} {r:?}");
+                if end == bottom {
+                    assert_eq!(r.y, top, "{color} {variant:?} {r:?}");
+                }
+            }
+        }
         pages
     };
     let drawn = lowest("auto", PageFootLines::DrawnWidth);

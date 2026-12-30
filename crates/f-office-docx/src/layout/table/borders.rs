@@ -2651,17 +2651,25 @@ impl Layout<'_> {
     /// ([`Self::bottom_end`]), where the cell draws one. Where that border starts below `y`,
     /// the line that the row drew, which ends where the row's lines down end
     /// ([`Self::line_down_end`]), runs on to the border's top in one piece
-    /// ([`Self::run_on_to`]), and its end starts there. Adds to `above` the left edge and top
-    /// of each end that a line of the row runs on into.
+    /// ([`Self::run_on_to`]), and its end starts there. Where the border starts above the dot
+    /// nearest `y`, as below a plain row, that line ends at the border's top and its end starts
+    /// there, unless the border has a shadow or a space, whose ends start at that dot at the
+    /// highest. Adds to `above` the left edge and top of each end that a line of the row runs
+    /// on into.
     fn foot_line_ends(&mut self, slot: &Slot, y: Length, above: &mut Vec<Point>) {
         let Some(bottom) = slot.borders.bottom else {
             return;
         };
         let start = self.device.snap(y);
         let drawn = self.line_down_end(y);
-        let top = (self.bottom_parts(bottom, y).first())
-            .map_or(start, |part| part.start)
-            .max(start);
+        let first = self.bottom_parts(bottom, y).first().map(|part| part.start);
+        let top = first.map_or(start, |at| {
+            if has_shadow_or_space(bottom) {
+                at.max(start)
+            } else {
+                at
+            }
+        });
         let end = self.bottom_end(bottom, y);
         for (border, side) in [
             (slot.borders.left, CellSide::Left),
@@ -2673,7 +2681,7 @@ impl Layout<'_> {
                 let found = self.run_on_to(border, color, line, (drawn, top));
                 let at = Point {
                     x: line.start,
-                    y: found.unwrap_or(start),
+                    y: found.unwrap_or(top.min(start)),
                 };
                 if found.is_some() {
                     above.push(at);
@@ -2687,8 +2695,8 @@ impl Layout<'_> {
     }
 
     /// Lengthens the vertical line of `border` at `line` that ends at `drawn`, the last one
-    /// drawn, down to `top`, so that it runs on in one piece to the top of the line at a
-    /// page's foot. Gives where the line now ends, `top`, also when another cell that shares
+    /// drawn, down to `top`, or shortens it up to `top`, so that it ends in one piece at the top
+    /// of the line at a page's foot. Gives where the line now ends, `top`, also when another cell that shares
     /// it lengthened it, or `None` where the line is drawn with dashes or where no such line
     /// is drawn.
     fn run_on_to(
@@ -2715,6 +2723,7 @@ impl Layout<'_> {
         let (at, bottom) = found?;
         if bottom != top
             && let Some(Item::Rect(r)) = self.items.item_mut(at)
+            && r.y < top
         {
             r.height = top - r.y;
         }
