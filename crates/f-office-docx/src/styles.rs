@@ -65,6 +65,27 @@ pub(crate) fn is_default(doc: &Document, node: NodeId) -> bool {
         .is_some_and(on_off::on_only_for_1_or_true)
 }
 
+/// Returns `(has_table_props, overrides_normal_size)` for a `w:style` element.
+fn table_style_flags(doc: &Document, node: NodeId, kind: StyleKind) -> (bool, bool) {
+    if kind != StyleKind::Table {
+        return (false, false);
+    }
+    let has_child_elements = |tag| {
+        doc.child(node, W, tag)
+            .is_some_and(|child| doc.child_elements(child).next().is_some())
+    };
+    let has_table_props = ["tblPr", "trPr", "tcPr"]
+        .into_iter()
+        .any(has_child_elements)
+        || doc.child(node, W, "tblStylePr").is_some();
+    let overrides_normal_size = has_child_elements("pPr")
+        || has_child_elements("rPr")
+        || doc
+            .child_elements(node)
+            .any(|n| doc.is(n, W, "tblStylePr") && doc.child_elements(n).next().is_some());
+    (has_table_props, overrides_normal_size)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Style {
     kind: StyleKind,
@@ -90,6 +111,8 @@ struct Style {
     /// The cell borders of a table style's `w:tcPr/w:tcBorders`.
     cell_borders: TableBorders,
     regions: Vec<(Region, RegionStyle)>,
+    /// Whether a table style carries non-empty `w:pPr`, `w:rPr`, or `w:tblStylePr`.
+    overrides_normal_size: bool,
 }
 
 /// What a table style sets for one region of a table.
@@ -210,6 +233,10 @@ pub struct TableStyle {
     pub(crate) region_alignment: Option<Alignment>,
     /// Whether this style resolved to a defined table style in `styles.xml`.
     pub(crate) resolved: bool,
+    /// Whether a non-default table style in the chain carries non-empty `w:pPr`, `w:rPr`, or
+    /// `w:tblStylePr`, which lets it override `Normal`'s direct 12 pt `w:sz` before mode 15
+    /// when `overrideTableStyleFontSizeAndJustification` is off.
+    pub(crate) overrides_normal_size: bool,
 }
 
 impl TableStyle {
@@ -243,6 +270,7 @@ impl TableStyle {
             shading_pattern: self.shading_pattern,
             align: self.align,
             cell_margins: self.cell_margins,
+            overrides_normal_size: self.overrides_normal_size,
             ..Self::default()
         };
         for region in regions {
@@ -524,11 +552,7 @@ impl Styles {
                 StyleKind::Character | StyleKind::Numbering => {}
             }
         }
-        let has_table_props = kind == StyleKind::Table
-            && (["tblPr", "trPr", "tcPr"].into_iter().any(|tag| {
-                doc.child(node, W, tag)
-                    .is_some_and(|child| doc.child_elements(child).next().is_some())
-            }) || doc.child(node, W, "tblStylePr").is_some());
+        let (has_table_props, overrides_normal_size) = table_style_flags(doc, node, kind);
         let based_on = doc
             .child(node, W, "basedOn")
             .and_then(|b| doc.attribute(b, Some(W), "val"))
@@ -601,6 +625,7 @@ impl Styles {
                     Some((region, RegionStyle::read(reader, n)))
                 })
                 .collect(),
+            overrides_normal_size,
         };
         self.by_id.insert(id.to_owned(), style);
         if let Some(name) = name {
@@ -668,7 +693,15 @@ impl Styles {
             resolved: id.is_some(),
             ..TableStyle::default()
         };
+        let default_table = self
+            .default_table_style
+            .as_deref()
+            .and_then(|d| self.style(d));
         for style in self.chain(id) {
+            if style.overrides_normal_size && default_table.is_none_or(|d| !std::ptr::eq(style, d))
+            {
+                out.overrides_normal_size = true;
+            }
             let replaces_borders = style.table.borders != TableBorders::default();
             out.table.apply(&style.table);
             if replaces_borders {
@@ -796,6 +829,14 @@ impl Styles {
         self.chain(self.paragraph_style_id(style))
             .into_iter()
             .any(|s| normal.is_none_or(|n| !std::ptr::eq(s, n)) && s.run.size.is_some())
+    }
+
+    /// The font size (`w:sz`) directly set on the default paragraph style (`Normal`), if any.
+    pub(crate) fn normal_direct_size(&self) -> Option<i64> {
+        self.default_paragraph_style
+            .as_deref()
+            .and_then(|id| self.style(id))
+            .and_then(|style| style.run.size)
     }
 
     /// The list that a paragraph style gives a paragraph (`w:numPr` of the style or of a style

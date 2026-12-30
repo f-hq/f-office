@@ -4602,14 +4602,10 @@ fn table_cell_empty_mark_matching_doc_defaults_yields_to_normal_before_mode_15()
         .list;
         find(&list, 'b').2 - find(&list, 'a').2
     };
-    let s14 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
-    let s14_ovr = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat>"#;
-    let s15 = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
-
     let base_doc = make_doc("TableNormal", "", 22);
-    let m14 = gap(&base_doc, s14);
-    let m14_ovr = gap(&base_doc, s14_ovr);
-    let m15 = gap(&base_doc, s15);
+    let m14 = gap(&base_doc, COMPAT_MODE_14);
+    let m14_ovr = gap(&base_doc, COMPAT_MODE_14_OVR);
+    let m15 = gap(&base_doc, COMPAT_MODE_15);
     assert!(
         m14 > m15,
         "mode 14 without override yields to Normal: {m14} vs {m15}"
@@ -4618,10 +4614,144 @@ fn table_cell_empty_mark_matching_doc_defaults_yields_to_normal_before_mode_15()
         m14_ovr, m15,
         "overrideTableStyleFontSizeAndJustification=1 keeps direct sz"
     );
-    assert_eq!(gap(&make_doc("TableNormal", "StyleB", 22), s14), m14);
-    assert_eq!(gap(&make_doc("TableNormal", "StyleA", 22), s14), m15);
-    assert_eq!(gap(&make_doc("CustomTbl", "", 22), s14), m15);
-    assert!(gap(&make_doc("TableNormal", "", 20), s14) < m15);
+    assert_eq!(
+        gap(&make_doc("TableNormal", "StyleB", 22), COMPAT_MODE_14),
+        m14
+    );
+    assert_eq!(
+        gap(&make_doc("TableNormal", "StyleA", 22), COMPAT_MODE_14),
+        m15
+    );
+    assert_eq!(gap(&make_doc("CustomTbl", "", 22), COMPAT_MODE_14), m15);
+    assert!(gap(&make_doc("TableNormal", "", 20), COMPAT_MODE_14) < m15);
+}
+
+const COMPAT_MODE_14: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+const COMPAT_MODE_14_OVR: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat>"#;
+const COMPAT_MODE_15: &str = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+
+fn cascaded_run_and_mark(
+    styles_xml: &str,
+    settings_inner: &str,
+    tbl_style: &str,
+    regions: &[crate::table::Region],
+    p_style: Option<&str>,
+    mark_sz: Option<i64>,
+) -> (Option<i64>, Option<i64>, Option<bool>, Option<i64>) {
+    use crate::layout::testing::parse;
+    use crate::numbering::Numbering;
+    use crate::props::ParaProps;
+    use crate::reader::PartReader;
+    use crate::styles::{Settings, Styles};
+
+    let s_doc = parse(styles_xml);
+    let styles = Styles::read(&mut PartReader::new(&s_doc), s_doc.root().unwrap());
+    let set_xml = format!(
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{settings_inner}</w:settings>"#
+    );
+    let set_doc = parse(&set_xml);
+    let settings = Settings::read(&mut PartReader::new(&set_doc), set_doc.root().unwrap());
+    let cell = styles.table(Some(tbl_style)).for_regions(regions);
+    let own = ParaProps {
+        style: p_style.map(str::to_owned),
+        mark: crate::props::RunProps {
+            size: mark_sz,
+            size_cs: mark_sz,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let numbering = Numbering::default();
+    let cascaded = crate::cascade::paragraph((&styles, &settings, &numbering), &own, Some(&cell));
+    let mark = crate::cascade::character(&styles, &cascaded.run, None, &cascaded.props.mark);
+    (
+        cascaded.run.size,
+        cascaded.run.size_cs,
+        cascaded.run.bold,
+        mark.size,
+    )
+}
+
+fn compat_styles_xml(dd_sz: Option<u32>, norm_sz: Option<u32>) -> String {
+    let dd = dd_sz.map_or_else(String::new, |v| {
+        format!(r#"<w:sz w:val="{v}"/><w:szCs w:val="{v}"/>"#)
+    });
+    let norm = norm_sz.map_or_else(String::new, |v| {
+        format!(r#"<w:rPr><w:b/><w:sz w:val="{v}"/><w:szCs w:val="{v}"/></w:rPr>"#)
+    });
+    format!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:docDefaults><w:rPrDefault><w:rPr>{dd}</w:rPr></w:rPrDefault></w:docDefaults>
+        <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>{norm}</w:style>
+        <w:style w:type="paragraph" w:styleId="ListParagraph"><w:basedOn w:val="Normal"/></w:style>
+        <w:style w:type="paragraph" w:styleId="Derived20"><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>
+        <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:pPr><w:spacing w:after="0"/></w:pPr></w:style>
+        <w:style w:type="table" w:styleId="BareGrid"><w:basedOn w:val="TableNormal"/></w:style>
+        <w:style w:type="table" w:styleId="EmptyParts"><w:basedOn w:val="TableNormal"/><w:pPr/><w:rPr/><w:tblStylePr w:type="firstRow"/></w:style>
+        <w:style w:type="table" w:styleId="GridPpr"><w:basedOn w:val="TableNormal"/><w:pPr><w:spacing w:after="0"/></w:pPr></w:style>
+        <w:style w:type="table" w:styleId="ChildOfPpr"><w:basedOn w:val="GridPpr"/></w:style>
+        <w:style w:type="table" w:styleId="GridSpr"><w:basedOn w:val="TableNormal"/><w:tblStylePr w:type="firstRow"><w:rPr><w:sz w:val="20"/></w:rPr></w:tblStylePr></w:style>
+        <w:style w:type="table" w:styleId="Tbl20"><w:basedOn w:val="TableNormal"/><w:rPr><w:sz w:val="20"/></w:rPr></w:style>
+        <w:style w:type="table" w:styleId="Tbl22"><w:basedOn w:val="TableNormal"/><w:rPr><w:sz w:val="22"/></w:rPr></w:style>
+        </w:styles>"#
+    )
+}
+
+#[test]
+fn mode14_table_style_overrides_normal_12pt_triggers_and_guards() {
+    use crate::table::Region;
+
+    let (s14, s14_ovr, s15) = (COMPAT_MODE_14, COMPAT_MODE_14_OVR, COMPAT_MODE_15);
+    let st = compat_styles_xml(Some(22), Some(24));
+    let first = [Region::FirstRow];
+    let cases = [
+        (s14, "TableNormal", &[][..], None, None, (24, 24)),
+        (s14, "BareGrid", &[][..], None, None, (24, 24)),
+        (s14, "EmptyParts", &[][..], None, None, (24, 24)),
+        (
+            s14,
+            "GridPpr",
+            &[][..],
+            Some("ListParagraph"),
+            None,
+            (22, 22),
+        ),
+        (s14, "ChildOfPpr", &[][..], None, Some(22), (22, 22)),
+        (s14, "GridPpr", &[][..], Some("Derived20"), None, (20, 20)),
+        (s14_ovr, "GridPpr", &[][..], None, None, (24, 24)),
+        (s15, "GridPpr", &[][..], None, None, (24, 24)),
+        (s14, "Tbl20", &[][..], None, None, (24, 24)),
+        (s14, "Tbl22", &[][..], None, None, (22, 22)),
+        (s14, "GridSpr", &first[..], None, None, (24, 24)),
+        (s14, "GridSpr", &[][..], None, None, (22, 22)),
+    ];
+    for (settings, tbl, regions, p_style, mark, (want_run, want_mark)) in cases {
+        let got = cascaded_run_and_mark(&st, settings, tbl, regions, p_style, mark);
+        assert_eq!(
+            got,
+            (Some(want_run), Some(want_run), Some(true), Some(want_mark)),
+            "{tbl} {p_style:?} {mark:?}"
+        );
+    }
+    let st_dd20 = compat_styles_xml(Some(20), Some(24));
+    assert_eq!(
+        cascaded_run_and_mark(&st_dd20, s14, "GridPpr", &[], None, Some(22)),
+        (Some(24), Some(24), Some(true), Some(22))
+    );
+    let st_n26 = compat_styles_xml(Some(22), Some(26));
+    assert_eq!(
+        cascaded_run_and_mark(&st_n26, s14, "GridPpr", &[], None, None).0,
+        Some(26)
+    );
+    let st_dd_none = compat_styles_xml(None, Some(24));
+    assert_eq!(
+        cascaded_run_and_mark(&st_dd_none, s14, "GridPpr", &[], None, None).0,
+        Some(24)
+    );
+    assert_eq!(
+        cascaded_run_and_mark(&st_dd_none, s14, "Tbl22", &[], None, None).0,
+        Some(22)
+    );
 }
 
 #[test]

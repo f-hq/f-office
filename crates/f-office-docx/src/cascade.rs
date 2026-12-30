@@ -7,6 +7,7 @@ use std::num::NonZeroU32;
 
 use crate::body::{Paragraph, Run};
 use crate::numbering::Numbering;
+use crate::params;
 use crate::props::{Alignment, MarkChange, ParaProps, RunProps};
 use crate::quirks::Quirks;
 use crate::styles::{Settings, Styles, TableStyle, TableStyleOverride};
@@ -36,7 +37,7 @@ pub(crate) fn paragraph(
     own: &ParaProps,
     cell: Option<&TableStyle>,
 ) -> Cascaded {
-    let (style_props, run) = styles.paragraph(own.style.as_deref(), cell);
+    let (style_props, mut run) = styles.paragraph(own.style.as_deref(), cell);
     let mut props = style_props.clone();
     props.apply(own);
     // The list and the level may come from different layers of the cascade. A paragraph whose
@@ -63,27 +64,91 @@ pub(crate) fn paragraph(
     {
         props.alignment = Some(region_align);
     }
-    // Before mode 15 without `overrideTableStyleFontSizeAndJustification=1`, a direct
-    // `w:pPr/w:rPr/w:sz` matching `w:docDefaults` inside a table cell yields to `Normal`'s
-    // font size when neither the table style nor a derived paragraph style sets its own `w:sz`.
-    if settings.table_style_override == TableStyleOverride::Off
-        && settings.mode_rules.drops_table_mark_default_size()
-        && let Some(cell_style) = cell
-        && cell_style.run.size.is_none()
-        && !styles.template_run_defaults()
-        && let Some(default_size) = styles.default_run().size
-        && props.mark.size == Some(default_size)
-        && !styles.paragraph_style_overrides_normal_size(own.style.as_deref())
-    {
-        props.mark.size = None;
-        if props.mark.size_cs == Some(default_size) {
-            props.mark.size_cs = None;
-        }
+    if let Some(cell_style) = cell {
+        apply_table_compat_font_size(
+            (styles, settings),
+            own.style.as_deref(),
+            cell_style,
+            (&mut props, &mut run),
+        );
     }
     Cascaded {
         props,
         run,
         list: numbered,
+    }
+}
+
+/// Applies Word's pre-mode-15 (`TABLE_MARK_DEFAULT_SIZE_STOP_MODE`) table-cell font-size rules
+/// when `overrideTableStyleFontSizeAndJustification` is off and no derived paragraph style sets
+/// `w:sz`.
+fn apply_table_compat_font_size(
+    (styles, settings): (&Styles, &Settings),
+    style: Option<&str>,
+    cell_style: &TableStyle,
+    (props, run): (&mut ParaProps, &mut RunProps),
+) {
+    if settings.table_style_override != TableStyleOverride::Off
+        || !settings.mode_rules.drops_table_mark_default_size()
+        || styles.paragraph_style_overrides_normal_size(style)
+    {
+        return;
+    }
+    let default_run = (!styles.template_run_defaults()).then(|| styles.default_run());
+    override_normal_table_size(styles, default_run, cell_style, run);
+    drop_table_mark_default_size(default_run, cell_style, props);
+}
+
+/// Overrides `Normal`'s direct 12 pt (`TEMPLATE_FONT_SIZE`) `w:sz`/`w:szCs` with the cell's
+/// resolved table-style or `docDefaults` size when a non-default table style carries non-empty
+/// `w:pPr`, `w:rPr`, or `w:tblStylePr` and that effective size is not 10 pt (`DEFAULT_FONT_SIZE`).
+fn override_normal_table_size(
+    styles: &Styles,
+    default_run: Option<&RunProps>,
+    cell_style: &TableStyle,
+    run: &mut RunProps,
+) {
+    if !cell_style.overrides_normal_size
+        || styles.normal_direct_size() != Some(params::TEMPLATE_FONT_SIZE)
+    {
+        return;
+    }
+    let Some(effective_size) = cell_style
+        .run
+        .size
+        .or_else(|| default_run.and_then(|d| d.size))
+        .filter(|&size| size != params::DEFAULT_FONT_SIZE)
+    else {
+        return;
+    };
+    run.size = Some(effective_size);
+    if let Some(cs) = cell_style
+        .run
+        .size_cs
+        .or_else(|| default_run.and_then(|d| d.size_cs))
+    {
+        run.size_cs = Some(cs);
+    }
+}
+
+/// Drops a direct `w:pPr/w:rPr/w:sz` (and matching `w:szCs`) equal to `w:docDefaults` when the
+/// cell's resolved table style sets no `w:sz`.
+fn drop_table_mark_default_size(
+    default_run: Option<&RunProps>,
+    cell_style: &TableStyle,
+    props: &mut ParaProps,
+) {
+    if cell_style.run.size.is_some() {
+        return;
+    }
+    let Some(default_size) = default_run.and_then(|d| d.size) else {
+        return;
+    };
+    if props.mark.size == Some(default_size) {
+        props.mark.size = None;
+        if props.mark.size_cs == Some(default_size) {
+            props.mark.size_cs = None;
+        }
     }
 }
 
