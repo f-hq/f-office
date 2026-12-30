@@ -56,6 +56,7 @@ use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
+use crate::quirks::StoryEastAsianText;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TextEndMarks;
 use crate::quirks::TopLinePunct;
@@ -945,6 +946,20 @@ pub(in crate::layout) const fn latin_balanced_space(
         // quirk: LatinBalancedSpaces::Shrink (src/quirks.rs)
         LatinBalancedSpaces::Shrink if lone_latin && shrinks_every_line => SpaceKind::BalancedLatin,
         LatinBalancedSpaces::Shrink | LatinBalancedSpaces::Fixed => SpaceKind::Balanced,
+    }
+}
+
+/// The East Asian text that the layout of a header, a footer, a text box or another story takes
+/// from the body's `body`: the body's where the target balances such a story's spaces as the
+/// body's (`StoryEastAsianText::Body`), and none elsewhere.
+pub(in crate::layout) const fn story_east_asian_text(
+    quirks: &Quirks,
+    body: super::BodyEastAsian,
+) -> super::BodyEastAsian {
+    match quirks.story_east_asian_text {
+        // quirk: StoryEastAsianText::Body (src/quirks.rs)
+        StoryEastAsianText::Body => body,
+        StoryEastAsianText::Absent => super::BodyEastAsian::Absent,
     }
 }
 

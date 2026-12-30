@@ -80,7 +80,7 @@ impl Layout<'_> {
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
-            0,
+            (0, self.east_asian_text),
             self.shaper.fork(),
             self.numbering
                 .with_counters(self.numbering.counters().clone()),

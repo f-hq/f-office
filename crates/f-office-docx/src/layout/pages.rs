@@ -1203,7 +1203,7 @@ impl<'a> Layout<'a> {
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
-            blocks.len(),
+            (blocks.len(), self.east_asian_text),
             self.shaper.fork(),
             self.numbering
                 .with_counters(self.numbering.counters().clone()),
@@ -1235,7 +1235,7 @@ impl<'a> Layout<'a> {
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
-            blocks.len(),
+            (blocks.len(), self.east_asian_text),
             self.shaper.fork(),
             self.numbering
                 .with_counters(self.numbering.counters().clone()),
@@ -1324,7 +1324,7 @@ impl<'a> Layout<'a> {
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
-            blocks.len(),
+            (blocks.len(), self.east_asian_text),
             shaper,
             self.numbering.with_counters(counters),
         );

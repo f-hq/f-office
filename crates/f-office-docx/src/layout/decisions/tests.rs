@@ -12,10 +12,10 @@ use super::{
     lone_spaces, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
     own_size_share, page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
     run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
-    translucent_paint, unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks,
-    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
-    vml_object_step, wraps_upward,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
+    story_east_asian_text, top_band_rows, translucent_paint, unhung_mark_lead, unhung_mark_word,
+    unnamed_east_asian_breaks, upright_across, upright_along, upright_form, vinculum_rounding,
+    vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -39,10 +39,10 @@ use crate::quirks::{
     LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
     NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
     PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
-    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
-    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
-    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    ShareSize, SpacesWithoutRoom, StartMarkShare, StoryEastAsianText, TopLinePunct,
+    TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
+    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -722,6 +722,18 @@ fn a_lone_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink(
             latin_balanced_space(&fixed, lone_latin, every_line),
             SpaceKind::Balanced
         );
+    }
+}
+
+#[test]
+fn a_story_takes_the_body_east_asian_text_only_under_body() {
+    use crate::layout::BodyEastAsian;
+    let base = Profile::base();
+    let body = base.with_variant(StoryEastAsianText::Body).quirks();
+    let absent = base.with_variant(StoryEastAsianText::Absent).quirks();
+    for text in [BodyEastAsian::Present, BodyEastAsian::Absent] {
+        assert_eq!(story_east_asian_text(&body, text), text);
+        assert_eq!(story_east_asian_text(&absent, text), BodyEastAsian::Absent);
     }
 }
 

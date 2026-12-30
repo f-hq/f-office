@@ -2303,11 +2303,12 @@ impl<'a> Layout<'a> {
     /// and whose lists go on from the counters of `numbering` in place of a copy of the
     /// context's, so that a story copies the lists of the flow that holds it once. A story lays
     /// out upright in its section, also one of a section on a turned page: only the body of
-    /// such a section turns onto its page, with the stories that it holds.
+    /// such a section turns onto its page, with the stories that it holds. The story takes the
+    /// East Asian text that the target's stories take from the body's `body`.
     fn story(
         contexts: (&'a Context<'a>, &'a Context<'a>),
         section: &Section,
-        blocks: usize,
+        (blocks, body): (usize, BodyEastAsian),
         shaper: Shaper<'a>,
         numbering: Numbering,
     ) -> Self {
@@ -2316,7 +2317,9 @@ impl<'a> Layout<'a> {
             ..*section
         };
         let sections = Sections::one(SectionLayout::plain(&upright, blocks));
-        Self::with_sections(contexts, Cow::Owned(sections), shaper, numbering)
+        let mut layout = Self::with_sections(contexts, Cow::Owned(sections), shaper, numbering);
+        layout.east_asian_text = decisions::story_east_asian_text(&layout.context.quirks, body);
+        layout
     }
 
     /// Makes a layout that fills `sections` from the first, with the lists of `numbering`.
