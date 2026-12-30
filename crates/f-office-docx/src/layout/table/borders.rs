@@ -3275,7 +3275,9 @@ impl SideLines {
     /// of the sum of that edge, the left grid line's distance from it with the twips that the
     /// table's grid shift gains and the left half width, each a part of its own
     /// ([`Device::parts_dot`]), and the right end the dot of the same parts and the fill's
-    /// width, the cell's width less both half widths, as one more part.
+    /// width as one more part. The fill spans the width of the cell's lines, widened on the left
+    /// by what the inner part of its text edge has over the left half width and on the right by
+    /// what its right margin has over the right half width.
     pub(super) fn of(device: &Device, slot: &Slot) -> Self {
         let side = |border: Option<Border>, x, extra_dot| {
             border.map_or_else(
@@ -3296,11 +3298,15 @@ impl SideLines {
             (inset(slot.own_borders.left), inset(slot.own_borders.right));
         let fill = match slot.fill_edge {
             // The column's exact edge, the left grid line's distance from it in whole twips and
-            // the inset, each a part of its own; the right end adds the fill's width, the cell's
-            // width less both insets, as one more part.
+            // the inset, each a part of its own; the right end adds the fill's width as one
+            // more part: the width of the cell's lines, with what the text edge's inner part has
+            // over the left inset and what the right margin has over the right inset.
             Some(edge) => {
                 let start = [edge, slot.left + slot.twip_rest - edge, left_inset];
-                let width = slot.right - slot.left - left_inset - right_inset;
+                let room = slot.text_room;
+                let width = room.width
+                    + (room.inner - left_inset).max(Length::ZERO)
+                    + (slot.margins.right - right_inset).max(Length::ZERO);
                 (
                     device.parts_dot(start),
                     device.parts_dot(start.into_iter().chain([width])),

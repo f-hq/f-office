@@ -201,6 +201,10 @@ struct Slot<'t> {
     /// Width of the cell's unmirrored OOXML left own border (before `<w:bidiVisual/>` mirroring
     /// and neighbor border collapse), which sets the minimum left text start in collapsed cells.
     logical_own_left: Length,
+    /// The room of the cell's text on the target ([`decisions::cell_text_room`]): the room of
+    /// its text column ([`Self::column`]), from which the cell's fill also takes its width where
+    /// its ends are summed in parts ([`borders::SideLines::of`]).
+    text_room: decisions::CellRoom,
     /// The lines with which a cell of a table with cell spacing draws its own box: those of
     /// `borders`, but where the target draws a side that the cell does not set with the table's
     /// inside line of that side's direction, at the table's edges as well. The box keeps the room
@@ -386,9 +390,9 @@ impl Slot<'_> {
         self.right + self.drawn_shift
     }
 
-    /// The text column of the cell, in the room that [`decisions::cell_text_room`] gives it.
-    fn column(&self, quirks: &crate::quirks::Quirks) -> Column {
-        let parts = CellParts {
+    /// The parts of the cell that place its text column ([`decisions::cell_text_room`]).
+    fn cell_parts(&self) -> CellParts {
+        CellParts {
             left: self.left,
             right: self.right,
             margins: (self.margins.left, self.margins.right),
@@ -403,8 +407,12 @@ impl Slot<'_> {
             upright: self.upright(),
             text_rest: self.text_start.rest,
             edge_aligned: self.text_start.edge_aligned,
-        };
-        let room = decisions::cell_text_room(quirks, &parts);
+        }
+    }
+
+    /// The text column of the cell, in the room that [`decisions::cell_text_room`] gives it.
+    fn column(&self) -> Column {
+        let room = self.text_room;
         let (box_left, box_right) = match self.gaps {
             Some(gaps) => (
                 self.left + gaps.left + width(self.borders.left),

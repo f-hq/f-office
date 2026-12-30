@@ -1841,11 +1841,14 @@ pub enum LeftTableFills {
     /// text edge of a cell is: a cell fill's left end is the sum of the column edge, the cell's
     /// left grid line's distance from it with what the table's grid shift gains in whole twips,
     /// and half the width of the cell's own left line cut to whole twips, and its right end
-    /// adds the fill's width, the cell's width less both such halves, as one more part; a text
-    /// line's fill starts at the dot of the cell's text edge and ends at the sum of that edge's
-    /// parts and the width of the cell's text as one more part. In modes 15 and 14, at column
-    /// edges whose fixed-point points lie on and off their exact places, for lines of 0, 2, 4,
-    /// 6, 12 and 18 eighths of a point.
+    /// adds the fill's width as one more part: the width of the cell's text, widened on each
+    /// side by what the cell's margin, or on the left the inner part of its text edge, has over
+    /// that side's half line, which is the cell's width less both such halves where both
+    /// margins are as wide as those halves; a text line's fill starts at the dot of the cell's
+    /// text edge and ends at the sum of that edge's parts and the width of the cell's text as
+    /// one more part. In modes 15 and 14, at column edges whose fixed-point points lie on and
+    /// off their exact places, for lines of 0, 2, 4, 6, 8, 12 and 18 eighths of a point and
+    /// margins narrower than half the lines.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -1880,7 +1883,9 @@ pub enum EdgeTableText {
     /// [`CenteredTableLines::FromOuterEdge`]. The text and the edge of its space then round to
     /// the device as in any cell. Turned text keeps the exact place, and so does the text of a
     /// cell whose left margin is less than half its left line, which starts half the line right
-    /// of the exact grid line under [`CellTextRoom::CombinedBorderMinimum`].
+    /// of the exact grid line under [`CellTextRoom::CombinedBorderMinimum`], unless it starts
+    /// that half rounded down to a whole twip right of the place on a whole twip under
+    /// [`HalfLineText::DownToTwip`].
     ///
     /// - class: undocumented
     /// - status: derived
@@ -2703,18 +2708,20 @@ pub enum FixedTableColumns {
 }
 quirk!(FixedTableColumns: SavedGrid, RowNeeds);
 
-/// How far right of its left grid line the upright text of a cell without cell spacing starts
-/// before the edge-aligned mode, where the cell's left margin is less than half its left line
+/// How far right of its left grid line the upright text of a cell without cell spacing starts,
+/// where the cell's left margin is less than half its left line
 /// ([`CellTextRoom::CombinedBorderMinimum`], `layout/decisions.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HalfLineText {
-    /// Exactly half the line, which can end in half a twip.
+    /// Exactly half the line, which can end in half a twip, from the exact grid line.
     ///
     /// - class: undocumented
     /// - status: derived
     Exact,
-    /// Half the line rounded down to a whole twip, or the margin where it is wider: one twip
-    /// less than half a line of an odd number of whole twips.
+    /// Half the line rounded down to a whole twip, or the margin where it is wider, in every
+    /// mode: one twip less than half a line of an odd number of whole twips. From the
+    /// edge-aligned mode the text starts it from the table's place on a whole twip, as the text
+    /// of a cell whose margin is wider does.
     ///
     /// - class: undocumented
     /// - status: measured

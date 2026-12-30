@@ -13,7 +13,7 @@ use super::{
     line_room, own_or_held_shading, own_or_style_shading, shading_fill, width,
 };
 use crate::layout::Column;
-use crate::layout::decisions::{RowAlignmentSource, TableRules};
+use crate::layout::decisions::{CellRoom, RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
 use crate::props::{Border, Color, ShadingFill, ShadingPattern};
 use crate::styles::TableStyle;
@@ -180,9 +180,9 @@ pub(super) struct TextStart {
     /// half its left border gains when it is rounded up to whole twips. The upright text of its
     /// cells starts that much further right. Any other table has none.
     pub(super) rest: Length,
-    /// Whether the table lays out in the edge-aligned mode, from mode 15, which decides how far
-    /// right of its left grid line the text of a cell starts whose left margin is less than
-    /// half its left line ([`crate::layout::decisions::cell_text_room`]).
+    /// Whether the table lays out in the edge-aligned mode, from mode 15, which decides whether
+    /// the text of a cell whose left margin is less than half its left line starts from the
+    /// table's place on a whole twip ([`crate::layout::decisions::cell_text_room`]).
     pub(super) edge_aligned: bool,
 }
 
@@ -1609,6 +1609,7 @@ impl<'t> TableGrid<'t> {
                     diagonals: self.cell_diagonals(row, *span),
                     own_borders: mine,
                     logical_own_left: width(mine.left),
+                    text_room: CellRoom::default(),
                     box_lines,
                     top_parts: self.slot_top_parts(row, *span, mine.top, (joined_above, edges)),
                     gaps: spacing.map(|s| Gaps {
@@ -1636,7 +1637,9 @@ impl<'t> TableGrid<'t> {
                 } else {
                     slot
                 };
-                // The side lines follow the slot's left and right as they stand, mirrored or not.
+                // The text room and the side lines follow the slot's left and right as they
+                // stand, mirrored or not.
+                slot.text_room = self.table_rules.cell_text_room(&slot.cell_parts());
                 slot.sides = SideLines::of(&self.device, &slot);
                 slot
             })

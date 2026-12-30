@@ -1875,7 +1875,7 @@ impl Layout<'_> {
     /// its text edge, and the dot of the sum of that edge's parts and the width of its text as
     /// one more part ([`Column::cell_dot_of`]). `None` outside an upright cell.
     fn text_span(&self, slot: &Slot) -> Option<(Length, Length)> {
-        let mut column = slot.column(&self.context.quirks);
+        let mut column = slot.column();
         column.origin = self.column.origin;
         Some((
             column.cell_text_dot(&self.device)?,
@@ -1886,7 +1886,7 @@ impl Layout<'_> {
     /// Layout column for an upright table cell, keeping the enclosing page-column origin and
     /// recording the cell's inner horizontal border edges for paragraph shading clamps.
     fn cell_column(&self, slot: &Slot) -> Column {
-        let mut column = slot.column(&self.context.quirks);
+        let mut column = slot.column();
         column.origin = self.column.origin;
         column.cell_fill_edges = Some(self.cell_horizontal_inner(slot));
         column

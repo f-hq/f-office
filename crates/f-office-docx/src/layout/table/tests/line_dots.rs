@@ -10,10 +10,11 @@ use super::rects_600;
 use crate::grid::DOT;
 use crate::layout::testing::{NORMAL, p, pass_with, table, target_at};
 use crate::numbering::Numbering;
+use crate::profile::Profile;
 use crate::quirks::{
-    CellFillSides, CellLineFills, LeftTableFills, LeftTableHalves, LineStartHalves,
-    NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge, SpacedLineOrigin,
-    TableEdgeHalves, TableLines,
+    CellFillSides, CellLineFills, CellTextRoom, HalfLineText, LeftTableFills, LeftTableHalves,
+    LineStartHalves, NestedEdgeHalves, NestedRightToLeftLineDots, RightToLeftEdge,
+    SpacedLineOrigin, TableEdgeHalves, TableLines,
 };
 
 /// A single line of `eighths` eighths of a point.
@@ -142,15 +143,21 @@ fn rounds_a_left_table_s_line_on_half_a_dot_away_from_its_edge_where_the_quirk_s
 /// fills: the left and right x of each, in dots, the cell's own fill first and then the fill
 /// over each of its text lines.
 fn left_fills(body: &str, fills: LeftTableFills) -> Vec<(i64, i64)> {
+    fills_with(body, |configuration| configuration.with_variant(fills))
+}
+
+/// The fills of [`left_fills`] on a target that also takes the variants that `more` sets.
+fn fills_with(body: &str, more: impl FnOnce(Profile) -> Profile) -> Vec<(i64, i64)> {
     let target = target_at(600, |configuration| {
-        configuration
-            .with_variant(TableLines::RoundsCenters)
-            .with_variant(TableEdgeHalves::FixedPoint)
-            .with_variant(LeftTableHalves::AwayFromEdge)
-            .with_variant(LineStartHalves::FixedPoint)
-            .with_variant(CellFillSides::InsideLines)
-            .with_variant(CellLineFills::EachLine)
-            .with_variant(fills)
+        more(
+            configuration
+                .with_variant(TableLines::RoundsCenters)
+                .with_variant(TableEdgeHalves::FixedPoint)
+                .with_variant(LeftTableHalves::AwayFromEdge)
+                .with_variant(LineStartHalves::FixedPoint)
+                .with_variant(CellFillSides::InsideLines)
+                .with_variant(CellLineFills::EachLine),
+        )
     });
     let list = pass_with(body, (NORMAL, Some(15)), None, Numbering::default(), target).list;
     let unit = DOT / 2;
@@ -171,9 +178,14 @@ fn left_fills(body: &str, fills: LeftTableFills) -> Vec<(i64, i64)> {
 /// twips.
 fn filled(indent: i64, first: i64) -> String {
     let props = format!(r#"<w:tblInd w:w="{indent}" w:type="dxa"/>{}"#, borders());
+    filled_with(&props, first)
+}
+
+/// The table of [`filled`] with the table properties `props`.
+fn filled_with(props: &str, first: i64) -> String {
     let shading = r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="1F4E79"/></w:tcPr>"#;
     let cell = format!("{shading}{}", p("a"));
-    table(&props, &[first, 2400], &[("", &[&cell, &p("b")])]) + &section(1440)
+    table(props, &[first, 2400], &[("", &[&cell, &p("b")])]) + &section(1440)
 }
 
 #[test]
@@ -203,6 +215,29 @@ fn sums_the_ends_of_a_left_table_s_fills_in_parts_where_the_quirk_says() {
     // the inset back from it, 1,204 and -10 twips, would round by -0.2 and take the dot below.
     let parts = left_fills(&filled(-8, 1202), LeftTableFills::FixedPointParts);
     assert_eq!(parts, [(605, 1098), (646, 1057)]);
+}
+
+#[test]
+fn ends_a_summed_cell_fill_at_the_width_of_its_text_with_what_its_margins_have_over_the_halves() {
+    // In mode 15, without cell margins and with lines of 15 twips, the left grid line lies
+    // 7.5 twips right of the indent of -2 twips, half a twip left of the table's place on a
+    // whole twip, and the cell's fill starts half the left line cut to 7 twips inside that
+    // place, at 1,453 twips, dot 605.42. The width of the cell's text is the cell's 1,210
+    // twips less half the sum of its side lines, 15 twips, and no margin has anything over the
+    // halves of the lines, so the fill and the fill over the text line end 1,195 twips
+    // further right, at 2,648 twips, on dot 1,103.33. The cell's width less both halves,
+    // 1,196 twips, would end the cell's fill at 2,649 twips, on dot 1,103.75.
+    let side = line(6);
+    let props = format!(
+        r#"<w:tblInd w:w="-2" w:type="dxa"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar><w:tblBorders><w:left {side}/><w:right {side}/><w:insideV {side}/></w:tblBorders>"#
+    );
+    let fills = fills_with(&filled_with(&props, 1210), |configuration| {
+        configuration
+            .with_variant(LeftTableFills::FixedPointParts)
+            .with_variant(CellTextRoom::CombinedBorderMinimum)
+            .with_variant(HalfLineText::DownToTwip)
+    });
+    assert_eq!(fills, [(605, 1103), (605, 1103)]);
 }
 
 /// A table of one cell of 6,000 twips without lines, whose left margin is `margin` twips and

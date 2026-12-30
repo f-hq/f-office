@@ -150,7 +150,7 @@ fn an_indent_with_a_wide_line_puts_the_first_grid_line_on_a_whole_twip_where_the
 }
 
 #[test]
-fn a_cell_without_a_margin_starts_its_text_half_its_line_down_to_a_twip_before_mode_15() {
+fn a_cell_without_a_margin_starts_its_text_half_its_line_down_to_a_twip() {
     use crate::layout::testing::target_at;
     use crate::quirks::{HalfLineText, IndentLineRoom, TableIndent};
     use f_office_units::Length;
@@ -159,22 +159,27 @@ fn a_cell_without_a_margin_starts_its_text_half_its_line_down_to_a_twip_before_m
     // the first grid line lies 8 twips left of the indent, at 1,434 twips, the second 2,004
     // twips further right. Exactly half the line starts the texts at 1,441.5 and 3,445.5 twips,
     // dots 601 and 1,436; half the line rounded down to 7 twips starts them at 1,441 and 3,445,
-    // dots 600 and 1,435. From mode 15 the rule does not hold.
-    let props = concat!(
-        r#"<w:tblInd w:w="2" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
-        r#"<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
-        r#"<w:tblBorders><w:left w:val="single" w:sz="6"/>"#,
-        r#"<w:insideV w:val="single" w:sz="6"/></w:tblBorders>"#
-    );
-    let body = table(props, &[2004, 2000], &[("", &[&p("n"), &p("m")])]);
-    let starts = |text: HalfLineText, mode: u32| {
+    // dots 600 and 1,435.
+    let lines = |left: u32| {
+        format!(
+            r#"<w:tblBorders><w:left w:val="single" w:sz="{left}"/><w:insideV w:val="single" w:sz="6"/></w:tblBorders>"#
+        )
+    };
+    let body = |indent: u32, left: u32| {
+        let props = format!(
+            r#"<w:tblInd w:w="{indent}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>{}"#,
+            lines(left)
+        );
+        table(&props, &[2004, 2000], &[("", &[&p("n"), &p("m")])])
+    };
+    let starts = |text: HalfLineText, mode: u32, body: &str| {
         let target = target_at(600, |p| {
             p.with_variant(CellTextRoom::CombinedBorderMinimum)
                 .with_variant(TableIndent::ExplicitTextStart)
                 .with_variant(IndentLineRoom::UpToTwip)
                 .with_variant(text)
         });
-        let pass = pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
+        let pass = pass_with(body, ("", Some(mode)), None, Numbering::default(), target);
         (
             find_all(&pass.list, 'n')[0].1,
             find_all(&pass.list, 'm')[0].1,
@@ -182,11 +187,33 @@ fn a_cell_without_a_margin_starts_its_text_half_its_line_down_to_a_twip_before_m
     };
     let dot = Length::UNITS_PER_TWIP * 1440 / 600;
     let dots = |(first, second): (i64, i64)| (first / dot, second / dot);
-    assert_eq!(dots(starts(HalfLineText::Exact, 14)), (601, 1436));
-    assert_eq!(dots(starts(HalfLineText::DownToTwip, 14)), (600, 1435));
+    let before_15 = body(2, 6);
     assert_eq!(
-        starts(HalfLineText::DownToTwip, 15),
-        starts(HalfLineText::Exact, 15)
+        dots(starts(HalfLineText::Exact, 14, &before_15)),
+        (601, 1436)
+    );
+    assert_eq!(
+        dots(starts(HalfLineText::DownToTwip, 14, &before_15)),
+        (600, 1435)
+    );
+    // Mode 15, an indent of 8 twips and a table's left line of 1 pt (20 twips): the first grid
+    // line lies half that line, 10 twips, right of the indent, at 1,458 twips, on a whole twip,
+    // and the first text 10 twips further right, at 1,468 twips, dot 612. The second grid line
+    // lies at 3,462 twips. Exactly half the second cell's left line starts its text at 3,469.5
+    // twips, dot 1,446; half the line rounded down starts it at 3,469, dot 1,445.
+    let from_15 = body(8, 8);
+    assert_eq!(dots(starts(HalfLineText::Exact, 15, &from_15)), (612, 1446));
+    assert_eq!(
+        dots(starts(HalfLineText::DownToTwip, 15, &from_15)),
+        (612, 1445)
+    );
+    // With a table's left line of 15 twips the first grid line lies at 1,449.5 twips, half a
+    // twip left of the table's place on a whole twip. Half the line rounded down from that
+    // place starts the texts where exactly half the line from the exact grid lines does.
+    let odd_edge = body(2, 6);
+    assert_eq!(
+        starts(HalfLineText::DownToTwip, 15, &odd_edge),
+        starts(HalfLineText::Exact, 15, &odd_edge)
     );
 }
 

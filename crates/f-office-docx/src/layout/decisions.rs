@@ -181,7 +181,7 @@ pub(in crate::layout) struct CellGaps {
 
 /// The room of a cell's text: where its lines start, what lies between the cell's left edge and
 /// that start, and how wide the lines are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::layout) struct CellRoom {
     /// The x where the cell's lines start.
     pub(in crate::layout) left: Length,
@@ -200,13 +200,13 @@ pub(in crate::layout) struct CellRoom {
 /// `CellTextRoom::CombinedBorderMinimum`, a collapsed cell whose left margin is set has separate
 /// border minima for its left start and its line width: the width leaves the larger of the sum
 /// of the margins and half the sum of the side lines cut down to a whole twip, and a margin less
-/// than half the left line leaves the text half the line right of the exact grid line; before the
-/// edge-aligned mode,
-/// upright text takes that half rounded down to a whole twip under `HalfLineText::DownToTwip`.
-/// Only upright text starts from the table's place on a whole twip; turned text keeps the exact
-/// place, and so does the text that starts half the left line right of it. In a row with cell
-/// spacing, the margin is a part of the text edge's sum of its own, or under
-/// `SpacedCellEdge::OneLength` a share of the one length of the text edge.
+/// than half the left line leaves the text half the line right of the grid line. Under
+/// `HalfLineText::DownToTwip` upright text takes that half rounded down to a whole twip in every
+/// mode. Only upright text starts from the table's place on a whole twip; turned text keeps the
+/// exact place, and so does the text that starts half the left line right of it, but in the
+/// edge-aligned mode the text that starts the rounded half right of it starts from that place
+/// too. In a row with cell spacing, the margin is a part of the text edge's sum of its own, or
+/// under `SpacedCellEdge::OneLength` a share of the one length of the text edge.
 pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> CellRoom {
     let (left_margin, right_margin) = cell.margins;
     let (left_line, right_line) = cell.lines;
@@ -231,12 +231,15 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
         && cell.left_margin_set
         && quirks.cell_text_room == CellTextRoom::CombinedBorderMinimum;
     let half_left = cell.own_left_line.div_toward_zero(2);
-    let half_room = match quirks.half_line_text {
+    // The half of the left line from which the text starts, and whether the text that starts
+    // there keeps the table's place on a whole twip.
+    let (half_room, placed_on_half) = match quirks.half_line_text {
         // quirk: HalfLineText::DownToTwip (src/quirks.rs)
-        HalfLineText::DownToTwip if cell.upright && !cell.edge_aligned => {
-            half_left.toward_zero_whole(Length::UNITS_PER_TWIP)
-        }
-        HalfLineText::Exact | HalfLineText::DownToTwip => half_left,
+        HalfLineText::DownToTwip if cell.upright => (
+            half_left.toward_zero_whole(Length::UNITS_PER_TWIP),
+            cell.edge_aligned,
+        ),
+        HalfLineText::Exact | HalfLineText::DownToTwip => (half_left, false),
     };
     let gap = if minimum { gap.max(half_room) } else { gap };
     let on_half_line = minimum && left_margin < half_left;
@@ -251,7 +254,7 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
         right - right_margin - left - gap
     };
     let inner = gap;
-    let rest = if cell.upright && !on_half_line {
+    let rest = if cell.upright && (placed_on_half || !on_half_line) {
         cell.text_rest
     } else {
         Length::ZERO
@@ -2000,6 +2003,11 @@ impl TableRules {
     /// The rules of the target whose resolved quirks are `quirks`.
     pub(in crate::layout) const fn of(quirks: &Quirks) -> Self {
         Self(*quirks)
+    }
+
+    /// The room of the text of the table cell of the parts `cell` ([`cell_text_room`]).
+    pub(in crate::layout) fn cell_text_room(self, cell: &CellParts) -> CellRoom {
+        cell_text_room(&self.0, cell)
     }
 
     /// Of two lines where two cells meet, `own` of the cell that lays out the line and `other`

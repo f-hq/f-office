@@ -148,7 +148,7 @@ impl Layout<'_> {
             TextDirection::TopToBottom => (DOWN, false),
             TextDirection::EastAsianTopToBottom => (DOWN, true),
         };
-        let upright = slot.column(&self.context.quirks);
+        let upright = slot.column();
         let (left, across) = (upright.left, upright.width);
         let row_top = top + slot.margins.top;
         let row_bottom = bottom - slot.margins.bottom;
