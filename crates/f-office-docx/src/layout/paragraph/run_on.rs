@@ -187,7 +187,7 @@ impl Layout<'_> {
         (first, index): (usize, usize),
     ) -> Option<Paragraph> {
         let parts = paragraphs.get(first..=index)?;
-        let (lead_props, lead_label, lead_shift, label_mark) = {
+        let (lead_props, lead_label, lead_shift, lead_start, label_mark) = {
             let lead = resolved.get(first)?;
             let mut label_mark = self.mark_props(&lead.run, &lead.props);
             label_mark.hidden = None;
@@ -195,6 +195,7 @@ impl Layout<'_> {
                 ParaProps::clone(&lead.props),
                 lead.label.clone(),
                 lead.label_shift,
+                lead.start,
                 label_mark,
             )
         };
@@ -239,6 +240,7 @@ impl Layout<'_> {
         own.props = Rc::new(props);
         own.label = lead_label;
         own.label_shift = lead_shift;
+        own.start = lead_start;
         own.run_on = RunOn::Joined(Box::new(Joined {
             first_line,
             bases,

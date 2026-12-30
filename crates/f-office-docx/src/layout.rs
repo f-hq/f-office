@@ -360,6 +360,8 @@ struct Resolved {
     /// How far the label starts before the start of the first line: its width when it ends
     /// there, half of it when it is centered there.
     label_shift: Length,
+    /// Where the paragraph starts among the breaks and the hidden text that come first in it.
+    start: measure::ParagraphStart,
     /// Whether the paragraph is a run-on lead or a run-on paragraph.
     run_on: paragraph::RunOn,
     /// The language of the paragraph: its mark's Latin language, or the region's where the

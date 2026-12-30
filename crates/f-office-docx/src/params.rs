@@ -5023,13 +5023,14 @@ pub const FIRST_LINE_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const RUN_ON_LEAD_LINES_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
-/// The compatibility mode of Word 2013, from which a paragraph keeps its start where a page or
-/// column break in hidden text ends its leading breaks. Before it, its list label, its first-line
-/// indent and its space before go with the hidden break.
+/// The compatibility mode of Word 2013, from which hidden text and the page and column breaks in it
+/// have no part in where a paragraph starts. Before it, hidden text before a break is the
+/// paragraph's first line, and where a hidden break ends its leading breaks, its list label, its
+/// first-line indent and its space before go with the break.
 ///
 /// - unit: compatibility mode
 /// - status: measured
-pub const HIDDEN_BREAK_LABEL_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+pub const HIDDEN_BREAK_START_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
 /// The compatibility mode of Word 2013, from which only the last line of a paragraph that draws
 /// a bottom border needs the border's space and width below its text at the foot of a page,

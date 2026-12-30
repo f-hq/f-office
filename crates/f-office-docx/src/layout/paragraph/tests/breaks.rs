@@ -601,17 +601,46 @@ fn drops_list_label_on_page_break_only_paragraphs() {
         assert_eq!(find_all(&kept, '2').len(), 1, "{breaks} on_line");
     }
 
-    // Vanished text before the page break keeps the label on page 1.
-    let hid_before = format!(
-        "{}{}{}",
-        num_p("<w:r><w:t>A</w:t></w:r>"),
-        num_p(
-            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>x</w:t></w:r><w:r><w:br w:type="page"/></w:r>"#
-        ),
-        num_p("<w:r><w:t>B</w:t></w:r>"),
-    );
-    let kept = pass_with(&hid_before, (NORMAL, Some(15)), None, numbering, after).list;
-    assert_eq!(find_all(&kept, '2').len(), 1);
+    // Below mode 15, hidden content counts: hidden text before the page break keeps the label on
+    // the break's line, and a hidden break before text takes the label with it. From mode 15, the
+    // paragraph starts as it does without the hidden content.
+    let hidden = |content: &str| format!("<w:r><w:rPr><w:vanish/></w:rPr>{content}</w:r>");
+    let page = r#"<w:br w:type="page"/>"#;
+    for (runs, mode, labels) in [
+        (hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"), 14, 1),
+        (hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"), 15, 0),
+        (hidden(page) + "<w:r><w:t>C</w:t></w:r>", 14, 0),
+        (hidden(page) + "<w:r><w:t>C</w:t></w:r>", 15, 1),
+    ] {
+        let body = format!(
+            "{}{}{}",
+            num_p("<w:r><w:t>A</w:t></w:r>"),
+            num_p(&runs),
+            num_p("<w:r><w:t>B</w:t></w:r>"),
+        );
+        let list = pass_with(&body, (NORMAL, Some(mode)), None, numbering.clone(), after).list;
+        assert_eq!(find_all(&list, '2').len(), labels, "{runs} mode={mode}");
+        assert_eq!(find_all(&list, '3').len(), 1, "{runs} mode={mode}");
+    }
+}
+
+#[test]
+fn a_hidden_break_takes_the_first_line_indent_and_the_space_before_below_mode_15() {
+    let body = |runs: &str| {
+        format!(
+            r#"<w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before="240"/><w:ind w:left="720" w:firstLine="720"/></w:pPr>{runs}<w:r><w:t>B</w:t></w:r></w:p>"#
+        )
+    };
+    let place = |runs: &str, mode| find(&lay_out(&body(runs), NORMAL, Some(mode)), 'B');
+    let hidden_break = r#"<w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="page"/></w:r>"#;
+    let hidden_text = "<w:r><w:rPr><w:vanish/></w:rPr><w:t>x</w:t></w:r>";
+    assert_eq!(place(hidden_break, 15), place("", 15));
+    let (plain, taken) = (place("", 14), place(hidden_break, 14));
+    assert_eq!(plain.0, taken.0);
+    assert_eq!(plain.1 - taken.1, Length::from_twips(720).units());
+    assert!(taken.2 != plain.2);
+    // Hidden text before the break is the first line, which keeps them.
+    assert_eq!(place(&format!("{hidden_text}{hidden_break}"), 14), plain);
 }
 
 #[test]
