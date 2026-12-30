@@ -18,22 +18,37 @@ use crate::stamp::{Attribution, public_name};
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
 const SKIPPED_STEPS: usize = 64;
 
-/// The source host `H` as the bridge drives it.
-struct Engine<'a, H>(&'a mut H);
+/// The source host `H` as the bridge drives it: the bridge reads and edits the text that shows
+/// every tracked change, as the shared document holds it, whatever the host shows the person.
+struct Engine<'a, H> {
+    host: &'a mut H,
+    /// The source with its shown text, while the host shows another.
+    shown: Option<SourceDocument>,
+}
+
+impl<'a, H: SourceHost> Engine<'a, H> {
+    fn new(host: &'a mut H) -> Self {
+        let shown = host.source().shown();
+        Self { host, shown }
+    }
+}
 
 impl<H: SourceHost> EngineHost for Engine<'_, H> {
     fn source(&self) -> &SourceDocument {
-        self.0.source()
+        self.shown.as_ref().unwrap_or_else(|| self.host.source())
     }
 
     fn transact(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {
-        self.0
+        let commit = self
+            .host
             .apply(edits, None, HistoryMode::Outside)
-            .map_err(|failure| CollabError::Engine(failure.into()))
+            .map_err(|failure| CollabError::Engine(failure.into()))?;
+        self.shown = self.host.source().shown();
+        Ok(commit)
     }
 
     fn set_author(&mut self, author: Option<String>) {
-        self.0.set_revision_author(author);
+        self.host.set_revision_author(author);
     }
 }
 
@@ -82,8 +97,15 @@ impl<H: SourceHost> CollabHost<H> {
     pub fn join(mut host: H, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
         host.set_own_tracking(false);
         let base = doc.base_docx()?;
-        let mut bridge = doc.bridge(host.source(), &base)?;
-        let commits = bridge.apply(doc.loro(), &[CollabDelta::Document], &mut Engine(&mut host))?;
+        let mut bridge = {
+            let shown = host.source().shown();
+            doc.bridge(shown.as_ref().unwrap_or_else(|| host.source()), &base)?
+        };
+        let commits = bridge.apply(
+            doc.loro(),
+            &[CollabDelta::Document],
+            &mut Engine::new(&mut host),
+        )?;
         let mut undo = UndoManager::new(doc.loro());
         undo.set_merge_interval(0);
         undo.add_exclude_origin_prefix(FORM_ORIGIN);
@@ -273,9 +295,9 @@ impl<H: SourceHost> CollabHost<H> {
         if deltas.is_empty() {
             return Ok(None);
         }
-        let commits = self
-            .bridge
-            .apply(self.doc.loro(), deltas, &mut Engine(&mut self.host))?;
+        let commits =
+            self.bridge
+                .apply(self.doc.loro(), deltas, &mut Engine::new(&mut self.host))?;
         // A transaction of the source takes back the composition that it showed.
         self.composing &= commits.is_empty();
         Ok(joined(commits))
@@ -292,8 +314,11 @@ impl<H: SourceHost> CollabHost<H> {
     /// follows the shared document.
     pub fn encode_position(&self, position: EditPosition) -> Result<Vec<u8>, CollabError> {
         self.check_follows()?;
+        let shown = self.host.source().shown();
+        let source = shown.as_ref().unwrap_or_else(|| self.host.source());
+        let position = self.host.source().place_in_shown(position);
         self.bridge
-            .encode_position(self.doc.loro(), self.host.source(), position)
+            .encode_position(self.doc.loro(), source, position)
     }
 
     /// The place of the source that the shared position `shared` names now; none when its text
@@ -306,8 +331,12 @@ impl<H: SourceHost> CollabHost<H> {
     /// [`Self::failure`] once the source no longer follows the shared document.
     pub fn resolve_position(&self, shared: &[u8]) -> Result<Option<EditPosition>, CollabError> {
         self.check_follows()?;
-        self.bridge
-            .resolve_position(self.doc.loro(), self.host.source(), shared)
+        let shown = self.host.source().shown();
+        let source = shown.as_ref().unwrap_or_else(|| self.host.source());
+        let found = self
+            .bridge
+            .resolve_position(self.doc.loro(), source, shared)?;
+        Ok(found.map(|position| self.host.source().place_of_shown(position)))
     }
 
     /// The shared range of `range`: the shared positions of its start and its end.
@@ -330,11 +359,19 @@ impl<H: SourceHost> CollabHost<H> {
             self.undo.group_start()?;
         }
         let author = self.host.source().revision_author().map(str::to_owned);
+        let shown = self.host.source().shown();
         let (written, signed) = {
             let (doc, mut pen) = self.doc.with_pen(author, self.attribution.clone());
-            let written =
-                self.bridge
-                    .write_commit(doc, self.host.source(), &commit.changes, &mut pen);
+            let written = match &shown {
+                Some(source) => {
+                    self.bridge
+                        .write_shown_commit(doc, source, &commit.changes, &mut pen)
+                }
+                None => {
+                    self.bridge
+                        .write_commit(doc, self.host.source(), &commit.changes, &mut pen)
+                }
+            };
             (written, pen.signed())
         };
         self.doc.commit_engine();

@@ -13,7 +13,7 @@ use f_office::transaction::{
     Affinity, Block, Edit, EditPosition, EditRange, HistoryMode, NodeKey, ParagraphProperty,
     RunProperty, SourceDocument, ThreadComment,
 };
-use f_office::{Alignment, Limits};
+use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
 
 use super::{Room, agent, document, tables};
@@ -358,11 +358,23 @@ impl Session {
                     self.room.client(copy).undo_agent_batch(&batch).unwrap();
                 }
             }
+            18 if self.seeded.chance(50) => self.show(copy),
             18 => self.offline[copy] = !self.offline[copy],
             _ => self.check_file(copy),
         }
         self.send(copy);
         self.send(0);
+    }
+
+    /// Makes copy `copy` show its tracked changes, or hide them, or show the original.
+    fn show(&mut self, copy: usize) {
+        let modes = [
+            MarkupMode::InlineMarkup,
+            MarkupMode::NoMarkup,
+            MarkupMode::Original,
+        ];
+        let mode = modes[self.seeded.below(modes.len())];
+        SourceHost::set_markup_mode(self.room.client(copy), mode).unwrap();
     }
 
     /// A random edit of copy `copy`.

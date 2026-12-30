@@ -36,6 +36,7 @@ use super::markup::{
     is_paragraph, mark_deleted, markers_within, needs_preserve, next_block, previous_block,
     w_child, w_name,
 };
+use super::shown::{Display, showing_all};
 use super::{
     BlockChange, ChangeSet, Edit, EditDefinitions, EditPosition, EditRange, PositionMap, Refusal,
     SourceParts, TextChange,
@@ -67,6 +68,9 @@ pub(super) struct Work<'d> {
     own_tracking: bool,
     /// Whether the transaction comes from outside the editing, whose edits are never tracked.
     outside: bool,
+    /// How the source shows its text, for a transaction from outside the editing whose places
+    /// are those of the shown text while the source shows another.
+    display: Option<Display>,
 }
 
 /// What a finished transaction did.
@@ -418,6 +422,7 @@ impl<'d> Work<'d> {
             tracking,
             own_tracking: false,
             outside: false,
+            display: None,
         }
     }
 
@@ -431,9 +436,23 @@ impl<'d> Work<'d> {
         }
     }
 
-    /// The transaction, whose edits are never tracked when it comes from `outside` the editing.
+    /// The transaction, whose edits are never tracked when it comes from `outside` the editing,
+    /// and whose places are then those of the shown text, whatever the source shows.
     pub(super) fn with_outside(self, outside: bool) -> Self {
-        Self { outside, ..self }
+        let display = outside
+            .then(|| Display::of(&self.part, self.markup_mode))
+            .flatten();
+        let markup_mode = if display.is_some() {
+            showing_all(self.markup_mode)
+        } else {
+            self.markup_mode
+        };
+        Self {
+            markup_mode,
+            outside,
+            display,
+            ..self
+        }
     }
 
     /// The transaction, which tracks its edits whatever its version's switch says while
@@ -468,6 +487,10 @@ impl<'d> Work<'d> {
 
     pub(super) fn finish(mut self) -> (XmlPart, SourceParts, Done) {
         self.changes.parts = self.parts.take_touched();
+        if let Some(display) = self.display.take() {
+            self.positions = display.show(&self.part, &mut self.changes, &self.positions);
+            self.selection = None;
+        }
         (
             self.part,
             self.parts,
@@ -571,30 +594,12 @@ impl<'d> Work<'d> {
             Edit::ReviewAll { author, accept } => {
                 self.review_all(author.as_deref(), *accept).map(|()| None)
             }
-            Edit::CommentOnRevision { range, text, date } => {
-                let range = self.positions.map_range(*range);
-                self.showing_all(|work| work.add_comment(range, text, date.as_deref()))
-                    .map(|()| None)
-            }
-            Edit::AddComment { range, text, date } => {
-                let range = self.positions.map_range(*range);
-                self.add_comment(range, text, date.as_deref())
-                    .map(|()| None)
-            }
-            Edit::ReplyToComment {
-                comment,
-                text,
-                date,
-            } => self
-                .reply_to_comment(comment, text, date.as_deref())
-                .map(|()| None),
-            Edit::ResolveComment { comment, resolved } => {
-                self.resolve_comment(comment, *resolved).map(|()| None)
-            }
-            Edit::MoveComment { comment, range } => {
-                let range = self.positions.map_range(*range);
-                self.move_comment(comment, range).map(|()| None)
-            }
+            Edit::CommentOnRevision { .. }
+            | Edit::AddComment { .. }
+            | Edit::ReplyToComment { .. }
+            | Edit::ResolveComment { .. }
+            | Edit::MoveComment { .. }
+            | Edit::DeleteComment { .. } => self.comment(edit).map(|()| None),
             Edit::SetRevisions {
                 range,
                 inserted,
@@ -604,7 +609,6 @@ impl<'d> Work<'d> {
                 self.set_revisions(range, inserted.as_ref(), deleted.as_ref())
                     .map(|()| None)
             }
-            Edit::DeleteComment { comment } => self.delete_comment(comment).map(|()| None),
         }
     }
 

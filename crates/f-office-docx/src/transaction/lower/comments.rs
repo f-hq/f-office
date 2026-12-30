@@ -19,7 +19,7 @@ use crate::kinds;
 use crate::ns::{self, MC, W, W14, W15};
 use crate::text_source::SourcePosition;
 use crate::transaction::markup::{elements, index_in_parent};
-use crate::transaction::{BlockChange, EditPosition, EditRange, Refusal};
+use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 
 /// The marks of a comment in the main part.
 const MARKS: [&str; 3] = ["commentRangeStart", "commentRangeEnd", "commentReference"];
@@ -33,6 +33,32 @@ struct Found {
 }
 
 impl Work<'_> {
+    /// Makes one edit of the comments.
+    pub(super) fn comment(&mut self, edit: &Edit) -> Result<(), Refusal> {
+        match edit {
+            Edit::CommentOnRevision { range, text, date } => {
+                let range = self.positions.map_range(*range);
+                self.showing_all(|work| work.add_comment(range, text, date.as_deref()))
+            }
+            Edit::AddComment { range, text, date } => {
+                let range = self.positions.map_range(*range);
+                self.add_comment(range, text, date.as_deref())
+            }
+            Edit::ReplyToComment {
+                comment,
+                text,
+                date,
+            } => self.reply_to_comment(comment, text, date.as_deref()),
+            Edit::ResolveComment { comment, resolved } => self.resolve_comment(comment, *resolved),
+            Edit::MoveComment { comment, range } => {
+                let range = self.positions.map_range(*range);
+                self.move_comment(comment, range)
+            }
+            Edit::DeleteComment { comment } => self.delete_comment(comment),
+            _ => Err(Refusal::NoSuchElement),
+        }
+    }
+
     /// Adds a comment of the revision author with the text `text` and the date `date` on
     /// `range`: the start of its range before the range's first character, its end and the run
     /// of its reference after the range's last one, and its text and its entry in the comments

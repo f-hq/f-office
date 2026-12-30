@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use super::lower::segments;
 use super::markup::{body_of, is_paragraph};
-use super::{PositionMap, SourceDocument};
+use super::{BlockChange, ChangeSet, EditPosition, PositionMap, SourceDocument};
 use crate::ns::W;
 use crate::revisions::MarkupMode;
 use crate::text_source::{Changes, TextSourceMap};
@@ -87,6 +87,55 @@ pub(super) fn reader_of(part: &XmlPart, paragraph: NodeKey, mode: MarkupMode) ->
     Some(at)
 }
 
+/// How a source that hides tracked changes shows its text before a transaction whose places are
+/// those of the shown text.
+pub(super) struct Display {
+    before: XmlPart,
+    mode: MarkupMode,
+}
+
+impl Display {
+    /// How `part` shows its text in `mode`; none when that is the shown text.
+    pub(super) fn of(part: &XmlPart, mode: MarkupMode) -> Option<Self> {
+        (showing_all(mode) != mode).then(|| Self {
+            before: part.clone(),
+            mode,
+        })
+    }
+
+    /// The map from the places of the displayed text before the transaction to those after it,
+    /// where `positions` maps the shown text of the one to that of `after`. Each paragraph that
+    /// displays the content of one that changed counts among `changes` too.
+    pub(super) fn show(
+        &self,
+        after: &XmlPart,
+        changes: &mut ChangeSet,
+        positions: &PositionMap,
+    ) -> PositionMap {
+        let named: BTreeSet<NodeKey> = changes
+            .text
+            .iter()
+            .map(|change| change.paragraph)
+            .chain(changes.blocks.iter().map(|change| change.node()))
+            .collect();
+        for node in named {
+            for part in [&self.before, after] {
+                if is_paragraph(part, node)
+                    && let Some(reader) = reader_of(part, node, self.mode)
+                    && after.parent(reader).is_some()
+                {
+                    changes.record(BlockChange::Changed { node: reader });
+                }
+            }
+        }
+        let shown = showing_all(self.mode);
+        let mut map = markup_map(&self.before, self.mode, shown);
+        map.then(positions);
+        map.then(&markup_map(after, shown, self.mode));
+        map
+    }
+}
+
 /// The paragraphs within `body` that hold a tracked change that a mode may hide, in order.
 fn changed_paragraphs(part: &XmlPart, body: NodeKey) -> Vec<NodeKey> {
     let mut found: Vec<NodeKey> = Vec::new();
@@ -143,6 +192,33 @@ fn nodes(map: &TextSourceMap) -> impl Iterator<Item = (NodeKey, Range<usize>)> +
 }
 
 impl SourceDocument {
+    /// The source whose text is the shown text of the current version, to read, without its
+    /// history; none when the source shows that text itself.
+    #[must_use]
+    pub fn shown(&self) -> Option<Self> {
+        let mode = showing_all(self.markup_mode);
+        (mode != self.markup_mode).then(|| {
+            let source = Self::new(self.main.clone(), mode, self.definitions.clone());
+            Self {
+                author: self.author.clone(),
+                date: self.date.clone(),
+                ..source.with_parts(self.parts.clone())
+            }
+        })
+    }
+
+    /// The place in the shown text of the place `position` of the current version's text.
+    #[must_use]
+    pub fn place_in_shown(&self, position: EditPosition) -> EditPosition {
+        markup_map(&self.main, self.markup_mode, showing_all(self.markup_mode)).map(position)
+    }
+
+    /// The place in the current version's text of the place `position` of its shown text.
+    #[must_use]
+    pub fn place_of_shown(&self, position: EditPosition) -> EditPosition {
+        self.shown_places().map(position)
+    }
+
     /// The map from the shown text of the current version to its text in the source's markup
     /// mode.
     pub(super) fn shown_places(&self) -> PositionMap {

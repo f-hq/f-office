@@ -143,6 +143,25 @@ fn new_stretches(before: &HashSet<ID>, after: &[(usize, ID, char)]) -> BTreeSet<
     found
 }
 
+/// Whether `stretch` is texts of `known`, each whole, one after the other: an undo may bring
+/// back several that then stand next to each other.
+fn joins(known: &BTreeSet<String>, stretch: &str) -> bool {
+    let mut ends = BTreeSet::from([0]);
+    while let Some(at) = ends.pop_first() {
+        if at == stretch.len() {
+            return true;
+        }
+        let rest = stretch.get(at..).unwrap_or_default();
+        ends.extend(
+            known
+                .iter()
+                .filter(|text| !text.is_empty() && rest.starts_with(text.as_str()))
+                .map(|text| at + text.len()),
+        );
+    }
+    false
+}
+
 /// The stretches of the text `text` of `doc` that each tracked change holds.
 fn marked(doc: &LoroDoc, text: &ContainerID) -> MarkedTexts {
     match doc.get_container(text.clone()) {
@@ -354,7 +373,10 @@ impl Claims {
         let past = self.past.get_or_insert_with(Past::new);
         past.follow(doc)?;
         let known = past.texts.get(&written.name());
-        Ok(known.is_some_and(|known| new.iter().all(|stretch| holds(known, stretch))))
+        Ok(known.is_some_and(|known| {
+            new.iter()
+                .all(|stretch| holds(known, stretch) || joins(known, stretch))
+        }))
     }
 }
 
@@ -363,4 +385,24 @@ fn forked(doc: &LoroDoc) -> LoroDoc {
     let copy = doc.fork();
     configure(&copy);
     copy
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::joins;
+
+    #[test]
+    fn only_whole_texts_join() {
+        let known = BTreeSet::from(["ab".to_owned(), "abc".to_owned(), "de".to_owned()]);
+        for (stretch, wanted) in [
+            ("abde", true),
+            ("abcde", true),
+            ("abd", false),
+            ("ba", false),
+        ] {
+            assert_eq!(joins(&known, stretch), wanted, "{stretch}");
+        }
+    }
 }

@@ -178,6 +178,16 @@ fn comment_part(name: &str) -> bool {
     file.starts_with("comments") || matches!(file, "people.xml" | "[Content_Types].xml")
 }
 
+/// Whether the mark of the paragraph `node` of `source` is deleted by a tracked change.
+fn has_deleted_mark(source: &SourceDocument, node: NodeKey) -> bool {
+    source.paragraph_elements(node).is_ok_and(|elements| {
+        elements.mark.iter().any(|element| {
+            element.revision.is_some()
+                && (element.name.ends_with(":del") || element.name.ends_with(":moveFrom"))
+        })
+    })
+}
+
 /// Whether the edit `edit` leaves the blocks of its story as they were: text replaced within one
 /// paragraph, or an object put into one.
 fn keeps_blocks(edit: &Edit) -> bool {
@@ -332,6 +342,42 @@ impl Bridge {
         bridge.body = entries;
         bridge.write_comments(doc, source, pen)?;
         Ok(bridge)
+    }
+
+    /// Writes the changes `changes` of a commit whose source hides tracked changes, `source`
+    /// being its shown text, as [`Self::write_commit`] does: a change of a paragraph that such a
+    /// source shows may be one of the paragraphs with deleted marks before it, whose content it
+    /// shows as its own.
+    pub(crate) fn write_shown_commit(
+        &mut self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        changes: &ChangeSet,
+        pen: &mut Pen<'_>,
+    ) -> Result<(), CollabError> {
+        let mut changes = changes.clone();
+        let mut touched: HashSet<NodeKey> = changes
+            .text
+            .iter()
+            .map(|change| change.paragraph)
+            .chain(changes.blocks.iter().copied().map(BlockChange::node))
+            .collect();
+        let nodes: Vec<NodeKey> = source
+            .body_blocks()
+            .into_iter()
+            .filter_map(block_node)
+            .collect();
+        for pair in nodes.windows(2).rev() {
+            let [before, after] = pair else { continue };
+            if touched.contains(after)
+                && !touched.contains(before)
+                && has_deleted_mark(source, *before)
+            {
+                touched.insert(*before);
+                changes.blocks.push(BlockChange::Changed { node: *before });
+            }
+        }
+        self.write_commit(doc, source, &changes, pen)
     }
 
     /// Writes the changes `changes` of a commit of `source` into the shared document `doc`.

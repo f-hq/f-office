@@ -321,6 +321,8 @@ pub(super) fn agent() -> Attribution {
 /// What the body of `source` and its comments hold, written out without its nodes and its
 /// comments' IDs, so that two sources of one content give one text.
 pub(super) fn dump(source: &SourceDocument) -> String {
+    let shown = source.shown();
+    let source = shown.as_ref().unwrap_or(source);
     let mut out = String::new();
     dump_blocks(source, &source.body_blocks(), 0, &mut out);
     out.push_str(&dump_comments(source));

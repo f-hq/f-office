@@ -2,6 +2,8 @@
 //! that a copy makes, what the other copies and the exported file hold, whom the updates name,
 //! and a shared document of the first form.
 
+use f_office::MarkupMode;
+
 use super::*;
 
 /// The account of the first copy's person.
@@ -217,6 +219,36 @@ fn check_decision(accept: bool) {
 }
 
 #[test]
+fn a_copy_that_hides_the_tracked_changes_edits_and_follows_the_same_document() {
+    // The original shows the deleted text at the end, which takes no typing.
+    for (mode, back) in [(MarkupMode::NoMarkup, 0), (MarkupMode::Original, 6)] {
+        let mut room = room(&["one two", "three"]);
+        let change = Edit::ReplaceText {
+            range: range(room.client(0), (0, 4), (1, 2)),
+            text: "new".to_owned(),
+        };
+        suggest(room.client(0), change);
+        SourceHost::set_markup_mode(room.client(1), mode).unwrap();
+        room.sync();
+        room.check();
+        let source = room.clients[1].source();
+        let first = source.paragraphs()[0];
+        let end = source.text(first).unwrap().text().len() - back;
+        let at = position_on(source, first, end, Affinity::Before);
+        let shared = room.clients[1].encode_position(at).unwrap();
+        assert_eq!(
+            room.clients[1].resolve_position(&shared),
+            Ok(Some(at)),
+            "{mode:?}"
+        );
+        type_each(room.client(1), 0, end, "xy", false);
+        type_at(room.client(0), 0, 0, "ab");
+        room.sync();
+        room.check();
+    }
+}
+
+#[test]
 fn an_acceptance_reaches_the_other_copy_and_an_undo_takes_it_back() {
     check_decision(true);
 }
@@ -407,4 +439,72 @@ fn an_agent_signs_what_is_new_in_its_file_and_keeps_the_rest() {
     let threads = room.clients[0].source().comment_threads();
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].replies[0].author, "Helper");
+}
+
+/// A shared document of the first form, as version 0.16.1 stored it, of a document without
+/// tracked changes and comments, with an agent's edit after its first version.
+const FIRST_FORM: &[u8] = include_bytes!("data/form-1-plain.bin");
+
+/// A shared document of the first form, as version 0.16.1 stored it, of [`reviewed`].
+const FIRST_FORM_REVIEWED: &[u8] = include_bytes!("data/form-1-reviewed.bin");
+
+/// The room of Ada and Bo on the shared document of the snapshot `snapshot`.
+fn room_of(snapshot: &[u8]) -> Room {
+    let mut room = Room {
+        clients: vec![join(snapshot, 1), join(snapshot, 2)],
+    };
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Bo", Some(BO));
+    room
+}
+
+/// The form that the shared document of `client` names.
+fn form(client: &Client) -> String {
+    format!("{:?}", client.doc().loro().get_map("meta").get("schema"))
+}
+
+#[test]
+fn a_shared_document_of_the_first_form_takes_suggestions_and_comments() {
+    let mut room = room_of(FIRST_FORM);
+    assert_eq!(texts(room.clients[0].source())[0], "one 2 two");
+    room.check();
+    type_at(room.client(0), 0, 0, "a ");
+    assert!(form(&room.clients[0]).contains("I64(1)"));
+    let change = replacing(room.client(0), (0, 1), "b");
+    suggest(room.client(0), change);
+    let comment = commenting(room.client(1), (0, 3), "Mine");
+    edit(room.client(1), comment);
+    room.sync();
+    room.check();
+    assert!(
+        room.clients
+            .iter()
+            .all(|client| form(client).contains("I64(2)"))
+    );
+    assert_eq!(changes(&room.clients[1]).len(), 2);
+    assert_eq!(room.clients[0].source().comment_threads().len(), 1);
+    let snapshot = room.clients[0].doc().export_snapshot().unwrap();
+    let joined = join(&snapshot, 3);
+    assert_eq!(dump(joined.source()), dump(room.clients[0].source()));
+}
+
+#[test]
+fn the_tracked_changes_of_a_document_of_the_first_form_stay_in_its_file() {
+    let mut room = room_of(FIRST_FORM_REVIEWED);
+    type_at(room.client(0), 1, 0, "a ");
+    let change = replacing(room.client(0), (0, 0), "b");
+    SourceHost::set_own_tracking(room.client(0), true);
+    let refused = SourceHost::apply(room.client(0), &[change], None, HistoryMode::New);
+    assert_eq!(refused.map(|_| ()), Err(CollabError::NotShared));
+    SourceHost::set_own_tracking(room.client(0), false);
+    room.sync();
+    let docx = room.clients[1].doc().export_docx().unwrap();
+    let source = open_source(&docx).unwrap();
+    let before = open_source(&reviewed()).unwrap();
+    assert_eq!(
+        source.tracked_changes().len(),
+        before.tracked_changes().len()
+    );
+    assert_eq!(source.comment_threads().len(), 1);
+    assert_eq!(texts(&source)[1], "a three");
 }
