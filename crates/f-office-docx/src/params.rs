@@ -5126,6 +5126,43 @@ pub const INSIDE_OFFSET_CODE: i64 = -12;
 /// - status: specified
 pub const OUTSIDE_OFFSET_CODE: i64 = -16;
 
+/// The offset down, in Word's older file format, that names a frame or a floating table aligned
+/// at the top of its vertical anchor ([MS-DOC] `sprmTDyaAbs` and `sprmPDyaAbs`). When anchored
+/// to `page` or `margin`, the same `w:tblpY` or `w:y` names top alignment; when anchored to
+/// `text`, `w:tblpYSpec="top"` or `w:yAlign="top"` acts as this negative offset.
+///
+/// - unit: twips
+/// - status: specified
+pub const VERTICAL_TOP_OFFSET_CODE: i64 = -4;
+
+/// The offset down, in Word's older file format, that names a frame or a floating table
+/// centered in its vertical anchor, read as [`VERTICAL_TOP_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const VERTICAL_CENTER_OFFSET_CODE: i64 = -8;
+
+/// The offset down, in Word's older file format, that names a frame or a floating table aligned
+/// at the bottom of its vertical anchor, read as [`VERTICAL_TOP_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const VERTICAL_BOTTOM_OFFSET_CODE: i64 = -12;
+
+/// The offset down, in Word's older file format, that names a frame or a floating table aligned
+/// inside (top on odd pages, bottom on even pages), read as [`VERTICAL_TOP_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const VERTICAL_INSIDE_OFFSET_CODE: i64 = -16;
+
+/// The offset down, in Word's older file format, that names a frame or a floating table aligned
+/// outside (bottom on odd pages, top on even pages), read as [`VERTICAL_TOP_OFFSET_CODE`] is.
+///
+/// - unit: twips
+/// - status: specified
+pub const VERTICAL_OUTSIDE_OFFSET_CODE: i64 = -20;
+
 /// The compatibility mode of Word 2013, from which a header row (`w:tblHeader`) is kept with
 /// the next row of its table: it moves to the next page with the row below it, and a chain of
 /// kept paragraphs before the table goes on through it. In modes 14 and 12 the header rows stay

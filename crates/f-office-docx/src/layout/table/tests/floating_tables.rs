@@ -5,7 +5,7 @@ use f_office_units::Length;
 
 use crate::layout::testing::{
     NORMAL, du, filler, find, find_all, lay_out, on_base_with, p, pass_with, passes_mode,
-    passes_mode_on, table,
+    passes_mode_on, table, target_at,
 };
 use crate::numbering::Numbering;
 use crate::quirks::{FloatingBreakTop, FloatingTableBreaks};
@@ -1659,4 +1659,180 @@ fn starts_a_table_taller_than_its_columns_on_the_next_page_at_the_highest_at_its
         );
         assert!(a.2 < du(1440), "above the body's top");
     }
+}
+
+fn glyph_y(list: &f_office_paint::DisplayList, ch: char) -> i64 {
+    for page in list.pages() {
+        for item in page.painted() {
+            let f_office_paint::Painted::Glyphs(run) = item else {
+                continue;
+            };
+            for glyph in &run.glyphs {
+                if run.glyph_text(glyph).is_some_and(|t| t.starts_with(ch)) {
+                    return glyph.y.units();
+                }
+            }
+        }
+    }
+    panic!("missing glyph {ch}");
+}
+
+#[test]
+fn text_anchored_floating_table_vertical_alignments_use_signed_twip_codes() {
+    let target = target_at(600, crate::profile::Profile::clone);
+    let lay = |extra: &str| {
+        let tblp = format!(
+            r#"<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin"{extra}/><w:tblW w:w="3000" w:type="dxa"/>"#
+        );
+        let body = p("before") + &table(&tblp, &[3000], &[("", &[&p("t")])]) + &p("after");
+        pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list
+    };
+    let base = glyph_y(&lay(r#" w:tblpY="0""#), 't');
+    assert_eq!(
+        glyph_y(&lay(r#" w:tblpY="720" w:tblpYSpec="inline""#), 't'),
+        base
+    );
+    let mut prev = base;
+    for (spec, expected_twips) in [
+        ("top", -4),
+        ("center", -8),
+        ("bottom", -12),
+        ("inside", -16),
+        ("outside", -20),
+    ] {
+        let by_spec = glyph_y(&lay(&format!(r#" w:tblpYSpec="{spec}""#)), 't');
+        let by_twips = glyph_y(&lay(&format!(r#" w:tblpY="{expected_twips}""#)), 't');
+        assert_eq!(
+            by_spec, by_twips,
+            "tblpYSpec={spec} vs tblpY={expected_twips}"
+        );
+        assert!(
+            by_spec < prev,
+            "tblpYSpec={spec} should sit higher than previous"
+        );
+        prev = by_spec;
+    }
+}
+
+#[test]
+fn page_and_margin_floating_tables_decode_vertical_offset_codes_and_flip_even_pages() {
+    let tbl = |attrs: &str, ch: &str| {
+        let props = format!(r#"<w:tblpPr {attrs}/><w:tblW w:w="3000" w:type="dxa"/>"#);
+        table(&props, &[3000], &[("", &[&p(ch)])])
+    };
+    // Negative twip codes on margin/page anchors decode to vertical alignments: -8 centers, -12
+    // aligns to the bottom.
+    let codes = p("a")
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="left" w:tblpY="-8""#,
+            "c",
+        )
+        + &tbl(
+            r#"w:vertAnchor="page" w:horzAnchor="margin" w:tblpXSpec="right" w:tblpY="-12""#,
+            "b",
+        );
+    let explicit = p("a")
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="left" w:tblpYSpec="center""#,
+            "c",
+        )
+        + &tbl(
+            r#"w:vertAnchor="page" w:horzAnchor="margin" w:tblpXSpec="right" w:tblpYSpec="bottom""#,
+            "b",
+        );
+    let list_codes = lay_out(&codes, NORMAL, None);
+    let list_explicit = lay_out(&explicit, NORMAL, None);
+    assert_eq!(find(&list_codes, 'c').2, find(&list_explicit, 'c').2);
+    assert_eq!(find(&list_codes, 'b').2, find(&list_explicit, 'b').2);
+    assert!(find(&list_codes, 'c').2 > du(5000));
+    assert!(find(&list_codes, 'b').2 > du(13000));
+
+    // On page 1 (odd), inside aligns to top and outside aligns to bottom; on page 2 (even), they
+    // swap: inside aligns to bottom and outside aligns to top.
+    let page_break = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
+    let two_pages = p("p1")
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="left" w:tblpYSpec="inside""#,
+            "i",
+        )
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="right" w:tblpYSpec="outside""#,
+            "o",
+        )
+        + page_break
+        + &p("p2")
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="left" w:tblpYSpec="inside""#,
+            "j",
+        )
+        + &tbl(
+            r#"w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="right" w:tblpYSpec="outside""#,
+            "k",
+        );
+    let list = lay_out(&two_pages, NORMAL, None);
+    let (odd_in, odd_out) = (find(&list, 'i'), find(&list, 'o'));
+    let (even_in, even_out) = (find(&list, 'j'), find(&list, 'k'));
+    assert_eq!((odd_in.0, odd_out.0, even_in.0, even_out.0), (0, 0, 1, 1));
+    assert!(odd_in.2 < du(3000) && odd_out.2 > du(12000));
+    assert!(even_in.2 > du(12000) && even_out.2 < du(3000));
+}
+
+#[test]
+fn frame_vertical_alignment_codes_apply_on_text_and_margin_anchors() {
+    let framed = |attrs: &str, ch: &str| {
+        format!("<w:p><w:pPr><w:framePr {attrs}/></w:pPr><w:r><w:t>{ch}</w:t></w:r></w:p>")
+    };
+    let target = target_at(600, crate::profile::Profile::clone);
+    let lay_text = |attrs: &str| {
+        let body = p("a")
+            + &framed(
+                &format!(
+                    r#"w:w="3000" w:wrap="around" w:hAnchor="margin" w:vAnchor="text" {attrs}"#
+                ),
+                "f",
+            )
+            + &p("b");
+        glyph_y(
+            &pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list,
+            'f',
+        )
+    };
+    let base = lay_text(r#"w:y="0""#);
+    assert_eq!(lay_text(r#"w:y="720" w:yAlign="inline""#), base);
+    let mut prev = base;
+    for (spec, expected_twips) in [
+        ("top", -4),
+        ("center", -8),
+        ("bottom", -12),
+        ("inside", -16),
+        ("outside", -20),
+    ] {
+        let by_spec = lay_text(&format!(r#"w:yAlign="{spec}""#));
+        let by_twips = lay_text(&format!(r#"w:y="{expected_twips}""#));
+        assert_eq!(by_spec, by_twips, "yAlign={spec} vs y={expected_twips}");
+        assert!(
+            by_spec < prev,
+            "yAlign={spec} should sit higher than previous"
+        );
+        prev = by_spec;
+    }
+
+    // On margin anchor, w:y="-8" centers vertically just like w:yAlign="center", and inside
+    // flips to bottom on page 2 (even).
+    let page_break = r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#;
+    let body = p("p1")
+        + &framed(
+            r#"w:w="3000" w:wrap="around" w:hAnchor="margin" w:vAnchor="margin" w:y="-8""#,
+            "c",
+        )
+        + page_break
+        + &p("p2")
+        + &framed(
+            r#"w:w="3000" w:wrap="around" w:hAnchor="margin" w:vAnchor="margin" w:yAlign="inside""#,
+            "e",
+        );
+    let list = lay_out(&body, NORMAL, None);
+    assert!(find(&list, 'c').2 > du(5000) && find(&list, 'c').2 < du(10000));
+    assert_eq!(find(&list, 'e').0, 1);
+    assert!(find(&list, 'e').2 > du(12000));
 }

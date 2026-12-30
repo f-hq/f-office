@@ -2779,14 +2779,9 @@ fn reads_the_anchors_and_the_alignments_of_a_frame() {
     assert_eq!(reader.enumeration(node, "y", Y_ALIGN), Some(YAlign::Inline));
     assert_eq!(
         reader.enumeration(node, "z", Y_ALIGN),
-        Some(YAlign::Align(Align::End))
+        Some(YAlign::Align(Align::Outside))
     );
-    let unsupported: Vec<&str> = reader
-        .unsupported_values()
-        .iter()
-        .map(|(_, _, value, _)| *value)
-        .collect();
-    assert_eq!(unsupported, ["outside"]);
+    assert!(reader.unsupported_values().is_empty());
     assert_eq!(reader.invalid_values().len(), 1);
 }
 

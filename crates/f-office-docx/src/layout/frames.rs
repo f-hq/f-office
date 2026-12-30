@@ -436,14 +436,27 @@ impl Layout<'_> {
             Anchor::Margin => Some((margin_top, page - margin_bottom)),
             Anchor::Text => None,
         };
-        if let (Some(align), Some((top, bottom))) = (frame.y_align, area) {
+        let down = decisions::frame_down_align(frame.y_align, frame.y)
+            .map(|a| a.on_page(self.current_page_is_even()));
+        if let (Some(align), Some((top, bottom))) = (down, area) {
             return match align {
                 Align::Start | Align::Inside => top,
                 Align::Center => top + (bottom - top - height(self)).div_toward_zero(2),
                 Align::End | Align::Outside => bottom - height(self),
             };
         }
-        let offset = frame.y.unwrap_or(Length::ZERO);
+        let offset = if v_anchor == Anchor::Text {
+            if frame.inline {
+                Length::ZERO
+            } else {
+                frame.y_align.map_or_else(
+                    || frame.y.unwrap_or(Length::ZERO),
+                    Align::vertical_offset_code,
+                )
+            }
+        } else {
+            frame.y.unwrap_or(Length::ZERO)
+        };
         let rise = decisions::frame_rise(&self.context.quirks, v_anchor);
         match v_anchor {
             Anchor::Page => offset - rise,
@@ -557,11 +570,17 @@ impl Layout<'_> {
         frame: FramePr,
         place: Length,
     ) -> Option<super::UpwardShape> {
-        let offset = frame.y.unwrap_or(Length::ZERO);
+        let offset = if frame.inline {
+            Length::ZERO
+        } else {
+            frame.y_align.map_or_else(
+                || frame.y.unwrap_or(Length::ZERO),
+                Align::vertical_offset_code,
+            )
+        };
         let (h_space, v_space) = frame.spacing;
         let reaches_up = frame.wrap != FrameWrap::None
             && (v_space > Length::ZERO || offset < Length::ZERO)
-            && frame.y_align.is_none()
             && self.v_anchor(frame) == Anchor::Text;
         if !reaches_up {
             return None;

@@ -2199,6 +2199,14 @@ impl TableRules {
         aligned.or_else(|| offset_code_align(offset.unwrap_or(Length::ZERO)))
     }
 
+    /// The alignment down of a floating table anchored to the page or the margin that its
+    /// alignment down `aligned` (`w:tblpYSpec`) or its offset down `offset` (`w:tblpY`) gives:
+    /// the alignment, else the alignment of a negative offset code (-4, -8, -12, -16 or -20
+    /// twips). `None` for a table placed at an offset.
+    pub(in crate::layout) fn down_align(aligned: Option<Align>, offset: Length) -> Option<Align> {
+        aligned.or_else(|| vertical_offset_code_align(offset))
+    }
+
     /// The indent `indent` of a floating table placed at an offset across, or aligned at the
     /// start of its frame, before the edge-aligned mode, where the target starts the table's
     /// first cell's text where an explicit indent of the place plus that indent would start it
@@ -2761,6 +2769,16 @@ fn offset_code_align(offset: Length) -> Option<Align> {
         .map(XAlign::align)
 }
 
+/// The alignment down that the offset down `offset` names where small negative offsets stand
+/// for vertical alignments ([`crate::props::YAlign::of_offset_code`]), for an offset of whole
+/// twips; else `None`.
+fn vertical_offset_code_align(offset: Length) -> Option<Align> {
+    let whole = offset.units() % Length::UNITS_PER_TWIP == 0;
+    whole
+        .then(|| crate::props::YAlign::of_offset_code(offset.units() / Length::UNITS_PER_TWIP))
+        .flatten()
+}
+
 /// The alignment across of a frame that its alignment across `aligned` (`w:xAlign`) or its
 /// offset across `offset` (`w:x`) gives: the alignment, else, where the target reads an offset
 /// of 0, -4, -8, -12 or -16 twips as an alignment (`FrameOffsetCodes::Alignments`), the
@@ -2770,6 +2788,17 @@ pub(in crate::layout) fn frame_across_align(
     offset: Option<Length>,
 ) -> Option<Align> {
     aligned.or_else(|| offset.and_then(offset_code_align))
+}
+
+/// The alignment down of a frame anchored to the page or the margin that its alignment down
+/// `aligned` (`w:yAlign`) or its offset down `offset` (`w:y`) gives: the alignment, else the
+/// alignment of a negative offset code (-4, -8, -12, -16 or -20 twips). `None` for a frame
+/// placed at an offset or without one.
+pub(in crate::layout) fn frame_down_align(
+    aligned: Option<Align>,
+    offset: Option<Length>,
+) -> Option<Align> {
+    aligned.or_else(|| offset.and_then(vertical_offset_code_align))
 }
 
 /// How far a floating table placed at an offset across lies left of that offset: one twip

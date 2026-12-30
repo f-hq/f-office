@@ -265,11 +265,16 @@ impl TablePlacement {
         let y_align = reader.enumeration(node, "tblpYSpec", Y_ALIGN);
         let x = reader.twips(node, "tblpX");
         let mut length = |name| reader.twips(node, name).unwrap_or(Length::ZERO);
+        let y = if matches!(y_align, Some(YAlign::Inline)) {
+            Length::ZERO
+        } else {
+            length("tblpY")
+        };
         Self {
             horizontal: horizontal.unwrap_or_default(),
             vertical: vertical.unwrap_or(Anchor::Margin),
             x,
-            y: length("tblpY"),
+            y,
             x_align: x_align.map(XAlign::align),
             y_align: y_align.and_then(YAlign::align),
             distance: Edges::from(
@@ -1535,6 +1540,11 @@ mod tests {
             (inside.x_align, inside.y_align),
             (Some(Align::Outside), Some(Align::Inside))
         );
+        let outside = placement(r#"w:tblpYSpec="outside""#);
+        assert_eq!(outside.y_align, Some(Align::Outside));
+        // `w:tblpYSpec="inline"` overrides an explicit `w:tblpY` offset to zero.
+        let inline = placement(r#"w:tblpY="720" w:tblpYSpec="inline""#);
+        assert_eq!((inline.y_align, inline.y), (None, Length::ZERO));
     }
 
     #[test]

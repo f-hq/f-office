@@ -91,7 +91,7 @@ pub(crate) enum YAlign {
 
 /// `ST_YAlign`: `inside` and `outside` stay apart from `top` and `bottom` because Word encodes
 /// each alignment as its own negative twip code (`-4`, `-8`, `-12`, `-16`, `-20`) when anchored
-/// to text; against `page` or `margin`, `inside` aligns at the top and `outside` at the bottom.
+/// to text, and flips `inside`/`outside` on even pages against `page` or `margin`.
 pub(crate) const Y_ALIGN: &Values<YAlign> = &Values::new(&[
     own("inline", YAlign::Inline),
     own("top", YAlign::Align(Align::Start)),
@@ -109,6 +109,20 @@ impl YAlign {
             Self::Align(align) => Some(align),
         }
     }
+
+    /// The vertical alignment that an offset down of `twips` names where small negative offsets
+    /// stand for alignments ([MS-DOC] `sprmTDyaAbs` and `sprmPDyaAbs`): -4 top, -8 center, -12
+    /// bottom, -16 inside and -20 outside. `None` for every other offset.
+    pub(crate) const fn of_offset_code(twips: i64) -> Option<Align> {
+        match twips {
+            params::VERTICAL_TOP_OFFSET_CODE => Some(Align::Start),
+            params::VERTICAL_CENTER_OFFSET_CODE => Some(Align::Center),
+            params::VERTICAL_BOTTOM_OFFSET_CODE => Some(Align::End),
+            params::VERTICAL_INSIDE_OFFSET_CODE => Some(Align::Inside),
+            params::VERTICAL_OUTSIDE_OFFSET_CODE => Some(Align::Outside),
+            _ => None,
+        }
+    }
 }
 
 /// Where a frame, a floating table or a floating drawing lies in its area when no offset is
@@ -121,13 +135,28 @@ pub enum Align {
     Center,
     /// At the end: right or bottom.
     End,
-    /// On the inside horizontal edge of facing pages: left on odd pages, right on even pages.
+    /// On the inside edge of facing pages: left or top on odd pages, right or bottom on even
+    /// pages.
     Inside,
-    /// On the outside horizontal edge of facing pages: right on odd pages, left on even pages.
+    /// On the outside edge of facing pages: right or bottom on odd pages, left or top on even
+    /// pages.
     Outside,
 }
 
 impl Align {
+    /// The signed twip code that Word uses for this vertical alignment (`[MS-DOC] sprmTDyaAbs`
+    /// and `sprmPDyaAbs`), applied directly as a vertical offset when anchored to `text`.
+    pub(crate) const fn vertical_offset_code(self) -> f_office_units::Length {
+        let twips = match self {
+            Self::Start => params::VERTICAL_TOP_OFFSET_CODE,
+            Self::Center => params::VERTICAL_CENTER_OFFSET_CODE,
+            Self::End => params::VERTICAL_BOTTOM_OFFSET_CODE,
+            Self::Inside => params::VERTICAL_INSIDE_OFFSET_CODE,
+            Self::Outside => params::VERTICAL_OUTSIDE_OFFSET_CODE,
+        };
+        f_office_units::Length::from_units(twips * f_office_units::Length::UNITS_PER_TWIP)
+    }
+
     /// Resolves `Inside` and `Outside` to `Start` or `End` for a page whose parity is `even`.
     #[must_use]
     pub(crate) const fn on_page(self, even: bool) -> Self {

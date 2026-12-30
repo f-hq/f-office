@@ -50,21 +50,8 @@ impl Layout<'_> {
         self.advance_held_table(early);
         let rules = self.settings.mode_rules;
         let outer = self.column.clone();
-        let (mut place, cell_origin) = self.cell_text_place(place);
-        if cell_origin.is_none()
-            && place.vertical == Anchor::Text
-            && let Some(align) = place.y_align
-        {
-            let twips = match align {
-                Align::Start => -4,
-                Align::Center => -8,
-                Align::End => -12,
-                Align::Inside => -16,
-                Align::Outside => -20,
-            };
-            place.y = Length::from_units(twips * Length::UNITS_PER_TWIP);
-            place.y_align = None;
-        }
+        let (place, cell_origin) = self.cell_text_place(place);
+        let place = Self::resolve_vertical_place(place, outer.cell.is_some());
         let least = self.least_widths_for(table, &style);
         let probe = TableGrid::new(table, style.clone(), &outer, self.shape_context(), &least);
         // The grid of a right-to-left table runs the other way, so its edges are the smallest
@@ -189,6 +176,25 @@ impl Layout<'_> {
             && self.column.cell.is_none()
             && self.story.is_none()
             && self.page.is_none()
+    }
+
+    /// Normalizes a floating table's vertical alignment and offset against Word's `[MS-DOC]`
+    /// signed twip codes (`-4, -8, -12, -16, -20`): in the body, a text-anchored `w:tblpYSpec`
+    /// acts as its signed twip offset, while a page- or margin-anchored negative code decodes to
+    /// its vertical alignment. Inside a table cell, text-anchored `w:tblpYSpec` stays at zero.
+    fn resolve_vertical_place(mut place: TablePlacement, in_cell: bool) -> TablePlacement {
+        if in_cell {
+            return place;
+        }
+        if place.vertical == Anchor::Text {
+            if let Some(align) = place.y_align {
+                place.y = align.vertical_offset_code();
+                place.y_align = None;
+            }
+        } else {
+            place.y_align = decisions::TableRules::down_align(place.y_align, place.y);
+        }
+        place
     }
 
     /// The place of a floating table placed by `place`, with the place that its offset down
@@ -493,6 +499,7 @@ impl Layout<'_> {
         part: &FlowPart,
         align: Option<Align>,
     ) -> Length {
+        let align = align.map(|a| a.on_page(self.current_page_is_even()));
         match align {
             None => {
                 let (page_height, _, _) = self.vertical_page_margins();
@@ -748,9 +755,11 @@ impl Layout<'_> {
         top
     }
 
-    /// Vertical top of a floating table from its anchor, offset, and alignment. An alignment
-    /// down has nothing to align in when the table hangs on the text: the table stands at its
-    /// anchor. An alignment wins over the offset down.
+    /// Vertical top of a floating table from its anchor, offset, and alignment. For body tables
+    /// anchored to text, `resolve_vertical_place` already turned `y_align` into its signed twip
+    /// offset code; for cell-nested tables anchored to text, `y_align` stays ignored at the
+    /// anchor. On `page` and `margin` anchors, an alignment wins over the offset down and flips
+    /// `inside`/`outside` on even pages.
     fn floating_table_top(
         &mut self,
         shape: &mut Shape,
@@ -759,7 +768,10 @@ impl Layout<'_> {
         (outer_left, x, start): (Length, Length, Length),
     ) -> Length {
         let offset = place.y_align.map_or(place.y, |_| Length::ZERO);
-        let aligned = place.y_align.filter(|_| place.vertical != Anchor::Text);
+        let aligned = place
+            .y_align
+            .filter(|_| place.vertical != Anchor::Text)
+            .map(|a| a.on_page(self.current_page_is_even()));
         match aligned {
             None => {
                 anchor + offset
