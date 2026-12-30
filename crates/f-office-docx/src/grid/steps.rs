@@ -1007,6 +1007,7 @@ impl EdgeSteps {
             share_dots(device, lead, Exact::ZERO)
         };
         let x_box = x - lead;
+        let bold_extra = self.counted_extra;
         let (restarted, first, rounding, share) =
             self.segment_step(device, (x_box, advance + lead), segment);
         // A distance at the drawn size.
@@ -1094,7 +1095,7 @@ impl EdgeSteps {
                             (first, x, advance),
                             (at, right),
                             (limit, ease),
-                            (counted, rounding, next_place),
+                            (counted, rounding, bold_extra, next_place),
                         )
                     }
                 }
@@ -1254,7 +1255,7 @@ impl EdgeSteps {
         (first, x, advance): (Length, Length, Length),
         (at, right): (Length, Length),
         (limit, short_ease): (Length, Length),
-        (counted, rounding, next_place): (Exact, Exact, NextPlace),
+        (counted, rounding, bold_extra, next_place): (Exact, Exact, Exact, NextPlace),
     ) -> Length {
         // The nearest dot of the exact place, before the glyph's own rounding joins what the
         // edge check counts.
@@ -1270,9 +1271,12 @@ impl EdgeSteps {
             GlyphEdgeCheck::RoundedWithTie => {
                 self.tied_moves(device, first, (x, advance), (right, limit, short_ease))
             }
-            GlyphEdgeCheck::Exact => {
-                self.exact_moves(device, (x, advance), counted, (right, limit, short_ease))
-            }
+            GlyphEdgeCheck::Exact => self.exact_moves(
+                device,
+                (x, advance),
+                (counted, bold_extra),
+                (right, limit, short_ease),
+            ),
         };
         let moves = nearest.map_or(moves, |nearest| {
             let delta = device.count(nearest - at, Rounding::HalfUp);
@@ -1532,8 +1536,8 @@ impl EdgeSteps {
         &mut self,
         device: &Device,
         (x, advance): (Length, Length),
-        rounding: Exact,
-        (right, limit, ease): (Length, Length, Length),
+        (rounding, bold_extra): (Exact, Exact),
+        (right, limit_len, ease_len): (Length, Length, Length),
     ) -> (i64, Option<(Length, i64)>) {
         // The edge and the limits count in fractions of a half-EMU with more than 64 bits.
         let (anchor, from) = self.anchor;
@@ -1545,16 +1549,27 @@ impl EdgeSteps {
             .ok()
             .map(Length::from_units);
         let thousandths = i64::try_from(div_round_i128(edge * i128::from(THOUSANDTHS), per)).ok();
-        let short = i128::from((limit - ease).units()) * per;
-        let limit = i128::from(limit.units()) * per;
+        let short = i128::from((limit_len - ease_len).units()) * per;
+        let limit = i128::from(limit_len.units()) * per;
         let two_dots = i128::from(device.dots(2).units()) * per;
         let delta = if edge > limit {
             -(1 + (edge - limit - 1) / two_dots)
         } else if edge <= -short {
-            // The synthetic bold short-side ease (`ease`) lowers the 0 -> +1 threshold from
-            // `-limit` to `-(limit - ease)`, while multi-dot moves (+2, +3, ...) keep their
-            // standard `-limit - 2k` dot boundaries.
-            1 + (-limit - edge).max(0) / two_dots
+            // The synthetic bold short-side ease (`ease_len`) lowers the 0 -> +1 threshold from
+            // `-limit` to `-(limit - ease_len)`. When a synthetic bold glyph's own counted extra
+            // reaches `limit` (1.5 dots at 600 dpi), the +1 -> +2 threshold also moves down to
+            // `-(limit + ease_len)` (-2.5 dots), while +2 -> +3 and higher stay at `-limit - 2k`.
+            let base = 1 + (-limit - edge).max(0) / two_dots;
+            let (extra_counted, extra_per) = bold_extra.counted(Length::ZERO, device.exact_scale());
+            if base == 1
+                && ease_len != Length::ZERO
+                && extra_counted >= i128::from(limit_len.units()) * extra_per
+                && edge <= -(limit + i128::from(ease_len.units()) * per)
+            {
+                2
+            } else {
+                base
+            }
         } else {
             0
         };
@@ -2820,6 +2835,50 @@ pub(in crate::grid) mod tests {
             .map(|w| (w[1] - w[0]).units() / dot.units())
             .collect();
         assert_eq!(steps, [120, 120, 121, 120, 121, 120, 121]);
+    }
+
+    #[test]
+    fn synthetic_bold_large_counted_extra_lowers_only_second_dot_threshold() {
+        let base = Device::per_inch_with(600, |p| {
+            p.with_variant(crate::quirks::GlyphSegments::FromRestart)
+                .with_variant(GlyphEdgeCheck::Exact)
+        });
+        let dot = base.dots(1);
+        let segment = dot * 1_024;
+        let numbers = (Length::ZERO, Length::from_units(4_572), segment);
+        let device = base.with_advances(crate::grid::Advances::RightEdge {
+            bias: numbers.0,
+            limit: numbers.1,
+            segment,
+            point_steps: None,
+            start: f_office_paint::WriterOffset::NONE,
+        });
+        let measure = |size: i64, upm: i64, gap_half_emus: i64| -> i64 {
+            let mut edge = EdgeSteps::default();
+            let adv = dot * 10;
+            // First glyph establishes synthetic bold state (staying inside sets ease = 1 dot).
+            edge.with_counted_extra(Some((size, upm)));
+            edge.with_short_ease(dot);
+            let _ = edge.place(&device, numbers, Length::ZERO, adv);
+            // Second glyph carries its own counted extra (`size / upm`) plus `gap_half_emus`.
+            let adv2 = Length::from_units(adv.units() + gap_half_emus);
+            edge.with_device_width(Some((10, adv2)));
+            edge.with_counted_extra(Some((size, upm)));
+            edge.with_short_ease(dot);
+            let at = edge.place(&device, numbers, adv, adv2);
+            (at - adv).units() / dot.units()
+        };
+        let half_dot = dot.units() / 2;
+        // At 46.0 pt / 256 upm (1.4974 dots < 1.5), total drift is 2.9948 dots -> +1.
+        assert_eq!(measure(1_168_400, 256, 0), 1);
+        // At 46.5 pt / 256 upm (1.5137 dots >= 1.5), total base drift is 3.0273 dots:
+        // (-2.5, -0.5] stays +1, (-5.5, -2.5] moves +2, and (-7.5, -5.5] stays +3.
+        assert_eq!(measure(1_181_100, 256, -dot.units()), 1); // edge ~ -2.03d -> +1
+        assert_eq!(measure(1_181_100, 256, 0), 2); // edge ~ -3.03d -> +2
+        assert_eq!(measure(1_181_100, 256, 2 * dot.units()), 2); // edge ~ -5.03d -> +2
+        assert_eq!(measure(1_181_100, 256, 3 * dot.units()), 3); // edge ~ -6.03d -> +3
+        // At 48.0 pt / 1024 upm (0.3906 dots < 1.5), (-3.5, -2.5] stays +1.
+        assert_eq!(measure(1_219_200, 1024, 2 * dot.units() + half_dot), 1);
     }
 
     #[test]
