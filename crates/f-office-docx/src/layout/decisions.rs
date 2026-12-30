@@ -198,8 +198,10 @@ pub(in crate::layout) struct CellRoom {
 /// `SpacedCellText` says. Without any left margin, the text starts after the left line, unless
 /// the target gives an unset side margin its default (`UnsetCellMargins::DefaultSides`). Under
 /// `CellTextRoom::CombinedBorderMinimum`, a collapsed cell whose left margin is set has separate
-/// border minima for its left start and its line width, and a margin less than half the left
-/// line leaves the text half the line right of the exact grid line; before the edge-aligned mode,
+/// border minima for its left start and its line width: the width leaves the larger of the sum
+/// of the margins and half the sum of the side lines cut down to a whole twip, and a margin less
+/// than half the left line leaves the text half the line right of the exact grid line; before the
+/// edge-aligned mode,
 /// upright text takes that half rounded down to a whole twip under `HalfLineText::DownToTwip`.
 /// Only upright text starts from the table's place on a whole twip; turned text keeps the exact
 /// place, and so does the text that starts half the left line right of it. In a row with cell
@@ -240,7 +242,10 @@ pub(in crate::layout) fn cell_text_room(quirks: &Quirks, cell: &CellParts) -> Ce
     let on_half_line = minimum && left_margin < half_left;
     let width = if minimum {
         let margins = left_margin + right_margin;
-        let lines = Length::from_units(i64::midpoint(left_line.units(), right_line.units()));
+        // Half the sum of the side lines, cut down to a whole twip where it ends in a part of
+        // one.
+        let lines = Length::from_units(i64::midpoint(left_line.units(), right_line.units()))
+            .toward_zero_whole(Length::UNITS_PER_TWIP);
         right - left - margins.max(lines)
     } else {
         right - right_margin - left - gap

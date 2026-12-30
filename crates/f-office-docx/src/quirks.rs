@@ -2857,7 +2857,8 @@ pub enum CellTextRoom {
     /// - status: derived
     Margins,
     /// The left start leaves at least half the left border, while the width leaves the
-    /// larger of the margin sum and half the sum of the side borders.
+    /// larger of the margin sum and half the sum of the side borders, cut down to a whole twip
+    /// where it ends in a part of one.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -22,11 +22,45 @@ fn cell_room_uses_the_larger_sum_instead_of_clamping_each_side() {
             .zip(expected)
         {
             let target = on_base_with(|p| p.with_variant(room));
-            let pass = pass_with(&body, ("", Some(15)), None, Numbering::default(), target);
-            let glyphs = find_all(&pass.list, 'n');
-            assert_eq!(glyphs.len(), 12);
-            let baselines: BTreeSet<_> = glyphs.iter().map(|g| (g.0, g.2)).collect();
-            assert_eq!(baselines.len(), lines);
+            assert_eq!(n_lines(&body, 15, target, 12), lines);
+        }
+    }
+}
+
+/// The lines on which the pass of `body` in compatibility mode `mode` for `target` puts the
+/// glyphs `n` of its text, of which it must draw `count`.
+fn n_lines(
+    body: &str,
+    mode: u32,
+    target: (crate::grid::Device, crate::quirks::Quirks),
+    count: usize,
+) -> usize {
+    let pass = pass_with(body, ("", Some(mode)), None, Numbering::default(), target);
+    let glyphs = find_all(&pass.list, 'n');
+    assert_eq!(glyphs.len(), count);
+    glyphs
+        .iter()
+        .map(|glyph| (glyph.0, glyph.2))
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
+#[test]
+fn cell_room_cuts_half_the_side_lines_down_to_a_whole_twip() {
+    // Lines of a quarter point (5 twips) on the left and of half a point (10 twips) on the
+    // right, without margins: half their sum is 7.5 twips, cut down to 7. The fake text of two
+    // words is 35 pt (700 twips) wide, so a cell of 707 twips holds it on one line, which
+    // exactly half the sum would wrap, and a cell of 706 twips wraps it, in either mode.
+    let props = concat!(
+        r#"<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/>"#,
+        r#"<w:right w:w="0" w:type="dxa"/></w:tblCellMar><w:tblBorders>"#,
+        r#"<w:left w:val="single" w:sz="2"/><w:right w:val="single" w:sz="4"/></w:tblBorders>"#
+    );
+    let target = on_base_with(|p| p.with_variant(CellTextRoom::CombinedBorderMinimum));
+    for (grid, lines) in [(707, 1), (706, 2)] {
+        let body = table(props, &[grid], &[("", &[&p("nnn nnn")])]);
+        for mode in [14, 15] {
+            assert_eq!(n_lines(&body, mode, target, 6), lines, "grid {grid}, mode {mode}");
         }
     }
 }
