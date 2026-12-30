@@ -22,6 +22,7 @@ pub(crate) mod revisions;
 pub(crate) mod rewrite;
 pub(super) mod rich;
 pub(crate) mod settings;
+pub(super) mod shared_definitions;
 pub(super) mod table;
 pub(crate) mod tags;
 pub(crate) mod toc;
@@ -84,12 +85,14 @@ pub(super) struct Done {
 }
 
 /// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
-/// change: every edit but the definition of a style, the switch of tracked changes, the review
-/// of tracked changes and the edits of comments.
+/// change: every edit but the definition of a style, the edit of a definition of the styles or
+/// the numbering part, the switch of tracked changes, the review of tracked changes and the
+/// edits of comments.
 const fn is_tracked(edit: &Edit) -> bool {
     !matches!(
         edit,
         Edit::AddStyle { .. }
+            | Edit::SetDefinition { .. }
             | Edit::SetTrackRevisions { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
@@ -549,6 +552,9 @@ impl<'d> Work<'d> {
                 properties,
             } => self.format_mark(*paragraph, properties).map(|()| None),
             Edit::AddStyle { style } => self.add_style(*style).map(|()| None),
+            Edit::SetDefinition { key, xml } => {
+                self.set_definition(key, xml.as_deref()).map(|()| None)
+            }
             Edit::SetList { .. } | Edit::ChangeListLevel { .. } | Edit::NewList { .. } => {
                 self.list(edit).map(Some)
             }

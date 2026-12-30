@@ -17,6 +17,7 @@ mod query;
 mod review;
 mod revise;
 mod rich;
+mod shared_definitions;
 mod shown;
 mod staged;
 mod tables;

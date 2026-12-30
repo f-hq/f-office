@@ -151,3 +151,31 @@ fn a_tracked_edit_names_its_author_and_a_plain_edit_names_nobody() {
     super::package::assert_valid(&bytes);
     assert_eq!(people(&bytes), ["Alice"]);
 }
+
+#[test]
+fn the_people_entries_give_each_author_with_the_account_that_word_recorded() {
+    let original = with_people(concat!(
+        r#"<w15:person w15:author="Xray"><w15:presenceInfo w15:providerId="AD" w15:userId="S::xray@example.com::0000"/></w15:person>"#,
+        r#"<w15:person w15:author="Bob"/><w15:person/>"#,
+    ));
+    let entries = open(&original).people_entries();
+    let found: Vec<(&str, Option<(&str, &str)>)> = entries
+        .iter()
+        .map(|entry| {
+            let account = entry
+                .account
+                .as_ref()
+                .map(|account| (account.provider.as_str(), account.user.as_str()));
+            (entry.author.as_str(), account)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Xray", Some(("AD", "S::xray@example.com::0000"))),
+            ("Bob", None)
+        ]
+    );
+    let plain = word_package("<w:p><w:r><w:t>text</w:t></w:r></w:p>", |builder| builder);
+    assert!(open(&plain).people_entries().is_empty());
+}

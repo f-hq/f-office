@@ -46,8 +46,10 @@ pub use lower::clipboard::Fragment;
 pub use lower::definitions::BuiltInStyle;
 pub use lower::format::{FirstLine, FontSlot, ParagraphProperty, RunProperty, TabStopKind};
 pub use lower::lists::{LevelDefinition, ListDefinition, ListPlace};
+pub use lower::people::{PersonEntry, WordAccount};
 pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
+pub use lower::shared_definitions::DefinitionKey;
 pub use lower::table::{CellAlignment, CellBorderSides, CellProperty, NewTable};
 pub use parts::ChangedPart;
 pub use positions::PositionMap;
@@ -226,6 +228,20 @@ pub enum Edit {
     AddStyle {
         /// The style.
         style: BuiltInStyle,
+    },
+    /// Puts the definition `xml` of the styles part or of the numbering part, a style, an
+    /// abstract list or a list, in place of the definition of `key`, or after the last
+    /// definition of its kind when the part has none of that key, an abstract list before the
+    /// first list; removes the definition of `key` for `None`. Makes the part, with its
+    /// relationship and its content type, when the source has none. The markup is read where
+    /// the definitions of the part stand, with the prefixes that its root binds; markup that is
+    /// not one element of the kind and the ID of `key` is refused. The edit is no tracked
+    /// change, also while the document tracks its changes.
+    SetDefinition {
+        /// The definition that changes.
+        key: DefinitionKey,
+        /// The definition's element as XML text, or none to remove it.
+        xml: Option<String>,
     },
     /// Gives the runs of `to` the direct run properties of the text at `from`, as the Format
     /// Painter does, and, when `paragraphs`, gives each paragraph that `to` touches the direct

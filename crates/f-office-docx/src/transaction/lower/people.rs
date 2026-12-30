@@ -15,7 +15,7 @@ use crate::authors::{AuthorOrder, AuthorParts, AuthorVisit, people_of};
 use crate::kinds;
 use crate::ns::{self, W15};
 use crate::transaction::staged::StagedPackage;
-use crate::transaction::{Refusal, SourceParts};
+use crate::transaction::{Refusal, SourceDocument, SourceParts};
 
 /// The parts of a version of the source, whose authors [`AuthorOrder`] reads.
 pub(in crate::transaction) struct VersionParts<'v> {
@@ -126,6 +126,63 @@ fn add_part(staged: &mut StagedPackage, main: &str) -> Result<String, Refusal> {
     staged.ensure_override(&name, kinds::PEOPLE_CONTENT_TYPE)?;
     staged.add_relationship(main, (kinds::PEOPLE_RELATIONSHIP, &name), false)?;
     Ok(name)
+}
+
+/// A person that the people part names (`w15:person`, **Person entry**): the name that the
+/// person's tracked changes and comments give as their author, and the account that Word
+/// recorded for the person, when it recorded one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PersonEntry {
+    /// The author's name (`w15:author`).
+    pub author: String,
+    /// The account that Word recorded for the person (`w15:presenceInfo`).
+    pub account: Option<WordAccount>,
+}
+
+/// The account that Word recorded for a person of the people part (`w15:presenceInfo`,
+/// **Word account**): the provider that signed the person in, such as `AD`, `Windows Live` or
+/// `None`, and the person's ID there, which for `AD` holds the person's address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WordAccount {
+    /// The provider (`w15:providerId`).
+    pub provider: String,
+    /// The person's ID with the provider (`w15:userId`).
+    pub user: String,
+}
+
+impl SourceDocument {
+    /// The people that the people part of the current version names, in its order, each with
+    /// the account that Word recorded for it: none when the source has no people part or its
+    /// bytes do not read. A person without an author's name is none.
+    #[must_use]
+    pub fn people_entries(&self) -> Vec<PersonEntry> {
+        let Some(part) = self.people() else {
+            return Vec::new();
+        };
+        let Ok(root) = part.root_element() else {
+            return Vec::new();
+        };
+        part.children(root)
+            .filter(|person| part.is(*person, W15, "person"))
+            .filter_map(|person| {
+                let author = part.attribute(person, Some(W15), "author")?.to_owned();
+                let account = part
+                    .children(person)
+                    .find(|child| part.is(*child, W15, "presenceInfo"))
+                    .and_then(|presence| {
+                        Some(WordAccount {
+                            provider: part
+                                .attribute(presence, Some(W15), "providerId")?
+                                .to_owned(),
+                            user: part.attribute(presence, Some(W15), "userId")?.to_owned(),
+                        })
+                    });
+                Some(PersonEntry { author, account })
+            })
+            .collect()
+    }
 }
 
 impl Work<'_> {
