@@ -119,6 +119,9 @@ pub(in crate::layout) struct StepsBand {
     pub(in crate::layout) above: Length,
     /// The height of its steps in whole dots, or of its at-least minimum where that is taller.
     pub(in crate::layout) height: Length,
+    /// Exact distance from the line's top to the top of its centered single text (including any
+    /// `atLeast` room above the grid steps when the minimum exceeds the grid steps).
+    pub(in crate::layout) exact_top: Length,
 }
 
 /// Where a line lies in the steps of a line grid with its ascent and descent rounded apart
@@ -419,6 +422,14 @@ impl LineBox {
         } else {
             Length::ZERO
         }
+    }
+
+    /// Exact room above the text's single line inside this line box: on a document line grid,
+    /// the top centering padding (plus any `atLeast` room above the grid steps); otherwise
+    /// [`Self::least_extra`].
+    pub(in crate::layout) fn grid_above(&self) -> Length {
+        self.steps_band
+            .map_or(Length::ZERO, |band| band.exact_top.max(Length::ZERO))
     }
 
     /// How much taller than its single line a line is whose multiple spacing places its
@@ -1124,6 +1135,13 @@ impl Layout<'_> {
         let steps_band = steps_band.map(|_| StepsBand {
             above: baseline - text_top,
             height: self.device.dots(nearest_dots(&self.device, min_parts)),
+            exact_top: Length::from_units(
+                i64::try_from(div_round_i128(
+                    min_parts - steps + extra,
+                    i128::from(STEPS_PARTS),
+                ))
+                .unwrap_or(0),
+            ),
         });
         (min, baseline, None, steps_band)
     }
@@ -3380,6 +3398,9 @@ fn grid_parts_line(
     let band = StepsBand {
         above: baseline - device.dots(nearest_dots(device, centered_top)),
         height: device.dots(eff_whole),
+        exact_top: Length::from_units(
+            i64::try_from(div_round_i128(centered_top, i128::from(STEPS_PARTS))).unwrap_or(0),
+        ),
     };
     let parts = steps_parts(
         device,

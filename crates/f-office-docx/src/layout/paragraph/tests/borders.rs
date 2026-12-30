@@ -1932,3 +1932,147 @@ fn inline_run_border_clamps_overflowing_trailing_spaces_to_room_right() {
         assert_eq!(span.1, room_right_dots, "{bdr_spec}: {span:?}");
     }
 }
+
+#[test]
+fn doc_grid_lowers_top_border_and_side_top_by_grid_above() {
+    use crate::quirks::{GridMultipleLine, GridSingleLine};
+
+    let target = crate::layout::testing::target_at(600, |p| {
+        p.with_variant(GridSingleLine::PartsRounded)
+            .with_variant(GridMultipleLine::PartsRounded)
+    });
+    let box_bdr = concat!(
+        r#"<w:pBdr>"#,
+        r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+        r#"<w:left w:val="single" w:sz="4" w:space="4" w:color="000000"/>"#,
+        r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+        r#"<w:right w:val="single" w:sz="4" w:space="4" w:color="000000"/>"#,
+        r#"</w:pBdr>"#,
+    );
+    let measure = |extra_ppr: &str, pitch: u32| {
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr>{box_bdr}{extra_ppr}</w:pPr><w:r><w:t>Hello</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+                r#"<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>"#,
+                r#"<w:docGrid w:type="linesAndChars" w:linePitch="{pitch}"/></w:sectPr>"#,
+            ),
+            box_bdr = box_bdr,
+            extra_ppr = extra_ppr,
+            pitch = pitch,
+        );
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target.clone(),
+        )
+        .list;
+        let mut h_tops: Vec<i64> = Vec::new();
+        let mut v_tops: Vec<i64> = Vec::new();
+        for item in list.pages()[0].items() {
+            if let Item::Rect(rect) = item {
+                let w = rect.width.units();
+                let h = rect.height.units();
+                if w > h * 10 {
+                    h_tops.push(rect.y.units());
+                } else if h > w * 2 {
+                    v_tops.push(rect.y.units());
+                }
+            }
+        }
+        h_tops.sort_unstable();
+        v_tops.sort_unstable();
+        (h_tops[0], *h_tops.last().unwrap(), v_tops[0])
+    };
+
+    let (no_snap_top, _, _) = measure(r#"<w:snapToGrid w:val="0"/>"#, 400);
+    let (exact_top, _, _) = measure(r#"<w:spacing w:line="300" w:lineRule="exact"/>"#, 400);
+    let (grid_top, _, grid_side_top) = measure("", 400);
+    let (mult_top, _, _) = measure(r#"<w:spacing w:line="360" w:lineRule="auto"/>"#, 400);
+    let (least_top, _, least_side_top) =
+        measure(r#"<w:spacing w:line="560" w:lineRule="atLeast"/>"#, 400);
+
+    // `snapToGrid=0` and `exact` stay at the unsnapped top; `docGrid` lowers top & side tops
+    // progressively for single (`20 pt`), 1.5x multiple (`30 pt`), and `atLeast 28 pt`.
+    assert_eq!(exact_top, no_snap_top);
+    assert!(
+        grid_top > no_snap_top,
+        "grid_top={grid_top} vs no_snap={no_snap_top}"
+    );
+    assert!(
+        mult_top > grid_top,
+        "mult_top={mult_top} vs grid_top={grid_top}"
+    );
+    assert!(
+        least_top > mult_top,
+        "least_top={least_top} vs mult_top={mult_top}"
+    );
+    // Side borders start at (or immediately below) the lowered top border, never above it.
+    assert!(grid_side_top >= grid_top);
+    assert!(least_side_top >= least_top);
+}
+
+#[test]
+fn doc_grid_lowers_unbordered_paragraph_shading_top_and_keeps_group_flush() {
+    use crate::quirks::{GridMultipleLine, GridSingleLine};
+
+    let target = crate::layout::testing::target_at(600, |p| {
+        p.with_variant(GridSingleLine::PartsRounded)
+            .with_variant(GridMultipleLine::PartsRounded)
+    });
+    let shd = r#"<w:shd w:val="clear" w:color="auto" w:fill="D9E8FB"/>"#;
+    let run_shd = |paras: &str| {
+        let body = format!(
+            concat!(
+                "{paras}",
+                r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+                r#"<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>"#,
+                r#"<w:docGrid w:type="linesAndChars" w:linePitch="400"/></w:sectPr>"#,
+            ),
+            paras = paras,
+        );
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target.clone(),
+        )
+        .list;
+        list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) if r.color.r == 0xD9 && r.color.g == 0xE8 && r.color.b == 0xFB => {
+                    Some((r.y.units(), (r.y + r.height).units()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let no_snap = run_shd(&format!(
+        r#"<w:p><w:pPr>{shd}<w:snapToGrid w:val="0"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#
+    ));
+    let on_grid = run_shd(&format!(
+        r#"<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#
+    ));
+    let pair = run_shd(&format!(
+        r#"<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr>{shd}</w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#
+    ));
+    assert_eq!(no_snap.len(), 1);
+    assert_eq!(on_grid.len(), 1);
+    // Unbordered shading on a docGrid starts lower than without grid snapping.
+    assert!(
+        on_grid[0].0 > no_snap[0].0,
+        "on_grid={on_grid:?} vs no_snap={no_snap:?}"
+    );
+    // Consecutive shaded paragraphs in the same border group merge cleanly with no vertical gap.
+    assert_eq!(pair[0].0, on_grid[0].0);
+    assert!(pair.last().unwrap().1 > on_grid[0].1);
+    for w in pair.windows(2) {
+        assert_eq!(w[0].1, w[1].0, "gap between consecutive shaded paragraphs");
+    }
+}

@@ -4260,6 +4260,17 @@ impl Layout<'_> {
         let first = lines
             .first()
             .map(|line| self.line_box_of(line, (mark_face, lines.len() == 1), props));
+        if let Some(size) = first
+            && size.grid_above() > Length::ZERO
+        {
+            let rule = border.total_width() + border.space;
+            let parts = self.drawn_parts(border);
+            let drawn = self.drawn_room(&parts, border);
+            let room = self.device.snap(rule + size.grid_above()).max(drawn);
+            let edge = self.device.snap(self.y) + room;
+            let (top, inner) = self.top_line_above(edge, props, border);
+            return (self.story.is_none().then_some(top), inner);
+        }
         let least = first.filter(|size| size.least_extra() > Length::ZERO);
         if let Some(size) = crate::grid::Device::text_edge_line(line_spacing(props), first) {
             let held = if lines.len() == 1 {
@@ -5004,8 +5015,13 @@ impl Layout<'_> {
             return Length::ZERO;
         }
         lines.first().map_or(Length::ZERO, |line| {
-            self.line_box_of(line, (mark_face, lines.len() == 1), props)
-                .least_extra()
+            let size = self.line_box_of(line, (mark_face, lines.len() == 1), props);
+            let grid = size.grid_above();
+            if grid > Length::ZERO {
+                grid
+            } else {
+                size.least_extra()
+            }
         })
     }
 
