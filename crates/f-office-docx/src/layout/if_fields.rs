@@ -4,27 +4,29 @@
 use std::cmp::Ordering;
 
 use crate::body::{CodePart, Content, IfField};
+use crate::dates::DateLanguage;
 
 use super::Layout;
 
 impl Layout<'_> {
     /// The text that an `IF` field shows: the text of its first branch when its condition
     /// holds, and else of its second branch. A code that is not a condition with a branch
-    /// keeps the stored result.
-    pub(super) fn if_text(&self, field: &IfField) -> String {
-        let words = words(&field.parts, |content| self.nested_text(content));
+    /// keeps the stored result. A date in the code is written as `around` writes it where it
+    /// names no language.
+    pub(super) fn if_text(&self, field: &IfField, around: Option<&'static DateLanguage>) -> String {
+        let words = words(&field.parts, |content| self.nested_text(content, around));
         choose(&words).unwrap_or_else(|| field.stored.clone())
     }
 
     /// The text of a field nested in the code of an `IF` field.
-    fn nested_text(&self, content: &Content) -> String {
+    fn nested_text(&self, content: &Content, around: Option<&'static DateLanguage>) -> String {
         match content {
             Content::Text(text) => text.clone(),
-            Content::If(field) => self.if_text(field),
+            Content::If(field) => self.if_text(field, around),
             // What a condition sees of a field that finds no text is not measured: it keeps the
             // stored result.
             Content::StyleRef(field) => self.style_ref_text(field),
-            other => self.field_text(other),
+            other => self.field_text(other, around),
         }
     }
 }

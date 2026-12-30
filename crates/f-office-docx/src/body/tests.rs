@@ -601,17 +601,23 @@ fn reads_date_fields_with_their_picture_and_stored_result() {
         .iter()
         .flat_map(|r| shown(&r.content))
         .collect();
-    let date = |picture: &str, stored: &str| {
+    // A simple field has no run of its code.
+    let date = |form: super::DateForm, code: Option<super::CodeRun>, stored: &str| {
         Content::Date(Box::new(super::DateField {
-            picture: picture.to_owned(),
+            form,
+            code,
             stored: stored.to_owned(),
         }))
     };
     assert_eq!(
         content,
         [
-            date("d MMMM yyyy", "1 May 2020"),
-            date(crate::dates::TIME_PICTURE, "9:00 AM")
+            date(
+                super::DateForm::Picture("d MMMM yyyy".to_owned()),
+                Some(super::CodeRun::default()),
+                "1 May 2020"
+            ),
+            date(super::DateForm::Time, None, "9:00 AM")
         ]
     );
     // A document property field in a footer names its property, quoted or not.
@@ -677,7 +683,11 @@ fn reads_date_fields_with_their_picture_and_stored_result() {
     assert_eq!(
         content,
         [
-            date("MMMM d, yyyy", "May 6, 2019"),
+            date(
+                super::DateForm::Picture("MMMM d, yyyy".to_owned()),
+                None,
+                "May 6, 2019"
+            ),
             Content::Text("2014".to_owned())
         ]
     );
@@ -689,9 +699,10 @@ fn shows_a_save_or_print_date_without_a_picture_as_the_target_says() {
         r#"<w:body xmlns:w="{W}"><w:p><w:fldSimple w:instr="PRINTDATE"><w:r><w:t>2014</w:t></w:r></w:fldSimple><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> SAVEDATE \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>x</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body>"#
     );
     let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
-    let date = |stored: &str| {
+    let date = |code: Option<super::CodeRun>, stored: &str| {
         Content::Date(Box::new(super::DateField {
-            picture: crate::dates::SAVED_DATE_PICTURE.to_owned(),
+            form: super::DateForm::English(crate::dates::SAVED_DATE_PICTURE),
+            code,
             stored: stored.to_owned(),
         }))
     };
@@ -703,7 +714,10 @@ fn shows_a_save_or_print_date_without_a_picture_as_the_target_says() {
         ),
         (
             SavedDateWithoutPicture::DateAndTime,
-            [date("2014"), date("x")],
+            [
+                date(None, "2014"),
+                date(Some(super::CodeRun::default()), "x"),
+            ],
         ),
     ] {
         let settings = crate::reader::settings::ReaderSettings::base()

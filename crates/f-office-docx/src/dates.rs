@@ -11,6 +11,14 @@ use crate::params::{
     YEARS_PER_CENTURY,
 };
 
+mod language;
+
+pub(crate) use language::DateLanguage;
+use language::Names;
+
+/// How French writes the first day of a month before the month's name.
+const FRENCH_FIRST_DAY: &str = "1er";
+
 /// The picture item of the half of the day in capitals; `am/pm` writes it in small letters.
 const AM_PM: &str = "AM/PM";
 
@@ -258,10 +266,10 @@ fn is_valid_xsd_tz(tz: &str) -> bool {
         || (hh == MAX_XSD_TZ_OFFSET_HOURS && mm == 0)
 }
 
-/// The picture of a `DATE` field without a `\@` switch.
+/// The date in the picture of the time of the last save, a document property.
 pub const DATE_PICTURE: &str = "M/d/yyyy";
 
-/// The picture of a `TIME` field without a `\@` switch.
+/// The time in that picture.
 pub const TIME_PICTURE: &str = "h:mm AM/PM";
 
 /// The picture of a `SAVEDATE` or `PRINTDATE` field without a `\@` switch, on a target that
@@ -492,12 +500,38 @@ impl DateTime {
     /// the day and its name, `M` to `MMMM` for the month, `yy` and `yyyy` for the year, `h`,
     /// `hh`, `H` and `HH` for the hour, `m` and `mm` for the minute, `s` and `ss` for the
     /// second, and `AM/PM` or `am/pm`. Text in single quotes and other characters stay as they
-    /// are.
+    /// are. The names are English.
     #[must_use]
     pub fn write(self, picture: &str) -> String {
+        self.write_in(picture, DateLanguage::ENGLISH)
+    }
+
+    /// The date with the form that a `DATE` field without a picture has in `language`.
+    pub(crate) fn write_date(self, language: &DateLanguage) -> String {
+        self.write_in(language.date, language)
+    }
+
+    /// The time with the form that a `TIME` field without a picture has in `language`.
+    pub(crate) fn write_time(self, language: &DateLanguage) -> String {
+        self.write_with(language.time, language.names, language.time_halves)
+    }
+
+    /// Writes the date and time with a picture, as [`Self::write`] does, with the names of
+    /// `language`: a month after the number of a day takes its form for that place, and
+    /// `AM/PM` writes the half of the day in capitals where `am/pm` writes it as the language
+    /// does.
+    pub(crate) fn write_in(self, picture: &str, language: &DateLanguage) -> String {
+        self.write_with(picture, language.names, language.halves)
+    }
+
+    /// Writes the date and time with `picture`, the names `names` and the halves of the day
+    /// `halves`.
+    fn write_with(self, picture: &str, names: &Names, halves: [&str; 2]) -> String {
         let chars: Vec<char> = picture.chars().collect();
         let mut out = String::new();
         let mut i = 0;
+        // Whether the picture has written the number of the day.
+        let mut after_day = false;
         while let Some(&ch) = chars.get(i) {
             let rest = chars.get(i..).unwrap_or_default();
             let run = rest.iter().take_while(|&&c| c == ch).count();
@@ -517,19 +551,29 @@ impl DateTime {
                 continue;
             }
             if starts(AM_PM, false) || starts(AM_PM, true) {
-                let pm = self.hour >= HOURS_PER_HALF_DAY;
-                let text = match (pm, ch == 'A') {
-                    (true, true) => "PM",
-                    (false, true) => "AM",
-                    (true, false) => "pm",
-                    (false, false) => "am",
+                let [morning, afternoon] = halves;
+                let half = if self.hour >= HOURS_PER_HALF_DAY {
+                    afternoon
+                } else {
+                    morning
                 };
-                out.push_str(text);
+                if ch == 'A' {
+                    out.push_str(&half.to_uppercase());
+                } else {
+                    out.push_str(half);
+                }
                 i += AM_PM.len();
                 continue;
             }
-            let wrote = self.field(ch, run, &mut out);
+            let first_day = self.day == 1 && names.writes_first_day(rest);
+            let wrote = if first_day {
+                out.push_str(FRENCH_FIRST_DAY);
+                true
+            } else {
+                self.field((ch, run), (names, after_day), &mut out)
+            };
             if wrote {
+                after_day |= ch == 'd' && run < SHORT_NAME_LETTERS;
                 i += run;
             } else {
                 // Each letter of a run that is no picture item stays as it is. Only the last
@@ -543,30 +587,42 @@ impl DateTime {
         out
     }
 
-    /// Writes one picture item of `count` letters `ch`, and returns whether it is one.
-    fn field(self, ch: char, count: usize, out: &mut String) -> bool {
+    /// Writes one picture item of `count` letters `ch` with the names `names`, a month as after
+    /// the number of a day where `after_day`, and returns whether it is one.
+    fn field(
+        self,
+        (ch, count): (char, usize),
+        (names, after_day): (&Names, bool),
+        out: &mut String,
+    ) -> bool {
         let number = |out: &mut String, value: u32, width: usize| {
             let _ = write!(out, "{value:0width$}");
         };
-        let name = |names: &[&str], index: usize, count: usize| {
-            let full = names.get(index).copied().unwrap_or("");
-            if count == SHORT_NAME_LETTERS {
-                full.chars().take(SHORT_NAME_LETTERS).collect()
-            } else {
-                full.to_owned()
-            }
-        };
+        let short = count == SHORT_NAME_LETTERS;
+        let name = |names: &[&'static str], index: usize| names.get(index).copied().unwrap_or("");
         let hour12 = match self.hour % HOURS_PER_HALF_DAY {
             0 => HOURS_PER_HALF_DAY,
             h => h,
         };
         match (ch, count) {
             ('d', 1 | 2) => number(out, u32::from(self.day), count),
-            ('d', _) => out.push_str(&name(&DAYS, self.weekday(), count.min(FULL_NAME_LETTERS))),
+            ('d', _) => {
+                let days = if short {
+                    &names.short_days
+                } else {
+                    &names.days
+                };
+                out.push_str(name(days, self.weekday()));
+            }
             ('M', 1 | 2) => number(out, u32::from(self.month), count),
             ('M', _) => {
                 let index = usize::from(self.month.clamp(1, MONTHS_PER_YEAR)) - 1;
-                out.push_str(&name(&MONTHS, index, count.min(FULL_NAME_LETTERS)));
+                let months = match &names.after_day {
+                    _ if short => &names.short_months,
+                    Some(months) if after_day => months,
+                    _ => &names.months,
+                };
+                out.push_str(name(months, index));
             }
             ('y', 1 | 2) => number(
                 out,
@@ -586,7 +642,7 @@ impl DateTime {
 
 #[cfg(test)]
 mod tests {
-    use super::DateTime;
+    use super::{DateLanguage, DateTime};
 
     fn date(year: i32, month: u8, day: u8, hour: u8) -> DateTime {
         DateTime {
@@ -690,12 +746,12 @@ mod tests {
             ("ddd d MMM", "Fri 25 Sep"),
             ("dd/MM/yyyy H:mm:ss", "25/09/2026 14:33:02"),
             ("d/M/yyyy h:mm AM/PM", "25/9/2026 2:33 PM"),
-            ("h:mm am/pm", "2:33 pm"),
+            ("h:mm am/pm", "2:33 PM"),
             ("'Week of' d MMMM", "Week of 25 September"),
             ("d.M.yyyy", "25.9.2026"),
             // Letters that are no picture item stay, and the last of a run can start AM/PM.
             ("xxAAAM/PM zz", "xxAAPM zz"),
-            ("aaam/pm aAM/PM", "aapm aPM"),
+            ("aaam/pm aAM/PM", "aaPM aPM"),
             ("AAM/P", "AA9/P"),
             // A save or print date without a picture, in whole minutes.
             (super::SAVED_DATE_PICTURE, "9/25/2026 2:33:00 PM"),
@@ -703,6 +759,185 @@ mod tests {
         for (picture, text) in cases {
             assert_eq!(PRINTED.write(picture), text, "{picture}");
         }
+    }
+
+    /// The 2 March 2026 at 21:05:09, a Monday.
+    const MONDAY: DateTime = DateTime {
+        year: 2026,
+        month: 3,
+        day: 2,
+        hour: 21,
+        minute: 5,
+        second: 9,
+    };
+
+    /// Dates without a picture and the names of the month and the day, as Word for Windows
+    /// writes them in the language.
+    #[test]
+    fn writes_the_default_forms_and_the_names_of_a_language() {
+        let names = "dddd, ddd|MMMM|MMM|d MMMM";
+        let cases = [
+            (
+                "en-US",
+                "3/2/2026",
+                "9:05 PM",
+                "Monday, Mon|March|Mar|2 March",
+            ),
+            (
+                "en-SG",
+                "2/3/2026",
+                "9:05 pm",
+                "Monday, Mon|March|Mar|2 March",
+            ),
+            (
+                "en-GB",
+                "02/03/2026",
+                "9:05 PM",
+                "Monday, Mon|March|Mar|2 March",
+            ),
+            ("de-DE", "02.03.2026", "9:05 ", "Montag, Mo|März|Mrz|2 März"),
+            (
+                "fr-FR",
+                "02/03/2026",
+                "9:05 ",
+                "lundi, lun.|mars|mars|2 mars",
+            ),
+            (
+                "nl-NL",
+                "2-3-2026",
+                "9:05 ",
+                "maandag, ma|maart|mrt|2 maart",
+            ),
+            (
+                "pl-PL",
+                "2.03.2026",
+                "9:05 PM",
+                "poniedziałek, pon.|marzec|mar|2 marca",
+            ),
+            (
+                "ru-RU",
+                "02.03.2026",
+                "9:05 ",
+                "понедельник, пн|март|мар|2 марта",
+            ),
+            (
+                "fi-FI",
+                "2.3.2026",
+                "9.05 ip.",
+                "maanantai, ma|maaliskuu|maalis|2 maaliskuu",
+            ),
+            (
+                "hu-HU",
+                "2026. 03. 02.",
+                "du. 9:05",
+                "hétfő, H|március|márc.|2 március",
+            ),
+            (
+                "ja-JP",
+                "2026/03/02",
+                "午後9時5分",
+                "月曜日, 月|3月|3|2 3月",
+            ),
+            (
+                "ko-KR",
+                "2026-03-02",
+                "오후 9시 5분",
+                "월요일, 월|3월|3|2 3월",
+            ),
+            (
+                "zh-CN",
+                "2026/3/2",
+                "21时5分",
+                "星期一, 周一|三月|3月|2 三月",
+            ),
+            (
+                "zh-TW",
+                "2026/3/2",
+                "9:05 pm",
+                "星期一, 週一|三月|三月|2 三月",
+            ),
+        ];
+        for (tag, date, time, written) in cases {
+            let language = DateLanguage::of_tag(tag);
+            assert_eq!(MONDAY.write_date(language), date, "{tag}");
+            assert_eq!(MONDAY.write_time(language), time, "{tag}");
+            assert_eq!(MONDAY.write_in(names, language), written, "{tag}");
+        }
+    }
+
+    /// A month takes its form for after a day where the picture has written the number of the
+    /// day before it, at any distance; quoted letters and names of days are no number.
+    #[test]
+    fn writes_a_month_after_a_day_in_its_own_form() {
+        let polish = DateLanguage::of_tag("pl-PL");
+        let cases = [
+            ("MMMM d", "marzec 2"),
+            ("dd.MMMM.yyyy", "02.marca.2026"),
+            ("d yyyy MMMM", "2 2026 marca"),
+            ("dddd MMMM", "poniedziałek marzec"),
+            ("MMMM d MMMM", "marzec 2 marca"),
+            ("yyyy 'd' MMMM", "2026 d marzec"),
+            ("d MMM", "2 mar"),
+        ];
+        for (picture, text) in cases {
+            assert_eq!(MONDAY.write_in(picture, polish), text, "{picture}");
+        }
+    }
+
+    /// French writes the first day right before a month's full name as `1er`, and nowhere else.
+    #[test]
+    fn writes_the_french_first_day() {
+        let first = DateTime { day: 1, ..MONDAY };
+        let cases = [
+            ("d MMMM", "1er mars"),
+            ("MMMM d MMMM d", "mars 1er mars 1"),
+            ("dd MMMM", "01 mars"),
+            ("d.MMMM", "1.mars"),
+            ("d MMM", "1 mars"),
+            ("dddd d", "dimanche 1"),
+        ];
+        for (picture, text) in cases {
+            let french = DateLanguage::of_tag("fr-CA");
+            assert_eq!(first.write_in(picture, french), text, "{picture}");
+        }
+        assert_eq!(
+            MONDAY.write_in("d MMMM", DateLanguage::of_tag("fr-FR")),
+            "2 mars"
+        );
+        assert_eq!(
+            first.write_in("d MMMM", DateLanguage::of_tag("it-IT")),
+            "1 marzo"
+        );
+    }
+
+    /// `AM/PM` is in capitals, and `am/pm` as the language writes it, also where it writes it in
+    /// capitals; a language without names for the halves leaves the space before them.
+    #[test]
+    fn writes_the_halves_of_the_day_of_a_language() {
+        let cases = [
+            ("en-US", "PM|PM"),
+            ("en-SG", "PM|pm"),
+            ("es-MX", "P. M.|p. m."),
+            ("de-DE", "|"),
+            ("el-GR", "ΜΜ|μμ"),
+            ("zh-TW", "下午|下午"),
+        ];
+        for (tag, text) in cases {
+            let language = DateLanguage::of_tag(tag);
+            assert_eq!(MONDAY.write_in("AM/PM|am/pm", language), text, "{tag}");
+        }
+    }
+
+    /// A tag that Word was not seen with takes the language's first region, Chinese its script,
+    /// and a language that is not in the table English.
+    #[test]
+    fn finds_the_date_language_of_a_tag() {
+        let of = DateLanguage::of_tag;
+        assert_eq!(of("DE-de"), of("de-LI"));
+        assert_eq!(of("zh-Hant-HK"), of("zh-TW"));
+        assert_eq!(of("en-HK"), of("en-US"));
+        assert_eq!(of("th-TH"), DateLanguage::ENGLISH);
+        assert_eq!(of(""), DateLanguage::ENGLISH);
     }
 
     #[test]

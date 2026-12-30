@@ -21,7 +21,7 @@ use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
     SeriesLabels, SliceOutline,
 };
-use crate::dates::DateTime;
+use crate::dates::{DateLanguage, DateTime};
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneMarkStart, LoneSpaces,
@@ -152,20 +152,23 @@ fn writes_a_date_property_in_utc_or_as_its_local_date() {
     let local = base.with_variant(PropertyDateZone::LocalDate).quirks();
     let picture = Some("yyyy-MM-dd HH:mm");
     assert_eq!(
-        property_date(&utc, 480, late, picture).as_deref(),
+        property_date(&utc, 480, late, (picture, DateLanguage::ENGLISH)).as_deref(),
         Some("2026-01-15 23:30")
     );
-    assert_eq!(property_date(&utc, 480, late, None), None);
     assert_eq!(
-        property_date(&local, 480, late, picture).as_deref(),
+        property_date(&utc, 480, late, (None, DateLanguage::ENGLISH)),
+        None
+    );
+    assert_eq!(
+        property_date(&local, 480, late, (picture, DateLanguage::ENGLISH)).as_deref(),
         Some("2026-01-16 00:00")
     );
     assert_eq!(
-        property_date(&local, 480, late, None).as_deref(),
+        property_date(&local, 480, late, (None, DateLanguage::ENGLISH)).as_deref(),
         Some("16/1/2026")
     );
     assert_eq!(
-        property_date(&local, -300, late, None).as_deref(),
+        property_date(&local, -300, late, (None, DateLanguage::ENGLISH)).as_deref(),
         Some("15/1/2026")
     );
 }

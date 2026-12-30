@@ -13,7 +13,7 @@ use super::field_code::{
 use super::links::{Hyperlink, LinkMark};
 use super::runs::text_of_runs;
 use super::{
-    Block, Bookmarked, CodePart, CodeRun, Content, DateField, DocProperty, DropDownMark,
+    Block, Bookmarked, CodePart, CodeRun, Content, DateField, DateForm, DocProperty, DropDownMark,
     FileNameField, IfField, NumberRef, PageRef, Run, StyleRef, TextCase, all_paragraphs,
     paragraphs_mut,
 };
@@ -29,28 +29,30 @@ mod tests;
 /// The kind of a field that layout computes itself. `saved` is the date and time picture of a
 /// `SAVEDATE` or `PRINTDATE` field without its own, or none where such a field keeps its stored
 /// result.
-fn computed_field(code: &str, saved: Option<&str>) -> Option<Content> {
-    let date = |default: &str| {
+fn computed_field(code: &str, saved: Option<&'static str>) -> Option<Content> {
+    let date = |default: DateForm| {
         Content::Date(Box::new(DateField {
-            picture: picture_switch(code).unwrap_or_else(|| default.to_owned()),
+            form: picture_switch(code).map_or(default, DateForm::Picture),
+            code: None,
             stored: String::new(),
         }))
     };
     match field_code::kind(code)?.to_ascii_uppercase().as_str() {
         "PAGE" => Some(Content::PageNumber),
         "NUMPAGES" => Some(Content::PageCount),
-        "DATE" => Some(date(crate::dates::DATE_PICTURE)),
-        "TIME" => Some(date(crate::dates::TIME_PICTURE)),
+        "DATE" => Some(date(DateForm::Date)),
+        "TIME" => Some(date(DateForm::Time)),
         // Word saves and prints the document when it makes the PDF, so these show that time
         // too. Without a picture, they take `saved`.
         "SAVEDATE" | "PRINTDATE" => match picture_switch(code) {
-            Some(_) => Some(date(crate::dates::DATE_PICTURE)),
-            None => saved.map(date),
+            Some(_) => Some(date(DateForm::Date)),
+            None => saved.map(|picture| date(DateForm::English(picture))),
         },
         "DOCPROPERTY" => property_name(code).map(|name| {
             Content::DocProperty(Box::new(DocProperty {
                 name,
                 picture: picture_switch(code),
+                code: None,
                 stored: String::new(),
             }))
         }),
@@ -1090,7 +1092,7 @@ impl Field {
     fn take_value(
         &mut self,
         stored: &[String],
-        (updates, saved): (Updates, Option<&str>),
+        (updates, saved): (Updates, Option<&'static str>),
         bookmarks: &BookmarkNames,
     ) -> Option<Content> {
         if let Some(entry) = self.drop_down.take()
@@ -1117,8 +1119,14 @@ impl Field {
         }
         let stored = || stored.get(self.index).cloned().unwrap_or_default();
         match &mut value {
-            Content::Date(date) => date.stored = stored(),
-            Content::DocProperty(property) => property.stored = stored(),
+            Content::Date(date) => {
+                date.stored = stored();
+                date.code.clone_from(&self.code_run);
+            }
+            Content::DocProperty(property) => {
+                property.stored = stored();
+                property.code.clone_from(&self.code_run);
+            }
             Content::FileName(file_name) => file_name.stored = stored(),
             Content::StyleRef(style_ref) => {
                 style_ref.stored = stored();

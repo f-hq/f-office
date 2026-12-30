@@ -2366,6 +2366,16 @@ impl<'a> Shaper<'a> {
         self.languages.borrow_mut().id(tag)
     }
 
+    /// The machine's language for Latin text that names none: its authoring language, or English
+    /// of the United States where that is Japanese, Chinese or Korean.
+    pub(crate) fn latin_language(&self) -> &str {
+        let tag = self.settings.language.as_str();
+        match crate::blank::EastAsianDefaults::of_tag(tag) {
+            Some(_) => "en-US",
+            None => tag,
+        }
+    }
+
     /// The effective East Asian script for a run or document default: its explicit
     /// `w:lang/@w:eastAsia`, or the machine's preferred authoring language when omitted.
     pub(crate) fn effective_east_asian_script(

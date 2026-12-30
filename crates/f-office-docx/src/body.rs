@@ -974,10 +974,25 @@ impl InlineDrawing {
 /// A `DATE` or `TIME` field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DateField {
-    /// The date and time picture: the field's `\@` switch, or the default of its kind.
-    pub picture: String,
+    /// The form of the date and time: the field's `\@` switch, or the default of its kind.
+    pub form: DateForm,
+    /// The first run of the field's code, whose language the field takes.
+    pub code: Option<CodeRun>,
     /// The result stored in the file.
     pub stored: String,
+}
+
+/// The form of a [`DateField`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DateForm {
+    /// The date as the field's language writes it.
+    Date,
+    /// The time as the field's language writes it.
+    Time,
+    /// The picture of the field's `\@` switch, with the names of the field's language.
+    Picture(String),
+    /// A picture that is English in every language.
+    English(&'static str),
 }
 
 /// A `FILENAME` field without `\p`: the case that its format switch gives the name, and its
@@ -1060,6 +1075,8 @@ pub struct DocProperty {
     pub name: String,
     /// The date and time picture (`\@`), for a property that holds a date.
     pub picture: Option<String>,
+    /// The first run of the field's code, whose language the picture's names take.
+    pub code: Option<CodeRun>,
     /// The result stored in the file.
     pub stored: String,
 }

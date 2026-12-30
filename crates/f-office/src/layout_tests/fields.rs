@@ -85,6 +85,78 @@ fn shows_the_layout_time_in_date_fields_and_else_the_stored_result() {
     assert_eq!(text(&options), "25 September 2026");
 }
 
+/// A date takes the Latin language of the first run of its field's code, else that of the
+/// document defaults, and else the machine's language, which is English of the United States for
+/// a machine set up for Japanese. The language of the stored result does not count, and neither
+/// does an East Asian language.
+#[test]
+fn writes_a_date_in_the_language_of_its_field_code() {
+    let fonts = carlito();
+    let now = crate::DateTime {
+        year: 2026,
+        month: 3,
+        day: 2,
+        hour: 21,
+        minute: 5,
+        second: 9,
+    };
+    let part = |lang: &str, content: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Carlito" w:hAnsi="Carlito"/>{lang}</w:rPr>{content}</w:r>"#
+        )
+    };
+    let shown = |machine: &str, defaults: &str, (code, result): (&str, &str)| {
+        let mark = |kind| format!(r#"<w:fldChar w:fldCharType="{kind}"/>"#);
+        let instruction = r#"<w:instrText xml:space="preserve"> DATE </w:instrText>"#;
+        let picture = r#"<w:instrText xml:space="preserve">\@ "d MMMM" </w:instrText>"#;
+        let date = |codes: String| {
+            format!(
+                "<w:p>{}{codes}{}{}{}</w:p>",
+                part("", &mark("begin")),
+                part("", &mark("separate")),
+                part(result, "<w:t>x</w:t>"),
+                part("", &mark("end"))
+            )
+        };
+        let plain = date(part(code, instruction));
+        let named = date(part(code, instruction) + &part("", picture));
+        let body = format!("{plain}{named}<w:sectPr>{SECTION}</w:sectPr>");
+        let styles = format!(
+            "<w:docDefaults><w:rPrDefault><w:rPr>{defaults}</w:rPr></w:rPrDefault></w:docDefaults>"
+        );
+        let mut options = crate::Options {
+            now: Some(now),
+            ..crate::Options::base()
+        };
+        options.configuration.language = Some(machine.parse().unwrap());
+        let file = f_office_docx::testing::docx(&body)
+            .word_part("styles", "styles", "styles.xml", "styles", &styles)
+            .zip()
+            .unwrap();
+        let document = crate::Document::open(&file, &fonts, &options)
+            .unwrap()
+            .value;
+        let lines = lines(document.display_list()).remove(0);
+        lines.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+    };
+    let german = r#"<w:lang w:val="de-DE"/>"#;
+    let french = r#"<w:lang w:val="fr-FR"/>"#;
+    let japanese = r#"<w:lang w:eastAsia="ja-JP"/>"#;
+    for (machine, defaults, field, expected) in [
+        ("en-SG", "", ("", ""), ["2/3/2026", "2 March"]),
+        ("de-DE", "", ("", ""), ["02.03.2026", "2 März"]),
+        ("ja-JP", "", ("", ""), ["3/2/2026", "2 March"]),
+        ("en-SG", french, ("", ""), ["02/03/2026", "2 mars"]),
+        ("en-SG", french, (german, ""), ["02.03.2026", "2 März"]),
+        ("en-SG", "", (german, french), ["02.03.2026", "2 März"]),
+        ("en-SG", "", ("", german), ["2/3/2026", "2 March"]),
+        ("en-SG", "", (japanese, ""), ["2/3/2026", "2 March"]),
+    ] {
+        let case = format!("{machine} {defaults} {field:?}");
+        assert_eq!(shown(machine, defaults, field), expected, "{case}");
+    }
+}
+
 #[test]
 fn shows_the_layout_time_as_the_last_saved_time_in_a_footer() {
     let foot = format!(

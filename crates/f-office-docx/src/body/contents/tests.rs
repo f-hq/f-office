@@ -106,6 +106,7 @@ fn gives_a_doc_property_its_stored_result_in_every_text_box_but_not_in_an_if_cod
     let property = Content::DocProperty(Box::new(DocProperty {
         name: "Client".to_owned(),
         picture: None,
+        code: None,
         stored: "Stored".to_owned(),
     }));
     for (place, mut blocks) in places(&property) {

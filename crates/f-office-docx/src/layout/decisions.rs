@@ -16,7 +16,7 @@ use std::ops::Range;
 use crate::Fonts;
 use crate::body::{BarSide, Content, Run};
 use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
-use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
+use crate::dates::{DateLanguage, DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
@@ -4907,20 +4907,20 @@ pub(in crate::layout) fn leading_break_space(quirks: &Quirks, own: Length) -> Le
 /// `zone_minutes` east of UTC: the time itself where the target writes it in UTC
 /// (`PropertyDateZone::Utc`), whose field without a picture keeps its stored result (`None`), and
 /// its local date at midnight where the target writes that (`PropertyDateZone::LocalDate`), as
-/// `d/M/yyyy` without a picture.
+/// `d/M/yyyy` without a picture. A picture's names are those of `language`.
 pub(in crate::layout) fn property_date(
     quirks: &Quirks,
     zone_minutes: i32,
     date: DateTime,
-    picture: Option<&str>,
+    (picture, language): (Option<&str>, &DateLanguage),
 ) -> Option<String> {
     match quirks.property_date_zone {
         // quirk: PropertyDateZone::Utc (src/quirks.rs)
-        PropertyDateZone::Utc => picture.map(|picture| date.write(picture)),
+        PropertyDateZone::Utc => picture.map(|picture| date.write_in(picture, language)),
         // quirk: PropertyDateZone::LocalDate (src/quirks.rs)
         PropertyDateZone::LocalDate => Some(
             date.local_date(zone_minutes)
-                .write(picture.unwrap_or(PROPERTY_DATE_PICTURE)),
+                .write_in(picture.unwrap_or(PROPERTY_DATE_PICTURE), language),
         ),
     }
 }

@@ -356,12 +356,18 @@ impl Layout<'_> {
         // computed, which reads the layout, and put back after.
         if let Some(mut record) = self.output.styled.take() {
             let default = self.styles.default_paragraph_style();
+            let dates = || {
+                let (_, run) = self
+                    .styles
+                    .paragraph(paragraph.props.style.as_deref(), None);
+                run.lang.as_deref().map(crate::dates::DateLanguage::of_tag)
+            };
             record.note(paragraph, page, || Styled {
                 style: (paragraph.props.style.as_deref().or(default)).map(str::to_owned),
                 number,
                 pattern: label
                     .and_then(|label| label.reference.reference(ReferenceKind::Pattern, None)),
-                ..styled(paragraph, |content| self.field_text(content))
+                ..styled(paragraph, |content| self.field_text(content, dates()))
             });
             self.output.styled = Some(record);
         }
@@ -667,6 +673,7 @@ mod tests {
                     Content::DocProperty(Box::new(DocProperty {
                         name: "P".into(),
                         picture: None,
+                        code: None,
                         stored: "P1".into(),
                     })),
                     Content::Text(" ".into()),

@@ -9,10 +9,11 @@ use f_office_paint::Image;
 use f_office_units::{Edges, Length, div_round_i128};
 
 use crate::body::{
-    Content, GapMinimum, GrownMark, InlineDrawing, NoteMark, NumberRef, Paragraph, Run, RunRecord,
-    StackMark,
+    CodeRun, Content, DateForm, GapMinimum, GrownMark, InlineDrawing, NoteMark, NumberRef,
+    Paragraph, Run, RunRecord, StackMark,
 };
 use crate::character_class::CharacterClass;
+use crate::dates::{DateLanguage, DateTime};
 use crate::kinsoku::{CharBreak, Kinsoku};
 use crate::lines::{
     EquationLines, Frame, JointGaps, LeadingBreaks, Line, Piece, Shrink, advance, break_lines,
@@ -55,6 +56,9 @@ pub(super) struct MeasuredParagraph {
     /// The room of an equation array that fills its column. `None` keeps the array as wide as
     /// its cells: without a room yet ([`RuleRoom::Open`]), and beside right-to-left text.
     array_room: Option<ColumnRoom>,
+    /// How the language of the text around a date writes it, for a field whose code names none;
+    /// none for the machine's language.
+    dates: Option<&'static DateLanguage>,
 }
 
 /// The measured pieces of a paragraph's runs together with per-run grid, fit-text, and
@@ -1516,6 +1520,14 @@ impl IntoIterator for RunFeatures {
     }
 }
 
+/// Whether `content` is a field that may show a date, on its own or in the code of an `IF` field.
+const fn shows_date(content: &Content) -> bool {
+    matches!(
+        content,
+        Content::Date(_) | Content::DocProperty(_) | Content::If(_)
+    )
+}
+
 /// Whether a run's content draws text: characters in the run's face, such as text, the result
 /// of a field, the reference mark of a note or a check box. Tabs, breaks, the codes and marks
 /// of fields, bookmarks, the marks of comments and equations, note separators, objects and
@@ -2526,6 +2538,7 @@ impl Layout<'_> {
             direction,
             rule_room,
             array_room: self.paragraph_array_room(&resolved.props, rule_room),
+            dates: None,
         };
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
@@ -3872,6 +3885,9 @@ impl Layout<'_> {
         while let Some(run) = paragraph.runs.get(place) {
             index = u32::try_from(place).unwrap_or(u32::MAX);
             let base = super::paragraph::run_base(bases.0, bases.1, place);
+            if run.content.iter().any(shows_date) {
+                self.measured.dates = base.lang.as_deref().map(DateLanguage::of_tag);
+            }
             let mut props = self.prepare_run_props(run, base, behind, features);
             let w_args = (&mut *features, &mut props);
             if let Some(end) = self.try_measure_warichu(
@@ -5198,7 +5214,7 @@ impl Layout<'_> {
             | Content::NumberRef(_)
             | Content::If(_) => {
                 // The value is a field result, which starts a text object.
-                let text = self.field_text(content);
+                let text = self.field_text(content, self.measured.dates);
                 if matches!(content, Content::StyleRef(_)) && text.contains(['\t', '\n']) {
                     self.measure_style_ref(&text, props, pieces);
                 } else {
@@ -5575,7 +5591,7 @@ impl Layout<'_> {
             let shows_error = if let Content::StyleRef(field) = content {
                 self.style_ref_error(field).is_some()
             } else {
-                let text = self.field_text(content);
+                let text = self.field_text(content, None);
                 text == MISSING_BOOKMARK || text == MISSING_REFERENCE
             };
             shows_error
@@ -5583,45 +5599,84 @@ impl Layout<'_> {
         })
     }
 
-    /// The text of a field that layout computes.
-    pub(super) fn field_text(&self, content: &Content) -> String {
+    /// How a date field whose code starts with the run `code` writes dates: as the Latin
+    /// language of that run, from its own properties, its character style, or `around`, the
+    /// text around it, and else as the machine's language. The language of the stored result does
+    /// not count.
+    fn date_language(
+        &self,
+        code: Option<&CodeRun>,
+        around: Option<&'static DateLanguage>,
+    ) -> &'static DateLanguage {
+        code.and_then(|code| {
+            let own = code.props.lang.as_deref().map(DateLanguage::of_tag);
+            own.or_else(|| {
+                let mut props = RunProps::default();
+                self.styles
+                    .apply_character(&mut props, code.style.as_deref()?);
+                props.lang.as_deref().map(DateLanguage::of_tag)
+            })
+        })
+        .or(around)
+        .unwrap_or_else(|| DateLanguage::of_tag(self.shaper.latin_language()))
+    }
+
+    /// The text of a field that layout computes, where the text around it has the date language
+    /// `around`, if it names one.
+    pub(super) fn field_text(
+        &self,
+        content: &Content,
+        around: Option<&'static DateLanguage>,
+    ) -> String {
         match content {
             // A date shows the time of layout when the caller gives one, and else its stored
             // result.
-            Content::Date(field) => self
-                .context
-                .now
-                .map_or_else(|| field.stored.clone(), |now| now.write(&field.picture)),
+            Content::Date(field) => self.context.now.map_or_else(
+                || field.stored.clone(),
+                |now| {
+                    let language = self.date_language(field.code.as_ref(), around);
+                    match &field.form {
+                        DateForm::Date => now.write_date(language),
+                        DateForm::Time => now.write_time(language),
+                        DateForm::Picture(picture) => now.write_in(picture, language),
+                        DateForm::English(picture) => now.write(picture),
+                    }
+                },
+            ),
             // A document property shows its text, or its date as the target writes it with the
             // field's picture, and else the stored result.
             // The built-in time of the last save is the time when Word printed, since it saves
             // the document as it makes the PDF.
             Content::DocProperty(field) if field.name.eq_ignore_ascii_case("LastSavedTime") => {
-                let picture = field.picture.clone().unwrap_or_else(|| {
-                    format!(
+                let write = |now: DateTime| match &field.picture {
+                    Some(picture) => {
+                        now.write_in(picture, self.date_language(field.code.as_ref(), around))
+                    }
+                    None => now.write(&format!(
                         "{} {}",
                         crate::dates::DATE_PICTURE,
                         crate::dates::TIME_PICTURE
-                    )
-                });
-                self.context
-                    .now
-                    .map_or_else(|| field.stored.clone(), |now| now.write(&picture))
+                    )),
+                };
+                self.context.now.map_or_else(|| field.stored.clone(), write)
             }
             Content::DocProperty(field) => {
+                let language = self.date_language(field.code.as_ref(), around);
                 match (self.context.properties.get(&field.name), &field.picture) {
                     (Some(Property::Text(text)), None) => text.clone(),
                     (Some(Property::Date(date)), picture) => decisions::property_date(
                         &self.context.quirks,
                         self.context.zone_minutes,
                         *date,
-                        picture.as_deref(),
+                        (picture.as_deref(), language),
                     )
                     .unwrap_or_else(|| field.stored.clone()),
                     // Word reads a text value as a date for a picture.
                     (Some(Property::Text(text)), Some(picture)) => {
-                        crate::dates::DateTime::parse_text(text)
-                            .map_or_else(|| field.stored.clone(), |date| date.write(picture))
+                        crate::dates::DateTime::parse_text(text).map_or_else(
+                            || field.stored.clone(),
+                            |date| date.write_in(picture, language),
+                        )
                     }
                     _ => field.stored.clone(),
                 }
@@ -5646,7 +5701,7 @@ impl Layout<'_> {
                 None => field.stored.clone(),
             },
             Content::NumberRef(field) => self.number_ref_text(field),
-            Content::If(field) => self.if_text(field),
+            Content::If(field) => self.if_text(field, around),
             Content::PageNumber | Content::PageCount => self.page_text(content),
             _ => String::new(),
         }
