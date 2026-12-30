@@ -987,7 +987,7 @@ impl ParagraphChunkState {
     }
 }
 
-impl Layout<'_> {
+impl<'a> Layout<'a> {
     /// Applies vertical HTML `w:div` margins (`w:marTop` on div entry, `w:marBottom` on div exit)
     /// to one resolved paragraph given its previous and next neighbor div IDs.
     pub(super) fn apply_div_margins_to(
@@ -2630,7 +2630,7 @@ impl Layout<'_> {
         ),
         (column_width, frame, resolved, props, mark_face): (
             &mut Length,
-            &mut Frame,
+            &mut Frame<'a>,
             &Resolved,
             &ParaProps,
             Option<FaceIndex>,
@@ -3319,7 +3319,7 @@ impl Layout<'_> {
     /// breaks those lines again for it.
     fn column_frame(
         &self,
-        (width, frame): (&mut Length, &mut Frame),
+        (width, frame): (&mut Length, &mut Frame<'a>),
         (lines, source_pieces, narrow, index, first_line): (
             &mut Vec<Line>,
             &[Piece],
@@ -3554,12 +3554,12 @@ impl Layout<'_> {
 
     /// Returns the paragraph's first line when it has a top/between border (`room > 0`), wraps are
     /// present on the page, and the first line participates in wrap clearing.
-    fn first_line_for_border_wrap<'a>(
+    fn first_line_for_border_wrap<'p>(
         &self,
         room: Length,
-        lines: &'a [Line],
+        lines: &'p [Line],
         paragraph: crate::body::ParagraphId,
-    ) -> Option<&'a Line> {
+    ) -> Option<&'p Line> {
         if room == Length::ZERO || (self.bands.is_empty() && self.squares.is_empty()) {
             return None;
         }

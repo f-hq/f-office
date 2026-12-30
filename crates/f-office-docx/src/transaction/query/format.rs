@@ -240,7 +240,7 @@ impl Formats {
             styles: parsed.styles.clone(),
             theme: parsed.theme.clone(),
             numbering: (*parsed.numbering).clone(),
-            settings: parsed.settings,
+            settings: parsed.settings.clone(),
             shaper: ShaperSettings::of(&parsed.settings, &parsed.quirks, parsed.device.dot_size()),
         })))
     }
@@ -306,7 +306,7 @@ impl Formats {
             styles,
             theme: context.theme.clone(),
             numbering,
-            settings: context.settings,
+            settings: context.settings.clone(),
             shaper: context.shaper,
         })))
     }

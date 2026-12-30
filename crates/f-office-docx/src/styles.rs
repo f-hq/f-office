@@ -2152,7 +2152,7 @@ impl FontTable {
 }
 
 /// Document settings that layout needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// The distance between default tab stops.
     pub default_tab_stop: Length,
@@ -2245,6 +2245,9 @@ pub struct Settings {
     /// which narrows hanging punctuation (`w:overflowPunct`) to each script's alternate set below
     /// compatibility mode 15.
     pub(crate) alt_kinsoku: AltKinsoku,
+    /// The document's own sets of the characters that cannot start or end a line
+    /// (`w:noLineBreaksBefore`, `w:noLineBreaksAfter`).
+    pub(crate) custom_kinsoku: Option<crate::kinsoku::CustomKinsoku>,
     /// Whether `w:compat/w:shapeLayoutLikeWW8` is set (ECMA-376 Part 4, 2.15.3.41), which
     /// emulates Word 97 floating shape wrapping in compatibility modes below 15.
     pub(crate) shape_layout_like_ww8: ShapeLayoutLikeWw8,
@@ -2743,6 +2746,7 @@ impl Default for Settings {
             space_for_ul: CompatFlag::Off,
             split_page_break_mark: CompatFlag::Off,
             alt_kinsoku: AltKinsoku::Standard,
+            custom_kinsoku: None,
             shape_layout_like_ww8: ShapeLayoutLikeWw8::Off,
             footnote_layout_like_ww8: CompatFlag::Off,
             wrap_trail_spaces: CompatFlag::Off,
@@ -2934,6 +2938,7 @@ impl Settings {
             space_for_ul: CompatFlag::of(compat_on("spaceForUL")),
             split_page_break_mark: CompatFlag::of(compat_on("splitPgBreakAndParaMark")),
             alt_kinsoku: AltKinsoku::of(compat_on("useAltKinsokuLineBreakRules")),
+            custom_kinsoku: crate::kinsoku::CustomKinsoku::read(doc, root),
             shape_layout_like_ww8: ShapeLayoutLikeWw8::read(doc, compat),
             footnote_layout_like_ww8: CompatFlag::of(compat_on("footnoteLayoutLikeWW8")),
             wrap_trail_spaces: CompatFlag::of(compat_on("wrapTrailSpaces")),

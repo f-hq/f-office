@@ -1714,7 +1714,7 @@ fn without_extension(name: &str) -> &str {
     }
 }
 
-impl Layout<'_> {
+impl<'a> Layout<'a> {
     /// Resolves the cascade ([`Self::resolve_shared`]).
     pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
         self.resolve_shared(paragraph)
@@ -2945,7 +2945,7 @@ impl Layout<'_> {
     }
 
     /// The indents, tab stops and space shrinking of a paragraph's lines in the column.
-    pub(super) fn frame(&self, resolved: &Resolved) -> Frame {
+    pub(super) fn frame(&self, resolved: &Resolved) -> Frame<'a> {
         self.frame_with(resolved, false)
     }
 
@@ -3050,7 +3050,7 @@ impl Layout<'_> {
     /// As [`Self::frame`], omitting the first-line/hanging indent and list-label shift when
     /// `dropped_lead` is true (an ignored leading page or column break in a table cell in mode
     /// 15+).
-    pub(super) fn frame_with(&self, resolved: &Resolved, dropped_lead: bool) -> Frame {
+    pub(super) fn frame_with(&self, resolved: &Resolved, dropped_lead: bool) -> Frame<'a> {
         let props = &resolved.props;
         let column = self.column.width;
         // The left indent of a hanging indent is one more tab stop. In a list paragraph of a
@@ -3403,7 +3403,7 @@ impl Layout<'_> {
         props: &ParaProps,
         run_script: Option<EastAsianScript>,
         overflow_punct: crate::lines::OverflowPunct,
-    ) -> Option<Kinsoku> {
+    ) -> Option<Kinsoku<'a>> {
         self.kinsoku_with(
             props,
             run_script,
@@ -3444,7 +3444,7 @@ impl Layout<'_> {
         run_script: Option<EastAsianScript>,
         document_language: bool,
         overflow_punct: crate::lines::OverflowPunct,
-    ) -> Option<Kinsoku> {
+    ) -> Option<Kinsoku<'a>> {
         let flags = props.flags();
         // Before `WORD_WRAP_MODE`, `w:wordWrap` off breaks words only beside an East Asian default
         // font.
@@ -3490,7 +3490,11 @@ impl Layout<'_> {
                     .with_char_break(CharBreak::Any)
             }),
         }
-        .map(|kinsoku| kinsoku.with_hyphen_no_start(hyphen_no_start))
+        .map(|kinsoku| {
+            kinsoku
+                .with_hyphen_no_start(hyphen_no_start)
+                .with_custom(run_script, self.settings.custom_kinsoku.as_ref())
+        })
     }
 
     /// Measures a list label with the paragraph mark's properties and the level's run
@@ -4468,12 +4472,12 @@ impl Layout<'_> {
     /// Returns the run properties for `content`, overriding `field_rtl` for a computed `PAGE` or
     /// `NUMPAGES` field inside a header or footer to inherit the preceding text piece's run
     /// direction (or `para_bidi` when no text piece precedes it).
-    fn page_field_props<'a>(
+    fn page_field_props<'p>(
         content: &Content,
-        (props, para_bidi): (&'a RunProps, bool),
+        (props, para_bidi): (&'p RunProps, bool),
         pieces: &[Piece],
         in_header_or_footer: bool,
-    ) -> std::borrow::Cow<'a, RunProps> {
+    ) -> std::borrow::Cow<'p, RunProps> {
         if !in_header_or_footer
             || !matches!(content, Content::PageNumber | Content::PageCount)
             || props.field_rtl.is_none()

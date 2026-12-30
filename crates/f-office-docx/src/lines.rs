@@ -927,7 +927,7 @@ fn is_thai(piece: &Piece) -> bool {
 
 /// The widths and tab settings that line breaking needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Frame {
+pub struct Frame<'a> {
     /// The width of the first line.
     pub first_width: Length,
     /// The width of the other lines.
@@ -955,7 +955,7 @@ pub struct Frame {
     pub end_space_fit: EndSpaceFit,
     /// The characters that may not start or end a line of East Asian text, or `None` for text
     /// without an East Asian language, which breaks only where Latin text does.
-    pub kinsoku: Option<Kinsoku>,
+    pub kinsoku: Option<Kinsoku<'a>>,
     /// Which characters make a run of white space beside them a joined space run, which keeps
     /// the words on both of its sides on one line, as from compatibility mode
     /// [`JOINED_SPACE_MODE`](crate::params::JOINED_SPACE_MODE).
@@ -1418,7 +1418,7 @@ impl LeadingBreaks {
     }
 }
 
-impl Frame {
+impl Frame<'_> {
     /// The start and the width of the first line or of another line in a column `column`
     /// wide, from the column's left edge. The frame's starts lie at the side where the lines
     /// start, which is the right side of a right-to-left paragraph, so there they mirror across
@@ -2653,7 +2653,7 @@ enum ImplicitDecimal {
 
 #[derive(Clone)]
 struct Breaker<'a> {
-    frame: &'a Frame,
+    frame: &'a Frame<'a>,
     /// Whether the line, or the word that it tests, holds a Thai character.
     thai: ThaiText,
     lines: Vec<Line>,
@@ -5822,7 +5822,7 @@ pub(crate) fn widest_word_with_indents(
 
 /// The state of [`widest_word_with_indents`] along the unbroken lines of a paragraph.
 struct LeastWidth<'a> {
-    frame: &'a Frame,
+    frame: &'a Frame<'a>,
     /// The paragraph's right indent, not negative.
     right: Length,
     /// Where an explicit tab at the implicit tab's stop goes.
@@ -7479,7 +7479,7 @@ mod tests {
         );
     }
 
-    fn frame(width: i64) -> Frame {
+    fn frame(width: i64) -> Frame<'static> {
         Frame {
             first_width: Length::from_units(width),
             width: Length::from_units(width),
@@ -7509,7 +7509,7 @@ mod tests {
     }
 
     /// A frame of `width` with no kinsoku whose marks shrink under the line's cap.
-    fn line_cap_frame(width: i64) -> Frame {
+    fn line_cap_frame(width: i64) -> Frame<'static> {
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::FREE),
             punctuation: Some(super::Compression {
@@ -7538,7 +7538,7 @@ mod tests {
 
     /// A frame of `width` for Traditional Chinese under the line cap, whose centered marks keep
     /// their blank halves at a line's end.
-    fn traditional_line_cap_frame(width: i64) -> Frame {
+    fn traditional_line_cap_frame(width: i64) -> Frame<'static> {
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(
                 crate::props::EastAsianScript::Traditional,
@@ -7732,7 +7732,7 @@ mod tests {
     fn breaks_east_asian_text_between_characters_with_kinsoku() {
         use crate::kinsoku::Kinsoku;
         use crate::props::EastAsianScript;
-        let with = |kinsoku: Option<Kinsoku>| Frame {
+        let with = |kinsoku: Option<Kinsoku<'static>>| Frame {
             kinsoku,
             ..frame(40)
         };
@@ -7812,12 +7812,12 @@ mod tests {
         use crate::kinsoku::Kinsoku;
         use crate::props::EastAsianScript;
         let simplified = Kinsoku::of(EastAsianScript::Simplified);
-        let with = |kinsoku: Kinsoku, overflow_punct: super::OverflowPunct| Frame {
+        let with = |kinsoku: Kinsoku<'static>, overflow_punct: super::OverflowPunct| Frame {
             kinsoku: Some(kinsoku),
             overflow_punct,
             ..frame(40)
         };
-        let run = |text: &str, kinsoku: Kinsoku, overflow_punct: super::OverflowPunct| {
+        let run = |text: &str, kinsoku: Kinsoku<'static>, overflow_punct: super::OverflowPunct| {
             let lines = break_lines(&glyphs(text), &with(kinsoku, overflow_punct));
             (
                 texts(&lines),
@@ -8765,7 +8765,7 @@ mod tests {
     /// A frame whose first line is 50 units wide and the others 100, which puts `leading`
     /// page breaks before the first line: two words of 40 units with a space between them fit
     /// on another line but not on the first.
-    fn narrow_first(leading: LeadingBreaks) -> Frame {
+    fn narrow_first(leading: LeadingBreaks) -> Frame<'static> {
         let mut f = frame(100);
         f.first_width = Length::from_units(50);
         f.breaking.leading_breaks = leading;
@@ -10156,7 +10156,7 @@ mod tests {
         script: crate::props::EastAsianScript,
         cap: super::ShrinkCap,
         trailing_trim: super::TrailingTrim,
-    ) -> Frame {
+    ) -> Frame<'static> {
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(script)),
             overflow_punct: super::OverflowPunct::Hang,
@@ -10298,7 +10298,7 @@ mod tests {
         }
     }
 
-    fn hanging_traditional_frame(width: i64) -> Frame {
+    fn hanging_traditional_frame(width: i64) -> Frame<'static> {
         Frame {
             overflow_punct: super::OverflowPunct::Hang,
             ..traditional_line_cap_frame(width)
@@ -10357,7 +10357,10 @@ mod tests {
 
     /// A frame of `width` for Traditional Chinese under the line cap in a paragraph that turns
     /// kinsoku off and may hang a mark, whose line before a lone mark may end at `lone_mark`.
-    fn kinsoku_off_traditional_frame(width: i64, lone_mark: super::LoneMarkStart) -> Frame {
+    fn kinsoku_off_traditional_frame(
+        width: i64,
+        lone_mark: super::LoneMarkStart,
+    ) -> Frame<'static> {
         let traditional = crate::kinsoku::Kinsoku::of(crate::props::EastAsianScript::Traditional);
         let frame = hanging_traditional_frame(width);
         Frame {
@@ -11834,7 +11837,12 @@ mod tests {
         }
     }
 
-    fn implicit_decimal_frame(stop_pos: i64, width: i64, default_tab: i64, rtl: bool) -> Frame {
+    fn implicit_decimal_frame(
+        stop_pos: i64,
+        width: i64,
+        default_tab: i64,
+        rtl: bool,
+    ) -> Frame<'static> {
         let stop = TabStop {
             position: Length::from_units(stop_pos),
             kind: TabKind::Decimal,
@@ -12102,7 +12110,7 @@ mod tests {
 
     /// A frame of lines 9,360 twips long with default stops every 720 twips, the custom stops
     /// `stops` (place in twips and kind) and the line breaking `past_end_tabs`.
-    fn past_end_frame(stops: &[(i64, TabKind)], past_end_tabs: PastEndTabs) -> Frame {
+    fn past_end_frame(stops: &[(i64, TabKind)], past_end_tabs: PastEndTabs) -> Frame<'static> {
         let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
         let mut f = frame(9_360 * Length::UNITS_PER_TWIP);
         f.tabs = Tabs::new(
@@ -12793,7 +12801,7 @@ mod tests {
 
     /// A frame of width `w` for Simplified Chinese whose marks shrink under the line's cap and
     /// whose symbols join the glyphs after them as `compound` says.
-    fn simplified_line_cap_frame(w: i64, compound: super::CompoundSymbols) -> Frame {
+    fn simplified_line_cap_frame(w: i64, compound: super::CompoundSymbols) -> Frame<'static> {
         let base = line_cap_frame(w);
         Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(

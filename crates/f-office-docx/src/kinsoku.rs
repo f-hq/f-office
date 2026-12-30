@@ -1,13 +1,14 @@
 //! East Asian line breaking (kinsoku): a line may break between two characters when one of
 //! them is full-width, except before a character that cannot start a line or after one that
 //! cannot end a line. The sets of those characters are the defaults of each language in
-//! ECMA-376 Part 1, 17.3.1.16. Each language also has the marks that Word lets stand past the
+//! ECMA-376 Part 1, 17.3.1.16, or the document's own for one language. Each language also has the marks that Word lets stand past the
 //! end of a line where they do not fit (hanging punctuation, `w:overflowPunct`), which F-Office
 //! does not do; the layout only warns where Word would hang one.
 
 #[cfg(test)]
 use crate::character_class::CharacterClass;
 use crate::character_class::{is_halfwidth_japanese, is_hangul};
+use crate::ns::W;
 use crate::props::{EastAsianLanguage, EastAsianScript};
 
 /// Which adjacent non-space characters may break a line without a space between them.
@@ -23,12 +24,58 @@ pub enum CharBreak {
     Any,
 }
 
+/// The characters that a document's settings keep off the start (`w:noLineBreaksBefore`) and the
+/// end (`w:noLineBreaksAfter`) of a line in the text of one language. Together they replace that
+/// language's default sets, so that a set that the settings leave out is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomKinsoku {
+    script: EastAsianScript,
+    no_start: String,
+    no_end: String,
+}
+
+impl CustomKinsoku {
+    /// The custom sets of the settings part `doc` with the root `root`, or `None` where it holds
+    /// none that count: Word reads those of a language that it names in full, as it writes it, and
+    /// none beside the strict Japanese sets (`w:strictFirstAndLastChars`).
+    #[must_use]
+    pub(crate) fn read(doc: &f_office_xml::Document, root: f_office_xml::NodeId) -> Option<Self> {
+        if crate::on_off::child_off_only_for_0_or_false(doc, root, "strictFirstAndLastChars") {
+            return None;
+        }
+        let sets = ["noLineBreaksBefore", "noLineBreaksAfter"].map(|name| {
+            let node = doc.child(root, W, name)?;
+            let script = match doc.attribute(node, Some(W), "lang")? {
+                "ja-JP" => EastAsianScript::Japanese,
+                "zh-CN" => EastAsianScript::Simplified,
+                "zh-TW" => EastAsianScript::Traditional,
+                "ko-KR" => EastAsianScript::Korean,
+                _ => return None,
+            };
+            Some((script, doc.attribute(node, Some(W), "val")?))
+        });
+        let [before, after] = sets;
+        let (script, _) = before.or(after)?;
+        let [no_start, no_end] = [before, after].map(|set| {
+            set.filter(|&(of, _)| of == script)
+                .map_or_else(String::new, |(_, chars)| chars.to_owned())
+        });
+        Some(Self {
+            script,
+            no_start,
+            no_end,
+        })
+    }
+}
+
 /// The characters of one language that cannot start a line and those that cannot end one,
 /// and the marks that Word lets stand past the end of a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Kinsoku {
-    no_start: &'static str,
-    no_end: &'static str,
+pub struct Kinsoku<'a> {
+    no_start: &'a str,
+    no_end: &'a str,
+    /// The document's own sets, which text of their language follows.
+    custom: Option<&'a CustomKinsoku>,
     /// The marks that Word lets stand past the end of a line where they do not fit, with
     /// `w:overflowPunct` on: the lists of each language in [MS-OI29500] 2.1.52, each a part of
     /// `no_start`, so that F-Office takes such a mark to the next line with the character
@@ -43,13 +90,14 @@ pub struct Kinsoku {
     hyphen_respects_no_start: bool,
 }
 
-impl Kinsoku {
+impl<'a> Kinsoku<'a> {
     /// No restriction: a paragraph that turns kinsoku off (`w:kinsoku w:val="0"`) may break
     /// between any two characters that its character-break mode allows.
     /// No mark makes a word go to the next line, so none hangs.
     pub const FREE: Self = Self {
         no_start: "",
         no_end: "",
+        custom: None,
         hanging: "",
         char_break: CharBreak::CjkNonHangul,
         restricted: false,
@@ -63,6 +111,7 @@ impl Kinsoku {
             EastAsianScript::Simplified => Self {
                 no_start: "!%),.:;>?]}¢¨°·ˇˉ―‖’”…‰′″›℃∶、。〃〉》」』】〕〗〞︶︺︾﹀﹄﹚﹜﹞！＂％＇），．：；？］｀｜｝～￠",
                 no_end: "$([{£¥·‘“〈《「『【〔〖〝﹙﹛﹝＄（．［｛￡￥",
+                custom: None,
                 hanging: "!%),.:;>?]}¢°·ˇ’”‰′″℃∶、。〃〉》」』】〕〗〞﹚﹜﹞！＂％＇），：；？］｝￠",
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
@@ -71,6 +120,7 @@ impl Kinsoku {
             EastAsianScript::Traditional => Self {
                 no_start: "!),.:;?]}¢·–—’”•‥…‧′╴、。〉》」』】〕〞︰︱︳︴︶︸︺︼︾﹀﹂﹄﹏﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞！），．：；？］｜｝､",
                 no_end: "([{£¥‘“‵〈《「『【〔〝︵︷︹︻︽︿﹁﹃﹙﹛﹝（｛",
+                custom: None,
                 hanging: "!),.:;?]}’”′、。〉》」』】〕〞﹚﹜﹞！），．：；？］｝",
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
@@ -79,6 +129,7 @@ impl Kinsoku {
             EastAsianScript::Japanese => Self {
                 no_start: "!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠",
                 no_end: "$([\\{£¥‘“〈《「『【〔＄（［｛｢￡￥",
+                custom: None,
                 hanging: ",.’”、。」』】），．］｝｡､",
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
@@ -87,6 +138,7 @@ impl Kinsoku {
             EastAsianScript::Korean => Self {
                 no_start: "!%),.:;?]}¢°’”′″℃〉》」』】〕！％），．：；？］｝￠",
                 no_end: "$([\\{£¥‘“〈《「『【〔＄（［｛￡￥￦",
+                custom: None,
                 hanging: "!%),.:;?]}¢°’”′″℃〉》」』】〕！％），．：；？］｝￠",
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
@@ -206,10 +258,39 @@ impl Kinsoku {
         self.hyphen_respects_no_start && self.for_pair(before, after).no_start.contains(ch)
     }
 
+    /// The same sets with the document's own sets `custom`, which take the place of these where
+    /// `script`, the script of the text, is theirs and `w:kinsoku` is enabled.
+    #[must_use]
+    pub fn with_custom(
+        self,
+        script: Option<EastAsianScript>,
+        custom: Option<&'a CustomKinsoku>,
+    ) -> Self {
+        let own = custom.filter(|sets| self.restricted && script == Some(sets.script));
+        Self {
+            no_start: own.map_or(self.no_start, |sets| sets.no_start.as_str()),
+            no_end: own.map_or(self.no_end, |sets| sets.no_end.as_str()),
+            custom,
+            ..self
+        }
+    }
+
+    /// The characters that cannot start and those that cannot end a line of text of `script`: the
+    /// document's own sets of that script, else its defaults.
+    fn sets_of(self, script: EastAsianScript) -> (&'a str, &'a str) {
+        match self.custom {
+            Some(sets) if sets.script == script => (&sets.no_start, &sets.no_end),
+            _ => {
+                let sets = Kinsoku::of(script);
+                (sets.no_start, sets.no_end)
+            }
+        }
+    }
+
     /// Resolves `no_end` for the preceding glyph and `no_start` for the following glyph using each
     /// glyph's own run `w:lang w:eastAsia` setting when `w:kinsoku` is enabled.
     #[must_use]
-    pub const fn for_pair(
+    pub fn for_pair(
         self,
         before: Option<EastAsianLanguage>,
         after: Option<EastAsianLanguage>,
@@ -218,12 +299,12 @@ impl Kinsoku {
             return self;
         }
         let no_end = match before {
-            Some(EastAsianLanguage::Script(script)) => Self::of(script).no_end,
+            Some(EastAsianLanguage::Script(script)) => self.sets_of(script).1,
             Some(EastAsianLanguage::NonEastAsian) => "",
             None => self.no_end,
         };
         let no_start = match after {
-            Some(EastAsianLanguage::Script(script)) => Self::of(script).no_start,
+            Some(EastAsianLanguage::Script(script)) => self.sets_of(script).0,
             Some(EastAsianLanguage::NonEastAsian) => "",
             None => self.no_start,
         };
@@ -429,6 +510,63 @@ mod tests {
             assert!(expected_hang.chars().all(|ch| alt.hangs(ch)), "{script:?}");
             assert!(expected_wrap.chars().all(|ch| !alt.hangs(ch)), "{script:?}");
         }
+    }
+
+    /// Custom sets of Japanese in a settings part.
+    const BEFORE: &str = r#"<w:noLineBreaksBefore w:lang="ja-JP" w:val=")、漢"/>"#;
+    const AFTER: &str = r#"<w:noLineBreaksAfter w:lang="ja-JP" w:val="(「"/>"#;
+
+    /// The custom sets of a settings part that holds `sets`.
+    fn custom(sets: &str) -> Option<super::CustomKinsoku> {
+        let xml = format!(r#"<w:settings xmlns:w="{}">{sets}</w:settings>"#, super::W);
+        let limits = f_office_xml::Limits::default();
+        let doc = f_office_xml::Document::parse(xml.as_bytes(), &limits).unwrap();
+        super::CustomKinsoku::read(&doc, doc.root().unwrap())
+    }
+
+    /// Whether a line of a Japanese paragraph breaks between the two characters of `pair`, whose
+    /// runs name `script`, where the settings hold `sets`.
+    fn breaks_with(sets: &str, pair: (char, char), script: Option<EastAsianScript>) -> bool {
+        let custom = custom(sets);
+        let japanese = EastAsianScript::Japanese;
+        let kinsoku = Kinsoku::of(japanese).with_custom(Some(japanese), custom.as_ref());
+        let run = script.map(crate::props::EastAsianLanguage::Script);
+        breaks_between(pair.0, pair.1, Some(kinsoku.for_pair(run, run)))
+    }
+
+    #[test]
+    fn custom_sets_replace_the_defaults_of_their_language() {
+        let both = format!("{AFTER}{BEFORE}");
+        let pairs = [
+            ('国', '、'),
+            ('国', '・'),
+            ('国', '漢'),
+            ('国', '%'),
+            ('「', '国'),
+            ('（', '国'),
+        ];
+        for run in [None, Some(EastAsianScript::Japanese)] {
+            let with = |sets: &str| pairs.map(|pair| breaks_with(sets, pair, run));
+            assert_eq!(with(""), [false, false, true, false, false, false]);
+            assert_eq!(with(&both), [false, true, false, true, false, true]);
+            // The set that the settings leave out is empty.
+            assert_eq!(with(BEFORE), [false, true, false, true, true, true]);
+            assert_eq!(with(AFTER), [true, true, true, true, false, true]);
+        }
+        // Text of another language keeps its defaults.
+        let simplified = Some(EastAsianScript::Simplified);
+        assert!(!breaks_with(&both, ('国', '：'), simplified));
+    }
+
+    #[test]
+    fn custom_sets_need_a_language_in_full_and_no_strict_sets() {
+        let both = format!("{AFTER}{BEFORE}");
+        assert_eq!(custom(&both.replace("ja-JP", "ja")), None);
+        assert_eq!(custom(&format!("<w:strictFirstAndLastChars/>{both}")), None);
+        // Without kinsoku no character is kept off a place.
+        let sets = custom(&both);
+        let free = Kinsoku::FREE.with_custom(Some(EastAsianScript::Japanese), sets.as_ref());
+        assert!(breaks_between('国', '、', Some(free)));
     }
 
     #[test]
