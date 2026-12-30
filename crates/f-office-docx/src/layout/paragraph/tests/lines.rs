@@ -3768,13 +3768,13 @@ fn text_end_paragraph(half_points: u32, trail: &str, plain: &str) -> String {
     let underlined = format!(
         r#"<w:r><w:rPr><w:u w:val="single"/><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">abcabcabcab{trail}</w:t></w:r>"#
     );
-    let after = (!plain.is_empty())
-        .then(|| {
-            format!(
-                r#"<w:r><w:rPr><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">{plain}</w:t></w:r>"#
-            )
-        })
-        .unwrap_or_default();
+    let after = if plain.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<w:r><w:rPr><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">{plain}</w:t></w:r>"#
+        )
+    };
     format!("<w:p>{underlined}{after}</w:p>")
 }
 
@@ -3802,26 +3802,29 @@ fn text_end_underlines(
     )
 }
 
-/// Checks where the underline of the paragraph at `half_points` ends on `profile`, whose dot is
-/// `dot` half-EMUs wide, and says whether the two variants end it at different places there.
-fn checks_text_end_marks(profile: &crate::profile::Profile, dot: i64, half_points: u32) -> bool {
-    use crate::quirks::TextEndMarks::{Advance, Steps};
-    let ends = |trail, plain, variant| {
+/// Checks where the steps end the underline of the paragraph at `half_points` on `profile`, whose
+/// dot is `dot` half-EMUs wide, and gives that end without trailing spaces.
+fn checks_text_end_steps(
+    profile: &crate::profile::Profile,
+    dot: i64,
+    half_points: u32,
+) -> Vec<i64> {
+    let ends = |trail, plain| {
         text_end_underlines(
             profile,
             &text_end_paragraph(half_points, trail, plain),
-            variant,
+            crate::quirks::TextEndMarks::Steps,
         )
     };
     // Where the marks end at the cell of the run's last glyph, the underline ends on the dot of
     // the run's first trailing space, within a dot of where the writer draws it; without the
     // spaces, on the dot that the steps give the last letter's exact end, which lies within a
     // dot of the space's step.
-    let (spaced, space) = ends("   ", "", Steps);
+    let (spaced, space) = ends("   ", "");
     let space = space.unwrap();
     assert_eq!(spaced.len(), 1);
     assert!((spaced[0] - space).abs() < dot, "{spaced:?} {space}");
-    let (alone, _) = ends("", "", Steps);
+    let (alone, _) = ends("", "");
     assert_eq!(alone.len(), 1);
     assert!(
         (alone[0] - spaced[0]).abs() <= dot,
@@ -3829,13 +3832,28 @@ fn checks_text_end_marks(profile: &crate::profile::Profile, dot: i64, half_point
     );
     // Spaces of a plain run after it that trail the line end it where its own would, and
     // after its own they leave its end at the first of its own.
-    assert_eq!(ends("", "   ", Steps).0, spaced, "{half_points}");
-    assert_eq!(ends("   ", "   ", Steps).0, spaced, "{half_points}");
+    assert_eq!(ends("", "   ").0, spaced, "{half_points}");
+    assert_eq!(ends("   ", "   ").0, spaced, "{half_points}");
+    alone
+}
+
+/// Checks where the underline of the paragraph at `half_points` ends on `profile`, whose dot is
+/// `dot` half-EMUs wide, and says whether the two variants end it at different places there.
+fn checks_text_end_marks(profile: &crate::profile::Profile, dot: i64, half_points: u32) -> bool {
+    let alone = checks_text_end_steps(profile, dot, half_points);
+    let ends = |trail| {
+        text_end_underlines(
+            profile,
+            &text_end_paragraph(half_points, trail, ""),
+            crate::quirks::TextEndMarks::Advance,
+        )
+        .0
+    };
     // Else they end at the last letter's place with its advance, with the spaces too, at some
     // sizes a dot off the cell's end.
-    let (advanced, _) = ends("", "", Advance);
+    let advanced = ends("");
     assert_eq!(advanced.len(), 1);
-    assert_eq!(ends("   ", "", Advance).0, advanced, "{half_points}");
+    assert_eq!(ends("   "), advanced, "{half_points}");
     advanced != alone
 }
 
