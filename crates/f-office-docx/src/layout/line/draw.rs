@@ -6188,9 +6188,33 @@ struct GuideSteps {
     /// What the glyphs of a fitted text count beside their advances: the font unit that synthetic
     /// bold widens each by ([`crate::text::Glyph::counted`]). `None` in a phonetic guide.
     counted: Option<Length>,
+    /// What a shift inside the piece does to the text that the PDF writes.
+    shifts: ShiftsInside,
+}
+
+/// What a shift inside a piece that the steps of its line go across ([`GuideSteps`]) does to the
+/// text that the PDF writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShiftsInside {
+    /// The text starts anew after it: in a phonetic guide and a fitted text.
+    Restart,
+    /// The text goes on across it: in an overstrike (`EQ \o`), whose items one text holds.
+    GoOn,
 }
 
 impl GuideSteps {
+    /// The steps of a piece that starts after the steps `before`, before its first glyph is
+    /// placed, with the shifts inside it doing as `shifts` says.
+    const fn new(before: crate::grid::EdgeSteps, shifts: ShiftsInside) -> Self {
+        Self {
+            before,
+            first: None,
+            gain: 0,
+            counted: None,
+            shifts,
+        }
+    }
+
     /// The nearest whole dots to the width `width` of the piece, and from half a dot the lower one
     /// when the whole parts of a point of its glyphs fall short of the width.
     fn dots(&self, device: &Device, width: Length) -> Length {
@@ -6542,7 +6566,11 @@ impl EdgeGlyphs {
             self.finish(run);
             return true;
         }
-        if matches!(placed.piece, Piece::Shift(_)) && self.guide.is_some() {
+        if matches!(placed.piece, Piece::Shift(_))
+            && self
+                .guide
+                .is_some_and(|guide| guide.shifts == ShiftsInside::Restart)
+        {
             self.objects.restart();
             self.finish(run);
             return true;
@@ -6645,15 +6673,14 @@ impl EdgeGlyphs {
             _ => PhoneticGuide::Outside,
         };
         match letter {
-            PhoneticGuide::Outside | PhoneticGuide::Inside => self.end_guide(device, x),
+            PhoneticGuide::Outside => self.end_guide(device, x),
+            PhoneticGuide::OverstrikeStart => {
+                self.end_guide(device, x);
+                self.guide = Some(GuideSteps::new(self.edge, ShiftsInside::GoOn));
+            }
             PhoneticGuide::Base => {
                 self.end_guide(device, x);
-                self.guide = Some(GuideSteps {
-                    before: self.edge,
-                    first: None,
-                    gain: 0,
-                    counted: None,
-                });
+                self.guide = Some(GuideSteps::new(self.edge, ShiftsInside::Restart));
                 // After guides alone since the line's start, the steps count from the last one's end.
                 let after_guide = self
                     .edge

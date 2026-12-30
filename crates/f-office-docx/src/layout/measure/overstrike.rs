@@ -1,13 +1,16 @@
 //! Legacy `EQ \o` overstrike fields: once each overstruck item is measured, all items are
 //! superimposed over the widest item's width (centered, left, right, or distributed), and the
-//! line breaks before or after the overstrike box but never inside it.
+//! line breaks before or after the overstrike box but never inside it. The items spread over the
+//! box as the narrower text of a phonetic guide spreads over the wider one, on whole device dots,
+//! and the device steps across the box as across a phonetic guide.
 
 use f_office_units::Length;
 
 use super::rubies;
-use crate::body::{OverstrikeAlign, OverstrikeMark};
+use crate::body::{OverstrikeAlign, OverstrikeMark, RubyAlign};
+use crate::grid::Dot;
 use crate::lines::{Piece, advance, is_trailing_space_char};
-use crate::text::SpaceKind;
+use crate::text::{PhoneticGuide, SpaceKind};
 
 /// An overstrike box whose end is still to come: its alignment and the piece-index start of
 /// each item recorded so far.
@@ -87,27 +90,26 @@ pub(in crate::layout) fn mark(
 }
 
 /// Superimposes each measured overstrike box in `overstrikes` (whose indices count from
-/// `offset` in `pieces`), last first so earlier indices remain valid. When `snap_cell` is set
-/// (`w:docGrid w:type="snapToChars"`), each box that snaps to the grid keeps its inner items
-/// flush-left and expands its trailing advance to whole grid cells.
+/// `offset` in `pieces`), last first so earlier indices remain valid, on the device's dots of the
+/// size `dot`. When `snap_cell` is set (`w:docGrid w:type="snapToChars"`), each box that snaps to
+/// the grid expands its trailing advance to whole grid cells.
 pub(in crate::layout) fn place_all(
     pieces: &mut Vec<Piece>,
-    offset: usize,
+    (offset, dot): (usize, Dot),
     overstrikes: &[Overstrike],
     snap_cell: Option<Length>,
     off_grid: &[u32],
 ) {
     for overstrike in overstrikes.iter().rev() {
-        place(pieces, offset, overstrike, snap_cell, off_grid);
+        place(pieces, (offset, dot), overstrike, (snap_cell, off_grid));
     }
 }
 
 fn place(
     pieces: &mut Vec<Piece>,
-    offset: usize,
+    (offset, dot): (usize, Dot),
     overstrike: &Overstrike,
-    snap_cell: Option<Length>,
-    off_grid: &[u32],
+    (snap_cell, off_grid): (Option<Length>, &[u32]),
 ) {
     let ranges: Vec<(usize, usize)> = overstrike
         .items
@@ -121,7 +123,7 @@ fn place(
     else {
         return;
     };
-    let placed = build_placed(&slices, overstrike.align, snap_cell, off_grid);
+    let placed = build_placed(&slices, (overstrike.align, dot), snap_cell, off_grid);
     let full_start = offset + overstrike.start;
     let full_end = offset + overstrike.end;
     if full_end <= pieces.len() {
@@ -129,9 +131,14 @@ fn place(
     }
 }
 
+/// The pieces of an overstrike box whose items are `slices`: the first item, then for each later
+/// item a shift back to the box's start plus its own lead, and the item. Each item spreads over
+/// the widest item's width as the narrower text of a phonetic guide with the alignment
+/// [`guide_align`] spreads over the wider one ([`rubies::spread`]). The box's first glyph starts
+/// the piece that the device's steps go across, and each later item starts on its dots.
 fn build_placed(
     slices: &[&[Piece]],
-    align: OverstrikeAlign,
+    (align, dot): (OverstrikeAlign, Dot),
     snap_cell: Option<Length>,
     off_grid: &[u32],
 ) -> Vec<Piece> {
@@ -142,18 +149,27 @@ fn build_placed(
     let total_width = widths.iter().copied().max().unwrap_or(Length::ZERO);
     let mut placed =
         Vec::with_capacity(slices.iter().map(|s| s.len() * 2).sum::<usize>() + slices.len() + 2);
+    let mut item_starts = Vec::with_capacity(slices.len());
     let mut pen = Length::ZERO;
     for (slice, &item_width) in slices.iter().zip(&widths) {
         if slice.is_empty() {
             continue;
         }
-        let (lead, gap) = spread(total_width - item_width, rubies::letters(slice), align);
+        let letters = rubies::letters(slice);
+        let (lead, gap) = rubies::spread(
+            dot,
+            (total_width, item_width),
+            letters,
+            guide_align(align, letters),
+        );
+        let item = rubies::spaced(slice, gap);
         if placed.is_empty() {
-            rubies::lay(slice, (lead, gap), (&mut placed, &mut pen));
+            rubies::lay(&item, (lead, Length::ZERO), (&mut placed, &mut pen));
         } else {
             placed.push(Piece::Shift(lead - pen));
             pen = lead;
-            rubies::lay(slice, (Length::ZERO, gap), (&mut placed, &mut pen));
+            item_starts.push(placed.len());
+            rubies::lay(&item, (Length::ZERO, Length::ZERO), (&mut placed, &mut pen));
         }
     }
     let snapped_width = snap_box_width(total_width, &placed, snap_cell, off_grid);
@@ -163,12 +179,39 @@ fn build_placed(
             _ => placed.push(Piece::Shift(snapped_width - pen)),
         }
     }
-    for piece in &mut placed {
+    mark_parts(&mut placed, &item_starts);
+    placed
+}
+
+/// Marks the glyphs of a placed overstrike box for the device's steps: its first glyph as the
+/// start of the box, the first glyph of each later item, which starts at one of `item_starts`, as
+/// the first letter of a guide text, which starts on the box's dots, and the others as later
+/// letters.
+fn mark_parts(placed: &mut [Piece], item_starts: &[usize]) {
+    let mut part = PhoneticGuide::OverstrikeStart;
+    let mut starts = item_starts.iter().peekable();
+    for (at, piece) in placed.iter_mut().enumerate() {
+        while starts.next_if(|&&start| start <= at).is_some() {
+            if part == PhoneticGuide::Letter {
+                part = PhoneticGuide::Guide;
+            }
+        }
         if let Piece::Glyph(glyph) = piece {
-            glyph.phonetic_guide = crate::text::PhoneticGuide::Inside;
+            glyph.phonetic_guide = std::mem::replace(&mut part, PhoneticGuide::Letter);
         }
     }
-    placed
+}
+
+/// The alignment of the narrower text of a phonetic guide that spreads as an overstrike item of
+/// `letters` letters under `align` does. Unlike a guide's `distributeLetter`, a single letter
+/// under `\ad` stays at the left.
+const fn guide_align(align: OverstrikeAlign, letters: i64) -> RubyAlign {
+    match align {
+        OverstrikeAlign::Center => RubyAlign::Center,
+        OverstrikeAlign::Right => RubyAlign::Right,
+        OverstrikeAlign::Distribute if letters > 1 => RubyAlign::DistributeLetter,
+        OverstrikeAlign::Left | OverstrikeAlign::Distribute => RubyAlign::Left,
+    }
 }
 
 /// Under `snapToChars`, an overstrike box occupies the fewest whole cells holding `width`,
@@ -196,18 +239,4 @@ fn snap_box_width(
     }
     let cells = (width.units() + cell.units() - 1) / cell.units();
     cell * cells
-}
-
-/// Horizontal lead before the first letter and gap between consecutive letters when spreading
-/// an overstrike item over `room` extra width. Unlike `w:ruby` `distributeLetter`, a single
-/// character under `\o\ad` stays left-aligned rather than centered.
-fn spread(room: Length, letters: i64, align: OverstrikeAlign) -> (Length, Length) {
-    match align {
-        OverstrikeAlign::Center => (room.div_toward_zero(2), Length::ZERO),
-        OverstrikeAlign::Right => (room, Length::ZERO),
-        OverstrikeAlign::Distribute if letters > 1 => {
-            (Length::ZERO, room.div_toward_zero(letters - 1))
-        }
-        OverstrikeAlign::Left | OverstrikeAlign::Distribute => (Length::ZERO, Length::ZERO),
-    }
 }

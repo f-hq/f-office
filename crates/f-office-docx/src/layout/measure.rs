@@ -2631,7 +2631,7 @@ impl Layout<'_> {
         );
         overstrike::place_all(
             pieces,
-            offset,
+            (offset, self.device.dot_size()),
             &measured.overstrikes,
             snap_cell,
             &measured.off_grid,

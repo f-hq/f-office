@@ -8933,6 +8933,18 @@ fn eq_overstrike_aligns_items_and_ignores_stored_result() {
 }
 
 #[test]
+fn eq_overstrike_items_and_the_text_after_take_whole_device_dots() {
+    // Each fake letter is 5 pt wide, 41 2/3 dots of 0.12 pt: `ABCD` takes 167 whole dots and
+    // `XY` 83, so `XY` starts 42 dots into the box and the text after the box 167 dots after its
+    // start, where the exact widths give 41 2/3 and 166 2/3.
+    let dot = crate::grid::base_device().dots(1).units();
+    let ac = eq_overstrike_xs(" eq \\o\\ac(ABCD,XY)", false);
+    let a = eq_char_x(&ac, 'A');
+    assert_eq!(eq_char_x(&ac, 'X') - a, 42 * dot);
+    assert_eq!(eq_char_x(&ac, '|') - a, 167 * dot);
+}
+
+#[test]
 fn eq_overstrike_distribute_spreads_multi_char_items() {
     let ad3 = eq_overstrike_xs(" eq \\o\\ad(XYZ,ABCDEF)", false);
     assert_eq!(eq_char_x(&ad3, 'X'), eq_char_x(&ad3, 'A'));

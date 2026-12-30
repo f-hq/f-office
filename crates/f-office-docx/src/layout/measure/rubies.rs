@@ -209,7 +209,7 @@ pub(super) fn letters(text: &[Piece]) -> i64 {
 /// The room before the first of `letters` letters of the width `own` and between each two of
 /// them, when they spread over `width` as `align` says. The room before the first comes from both
 /// widths in their nearest whole dots, and its own part of a dot is dropped.
-fn spread(
+pub(super) fn spread(
     dot: Dot,
     (width, own): (Length, Length),
     letters: i64,
@@ -229,7 +229,7 @@ fn spread(
 
 /// `text` with the room `gap` after each of its letters but the last, which the letter carries as
 /// its character spacing (`w:spacing`): the device steps both alike.
-fn spaced(text: &[Piece], gap: Length) -> Vec<Piece> {
+pub(super) fn spaced(text: &[Piece], gap: Length) -> Vec<Piece> {
     let mut text = text.to_vec();
     let starts: Vec<usize> = (1..text.len())
         .filter(|&at| matches!(text.get(at), Some(Piece::Glyph(glyph)) if !glyph.part))

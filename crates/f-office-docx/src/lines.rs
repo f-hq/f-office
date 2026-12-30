@@ -10801,7 +10801,7 @@ mod tests {
         };
         let ruby_glyph = Piece::Glyph(Glyph {
             advance: u(600),
-            phonetic_guide: crate::text::PhoneticGuide::Inside,
+            phonetic_guide: crate::text::PhoneticGuide::Letter,
             ..Glyph::plain(FaceIndex::nth(0), '永')
         });
         let math_glyph = Piece::Glyph(Glyph {
@@ -10956,7 +10956,7 @@ mod tests {
                 .into_iter()
                 .map(|piece| match piece {
                     Piece::Glyph(g) => Piece::Glyph(crate::text::Glyph {
-                        phonetic_guide: crate::text::PhoneticGuide::Inside,
+                        phonetic_guide: crate::text::PhoneticGuide::Letter,
                         advance: Length::from_units(advance),
                         ..g
                     }),
