@@ -661,6 +661,23 @@ pub enum EquationObjects {
 }
 quirk!(EquationObjects: ByKind);
 
+/// Whether the PDF writer starts a text object inside East Asian text that an OpenType feature
+/// of its run shapes, such as standard ligatures (`w14:ligatures`), where the script of its
+/// letters changes (`grid::ShapedScript`, `grid::TextObjects`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapedScriptObjects {
+    /// The writer starts a text object at a letter of another East Asian script than the letter
+    /// before it, such as at a hiragana letter after an ideograph. A mark, a digit or a sign that
+    /// several scripts share belongs to the script before it, also at the start of a run. A tab
+    /// or another gap, a letter of a script outside East Asia and the start of a line leave no
+    /// script before the next letter.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ByScript,
+}
+quirk!(ShapedScriptObjects: ByScript);
+
 /// How the bar of a radical or of a bar structure takes whole dots of its thickness, a rule
 /// thickness of the math font (`grid::LineRounding`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11827,6 +11844,8 @@ pub struct Quirks {
     pub(crate) format_character_objects: FormatCharacterObjects,
     /// See [`EquationObjects`].
     pub(crate) equation_objects: EquationObjects,
+    /// See [`ShapedScriptObjects`].
+    pub(crate) shaped_script_objects: ShapedScriptObjects,
     /// See [`MathBarDots`].
     pub(crate) math_bar_dots: MathBarDots,
     /// See [`DisplayEquationIndents`].
@@ -12652,6 +12671,7 @@ pub const NAMES: &[&str] = &[
     FontSideChange::NAME,
     FormatCharacterObjects::NAME,
     EquationObjects::NAME,
+    ShapedScriptObjects::NAME,
     MathBarDots::NAME,
     DisplayEquationIndents::NAME,
     EquationSpaceStarts::NAME,
@@ -13221,6 +13241,7 @@ impl Quirks {
             font_side_change: one(variant)?,
             format_character_objects: one(variant)?,
             equation_objects: one(variant)?,
+            shaped_script_objects: one(variant)?,
             math_bar_dots: one(variant)?,
             display_equation_indents: one(variant)?,
             equation_space_starts: one(variant)?,
@@ -13758,6 +13779,7 @@ impl Quirks {
             |quirks| chosen(quirks.font_side_change),
             |quirks| chosen(quirks.format_character_objects),
             |quirks| chosen(quirks.equation_objects),
+            |quirks| chosen(quirks.shaped_script_objects),
             |quirks| chosen(quirks.math_bar_dots),
             |quirks| chosen(quirks.display_equation_indents),
             |quirks| chosen(quirks.equation_space_starts),

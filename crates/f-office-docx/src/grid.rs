@@ -23,10 +23,12 @@ mod from_line_start;
 mod from_restart;
 mod heights;
 mod lines;
+mod scripts;
 mod steps;
 mod tables;
 
 pub use heights::LowBaseline;
+pub use scripts::ShapedScript;
 pub(crate) use steps::Exact;
 pub use steps::{
     EdgeCheck, EdgeSteps, EquationBoundary, EquationRunStep, GlyphExtra, counted_spacing_excess,
@@ -2029,8 +2031,9 @@ impl EquationKinds {
 /// again: at each run of the document, at a dash, a no-break/en/em/ideographic space, or a
 /// non-Latin-1 emoji character and at the glyph after it, after the spaces that start an object,
 /// after [`params::TEXT_OBJECT_GLYPHS`] glyphs, on a target with
-/// `FontSideChange::StartsObject` at a change of font side, and on a target with
-/// `EquationObjects::ByKind` at a change of equation kind in a math run.
+/// `FontSideChange::StartsObject` at a change of font side, on a target with
+/// `EquationObjects::ByKind` at a change of equation kind in a math run, and on a target with
+/// `ShapedScriptObjects::ByScript` at a change of East Asian script in shaped text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextObjects {
     /// Why the next glyph starts an object whatever it is: a piece of the line that is not a
@@ -2058,6 +2061,9 @@ pub struct TextObjects {
     reason: Option<ObjectStart>,
     /// The equation kinds of the glyph before, of the object and of the next glyph.
     kinds: EquationKinds,
+    /// The script of the shaped text so far, and that of the next glyph.
+    script: ShapedScript,
+    next_script: ShapedScript,
 }
 
 /// Why the PDF writer starts a text object at a glyph (`TextObjects::starts`). Only the trace of
@@ -2086,7 +2092,8 @@ pub enum ObjectStart {
     AfterAlone,
     /// The object before holds only spaces.
     AfterSpaces,
-    /// The glyph's font side differs from the side before.
+    /// The glyph's font side differs from the side before, or in shaped text its East Asian script
+    /// from the script before (`ShapedScript`).
     FontSide,
     /// The glyph's equation kind differs from the kind of the object before it, or the glyph or
     /// the glyph before stands alone (`EquationKind`).
@@ -2098,6 +2105,12 @@ impl TextObjects {
     /// ([`Device::writer_equation_kind`]); the next [`Self::starts`] takes it.
     pub const fn equation_kind(&mut self, kind: EquationKind) {
         self.kinds.next = kind;
+    }
+
+    /// Tells the tracker the script of the next glyph that the target's writer counts
+    /// ([`ShapedScript::of`]); the next [`Self::starts`] takes it.
+    pub const fn script(&mut self, script: ShapedScript) {
+        self.next_script = script;
     }
 
     /// Makes the next glyph start a text object, as after a piece of the line that is not a
@@ -2163,9 +2176,11 @@ impl TextObjects {
             self.spaces && !space
         };
         let other_kind = self.kinds.start();
+        let after_gap = self.forced == Some(ObjectStart::Fresh);
+        let other_script = self.changes_script(after_gap);
         let reasons = [
             (run, ObjectStart::Run),
-            (self.forced == Some(ObjectStart::Fresh), ObjectStart::Fresh),
+            (after_gap, ObjectStart::Fresh),
             (full, ObjectStart::Full),
             (cur_alone.starts_alone(self.after_alone), ObjectStart::Alone),
             (
@@ -2173,7 +2188,7 @@ impl TextObjects {
                 ObjectStart::AfterAlone,
             ),
             (after_spaces, ObjectStart::AfterSpaces),
-            (other_side, ObjectStart::FontSide),
+            (other_side || other_script, ObjectStart::FontSide),
             (other_kind, ObjectStart::EquationKind),
             (self.forced == Some(ObjectStart::Alone), ObjectStart::Alone),
         ];
@@ -2188,6 +2203,18 @@ impl TextObjects {
         self.reading_order_spaces = false;
         self.glyphs = if starts { 1 } else { self.glyphs + 1 };
         starts
+    }
+
+    /// Takes the script of the next glyph, in a new count after a gap (`after_gap`), and says
+    /// whether the glyph is a letter of another script than the letter before it.
+    fn changes_script(&mut self, after_gap: bool) -> bool {
+        let before = if after_gap {
+            ShapedScript::Open
+        } else {
+            self.script
+        };
+        self.script = std::mem::take(&mut self.next_script).after(before);
+        before != ShapedScript::Open && self.script != ShapedScript::Open && before != self.script
     }
 
     /// Why the last glyph that [`Self::starts`] took started an object, or `None` when it did
@@ -4159,6 +4186,48 @@ mod tests {
         ];
         by_kind.extend([true, false, true, true, true, false, false, false]);
         assert_eq!(equation_starts(glyphs), by_kind);
+    }
+
+    /// The characters of `text` that start a text object, in shaped text or not, where `/` starts a
+    /// run of the document and `|` stands for a tab.
+    fn script_starts(text: &str, shaped: bool) -> String {
+        use crate::text::FontSide;
+        let mut objects = super::TextObjects::default();
+        let mut run = true;
+        let mut out = String::new();
+        for ch in text.chars() {
+            if ch == '|' {
+                objects.restart();
+            } else if ch == '/' {
+                run = true;
+            } else {
+                objects.script(super::ShapedScript::of(ch, shaped));
+                let starts = objects.starts(ch, FontSide::EastAsian, std::mem::take(&mut run));
+                out.extend(starts.then_some(ch));
+            }
+        }
+        out
+    }
+
+    /// Under `ShapedScriptObjects::ByScript` a letter of shaped text starts a text object where its
+    /// script differs from the letter before, across marks and the start of a run, but not after
+    /// a tab, and no letter of other text does.
+    #[test]
+    fn starts_text_objects_at_a_change_of_script_in_shaped_text() {
+        for (text, starts) in [
+            ("漢字、かなー」/、漢カナ|、かな", "漢か、漢カ、"),
+            // Marks and iteration marks, halfwidth katakana, Hangul and Bopomofo.
+            ("漢字、漢かな、かなカナーカ々字", "漢かカ々"),
+            ("と「漢」の３月", "と漢の月"),
+            ("ｶﾅ･ｶﾞ漢｡字", "ｶ漢"),
+            ("한글漢字ㄅㄆか", "한漢ㄅか"),
+            // No script goes on from a line's start or a letter outside East Asia.
+            ("（漢字", "（"),
+            ("かなAB、漢字", "か"),
+        ] {
+            assert_eq!(script_starts(text, true), starts);
+        }
+        assert_eq!(script_starts("漢字、かな/、漢カナ|、かな", false), "漢、、");
     }
 
     /// Each character of a math run has its equation kind: the mathematical alphanumeric

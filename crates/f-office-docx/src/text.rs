@@ -2728,6 +2728,17 @@ impl<'a> Shaper<'a> {
         self.settings.steps_without_bias(kerned, ch)
     }
 
+    /// Whether an OpenType feature of its run, such as standard ligatures, shapes the text of
+    /// the face `face`.
+    pub(crate) fn shaped_by_open_type(&self, face: FaceIndex) -> bool {
+        self.faces().get(face).is_some_and(|face| {
+            let steps = self
+                .settings
+                .kerned_steps_of(face.kerned, face.ligatures, false);
+            steps.is_some_and(|(_, open_type)| open_type)
+        })
+    }
+
     /// The kerning source of the face `face` of a run that steps as a kerned run and whether it
     /// steps as a face that stands in for the run's font, which decide how its glyphs step
     /// ([`ShaperSettings::kerned_device_width`]). Nothing for a run that steps as one without

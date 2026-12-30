@@ -417,6 +417,12 @@ value = "StartsObject"
 [quirks.EquationObjects]
 value = "ByKind"
 
+# The PDF writer starts a text object inside East Asian text that ligatures or another OpenType
+# feature shape where the script of its letters changes, such as from kanji to hiragana; the
+# marks that scripts share belong to the script before them.
+[quirks.ShapedScriptObjects]
+value = "ByScript"
+
 # The bar of a radical or of a bar structure takes its thickness to the nearest 1/64 of a dot
 # and then to the nearest dot: a thickness 0.4922 dots or more past a whole dot takes the dot
 # above.

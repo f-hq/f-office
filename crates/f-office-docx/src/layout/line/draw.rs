@@ -1688,7 +1688,10 @@ impl Layout<'_> {
                             right_to_left,
                             text_start: self.starts_text(&glyph, origin.text_from),
                             language: glyph.place.language,
-                            equation: self.writer_equation_kind(&glyph),
+                            kinds: (
+                                self.writer_equation_kind(&glyph),
+                                self.writer_script(&glyph),
+                            ),
                             off: (self.device).object_per_glyph(
                                 glyph.offset.1,
                                 size,
@@ -1710,8 +1713,8 @@ impl Layout<'_> {
         let off_baseline = off_baseline_marks(&pieces, &rtl_marks);
         let kinds = (pieces.iter())
             .map(|piece| match *piece {
-                ObjectPiece::Glyph(glyph) | ObjectPiece::Part { glyph, .. } => glyph.equation,
-                ObjectPiece::Tab | ObjectPiece::Gap => grid::EquationKind::Open,
+                ObjectPiece::Glyph(glyph) | ObjectPiece::Part { glyph, .. } => glyph.kinds,
+                ObjectPiece::Tab | ObjectPiece::Gap => LetterKinds::default(),
             })
             .collect();
         ObjectMarks {
@@ -1814,6 +1817,13 @@ impl Layout<'_> {
             .get(glyph.face)
             .is_some_and(|face| face.math.is_equation());
         crate::grid::Device::writer_equation_kind(glyph.ch, math)
+    }
+
+    /// The script that `TextObjects` reads for `glyph`, of shaped text when an OpenType feature of
+    /// its run is on (`grid::ShapedScript::of`).
+    fn writer_script(&self, glyph: &crate::text::Glyph) -> grid::ShapedScript {
+        let shaped = self.shaper.shaped_by_open_type(glyph.face);
+        grid::ShapedScript::of(glyph.ch, shaped)
     }
 
     /// Whether the piece `piece` is a space that trails off its line, the character of `glyph`
@@ -7396,9 +7406,8 @@ struct ObjectMarks {
     rtl: RtlObjectMarks,
     /// The glyphs of the objects that the writer writes glyph by glyph.
     off_baseline: Vec<bool>,
-    /// The equation kind of each piece's glyph ([`Device::writer_equation_kind`]), `Open` for a
-    /// piece without a glyph.
-    kinds: Vec<grid::EquationKind>,
+    /// The kinds of each piece's glyph, both `Open` for a piece without a glyph.
+    kinds: Vec<LetterKinds>,
 }
 
 impl ObjectMarks {
@@ -7410,15 +7419,15 @@ impl ObjectMarks {
 
     /// Tells the trace's object tracker (`trace`) and the line's object tracker (`drawn`) what
     /// the marks say of piece `index`: both learn the reading-order object starts
-    /// ([`RtlObjectMarks::tell`]) and the equation kind of the piece's glyph
-    /// ([`grid::TextObjects::equation_kind`]), and `trace` records each glyph of an off-baseline
+    /// ([`RtlObjectMarks::tell`]) and the kinds of the piece's glyph
+    /// ([`tell_kinds`]), and `trace` records each glyph of an off-baseline
     /// right-to-left object as its own `TD` start ([`grid::TextObjects::alone_off_baseline`]).
     fn tell(&self, index: usize, trace: &mut grid::TextObjects, drawn: &mut grid::TextObjects) {
         self.rtl.tell(index, trace);
         self.rtl.tell(index, drawn);
-        let kind = (self.kinds.get(index).copied()).unwrap_or(grid::EquationKind::Open);
-        trace.equation_kind(kind);
-        drawn.equation_kind(kind);
+        let kinds = self.kinds.get(index).copied().unwrap_or_default();
+        tell_kinds(trace, kinds);
+        tell_kinds(drawn, kinds);
         if self.is_off_baseline(index) {
             trace.alone_off_baseline();
         }
@@ -7440,6 +7449,17 @@ enum ObjectPiece {
     Part { in_rtl: bool, glyph: ObjectGlyph },
 }
 
+/// What the PDF writer counts of a letter beside its font side for its text objects: its equation
+/// kind ([`Device::writer_equation_kind`]) and its script ([`grid::ShapedScript::of`]).
+type LetterKinds = (grid::EquationKind, grid::ShapedScript);
+
+/// Tells `objects` the kinds of its next glyph ([`grid::TextObjects::equation_kind`],
+/// [`grid::TextObjects::script`]).
+const fn tell_kinds(objects: &mut grid::TextObjects, (equation, script): LetterKinds) {
+    objects.equation_kind(equation);
+    objects.script(script);
+}
+
 /// What the count of text objects takes of a glyph of a line ([`ObjectPiece::Glyph`] and
 /// [`ObjectPiece::Part`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7455,8 +7475,8 @@ struct ObjectGlyph {
     text_start: bool,
     /// The language of the glyph's text, when it has one.
     language: Option<LanguageId>,
-    /// The glyph's equation kind ([`Device::writer_equation_kind`]).
-    equation: grid::EquationKind,
+    /// The glyph's kinds.
+    kinds: LetterKinds,
     /// Whether the writer writes the glyph's object glyph by glyph because of it
     /// ([`Device::object_per_glyph`]).
     off: bool,
@@ -7521,7 +7541,7 @@ fn off_baseline_marks(pieces: &[ObjectPiece], rtl_marks: &RtlObjectMarks) -> Vec
             open.take(&glyph) || visual_start(glyph.text_start, glyph.right_to_left, before);
         before = Some((glyph.right_to_left, glyph.text_start));
         rtl_marks.tell(index, &mut objects);
-        objects.equation_kind(glyph.equation);
+        tell_kinds(&mut objects, glyph.kinds);
         if objects.starts(glyph.ch, glyph.side, starts) {
             mark_object(&mut marks, &mut object, std::mem::take(&mut off));
         }
@@ -8310,7 +8330,7 @@ mod tests {
                 right_to_left: true,
                 text_start,
                 language: None,
-                equation: crate::grid::EquationKind::Open,
+                kinds: super::LetterKinds::default(),
                 off,
             })
         };

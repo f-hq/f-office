@@ -7865,6 +7865,44 @@ fn a_fitted_text_takes_nothing_of_the_character_grid() {
 }
 
 #[test]
+fn a_letter_of_another_script_starts_a_text_object_with_ligatures_on() {
+    use super::testing::{Fake, NORMAL, find_all, pass_on};
+    // The writer moves the start of an object by a part of a dot, so that the letter after eight
+    // ideographs lies elsewhere when it is a hiragana letter than when it is an ideograph, at
+    // some of the places across the page.
+    let place = |look: &str, indent: i64, letter: char| {
+        let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+        let (device, quirks) = (profile.device(), profile.quirks());
+        let settings = crate::styles::Settings::default();
+        let mut shaper = crate::text::ShaperSettings::of(&settings, &quirks, device.dot_size());
+        shaper.ligatures = true;
+        let ligatures = r#"<w14:ligatures xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" w14:val="standardContextual"/>"#;
+        let look = look.replace("LIGATURES", ligatures);
+        let run = looked_run(23, &look, &format!("漢字漢字漢字漢字{letter}"));
+        let list = pass_on(
+            &format!(r#"<w:p><w:pPr><w:ind w:left="{indent}"/></w:pPr>{run}</w:p>"#),
+            (NORMAL, Some(15)),
+            None,
+            crate::numbering::Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&Fake as &dyn crate::Fonts, shaper),
+        )
+        .list;
+        find_all(&list, letter)[0].1
+    };
+    let moved = |look: &str| {
+        (0..40)
+            .map(|step| 171 * step)
+            .filter(|&indent| place(look, indent, 'か') != place(look, indent, '文'))
+            .count()
+    };
+    assert!(moved("LIGATURES") > 0);
+    assert_eq!(moved(""), 0);
+    // Character spacing turns the ligatures and their objects off.
+    assert_eq!(moved(r#"<w:spacing w:val="4"/>LIGATURES"#), 0);
+}
+
+#[test]
 fn letters_count_across_a_guide_at_the_start_of_a_line_from_its_first_letter() {
     // Letters of 13.5 pt are 56.25 dots wide. The guide's base text of two goes over 113 dots. With
     // a new count after the guide, the letters from `U` on lie a dot farther left.
