@@ -2649,12 +2649,14 @@ impl<'a> Layout<'a> {
             .iter()
             .flat_map(|run| run.content.iter().map(move |content| (run, content)))
             .filter(|(_, content)| !super::paragraph::shows_nothing(content, false))
-            .map(|(run, content)| match content {
-                Content::PageBreak | Content::ColumnBreak if self.run_hidden(run, resolved) => {
-                    Lead::HiddenBreak
+            .map(|(run, content)| {
+                let breaks = matches!(content, Content::PageBreak | Content::ColumnBreak);
+                match (breaks, self.run_hidden(run, resolved)) {
+                    (true, true) => Lead::HiddenBreak,
+                    (true, false) => Lead::ShownBreak,
+                    (false, true) => Lead::HiddenContent,
+                    (false, false) => Lead::ShownContent,
                 }
-                Content::PageBreak | Content::ColumnBreak => Lead::ShownBreak,
-                _ => Lead::Other,
             });
         ParagraphStart::of(leads, self.settings.mode_rules)
     }
@@ -5941,8 +5943,10 @@ enum Lead {
     HiddenBreak,
     /// A page or column break that shows.
     ShownBreak,
-    /// Other content that shows, or would show if its run were not hidden.
-    Other,
+    /// Other content of hidden text, such as its letters.
+    HiddenContent,
+    /// Other content that shows, or that stands beside the lines, such as an anchor.
+    ShownContent,
 }
 
 /// Where a paragraph starts among the page and column breaks and the hidden text that come first
@@ -5968,10 +5972,11 @@ impl ParagraphStart {
         if rules.starts_without_hidden_text() {
             return Self::AfterBreaks;
         }
-        if leads.peek() == Some(&Lead::Other) {
+        if leads.peek() == Some(&Lead::HiddenContent) {
             return Self::BeforeBreaks;
         }
-        match leads.take_while(|lead| *lead != Lead::Other).last() {
+        let breaks = |lead: &Lead| matches!(lead, Lead::HiddenBreak | Lead::ShownBreak);
+        match leads.take_while(breaks).last() {
             Some(Lead::HiddenBreak) => Self::Gone,
             _ => Self::AfterBreaks,
         }
@@ -6034,22 +6039,24 @@ mod tests {
 
     #[test]
     fn starts_a_paragraph_by_the_hidden_breaks_and_text_that_come_first() {
-        use super::Lead::{HiddenBreak, Other, ShownBreak};
+        use super::Lead::{HiddenBreak, HiddenContent, ShownBreak, ShownContent};
         use super::ParagraphStart::{self, AfterBreaks, BeforeBreaks, Gone};
         use crate::mode::{CompatibilityMode, ModeRules};
         for (leads, before_15) in [
-            (vec![HiddenBreak, Other], Gone),
-            (vec![HiddenBreak, HiddenBreak, Other], Gone),
+            (vec![HiddenBreak, ShownContent], Gone),
+            (vec![HiddenBreak, HiddenBreak, ShownContent], Gone),
             (vec![HiddenBreak], Gone),
-            (vec![HiddenBreak, Other, ShownBreak], Gone),
-            (vec![ShownBreak, HiddenBreak, Other], Gone),
+            (vec![HiddenBreak, HiddenContent, ShownBreak], Gone),
+            (vec![ShownBreak, HiddenBreak, ShownContent], Gone),
             (vec![ShownBreak, HiddenBreak], Gone),
             (vec![HiddenBreak, ShownBreak], AfterBreaks),
-            (vec![HiddenBreak, ShownBreak, Other], AfterBreaks),
-            (vec![ShownBreak, Other, HiddenBreak], AfterBreaks),
-            (vec![Other, HiddenBreak, ShownBreak], BeforeBreaks),
-            (vec![Other, ShownBreak], BeforeBreaks),
-            (vec![ShownBreak, Other], AfterBreaks),
+            (vec![HiddenBreak, ShownBreak, ShownContent], AfterBreaks),
+            (vec![ShownBreak, HiddenContent, HiddenBreak], AfterBreaks),
+            (vec![HiddenContent, HiddenBreak, ShownBreak], BeforeBreaks),
+            (vec![HiddenContent, ShownBreak], BeforeBreaks),
+            (vec![ShownContent, ShownBreak], AfterBreaks),
+            (vec![ShownContent, HiddenBreak], AfterBreaks),
+            (vec![ShownBreak, ShownContent], AfterBreaks),
             (vec![], AfterBreaks),
         ] {
             for (mode, start) in [(12, before_15), (14, before_15), (15, AfterBreaks)] {
