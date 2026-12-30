@@ -19,8 +19,8 @@ use crate::content::{
     BlockContent, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
     TABLE_MARK,
 };
-use crate::diff::{Change, diff, differing_stretches};
-use crate::stamp::{DELETED, INSERTED, Pen, shown_value};
+use crate::diff::{Change, HEAVY, LIGHT, aligned, diff, differing_stretches};
+use crate::stamp::{DELETED, INSERTED, MARK_INSERTED, Pen, shown_value};
 
 /// The root text of the body.
 pub(crate) const BODY: &str = "body";
@@ -166,15 +166,14 @@ impl Story {
         new: &[BlockContent],
         pen: &mut Pen<'_>,
     ) -> Result<Vec<BlockContent>, CollabError> {
-        let old_keys: Vec<Vec<char>> = old.iter().map(stored_chars).collect();
-        let new_keys: Vec<Vec<char>> = new.iter().map(BlockContent::story_chars).collect();
-        let new_chars = new_keys.concat();
+        let new_chars: Vec<char> = new.iter().flat_map(BlockContent::story_chars).collect();
         let mut shift = 0isize;
+        let mut fresh = Vec::new();
         for Change {
             old: at,
             delete,
             insert,
-        } in block_diff(&old_keys, &new_keys)
+        } in block_diff(old, new)
         {
             let place = offset(start + at, shift);
             if delete > 0 {
@@ -187,10 +186,11 @@ impl Story {
                 .collect();
             if !inserted.is_empty() {
                 self.text.insert(place, &inserted)?;
+                fresh.push(insert.clone());
             }
             shift += signed(insert.len()) - signed(delete);
         }
-        self.write_marks(start, new, pen)?;
+        self.write_marks(start, new, &fresh, pen)?;
         let written = self.read(start..start + new_chars.len())?;
         let mut end = start;
         for (block, source) in written.iter().zip(new) {
@@ -209,11 +209,12 @@ impl Story {
 
     /// Sets the marks of the characters from `start` on, which hold the characters of `new`,
     /// to the marks of `new`, and gives each paragraph mark and table character without an ID a
-    /// new one from `pen`.
+    /// new one from `pen`. The characters of `new` in the ranges `fresh` came with this write.
     fn write_marks(
         &self,
         start: usize,
         new: &[BlockContent],
+        fresh: &[Range<usize>],
         pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let length: usize = new.iter().map(BlockContent::story_len).sum();
@@ -228,8 +229,16 @@ impl Story {
             let current: Vec<Option<Option<String>>> = target
                 .iter()
                 .zip(&stored)
-                .map(|(target, (_, attributes))| {
-                    let held = || shown_value(key, attributes.get(key)?);
+                .enumerate()
+                .map(|(index, (target, (_, attributes)))| {
+                    let held = || {
+                        let value = attributes.get(key)?;
+                        let is_fresh = fresh.iter().any(|range| range.contains(&index));
+                        if is_fresh && pen.is_namesake(key, value) {
+                            return None;
+                        }
+                        shown_value(key, value)
+                    };
                     target.as_ref().map(|_| held())
                 })
                 .collect();
@@ -374,12 +383,88 @@ pub(crate) fn stored_chars(block: &BlockContent) -> Vec<char> {
     }
 }
 
+/// A character of a story with what tells it from an equal one beside it: the tracked change
+/// that inserted it, and its other marks.
+#[derive(Clone, Debug)]
+struct Placed<'a> {
+    ch: char,
+    inserted: Option<&'a str>,
+    marks: Option<&'a Marks>,
+}
+
+impl PartialEq for Placed<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ch == other.ch && self.inserted == other.inserted
+    }
+}
+
+/// How much the character `old` and the character `new` differ as one character before and
+/// after an edit; none when they are not one: an edit makes no text that stands an insertion,
+/// or another person's, but an acceptance makes an insertion text that stands.
+fn difference(old: &Placed<'_>, new: &Placed<'_>) -> Option<u32> {
+    let accepted = match (old.inserted, new.inserted) {
+        (Some(_), None) => 2,
+        (old, new) if old == new => 0,
+        _ => return None,
+    };
+    (old.ch == new.ch).then(|| accepted + u32::from(old.marks != new.marks))
+}
+
+/// What the character `placed` weighs when it comes or goes: text that stands stays while a
+/// suggestion changes around it, also when the suggestion has the same letters.
+const fn burden(placed: &Placed<'_>) -> u64 {
+    if placed.inserted.is_some() {
+        LIGHT
+    } else {
+        HEAVY
+    }
+}
+
+/// The characters of `block`, with its paragraph mark when `ended`.
+fn placed(block: &BlockContent, ended: bool) -> Vec<Placed<'_>> {
+    let plain = |ch| Placed {
+        ch,
+        inserted: None,
+        marks: None,
+    };
+    let BlockContent::Paragraph(paragraph) = block else {
+        return vec![plain(TABLE_MARK)];
+    };
+    let mut found: Vec<Placed<'_>> = paragraph
+        .chars()
+        .zip(paragraph.char_marks())
+        .map(|(ch, marks)| Placed {
+            ch,
+            inserted: marks.get(INSERTED).map(String::as_str),
+            marks: Some(marks),
+        })
+        .collect();
+    if ended {
+        found.push(Placed {
+            ch: PARAGRAPH_MARK,
+            inserted: paragraph.properties.get(MARK_INSERTED).map(String::as_str),
+            marks: Some(&paragraph.properties),
+        });
+    }
+    found
+}
+
+/// Whether the text holds the paragraph mark of the block `block` as it reads it.
+const fn is_ended(block: &BlockContent) -> bool {
+    !matches!(block, BlockContent::Paragraph(paragraph) if paragraph.id.is_none())
+}
+
 /// The changes that make the characters of the blocks `new` of the characters of the blocks
-/// `old`, each block given by its characters: blocks that both share stay whole, and the
-/// characters of the stretches of blocks between them are compared one by one. The places are
-/// those of the characters of all the blocks, one after the other.
-pub(crate) fn block_diff(old: &[Vec<char>], new: &[Vec<char>]) -> Vec<Change> {
-    let starts = |keys: &[Vec<char>]| {
+/// `old`, as the text holds them: blocks that both share stay whole, and the characters of the
+/// stretches of blocks between them are compared one by one. The places are those of the
+/// characters of all the blocks, one after the other.
+pub(crate) fn block_diff(old: &[BlockContent], new: &[BlockContent]) -> Vec<Change> {
+    let old: Vec<Vec<Placed<'_>>> = old
+        .iter()
+        .map(|block| placed(block, is_ended(block)))
+        .collect();
+    let new: Vec<Vec<Placed<'_>>> = new.iter().map(|block| placed(block, true)).collect();
+    let starts = |keys: &[Vec<Placed<'_>>]| {
         let mut at = 0;
         let mut starts = Vec::with_capacity(keys.len() + 1);
         for key in keys {
@@ -389,24 +474,35 @@ pub(crate) fn block_diff(old: &[Vec<char>], new: &[Vec<char>]) -> Vec<Change> {
         starts.push(at);
         starts
     };
-    let (old_starts, new_starts) = (starts(old), starts(new));
+    let (old_starts, new_starts) = (starts(&old), starts(&new));
     let mut changes = Vec::new();
-    for stretch in diff(old, new) {
+    for stretch in diff(&old, &new) {
         let place = |starts: &[usize], index: usize| starts.get(index).copied().unwrap_or(0);
         let old_from = place(&old_starts, stretch.old);
         let new_from = place(&new_starts, stretch.insert.start);
-        let left: Vec<char> = old
+        let left: Vec<Placed<'_>> = old
             .get(stretch.old..stretch.old + stretch.delete)
             .unwrap_or_default()
             .concat();
-        let right: Vec<char> = new.get(stretch.insert.clone()).unwrap_or_default().concat();
-        changes.extend(diff(&left, &right).into_iter().map(|change| Change {
+        let right: Vec<Placed<'_>> = new.get(stretch.insert.clone()).unwrap_or_default().concat();
+        changes.extend(char_diff(&left, &right).into_iter().map(|change| Change {
             old: change.old + old_from,
             delete: change.delete,
             insert: change.insert.start + new_from..change.insert.end + new_from,
         }));
     }
     changes
+}
+
+/// The changes that make the characters `new` of the characters `old`: none when only their
+/// marks differ, and by the characters alone when the two are too long to weigh.
+fn char_diff(old: &[Placed<'_>], new: &[Placed<'_>]) -> Vec<Change> {
+    let chars = |placed: &[Placed<'_>]| -> Vec<char> { placed.iter().map(|one| one.ch).collect() };
+    let (left, right) = (chars(old), chars(new));
+    if left == right {
+        return Vec::new();
+    }
+    aligned(old, new, difference, burden).unwrap_or_else(|| diff(&left, &right))
 }
 
 /// The place `at` moved by `shift`.

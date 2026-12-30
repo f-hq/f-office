@@ -187,6 +187,13 @@ impl SourceHost for SessionHost {
         }
     }
 
+    fn set_commenting(&mut self, on: bool) {
+        match self {
+            Self::Solo(host) => host.set_commenting(on),
+            Self::Room(room) => room.set_commenting(on),
+        }
+    }
+
     fn set_own_tracking(&mut self, on: bool) {
         match self {
             Self::Solo(host) => host.set_own_tracking(on),

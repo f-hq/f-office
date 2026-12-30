@@ -1045,6 +1045,21 @@ impl Bridge {
 }
 
 impl Bridge {
+    /// The story that holds the paragraph `paragraph` of `source`, if the shared document holds
+    /// it.
+    pub(crate) fn story_of(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        paragraph: NodeKey,
+    ) -> Option<Story> {
+        if self.body.iter().any(|entry| entry.node == paragraph) {
+            return Some(Story::body(doc));
+        }
+        let (id, key, _) = self.cell_holding(source, paragraph)?;
+        cell_story(&doc.get_map(TABLES), &id, &key)
+    }
+
     /// The text of the story that holds the paragraph of `position` and the place of
     /// `position` among its characters.
     ///

@@ -10,7 +10,9 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use f_office::transaction::{EditRange, SourceDocument, TrackedChange, TrackedChangeKind};
+use f_office::transaction::{
+    EditPosition, EditRange, SourceDocument, TrackedChange, TrackedChangeKind,
+};
 use loro::cursor::{PosType, Side};
 use loro::{
     Container, ContainerID, ContainerTrait as _, ExportMode, Frontiers, ID, IdSpan, JsonChange,
@@ -20,10 +22,13 @@ use loro::{
 use crate::CollabError;
 use crate::bridge::Bridge;
 use crate::comments::{CommentContent, is_content_key};
+use crate::content::{PARAGRAPH_ID, PARAGRAPH_MARK};
+use crate::doc::BASE_ACTOR;
 use crate::stamp::{
-    Attribution, DELETED, INSERTED, MarkedTexts, holds, is_revision_key, marked_texts, revision_of,
+    Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MarkedTexts, holds,
+    is_revision_key, marked_texts, revision_of,
 };
-use crate::store::{COMMENTS, configure, string_of};
+use crate::store::{COMMENTS, configure, map_at, string_of, string_values};
 
 /// A value that an operation writes: a tracked change of characters or of a property, or the
 /// content of a comment.
@@ -94,7 +99,10 @@ impl Written {
 
 /// The changes of `doc` from the version `from` on, in an order in which each comes after those
 /// that it needs.
-fn changes_since(doc: &LoroDoc, from: &VersionVector) -> Result<Vec<JsonChange>, CollabError> {
+pub(crate) fn changes_since(
+    doc: &LoroDoc,
+    from: &VersionVector,
+) -> Result<Vec<JsonChange>, CollabError> {
     let mut changes = doc
         .export_json_updates_without_peer_compression(from, &doc.oplog_vv())?
         .changes;
@@ -327,6 +335,8 @@ pub(crate) struct Claims {
     known: VersionVector,
     /// Each value that an operation of the document wrote.
     held: HashSet<(String, String)>,
+    /// Those of them that the first version came with.
+    imported: HashSet<(String, String)>,
     past: Option<Past>,
 }
 
@@ -337,6 +347,7 @@ impl Claims {
             copy: forked(doc),
             known: VersionVector::new(),
             held: HashSet::new(),
+            imported: HashSet::new(),
             past: None,
         };
         claims.learn(doc)?;
@@ -346,13 +357,12 @@ impl Claims {
     /// Learns the values that the operations of `doc` wrote since the version that it knows.
     fn learn(&mut self, doc: &LoroDoc) -> Result<(), CollabError> {
         for change in changes_since(doc, &self.known)? {
-            self.held.extend(
-                change
-                    .ops
-                    .iter()
-                    .filter_map(Written::of)
-                    .map(|written| written.name()),
-            );
+            let written = change.ops.iter().filter_map(Written::of);
+            let names: Vec<_> = written.map(|written| written.name()).collect();
+            if change.id.peer == BASE_ACTOR {
+                self.imported.extend(names.iter().cloned());
+            }
+            self.held.extend(names);
         }
         self.known = doc.oplog_vv();
         Ok(())
@@ -372,6 +382,16 @@ impl Claims {
             self.copy.import(&doc.export(ExportMode::updates(&own))?)?;
         }
         Ok(())
+    }
+
+    /// The tracked changes and the comments that the first version came with, by key and value.
+    pub(crate) const fn imported(&self) -> &HashSet<(String, String)> {
+        &self.imported
+    }
+
+    /// The copy, which takes an update in place of the document.
+    pub(crate) const fn copy(&self) -> &LoroDoc {
+        &self.copy
     }
 
     /// The claims of the update `update` of the document `doc`, which the copy holds; `None`
@@ -523,20 +543,46 @@ impl Bridge {
             .max(from + 1);
         let mut found: Option<Attribution> = None;
         for item in text.slice_delta(from, to, PosType::Unicode).ok()? {
-            let TextDelta::Insert { attributes, .. } = item else {
+            let TextDelta::Insert { insert, attributes } = item else {
                 continue;
             };
             let attributes = attributes.unwrap_or_default();
-            let Some(LoroValue::String(value)) = attributes.get(key) else {
+            // The properties of a paragraph hold the change of its mark.
+            let value = if insert.contains(PARAGRAPH_MARK) {
+                string_of(attributes.get(PARAGRAPH_ID))
+                    .and_then(|id| self.mark_change(doc, source, start, &id, key))
+            } else {
+                string_of(attributes.get(key))
+            };
+            let Some(value) = value else {
                 continue;
             };
-            let attribution = revision_of(value)?.0.attribution();
+            let attribution = revision_of(&value)?.0.attribution();
             if found.as_ref().is_some_and(|known| *known != attribution) {
                 return None;
             }
             found = Some(attribution);
         }
         found
+    }
+
+    /// The value of the tracked change `key` of the mark of the paragraph `id`, in the story of
+    /// the place `at` of `source`.
+    fn mark_change(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        at: EditPosition,
+        id: &str,
+        key: &str,
+    ) -> Option<String> {
+        let story = self.story_of(doc, source, at.paragraph)?;
+        let key = match key {
+            INSERTED => MARK_INSERTED,
+            DELETED => MARK_DELETED,
+            _ => return None,
+        };
+        string_values(&map_at(&story.paragraphs, id)?).remove(key)
     }
 }
 

@@ -29,6 +29,145 @@ pub(crate) fn differing_stretches<T: PartialEq>(
     stretches
 }
 
+/// The most pairs of an old and a new item that [`aligned`] weighs.
+const MAX_PAIRS: usize = 1 << 20;
+
+/// What the deletion or the insertion of an item that comes and goes lightly weighs in
+/// [`aligned`]: more than all pairs that only differ a little.
+pub(crate) const LIGHT: u64 = 1 << 22;
+
+/// What the deletion or the insertion of an item that stays if it can weighs in [`aligned`]:
+/// more than all light ones.
+pub(crate) const HEAVY: u64 = 1 << 43;
+
+/// The changes that make `new` of `old`, in the order of `old`, none of which touch: those that
+/// weigh least. An item that comes or goes weighs `edit`, [`LIGHT`] or [`HEAVY`], and a pair of
+/// items that stay weighs `weight`, at most 3, which is none for two items that are not the same
+/// one. So of two equal letters beside each other, the one goes that the edit took. `None` when
+/// the two are too long to weigh.
+pub(crate) fn aligned<T>(
+    old: &[T],
+    new: &[T],
+    weight: impl Fn(&T, &T) -> Option<u32>,
+    edit: impl Fn(&T) -> u64,
+) -> Option<Vec<Change>> {
+    let same = |(left, right): &(&T, &T)| weight(left, right) == Some(0);
+    let prefix = old.iter().zip(new).take_while(same).count();
+    let (old, new) = (old.get(prefix..)?, new.get(prefix..)?);
+    let suffix = (old.iter().rev().zip(new.iter().rev()))
+        .take_while(same)
+        .count();
+    let old = old.get(..old.len() - suffix)?;
+    let new = new.get(..new.len() - suffix)?;
+    if (old.len() + 1).checked_mul(new.len() + 1)? > MAX_PAIRS {
+        return None;
+    }
+    let mut changes = Weighed::of((old, new), (weight, edit)).changes();
+    for change in &mut changes {
+        change.old += prefix;
+        change.insert = change.insert.start + prefix..change.insert.end + prefix;
+    }
+    Some(changes)
+}
+
+/// The weights of the best edits of the rest of an old sequence into the rest of a new one.
+struct Weighed<'a, T, W, E> {
+    old: &'a [T],
+    new: &'a [T],
+    weight: W,
+    edit: E,
+    /// For each count of old items that are done, a row of the best weights by the count of
+    /// new items that are done.
+    best: Vec<u64>,
+}
+
+impl<'a, T, W: Fn(&T, &T) -> Option<u32>, E: Fn(&T) -> u64> Weighed<'a, T, W, E> {
+    fn of((old, new): (&'a [T], &'a [T]), (weight, edit): (W, E)) -> Self {
+        let mut weighed = Self {
+            old,
+            new,
+            weight,
+            edit,
+            best: vec![0; (old.len() + 1) * (new.len() + 1)],
+        };
+        for row in (0..=old.len()).rev() {
+            for column in (0..=new.len()).rev() {
+                let least = [
+                    weighed.kept(row, column),
+                    weighed.deleted(row, column),
+                    weighed.inserted(row, column),
+                ];
+                let index = weighed.index(row, column);
+                if let Some(slot) = weighed.best.get_mut(index) {
+                    *slot = least.into_iter().flatten().min().unwrap_or(0);
+                }
+            }
+        }
+        weighed
+    }
+
+    const fn index(&self, row: usize, column: usize) -> usize {
+        row * (self.new.len() + 1) + column
+    }
+
+    fn at(&self, row: usize, column: usize) -> u64 {
+        let index = self.index(row, column);
+        self.best.get(index).copied().unwrap_or(u64::MAX)
+    }
+
+    /// The weight of the rest when the next old item stays as the next new one.
+    fn kept(&self, row: usize, column: usize) -> Option<u64> {
+        let weight = (self.weight)(self.old.get(row)?, self.new.get(column)?)?;
+        Some(self.at(row + 1, column + 1) + u64::from(weight))
+    }
+
+    /// The weight of the rest when the next old item goes.
+    fn deleted(&self, row: usize, column: usize) -> Option<u64> {
+        Some(self.at(row + 1, column) + (self.edit)(self.old.get(row)?))
+    }
+
+    /// The weight of the rest when the next new item comes.
+    fn inserted(&self, row: usize, column: usize) -> Option<u64> {
+        Some(self.at(row, column + 1) + (self.edit)(self.new.get(column)?))
+    }
+
+    /// The changes of the best edit.
+    fn changes(&self) -> Vec<Change> {
+        let mut changes = Vec::new();
+        let (mut row, mut column) = (0, 0);
+        while row < self.old.len() || column < self.new.len() {
+            if self.kept(row, column) == Some(self.at(row, column)) {
+                (row, column) = (row + 1, column + 1);
+                continue;
+            }
+            let change = self.change(row, column);
+            (row, column) = (row + change.delete, change.insert.end);
+            changes.push(change);
+        }
+        changes
+    }
+
+    /// The change of the best edit that starts at the old item `row` and the new item `column`,
+    /// up to the next item that stays.
+    fn change(&self, row: usize, column: usize) -> Change {
+        let (mut old, mut new) = (row, column);
+        while (old < self.old.len() || new < self.new.len())
+            && self.kept(old, new) != Some(self.at(old, new))
+        {
+            if self.deleted(old, new) == Some(self.at(old, new)) {
+                old += 1;
+            } else {
+                new += 1;
+            }
+        }
+        Change {
+            old: row,
+            delete: old - row,
+            insert: column..new,
+        }
+    }
+}
+
 /// The longest edit, in items deleted and inserted, that the search looks for before it
 /// replaces the middle whole.
 const MAX_EDIT: usize = 2048;

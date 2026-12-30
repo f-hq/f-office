@@ -14,6 +14,7 @@ use f_office::transaction::RevisionMark;
 use loro::{Container, LoroDoc, LoroMap, LoroText, LoroValue, TextDelta, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
+use crate::CollabError;
 use crate::content::{MARK_KEY, PARAGRAPH_KEY};
 use crate::store::{BODY, BODY_PARAGRAPHS, TABLES};
 
@@ -22,6 +23,12 @@ pub(crate) const INSERTED: &str = "ins";
 
 /// The key of the mark of a character that a tracked change deleted.
 pub(crate) const DELETED: &str = "del";
+
+/// The key of the property of a paragraph whose mark a tracked change inserted.
+pub(crate) const MARK_INSERTED: &str = "m:w:ins";
+
+/// The key of the property of a paragraph whose mark a tracked change deleted.
+pub(crate) const MARK_DELETED: &str = "m:w:del";
 
 /// The separator of the stamp and the element of a tracked change of a property.
 const SEPARATOR: char = '\u{1f}';
@@ -90,6 +97,26 @@ impl Attribution {
             connector_id: Some(connector_id.into()),
             verified: true,
         }
+    }
+
+    /// The attribution of the JSON object `json`, which has the keys `user_id`, `connector_id`
+    /// and `verified` and no other, as an entry of
+    /// [`CollabDoc::update_attributions`](crate::CollabDoc::update_attributions) has them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] for JSON of another form.
+    pub fn from_json(json: &str) -> Result<Self, CollabError> {
+        const KEYS: [&str; 3] = ["user_id", "connector_id", "verified"];
+        let value: serde_json::Value =
+            serde_json::from_str(json).map_err(|_| CollabError::Malformed)?;
+        let complete = value.as_object().is_some_and(|object| {
+            object.len() == KEYS.len() && KEYS.iter().all(|key| object.contains_key(*key))
+        });
+        if !complete {
+            return Err(CollabError::Malformed);
+        }
+        serde_json::from_value(value).map_err(|_| CollabError::Malformed)
     }
 }
 
@@ -300,6 +327,17 @@ impl<'a> Pen<'a> {
         stamp.by(&self.attribution)
     }
 
+    /// Whether the value `value` of the mark `key`, which text of the copy's own took from the
+    /// text around it, names another account under the name of the copy's author, so that the
+    /// text needs a stamp of its own.
+    pub(crate) fn is_namesake(&self, key: &str, value: &str) -> bool {
+        matches!(key, INSERTED | DELETED)
+            && revision_of(value).is_some_and(|(stamp, _)| {
+                stamp.attribution() != self.attribution
+                    && self.author == Some(stamp.unsigned().author_name)
+            })
+    }
+
     /// The value for the shared document of the shown value `shown` of the mark or the property
     /// `key`, which stands on the text `text`, empty for a property. A tracked change by the
     /// copy's own author is the copy's; another one keeps the attribution that the shared
@@ -398,6 +436,8 @@ fn text_revisions(text: &LoroText, take: TakeRevision<'_>) {
 mod tests {
     use std::collections::BTreeSet;
 
+    use crate::CollabError;
+
     use super::{
         Attribution, INSERTED, Pen, Stamp, is_revision_key, public_name, revision_of,
         revision_value, shown_value,
@@ -423,6 +463,30 @@ mod tests {
         );
         assert_eq!(shown_value(INSERTED, "<w:ins/>"), None);
         assert_eq!(shown_value("w:b", "<w:b/>").as_deref(), Some("<w:b/>"));
+    }
+
+    #[test]
+    fn an_attribution_reads_from_an_object_with_its_keys_alone() {
+        for one in [
+            Attribution::unverified(),
+            Attribution::user("u1"),
+            Attribution::agent("u1", "c1"),
+        ] {
+            let json = serde_json::to_string(&one).unwrap();
+            assert_eq!(Attribution::from_json(&json), Ok(one));
+        }
+        for json in [
+            "",
+            "null",
+            "[]",
+            r#"{"user_id":"u1","verified":true}"#,
+            r#"{"userId":"u1","connectorId":null,"verified":true}"#,
+            r#"{"user_id":1,"connector_id":null,"verified":true}"#,
+            r#"{"user_id":"u1","connector_id":null,"verified":true,"name":"Ada"}"#,
+        ] {
+            let read = Attribution::from_json(json);
+            assert_eq!(read, Err(CollabError::Malformed), "{json}");
+        }
     }
 
     #[test]

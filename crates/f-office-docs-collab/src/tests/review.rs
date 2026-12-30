@@ -7,23 +7,23 @@ use f_office::MarkupMode;
 use super::*;
 
 /// The account of the first copy's person.
-const ADA: &str = "user-ada-1";
+pub(super) const ADA: &str = "user-ada-1";
 
 /// The account of the second copy's person.
-const BO: &str = "user-bo-2";
+pub(super) const BO: &str = "user-bo-2";
 
 /// The date of the tests' changes.
-const DATE: &str = "2026-12-30T10:00:00Z";
+pub(super) const DATE: &str = "2026-12-30T10:00:00Z";
 
 /// Makes `client` the copy of the person `name` of the account `account`, or of a guest.
-fn sign_in(client: &mut Client, name: &str, account: Option<&str>) {
+pub(super) fn sign_in(client: &mut Client, name: &str, account: Option<&str>) {
     SourceHost::set_revision_author(client, Some(name.to_owned()));
     client.set_attribution(account.map_or_else(Attribution::unverified, Attribution::user));
     client.set_clock(|| Some(DATE.to_owned()));
 }
 
 /// A room of Ada and Bo with the paragraphs `paragraphs`.
-fn room(paragraphs: &[&str]) -> Room {
+pub(super) fn room(paragraphs: &[&str]) -> Room {
     let mut room = Room::new(&document(paragraphs, Some((1, 2))), &[1, 2]);
     sign_in(room.client(0), "Ada", Some(ADA));
     sign_in(room.client(1), "Bo", Some(BO));
@@ -31,7 +31,7 @@ fn room(paragraphs: &[&str]) -> Room {
 }
 
 /// Runs `edit` on `client` in Suggesting mode.
-fn suggest(client: &mut Client, change: Edit) {
+pub(super) fn suggest(client: &mut Client, change: Edit) {
     SourceHost::set_own_tracking(client, true);
     edit(client, change);
     SourceHost::set_own_tracking(client, false);
@@ -39,7 +39,7 @@ fn suggest(client: &mut Client, change: Edit) {
 
 /// The edit of `client` that puts `text` in place of characters `from` to `to` of its first
 /// paragraph.
-fn replacing(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
+pub(super) fn replacing(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
     Edit::ReplaceText {
         range: range(client, (0, from), (0, to)),
         text: text.to_owned(),
@@ -47,7 +47,7 @@ fn replacing(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
 }
 
 /// The edit of `client` that puts a comment on characters `from` to `to` of its first paragraph.
-fn commenting(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
+pub(super) fn commenting(client: &Client, (from, to): (usize, usize), text: &str) -> Edit {
     Edit::AddComment {
         range: range(client, (0, from), (0, to)),
         text: text.to_owned(),
@@ -61,7 +61,7 @@ fn first_comment(client: &Client) -> String {
 }
 
 /// The tracked changes of `client`: the author and the text of each.
-fn changes(client: &Client) -> Vec<(String, String)> {
+pub(super) fn changes(client: &Client) -> Vec<(String, String)> {
     client
         .source()
         .tracked_changes()
@@ -84,7 +84,7 @@ fn parts_naming(docx: &[u8], needle: &str) -> Vec<String> {
 }
 
 /// A file with a tracked insertion, a tracked deletion and a comment with a reply, by Word users.
-fn reviewed() -> Vec<u8> {
+pub(super) fn reviewed() -> Vec<u8> {
     let docx = document(&["one two", "three"], Some((1, 2)));
     let mut source = open_source(&docx).unwrap();
     source.set_revision_author(Some("Word User".to_owned()));
@@ -135,7 +135,7 @@ fn claims_of_two(account: &str) -> String {
 }
 
 /// The room's copy of the shared document of `room`.
-fn server(room: &Room) -> CollabDoc {
+pub(super) fn server(room: &Room) -> CollabDoc {
     CollabDoc::load(&room.clients[0].doc().export_snapshot().unwrap()).unwrap()
 }
 

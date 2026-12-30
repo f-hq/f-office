@@ -5,6 +5,7 @@
 
 mod attributions;
 mod bridge;
+mod commenter;
 mod comments;
 mod content;
 mod delta;

@@ -119,6 +119,26 @@ impl JsSharedDocument {
         self.0.update_attributions(update).map_err(js)
     }
 
+    /// Whether a commenter may send the update `update`, whose sender is `actor_json`, a JSON
+    /// object as [`Self::update_attributions`] gives one
+    /// ([`CollabDoc::check_commenter_update`]): `true` when it only suggests, comments and takes
+    /// back what the sender made, and for operations that this copy holds already, `false` when
+    /// it changes anything else, and `undefined` when it needs operations that this copy lacks.
+    /// This copy stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Throws for bytes that are no update and for an `actor_json` of another form.
+    #[wasm_bindgen(js_name = checkCommenterUpdate)]
+    pub fn check_commenter_update(
+        &mut self,
+        update: &[u8],
+        actor_json: &str,
+    ) -> Result<Option<bool>, JsError> {
+        let actor = Attribution::from_json(actor_json).map_err(js)?;
+        self.0.check_commenter_update(update, &actor).map_err(js)
+    }
+
     /// The stored state of the whole document, which [`Self::load`] takes and a checkpoint
     /// keeps.
     ///
@@ -298,6 +318,19 @@ mod tests {
         assert!(!second.apply(&missing).unwrap());
         assert!(second.holds_batch(actor, start, end));
         assert_eq!(second.export_docx().unwrap(), first.export_docx().unwrap());
+    }
+
+    #[test]
+    fn a_commenter_may_not_send_a_direct_edit_unless_the_document_holds_it() {
+        let docx = blank_document(&BlankDocument::default()).unwrap();
+        let (first, mut second, _) = two_with_an_agent_batch(&docx);
+        let update = first.missing(&second.state_vector()).unwrap();
+        let guest = r#"{"user_id":null,"connector_id":null,"verified":false}"#;
+        let verdict =
+            |shared: &mut JsSharedDocument| shared.check_commenter_update(&update, guest).unwrap();
+        assert_eq!(verdict(&mut second), Some(false));
+        assert!(second.apply(&update).unwrap());
+        assert_eq!(verdict(&mut second), Some(true));
     }
 
     #[test]

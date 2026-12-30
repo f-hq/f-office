@@ -290,6 +290,38 @@ fn a_commenter_rejects_and_removes_only_what_they_wrote() {
 }
 
 #[test]
+fn a_commenter_keeps_a_comment_that_another_person_replied_to() {
+    let (mut session, comment) = commented_session();
+    let reply = |session: &mut EditorSession, text: &str| {
+        run(
+            session,
+            EditorCommand::ReplyToComment {
+                comment: comment.clone(),
+                text: text.to_owned(),
+                date: None,
+            },
+        );
+    };
+    reply(&mut session, "Mine");
+    session.set_revision_author(Some("Bo".to_owned()));
+    reply(&mut session, "Theirs");
+    session.set_revision_author(Some(PERSON.to_owned()));
+    session.set_editing_access(EditingAccess::Comment);
+    let delete = |id: &str| EditorCommand::DeleteComment(id.to_owned());
+    assert_eq!(
+        session.dispatch(delete(&comment)),
+        Err(EditRefusal::NotAllowed)
+    );
+    let replies = session.comment_threads()[0].replies.clone();
+    assert_eq!(
+        session.dispatch(delete(&replies[1].id)),
+        Err(EditRefusal::NotAllowed)
+    );
+    run(&mut session, delete(&replies[0].id));
+    assert_eq!(session.comment_threads()[0].replies.len(), 1);
+}
+
+#[test]
 fn a_commenter_cannot_reject_a_change_of_the_properties_of_another_person() {
     let stamp = r#"w:author="Bo" w:date="2026-12-01T00:00:00Z""#;
     let mut session = named_session_of(&format!(

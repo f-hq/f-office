@@ -1004,7 +1004,13 @@ impl EditorShell {
             if let Some(action) = action.take() {
                 row = row.child(action);
             }
-            if allowed.withdraws(writer) {
+            // The removal of the first comment takes its replies along.
+            let withdraws = allowed.withdraws(writer)
+                && (comment.id != thread.comment.id
+                    || thread.replies.iter().all(|reply| {
+                        allowed.withdraws(Writer::of_comment(&colors.state.review, reply))
+                    }));
+            if withdraws {
                 let id = comment.id.clone();
                 let name = format!("review-delete-{id}");
                 let button = icon_action(
@@ -1582,6 +1588,13 @@ mod tests {
         assert!(allowed.withdraws(writer("Ada", Some(&me))));
         assert!(!allowed.withdraws(writer("Ada", Some(&other))));
         assert!(!allowed.withdraws(writer("Ada", None)));
+        let nobody = Attribution::unverified();
+        let guest = Allowed {
+            own: Some(&nobody),
+            ..allowed
+        };
+        assert!(guest.withdraws(writer("Ada", Some(&nobody))));
+        assert!(!guest.withdraws(writer("Ada", Some(&me))));
         let alone = Allowed {
             own: None,
             ..allowed

@@ -35,10 +35,10 @@ const STEPS: usize = 90;
 const CHECKPOINT: usize = 30;
 
 /// A generator of random numbers from a seed (`SplitMix64`).
-struct Seeded(u64);
+pub(super) struct Seeded(pub(super) u64);
 
 impl Seeded {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -47,12 +47,12 @@ impl Seeded {
     }
 
     /// A number below `count`, which is not zero.
-    fn below(&mut self, count: usize) -> usize {
+    pub(super) fn below(&mut self, count: usize) -> usize {
         usize::try_from(self.next() % count as u64).unwrap()
     }
 
     /// Whether an event of `percent` in a hundred happens.
-    fn chance(&mut self, percent: u64) -> bool {
+    pub(super) fn chance(&mut self, percent: u64) -> bool {
         self.next() % 100 < percent
     }
 }
@@ -126,7 +126,7 @@ fn run_property(seeded: &mut Seeded) -> RunProperty {
 }
 
 /// A random edit of `source`, if one fits it.
-fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     Some(match seeded.below(20) {
         0..=6 => {
             let (paragraph, text, at) = place(seeded, source);
@@ -222,7 +222,7 @@ fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
 
 /// A random edit of the review of `source`: a new comment, a reply, a resolution or a removal of
 /// one, or an acceptance or a rejection of tracked changes.
-fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+pub(super) fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     let threads = source.comment_threads();
     let on = threads.get(seeded.below(threads.len().max(1)));
     let comment = |comment: &ThreadComment| comment.id.clone();
@@ -293,7 +293,7 @@ struct Session {
 }
 
 /// Whom the update `update` names on `doc`.
-fn claims_of(doc: &mut CollabDoc, update: &[u8]) -> Vec<Attribution> {
+pub(super) fn claims_of(doc: &mut CollabDoc, update: &[u8]) -> Vec<Attribution> {
     let claims = doc.update_attributions(update).unwrap().unwrap();
     serde_json::from_str(&claims).unwrap()
 }

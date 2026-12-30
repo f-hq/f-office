@@ -252,7 +252,8 @@ pub enum EditingAccess {
     #[default]
     Edit,
     /// Suggesting and Viewing: suggestions and comments, the rejection of the person's own
-    /// suggestions and the removal of their own comments.
+    /// suggestions and the removal of their own comments, except a comment that another person
+    /// replied to.
     Comment,
     /// Viewing alone.
     View,

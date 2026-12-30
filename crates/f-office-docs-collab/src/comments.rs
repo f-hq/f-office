@@ -27,10 +27,10 @@ use crate::store::{COMMENTS, string_of};
 const SEPARATOR: char = '\u{1f}';
 
 /// The name of the value that holds the range that a comment marks.
-const RANGE: &str = "range";
+pub(crate) const RANGE: &str = "range";
 
 /// The name of the value that says whether a comment's thread is resolved.
-const RESOLVED: &str = "resolved";
+pub(crate) const RESOLVED: &str = "resolved";
 
 /// The content of a comment or a reply, which never changes: its stamp, its text and, for a
 /// reply, the ID of the comment that it answers.
@@ -70,6 +70,16 @@ impl CommentContent {
         serde_json::from_str(value).ok()
     }
 
+    /// Its text.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The ID of the comment that it answers, for a reply.
+    pub(crate) fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
     /// Its stamp.
     pub(crate) fn stamp(&self) -> Stamp {
         Stamp {
@@ -101,7 +111,7 @@ pub(crate) fn is_content_key(key: &str) -> bool {
 }
 
 /// The key of the value `name` of the comment `id`.
-fn key_of(id: &str, name: &str) -> String {
+pub(crate) fn key_of(id: &str, name: &str) -> String {
     format!("{id}{SEPARATOR}{name}")
 }
 
@@ -157,7 +167,7 @@ fn resolved_at(map: &LoroMap, id: &str) -> bool {
 
 /// The shared positions of the range of the comment `id` of `map`: the length of the first in
 /// four bytes, then the two.
-fn range_at(map: &LoroMap, id: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn range_at(map: &LoroMap, id: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let ValueOrContainer::Value(LoroValue::Binary(bytes)) = map.get(&key_of(id, RANGE))? else {
         return None;
     };

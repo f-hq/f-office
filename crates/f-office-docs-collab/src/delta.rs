@@ -54,17 +54,23 @@ pub enum CollabDelta {
 
 /// The keys of the path of `diff` from its root, with the root's name first, and then the keys
 /// of the changed entries of a map.
-fn path_keys(diff: &ContainerDiff<'_>) -> Vec<String> {
-    let mut keys = Vec::with_capacity(diff.path.len() + 1);
-    match diff.path.first() {
+pub(crate) fn path_keys(diff: &ContainerDiff<'_>) -> Vec<String> {
+    keys_of(diff.target, diff.path)
+}
+
+/// The keys of the path `path` of the container `target` from its root, with the root's name
+/// first.
+pub(crate) fn keys_of(target: &ContainerID, path: &[(ContainerID, Index)]) -> Vec<String> {
+    let mut keys = Vec::with_capacity(path.len() + 1);
+    match path.first() {
         Some((ContainerID::Root { name, .. }, _)) => keys.push(name.to_string()),
         Some(_) => return keys,
-        None => match diff.target {
+        None => match target {
             ContainerID::Root { name, .. } => keys.push(name.to_string()),
             ContainerID::Normal { .. } => return keys,
         },
     }
-    for (_, index) in diff.path.iter().skip(1) {
+    for (_, index) in path.iter().skip(1) {
         if let Index::Key(key) = index {
             keys.push(key.to_string());
         }

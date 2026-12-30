@@ -2,6 +2,7 @@
 //! same time, take each other's updates in any order and end with the same document.
 
 mod cases;
+mod commenter;
 mod random;
 mod review;
 

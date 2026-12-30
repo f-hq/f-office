@@ -9,7 +9,7 @@ use f_office::transaction::{
     Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument, ThreadComment,
     TrackedChange,
 };
-use f_office_docs::editor::SourceHost;
+use f_office_docs::editor::{EditRefusal, SourceHost};
 use loro::{LoroDoc, UndoManager};
 
 use crate::CollabError;
@@ -77,6 +77,11 @@ pub struct CollabHost<H> {
     /// Why the source stopped following the shared document, after which the copy must join the
     /// room again ([`Self::failure`]).
     failure: Option<CollabError>,
+    /// Whether the person only comments and suggests ([`SourceHost::set_commenting`]).
+    commenting: bool,
+    /// The shared document before the commenter's next edit, which checks the edit as the room
+    /// does.
+    gate: Option<Box<CollabDoc>>,
 }
 
 impl<H: std::fmt::Debug> std::fmt::Debug for CollabHost<H> {
@@ -109,20 +114,19 @@ impl<H: SourceHost> CollabHost<H> {
             &[CollabDelta::Document],
             &mut Engine::new(&mut host),
         )?;
-        let mut undo = UndoManager::new(doc.loro());
-        undo.set_merge_interval(0);
-        undo.add_exclude_origin_prefix(FORM_ORIGIN);
         let client = Self {
             host,
+            undo: history_of(&doc),
             doc,
             bridge,
-            undo,
             composing: false,
             held: Vec::new(),
             tracking: false,
             attribution: Attribution::unverified(),
             clock: None,
             failure: None,
+            commenting: false,
+            gate: None,
         };
         Ok((client, joined(commits)))
     }
@@ -432,6 +436,55 @@ impl<H: SourceHost> CollabHost<H> {
         commit.map_err(|failure| CollabError::Engine(failure.into()))
     }
 
+    /// Makes the gate of a commenter hold what the shared document holds, before the next edit.
+    fn ready_gate(&mut self) -> Result<(), CollabError> {
+        if !self.commenting {
+            self.gate = None;
+            return Ok(());
+        }
+        if let Some(gate) = &mut self.gate {
+            let missing = self.doc.export_updates_since(&gate.export_state_vector())?;
+            gate.apply_update(&missing)?;
+        } else {
+            let state = self.doc.export_snapshot()?;
+            self.gate = Some(Box::new(CollabDoc::load(&state)?));
+        }
+        Ok(())
+    }
+
+    /// Whether the room takes what the shared document holds since [`Self::ready_gate`], by the
+    /// check that the room makes of a commenter's update. What it does not take leaves the
+    /// shared document, and the steps of this copy's history with it: another person accepted
+    /// what an undo would take away, or suggested the text that a deletion would remove.
+    fn passes_gate(&mut self) -> Result<bool, CollabError> {
+        let Some(gate) = &mut self.gate else {
+            return Ok(true);
+        };
+        let update = self.doc.export_updates_since(&gate.export_state_vector())?;
+        if gate.check_commenter_update(&update, &self.attribution)? == Some(true) {
+            return Ok(true);
+        }
+        self.doc.go_back_to(gate)?;
+        self.undo = history_of(&self.doc);
+        Ok(false)
+    }
+
+    /// Writes the commit `commit` of an edit of the person ([`Self::write`]), unless the person
+    /// is a commenter and the room would refuse it.
+    fn write_own(&mut self, commit: &Commit, mode: HistoryMode) -> Result<(), CollabError> {
+        if !self.commenting {
+            return self.write(commit, mode);
+        }
+        self.ready_gate()?;
+        let bridge = self.bridge.clone();
+        self.write(commit, mode)?;
+        if self.passes_gate()? {
+            return Ok(());
+        }
+        self.bridge = bridge;
+        Err(CollabError::Engine(EditRefusal::NotAllowed))
+    }
+
     /// Undoes or redoes this copy's last step through `step`, skipping steps that changed
     /// nothing, and makes the source hold the change. The step changes the shared document
     /// first, so that each of its errors leaves the source behind it.
@@ -441,6 +494,7 @@ impl<H: SourceHost> CollabHost<H> {
         left: fn(&UndoManager) -> bool,
     ) -> Result<Option<Commit>, CollabError> {
         self.undo.group_end();
+        self.ready_gate()?;
         for _ in 0..SKIPPED_STEPS {
             if !left(&self.undo) {
                 return Ok(None);
@@ -450,6 +504,10 @@ impl<H: SourceHost> CollabHost<H> {
                 .map_err(CollabError::from)
                 .and_then(|stepped| self.doc.settle_undo(&before).map(|()| stepped));
             if self.followed(stepped)? {
+                let passed = self.passes_gate();
+                if !self.followed(passed)? {
+                    return Err(CollabError::Engine(EditRefusal::NotAllowed));
+                }
                 let deltas = self.doc.take_deltas();
                 let taken = self.follow(&deltas);
                 return self.followed(taken);
@@ -476,16 +534,24 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         selection: Option<EditRange>,
         mode: HistoryMode,
     ) -> Result<Commit, CollabError> {
+        let plain: Option<Vec<Edit>> = self
+            .commenting
+            .then(|| edits.iter().map(plain_split).collect());
+        let edits = plain.as_deref().unwrap_or(edits);
         let commit = self.own_edit(|host| host.apply(edits, selection, HistoryMode::New))?;
         self.composing = false;
-        let Err(error) = self.write(&commit, mode) else {
+        let Err(error) = self.write_own(&commit, mode) else {
             return Ok(commit);
         };
         // The source takes the edit back. The shared document took nothing of a change that it
-        // does not hold, and after any other error it may hold a part of the edit.
+        // does not hold or that a commenter may not make, and after any other error it may hold
+        // a part of the edit.
         if let Err(failure) = self.host.undo() {
             self.keep_failure(CollabError::Engine(failure.into()));
-        } else if error != CollabError::NotShared {
+        } else if !matches!(
+            error,
+            CollabError::NotShared | CollabError::Engine(EditRefusal::NotAllowed)
+        ) {
             self.keep_failure(error.clone());
         }
         Err(error)
@@ -541,6 +607,13 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
             && self.comment_attribution(&comment.id).as_ref() == Some(&self.attribution)
     }
 
+    /// Checks each edit, undo and redo of a commenter as the room does, and refuses what the
+    /// room would refuse with [`EditRefusal::NotAllowed`].
+    fn set_commenting(&mut self, on: bool) {
+        self.commenting = on;
+        self.gate = None;
+    }
+
     /// Records the switch: the source host tracks only while an edit of the person runs, so
     /// that the edits of other copies come in as they are.
     fn set_own_tracking(&mut self, on: bool) {
@@ -561,6 +634,26 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
 
     fn can_redo(&self) -> bool {
         self.undo.can_redo()
+    }
+}
+
+/// The history of this copy's own steps in `doc`.
+fn history_of(doc: &CollabDoc) -> UndoManager {
+    let mut undo = UndoManager::new(doc.loro());
+    undo.set_merge_interval(0);
+    undo.add_exclude_origin_prefix(FORM_ORIGIN);
+    undo
+}
+
+/// The edit `edit` of a commenter: a split of a paragraph gives the new paragraph no other style
+/// than the split one has, since the style is no suggestion that a rejection takes back.
+fn plain_split(edit: &Edit) -> Edit {
+    match edit {
+        Edit::SplitParagraph { at } => Edit::ReplaceParagraphs {
+            range: EditRange::caret(*at),
+            paragraphs: vec![String::new(), String::new()],
+        },
+        edit => edit.clone(),
     }
 }
 

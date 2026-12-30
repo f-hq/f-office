@@ -22,6 +22,7 @@ use loro::{
 use crate::CollabError;
 use crate::attributions::{Claims, Past, take_strays};
 use crate::bridge::{Bridge, ENGINE_ORIGIN};
+use crate::commenter::is_commenter_update;
 use crate::comments::Comments;
 use crate::delta::{CollabDelta, deltas_of};
 use crate::stamp::{Attribution, Pen};
@@ -46,7 +47,7 @@ const SCHEMA_KEY: &str = "schema";
 /// The key of the bytes of the first version.
 const BASE_KEY: &str = "base";
 /// The actor of the operations of a document's first version.
-const BASE_ACTOR: u64 = 0;
+pub(crate) const BASE_ACTOR: u64 = 0;
 /// The origin of the commits of an agent's edits.
 const AGENT_ORIGIN: &str = "f-office/agent";
 
@@ -370,12 +371,7 @@ impl CollabDoc {
     ///
     /// Returns [`CollabError::Malformed`] for bytes that are no update.
     pub fn update_attributions(&mut self, update: &[u8]) -> Result<Option<String>, CollabError> {
-        // The claims are read on a copy, and one that a failure left half done is dropped.
-        let mut claims = match self.claims.take() {
-            Some(claims) => claims,
-            None => Claims::of(&self.doc)?,
-        };
-        claims.follow(&self.doc)?;
+        let mut claims = self.take_claims()?;
         let Some(found) = claims.read(&self.doc, update)? else {
             return Ok(None);
         };
@@ -383,6 +379,55 @@ impl CollabDoc {
         serde_json::to_string(&found)
             .map(Some)
             .map_err(|error| CollabError::Crdt(error.to_string()))
+    }
+
+    /// The reader of an update on a copy of this document, which holds what this document
+    /// holds. The caller gives it back: one that a failure left half done is dropped.
+    fn take_claims(&mut self) -> Result<Claims, CollabError> {
+        let mut claims = match self.claims.take() {
+            Some(claims) => claims,
+            None => Claims::of(&self.doc)?,
+        };
+        claims.follow(&self.doc)?;
+        Ok(claims)
+    }
+
+    /// Whether the update `update` is one that the commenter `actor` may send (**Commenter
+    /// update**): their own suggestions to insert and to delete text, their own comments and
+    /// replies, a thread that they resolve or reopen, and what they take back of their own.
+    /// Everything else is `false`: a change of the text, its look or its tables that is no
+    /// suggestion, an acceptance, also of their own suggestion, a change of what another person
+    /// or a file suggested or wrote, and a name that is not `actor`'s. A guest, who has no
+    /// account ([`Attribution::unverified`]), suggests and comments too, and takes back what a
+    /// guest made, since nothing tells one guest from another. An update that this document holds already is `true`. This document stays
+    /// as it is. `None` when the update needs operations that this document lacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] for bytes that are no update.
+    pub fn check_commenter_update(
+        &mut self,
+        update: &[u8],
+        actor: &Attribution,
+    ) -> Result<Option<bool>, CollabError> {
+        let claims = self.take_claims()?;
+        let found =
+            is_commenter_update(&self.doc, (claims.copy(), claims.imported()), update, actor)?;
+        if found.is_some() {
+            self.claims = Some(claims);
+        }
+        Ok(found)
+    }
+
+    /// Makes this copy hold what `earlier` holds, a copy of one of its versions, and drops the
+    /// operations after it, which no other copy may have taken. The actor and its IDs stay.
+    pub(crate) fn go_back_to(&mut self, earlier: &Self) -> Result<(), CollabError> {
+        let mut back = Self::load(&earlier.export_snapshot()?)?;
+        back.set_actor(self.actor())?;
+        back.next_id = self.next_id;
+        back.handed = self.handed.clone();
+        *self = back;
+        Ok(())
     }
 
     /// The actor of this copy's operations.
@@ -560,6 +605,21 @@ fn open_in(docx: &[u8], mode: MarkupMode) -> Result<SourceDocument, CollabError>
     PreparedDocument::open(docx, &options)
         .and_then(|prepared| prepared.source_document())
         .map_err(|error| CollabError::File(error.to_string()))
+}
+
+/// Whether the own values of the document `after` differ from those of `before` as a rise from
+/// the first form makes them differ, or not at all.
+pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
+    let [old, new] = [before, after].map(|doc| doc.get_map(META).get_deep_value());
+    let (LoroValue::Map(old), LoroValue::Map(new)) = (old, new) else {
+        return false;
+    };
+    let mut raised = (*old).clone();
+    if raised.get(SCHEMA_KEY) == Some(&LoroValue::I64(FIRST_SCHEMA)) {
+        raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(SCHEMA));
+        raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
+    }
+    *new == *old || *new == raised
 }
 
 /// Whether the shared document `doc` or the file of `source` holds comments.

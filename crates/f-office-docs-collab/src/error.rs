@@ -15,7 +15,8 @@ pub enum CollabError {
     Engine(EditRefusal),
     /// The file could not be read or written, with the reader's or the writer's message.
     File(String),
-    /// The bytes are no update, snapshot, version or position of a shared document.
+    /// The bytes are no update, snapshot, version or position of a shared document, or the text
+    /// is no attribution.
     Malformed,
     /// The shared document holds a form that this version does not read.
     Schema(i64),

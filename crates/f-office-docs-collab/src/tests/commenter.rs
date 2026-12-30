@@ -1,0 +1,988 @@
+//! Tests of the check of a commenter's updates: what a commenter's editor sends passes, what an
+//! editor's copy or a forged operation makes of the text, its look, its tables and the
+//! suggestions and the comments of others does not, and the editor of a commenter refuses what
+//! the room would refuse.
+
+use f_office_docs::editor::EditRefusal;
+use loro::{ContainerTrait as _, LoroDoc, LoroValue};
+use proptest::prelude::*;
+
+use super::random::{Seeded, random_edit, review_edit};
+use super::review::{ADA, BO, DATE, commenting, replacing, reviewed, sign_in, suggest};
+use super::*;
+use crate::content::{MARK_KEY, PARAGRAPH_ID};
+use crate::stamp::{INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, revision_value};
+use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, TABLES, configure};
+
+/// A room of the editor Ada (0) and the commenter Bo (1), with the room's own copy.
+struct Shared {
+    room: Room,
+    server: CollabDoc,
+    /// Whom the commenter's updates name.
+    commenter: Attribution,
+}
+
+impl Shared {
+    fn of(docx: &[u8]) -> Self {
+        let mut room = Room::new(docx, &[1, 2]);
+        sign_in(room.client(0), "Ada", Some(ADA));
+        sign_in(room.client(1), "Bo", Some(BO));
+        SourceHost::set_commenting(room.client(1), true);
+        let server = super::review::server(&room);
+        Self {
+            room,
+            server,
+            commenter: bo(),
+        }
+    }
+
+    fn new(paragraphs: &[&str]) -> Self {
+        Self::of(&document(paragraphs, Some((1, 2))))
+    }
+
+    /// Takes the update of copy `from` into the room and the other copy, and gives whether it
+    /// passes as one of the commenter; none when the copy made none.
+    fn send(&mut self, from: usize) -> Option<bool> {
+        let update = self.room.take(from).pop()?;
+        let verdict = self
+            .server
+            .check_commenter_update(&update, &self.commenter)
+            .unwrap();
+        self.server.apply_update(&update).unwrap();
+        self.room.deliver(1 - from, &[update]);
+        verdict
+    }
+
+    /// Runs `edit` on the commenter's copy, tracked, and checks that the room takes it.
+    fn passes(&mut self, edit: impl std::borrow::Borrow<Edit>) {
+        let edit = edit.borrow();
+        let said = format!("{edit:?}");
+        attempt(self.room.client(1), edit).expect(&said);
+        assert_eq!(self.send(1), Some(true), "{said}");
+    }
+
+    /// Takes four steps `step` of the commenter's history, each of which passes.
+    fn walks(&mut self, step: fn(&mut Client) -> Result<Option<Commit>, CollabError>) {
+        for _ in 0..4 {
+            assert!(step(self.room.client(1)).unwrap().is_some());
+            assert_eq!(self.send(1), Some(true));
+        }
+    }
+
+    /// Checks that the commenter's editor refuses `edit` and holds what it held, and that the
+    /// room refuses the edit from an editor that does not.
+    fn refused(&mut self, edit: impl Fn(&Client) -> Edit) {
+        let before = dump(self.room.clients[1].source());
+        let own = edit(&self.room.clients[1]);
+        assert_eq!(attempt(self.room.client(1), &own), Err(refusal()));
+        assert_eq!(dump(self.room.clients[1].source()), before);
+        assert_eq!(self.room.take(1), Vec::<Vec<u8>>::new());
+        let snapshot = self.server.export_snapshot().unwrap();
+        let mut other = join(&snapshot, 9);
+        let name = self.room.clients[1].source().revision_author().unwrap();
+        sign_in(&mut other, name, self.commenter.user_id.as_deref());
+        let edit = edit(&other);
+        attempt(&mut other, &edit).unwrap();
+        let update = other.take_update().unwrap().unwrap();
+        assert_eq!(self.verdict(&update), Some(false), "{edit:?}");
+    }
+
+    fn verdict(&mut self, update: &[u8]) -> Option<bool> {
+        let before = self.server.export_version();
+        let verdict = self
+            .server
+            .check_commenter_update(update, &self.commenter)
+            .unwrap();
+        assert_eq!(self.server.export_version(), before);
+        verdict
+    }
+
+    /// What the room says of the operations that `forge` writes into a copy of its document.
+    fn forged(&mut self, forge: impl FnOnce(&LoroDoc)) -> Option<bool> {
+        let doc = LoroDoc::new();
+        configure(&doc);
+        doc.import(&self.server.export_snapshot().unwrap()).unwrap();
+        doc.set_peer_id(77).unwrap();
+        let from = doc.oplog_vv();
+        forge(&doc);
+        doc.commit();
+        let update = doc.export(loro::ExportMode::updates(&from)).unwrap();
+        self.verdict(&update)
+    }
+}
+
+fn bo() -> Attribution {
+    Attribution::user(BO)
+}
+
+fn refusal() -> CollabError {
+    CollabError::Engine(EditRefusal::NotAllowed)
+}
+
+/// Runs `edit` on `client` in Suggesting mode.
+fn attempt(client: &mut Client, edit: &Edit) -> Result<Commit, CollabError> {
+    SourceHost::set_own_tracking(client, true);
+    let done = SourceHost::apply(client, std::slice::from_ref(edit), None, HistoryMode::New);
+    SourceHost::set_own_tracking(client, false);
+    done
+}
+
+/// The value of a tracked change by `name` of the attribution `by`.
+fn stamp(name: &str, by: &Attribution, xml: Option<&str>) -> String {
+    let stamp = Stamp {
+        author_name: name.to_owned(),
+        date: DATE.to_owned(),
+        ..Stamp::default()
+    };
+    revision_value(&stamp.by(by), xml)
+}
+
+/// Everything of the first paragraph of `client`.
+fn whole(client: &Client) -> EditRange {
+    let length = texts(client.source())[0].chars().count();
+    range(client, (0, 0), (0, length))
+}
+
+#[test]
+fn what_a_commenter_suggests_and_takes_back_passes() {
+    let mut shared = Shared::new(&["one two", "", "aa", "three"]);
+    let two = replacing(&shared.room.clients[1], (4, 7), "2");
+    shared.passes(two);
+    // Letters beside equal ones, on either side.
+    for (at, text) in [(0, "a"), (1, "a"), (4, "a")] {
+        let range = range(&shared.room.clients[1], (2, at), (2, at));
+        let text = text.to_owned();
+        shared.passes(Edit::ReplaceText { range, text });
+    }
+    let last = range(&shared.room.clients[1], (2, 0), (2, 1));
+    shared.passes(Edit::ReplaceText {
+        range: last,
+        text: String::new(),
+    });
+    // Paragraphs, also at the end of one and beside an empty one.
+    for place in [(1, 0), (0, 3), (3, 5)] {
+        let at = range(&shared.room.clients[1], place, place).start;
+        shared.passes(Edit::SplitParagraph { at });
+    }
+    let paragraphs = body_paragraphs(shared.room.clients[1].source());
+    shared.passes(Edit::MergeParagraphs {
+        first: paragraphs[0],
+        second: paragraphs[1],
+    });
+    // Undo and redo of each step, then the withdrawal of everything.
+    shared.walks(SourceHost::undo);
+    shared.walks(SourceHost::redo);
+    shared.passes(Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    });
+    assert_eq!(
+        texts(shared.room.clients[0].source()),
+        ["one two", "", "aa", "three", ""]
+    );
+    shared.room.check();
+}
+
+#[test]
+fn a_commenter_suggests_in_a_table_cell_and_types_a_tab_and_a_line_break() {
+    let mut shared = Shared::new(&["one"]);
+    let source = shared.room.clients[1].source();
+    let table = source.table_elements(tables(source)[0]).unwrap();
+    let paragraph = cell_paragraphs(source, table.rows[0].cells[0].cell)[0];
+    for text in ["x", "\t", "\n"] {
+        let at = typing(shared.room.clients[1].source(), paragraph, 1);
+        shared.passes(Edit::ReplaceText {
+            range: EditRange::caret(at),
+            text: text.to_owned(),
+        });
+    }
+    shared.room.check();
+}
+
+#[test]
+fn the_comments_of_a_commenter_pass_and_anyone_resolves() {
+    let mut shared = Shared::new(&["one two"]);
+    let theirs = commenting(&shared.room.clients[0], (0, 3), "Ada's");
+    edit(shared.room.client(0), theirs);
+    shared.send(0);
+    let own = commenting(&shared.room.clients[1], (4, 7), "Bo's");
+    shared.passes(own);
+    let id = |shared: &Shared, text: &str| {
+        let threads = shared.room.clients[1].source().comment_threads();
+        let mut comments = threads
+            .iter()
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies));
+        comments
+            .find(|comment| comment.text == text)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (ada, mine) = (id(&shared, "Ada's"), id(&shared, "Bo's"));
+    for comment in [&ada, &mine] {
+        shared.passes(Edit::ReplyToComment {
+            comment: comment.clone(),
+            text: format!("reply {comment}"),
+            date: None,
+        });
+        for resolved in [true, false] {
+            shared.passes(Edit::ResolveComment {
+                comment: comment.clone(),
+                resolved,
+            });
+        }
+    }
+    shared.refused(|client| Edit::DeleteComment {
+        comment: id_of(client, "Ada's"),
+    });
+    let reply = id(&shared, &format!("reply {ada}"));
+    shared.passes(Edit::DeleteComment { comment: reply });
+    shared.passes(Edit::DeleteComment { comment: mine });
+    // A comment that another person answered stays.
+    let own = commenting(&shared.room.clients[1], (4, 7), "again");
+    shared.passes(own);
+    let answered = Edit::ReplyToComment {
+        comment: id_of(&shared.room.clients[0], "again"),
+        text: "Ada's answer".to_owned(),
+        date: None,
+    };
+    edit(shared.room.client(0), answered);
+    shared.send(0);
+    shared.refused(|client| Edit::DeleteComment {
+        comment: id_of(client, "again"),
+    });
+    shared.room.check();
+}
+
+/// The ID in `client` of the first comment of a thread with the text `text`.
+fn id_of(client: &Client, text: &str) -> String {
+    let threads = client.source().comment_threads();
+    let thread = threads.iter().find(|thread| thread.comment.text == text);
+    thread.unwrap().comment.id.clone()
+}
+
+#[test]
+fn a_direct_edit_a_format_and_a_change_of_a_table_do_not_pass() {
+    let mut shared = Shared::new(&["one two", "three"]);
+    let client = &shared.room.clients[1];
+    let paragraphs = body_paragraphs(client.source());
+    let table = client.source().table_elements(tables(client.source())[0]);
+    let cell = table.unwrap().rows[0].cells[0].cell;
+    let direct = [
+        replacing(client, (3, 3), "x"),
+        replacing(client, (0, 3), ""),
+        Edit::SplitParagraph {
+            at: range(client, (0, 3), (0, 3)).start,
+        },
+        Edit::MergeParagraphs {
+            first: paragraphs[0],
+            second: paragraphs[1],
+        },
+        Edit::SetRunProperties {
+            range: whole(client),
+            properties: vec![RunProperty::Bold(Some(true))],
+        },
+        Edit::SetParagraphProperties {
+            range: whole(client),
+            properties: vec![f_office::transaction::ParagraphProperty::SpaceAfter(Some(
+                240,
+            ))],
+        },
+        Edit::InsertRows {
+            cell,
+            below: true,
+            count: 1,
+        },
+        Edit::InsertColumns {
+            cell,
+            right: true,
+            count: 1,
+        },
+    ];
+    for change in direct {
+        let snapshot = shared.server.export_snapshot().unwrap();
+        let mut other = join(&snapshot, 9);
+        sign_in(&mut other, "Bo", Some(BO));
+        edit(&mut other, change.clone());
+        let update = other.take_update().unwrap().unwrap();
+        assert_eq!(shared.verdict(&update), Some(false), "{change:?}");
+        // The commenter's own copy refuses it too, were its editor to send it untracked.
+        let client = shared.room.client(1);
+        let done = SourceHost::apply(client, &[change], None, HistoryMode::New);
+        assert_eq!(done.unwrap_err(), refusal());
+    }
+    shared.room.check();
+}
+
+#[test]
+fn an_acceptance_and_a_rejection_of_what_others_suggested_do_not_pass() {
+    let mut shared = Shared::of(&reviewed());
+    let theirs = Edit::ReplaceText {
+        range: range(&shared.room.clients[0], (1, 0), (1, 2)),
+        text: "Ada".to_owned(),
+    };
+    suggest(shared.room.client(0), theirs);
+    shared.send(0);
+    let own = Edit::ReplaceText {
+        range: range(&shared.room.clients[1], (1, 6), (1, 7)),
+        text: "Bo".to_owned(),
+    };
+    shared.passes(own);
+    for author in ["Word User", "Ada"] {
+        for accept in [true, false] {
+            shared.refused(|_| Edit::ReviewAll {
+                author: Some(author.to_owned()),
+                accept,
+            });
+        }
+    }
+    shared.refused(|_| Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: true,
+    });
+    shared.passes(Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    });
+}
+
+#[test]
+fn a_person_of_the_same_name_is_another_one() {
+    let mut shared = Shared::new(&["one"]);
+    sign_in(shared.room.client(0), "Bo", Some(ADA));
+    let theirs = replacing(&shared.room.clients[0], (3, 3), " two");
+    suggest(shared.room.client(0), theirs);
+    shared.send(0);
+    // Text typed within it is the commenter's own.
+    let within = replacing(&shared.room.clients[1], (5, 5), "x");
+    shared.passes(within);
+    // The edit engine takes the text away as the writer's own, which the name says it is.
+    shared.refused(|client| replacing(client, (4, 5), ""));
+}
+
+#[test]
+fn an_undo_of_what_another_person_accepted_is_refused() {
+    let mut shared = Shared::new(&["one"]);
+    let two = replacing(&shared.room.clients[1], (3, 3), " two");
+    shared.passes(two);
+    let accept = Edit::AcceptRevisions {
+        range: whole(&shared.room.clients[0]),
+    };
+    edit(shared.room.client(0), accept);
+    shared.send(0);
+    assert_eq!(SourceHost::undo(shared.room.client(1)), Err(refusal()));
+    assert_eq!(shared.room.clients[1].failure(), None);
+    assert_eq!(shared.send(1), None);
+    // The copy goes on, with its own actor.
+    let three = replacing(&shared.room.clients[1], (0, 0), "x");
+    shared.passes(three);
+    assert!(SourceHost::undo(shared.room.client(1)).unwrap().is_some());
+    assert_eq!(shared.send(1), Some(true));
+    shared.room.check();
+}
+
+/// A room whose file has changes and a comment of a Word user, with a suggestion and a comment
+/// of Ada's, and a guest as the commenter.
+fn with_a_guest() -> Shared {
+    let mut shared = Shared::of(&reviewed());
+    let theirs = replacing(&shared.room.clients[0], (6, 6), "Ada");
+    suggest(shared.room.client(0), theirs);
+    let theirs = commenting(&shared.room.clients[0], (6, 8), "Ada's");
+    edit(shared.room.client(0), theirs);
+    shared.send(0);
+    shared.commenter = Attribution::unverified();
+    sign_in(shared.room.client(1), "Guest", None);
+    shared
+}
+
+/// The review of every change of `author`.
+fn review_of(author: &str, accept: bool) -> Edit {
+    Edit::ReviewAll {
+        author: Some(author.to_owned()),
+        accept,
+    }
+}
+
+#[test]
+fn a_split_that_another_person_formatted_goes_by_its_rejection_alone() {
+    let mut shared = Shared::new(&["one two"]);
+    let at = range(&shared.room.clients[1], (0, 3), (0, 3)).start;
+    shared.passes(Edit::SplitParagraph { at });
+    let client = &shared.room.clients[1];
+    assert!(client.made_changes(&client.source().tracked_changes()));
+    let second = range(&shared.room.clients[0], (1, 0), (1, 4));
+    let space = f_office::transaction::ParagraphProperty::SpaceAfter(Some(240));
+    let format = Edit::SetParagraphProperties {
+        range: second,
+        properties: vec![space],
+    };
+    edit(shared.room.client(0), format);
+    shared.send(0);
+    shared.refused(|client| {
+        let paragraphs = body_paragraphs(client.source());
+        Edit::MergeParagraphs {
+            first: paragraphs[0],
+            second: paragraphs[1],
+        }
+    });
+    let split = shared.room.clients[1].source().tracked_changes()[0].shown;
+    shared.passes(Edit::RejectRevisions { range: split });
+    assert_eq!(texts(shared.room.clients[0].source())[0], "one two");
+    shared.room.check();
+}
+
+#[test]
+fn a_guest_suggests_and_comments_and_takes_it_back() {
+    let mut shared = with_a_guest();
+    let at = |shared: &Shared, from, to| range(&shared.room.clients[1], (1, from), (1, to));
+    let range = at(&shared, 5, 5);
+    let text = " four".to_owned();
+    shared.passes(Edit::ReplaceText { range, text });
+    let (range, text) = (at(&shared, 0, 2), String::new());
+    shared.passes(Edit::ReplaceText { range, text });
+    let range = at(&shared, 0, 3);
+    let text = "Guest's".to_owned();
+    shared.passes(Edit::AddComment {
+        range,
+        text,
+        date: None,
+    });
+    for text in ["Guest's", "Ada's"] {
+        shared.passes(Edit::ReplyToComment {
+            comment: id_of(&shared.room.clients[1], text),
+            text: "An answer".to_owned(),
+            date: None,
+        });
+    }
+    shared.passes(Edit::DeleteComment {
+        comment: id_of(&shared.room.clients[1], "Guest's"),
+    });
+    shared.refused(|_| review_of("Guest", true));
+    // A person of an account takes nothing of a guest's back.
+    let mut other = join(&shared.server.export_snapshot().unwrap(), 9);
+    attempt(&mut other, &review_of("Guest", false)).unwrap();
+    let update = other.take_update().unwrap().unwrap();
+    let verdict = shared.server.check_commenter_update(&update, &bo());
+    assert_eq!(verdict, Ok(Some(false)));
+    shared.passes(review_of("Guest", false));
+    shared.room.check();
+}
+
+#[test]
+fn a_guest_changes_nothing_of_an_account_or_of_the_file() {
+    let mut shared = with_a_guest();
+    for text in ["Ada's", "Why three?"] {
+        shared.refused(|client| Edit::DeleteComment {
+            comment: id_of(client, text),
+        });
+    }
+    // Also under the name of the one who made it.
+    for (author, name) in [
+        ("Ada", "Guest"),
+        ("Ada", "Ada"),
+        ("Word User", "Guest"),
+        ("Word User", "Word User"),
+    ] {
+        sign_in(shared.room.client(1), name, None);
+        for accept in [true, false] {
+            shared.refused(|_| review_of(author, accept));
+        }
+    }
+    // Nor does a guest write what is no suggestion, or in the name of an account.
+    let direct = shared.forged(|doc| doc.get_text(BODY).insert(0, "x").unwrap());
+    let signed = shared.forged(|doc| {
+        let value = stamp("Ada", &Attribution::user(ADA), None);
+        doc.get_text(BODY).insert(0, "x").unwrap();
+        doc.get_text(BODY).mark(0..1, INSERTED, value).unwrap();
+    });
+    assert_eq!([direct, signed], [Some(false); 2]);
+    shared.room.check();
+}
+
+#[test]
+fn an_update_that_lacks_operations_waits_and_bytes_that_are_none_fail() {
+    let mut shared = Shared::new(&["one"]);
+    let first = replacing(&shared.room.clients[1], (3, 3), "x");
+    suggest(shared.room.client(1), first);
+    let first = shared.room.take(1).pop().unwrap();
+    let second = replacing(&shared.room.clients[1], (4, 4), "y");
+    suggest(shared.room.client(1), second);
+    let second = shared.room.take(1).pop().unwrap();
+    assert_eq!(shared.verdict(&second), None);
+    assert_eq!(shared.verdict(&first), Some(true));
+    // The names in the update are read too.
+    let ada = Attribution::user(ADA);
+    let other = shared.server.check_commenter_update(&first, &ada);
+    assert_eq!(other, Ok(Some(false)));
+    shared.server.apply_update(&first).unwrap();
+    assert_eq!(shared.verdict(&second), Some(true));
+    shared.server.apply_update(&second).unwrap();
+    assert_eq!(shared.verdict(&second), Some(true), "one that it holds");
+    assert_eq!(
+        shared.server.check_commenter_update(b"nothing", &bo()),
+        Err(CollabError::Malformed)
+    );
+}
+
+#[test]
+fn operations_that_the_document_holds_already_pass_whoever_made_them() {
+    let mut shared = Shared::new(&["one two"]);
+    let start = shared.server.export_state_vector();
+    // A direct edit, and a suggestion of Ada's with its acceptance.
+    let theirs = replacing(&shared.room.clients[0], (0, 3), "ONE");
+    edit(shared.room.client(0), theirs);
+    let theirs = replacing(&shared.room.clients[0], (4, 7), "TWO");
+    suggest(shared.room.client(0), theirs);
+    let accept = Edit::AcceptRevisions {
+        range: whole(&shared.room.clients[0]),
+    };
+    edit(shared.room.client(0), accept);
+    let direct = shared.room.take(0).pop().unwrap();
+    assert_eq!(shared.verdict(&direct), Some(false));
+    shared.server.apply_update(&direct).unwrap();
+    shared.room.deliver(1, std::slice::from_ref(&direct));
+    assert_eq!(shared.verdict(&direct), Some(true), "sent again");
+    // One update of what the room holds and of a new suggestion passes, and one of what it
+    // holds and of a new direct edit does not.
+    let own = replacing(&shared.room.clients[1], (0, 0), "Bo");
+    suggest(shared.room.client(1), own);
+    let both = shared.room.clients[1].doc();
+    let both = both.export_updates_since(&start).unwrap();
+    assert_eq!(shared.verdict(&both), Some(true));
+    let more = replacing(&shared.room.clients[0], (0, 0), "x");
+    edit(shared.room.client(0), more);
+    let more = shared.room.clients[0].doc();
+    let more = more.export_updates_since(&start).unwrap();
+    assert_eq!(shared.verdict(&more), Some(false));
+}
+
+#[test]
+fn a_comment_raises_a_document_of_the_first_form() {
+    let state = include_bytes!("data/form-1-plain.bin");
+    let mut server = CollabDoc::load(state).unwrap();
+    let mut client = join(state, 5);
+    sign_in(&mut client, "Bo", Some(BO));
+    SourceHost::set_commenting(&mut client, true);
+    let own = commenting(&client, (0, 1), "?");
+    edit(&mut client, own);
+    let update = client.take_update().unwrap().unwrap();
+    assert_eq!(
+        server.check_commenter_update(&update, &bo()),
+        Ok(Some(true))
+    );
+}
+
+/// The ID of the first paragraph of the body of `doc`.
+fn first_id(doc: &LoroDoc) -> String {
+    doc.get_text(BODY)
+        .to_delta()
+        .into_iter()
+        .find_map(|item| match item {
+            loro::TextDelta::Insert { attributes, .. } => {
+                crate::store::string_of(attributes?.get(PARAGRAPH_ID))
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn forged_operations_on_the_text_do_not_pass() {
+    let mut shared = Shared::new(&["one two"]);
+    let own = replacing(&shared.room.clients[1], (0, 0), "Bo");
+    shared.passes(own);
+    let (mine, ada) = (
+        stamp("Bo", &bo(), None),
+        stamp("Ada", &Attribution::user(ADA), None),
+    );
+    let ends = "\u{2029}";
+    let text = |doc: &LoroDoc| doc.get_text(BODY);
+    let forged = [
+        // Text that is a suggestion with a name that is not the sender's, or with none.
+        shared.forged(|doc| text(doc).insert(4, "x").unwrap()),
+        shared.forged(|doc| {
+            text(doc).insert(4, "x").unwrap();
+            text(doc).mark(4..5, INSERTED, ada.as_str()).unwrap();
+        }),
+        shared.forged(|doc| {
+            text(doc).insert(4, "x").unwrap();
+            text(doc).mark(4..5, INSERTED, "no stamp").unwrap();
+        }),
+        // Text that stands, made the sender's own to take away, or taken away.
+        shared.forged(|doc| text(doc).mark(3..5, INSERTED, mine.as_str()).unwrap()),
+        shared.forged(|doc| text(doc).delete(3, 1).unwrap()),
+        // The same text again in place of the one that others see.
+        shared.forged(|doc| {
+            text(doc).delete(3, 1).unwrap();
+            text(doc).insert(3, "n").unwrap();
+        }),
+        // The own suggestion made text that stands.
+        shared.forged(|doc| text(doc).unmark(0..2, INSERTED).unwrap()),
+        // A look on text that stands, and one of markup that does not read.
+        shared.forged(|doc| text(doc).mark(3..5, "w:b", "<w:b/>").unwrap()),
+        shared.forged(|doc| {
+            text(doc).insert(4, "x").unwrap();
+            text(doc).mark(4..5, INSERTED, mine.as_str()).unwrap();
+            text(doc).mark(4..5, "w:b", "<w:b").unwrap();
+        }),
+        // A character that no file holds, and a paragraph's end without its properties.
+        shared.forged(|doc| {
+            text(doc).insert(4, "\u{1}").unwrap();
+            text(doc).mark(4..5, INSERTED, mine.as_str()).unwrap();
+        }),
+        shared.forged(|doc| {
+            text(doc).insert(4, ends).unwrap();
+            text(doc).mark(4..5, INSERTED, mine.as_str()).unwrap();
+            text(doc).mark(4..5, PARAGRAPH_ID, "new").unwrap();
+        }),
+        // Another person's deletion under the sender's own text.
+        shared.forged(|doc| text(doc).mark(0..1, "del", ada.as_str()).unwrap()),
+    ];
+    for (index, verdict) in forged.into_iter().enumerate() {
+        assert_eq!(verdict, Some(false), "forged {index}");
+    }
+    // What the forged ones differ from passes.
+    let honest = shared.forged(|doc| {
+        text(doc).insert(4, "x").unwrap();
+        text(doc).mark(4..5, INSERTED, mine.as_str()).unwrap();
+        text(doc).mark(6..7, "del", mine.as_str()).unwrap();
+    });
+    assert_eq!(honest, Some(true));
+}
+
+#[test]
+fn forged_operations_on_the_properties_and_the_tables_do_not_pass() {
+    let mut shared = Shared::new(&["one", "two"]);
+    let inserted = stamp("Bo", &bo(), Some("<w:ins/>"));
+    let deleted = stamp("Bo", &bo(), Some("<w:del/>"));
+    let properties = |doc: &LoroDoc, id: &str| {
+        let paragraphs = doc.get_map(BODY_PARAGRAPHS);
+        paragraphs.ensure_mergeable_map(id).unwrap()
+    };
+    let new_paragraph = |doc: &LoroDoc, more: &[(&str, &str)]| {
+        let text = doc.get_text(BODY);
+        text.insert(1, "\u{2029}").unwrap();
+        text.mark(1..2, PARAGRAPH_ID, "4d.0").unwrap();
+        let map = properties(doc, "4d.0");
+        map.insert(MARK_INSERTED, inserted.as_str()).unwrap();
+        for (key, value) in more {
+            map.insert(key, *value).unwrap();
+        }
+    };
+    let set = |doc: &LoroDoc, key: &str, value: &str| {
+        properties(doc, &first_id(doc)).insert(key, value).unwrap();
+    };
+    let forged = [
+        shared.forged(|doc| set(doc, "p:w:jc", "<w:jc w:val=\"center\"/>")),
+        shared.forged(|doc| set(doc, &format!("{MARK_KEY}w:b"), "<w:b/>")),
+        shared.forged(|doc| set(doc, MARK_INSERTED, &inserted)),
+        shared.forged(|doc| set(doc, MARK_DELETED, "<w:del/>")),
+        shared.forged(|doc| new_paragraph(doc, &[("p:w:sectPr", "<w:sectPr/>")])),
+        shared.forged(|doc| new_paragraph(doc, &[("p:w:jc", "<w:jc")])),
+        shared.forged(|doc| {
+            let tables = doc.get_map(TABLES);
+            let id = tables.keys().next().unwrap().to_string();
+            tables.delete(&id).unwrap();
+        }),
+        shared.forged(|doc| {
+            doc.get_map(META).insert("schema", 3).unwrap();
+        }),
+        shared.forged(|doc| {
+            doc.get_map(META).insert("raised", true).unwrap();
+        }),
+        shared.forged(|doc| {
+            doc.get_map("something").insert("key", 1).unwrap();
+        }),
+        shared.forged(|doc| doc.get_list("list").push(1).unwrap()),
+        shared.forged(|doc| {
+            let body = doc.get_text(BODY);
+            let at = body.to_string().chars().position(|ch| ch == '\u{E000}');
+            body.delete(at.unwrap(), 1).unwrap();
+        }),
+    ];
+    for (index, verdict) in forged.into_iter().enumerate() {
+        assert_eq!(verdict, Some(false), "forged {index}");
+    }
+    assert_eq!(shared.forged(|doc| new_paragraph(doc, &[])), Some(true));
+    let marked = shared.forged(|doc| set(doc, MARK_DELETED, &deleted));
+    assert_eq!(marked, Some(true));
+}
+
+#[test]
+fn forged_comments_do_not_pass() {
+    let mut shared = Shared::new(&["one two"]);
+    let theirs = commenting(&shared.room.clients[0], (0, 3), "Ada's");
+    edit(shared.room.client(0), theirs);
+    shared.send(0);
+    let own = commenting(&shared.room.clients[1], (4, 7), "Bo's");
+    shared.passes(own);
+    let map = shared.server.loro().get_map(COMMENTS);
+    let values = crate::store::string_values(&map);
+    let key = |text: &str| {
+        let found = values.iter().find(|(_, value)| value.contains(text));
+        found
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .unwrap()
+    };
+    let ((ada, ada_value), (mine, my_value)) = (key("Ada's"), key("Bo's"));
+    let range = map.get(&format!("{mine}\u{1f}range")).unwrap();
+    let range = range.as_value().unwrap().clone();
+    let put = |doc: &LoroDoc, key: &str, value: LoroValue| {
+        doc.get_map(COMMENTS).insert(key, value).unwrap();
+    };
+    let another = my_value.replace("Bo's", "more");
+    let forged = [
+        // Another person's comment, changed, taken away or moved.
+        shared.forged(|doc| put(doc, &ada, ada_value.replace("Ada's", "worse").into())),
+        shared.forged(|doc| put(doc, &ada, my_value.clone().into())),
+        shared.forged(|doc| doc.get_map(COMMENTS).delete(&ada).unwrap()),
+        shared.forged(|doc| put(doc, &format!("{ada}\u{1f}range"), range.clone())),
+        // A comment in another person's name, one of no form, one without a place, an answer to
+        // nothing, and a value beside a comment that is none.
+        shared.forged(|doc| {
+            put(doc, "new", ada_value.clone().into());
+            put(doc, "new\u{1f}range", range.clone());
+        }),
+        shared.forged(|doc| put(doc, "new", "text".into())),
+        shared.forged(|doc| put(doc, "new", another.clone().into())),
+        shared.forged(|doc| {
+            let reply = another.replace("\"parent\":null", "\"parent\":\"none\"");
+            put(doc, "new", reply.into());
+        }),
+        shared.forged(|doc| put(doc, &format!("{ada}\u{1f}more"), true.into())),
+        shared.forged(|doc| put(doc, "none\u{1f}resolved", true.into())),
+        shared.forged(|doc| put(doc, &format!("{ada}\u{1f}resolved"), "yes".into())),
+        // The own comment, taken away but for its place.
+        shared.forged(|doc| doc.get_map(COMMENTS).delete(&mine).unwrap()),
+    ];
+    for (index, verdict) in forged.into_iter().enumerate() {
+        assert_eq!(verdict, Some(false), "forged {index}");
+    }
+    let edited = shared.forged(|doc| put(doc, &mine, another.clone().into()));
+    assert_eq!(edited, Some(true));
+}
+
+#[test]
+fn operations_on_a_table_that_went_do_not_pass() {
+    let mut shared = Shared::new(&["one"]);
+    let cell_text = {
+        let doc = shared.server.loro();
+        let mut found = None;
+        doc.get_map(TABLES).for_each(|_, table| {
+            let table = table.into_container().unwrap().into_map().unwrap();
+            let cells = crate::store::map_at(&table, crate::table::CELLS).unwrap();
+            cells.for_each(|_, cell| {
+                let cell = cell.into_container().unwrap().into_map().unwrap();
+                found = Some(crate::store::text_at(&cell, "text").unwrap().id());
+            });
+        });
+        found.unwrap()
+    };
+    // Someone types into the cell without tracking while the table goes.
+    let other = LoroDoc::new();
+    configure(&other);
+    let state = shared.server.export_snapshot().unwrap();
+    other.import(&state).unwrap();
+    let from = other.oplog_vv();
+    let text = other.get_container(cell_text.clone()).unwrap();
+    text.into_text().unwrap().insert(0, "x").unwrap();
+    let update = other.export(loro::ExportMode::updates(&from)).unwrap();
+    assert_eq!(shared.verdict(&update), Some(false));
+    let gone = {
+        let doc = shared.server.loro();
+        let id = doc.get_map(TABLES).keys().next().unwrap().to_string();
+        doc.get_map(TABLES).delete(&id).unwrap();
+        doc.commit();
+        doc.get_path_to_container(&cell_text).is_none()
+    };
+    assert!(gone);
+    assert_eq!(shared.verdict(&update), Some(false));
+}
+
+/// The document of the room with every change of Bo's rejected, without its comments; none when
+/// the edit engine refuses that, as where the mark of the document's last paragraph is one.
+fn without_bo(server: &CollabDoc) -> Option<String> {
+    let mut source = open_source(&server.export_docx().unwrap()).unwrap();
+    let reject = Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    };
+    match source.apply(&[reject], None, HistoryMode::New) {
+        Ok(_) => {}
+        Err(refused) => {
+            assert!(matches!(
+                refused,
+                Refusal::NotEditable | Refusal::NoSuchParagraph
+            ));
+            return None;
+        }
+    }
+    let mut out = String::new();
+    dump_blocks(&source, &source.body_blocks(), 0, &mut out);
+    Some(out)
+}
+
+/// Whether `edit` stays within paragraphs of `source` that have the same properties: a join of
+/// others would take what one of them has, which is no suggestion.
+fn joins_equals(source: &SourceDocument, edit: &Edit) -> bool {
+    let (first, last) = match edit {
+        Edit::MergeParagraphs { first, second } => (*first, *second),
+        Edit::ReplaceText { range, .. } => (range.start.paragraph, range.end.paragraph),
+        _ => return true,
+    };
+    let look = |node| {
+        let mut held = paragraph_of(&source.paragraph_elements(node).unwrap(), false).properties;
+        held.retain(|key, _| !matches!(key.as_str(), MARK_INSERTED | MARK_DELETED));
+        held
+    };
+    look(first) == look(last)
+}
+
+/// Runs `edit` on `client`, or an undo (`back`) or a redo without one, and gives why the client
+/// refused it.
+fn run(client: &mut Client, edit: Option<&Edit>, back: bool, tracked: bool) -> Option<EditRefusal> {
+    SourceHost::set_own_tracking(client, tracked);
+    let done = match edit {
+        Some(edit) => {
+            let edits = std::slice::from_ref(edit);
+            SourceHost::apply(client, edits, None, HistoryMode::New).map(|_| ())
+        }
+        None if back => SourceHost::undo(client).map(|_| ()),
+        None => SourceHost::redo(client).map(|_| ()),
+    };
+    SourceHost::set_own_tracking(client, false);
+    match done {
+        Ok(()) => None,
+        Err(CollabError::Engine(refused)) => Some(refused),
+        Err(error) => panic!("the edit failed: {error:?}"),
+    }
+}
+
+/// The random edit of the kind `kind` of `source`, one of the text or of the review; none for an
+/// undo and a redo, and when `source` has no place for it.
+fn edit_of(kind: usize, seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+    match kind {
+        0..=1 => None,
+        2..=6 => random_edit(seeded, source),
+        _ => review_edit(seeded, source),
+    }
+}
+
+/// A random session of an editor and a commenter.
+struct Session {
+    shared: Shared,
+    /// The updates of the editor that the room holds and the commenter's copy does not yet.
+    late: Vec<Vec<u8>>,
+    /// The room's document with every change of the commenter rejected.
+    rejected: Option<String>,
+}
+
+impl Session {
+    fn new(guest: bool) -> Self {
+        let docx = document(&["first aa", "", "aab", "last"], Some((2, 2)));
+        let mut shared = Shared::of(&docx);
+        if guest {
+            shared.commenter = Attribution::unverified();
+            sign_in(shared.room.client(1), "Bo", None);
+        }
+        let rejected = without_bo(&shared.server);
+        Self {
+            shared,
+            late: Vec::new(),
+            rejected,
+        }
+    }
+
+    /// One step: what the commenter's editor lets through passes the room, unless an edit
+    /// crossed it on its way, and whatever passes leaves the document as it was once every
+    /// change of the commenter is rejected.
+    fn step(&mut self, seeded: &mut Seeded) {
+        let from = usize::from(seeded.chance(70));
+        let kind = seeded.below(10);
+        let client = self.shared.room.client(from);
+        let edit = edit_of(kind, seeded, client.source());
+        if edit.is_none() && kind > 1 {
+            return;
+        }
+        let tracked = from == 1 || seeded.chance(50);
+        let joins = edit
+            .as_ref()
+            .is_none_or(|edit| joins_equals(client.source(), edit));
+        let refused = run(client, edit.as_ref(), kind == 0, tracked);
+        // Every suggestion that the edit engine takes is one that the room takes.
+        let suggests = from == 1 && (2..=6).contains(&kind);
+        assert!(
+            !suggests || !joins || refused != Some(EditRefusal::NotAllowed),
+            "refused {edit:?}"
+        );
+        if let Some(update) = self.shared.room.take(from).pop() {
+            self.send(from, update, seeded.chance(70), edit.as_ref());
+        }
+    }
+
+    /// Sends the update `update` of copy `from`, which `edit` made, to the room, which gives an
+    /// editor's to the commenter's copy when `soon`.
+    fn send(&mut self, from: usize, update: Vec<u8>, soon: bool, edit: Option<&Edit>) {
+        let passed = self.shared.verdict(&update) == Some(true);
+        if from == 1 && !passed {
+            assert!(!self.late.is_empty(), "refused {edit:?}");
+            self.join_again();
+            return;
+        }
+        self.shared.server.apply_update(&update).unwrap();
+        if from == 1 {
+            self.shared.room.deliver(0, &[update]);
+            self.deliver();
+        } else {
+            self.late.push(update);
+            if soon {
+                self.deliver();
+            }
+        }
+        let rejected = without_bo(&self.shared.server);
+        if passed && let (Some(now), Some(before)) = (&rejected, &self.rejected) {
+            assert_eq!(now, before, "{edit:?}");
+        }
+        self.rejected = rejected;
+    }
+
+    /// Gives the commenter's copy what the editor sent.
+    fn deliver(&mut self) {
+        let late = std::mem::take(&mut self.late);
+        self.shared.room.deliver(1, &late);
+    }
+
+    /// Makes the commenter's copy, whose edit the room refused, one that joins again.
+    fn join_again(&mut self) {
+        self.late.clear();
+        let snapshot = self.shared.server.export_snapshot().unwrap();
+        let actor = self.shared.room.clients[1].doc().actor() + 1;
+        let mut client = join(&snapshot, actor);
+        let account = self.shared.commenter.user_id.clone();
+        sign_in(&mut client, "Bo", account.as_deref());
+        SourceHost::set_commenting(&mut client, true);
+        self.shared.room.clients[1] = client;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 16,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    /// Each number is the seed of one step.
+    #[test]
+    fn a_commenter_and_the_room_agree(
+        guest in any::<bool>(),
+        steps in prop::collection::vec(any::<u64>(), 1..40)
+    ) {
+        let mut session = Session::new(guest);
+        for seed in steps {
+            session.step(&mut Seeded(seed));
+        }
+        session.deliver();
+        session.shared.room.check();
+    }
+}

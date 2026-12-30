@@ -86,6 +86,12 @@ pub trait SourceHost {
     /// ([`SourceDocument::set_own_tracking`]).
     fn set_own_tracking(&mut self, on: bool);
 
+    /// Tells the host whether the writer only comments and suggests
+    /// ([`EditingAccess::Comment`](super::EditingAccess::Comment)), so that a host whose
+    /// document others share refuses at once what they would refuse. The session itself keeps
+    /// the access; a host without such a document has nothing to do.
+    fn set_commenting(&mut self, _on: bool) {}
+
     /// Reads the text of the document in the markup mode `mode` from now on, and shows it so
     /// ([`SourceDocument::set_markup_mode`]).
     ///

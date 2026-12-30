@@ -220,12 +220,18 @@ impl<H: SourceHost> EditorSession<H> {
         self.document.host.made_changes(&theirs)
     }
 
-    /// Whether the person wrote the comment `comment`.
+    /// Whether the person wrote the comment `comment` and everything that goes with it: the
+    /// removal of a thread's first comment takes its replies along.
     fn own_comment(&self, comment: &str) -> bool {
+        let wrote = |found| self.document.host.wrote_comment(found);
         self.source().comment_threads().iter().any(|thread| {
-            std::iter::once(&thread.comment)
-                .chain(&thread.replies)
-                .any(|found| found.id == comment && self.document.host.wrote_comment(found))
+            if thread.comment.id == comment {
+                return wrote(&thread.comment) && thread.replies.iter().all(wrote);
+            }
+            thread
+                .replies
+                .iter()
+                .any(|found| found.id == comment && wrote(found))
         })
     }
 }

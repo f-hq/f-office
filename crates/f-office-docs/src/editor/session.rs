@@ -308,6 +308,9 @@ impl<H: SourceHost> EditorSession<H> {
             return;
         }
         self.editing_access = access;
+        self.document
+            .host
+            .set_commenting(access == EditingAccess::Comment);
         self.switch_mode(access.first_mode());
     }
 
