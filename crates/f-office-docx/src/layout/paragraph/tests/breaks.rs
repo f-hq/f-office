@@ -163,6 +163,33 @@ fn keeps_the_space_before_above_the_space_after_after_leading_page_breaks_in_wor
 }
 
 #[test]
+fn holds_kept_leading_break_space_in_first_line_box_for_exact_baseline() {
+    // At top margin 850 twips with 200 twips before (after 0) and exact 320 twips line height,
+    // the box is 520 twips (216 2/3 dots), which rounds up, so its baseline sits 27 dots above
+    // the rounded bottom 571 -> dot 544 (65.28 pt). Without holding the kept space before in
+    // the line's box, the exact line alone (133 1/3 dots) takes the centered form -> dot 545.
+    let page = r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" w:header="720" w:footer="720" w:gutter="0"/>"#;
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before="200" w:after="0" w:line="320" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r><w:r><w:t>B</w:t></w:r></w:p><w:sectPr>{page}</w:sectPr>"#
+    );
+    let profile = crate::profile::testing::Machine::WORD_WIN
+        .profile()
+        .unwrap();
+    let dot = profile.device_dot().units();
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(12)),
+        None,
+        Numbering::default(),
+        crate::profile::testing::Machine::WORD_WIN,
+    )
+    .list;
+    let b = find(&list, 'B');
+    assert_eq!(b.0, 1);
+    assert_eq!(b.2, dot * 544);
+}
+
+#[test]
 fn a_page_break_in_a_paragraph_without_text_drops_the_space_before_above_its_space_after() {
     use crate::quirks::{DroppedSpaceBox, SingleBaseline};
     // The page break sits in a paragraph without text with the space after `after`, or at the

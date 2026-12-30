@@ -3027,10 +3027,9 @@ impl Layout<'_> {
             && self.column.cell.is_none()
             && !self.drops_leading_break_space()
         {
-            self.advance_space(super::decisions::leading_break_space(
-                &self.context.quirks,
-                own,
-            ));
+            let kept = super::decisions::leading_break_space(&self.context.quirks, own);
+            self.advance_space(kept);
+            self.start_space_before(kept);
         }
     }
 
