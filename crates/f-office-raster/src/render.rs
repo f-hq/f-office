@@ -946,12 +946,14 @@ impl<'a> Painter<'a> {
         }
         let mask = clip.filter(|_| !held);
         // The line along the outlines goes over the fill of every glyph in the run. Upright runs
-        // have a uniform glyph transform (`scale`), so stroking in font units scales the line
-        // isotropically. Turned runs (`w:w` scaling or synthetic italic slant) can be anisotropic,
-        // so transform the outline into page pixels first and stroke with an isotropic page-space
-        // pen (matching PDF's `Tm` stroke semantics and Word's output).
+        // and unit-scale orthogonal turns (`90°` rotations or identity) have an isotropic glyph
+        // transform (`scale`), so stroking in font units scales the line isotropically. Non-unit
+        // or sheared turns (`w:w` scaling or synthetic italic slant) are anisotropic, so transform
+        // the outline into page pixels first and stroke with an isotropic page-space pen (matching
+        // PDF's `Tm` stroke semantics and Word's output).
         if let Some(line) = line {
-            let (points, width) = if run.turn.is_some() {
+            let anisotropic = run.turn.is_some_and(|turn| !is_unit_orthogonal(turn));
+            let (points, width) = if anisotropic {
                 (GlyphPoints::InPixels, self.pixels(line.width))
             } else {
                 (GlyphPoints::InFontUnits, self.pixels(line.width) / scale)
@@ -1603,6 +1605,20 @@ fn fill_rule(rule: paint::FillRule) -> Fill {
         paint::FillRule::NonZero => Fill::NonZero,
         paint::FillRule::EvenOdd => Fill::EvenOdd,
     }
+}
+
+/// Whether `turn` is an orthogonal unit-scale rotation or reflection, which keeps glyph outline
+/// strokes isotropic in font units without distorting the pen.
+fn is_unit_orthogonal(turn: paint::Turn) -> bool {
+    let one = i64::from(paint::Turn::SCALE);
+    let unit_sq = one * one;
+    let [xx, yx, xy, yy] = [turn.xx, turn.yx, turn.xy, turn.yy].map(i64::from);
+    let norm_x = xx * xx + yx * yx;
+    let norm_y = xy * xy + yy * yy;
+    let dot = xx * xy + yx * yy;
+    // Allow up to 4 millionths of `unit_sq` for rounded trig entries in arbitrary rotations.
+    let tol = 4 * one;
+    (norm_x - unit_sq).abs() <= tol && (norm_y - unit_sq).abs() <= tol && dot.abs() <= tol
 }
 
 /// The entries of a glyph run's turn as fractions, or those of an upright run.

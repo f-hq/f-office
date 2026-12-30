@@ -918,6 +918,29 @@ fn strokes_a_horizontally_scaled_glyph_at_full_page_width() {
     let pixmap = render_page(&page(200, 200, vec![item]), &fonts, 72).unwrap();
     assert_eq!(pixel(&pixmap, 52, 100), [255, 0, 0, 255]);
     assert_eq!(pixel(&pixmap, 50, 100), WHITE);
+    // An explicit identity turn must render bit-identically to `turn: None` when stroked.
+    let mut upright = run(font, 100, Rgb::BLACK, &[(CARLITO_H, 50, 150)]);
+    let mut identity = upright.clone();
+    for item in [&mut upright, &mut identity] {
+        if let Item::Glyphs(glyphs) = item {
+            glyphs.outline = Some(Outline {
+                width: pt(4),
+                color: RED,
+                join: Join::Miter,
+            });
+        }
+    }
+    if let Item::Glyphs(glyphs) = &mut identity {
+        glyphs.turn = Some(Turn {
+            xx: Turn::SCALE,
+            yx: 0,
+            xy: 0,
+            yy: Turn::SCALE,
+        });
+    }
+    let a = render_page(&page(200, 200, vec![upright]), &fonts, 72).unwrap();
+    let b = render_page(&page(200, 200, vec![identity]), &fonts, 72).unwrap();
+    assert_eq!(a.data(), b.data());
 }
 
 #[test]
