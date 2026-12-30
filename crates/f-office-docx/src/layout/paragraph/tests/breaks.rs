@@ -549,11 +549,8 @@ fn continuation_column_and_page_widow_splits_prevent_lone_widows() {
     assert_eq!(['A', 'B', 'C'].map(|c| find(&short_out, c).0), [0, 0, 1]);
 }
 
-#[test]
-fn drops_list_label_on_page_break_only_paragraphs() {
-    use crate::layout::testing::find_all;
-    use crate::quirks::LeadingPageBreak;
-
+/// The numbering of a list of one level, the numbers "1.", "2." and so on.
+fn decimal_list() -> Numbering {
     let num_xml = concat!(
         r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
         r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0">"#,
@@ -565,16 +562,26 @@ fn drops_list_label_on_page_break_only_paragraphs() {
     let num_doc =
         f_office_xml::Document::parse(num_xml.as_bytes(), &f_office_xml::Limits::default())
             .unwrap();
-    let numbering = Numbering::read(
+    Numbering::read(
         &mut crate::reader::PartReader::new(&num_doc),
         num_doc.root().unwrap(),
         crate::ReaderSettings::base(),
-    );
-    let num_p = |inner: &str| {
-        format!(
-            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{inner}</w:p>"#
-        )
-    };
+    )
+}
+
+/// An item of [`decimal_list`] with the runs `inner`.
+fn list_item(inner: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{inner}</w:p>"#
+    )
+}
+
+#[test]
+fn drops_list_label_on_page_break_only_paragraphs() {
+    use crate::layout::testing::find_all;
+    use crate::quirks::LeadingPageBreak;
+
+    let (numbering, num_p) = (decimal_list(), list_item);
     let after = on_base_with(|p| p.with_variant(LeadingPageBreak::AfterBreak));
     let on_line = on_base_with(|p| p.with_variant(LeadingPageBreak::OnBreakLine));
 
@@ -600,15 +607,31 @@ fn drops_list_label_on_page_break_only_paragraphs() {
         let kept = pass_with(&body, (NORMAL, Some(15)), None, numbering.clone(), on_line).list;
         assert_eq!(find_all(&kept, '2').len(), 1, "{breaks} on_line");
     }
+}
 
+#[test]
+fn hidden_content_has_a_part_in_the_place_of_a_list_label_below_mode_15_only() {
+    use crate::layout::testing::find_all;
+    use crate::quirks::LeadingPageBreak;
+
+    let (numbering, num_p) = (decimal_list(), list_item);
+    let after = on_base_with(|p| p.with_variant(LeadingPageBreak::AfterBreak));
     // Below mode 15, hidden content counts: hidden text before the page break keeps the label on
     // the break's line, and a hidden break before text takes the label with it. From mode 15, the
     // paragraph starts as it does without the hidden content.
     let hidden = |content: &str| format!("<w:r><w:rPr><w:vanish/></w:rPr>{content}</w:r>");
     let page = r#"<w:br w:type="page"/>"#;
     for (runs, mode, labels) in [
-        (hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"), 14, 1),
-        (hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"), 15, 0),
+        (
+            hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"),
+            14,
+            1,
+        ),
+        (
+            hidden("<w:t>x</w:t>") + &format!("<w:r>{page}</w:r>"),
+            15,
+            0,
+        ),
         (hidden(page) + "<w:r><w:t>C</w:t></w:r>", 14, 0),
         (hidden(page) + "<w:r><w:t>C</w:t></w:r>", 15, 1),
     ] {
@@ -637,8 +660,11 @@ fn a_hidden_break_takes_the_first_line_indent_and_the_space_before_below_mode_15
     assert_eq!(place(hidden_break, 15), place("", 15));
     let (plain, taken) = (place("", 14), place(hidden_break, 14));
     assert_eq!(plain.0, taken.0);
-    assert_eq!(plain.1 - taken.1, Length::from_twips(720).units());
-    assert!(taken.2 != plain.2);
+    assert_eq!(
+        plain.1 - taken.1,
+        f_office_units::Length::from_points(36).unwrap().units()
+    );
+    assert_ne!(taken.2, plain.2);
     // Hidden text before the break is the first line, which keeps them.
     assert_eq!(place(&format!("{hidden_text}{hidden_break}"), 14), plain);
 }
