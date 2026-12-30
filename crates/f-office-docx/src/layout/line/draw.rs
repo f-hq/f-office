@@ -6205,9 +6205,9 @@ enum ShiftsInside {
 impl GuideSteps {
     /// The steps of a piece that starts after the steps `before`, before its first glyph is
     /// placed, with the shifts inside it doing as `shifts` says.
-    const fn new(before: crate::grid::EdgeSteps, shifts: ShiftsInside) -> Self {
+    const fn new(before: &crate::grid::EdgeSteps, shifts: ShiftsInside) -> Self {
         Self {
-            before,
+            before: *before,
             first: None,
             gain: 0,
             counted: None,
@@ -6676,11 +6676,11 @@ impl EdgeGlyphs {
             PhoneticGuide::Outside => self.end_guide(device, x),
             PhoneticGuide::OverstrikeStart => {
                 self.end_guide(device, x);
-                self.guide = Some(GuideSteps::new(self.edge, ShiftsInside::GoOn));
+                self.guide = Some(GuideSteps::new(&self.edge, ShiftsInside::GoOn));
             }
             PhoneticGuide::Base => {
                 self.end_guide(device, x);
-                self.guide = Some(GuideSteps::new(self.edge, ShiftsInside::Restart));
+                self.guide = Some(GuideSteps::new(&self.edge, ShiftsInside::Restart));
                 // After guides alone since the line's start, the steps count from the last one's end.
                 let after_guide = self
                     .edge
