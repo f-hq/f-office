@@ -2304,7 +2304,7 @@ impl<'a> Layout<'a> {
     /// context's, so that a story copies the lists of the flow that holds it once. A story lays
     /// out upright in its section, also one of a section on a turned page: only the body of
     /// such a section turns onto its page, with the stories that it holds. The story takes the
-    /// East Asian text that the target's stories take from the body's `body`.
+    /// East Asian text of the document, `body`, where the target counts it in every story.
     fn story(
         contexts: (&'a Context<'a>, &'a Context<'a>),
         section: &Section,
@@ -2318,7 +2318,9 @@ impl<'a> Layout<'a> {
         };
         let sections = Sections::one(SectionLayout::plain(&upright, blocks));
         let mut layout = Self::with_sections(contexts, Cow::Owned(sections), shaper, numbering);
-        layout.east_asian_text = decisions::story_east_asian_text(&layout.context.quirks, body);
+        if decisions::east_asian_text_of_every_story(&layout.context.quirks) {
+            layout.east_asian_text = body;
+        }
         layout
     }
 
@@ -2476,7 +2478,7 @@ impl<'a> Layout<'a> {
                 crate::text::EastAsianDefault::LiteralEastAsian
                     | crate::text::EastAsianDefault::LiteralNonEastAsianCharset
             )
-            && self.blocks_have_east_asian_text(&body.blocks);
+            && self.holds_counted_east_asian_text(&body.blocks);
         self.east_asian_text = if has_ea {
             BodyEastAsian::Present
         } else {

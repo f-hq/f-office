@@ -5,17 +5,17 @@ use super::{
     SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
     aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    compound_symbols, end_space_fit, end_spaces_after_overrun, fitted_box_height,
-    fitted_height_story, fitted_page_count, floating_wrap_room, grid_single_parts,
-    grows_exact_page_row, inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian,
-    kept_end_spaces, kept_start_moves, latin_balanced_space, line_start_mark, lone_mark_start,
-    lone_spaces, lowered_picture_ascent, moves_overlapping_table, opening_without_half,
-    own_size_share, page_field_space, play_emf, play_wmf, property_date, row_mark_after_table,
-    run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share,
-    story_east_asian_text, top_band_rows, translucent_paint, unhung_mark_lead, unhung_mark_word,
-    unnamed_east_asian_breaks, upright_across, upright_along, upright_form, vinculum_rounding,
-    vml_metafile_shift, vml_object_step, wraps_upward,
+    compound_symbols, east_asian_text_of_every_story, end_space_fit, end_spaces_after_overrun,
+    fitted_box_height, fitted_height_story, fitted_page_count, floating_wrap_room,
+    grid_single_parts, grows_exact_page_row, inherited_story_keeps_fit, inline_picture_cut,
+    justifies_east_asian, kept_end_spaces, kept_start_moves, latin_balanced_space, line_start_mark,
+    lone_mark_start, lone_spaces, lowered_picture_ascent, moves_overlapping_table,
+    opening_without_half, own_size_share, page_field_space, play_emf, play_wmf, property_date,
+    row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
+    shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
+    slice_stroke, start_mark_share, top_band_rows, translucent_paint, unhung_mark_lead,
+    unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
+    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -32,17 +32,17 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, EastAsianDefaultUse,
-    EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop, FitPageHeight,
-    FittedBoxHeight, FittedPageCount, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
-    GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip, LatinBalancedSpaces,
-    LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
-    NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, DocumentEastAsianText,
+    EastAsianDefaultUse, EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop,
+    FitPageHeight, FittedBoxHeight, FittedPageCount, FloatingTableOverlap, FloatingTableUpward,
+    FloatingTableWrap, GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip,
+    LatinBalancedSpaces, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
+    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
     PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
-    ShareSize, SpacesWithoutRoom, StartMarkShare, StoryEastAsianText, TopLinePunct,
-    TranslucentPaint, TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks,
-    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
+    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
+    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -726,15 +726,12 @@ fn a_lone_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink(
 }
 
 #[test]
-fn a_story_takes_the_body_east_asian_text_only_under_body() {
-    use crate::layout::BodyEastAsian;
+fn every_story_counts_east_asian_text_only_under_any_story() {
     let base = Profile::base();
-    let body = base.with_variant(StoryEastAsianText::Body).quirks();
-    let absent = base.with_variant(StoryEastAsianText::Absent).quirks();
-    for text in [BodyEastAsian::Present, BodyEastAsian::Absent] {
-        assert_eq!(story_east_asian_text(&body, text), text);
-        assert_eq!(story_east_asian_text(&absent, text), BodyEastAsian::Absent);
-    }
+    let any = base.with_variant(DocumentEastAsianText::AnyStory).quirks();
+    let body = base.with_variant(DocumentEastAsianText::BodyOnly).quirks();
+    assert!(east_asian_text_of_every_story(&any));
+    assert!(!east_asian_text_of_every_story(&body));
 }
 
 #[test]

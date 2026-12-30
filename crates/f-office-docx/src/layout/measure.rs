@@ -4670,9 +4670,35 @@ impl Layout<'_> {
         }
     }
 
+    /// Whether the text that the target counts for the balancing of spaces holds East Asian text:
+    /// every story of the document, the body's `blocks` with their text boxes, the headers and
+    /// footers of every section and the footnotes and endnotes, where the target counts the text
+    /// of every story ([`decisions::east_asian_text_of_every_story`]), and else the paragraphs
+    /// and tables of `blocks`.
+    pub(super) fn holds_counted_east_asian_text(&self, blocks: &[crate::body::Block]) -> bool {
+        if !decisions::east_asian_text_of_every_story(&self.context.quirks) {
+            return self.blocks_have_east_asian_text(blocks);
+        }
+        let parts = self
+            .sections
+            .iter()
+            .flat_map(|layout| [&layout.headers, &layout.footers])
+            .flat_map(|stories| [&stories.default, &stories.first, &stories.even])
+            .flatten()
+            .map(|story| &story.blocks[..]);
+        let notes = [&self.context.notes, &self.context.endnotes]
+            .into_iter()
+            .flat_map(|notes| notes.by_id.values())
+            .map(Vec::as_slice);
+        std::iter::once(blocks)
+            .chain(parts)
+            .chain(notes)
+            .any(|story| crate::body::any_run(story, &mut |run| self.run_has_east_asian_text(run)))
+    }
+
     /// Whether any run in `blocks` (paragraphs or table cells) holds an East Asian character and
     /// does not override `w:eastAsia` to a non-East-Asian family.
-    pub(super) fn blocks_have_east_asian_text(&self, blocks: &[crate::body::Block]) -> bool {
+    fn blocks_have_east_asian_text(&self, blocks: &[crate::body::Block]) -> bool {
         blocks.iter().any(|block| match block {
             crate::body::Block::Paragraph(paragraph) => {
                 self.paragraph_has_east_asian_text(paragraph)
@@ -4688,18 +4714,24 @@ impl Layout<'_> {
     /// Whether any run in `paragraph` holds an East Asian character without overriding
     /// `w:eastAsia` to a non-East-Asian family.
     fn paragraph_has_east_asian_text(&self, paragraph: &Paragraph) -> bool {
-        paragraph.runs.iter().any(|run| {
-            let has_ea_char = run.content.iter().any(|content| match content {
-                Content::Text(text) => text
-                    .chars()
-                    .any(|ch| CharacterClass::EastAsianFont.contains(ch)),
-                _ => false,
-            });
-            if !has_ea_char {
-                return false;
-            }
-            run.props.font_east_asia.is_none() || self.shaper.run_has_east_asian_font(&run.props)
-        })
+        paragraph
+            .runs
+            .iter()
+            .any(|run| self.run_has_east_asian_text(run))
+    }
+
+    /// Whether `run` holds an East Asian character without overriding `w:eastAsia` to a
+    /// non-East-Asian family.
+    fn run_has_east_asian_text(&self, run: &crate::body::Run) -> bool {
+        let has_ea_char = run.content.iter().any(|content| match content {
+            Content::Text(text) => text
+                .chars()
+                .any(|ch| CharacterClass::EastAsianFont.contains(ch)),
+            _ => false,
+        });
+        has_ea_char
+            && (run.props.font_east_asia.is_none()
+                || self.shaper.run_has_east_asian_font(&run.props))
     }
 
     /// Gives the glyphs of each run of the batch of the properties `props` whose East Asian or

@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use super::{Block, CodePart, Content};
+use super::{Block, CodePart, Content, Run};
 use crate::floating::Floating;
 
 /// Whether any content of `blocks` passes `test`: the content of the paragraphs and of the
@@ -54,6 +54,49 @@ fn drawing_passes(drawing: &Floating, test: &mut dyn FnMut(&Content) -> bool) ->
             .parts
             .iter()
             .any(|(_, _, part)| drawing_passes(part, test))
+}
+
+/// Whether any run of `blocks` passes `test`: the runs of the paragraphs and of the table cells,
+/// and of the text box of each floating or inline drawing and of each part of its group. The
+/// fields nested in the code of an `IF` field hold no runs.
+pub(crate) fn any_run(blocks: &[Block], test: &mut dyn FnMut(&Run) -> bool) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Paragraph(paragraph) => paragraph.runs.iter().any(|run| {
+            test(run)
+                || run
+                    .content
+                    .iter()
+                    .any(|content| content_runs_pass(content, test))
+        }),
+        Block::Table(table) => table
+            .rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| any_run(&cell.blocks, test)),
+    })
+}
+
+/// Whether any run of the story that `content` holds passes `test`.
+fn content_runs_pass(content: &Content, test: &mut dyn FnMut(&Run) -> bool) -> bool {
+    match content {
+        Content::Floating(floating) => drawing_runs_pass(floating, test),
+        Content::Drawing(drawing) => drawing_runs_pass(&drawing.shape, test),
+        // The code of an `IF` field holds fields and text, and no runs.
+        Content::If(_) => false,
+        other => {
+            debug_assert!(holds_no_story(other), "{other:?}");
+            false
+        }
+    }
+}
+
+/// Whether any run of the text box of `drawing` or of a part of its group passes `test`.
+fn drawing_runs_pass(drawing: &Floating, test: &mut dyn FnMut(&Run) -> bool) -> bool {
+    any_run(&drawing.blocks, test)
+        || drawing
+            .parts
+            .iter()
+            .any(|(_, _, part)| drawing_runs_pass(part, test))
 }
 
 /// Calls `visit` for each content of `blocks`, in the order of the document: the content of the

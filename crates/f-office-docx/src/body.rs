@@ -12,6 +12,7 @@ pub(crate) use runs::is_run_text;
 mod section;
 pub(crate) mod toc;
 
+pub(crate) use contents::any_run;
 pub(crate) use drawings::{DrawingMut, visit_drawings};
 pub(crate) use runs::{
     ElementText, FIELD_CHAR, FieldChar, RunWrapper, mark_change, read_break, read_symbol_char,

@@ -35,6 +35,7 @@ use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::ContextAfterTable;
+use crate::quirks::DocumentEastAsianText;
 use crate::quirks::EmDashCompound;
 use crate::quirks::FitPageHeight;
 use crate::quirks::FittedPageCount;
@@ -56,7 +57,6 @@ use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
-use crate::quirks::StoryEastAsianText;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TextEndMarks;
 use crate::quirks::TopLinePunct;
@@ -949,17 +949,16 @@ pub(in crate::layout) const fn latin_balanced_space(
     }
 }
 
-/// The East Asian text that the layout of a header, a footer, a text box or another story takes
-/// from the body's `body`: the body's where the target balances such a story's spaces as the
-/// body's (`StoryEastAsianText::Body`), and none elsewhere.
-pub(in crate::layout) const fn story_east_asian_text(
-    quirks: &Quirks,
-    body: super::BodyEastAsian,
-) -> super::BodyEastAsian {
-    match quirks.story_east_asian_text {
-        // quirk: StoryEastAsianText::Body (src/quirks.rs)
-        StoryEastAsianText::Body => body,
-        StoryEastAsianText::Absent => super::BodyEastAsian::Absent,
+/// Whether the East Asian text of any story of the document, its body with the text boxes, its
+/// headers, footers and notes, turns on the balancing of `w:balanceSingleByteDoubleByteWidth` in
+/// every story where the font table gives the default East Asian font a character set that is
+/// not an East Asian one (`DocumentEastAsianText::AnyStory`), and not only the text of the body's
+/// paragraphs and tables in the body.
+pub(in crate::layout) const fn east_asian_text_of_every_story(quirks: &Quirks) -> bool {
+    match quirks.document_east_asian_text {
+        // quirk: DocumentEastAsianText::AnyStory (src/quirks.rs)
+        DocumentEastAsianText::AnyStory => true,
+        DocumentEastAsianText::BodyOnly => false,
     }
 }
 

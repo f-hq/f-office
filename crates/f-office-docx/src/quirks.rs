@@ -10126,25 +10126,26 @@ pub enum LatinBalancedSpaces {
 }
 quirk!(LatinBalancedSpaces: Fixed, Shrink);
 
-/// What the layout of a header, a footer, a text box or another story takes as the East Asian
-/// text of the document, which decides whether `w:balanceSingleByteDoubleByteWidth` balances
-/// its spaces where the font table gives the default East Asian font a character set that is
-/// not an East Asian one.
+/// Which East Asian text turns on the balancing of `w:balanceSingleByteDoubleByteWidth` where
+/// the font table gives the default East Asian font a character set that is not an East Asian
+/// one, and in which stories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoryEastAsianText {
-    /// None: the story balances no space under such a default. This is F-Office's earlier
-    /// layout.
+pub enum DocumentEastAsianText {
+    /// The text of the body's paragraphs and tables, for the body alone: a header, a footer, a
+    /// text box or another story balances no space under such a default. This is F-Office's
+    /// earlier layout.
     ///
     /// - class: undocumented
     /// - status: derived
-    Absent,
-    /// The body's: the story balances its spaces as the body does.
+    BodyOnly,
+    /// The text of any story of the document, its body with the text boxes, its headers,
+    /// footers and notes, for every story.
     ///
     /// - class: undocumented
     /// - status: derived
-    Body,
+    AnyStory,
 }
-quirk!(StoryEastAsianText: Absent, Body);
+quirk!(DocumentEastAsianText: BodyOnly, AnyStory);
 
 /// Where the line before a full-width mark that is a word of its own, such as a full stop in a
 /// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
@@ -12514,8 +12515,8 @@ pub struct Quirks {
     pub(crate) fit_page_height: FitPageHeight,
     /// See [`LatinBalancedSpaces`].
     pub(crate) latin_balanced_spaces: LatinBalancedSpaces,
-    /// See [`StoryEastAsianText`].
-    pub(crate) story_east_asian_text: StoryEastAsianText,
+    /// See [`DocumentEastAsianText`].
+    pub(crate) document_east_asian_text: DocumentEastAsianText,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`UnhungMarkReach`].
@@ -13061,7 +13062,7 @@ pub const NAMES: &[&str] = &[
     InheritedStoryFit::NAME,
     FitPageHeight::NAME,
     LatinBalancedSpaces::NAME,
-    StoryEastAsianText::NAME,
+    DocumentEastAsianText::NAME,
     LoneMarkHang::NAME,
     UnhungMarkReach::NAME,
     TopLinePunct::NAME,
@@ -13636,7 +13637,7 @@ impl Quirks {
             inherited_story_fit: one(variant)?,
             fit_page_height: one(variant)?,
             latin_balanced_spaces: one(variant)?,
-            story_east_asian_text: one(variant)?,
+            document_east_asian_text: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
             top_line_mark: one(variant)?,
@@ -14179,7 +14180,7 @@ impl Quirks {
             |quirks| chosen(quirks.inherited_story_fit),
             |quirks| chosen(quirks.fit_page_height),
             |quirks| chosen(quirks.latin_balanced_spaces),
-            |quirks| chosen(quirks.story_east_asian_text),
+            |quirks| chosen(quirks.document_east_asian_text),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.top_line_mark),

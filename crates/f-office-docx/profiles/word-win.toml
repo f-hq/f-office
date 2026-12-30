@@ -3144,10 +3144,11 @@ value = "FitPage"
 [quirks.LatinBalancedSpaces]
 value = "Shrink"
 
-# A header, a footer or a text box balances its spaces as the body does where the default East Asian
-# font has a character set that is not an East Asian one: it takes the body's East Asian text.
-[quirks.StoryEastAsianText]
-value = "Body"
+# Where the default East Asian font has a character set that is not an East Asian one, East Asian
+# text in any story, the body, a text box, a header or a footer, turns the balancing of spaces on in
+# every story.
+[quirks.DocumentEastAsianText]
+value = "AnyStory"
 
 # Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
 # stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
