@@ -51,7 +51,6 @@ impl Layout<'_> {
         let rules = self.settings.mode_rules;
         let outer = self.column.clone();
         let (place, cell_origin) = self.cell_text_place(place);
-        let place = Self::resolve_vertical_place(place, outer.cell.is_some());
         let least = self.least_widths_for(table, &style);
         let probe = TableGrid::new(table, style.clone(), &outer, self.shape_context(), &least);
         // The grid of a right-to-left table runs the other way, so its edges are the smallest
@@ -206,7 +205,10 @@ impl Layout<'_> {
             && place.vertical != Anchor::Text
             && decisions::cell_table_from_top(&self.context.quirks);
         if !from_cell_top {
-            return (place, None);
+            return (
+                Self::resolve_vertical_place(place, self.column.cell.is_some()),
+                None,
+            );
         }
         let vertical = Anchor::Text;
         let origin = self.cell_top.unwrap_or(self.y);
