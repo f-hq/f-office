@@ -1545,7 +1545,10 @@ struct MovedTop {
 /// its text top's rest from its row (`carried`), where a cell that starts its rest anew leaves
 /// it `false`. While a table's plain last row draws its lines and its cells' clips, `closing`
 /// holds that row's bottom, below which the line that closes the table starts its width rounded
-/// to the nearest dot above its end (`PlainRowClosing::NearestWidth`).
+/// to the nearest dot above its end (`PlainRowClosing::NearestWidth`). `plain_end` holds the
+/// bottom of the row whose borders were drawn last where that row is a plain row, last or not,
+/// so that the line below it at a page's foot can lie as the line that closes the table would
+/// (`PageFootLines::AsTableEnd`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TableTwips {
     row: Option<RowRests>,
@@ -1554,6 +1557,7 @@ struct TableTwips {
     moved: Option<MovedTop>,
     carried: bool,
     closing: Option<Length>,
+    plain_end: Option<Length>,
 }
 
 impl Layout<'_> {

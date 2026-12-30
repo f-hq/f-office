@@ -1465,7 +1465,9 @@ impl Layout<'_> {
     /// of that row lies there; so does each cell of a row without cell spacing above a row with
     /// it, whose spacing holds that line (`TableGrid::spaced_below`). Below a plain last row
     /// (`plain_rows`) the line that closes the table, and the clips of the row's cells, start
-    /// that line's width rounded to the nearest dot above its end until the row ends.
+    /// that line's width rounded to the nearest dot above its end until the row ends. The
+    /// bottom of a plain row, last or not, stays for the line below it at a page's foot
+    /// ([`Self::foot_line`]).
     fn row_borders(
         &mut self,
         shape: &Shape,
@@ -1484,8 +1486,9 @@ impl Layout<'_> {
                     .map(|prev| shape.slots(prev))
             })
             .flatten();
-        self.table_twips.closing =
-            (last && self.plain_last_row(slots, above_slots)).then_some(bottom);
+        let plain = self.plain_row(slots, above_slots);
+        self.table_twips.closing = (last && plain).then_some(bottom);
+        self.table_twips.plain_end = plain.then_some(bottom);
         self.row_cell_borders(slots, above_slots, (top, bottom), last);
         if !last {
             for slot in slots {

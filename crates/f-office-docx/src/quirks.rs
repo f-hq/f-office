@@ -10320,6 +10320,27 @@ pub enum TextEndMarks {
 }
 quirk!(TextEndMarks: Advance, Steps);
 
+/// Where the bottom border of the last row of a table's part on a page lies, where the table
+/// goes on to the next page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageFootLines {
+    /// As the line below a last row that is not plain: each line ends at the nearest dot of its
+    /// place plus its exact width, and starts its drawn width above that end. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DrawnWidth,
+    /// As the line that closes the table below its last row: below a plain row, where the
+    /// target places that line by its width rounded to the nearest dot (`PlainRowClosing`),
+    /// each line starts that width above its end; below another row, its drawn width.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AsTableEnd,
+}
+quirk!(PageFootLines: DrawnWidth, AsTableEnd);
+
 /// Where a compressed punctuation mark that starts its line, and whose script gives up half of a
 /// mark's share on each side of it inside the line (such as a Traditional Chinese comma, which
 /// stands in the middle of its em), gives up its share.
@@ -12533,6 +12554,8 @@ pub struct Quirks {
     pub(crate) run_line_span: RunLineSpan,
     /// See [`TextEndMarks`].
     pub(crate) text_end_marks: TextEndMarks,
+    /// See [`PageFootLines`].
+    pub(crate) page_foot_lines: PageFootLines,
     /// See [`StartMarkShare`].
     pub(crate) start_mark_share: StartMarkShare,
     /// See [`SyntheticBoldFace`].
@@ -13071,6 +13094,7 @@ pub const NAMES: &[&str] = &[
     AutoSpaceShrink::NAME,
     RunLineSpan::NAME,
     TextEndMarks::NAME,
+    PageFootLines::NAME,
     StartMarkShare::NAME,
     SyntheticBoldFace::NAME,
     LinkBoxes::NAME,
@@ -13646,6 +13670,7 @@ impl Quirks {
             auto_space_shrink: one(variant)?,
             run_line_span: one(variant)?,
             text_end_marks: one(variant)?,
+            page_foot_lines: one(variant)?,
             start_mark_share: one(variant)?,
             synthetic_bold_face: one(variant)?,
             link_boxes: one(variant)?,
@@ -14189,6 +14214,7 @@ impl Quirks {
             |quirks| chosen(quirks.auto_space_shrink),
             |quirks| chosen(quirks.run_line_span),
             |quirks| chosen(quirks.text_end_marks),
+            |quirks| chosen(quirks.page_foot_lines),
             |quirks| chosen(quirks.start_mark_share),
             |quirks| chosen(quirks.synthetic_bold_face),
             |quirks| chosen(quirks.link_boxes),

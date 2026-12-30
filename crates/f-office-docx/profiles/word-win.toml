@@ -3206,6 +3206,12 @@ value = "Steps"
 [quirks.TextEndMarks]
 value = "Steps"
 
+# Where a table goes on to the next page, the bottom border of the page's last row lies as the
+# line that closes the table: below a plain row, each of its lines starts its width rounded to
+# the nearest dot above its end.
+[quirks.PageFootLines]
+value = "AsTableEnd"
+
 # Before compatibility mode 15, a compressed mark that starts its line, and whose script splits a
 # mark's share between its two sides inside the line (a Traditional Chinese comma, full stop,
 # semicolon or colon, a Japanese colon), gives up half its share before it, past the line's start,

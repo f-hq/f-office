@@ -14,10 +14,10 @@ use crate::props::{Border, BorderStyle, Color, LineStyle};
 use f_office_units::Length;
 
 impl Layout<'_> {
-    /// Whether the table's last row of `slots` is a plain last row, below the row `above` that
-    /// meets it on its page, or below none there, on a target that places the line that closes
-    /// the table below such a row by its width rounded to the nearest dot.
-    pub(in crate::layout::table) fn plain_last_row(
+    /// Whether the row of `slots` is a plain row, below the row `above` that meets it on its
+    /// page, or below none there, on a target that places the line that closes the table below
+    /// such a row, when it is the last, by its width rounded to the nearest dot.
+    pub(in crate::layout::table) fn plain_row(
         &self,
         slots: &[Slot],
         above: Option<&[Slot]>,

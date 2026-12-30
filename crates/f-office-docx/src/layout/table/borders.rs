@@ -2624,9 +2624,14 @@ impl Layout<'_> {
     /// cuts the lines of a page's part of a table at their junctions (`PagePartJunctions::Cut`),
     /// the row's vertical lines run on through that line, as those of the table's last row run
     /// through its bottom line ([`Self::cell_borders`]), and the line and those ends are cut at
-    /// their junctions ([`Self::split_at_junctions`]).
+    /// their junctions ([`Self::split_at_junctions`]). Below a plain row, where the target
+    /// places that line as the line that closes the table ([`decisions::page_foot_as_table_end`]),
+    /// it lies as that line below a plain last row does ([`Self::bottom_parts`]).
     pub(super) fn foot_line(&mut self, slots: &[Slot], y: Length, part: &f_office_warnings::Name) {
         let from = self.items.len();
+        let as_end = decisions::page_foot_as_table_end(&self.context.quirks)
+            && self.table_twips.plain_end == Some(y);
+        let closing = std::mem::replace(&mut self.table_twips.closing, as_end.then_some(y));
         for slot in slots {
             self.bottom_line(slot, y);
         }
@@ -2638,6 +2643,7 @@ impl Layout<'_> {
             }
             self.split_lines_at_junctions((from, ends), &above, part, None);
         }
+        self.table_twips.closing = closing;
     }
 
     /// Draws each vertical line of `slot`'s cell on from `y`, the bottom of a page's last row

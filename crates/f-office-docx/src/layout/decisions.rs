@@ -51,6 +51,7 @@ use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
 use crate::quirks::OverrunEndSpaces;
 use crate::quirks::PageFieldSpaces;
+use crate::quirks::PageFootLines;
 use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
@@ -3338,6 +3339,18 @@ pub(in crate::layout) fn page_part_junctions(quirks: &Quirks) -> bool {
         PagePartJunctions::Whole => false,
         // quirk: PagePartJunctions::Cut (src/quirks.rs)
         PagePartJunctions::Cut => true,
+    }
+}
+
+/// Whether the line below a page's last row, where the table goes on to the next page, lies as
+/// the line that closes the table below its last row, so that below a plain row its lines
+/// start their width rounded to the nearest dot above their ends (`PageFootLines::AsTableEnd`);
+/// else each line starts its drawn width above its end.
+pub(in crate::layout) fn page_foot_as_table_end(quirks: &Quirks) -> bool {
+    match quirks.page_foot_lines {
+        PageFootLines::DrawnWidth => false,
+        // quirk: PageFootLines::AsTableEnd (src/quirks.rs)
+        PageFootLines::AsTableEnd => true,
     }
 }
 

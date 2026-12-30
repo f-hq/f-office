@@ -3,7 +3,8 @@
 //! its page and below it, where the rest decides a top on half a dot; without a rest, at the
 //! page's top the dot of `TopHalves` and lower the nearest dot. The lines down of the row above
 //! end at the dot where its top line starts, where the target ends them there, and at a
-//! page's foot run on to the top of the line that closes the table's part there. The line that
+//! page's foot run on to the top of the line that closes the table's part there, which lies as
+//! the line that closes the table below its last row does, below a plain row too. The line that
 //! ends a table's part on a page above a row that goes to the next page takes the rest of that
 //! row's top too. The line below each part of a row that splits takes the rest at the part's
 //! end, and the rows below the row's last part carry the rest there. The cells of a row that
@@ -284,6 +285,75 @@ fn runs_a_rows_lines_down_on_to_the_line_at_the_page_foot() {
         down.dedup();
         assert_eq!(down, [foot], "{variant:?}");
     }
+}
+
+#[test]
+fn places_the_line_at_a_page_foot_below_a_plain_row_as_the_line_that_closes_the_table() {
+    // The first row of exactly 240 twips ends its page, since the second row cannot split and
+    // does not fit below it. Its bottom border of 1.5 pt (12.5 dots, drawn 12) lies at the
+    // page's foot. Below a plain row, whose lines are all single and `auto`, the target that
+    // places that line as the line that closes the table starts it 13 dots above its end, one
+    // dot higher than its drawn width above it, and keeps its drawn width; below a row of black
+    // lines, which is not plain, it lies at its drawn width above its end either way. The line
+    // that closes the table on the next page does not move.
+    use crate::quirks::PageFootLines;
+    let word = crate::profile::testing::Machine::Word.profile().unwrap();
+    let device = word.device();
+    let lowest = |color: &str, variant: PageFootLines| {
+        let side = |tag: &str, size: u32| {
+            format!(r#"<w:{tag} w:val="single" w:sz="{size}" w:space="0" w:color="{color}"/>"#)
+        };
+        let borders = format!(
+            "<w:tblBorders>{}{}{}{}{}{}</w:tblBorders>",
+            side("top", 12),
+            side("left", 12),
+            side("bottom", 12),
+            side("right", 12),
+            side("insideH", 4),
+            side("insideV", 4),
+        );
+        let first = r#"<w:trHeight w:val="240" w:hRule="exact"/>"#;
+        let second = r#"<w:cantSplit/><w:trHeight w:val="13100" w:hRule="exact"/>"#;
+        let body = table(
+            &borders,
+            &[2000, 2000],
+            &[(first, &[&p("a"), &p("b")]), (second, &[&p("c"), &p("d")])],
+        ) + r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1134" w:bottom="1440"/></w:sectPr>"#;
+        let profile = word.with_variant(variant);
+        let list = pass_with(
+            &body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, profile.quirks()),
+        )
+        .list;
+        assert_eq!(list.pages().len(), 2, "{color} {variant:?}");
+        // The top and the height of the lowest line across of each page: of its pieces between
+        // the lines down, which are far wider than the ends of the lines down through it.
+        let pages: Vec<(Length, Length)> = (0..2)
+            .map(|page| {
+                list.pages()[page]
+                    .items()
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Rect(r) if r.width > device.dots(100) => Some((r.y, r.height)),
+                        _ => None,
+                    })
+                    .max_by_key(|&(y, height)| y + height)
+                    .unwrap()
+            })
+            .collect();
+        pages
+    };
+    let drawn = lowest("auto", PageFootLines::DrawnWidth);
+    let as_end = lowest("auto", PageFootLines::AsTableEnd);
+    assert_eq!(drawn[0].1, device.dots(12));
+    assert_eq!(as_end[0], (drawn[0].0 - device.dots(1), drawn[0].1));
+    assert_eq!(as_end[1], drawn[1]);
+    let black = lowest("000000", PageFootLines::AsTableEnd);
+    assert_eq!(black, lowest("000000", PageFootLines::DrawnWidth));
+    assert_eq!(black[0], drawn[0]);
 }
 
 /// The tops of the lines across of the first page of `body` that lie within a dot of `near`.
