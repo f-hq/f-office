@@ -3763,6 +3763,65 @@ fn ends_a_run_s_underline_at_the_next_run_s_first_glyph_where_its_lines_follow_t
 }
 
 #[test]
+fn ends_a_run_s_underline_where_the_steps_would_place_a_glyph_where_the_line_s_text_stops() {
+    use crate::quirks::TextEndMarks::{Advance, Steps};
+    // An underlined paragraph of letters at `half_points` that ends the line, alone and with
+    // spaces of its own that trail the line.
+    let paragraph = |half_points: u32, trail: &str| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:u w:val="single"/><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">abcabcabcab{trail}</w:t></w:r></w:p>"#
+        )
+    };
+    // On the target's device, whose glyphs take the steps of their right edges, in half-EMUs.
+    let profile = crate::profile::testing::Machine::Word.profile().unwrap();
+    assert!(matches!(
+        profile.device().advances(),
+        crate::grid::Advances::RightEdge { .. }
+    ));
+    let dot = profile.device().dots(1).units();
+    let ends = |body: &str, variant| {
+        let changed = profile.with_variant(variant);
+        let target = (changed.device(), changed.quirks());
+        let list = pass_with(body, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+        let underlines: Vec<i64> = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => Some(r.x.units() + r.width.units()),
+                _ => None,
+            })
+            .collect();
+        let space = find_all(&list, ' ').first().map(|glyph| glyph.1);
+        (underlines, space)
+    };
+    let mut moved = 0;
+    for half_points in 17..=31 {
+        // Where the marks end at the cell of the run's last glyph, the underline ends on the
+        // dot of the run's first trailing space, within a dot of where the writer draws it;
+        // without the spaces, on the dot that the steps give the last letter's exact end,
+        // which lies within a dot of the space's step.
+        let (spaced, space) = ends(&paragraph(half_points, "   "), Steps);
+        let space = space.unwrap();
+        assert_eq!(spaced.len(), 1);
+        assert!((spaced[0] - space).abs() < dot, "{spaced:?} {space}");
+        let (alone, _) = ends(&paragraph(half_points, ""), Steps);
+        assert_eq!(alone.len(), 1);
+        assert!(
+            (alone[0] - spaced[0]).abs() <= dot,
+            "{half_points} {alone:?} {spaced:?}"
+        );
+        // Else they end at the last letter's place with its advance, with the spaces too, at
+        // some sizes a dot off the cell's end.
+        let (advanced, _) = ends(&paragraph(half_points, ""), Advance);
+        assert_eq!(advanced.len(), 1);
+        let (advanced_spaced, _) = ends(&paragraph(half_points, "   "), Advance);
+        assert_eq!(advanced_spaced, advanced, "{half_points}");
+        moved += usize::from(advanced != alone);
+    }
+    assert!(moved > 0);
+}
+
+#[test]
 fn starts_a_run_s_underline_after_the_lead_of_a_line_start_mark_where_its_lines_follow_the_steps() {
     use crate::quirks::RunLineSpan::{Advances, Steps};
     use crate::quirks::TopLinePunct::HalfBefore;

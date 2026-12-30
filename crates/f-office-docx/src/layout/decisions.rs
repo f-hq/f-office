@@ -53,6 +53,7 @@ use crate::quirks::SmallGapBorders;
 use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
+use crate::quirks::TextEndMarks;
 use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkCompound;
 use crate::quirks::UnhungMarkReach;
@@ -678,6 +679,20 @@ pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: 
         RunLineSpan::Advances => false,
         // quirk: RunLineSpan::Steps (src/quirks.rs)
         RunLineSpan::Steps => !right_to_left,
+    }
+}
+
+/// Whether a run whose last glyph no glyph of another run follows on its line, on a line that
+/// holds text that reads from the right when `right_to_left`, ends its fills and lines where the
+/// line's steps would place a glyph at the end of that glyph's cell: under
+/// `TextEndMarks::Steps`, on a line of text that reads from the left only, the place of the
+/// run's first space that trails the line, or else the dot that the steps give the glyph's exact
+/// end; else they end at the glyph's place with its advance.
+pub(in crate::layout) fn text_end_marks_follow_steps(quirks: &Quirks, right_to_left: bool) -> bool {
+    match quirks.text_end_marks {
+        TextEndMarks::Advance => false,
+        // quirk: TextEndMarks::Steps (src/quirks.rs)
+        TextEndMarks::Steps => !right_to_left,
     }
 }
 

@@ -358,6 +358,9 @@ impl Layout<'_> {
         tabs: TabTexts,
     ) -> EdgeGlyphs {
         let mut edge_steps = EdgeGlyphs::of_line(&self.device, (origin, line, order), tabs);
+        if decisions::text_end_marks_follow_steps(&self.context.quirks, order.rtl.contains(&true)) {
+            edge_steps.stop_ends = StopEnds::Cell;
+        }
         if self.column.cell.is_some()
             && matches!(self.column.within, Within::TurnedFrame(..))
             && decisions::page_dots_turn(&self.context.quirks, ()).is_some()
@@ -2882,6 +2885,8 @@ impl Layout<'_> {
         }
         if let Some(run) = &mut run {
             run.text_end = edge_steps.text_end(&device, run.advances.last().copied());
+            let stop = edge_steps.stop_end(&device, run);
+            run.step_edges.1 = run.step_edges.1.or(stop);
         }
         self.flush(run, origin, Some(marks));
     }
@@ -4422,6 +4427,9 @@ struct RunBuilder {
     /// Where the steps of the line's glyphs would put a glyph after its last one, where the
     /// line's text stops there.
     text_end: Option<Length>,
+    /// The place of its first glyph that trails the line's last visible glyph, after a glyph of
+    /// its own that does not.
+    trails_at: Option<Length>,
     /// Whether each glyph of the line's pieces that it wrote shows the label of its
     /// paragraph's list level; none before the first.
     labels: Option<bool>,
@@ -4456,6 +4464,7 @@ impl RunBuilder {
             split: (None, None),
             step_edges: (None, None),
             text_end: None,
+            trails_at: None,
         }
     }
 
@@ -4627,12 +4636,14 @@ impl RunBuilder {
 
     /// Widens the run's extent and its words by a glyph of the character `ch` that covers
     /// `place`, from its start to its end, unless it trails the line's last visible glyph
-    /// (`trailing`), and the span of all its glyphs in any case.
+    /// (`trailing`), and the span of all its glyphs in any case; keeps the place of its first
+    /// glyph that trails after one that does not.
     fn widen(&mut self, ch: char, (x, end): (Length, Length), trailing: bool) {
         self.lined = Some(
             self.lined
                 .map_or((x, end), |(first, last)| (first.min(x), last.max(end))),
         );
+        self.note_trailing(trailing, x);
         if !trailing {
             if self.extent.is_none() {
                 self.starts_with_space = ch.is_whitespace();
@@ -4652,6 +4663,14 @@ impl RunBuilder {
             }
         }
         self.in_word = !ch.is_whitespace();
+    }
+
+    /// Keeps `x`, the place of a glyph that trails the line's last visible glyph when
+    /// `trailing`, where it is the run's first such glyph after one of its own that does not.
+    const fn note_trailing(&mut self, trailing: bool, x: Length) {
+        if trailing && self.extent.is_some() && self.trails_at.is_none() {
+            self.trails_at = Some(x);
+        }
     }
 
     /// Moves the last glyphs to `xs`, one for each.
@@ -5802,6 +5821,19 @@ struct EdgeGlyphs {
     guide: Option<GuideSteps>,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
+    /// Where a run whose last glyph no glyph of another run follows ends its fills and lines.
+    stop_ends: StopEnds,
+}
+
+/// Where a run whose last glyph no glyph of another run follows on its line ends its fills and
+/// lines ([`decisions::text_end_marks_follow_steps`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StopEnds {
+    /// At its last glyph's place with that glyph's advance.
+    #[default]
+    Advance,
+    /// At the end of that glyph's cell on the device's steps.
+    Cell,
 }
 
 /// Where the device's steps stand in two lines in one (`w:eastAsianLayout w:combine="1"`). The
@@ -6466,6 +6498,23 @@ impl EdgeGlyphs {
         if let RowSteps::Upper(first @ None) = &mut self.rows {
             *first = self.edge.last_placed();
         }
+    }
+
+    /// Where `run`, whose last glyph no glyph of another run follows, ends its fills and lines
+    /// at the end of that glyph's cell ([`StopEnds::Cell`]): the place of its first glyph that
+    /// trails the line, or else the dot that the steps give the exact end of the glyph placed
+    /// last, its last glyph, as far right of the steps as the line's glyphs lie. `None` where
+    /// they end at its last glyph's place with its advance, on a target that keeps the PDF
+    /// writer's steps, and where the steps start again at the next glyph.
+    fn stop_end(&self, device: &Device, run: &RunBuilder) -> Option<Length> {
+        if self.stop_ends == StopEnds::Advance {
+            return None;
+        }
+        self.numbers?;
+        run.trails_at.or_else(|| {
+            self.text_end(device, run.advances.last().copied())
+                .map(|end| end + self.shift)
+        })
     }
 
     /// The dot where the steps would put a glyph after the one placed last, whose advance is

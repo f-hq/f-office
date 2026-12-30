@@ -10182,6 +10182,28 @@ pub enum RunLineSpan {
 }
 quirk!(RunLineSpan: Advances, Steps);
 
+/// Where the fills and lines of a run (its underline, strike lines, highlight and shading) end
+/// where no glyph of another run follows its last glyph on its line: where the line's text
+/// stops, at its end or before a piece that is no glyph, such as a tab or an object, or before
+/// spaces of its own that trail the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEndMarks {
+    /// At its last glyph's place on the device with that glyph's advance. This is F-Office's
+    /// earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Advance,
+    /// On a line of text that reads from the left, at the end of its last glyph's cell on the
+    /// device's steps: the place of its first space that trails the line, or, with none, the
+    /// dot that the steps give the exact end of its last glyph.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Steps,
+}
+quirk!(TextEndMarks: Advance, Steps);
+
 /// Where a compressed punctuation mark that starts its line, and whose script gives up half of a
 /// mark's share on each side of it inside the line (such as a Traditional Chinese comma, which
 /// stands in the middle of its em), gives up its share.
@@ -12381,6 +12403,8 @@ pub struct Quirks {
     pub(crate) auto_space_shrink: AutoSpaceShrink,
     /// See [`RunLineSpan`].
     pub(crate) run_line_span: RunLineSpan,
+    /// See [`TextEndMarks`].
+    pub(crate) text_end_marks: TextEndMarks,
     /// See [`StartMarkShare`].
     pub(crate) start_mark_share: StartMarkShare,
     /// See [`SyntheticBoldFace`].
@@ -12912,6 +12936,7 @@ pub const NAMES: &[&str] = &[
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
     RunLineSpan::NAME,
+    TextEndMarks::NAME,
     StartMarkShare::NAME,
     SyntheticBoldFace::NAME,
     LinkBoxes::NAME,
@@ -13480,6 +13505,7 @@ impl Quirks {
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
             run_line_span: one(variant)?,
+            text_end_marks: one(variant)?,
             start_mark_share: one(variant)?,
             synthetic_bold_face: one(variant)?,
             link_boxes: one(variant)?,
@@ -14016,6 +14042,7 @@ impl Quirks {
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),
             |quirks| chosen(quirks.run_line_span),
+            |quirks| chosen(quirks.text_end_marks),
             |quirks| chosen(quirks.start_mark_share),
             |quirks| chosen(quirks.synthetic_bold_face),
             |quirks| chosen(quirks.link_boxes),

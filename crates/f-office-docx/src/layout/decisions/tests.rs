@@ -914,6 +914,20 @@ fn run_marks_follow_the_steps_only_under_steps_on_a_line_without_right_to_left_t
 }
 
 #[test]
+fn marks_end_at_the_cell_where_the_text_stops_only_under_steps_on_a_line_without_right_to_left_text()
+ {
+    use super::text_end_marks_follow_steps;
+    use crate::quirks::TextEndMarks;
+    let base = Profile::base();
+    let steps = base.with_variant(TextEndMarks::Steps).quirks();
+    let advance = base.with_variant(TextEndMarks::Advance).quirks();
+    assert!(text_end_marks_follow_steps(&steps, false));
+    assert!(!text_end_marks_follow_steps(&steps, true));
+    assert!(!text_end_marks_follow_steps(&advance, false));
+    assert!(!text_end_marks_follow_steps(&advance, true));
+}
+
+#[test]
 fn a_mark_that_starts_a_line_counts_one_quarter_only_under_half_before_from_mode_15() {
     use super::split_start;
     use crate::lines::SplitStart;

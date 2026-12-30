@@ -3163,6 +3163,12 @@ value = "AnySpacingControl"
 [quirks.RunLineSpan]
 value = "Steps"
 
+# Where no glyph of another run follows a run's last glyph on its line, its fills and lines end
+# at the end of that glyph's cell on the device, where the line's steps would place a glyph: the
+# place of its first space that trails the line, or the dot that the steps give its exact end.
+[quirks.TextEndMarks]
+value = "Steps"
+
 # Before compatibility mode 15, a compressed mark that starts its line, and whose script splits a
 # mark's share between its two sides inside the line (a Traditional Chinese comma, full stop,
 # semicolon or colon, a Japanese colon), gives up half its share before it, past the line's start,
