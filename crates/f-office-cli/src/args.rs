@@ -130,10 +130,15 @@ has the styles Normal, Title, Heading1 to Heading3, Caption, ListParagraph and T
 bullet list (w:numId 1) and a numbered list (w:numId 2), and compatibility mode 15. No file is
 written when FILE exists, unless --overwrite.
 
+The text is in English of the United States, or in the language that --set language=TAG or the
+--config file gives. With Japanese, Chinese or Korean, East Asian text takes that language and
+its font, and Latin text stays in English.
+
 Examples:
   foffice new report.docx
   foffice new letter.docx --page letter --margins 2.5cm
-  foffice new wide.docx --landscape --overwrite";
+  foffice new wide.docx --landscape --overwrite
+  foffice new brief.docx --set language=de-DE";
 
 /// The text after the help of `foffice convert`.
 const CONVERT_AFTER_HELP: &str = "\

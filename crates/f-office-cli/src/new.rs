@@ -18,7 +18,7 @@ use crate::output::{Format, Notes, Out, escaped, stop_if_cancelled};
 pub(crate) struct NewRequest {
     /// The DOCX file to make.
     pub(crate) file: PathBuf,
-    /// The page, its side and its margins.
+    /// The page, its side and its margins. [`execute`] adds the language.
     pub(crate) options: BlankDocument,
     /// Whether to write over `file` when it exists.
     pub(crate) overwrite: bool,
@@ -61,12 +61,16 @@ pub(crate) fn run(args: &NewArgs, context: &Context, out: &mut Out<'_>) -> Resul
     Ok(())
 }
 
-/// Writes the blank document of `request` to its file.
+/// Writes the blank document of `request` to its file, in the `language` that `--config` or a
+/// `--set` gives. The language of the target's profile is that of the machine that F-Office was
+/// measured on and not the caller's, so without one the document stays in English of the United
+/// States.
 ///
 /// # Errors
 ///
-/// When the file lies outside the `--allow` folders, exists without `overwrite`, the margins
-/// leave no room for text, or the file cannot be written. In each case the call writes nothing.
+/// When the configuration cannot be read, the file lies outside the `--allow` folders or exists
+/// without `overwrite`, the margins leave no room for text, or the file cannot be written. In each
+/// case the call writes nothing.
 pub(crate) fn execute(
     request: &NewRequest,
     context: &Context,
@@ -75,7 +79,12 @@ pub(crate) fn execute(
     let file = &request.file;
     context.files().check_allowed(file)?;
     check_new(context.files(), file, request.overwrite, Choice::File)?;
-    let docx = blank_document(&request.options).map_err(|error| match error {
+    let mut options = request.options;
+    let layered = context.layered()?;
+    if layered.set_by_user("language") {
+        options.language = layered.configuration.language;
+    }
+    let docx = blank_document(&options).map_err(|error| match error {
         BlankError::Margins => Failure::new(ErrorKind::Usage, error.to_string()),
         _ => Failure::new(
             ErrorKind::OutputUnwritable,

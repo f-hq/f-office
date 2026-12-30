@@ -98,6 +98,37 @@ fn makes_the_folder_of_the_file_that_edit_and_new_write() {
     assert!(blank.is_file());
 }
 
+/// The language of the target's profile is not the caller's, so a document takes only one that
+/// the caller gives, by `--set` or in the `--config` file.
+#[test]
+fn writes_a_new_file_in_the_language_that_the_caller_sets() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("office.toml");
+    std::fs::write(&config, "language = \"fr-FR\"\n").unwrap();
+    for (name, options, language) in [
+        ("none", vec![], None),
+        ("zone", vec!["--set", "zone_minutes=60"], None),
+        ("set", vec!["--set", "language=de-DE"], Some("de-DE")),
+        ("japanese", vec!["--set", "language=ja-JP"], Some("ja-JP")),
+        ("file", vec!["--config", text(&config)], Some("fr-FR")),
+    ] {
+        let file = dir.path().join(format!("{name}.docx"));
+        let mut args = vec!["new", text(&file)];
+        args.extend(options);
+        let made = foffice(&args);
+        assert_eq!(made.code, 0, "{name}: {}", made.stderr);
+        // The same options always give the same bytes.
+        let mut expected = f_office::BlankDocument::default();
+        expected.language = language.map(|tag| tag.parse().unwrap());
+        let expected = f_office::blank_document(&expected).unwrap();
+        assert!(std::fs::read(&file).unwrap() == expected, "{name}");
+    }
+    let refused = dir.path().join("refused.docx");
+    let ran = foffice(&["new", text(&refused), "--set", "language=0409"]);
+    assert_ne!(ran.code, 0);
+    assert!(!refused.exists());
+}
+
 #[test]
 fn points_to_the_page_images_when_the_edited_file_replaces_the_file() {
     let dir = tempfile::tempdir().unwrap();
