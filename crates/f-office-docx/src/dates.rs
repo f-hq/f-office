@@ -771,8 +771,9 @@ mod tests {
         second: 9,
     };
 
-    /// Dates without a picture and the names of the month and the day, as Word for Windows
-    /// writes them in the language.
+    /// Dates and times without a picture, in the form of the language that Word for Windows was
+    /// seen to write for a day and a month of two digits, and the names of the month and the day.
+    /// The zeros before one digit follow Windows' short date form of the language.
     #[test]
     fn writes_the_default_forms_and_the_names_of_a_language() {
         let names = "dddd, ddd|MMMM|MMM|d MMMM";
