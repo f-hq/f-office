@@ -12517,8 +12517,91 @@ fn default_latin_is_east_asian_reads_doc_defaults_val_only() {
     assert!(!normal_only.default_latin_is_east_asian());
 }
 
+/// Builds a shaper with `default_latin_east_asian` enabled on [`SlotRoutingFonts`].
+fn measure_slot_fonts(
+    run: &RunProps,
+    text: &str,
+    label: bool,
+) -> Vec<(crate::FontId, super::FontSide)> {
+    use crate::Shaper;
+    use crate::styles::{FontTable, Settings, Theme};
+
+    let profile = crate::profile::Profile::base();
+    let settings = Settings::default();
+    let shaper_settings =
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+            .with_default_latin_east_asian(true);
+    let theme = Theme::default();
+    let table = FontTable::default();
+    let mut shaper = Shaper::new(&SlotRoutingFonts, &theme, &table, &shaper_settings);
+    let mut glyphs = Vec::new();
+    if label {
+        shaper.measure_label(run, text, &mut glyphs);
+    } else {
+        shaper.measure(run, text, &mut glyphs);
+    }
+    glyphs
+        .into_iter()
+        .map(|g| (shaper.faces().get(g.face).unwrap().font, g.side))
+        .collect()
+}
+
 #[test]
-fn default_latin_east_asian_routes_non_complex_runs_and_marks_to_east_asian_slot() {
+fn default_latin_east_asian_routes_non_complex_runs_to_east_asian_slot() {
+    use crate::FontId;
+    use crate::props::FontRef;
+
+    let props = RunProps {
+        font_ascii: Some(FontRef::Name("Arial".to_owned())),
+        font_hansi: Some(FontRef::Name("Arial".to_owned())),
+        font_east_asia: Some(Box::new(FontRef::Name("MS Gothic".to_owned()))),
+        font_cs: Some(Box::new(FontRef::Name("Courier New".to_owned()))),
+        ..RunProps::default()
+    };
+
+    // Regular ASCII + high-ANSI run routes to MS Gothic (2) with FontSide::EastAsian.
+    assert_eq!(
+        measure_slot_fonts(&props, "PV é", false),
+        vec![(FontId::from_index(2), super::FontSide::EastAsian); 4]
+    );
+
+    // Non-East-Asian w:eastAsia and absent w:rFonts both substitute MS Mincho (6).
+    let latin_ea_props = RunProps {
+        font_east_asia: Some(Box::new(FontRef::Name("Arial".to_owned()))),
+        ..props.clone()
+    };
+    assert_eq!(
+        measure_slot_fonts(&latin_ea_props, "PV", false),
+        vec![(FontId::from_index(6), super::FontSide::EastAsian); 2]
+    );
+    assert_eq!(
+        measure_slot_fonts(&RunProps::default(), "PV", false),
+        vec![(FontId::from_index(6), super::FontSide::EastAsian); 2]
+    );
+
+    // List labels keep Arial (1), and <w:cs/> keeps Courier New (5).
+    assert_eq!(
+        measure_slot_fonts(&props, "1.", true)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect::<Vec<_>>(),
+        vec![FontId::from_index(1); 2]
+    );
+    let cs_props = RunProps {
+        complex: Some(true),
+        ..props
+    };
+    assert_eq!(
+        measure_slot_fonts(&cs_props, "PV", false)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect::<Vec<_>>(),
+        vec![FontId::from_index(5); 2]
+    );
+}
+
+#[test]
+fn default_latin_east_asian_mark_face_reads_east_asian_slot_directly() {
     use crate::props::FontRef;
     use crate::styles::{FontTable, Settings, Theme};
     use crate::{FontId, Shaper};
@@ -12531,87 +12614,22 @@ fn default_latin_east_asian_routes_non_complex_runs_and_marks_to_east_asian_slot
     let theme = Theme::default();
     let table = FontTable::default();
     let mut shaper = Shaper::new(&SlotRoutingFonts, &theme, &table, &shaper_settings);
-
-    let props = RunProps {
-        font_ascii: Some(FontRef::Name("Arial".to_owned())),
-        font_hansi: Some(FontRef::Name("Arial".to_owned())),
-        font_east_asia: Some(Box::new(FontRef::Name("MS Gothic".to_owned()))),
-        font_cs: Some(Box::new(FontRef::Name("Courier New".to_owned()))),
-        ..RunProps::default()
-    };
-    let measure_fonts = |shaper: &mut Shaper<'_>, run: &RunProps, text: &str, label: bool| {
-        let mut glyphs = Vec::new();
-        if label {
-            shaper.measure_label(run, text, &mut glyphs);
-        } else {
-            shaper.measure(run, text, &mut glyphs);
-        }
-        glyphs
-            .into_iter()
-            .map(|g| (shaper.faces().get(g.face).unwrap().font, g.side))
-            .collect::<Vec<_>>()
-    };
-
-    // Regular ASCII + high-ANSI run routes to MS Gothic (2) with FontSide::EastAsian.
-    let body = measure_fonts(&mut shaper, &props, "PV é", false);
-    assert_eq!(body.len(), 4);
-    assert!(
-        body.iter()
-            .all(|&(f, s)| f == FontId::from_index(2) && s == super::FontSide::EastAsian)
-    );
-
-    // Non-East-Asian w:eastAsia substitutes MS Mincho (6).
-    let latin_ea_props = RunProps {
-        font_east_asia: Some(Box::new(FontRef::Name("Arial".to_owned()))),
-        ..props.clone()
-    };
-    assert_eq!(
-        measure_fonts(&mut shaper, &latin_ea_props, "PV", false)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect::<Vec<_>>(),
-        vec![FontId::from_index(6); 2]
-    );
-
-    // List labels keep the ASCII font (Arial, 1), and <w:cs/> keeps Courier New (5).
-    assert_eq!(
-        measure_fonts(&mut shaper, &props, "1.", true)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect::<Vec<_>>(),
-        vec![FontId::from_index(1); 2]
-    );
-    let cs_props = RunProps {
-        complex: Some(true),
-        ..props.clone()
-    };
-    assert_eq!(
-        measure_fonts(&mut shaper, &cs_props, "PV", false)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect::<Vec<_>>(),
-        vec![FontId::from_index(5); 2]
-    );
-
-    // Absent w:rFonts substitutes MS Mincho (6) for text; empty marks resolve w:eastAsia directly
-    // (MS Gothic = 2 when set, Times New Roman = 4 when omitted even if w:ascii is Arial).
-    let blank_props = RunProps::default();
-    assert_eq!(
-        measure_fonts(&mut shaper, &blank_props, "PV", false)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect::<Vec<_>>(),
-        vec![FontId::from_index(6); 2]
-    );
-    let mark_font = |shaper: &mut Shaper<'_>, run: &RunProps| {
+    let mut mark_font = |run: &RunProps| {
         let face = shaper.east_asian_mark_face(run).unwrap();
         shaper.faces().get(face).unwrap().font
     };
-    assert_eq!(mark_font(&mut shaper, &props), FontId::from_index(2));
-    assert_eq!(mark_font(&mut shaper, &blank_props), FontId::from_index(4));
+
+    let with_ea = RunProps {
+        font_ascii: Some(FontRef::Name("Arial".to_owned())),
+        font_hansi: Some(FontRef::Name("Arial".to_owned())),
+        font_east_asia: Some(Box::new(FontRef::Name("MS Gothic".to_owned()))),
+        ..RunProps::default()
+    };
     let ascii_only = RunProps {
         font_east_asia: None,
-        ..props
+        ..with_ea.clone()
     };
-    assert_eq!(mark_font(&mut shaper, &ascii_only), FontId::from_index(4));
+    assert_eq!(mark_font(&with_ea), FontId::from_index(2));
+    assert_eq!(mark_font(&RunProps::default()), FontId::from_index(4));
+    assert_eq!(mark_font(&ascii_only), FontId::from_index(4));
 }
