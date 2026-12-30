@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use f_office::transaction::SourceDocument;
+use f_office::transaction::{PersonEntry, SourceDocument};
 use f_office::{Limits, MarkupMode, Options, PreparedDocument};
 use loro::{
     CommitOptions, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue, Subscription,
@@ -24,20 +24,29 @@ use crate::attributions::{Claims, Past, take_strays};
 use crate::bridge::{Bridge, ENGINE_ORIGIN};
 use crate::commenter::is_commenter_update;
 use crate::comments::Comments;
+use crate::definitions::{self, Writing};
 use crate::delta::{CollabDelta, deltas_of};
 use crate::stamp::{Attribution, Pen};
 use crate::store::{META, configure};
 
-/// The form of the shared document that this version writes: with the tracked changes and the
-/// comments of the document.
+/// The form of the shared document that this version writes for a new document: with the
+/// tracked changes and the comments of the document.
 const SCHEMA: i64 = 2;
 /// The first form, which this version reads too: without tracked changes and comments. A shared
 /// document of it takes the form [`SCHEMA`] with its first tracked change or comment.
 const FIRST_SCHEMA: i64 = 1;
+/// The form of a shared document that holds a definition of the styles part or the numbering
+/// part, or Word's switch of Track Changes, that a copy wrote. A shared document takes it with
+/// the first of them, so that a version that does not read them opens it no more.
+const DEFINED_SCHEMA: i64 = 3;
 /// The key that names a shared document that began in the first form.
 const RAISED_KEY: &str = "raised";
 /// The origin of the commit that raises the form, which no undo takes back.
 pub(crate) const FORM_ORIGIN: &str = "f-office/form";
+
+/// The origin of the commits of the definitions and the switch of Track Changes that a copy
+/// wrote: it begins with [`FORM_ORIGIN`], so that no undo takes them back.
+const DEFINITIONS_ORIGIN: &str = "f-office/form-definitions";
 
 /// The origin of what [`CollabDoc::settle_undo`] takes back: it begins with [`FORM_ORIGIN`], so
 /// that no undo takes it back in turn.
@@ -155,7 +164,7 @@ impl CollabDoc {
         else {
             return Err(CollabError::Malformed);
         };
-        if !matches!(schema, FIRST_SCHEMA | SCHEMA) {
+        if !matches!(schema, FIRST_SCHEMA | SCHEMA | DEFINED_SCHEMA) {
             return Err(CollabError::Schema(schema));
         }
         Ok(Self::around(doc))
@@ -166,7 +175,10 @@ impl CollabDoc {
         let deltas = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&deltas);
         let events = doc.subscribe_root(Arc::new(move |event| {
-            if matches!(event.origin, ENGINE_ORIGIN | FORM_ORIGIN) {
+            if matches!(
+                event.origin,
+                ENGINE_ORIGIN | FORM_ORIGIN | DEFINITIONS_ORIGIN
+            ) {
                 return;
             }
             let mut deltas = sink.lock().unwrap_or_else(PoisonError::into_inner);
@@ -344,19 +356,45 @@ impl CollabDoc {
         self.doc.get_map(META).get(RAISED_KEY).is_some()
     }
 
-    /// Raises a shared document of the first form to the form of this version, as a tracked
-    /// change or a comment needs it, so that a version that reads only the first form opens it
-    /// no more. No undo takes the form back.
-    pub(crate) fn raise_schema(&self) -> Result<(), CollabError> {
-        if self.schema() != Some(FIRST_SCHEMA) {
+    /// Raises the shared document to the form that what it holds needs, so that a version that
+    /// does not read that form opens it no more: [`DEFINED_SCHEMA`] once it holds a definition
+    /// or a setting that a copy wrote, else [`SCHEMA`] when the write before `signed` a tracked
+    /// change or a comment. No undo takes the form back.
+    pub(crate) fn raise_schema(&self, signed: bool) -> Result<(), CollabError> {
+        let wanted = if definitions::defines(&self.doc) {
+            DEFINED_SCHEMA
+        } else if signed {
+            SCHEMA
+        } else {
+            return Ok(());
+        };
+        let Some(form) = self.schema() else {
+            return Ok(());
+        };
+        if form >= wanted {
             return Ok(());
         }
         let meta = self.doc.get_map(META);
-        meta.insert(SCHEMA_KEY, SCHEMA)?;
-        meta.insert(RAISED_KEY, true)?;
+        meta.insert(SCHEMA_KEY, wanted)?;
+        if form == FIRST_SCHEMA {
+            meta.insert(RAISED_KEY, true)?;
+        }
         self.doc
             .commit_with(CommitOptions::new().origin(FORM_ORIGIN));
         Ok(())
+    }
+
+    /// The people that the people part of the document's first version names, in its order,
+    /// each with the account that Word recorded for it (**Imported author**), for a host that
+    /// links them to its own accounts. None of it reaches a file: the export keeps the first
+    /// version's people part as the file had it, and names a new author by the name alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] when the shared document holds no first version, and
+    /// [`CollabError::File`] for a first version that the engine does not read.
+    pub fn imported_authors(&self) -> Result<Vec<PersonEntry>, CollabError> {
+        Ok(open_source(&self.base_docx()?)?.people_entries())
     }
 
     /// Whom each tracked change, comment and reply that the update `update` adds, or whose
@@ -506,7 +544,9 @@ impl CollabDoc {
         let actor = fork.peer_id();
         let base = self.base_docx()?;
         let known = self.bridge(&open_source(&base)?, &base)?;
-        if known.plain && is_revised(&source, docx)? {
+        let switched_on =
+            source.tracks_revisions() && !definitions::shared_tracking(&fork, &known.base);
+        if known.plain && (switched_on || is_revised(&source, docx)?) {
             return Err(CollabError::NotShared);
         }
         let comments = if known.plain || !has_comments(&fork, &source) {
@@ -517,20 +557,23 @@ impl CollabDoc {
                 .comments
                 .kept_in(&fork, &source)
         };
+        // The definitions come first, in a commit of their own outside the batch, so that an
+        // undo of the batch leaves the styles and the lists that other copies may name since.
+        definitions::write(&fork, &source, &known.base, Writing::Added)?;
+        fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+        let defined = fork.oplog_vv().get(&actor).copied().unwrap_or(0);
         let mut next = 0;
         let mut pen = Pen::new(actor, &mut next, None, agent.clone());
         pen.learn(&fork);
         Bridge::rewrite(&fork, &source, comments, &mut pen)?;
         let signed = pen.signed();
         fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
-        if signed {
-            self.raise_schema()?;
-        }
         let before = self.doc.oplog_vv();
         let update = fork.export(ExportMode::updates(&before))?;
         self.doc
             .import_with(&update, AGENT_ORIGIN)
             .map_err(|_| CollabError::Malformed)?;
+        self.raise_schema(signed)?;
         let after = self.doc.oplog_vv();
         let counter_of = |vv: &VersionVector| vv.get(&actor).copied().unwrap_or(0);
         Ok(AgentBatch {
@@ -538,7 +581,7 @@ impl CollabDoc {
                 update,
                 deltas: self.take_deltas(),
             },
-            id: BatchId::new(actor, counter_of(&before)..counter_of(&after)),
+            id: BatchId::new(actor, counter_of(&before).max(defined)..counter_of(&after)),
         })
     }
 
@@ -561,16 +604,20 @@ impl CollabDoc {
     /// ([`Self::holds_batch`]).
     pub fn undo_agent_batch(&mut self, batch: &BatchId) -> Result<CollabChange, CollabError> {
         let before = self.doc.oplog_vv();
-        let span = IdSpan::new(batch.actor, batch.counters.start, batch.counters.end);
-        self.doc.set_next_commit_origin(AGENT_ORIGIN);
-        let commit =
+        // A batch that changed only definitions or the switch of Track Changes holds no
+        // operation that an undo takes back.
+        if !batch.counters.is_empty() {
+            let span = IdSpan::new(batch.actor, batch.counters.start, batch.counters.end);
+            self.doc.set_next_commit_origin(AGENT_ORIGIN);
+            let commit =
+                self.doc
+                    .inner()
+                    .undo_internal(span, &mut HashMap::default(), None, &mut |_| {})?;
+            drop(commit);
             self.doc
-                .inner()
-                .undo_internal(span, &mut HashMap::default(), None, &mut |_| {})?;
-        drop(commit);
-        self.doc
-            .commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
-        self.settle_undo(&before)?;
+                .commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+            self.settle_undo(&before)?;
+        }
         Ok(CollabChange {
             update: self.doc.export(ExportMode::updates(&before))?,
             deltas: self.take_deltas(),
@@ -620,6 +667,13 @@ impl CollabDoc {
     pub(crate) fn commit_engine(&self) {
         self.doc
             .commit_with(CommitOptions::new().origin(ENGINE_ORIGIN));
+    }
+
+    /// Commits the definitions and the switch of Track Changes that this copy wrote, which no
+    /// undo takes back.
+    pub(crate) fn commit_definitions(&self) {
+        self.doc
+            .commit_with(CommitOptions::new().origin(DEFINITIONS_ORIGIN));
     }
 }
 

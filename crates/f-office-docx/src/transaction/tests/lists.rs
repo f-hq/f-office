@@ -1,10 +1,16 @@
 //! Tests of the edits of lists: a new list added to a numbering part that the edit makes, with
-//! its relationship and content type; levels changed within their bounds; and a paragraph of a
-//! list style taken out of its list.
+//! its relationship and content type, with the IDs above the largest or, for a source with IDs
+//! of its own, the lowest free ones from its first, and no ID above the largest 32-bit signed
+//! integer; levels changed within their bounds; an empty list item that Enter takes out of its
+//! list and that a split from outside the editing keeps; and a paragraph of a list style taken
+//! out of its list.
 
-use super::super::{Edit, EditPosition, EditRange, LevelDefinition, ListDefinition, ListPlace};
+use super::super::{
+    Edit, EditPosition, EditRange, HistoryMode, LevelDefinition, ListDefinition, ListPlace,
+};
 use super::package::{
-    all_paragraphs, apply_checked, body, part_text, read_texts, word_package, word_package_styled,
+    all_paragraphs, apply_checked, body, open, part_text, read_texts, word_package,
+    word_package_styled,
 };
 use crate::testing::WordParts;
 use crate::text_source::Affinity;
@@ -109,6 +115,96 @@ fn a_level_change_moves_list_paragraphs_within_the_nine_levels() {
         }]
     });
     assert_eq!(body(&applied.source), leveled_body(1));
+}
+
+#[test]
+fn new_lists_take_the_ids_above_the_largest_or_the_lowest_free_from_the_first_of_their_own() {
+    // The numbering part holds the abstract list 0 and the list 1.
+    let paragraphs =
+        "<w:p><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r></w:p>";
+    let original = word_package(paragraphs, |builder| {
+        builder.word_part(
+            "rIdNumbering",
+            "numbering",
+            "numbering.xml",
+            "numbering",
+            NUMBERING,
+        )
+    });
+    let ids = |first: Option<u32>| {
+        let mut source = open(&original);
+        source.set_first_list_id(first);
+        for paragraph in 0..2 {
+            let list =
+                ListDefinition::new(vec![LevelDefinition::new("decimal", "%1.", 1, (720, 360))]);
+            let edit = Edit::NewList {
+                range: whole(&source, paragraph, paragraph),
+                list,
+            };
+            source.apply(&[edit], None, HistoryMode::New).unwrap();
+        }
+        let numbering = source
+            .definition_markup()
+            .into_iter()
+            .map(|(key, _)| format!("{key:?}"))
+            .collect::<Vec<_>>();
+        (body(&source), numbering)
+    };
+    let (word, numbering) = ids(None);
+    assert!(word.contains(r#"<w:numId w:val="2"/>"#) && word.contains(r#"<w:numId w:val="3"/>"#));
+    assert!(
+        numbering.contains(&r#"AbstractList("2")"#.to_owned()),
+        "{numbering:?}"
+    );
+    let (own, numbering) = ids(Some(1000));
+    assert!(own.contains(r#"<w:numId w:val="1000"/>"#), "{own}");
+    assert!(own.contains(r#"<w:numId w:val="1001"/>"#), "{own}");
+    for key in [
+        r#"AbstractList("1000")"#,
+        r#"AbstractList("1001")"#,
+        r#"List("1001")"#,
+    ] {
+        assert!(numbering.contains(&key.to_owned()), "{numbering:?}");
+    }
+    // Past the largest 32-bit signed integer, a new list takes the lowest number left.
+    let (last, numbering) = ids(Some(2_147_483_647));
+    assert!(last.contains(r#"<w:numId w:val="2147483647"/>"#), "{last}");
+    assert!(last.contains(r#"<w:numId w:val="2"/>"#), "{last}");
+    for key in [r#"AbstractList("2147483647")"#, r#"AbstractList("1")"#] {
+        assert!(numbering.contains(&key.to_owned()), "{numbering:?}");
+    }
+}
+
+#[test]
+fn an_empty_list_item_leaves_its_list_on_enter_and_splits_from_outside_the_editing() {
+    let item =
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>"#;
+    let original = word_package(item, |builder| {
+        builder.word_part(
+            "rIdNumbering",
+            "numbering",
+            "numbering.xml",
+            "numbering",
+            NUMBERING,
+        )
+    });
+    let split = |mode| {
+        let mut source = open(&original);
+        let paragraph = all_paragraphs(&source)[0];
+        let at = EditPosition::new(paragraph, 0, Affinity::After);
+        source
+            .apply(&[Edit::SplitParagraph { at }], None, mode)
+            .unwrap();
+        body(&source)
+    };
+    let entered = split(HistoryMode::New);
+    assert_eq!(
+        entered.matches("<w:p>").count() + entered.matches("<w:p ").count(),
+        1
+    );
+    assert!(!entered.contains("w:numId w:val=\"1\""), "{entered}");
+    let synced = split(HistoryMode::Outside);
+    assert_eq!(synced.matches("w:numId w:val=\"1\"").count(), 2, "{synced}");
 }
 
 #[test]

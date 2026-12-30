@@ -22,6 +22,25 @@ use crate::stamp::{Attribution, public_name};
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
 const SKIPPED_STEPS: usize = 64;
 
+/// The binary digits of the count of the IDs of the block of list IDs of each copy.
+const LIST_BLOCK_BITS: u32 = 10;
+
+/// The count of the IDs of the block of list IDs of each copy, 1024.
+const LIST_BLOCK: u32 = 1 << LIST_BLOCK_BITS;
+
+/// The count of the blocks of list IDs, so that every ID of the last block stays below 2^31,
+/// above which a 32-bit signed number cannot hold it.
+const LIST_BLOCKS: u64 = (1 << (31 - LIST_BLOCK_BITS)) - 1;
+
+/// The first ID of the lists and the abstract lists that the copy of the actor `actor` adds:
+/// the start of a block of [`LIST_BLOCK`] IDs that the actor picks, so that copies that add
+/// lists at the same time, also offline, take IDs of their own. Two copies share a block only
+/// when their actors leave one remainder.
+fn first_list_id(actor: u64) -> u32 {
+    let block = u32::try_from(actor % LIST_BLOCKS).unwrap_or(0);
+    1 + block * LIST_BLOCK
+}
+
 /// The source host `H` as the bridge drives it: the bridge reads and edits the text that shows
 /// every tracked change, as the shared document holds it, whatever the host shows the person.
 struct Engine<'a, H> {
@@ -107,6 +126,7 @@ impl<H: SourceHost> CollabHost<H> {
     /// engine's refusals.
     pub fn join(mut host: H, doc: CollabDoc) -> Result<(Self, Option<Commit>), CollabError> {
         host.set_own_tracking(false);
+        host.set_first_list_id(Some(first_list_id(doc.actor())));
         let base = doc.base_docx()?;
         let mut bridge = {
             let shown = host.source().shown();
@@ -420,10 +440,15 @@ impl<H: SourceHost> CollabHost<H> {
             (written, pen.signed())
         };
         self.doc.commit_engine();
-        if signed {
-            self.doc.raise_schema()?;
+        // The definitions go in a commit of their own that no undo takes back: a paragraph of
+        // another copy may name a list or a style that this copy added, whatever it undoes.
+        if matches!(written, Ok(true)) {
+            self.bridge
+                .write_definitions(self.doc.loro(), self.host.source())?;
+            self.doc.commit_definitions();
         }
-        written
+        self.doc.raise_schema(signed)?;
+        written.map(|_| ())
     }
 
     /// Runs `edit` on the source host as an edit of the person: tracked in Suggesting mode, and
@@ -651,6 +676,12 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     /// that the edits of other copies come in as they are.
     fn set_own_tracking(&mut self, on: bool) {
         self.tracking = on;
+    }
+
+    /// Sets the first ID of the copy's lists in place of the one that the copy took from its
+    /// actor when it joined.
+    fn set_first_list_id(&mut self, first: Option<u32>) {
+        self.host.set_first_list_id(first);
     }
 
     /// Shows the document in the markup mode `mode` for this copy alone: the shared document

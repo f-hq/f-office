@@ -3,14 +3,16 @@
 
 mod cases;
 mod commenter;
+mod definitions;
 mod random;
 mod review;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use f_office::transaction::{
-    Affinity, Block, Commit, Edit, EditPosition, EditRange, HistoryMode, NewTable, NodeKey,
-    PropertyElement, Refusal, RunProperty, SourceDocument, ThreadComment,
+    Affinity, Block, Commit, DefinitionKey, Edit, EditPosition, EditRange, HistoryMode, NewTable,
+    NodeKey, PropertyElement, Refusal, RunProperty, SourceDocument, ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
@@ -282,15 +284,18 @@ impl Room {
         }
     }
 
-    /// Checks that every copy holds the same shared document and the same source, and that the
-    /// DOCX file of the current version opens again as that source.
+    /// Checks that every copy holds the same shared document and the same source, with the same
+    /// definitions and switch of Track Changes, and that the DOCX file of the current version
+    /// opens again as that source.
     pub(super) fn check(&self) {
         let first = &self.clients[0];
         let state = first.doc().loro().get_deep_value();
         let content = dump(first.source());
+        let defined = definitions_of(first.source());
         for (index, client) in self.clients.iter().enumerate().skip(1) {
             assert_eq!(client.doc().loro().get_deep_value(), state, "copy {index}");
             assert_eq!(dump(client.source()), content, "copy {index}");
+            assert_eq!(definitions_of(client.source()), defined, "copy {index}");
         }
         let docx = first.doc().export_docx().unwrap();
         let findings =
@@ -301,7 +306,15 @@ impl Room {
         );
         let exported = open_source(&docx).unwrap();
         assert_eq!(dump(&exported), content, "the exported file");
+        assert_eq!(definitions_of(&exported), defined, "the exported file");
     }
+}
+
+/// The definitions of the styles part and the numbering part of `source` by their keys, and
+/// whether it tracks the changes of the whole document.
+pub(super) fn definitions_of(source: &SourceDocument) -> (BTreeMap<DefinitionKey, String>, bool) {
+    let definitions = source.definition_markup().into_iter().collect();
+    (definitions, source.tracks_revisions())
 }
 
 /// The copy of actor `actor` of the shared document of the snapshot `snapshot`, joined with a
@@ -587,6 +600,10 @@ impl SourceHost for Refusing {
 
     fn set_own_tracking(&mut self, on: bool) {
         SourceHost::set_own_tracking(&mut self.source, on);
+    }
+
+    fn set_first_list_id(&mut self, first: Option<u32>) {
+        SourceHost::set_first_list_id(&mut self.source, first);
     }
 
     fn set_markup_mode(&mut self, mode: f_office::MarkupMode) -> Result<Commit, Self::Failure> {

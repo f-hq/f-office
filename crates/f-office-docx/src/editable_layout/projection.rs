@@ -349,6 +349,12 @@ impl EditableLayoutEngine {
         self.projection.source.set_own_tracking(on);
     }
 
+    /// Makes the lists that the engine's edits add take IDs from `first` on
+    /// ([`SourceDocument::set_first_list_id`]). It changes no page.
+    pub fn set_first_list_id(&mut self, first: Option<u32>) {
+        self.projection.source.set_first_list_id(first);
+    }
+
     /// Runs `edits` as one transaction on the document's source, with `selection` the selection
     /// before it, and lays out again what the transaction changed: the blocks that its change set
     /// names are read again in their places, and the pages from the first that holds one of

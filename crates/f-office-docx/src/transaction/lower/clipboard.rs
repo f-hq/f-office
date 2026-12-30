@@ -21,6 +21,7 @@ use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{check_unlocked, index_in_parent, is_marker, w_child};
 use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument};
+use super::lists::{ABSTRACT_LIST_IDS, LIST_IDS, ListIds};
 use super::{REMOVED_STOPS, Work, check_range, first_key, is_empty};
 use crate::kinds;
 use crate::ns::{A, ASVG, PIC, R, REL_NUMBERING, REL_STYLES, W, W14, WP};
@@ -571,10 +572,8 @@ impl Work<'_> {
         };
         let target = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         let root = target.root_element()?;
-        let mut next_abs = largest_numbering_id(target, root, "abstractNum", "abstractNumId")
-            .map_or(0, |id| id + 1);
-        let mut next_num =
-            largest_numbering_id(target, root, "num", "numId").map_or(1, |id| id + 1);
+        let mut abstract_ids = ListIds::of(target, root, ABSTRACT_LIST_IDS, self.first_list_id);
+        let mut list_ids = ListIds::of(target, root, LIST_IDS, self.first_list_id);
 
         let stage_at = target.child_count(root);
         let staged_keys = target.replace_children(root, stage_at..stage_at, xml)?;
@@ -607,8 +606,7 @@ impl Work<'_> {
             let new_abs = if let Some(mapped) = abs_map.get(&old_abs) {
                 mapped.clone()
             } else {
-                let allocated = next_abs.to_string();
-                next_abs += 1;
+                let allocated = abstract_ids.take().to_string();
                 if let Some(inc_abs) = incoming_abs {
                     let abs_pos = first_child_position(target, root, &["num", "numIdMacAtCleanup"]);
                     let copied_abs = target.copy_node(inc_abs, true, root, abs_pos)?;
@@ -617,8 +615,7 @@ impl Work<'_> {
                 abs_map.insert(old_abs.clone(), allocated.clone());
                 allocated
             };
-            let new_num = next_num.to_string();
-            next_num += 1;
+            let new_num = list_ids.take().to_string();
             let num_pos = first_child_position(target, root, &["numIdMacAtCleanup"]);
             let staged_idx = index_in_parent(target, staged).unwrap_or(num_pos);
             let insert_at = num_pos.min(staged_idx);
@@ -1251,19 +1248,6 @@ fn find_child_by_attr(
                 .attribute(child, Some(W), attr)
                 .is_some_and(|val| val.trim() == wanted)
     })
-}
-
-/// Largest numeric `w:{attr}` among `w:{local}` children of `root`.
-fn largest_numbering_id(part: &XmlPart, root: NodeKey, local: &str, attr: &str) -> Option<u32> {
-    part.children(root)
-        .filter(|&child| part.is(child, W, local))
-        .filter_map(|child| {
-            part.attribute(child, Some(W), attr)?
-                .trim()
-                .parse::<u32>()
-                .ok()
-        })
-        .max()
 }
 
 /// First child index of `root` matching any of `locals`, or `child_count(root)`.

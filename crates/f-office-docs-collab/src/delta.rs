@@ -1,11 +1,16 @@
 //! The changes that an update makes to the shared document, read from Loro's events in the form
 //! that the bridge applies to the edit engine's copy.
 
+use f_office::transaction::DefinitionKey;
 use loro::event::{ContainerDiff, Diff};
 use loro::{ContainerID, Index, TextDelta};
 
 use crate::comments::comment_of_key;
-use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, STORY_PARAGRAPHS, STORY_TEXT, TABLES};
+use crate::definitions::key_of;
+use crate::store::{
+    BODY, BODY_PARAGRAPHS, COMMENTS, DEFINITIONS, META, SETTINGS, STORY_PARAGRAPHS, STORY_TEXT,
+    TABLES,
+};
 use crate::table::{CELLS, CellKey};
 
 /// One change that an update made to the shared document (**Collab delta**), in the order of
@@ -48,6 +53,14 @@ pub enum CollabDelta {
         /// The comment's ID in the shared document.
         id: String,
     },
+    /// A style, an abstract list or a list of the styles part or the numbering part: its
+    /// definition, or that it is gone.
+    Definition {
+        /// The definition's kind and ID.
+        key: DefinitionKey,
+    },
+    /// A setting of the whole document: whether Word tracks its changes (`w:trackRevisions`).
+    Settings,
     /// Something else of the document, which the copy reads again whole.
     Document,
 }
@@ -99,6 +112,15 @@ pub(crate) fn deltas_of(diff: &ContainerDiff<'_>, deltas: &mut Vec<CollabDelta>)
         }
         // The form and the first version, which change nothing of the content.
         ([META, ..], _) => {}
+        ([DEFINITIONS], Diff::Map(map)) => {
+            for text in map.updated.keys() {
+                deltas.push(
+                    key_of(text)
+                        .map_or(CollabDelta::Document, |key| CollabDelta::Definition { key }),
+                );
+            }
+        }
+        ([SETTINGS, ..], _) => deltas.push(CollabDelta::Settings),
         ([TABLES], Diff::Map(map)) => deltas.extend(
             map.updated
                 .keys()
@@ -189,10 +211,11 @@ fn body_deltas(items: &[TextDelta], deltas: &mut Vec<CollabDelta>) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use loro::LoroDoc;
+    use f_office::transaction::DefinitionKey;
+    use loro::{LoroDoc, LoroValue};
 
     use super::{CollabDelta, deltas_of};
-    use crate::store::{BODY, TABLES, configure};
+    use crate::store::{BODY, DEFINITIONS, SETTINGS, TABLES, configure};
     use crate::table::{CellKey, ensure_cell_story};
 
     /// The deltas of the next events of `doc` after `change`, made on a copy and imported.
@@ -264,5 +287,32 @@ mod tests {
                 column: "c".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn the_events_of_an_update_name_the_definitions_and_the_settings_that_it_changed() {
+        let doc = LoroDoc::new();
+        configure(&doc);
+        doc.get_text(BODY).insert(0, "a").unwrap();
+        doc.commit();
+        let deltas = imported(&doc, |other| {
+            let definitions = other.get_map(DEFINITIONS);
+            definitions.insert("style:Quote", LoroValue::Null).unwrap();
+            definitions.insert("unknown", LoroValue::Null).unwrap();
+            other
+                .get_map(SETTINGS)
+                .insert("track_revisions", true)
+                .unwrap();
+        });
+        assert_eq!(deltas.len(), 3);
+        for wanted in [
+            CollabDelta::Definition {
+                key: DefinitionKey::Style("Quote".to_owned()),
+            },
+            CollabDelta::Document,
+            CollabDelta::Settings,
+        ] {
+            assert!(deltas.contains(&wanted), "{deltas:?}");
+        }
     }
 }

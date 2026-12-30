@@ -3,6 +3,7 @@
 //! as [`crate::JsRenderer`], so that the room on the server and a page load the CRDT of a
 //! document, exchange its updates and write its checkpoints without a second module.
 
+use f_office::transaction::{PersonEntry, WordAccount};
 use f_office_docs_collab::{AgentBatch, Attribution, BatchId, CollabDoc};
 use wasm_bindgen::prelude::*;
 
@@ -239,6 +240,46 @@ impl JsSharedDocument {
             .map(|change| change.update)
             .map_err(js)
     }
+
+    /// The people that Word's people part of the document's first version names, in its
+    /// order, with the account that Word recorded for each ([`CollabDoc::imported_authors`]),
+    /// for a host that links them to its own accounts: a JSON array of objects with the keys
+    /// `author` (the name that the person's tracked changes and comments carry), `provider`
+    /// (`w15:providerId`, such as `AD`, `Windows Live` or `None`), `user_id` (`w15:userId`)
+    /// and `email` (the address that the ID holds), each of the last three `null` when Word
+    /// recorded none. Nothing of it goes into a file that the document writes.
+    ///
+    /// # Errors
+    ///
+    /// Throws for a first version that the engine does not read.
+    #[wasm_bindgen(js_name = importedAuthors)]
+    pub fn imported_authors(&self) -> Result<String, JsError> {
+        let entries = self.0.imported_authors().map_err(js)?;
+        let authors: Vec<ImportedAuthor<'_>> = entries.iter().map(ImportedAuthor::of).collect();
+        serde_json::to_string(&authors).map_err(js)
+    }
+}
+
+/// One person of [`JsSharedDocument::imported_authors`], as JavaScript reads it.
+#[derive(serde::Serialize)]
+struct ImportedAuthor<'a> {
+    author: &'a str,
+    provider: Option<&'a str>,
+    user_id: Option<&'a str>,
+    email: Option<&'a str>,
+}
+
+impl<'a> ImportedAuthor<'a> {
+    /// The person of the people part's entry `entry`.
+    fn of(entry: &'a PersonEntry) -> Self {
+        let account = entry.account.as_ref();
+        Self {
+            author: &entry.author,
+            provider: account.map(|account| account.provider.as_str()),
+            user_id: account.map(|account| account.user.as_str()),
+            email: account.and_then(WordAccount::email),
+        }
+    }
 }
 
 /// What an agent wrote into the shared document at once, for JavaScript, as [`AgentBatch`]
@@ -391,5 +432,39 @@ mod tests {
             .unwrap()
             .export_docx()
             .unwrap()
+    }
+
+    #[test]
+    fn the_imported_authors_name_the_accounts_of_the_people_part_and_no_file_gains_one() {
+        use f_office_docx::testing::{
+            CONTENT_TYPES, CONTENT_TYPES_PART, DOCUMENT, package, word_2013_document,
+        };
+        let people = concat!(
+            r#"<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">"#,
+            r#"<w15:person w15:author="Ada Word"><w15:presenceInfo w15:providerId="AD" w15:userId="S::ada@example.com::1f2e"/></w15:person>"#,
+            r#"<w15:person w15:author="Guest"/>"#,
+            "</w15:people>",
+        );
+        let docx = package(word_2013_document("<w:p><w:r><w:t>one</w:t></w:r></w:p>"))
+            .part(CONTENT_TYPES_PART, CONTENT_TYPES)
+            .relationship(DOCUMENT, "rIdPeople", "people", "people.xml")
+            .part("word/people.xml", people)
+            .zip()
+            .unwrap();
+        let doc = JsSharedDocument::from_docx(&docx).unwrap();
+        let authors = doc.imported_authors().unwrap();
+        assert_eq!(
+            authors,
+            concat!(
+                r#"[{"author":"Ada Word","provider":"AD","user_id":"S::ada@example.com::1f2e","email":"ada@example.com"},"#,
+                r#"{"author":"Guest","provider":null,"user_id":null,"email":null}]"#,
+            )
+        );
+        let exported = doc.export_docx().unwrap();
+        let again = JsSharedDocument::from_docx(&exported).unwrap();
+        assert_eq!(again.imported_authors().unwrap(), authors);
+        let blank = blank_document(&BlankDocument::default()).unwrap();
+        let none = JsSharedDocument::from_docx(&blank).unwrap();
+        assert_eq!(none.imported_authors().unwrap(), "[]");
     }
 }

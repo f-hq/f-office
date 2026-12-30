@@ -3,6 +3,7 @@
 //! its relationship and its content type when the source has none. A paragraph's list
 //! reference (`w:numPr`) keeps the children that the edit does not name.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use f_office_xml::{NodeKey, escaped};
@@ -302,18 +303,9 @@ impl Work<'_> {
         };
         let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
         let root = part.root_element()?;
-        let largest = |local: &str, attribute: &str| {
-            part.children(root)
-                .filter(|child| part.is(*child, W, local))
-                .filter_map(|child| {
-                    part.attribute(child, Some(W), attribute)?
-                        .parse::<u32>()
-                        .ok()
-                })
-                .max()
-        };
-        let abstract_id = largest("abstractNum", "abstractNumId").map_or(0, |id| id + 1);
-        let id = largest("num", "numId").map_or(1, |id| id + 1);
+        let first = self.first_list_id;
+        let abstract_id = ListIds::of(part, root, ABSTRACT_LIST_IDS, first).take();
+        let id = ListIds::of(part, root, LIST_IDS, first).take();
         let name_of_list = part
             .qualified_name(root, W, "abstractNum")
             .ok_or_else(|| Refusal::Xml(f_office_xml::Error::UnboundNamespace(W.to_owned())))?;
@@ -335,6 +327,74 @@ impl Work<'_> {
         Ok(id)
     }
 }
+
+/// The element, the attribute and the lowest ID of the abstract lists of a numbering part.
+pub(super) const ABSTRACT_LIST_IDS: (&str, &str, u32) = ("abstractNum", "abstractNumId", 0);
+
+/// The element, the attribute and the lowest ID of the lists of a numbering part, whose ID 0
+/// names no list.
+pub(super) const LIST_IDS: (&str, &str, u32) = ("num", "numId", 1);
+
+/// The IDs that the new lists or abstract lists of a numbering part take: each the ID above
+/// the largest of its kind, as Word gives them, or, from the first ID of the source's own, the
+/// lowest that none of its kind holds.
+pub(super) struct ListIds {
+    /// The IDs that the part's elements of the kind hold, and those given since.
+    used: BTreeSet<u32>,
+    /// The first ID of the source's own, if it has one.
+    first: Option<u32>,
+    /// The lowest ID of the kind.
+    lowest: u32,
+}
+
+impl ListIds {
+    /// The IDs of the kind `(local, attribute, lowest)` of the children of `root` in `part`,
+    /// from `first` on when it gives one.
+    pub(super) fn of(
+        part: &f_office_xml::XmlPart,
+        root: NodeKey,
+        (local, attribute, lowest): (&str, &str, u32),
+        first: Option<u32>,
+    ) -> Self {
+        let used = part
+            .children(root)
+            .filter(|child| part.is(*child, W, local))
+            .filter_map(|child| {
+                part.attribute(child, Some(W), attribute)?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        Self {
+            used,
+            first,
+            lowest,
+        }
+    }
+
+    /// The ID of the next new element of the kind, which counts as held from then on. Past
+    /// [`LARGEST_LIST_ID`] it takes the lowest ID that none of its kind holds.
+    pub(super) fn take(&mut self) -> u32 {
+        let start = match self.first {
+            Some(first) => first.max(self.lowest),
+            None => self
+                .used
+                .last()
+                .map_or(self.lowest, |largest| largest.saturating_add(1)),
+        };
+        let id = (start..=LARGEST_LIST_ID)
+            .chain(self.lowest..=LARGEST_LIST_ID)
+            .find(|id| !self.used.contains(id))
+            .unwrap_or(start);
+        self.used.insert(id);
+        id
+    }
+}
+
+/// The largest ID that a new list or abstract list takes: the largest 32-bit signed integer, so
+/// that a reader that keeps the numbers of the numbering part as such integers reads every one.
+pub(super) const LARGEST_LIST_ID: u32 = u32::MAX >> 1;
 
 /// The markup of the abstract list `id` of the levels of `list`, whose elements and attributes
 /// take the prefix `w` (with its colon).

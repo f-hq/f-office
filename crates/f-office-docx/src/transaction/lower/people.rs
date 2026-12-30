@@ -152,6 +152,32 @@ pub struct WordAccount {
     pub user: String,
 }
 
+impl WordAccount {
+    /// The email address that the person's ID holds, if it holds one: Word writes the ID of an
+    /// `AD` account as `S::<address>::<object ID>`, and other providers write the address
+    /// alone or an ID without one.
+    #[must_use]
+    pub fn email(&self) -> Option<&str> {
+        self.user.split("::").find(|part| is_address(part))
+    }
+}
+
+/// Whether `text` is an email address: a name, one `@` and a domain with a dot inside it, and
+/// no space.
+fn is_address(text: &str) -> bool {
+    let Some((name, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let inner_dot = domain
+        .find('.')
+        .is_some_and(|at| at > 0 && at + 1 < domain.len());
+    !name.is_empty()
+        && inner_dot
+        && !domain.ends_with('.')
+        && !text.contains(char::is_whitespace)
+        && !domain.contains('@')
+}
+
 impl SourceDocument {
     /// The people that the people part of the current version names, in its order, each with
     /// the account that Word recorded for it: none when the source has no people part or its

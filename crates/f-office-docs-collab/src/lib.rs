@@ -8,6 +8,7 @@ mod bridge;
 mod commenter;
 mod comments;
 mod content;
+mod definitions;
 mod delta;
 mod diff;
 mod doc;

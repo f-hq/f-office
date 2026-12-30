@@ -92,6 +92,10 @@ pub trait SourceHost {
     /// the access; a host without such a document has nothing to do.
     fn set_commenting(&mut self, _on: bool) {}
 
+    /// Makes the lists that the edits add take IDs from `first` on
+    /// ([`SourceDocument::set_first_list_id`]).
+    fn set_first_list_id(&mut self, first: Option<u32>);
+
     /// Reads the text of the document in the markup mode `mode` from now on, and shows it so
     /// ([`SourceDocument::set_markup_mode`]).
     ///
@@ -172,6 +176,10 @@ impl SourceHost for SourceDocument {
 
     fn set_own_tracking(&mut self, on: bool) {
         Self::set_own_tracking(self, on);
+    }
+
+    fn set_first_list_id(&mut self, first: Option<u32>) {
+        Self::set_first_list_id(self, first);
     }
 
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, Refusal> {

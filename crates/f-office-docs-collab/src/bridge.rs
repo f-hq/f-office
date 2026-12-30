@@ -25,6 +25,7 @@ use loro::{ContainerID, ContainerTrait, Index, LoroDoc, LoroText};
 use crate::CollabError;
 use crate::comments::Comments;
 use crate::content::{BlockContent, BlockKind, Marks, complete, paragraph_of};
+use crate::definitions::{self, BaseDefinitions, Writing};
 use crate::delta::CollabDelta;
 use crate::diff::diff;
 use crate::engine::{
@@ -171,11 +172,29 @@ fn relationships(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("rels"))
 }
 
-/// Whether the part `name` is one that the edits of comments change: a comments part, the list
-/// of the people in them, or the content types, which name a new part.
+/// Whether the part `name` is one that the edits of comments change: a comments part, or the
+/// list of the people in them.
 fn comment_part(name: &str) -> bool {
     let file = name.rsplit('/').next().unwrap_or(name);
-    file.starts_with("comments") || matches!(file, "people.xml" | "[Content_Types].xml")
+    file.starts_with("comments") || file == "people.xml"
+}
+
+/// Whether the part `name` lists the content types of the package's parts, which a new part
+/// changes.
+fn content_types(name: &str) -> bool {
+    name == "[Content_Types].xml"
+}
+
+/// Whether the part `name` is the styles part, the numbering part or the settings part of
+/// `source`, whose definitions and switch of Track Changes the shared document holds.
+fn defining_part(source: &SourceDocument, name: &str) -> bool {
+    [
+        source.styles_part(),
+        source.numbering_part(),
+        source.settings_part(),
+    ]
+    .iter()
+    .any(|part| part.as_deref() == Some(name))
 }
 
 /// Whether the mark of the paragraph `node` of `source` is deleted by a tracked change.
@@ -217,6 +236,8 @@ struct Work {
     cells: BTreeSet<(String, CellKey)>,
     /// Whether comments changed.
     comments: bool,
+    /// Whether definitions or the settings changed.
+    definitions: bool,
     /// Whether the copy reads the whole document again.
     all: bool,
 }
@@ -247,6 +268,7 @@ impl Work {
                     ));
                 }
                 CollabDelta::Comment { .. } => work.comments = true,
+                CollabDelta::Definition { .. } | CollabDelta::Settings => work.definitions = true,
                 CollabDelta::Document => work.all = true,
             }
         }
@@ -287,6 +309,8 @@ pub(crate) struct Bridge {
     /// tracked changes and comments.
     pub(crate) plain: bool,
     pub(crate) comments: Comments,
+    /// The definitions and the switch of Track Changes of the first version.
+    pub(crate) base: BaseDefinitions,
 }
 
 impl Bridge {
@@ -311,6 +335,7 @@ impl Bridge {
             pen,
         )?;
         bridge.body = entries;
+        bridge.base = BaseDefinitions::of(source);
         Ok(bridge)
     }
 
@@ -354,7 +379,7 @@ impl Bridge {
         source: &SourceDocument,
         changes: &ChangeSet,
         pen: &mut Pen<'_>,
-    ) -> Result<(), CollabError> {
+    ) -> Result<bool, CollabError> {
         let mut changes = changes.clone();
         let mut touched: HashSet<NodeKey> = changes
             .text
@@ -380,26 +405,37 @@ impl Bridge {
         self.write_commit(doc, source, &changes, pen)
     }
 
-    /// Writes the changes `changes` of a commit of `source` into the shared document `doc`.
+    /// Writes the changes `changes` of a commit of `source` into the shared document `doc`, and
+    /// says whether the commit changed the styles, the numbering or the settings, whose
+    /// definitions [`Self::write_definitions`] writes after it.
     ///
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a commit that changed what the shared document
-    /// does not hold: another story than the body, a part other than relationships and those
-    /// of the comments, or a comment of the first version that a shared document of the first
-    /// form does not hold.
+    /// does not hold: another story than the body, a part other than relationships, the content
+    /// types, the styles, the numbering, the settings and those of the comments, a comment of
+    /// the first version that a shared document of the first form does not hold, or any commit
+    /// that leaves Word's switch of Track Changes on in such a document, which holds no tracked
+    /// changes.
     pub(crate) fn write_commit(
         &mut self,
         doc: &LoroDoc,
         source: &SourceDocument,
         changes: &ChangeSet,
         pen: &mut Pen<'_>,
-    ) -> Result<(), CollabError> {
+    ) -> Result<bool, CollabError> {
         let commented = changes.parts.iter().any(|part| comment_part(part));
-        let shared = |part: &String| relationships(part) || (!self.plain && comment_part(part));
+        let defined = changes.parts.iter().any(|part| defining_part(source, part));
+        let shared = |part: &String| {
+            relationships(part)
+                || content_types(part)
+                || defining_part(source, part)
+                || (!self.plain && comment_part(part))
+        };
         if changes.story != StoryKey::Body
             || !changes.parts.iter().all(shared)
             || (commented && !self.comments.keeps_unshared(source))
+            || (self.plain && source.tracks_revisions())
         {
             return Err(CollabError::NotShared);
         }
@@ -451,7 +487,22 @@ impl Bridge {
         if commented || !self.comments.is_empty() {
             self.write_comments(doc, source, pen)?;
         }
-        Ok(())
+        Ok(defined)
+    }
+
+    /// Writes into the shared document `doc` the definitions and the switch of Track Changes
+    /// of `source` that differ from those that it holds, after a commit that changed them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollabError::Malformed`] when `doc` holds a definition of another form, and the
+    /// CRDT's errors.
+    pub(crate) fn write_definitions(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+    ) -> Result<(), CollabError> {
+        definitions::write(doc, source, &self.base, Writing::All)
     }
 
     /// Adds to `dirty` what the change of the element `node` changed: the table whose own
@@ -717,6 +768,14 @@ impl Bridge {
             work.tables = shared_ids(doc);
         }
         let mut commits = Vec::new();
+        // The definitions come first, so that the body's paragraphs find the styles and the
+        // lists that they name.
+        if work.all || work.definitions {
+            let edits = definitions::edits(doc, host.source(), &self.base)?;
+            if !edits.is_empty() {
+                commits.push(host.transact(&edits)?);
+            }
+        }
         let mut synced = HashSet::new();
         self.sync_body(doc, host, &work, (&mut commits, &mut synced))?;
         for id in &work.tables {

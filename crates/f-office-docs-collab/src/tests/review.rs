@@ -443,13 +443,13 @@ fn an_agent_signs_what_is_new_in_its_file_and_keeps_the_rest() {
 
 /// A shared document of the first form, as version 0.16.1 stored it, of a document without
 /// tracked changes and comments, with an agent's edit after its first version.
-const FIRST_FORM: &[u8] = include_bytes!("data/form-1-plain.bin");
+pub(super) const FIRST_FORM: &[u8] = include_bytes!("data/form-1-plain.bin");
 
 /// A shared document of the first form, as version 0.16.1 stored it, of [`reviewed`].
-const FIRST_FORM_REVIEWED: &[u8] = include_bytes!("data/form-1-reviewed.bin");
+pub(super) const FIRST_FORM_REVIEWED: &[u8] = include_bytes!("data/form-1-reviewed.bin");
 
 /// The room of Ada and Bo on the shared document of the snapshot `snapshot`.
-fn room_of(snapshot: &[u8]) -> Room {
+pub(super) fn room_of(snapshot: &[u8]) -> Room {
     let mut room = Room {
         clients: vec![join(snapshot, 1), join(snapshot, 2)],
     };
@@ -459,7 +459,7 @@ fn room_of(snapshot: &[u8]) -> Room {
 }
 
 /// The form that the shared document of `client` names.
-fn form(client: &Client) -> String {
+pub(super) fn form(client: &Client) -> String {
     format!("{:?}", client.doc().loro().get_map("meta").get("schema"))
 }
 

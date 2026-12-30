@@ -39,6 +39,12 @@ pub(crate) const COMMENTS: &str = "comments";
 /// The root map of the document's own values.
 pub(crate) const META: &str = "meta";
 
+/// The root map of the definitions of the styles part and the numbering part that copies wrote.
+pub(crate) const DEFINITIONS: &str = "definitions";
+
+/// The root map of the settings of the whole document that copies wrote.
+pub(crate) const SETTINGS: &str = "settings";
+
 /// The key of a story's text in the map that holds the story.
 pub(crate) const STORY_TEXT: &str = "text";
 

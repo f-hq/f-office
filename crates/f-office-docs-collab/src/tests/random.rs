@@ -1,5 +1,6 @@
 //! Random sessions of several copies: people who type, delete, format, split and join
-//! paragraphs, change tables, suggest changes, accept and reject them, comment, reply, resolve
+//! paragraphs, change tables, add styles and lists, turn Word's switch of Track Changes on and
+//! off, suggest changes, accept and reject them, comment, reply, resolve
 //! and undo and redo, an agent whose edits of a file the room's copy
 //! merges, and updates that arrive late, twice, out of order or never, and copies that go
 //! offline and join again by their state vectors. At each checkpoint every copy holds the same
@@ -10,8 +11,8 @@ use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, Edit, EditPosition, EditRange, HistoryMode, NodeKey, ParagraphProperty,
-    RunProperty, SourceDocument, ThreadComment,
+    Affinity, Block, BuiltInStyle, Edit, EditPosition, EditRange, HistoryMode, LevelDefinition,
+    ListDefinition, NodeKey, ParagraphProperty, RunProperty, SourceDocument, ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
@@ -33,6 +34,14 @@ const THREADS: u64 = 8;
 const STEPS: usize = 90;
 /// The steps between two checkpoints.
 const CHECKPOINT: usize = 30;
+/// The actors of the copies, as large as the random peer IDs of real copies, so that the lists
+/// that the copies add take large numbers in the files of the checkpoints: the last copy's
+/// numbers start in the last block, 2,047 below the largest 32-bit signed integer.
+const ACTORS: [u64; COPIES] = [
+    0x7f3a_91c2_5e04_d1b7,
+    0x0c88_2f61_9ab3_4e25,
+    0xd419_6a0e_77fa_85e3,
+];
 
 /// A generator of random numbers from a seed (`SplitMix64`).
 pub(super) struct Seeded(pub(super) u64);
@@ -268,6 +277,35 @@ pub(super) fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
     })
 }
 
+/// Random edits of the definitions of `source`: a heading style that a paragraph takes, which
+/// the first edit adds to the styles part, a new list of a paragraph, or Word's switch of Track
+/// Changes turned the other way.
+fn definition_edits(seeded: &mut Seeded, source: &SourceDocument) -> Vec<Edit> {
+    let (paragraph, _, _) = place(seeded, source);
+    let at = EditRange::caret(EditPosition::new(paragraph, 0, Affinity::After));
+    match seeded.below(3) {
+        0 => {
+            let level = u8::try_from(4 + seeded.below(3)).unwrap();
+            vec![
+                Edit::AddStyle {
+                    style: BuiltInStyle::Heading(level),
+                },
+                Edit::SetParagraphProperties {
+                    range: at,
+                    properties: vec![ParagraphProperty::Style(Some(format!("Heading{level}")))],
+                },
+            ]
+        }
+        1 => vec![Edit::NewList {
+            range: at,
+            list: ListDefinition::new(vec![LevelDefinition::new("decimal", "%1.", 1, (720, 360))]),
+        }],
+        _ => vec![Edit::SetTrackRevisions {
+            on: !source.tracks_revisions(),
+        }],
+    }
+}
+
 /// An update on its way from one copy to another.
 struct Frame {
     to: usize,
@@ -316,7 +354,7 @@ impl Session {
             &["first paragraph", "", "third one", "the last"],
             Some((2, 2)),
         );
-        let mut room = Room::new(&docx, &[0x11, 0x22, 0x33]);
+        let mut room = Room::new(&docx, &ACTORS);
         for (copy, client) in room.clients.iter_mut().enumerate() {
             SourceHost::set_revision_author(client, Some(NAMES[copy].to_owned()));
             client.set_attribution(signer(copy));
@@ -421,16 +459,22 @@ impl Session {
     /// A random edit of copy `copy`.
     fn edit(&mut self, copy: usize) {
         let client = self.room.client(copy);
-        let edit = if self.seeded.chance(30) {
+        let edits: Vec<Edit> = if self.seeded.chance(6) {
+            definition_edits(&mut self.seeded, client.source())
+        } else if self.seeded.chance(30) {
             review_edit(&mut self.seeded, client.source())
+                .into_iter()
+                .collect()
         } else {
             random_edit(&mut self.seeded, client.source())
+                .into_iter()
+                .collect()
         };
-        let Some(edit) = edit else {
+        if edits.is_empty() {
             return;
-        };
+        }
         SourceHost::set_own_tracking(client, self.seeded.chance(40));
-        match SourceHost::apply(client, &[edit], None, HistoryMode::New) {
+        match SourceHost::apply(client, &edits, None, HistoryMode::New) {
             Ok(_) | Err(CollabError::Engine(_)) => {}
             Err(error) => panic!("the edit failed: {error:?}"),
         }
@@ -483,9 +527,12 @@ impl Session {
         source.set_revision_author(Some("Helper".to_owned()));
         source.set_own_tracking(self.seeded.chance(50));
         for _ in 0..=self.seeded.below(4) {
-            if let Some(edit) = random_edit(&mut self.seeded, &source) {
-                let _ = source.apply(&[edit], None, HistoryMode::New);
-            }
+            let edits: Vec<Edit> = if self.seeded.chance(15) {
+                definition_edits(&mut self.seeded, &source)
+            } else {
+                random_edit(&mut self.seeded, &source).into_iter().collect()
+            };
+            let _ = source.apply(&edits, None, HistoryMode::New);
         }
         let file = source.write_package(&file, &Limits::default()).unwrap();
         self.agent = Some(AgentJob { version, file });

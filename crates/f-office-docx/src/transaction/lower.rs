@@ -67,6 +67,9 @@ pub(super) struct Work<'d> {
     /// Whether the transaction tracks its edits whatever its version's switch says (**Own
     /// tracking**).
     own_tracking: bool,
+    /// The first ID of the lists and the abstract lists that the edits add, when they take IDs
+    /// of the source's own.
+    first_list_id: Option<u32>,
     /// Whether the transaction comes from outside the editing, whose edits are never tracked.
     outside: bool,
     /// How the source shows its text, for a transaction from outside the editing whose places
@@ -424,6 +427,7 @@ impl<'d> Work<'d> {
             date: None,
             tracking,
             own_tracking: false,
+            first_list_id: None,
             outside: false,
             display: None,
         }
@@ -463,6 +467,15 @@ impl<'d> Work<'d> {
     pub(super) fn with_own_tracking(self, own_tracking: bool) -> Self {
         Self {
             own_tracking,
+            ..self
+        }
+    }
+
+    /// The transaction, whose new lists and abstract lists take the lowest free IDs from
+    /// `first_list_id` on when it gives one.
+    pub(super) fn with_first_list_id(self, first_list_id: Option<u32>) -> Self {
+        Self {
+            first_list_id,
             ..self
         }
     }
@@ -1245,7 +1258,9 @@ impl<'d> Work<'d> {
     /// `at`, as the Enter key does: the paragraph keeps its identity and the content before
     /// `at`, and the new paragraph takes its properties with its mark and section end, the
     /// properties of the text at `at` for its mark, and at the end of the paragraph the style
-    /// that follows the paragraph's style. An empty list item leaves its list instead.
+    /// that follows the paragraph's style. An empty list item leaves its list instead, as the
+    /// key does, unless the transaction comes from outside the editing, which splits it like any
+    /// paragraph.
     fn split(&mut self, at: EditPosition) -> Result<EditPosition, Refusal> {
         let map = self.text_map(at.paragraph)?;
         check_range(&map, &(at.offset..at.offset))?;
@@ -1257,7 +1272,7 @@ impl<'d> Work<'d> {
             }
             return self.split_tracked(at, true);
         }
-        if is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
+        if !self.outside && is_empty(&map) && self.outdent_or_leave_list(at.paragraph)? {
             return Ok(at);
         }
         self.split_keeping_list(at)

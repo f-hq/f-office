@@ -1058,6 +1058,9 @@ pub struct SourceDocument {
     /// Whether the source tracks the edits of its writer as changes of the revision author
     /// whatever the switch of its settings part says (**Own tracking**).
     own_tracking: bool,
+    /// The first ID of the lists and the abstract lists that the source's edits add, when they
+    /// take IDs of the source's own ([`Self::set_first_list_id`]).
+    first_list_id: Option<u32>,
     /// Cached body section layout for O(1) `page_setup` queries across repeated single-paragraph
     /// edits in large documents; cleared whenever any edit can change section breaks or setup.
     sections: std::cell::RefCell<Option<query::SectionCache>>,
@@ -1087,6 +1090,7 @@ impl SourceDocument {
             date: None,
             tracking: None,
             own_tracking: false,
+            first_list_id: None,
             sections: std::cell::RefCell::new(None),
         }
     }
@@ -1119,14 +1123,23 @@ impl SourceDocument {
 
     /// The name of the styles part of the current version, which the main part's first styles
     /// relationship names.
-    pub(crate) fn styles_part(&self) -> Option<String> {
+    #[must_use]
+    pub fn styles_part(&self) -> Option<String> {
         self.parts.part_by_type(crate::ns::REL_STYLES)
     }
 
     /// The name of the numbering part of the current version, which the main part's first
     /// numbering relationship names.
-    pub(crate) fn numbering_part(&self) -> Option<String> {
+    #[must_use]
+    pub fn numbering_part(&self) -> Option<String> {
         self.parts.numbering_name()
+    }
+
+    /// The name of the settings part of the current version, which the main part's first
+    /// settings relationship names.
+    #[must_use]
+    pub fn settings_part(&self) -> Option<String> {
+        self.parts.part_by_type(crate::ns::REL_SETTINGS)
     }
 
     /// The name of the people part of the current version, which the main part's first people
@@ -1249,6 +1262,15 @@ impl SourceDocument {
     /// of the document: an undo or a redo keeps it.
     pub fn set_own_tracking(&mut self, on: bool) {
         self.own_tracking = on;
+    }
+
+    /// Makes each list and each abstract list that an edit adds, by a new list or a paste, take
+    /// the lowest ID from `first` on that no list of its kind holds, so that copies of one
+    /// document that add lists at the same time each take IDs of their own. With none, the
+    /// default, each takes the ID above the largest of its kind, as Word gives them. No new ID
+    /// is above the largest 32-bit signed integer: past it, a list takes the lowest ID left.
+    pub fn set_first_list_id(&mut self, first: Option<u32>) {
+        self.first_list_id = first;
     }
 
     /// Whether the source tracks the edits of its writer whatever the switch of its settings
@@ -1381,6 +1403,7 @@ impl SourceDocument {
         )
         .with_author(self.author.as_deref(), self.date.as_deref())
         .with_own_tracking(self.own_tracking)
+        .with_first_list_id(self.first_list_id)
         .with_outside(mode == HistoryMode::Outside);
         for edit in edits {
             work.edit(edit)?;
@@ -1454,7 +1477,8 @@ impl SourceDocument {
             tracking,
         )
         .with_author(self.author.as_deref(), self.date.as_deref())
-        .with_own_tracking(self.own_tracking);
+        .with_own_tracking(self.own_tracking)
+        .with_first_list_id(self.first_list_id);
         for edit in edits {
             work.edit(edit)?;
         }

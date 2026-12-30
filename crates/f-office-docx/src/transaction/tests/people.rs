@@ -179,3 +179,32 @@ fn the_people_entries_give_each_author_with_the_account_that_word_recorded() {
     let plain = word_package("<w:p><w:r><w:t>text</w:t></w:r></w:p>", |builder| builder);
     assert!(open(&plain).people_entries().is_empty());
 }
+
+#[test]
+fn the_email_of_an_account_is_the_address_that_its_id_holds() {
+    let original = with_people(concat!(
+        r#"<w15:person w15:author="A"><w15:presenceInfo w15:providerId="AD" w15:userId="S::a@example.com::5e7a"/></w15:person>"#,
+        r#"<w15:person w15:author="B"><w15:presenceInfo w15:providerId="Windows Live" w15:userId="9f1c2b3a4d5e6f70"/></w15:person>"#,
+        r#"<w15:person w15:author="C"><w15:presenceInfo w15:providerId="None" w15:userId="C"/></w15:person>"#,
+        r#"<w15:person w15:author="D"><w15:presenceInfo w15:providerId="PeoplePicker" w15:userId="d@example.org"/></w15:person>"#,
+        r#"<w15:person w15:author="E"><w15:presenceInfo w15:providerId="AD" w15:userId="S::e@nodot::1"/></w15:person>"#,
+    ));
+    let emails: Vec<Option<String>> = open(&original)
+        .people_entries()
+        .iter()
+        .map(|entry| {
+            let account = entry.account.as_ref()?;
+            account.email().map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(
+        emails,
+        [
+            Some("a@example.com".to_owned()),
+            None,
+            None,
+            Some("d@example.org".to_owned()),
+            None
+        ]
+    );
+}

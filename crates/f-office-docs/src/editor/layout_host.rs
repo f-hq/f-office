@@ -163,6 +163,10 @@ impl SourceHost for LayoutHost {
         self.engine.set_own_tracking(on);
     }
 
+    fn set_first_list_id(&mut self, first: Option<u32>) {
+        self.engine.set_first_list_id(first);
+    }
+
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditFailure> {
         let (commit, update) = self
             .engine
