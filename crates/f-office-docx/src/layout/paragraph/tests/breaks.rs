@@ -182,9 +182,22 @@ fn holds_kept_leading_break_space_in_first_line_box_for_exact_baseline() {
         (profile.device(), profile.quirks()),
     )
     .list;
-    let b = find(&list, 'B');
-    assert_eq!(b.0, 1);
-    assert_eq!(b.2, dot * 544);
+    // Read the raw half-EMU baseline (not `find`, which divides by the 300 dpi test dot).
+    let y = list
+        .pages()
+        .get(1)
+        .and_then(|page| {
+            page.painted().into_iter().find_map(|item| match item {
+                f_office_paint::Painted::Glyphs(run) => run
+                    .glyphs
+                    .iter()
+                    .find(|g| run.glyph_text(g).is_some_and(|t| t.starts_with('B')))
+                    .map(|g| g.y.units()),
+                _ => None,
+            })
+        })
+        .unwrap_or(-1);
+    assert_eq!(y, dot * 544);
 }
 
 #[test]
