@@ -15,6 +15,8 @@ use f_office::transaction::{
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
+use loro::{ExportMode, ID, LoroDoc};
+use proptest::prelude::*;
 
 use super::{Room, agent, document, tables};
 use crate::doc::open_source;
@@ -25,8 +27,8 @@ use crate::{Attribution, BatchId, CollabDoc, CollabError};
 const COPIES: usize = 3;
 /// The sessions, each from its own seed.
 const SESSIONS: u64 = 48;
-/// The parts of the sessions, each a test of its own.
-const PARTS: u64 = 4;
+/// The threads that run the sessions.
+const THREADS: u64 = 8;
 /// The steps of a session.
 const STEPS: usize = 90;
 /// The steps between two checkpoints.
@@ -224,7 +226,7 @@ fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
     let threads = source.comment_threads();
     let on = threads.get(seeded.below(threads.len().max(1)));
     let comment = |comment: &ThreadComment| comment.id.clone();
-    Some(match seeded.below(8) {
+    Some(match seeded.below(10) {
         0..=1 => Edit::AddComment {
             range: span(seeded, source),
             text: words(seeded),
@@ -245,8 +247,23 @@ fn review_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
         5..=6 => Edit::AcceptRevisions {
             range: span(seeded, source),
         },
-        _ => Edit::RejectRevisions {
+        7 => Edit::RejectRevisions {
             range: span(seeded, source),
+        },
+        8 => {
+            let changes = source.tracked_changes();
+            let change = changes.get(seeded.below(changes.len().max(1)))?;
+            Edit::CommentOnRevision {
+                range: change.shown,
+                text: words(seeded),
+                date: None,
+            }
+        }
+        _ => Edit::ReviewAll {
+            author: seeded
+                .chance(70)
+                .then(|| NAMES[seeded.below(COPIES)].to_owned()),
+            accept: seeded.chance(50),
         },
     })
 }
@@ -273,6 +290,12 @@ struct Session {
     batches: Vec<BatchId>,
     /// The room's own copy, which reads whom each update names before it takes it.
     server: CollabDoc,
+}
+
+/// Whom the update `update` names on `doc`.
+fn claims_of(doc: &mut CollabDoc, update: &[u8]) -> Vec<Attribution> {
+    let claims = doc.update_attributions(update).unwrap().unwrap();
+    serde_json::from_str(&claims).unwrap()
 }
 
 /// The name of the person of each copy: two people of one name are two.
@@ -325,17 +348,35 @@ impl Session {
     }
 
     /// Checks that the update `update` of copy `from` names no one but the person of the copy,
-    /// or the agent whose edits the copy merges, and gives it to the room's copy.
+    /// or the agent whose edits the copy merges, and gives it to the room's copy. The room may
+    /// read another name where someone else typed at the same time into the text that an undo
+    /// brings back: then the version that the person saw reads none.
     fn check_claims(&mut self, from: usize, update: &[u8]) {
-        let claims = self.server.update_attributions(update).unwrap().unwrap();
-        let claims: Vec<Attribution> = serde_json::from_str(&claims).unwrap();
-        for claim in claims {
-            assert!(
-                claim == signer(from) || (from == 0 && claim == agent()),
-                "copy {from} names {claim:?}"
-            );
+        let own = |claims: &[Attribution]| {
+            claims
+                .iter()
+                .all(|claim| *claim == signer(from) || (from == 0 && *claim == agent()))
+        };
+        let claims = claims_of(&mut self.server, update);
+        if !own(&claims) {
+            let seen = claims_of(&mut self.seen_by(from, update), update);
+            assert!(own(&seen), "copy {from} names {seen:?}");
         }
         self.server.apply_update(update).unwrap();
+    }
+
+    /// The version of copy `from` before its operations `update`.
+    fn seen_by(&self, from: usize, update: &[u8]) -> CollabDoc {
+        let doc = self.room.clients[from].doc().loro();
+        let start = LoroDoc::decode_import_blob_meta(update, false)
+            .unwrap()
+            .partial_start_vv;
+        let mut version = doc.oplog_vv();
+        for (actor, counter) in start.iter() {
+            version.set_end(ID::new(*actor, *counter));
+        }
+        let earlier = doc.fork_at(&doc.vv_to_frontiers(&version)).unwrap();
+        CollabDoc::load(&earlier.export(ExportMode::Snapshot).unwrap()).unwrap()
     }
 
     /// One random step.
@@ -505,32 +546,47 @@ fn run(seed: u64) {
     }
 }
 
-/// Runs every session whose seed leaves `part` over by [`PARTS`]: the parts run at the same
-/// time.
-fn run_part(part: u64) {
-    let failed: Vec<u64> = (part..SESSIONS)
-        .step_by(usize::try_from(PARTS).unwrap())
-        .filter(|&seed| std::panic::catch_unwind(|| run(seed)).is_err())
-        .collect();
+#[test]
+fn random_sessions_end_with_one_document_on_every_copy() {
+    // The sessions run at the same time, on `THREADS` threads.
+    let failed: Vec<u64> = std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..THREADS)
+            .map(|part| {
+                scope.spawn(move || {
+                    (part..SESSIONS)
+                        .step_by(usize::try_from(THREADS).unwrap())
+                        .filter(|&seed| std::panic::catch_unwind(|| run(seed)).is_err())
+                        .collect::<Vec<u64>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| part.join().unwrap())
+            .collect()
+    });
     assert_eq!(failed, [0; 0], "the seeds of the sessions that failed");
 }
 
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy_part_1() {
-    run_part(0);
-}
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 24,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
 
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy_part_2() {
-    run_part(1);
-}
-
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy_part_3() {
-    run_part(2);
-}
-
-#[test]
-fn random_sessions_end_with_one_document_on_every_copy_part_4() {
-    run_part(3);
+    /// Each number is the seed of one step, so that a session that fails shrinks to the few
+    /// steps that make it fail.
+    #[test]
+    fn any_steps_of_three_copies_end_with_one_document(
+        steps in prop::collection::vec(any::<u64>(), 1..60)
+    ) {
+        let mut session = Session::new(0);
+        for step in steps {
+            session.seeded = Seeded(step);
+            session.step();
+        }
+        session.checkpoint();
+        session.check_file(0);
+    }
 }

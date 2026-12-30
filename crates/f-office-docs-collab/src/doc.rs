@@ -20,7 +20,7 @@ use loro::{
 };
 
 use crate::CollabError;
-use crate::attributions::Claims;
+use crate::attributions::{Claims, Past, take_strays};
 use crate::bridge::{Bridge, ENGINE_ORIGIN};
 use crate::comments::Comments;
 use crate::delta::{CollabDelta, deltas_of};
@@ -37,6 +37,10 @@ const FIRST_SCHEMA: i64 = 1;
 const RAISED_KEY: &str = "raised";
 /// The origin of the commit that raises the form, which no undo takes back.
 pub(crate) const FORM_ORIGIN: &str = "f-office/form";
+
+/// The origin of what [`CollabDoc::settle_undo`] takes back: it begins with [`FORM_ORIGIN`], so
+/// that no undo takes it back in turn.
+const SETTLED_ORIGIN: &str = "f-office/form-undo";
 /// The key of the form in the map of the document's own values.
 const SCHEMA_KEY: &str = "schema";
 /// The key of the bytes of the first version.
@@ -97,6 +101,8 @@ pub struct CollabDoc {
     handed: VersionVector,
     /// What the updates that the room is to check claim ([`Self::update_attributions`]).
     claims: Option<Claims>,
+    /// What the undos of this copy read of the document's past ([`Self::settle_undo`]).
+    past: Option<Past>,
 }
 
 impl std::fmt::Debug for CollabDoc {
@@ -175,6 +181,7 @@ impl CollabDoc {
             next_id: 0,
             handed,
             claims: None,
+            past: None,
         }
     }
 
@@ -488,10 +495,22 @@ impl CollabDoc {
         drop(commit);
         self.doc
             .commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+        self.settle_undo(&before)?;
         Ok(CollabChange {
             update: self.doc.export(ExportMode::updates(&before))?,
             deltas: self.take_deltas(),
         })
+    }
+
+    /// Takes back what an undo or a redo since the version `before` brought back too much: the
+    /// stamps of tracked changes on characters that never carried them, which would name a
+    /// person for text of another.
+    pub(crate) fn settle_undo(&mut self, before: &VersionVector) -> Result<(), CollabError> {
+        if take_strays(&self.doc, before, &mut self.past)? {
+            self.doc
+                .commit_with(CommitOptions::new().origin(SETTLED_ORIGIN));
+        }
+        Ok(())
     }
 
     /// The Loro document.

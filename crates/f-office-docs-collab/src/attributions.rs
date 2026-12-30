@@ -174,8 +174,85 @@ fn marked(doc: &LoroDoc, text: &ContainerID) -> MarkedTexts {
     }
 }
 
+/// The characters, by their number, of a text that newly carries the stamp of a tracked change
+/// that held the texts `known`, and that never carried it: `chars` are those that carry it now
+/// and did not before. Each stretch of the others is a part of a known text, or whole known
+/// texts.
+fn strays(known: &BTreeSet<String>, chars: &[(usize, ID, char)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    for stretch in chars.chunk_by(|one, next| one.0 + 1 == next.0) {
+        let text: String = stretch.iter().map(|(_, _, ch)| ch).collect();
+        if holds(known, &text) {
+            continue;
+        }
+        let mut rest = text.as_str();
+        let mut index = 0;
+        while !rest.is_empty() {
+            let whole = known
+                .iter()
+                .filter(|text| !text.is_empty() && rest.starts_with(text.as_str()))
+                .max_by_key(|text| text.len());
+            let taken = if let Some(whole) = whole {
+                whole.chars().count()
+            } else {
+                found.extend(stretch.get(index).map(|(at, _, _)| *at));
+                1
+            };
+            index += taken;
+            let mut left = rest.chars();
+            left.by_ref().take(taken).for_each(drop);
+            rest = left.as_str();
+        }
+    }
+    found
+}
+
+/// Takes the stamps of tracked changes off the characters of `doc` that the operations since
+/// `before`, those of an undo, put them on although no version held them so: the undo brings
+/// back a range, and with it text beside the text that the change held. Gives whether it wrote.
+/// `past` keeps what it reads of the document's past for the next undo.
+pub(crate) fn take_strays(
+    doc: &LoroDoc,
+    before: &VersionVector,
+    past: &mut Option<Past>,
+) -> Result<bool, CollabError> {
+    let written: HashSet<Written> = changes_since(doc, before)?
+        .iter()
+        .flat_map(|change| change.ops.iter().filter_map(Written::of))
+        .filter(|written| matches!(written.key.as_str(), INSERTED | DELETED))
+        .collect();
+    if written.is_empty() {
+        return Ok(false);
+    }
+    let earlier = doc.fork_at(&doc.vv_to_frontiers(before))?;
+    configure(&earlier);
+    let past = past.get_or_insert_with(Past::new);
+    past.follow(&earlier)?;
+    let mut wrote = false;
+    for written in written {
+        let Some(id) = &written.text else { continue };
+        let Some(Container::Text(text)) = doc.get_container(id.clone()) else {
+            continue;
+        };
+        let name = (written.key.as_str(), written.value.as_str());
+        let held: HashSet<ID> = held_chars(&earlier, id, name)
+            .into_iter()
+            .map(|(_, id, _)| id)
+            .collect();
+        let mut new = held_chars(doc, id, name);
+        new.retain(|(_, id, _)| !held.contains(id));
+        let none = BTreeSet::new();
+        let known = past.texts.get(&written.name()).unwrap_or(&none);
+        for at in strays(known, &new) {
+            text.unmark(at..at + 1, name.0)?;
+            wrote = true;
+        }
+    }
+    Ok(wrote)
+}
+
 /// The document's past, played once more: each text that each tracked change held at any time.
-struct Past {
+pub(crate) struct Past {
     doc: LoroDoc,
     texts: MarkedTexts,
 }
@@ -237,6 +314,10 @@ impl Past {
         Ok(())
     }
 }
+
+/// Values that operations write, in their order, and for each the last operation of each actor
+/// that writes it.
+type Writes = (Vec<Written>, HashMap<Written, HashMap<u64, ID>>);
 
 /// The reader of the claims of a document's updates: a copy of the document, which takes each
 /// update in place of the document, and the values that the document held.
@@ -308,23 +389,7 @@ impl Claims {
         if status.pending.is_some() {
             return Ok(None);
         }
-        // Each value in the order of the operations, with those that write it.
-        let mut found: Vec<Written> = Vec::new();
-        let mut writers: HashMap<Written, HashMap<u64, ID>> = HashMap::new();
-        for change in changes_since(&self.copy, &before)? {
-            for op in &change.ops {
-                let Some(written) = Written::of(op) else {
-                    continue;
-                };
-                let id = ID::new(change.id.peer, op.counter);
-                let known = writers.entry(written.clone()).or_default();
-                if known.is_empty() {
-                    found.push(written);
-                }
-                // The last operation of an actor comes after the actor's earlier ones.
-                known.insert(change.id.peer, id);
-            }
-        }
+        let (found, mut writers) = self.written_since(&before)?;
         let mut claims = Vec::new();
         for written in found {
             let writers: Vec<ID> = writers
@@ -338,6 +403,38 @@ impl Claims {
         let mut named = HashSet::new();
         claims.retain(|(name, _)| named.insert(name.clone()));
         Ok(Some(claims.into_iter().map(|(_, claim)| claim).collect()))
+    }
+
+    /// The values that the operations of the copy since `before` write, in their order, and for
+    /// each the last operation of each actor that writes it.
+    fn written_since(&self, before: &VersionVector) -> Result<Writes, CollabError> {
+        // Each value in the order of the operations, with those that write it.
+        let mut found: Vec<Written> = Vec::new();
+        let mut writers: HashMap<Written, HashMap<u64, ID>> = HashMap::new();
+        for change in changes_since(&self.copy, before)? {
+            for op in &change.ops {
+                let Some(written) = Written::of(op) else {
+                    continue;
+                };
+                let id = ID::new(change.id.peer, op.counter);
+                let known = writers.entry(written.clone()).or_default();
+                if known.is_empty() {
+                    found.push(written);
+                }
+                known.insert(change.id.peer, id);
+            }
+        }
+        // What an actor's operations leave is what counts: a later one may take a stamp off
+        // again, as that of an undo that brought back too much.
+        let after = self.copy.oplog_vv();
+        for writers in writers.values_mut() {
+            for (peer, id) in writers {
+                if let Some(end) = after.get(peer) {
+                    id.counter = end - 1;
+                }
+            }
+        }
+        Ok((found, writers))
     }
 
     /// Whether the value `written`, which the operations `writers` of an update write, is one
@@ -447,7 +544,27 @@ impl Bridge {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::joins;
+    use loro::ID;
+
+    use super::{joins, strays};
+
+    #[test]
+    fn a_character_beside_known_texts_is_a_stray() {
+        let known = BTreeSet::from(["ab".to_owned(), "cde".to_owned()]);
+        let of = |text: &str| {
+            let chars: Vec<_> = text
+                .chars()
+                .enumerate()
+                .filter(|(_, ch)| *ch != ' ')
+                .map(|(at, ch)| (at, ID::new(1, 0), ch))
+                .collect();
+            strays(&known, &chars)
+        };
+        assert_eq!(of("ab cd e"), [0; 0]);
+        assert_eq!(of("abcde"), [0; 0]);
+        assert_eq!(of("\u{2029}ab"), [0]);
+        assert_eq!(of("abxcde y"), [2, 7]);
+    }
 
     #[test]
     fn only_whole_texts_join() {

@@ -445,7 +445,10 @@ impl<H: SourceHost> CollabHost<H> {
             if !left(&self.undo) {
                 return Ok(None);
             }
-            let stepped = step(&mut self.undo).map_err(CollabError::from);
+            let before = self.doc.loro().oplog_vv();
+            let stepped = step(&mut self.undo)
+                .map_err(CollabError::from)
+                .and_then(|stepped| self.doc.settle_undo(&before).map(|()| stepped));
             if self.followed(stepped)? {
                 let deltas = self.doc.take_deltas();
                 let taken = self.follow(&deltas);

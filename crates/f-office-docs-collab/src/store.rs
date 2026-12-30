@@ -116,10 +116,11 @@ impl Story {
                 match ch {
                     PARAGRAPH_MARK => {
                         let mut done = std::mem::take(&mut paragraph);
-                        done.id = string_of(attributes.get(PARAGRAPH_ID));
-                        if let Some(id) = &done.id {
-                            done.properties = self.properties(id);
-                        }
+                        // An undo may bring a paragraph mark back without its ID: the paragraph
+                        // has its mark, whose ID is empty until a write names it.
+                        let id = string_of(attributes.get(PARAGRAPH_ID)).unwrap_or_default();
+                        done.properties = self.properties(&id);
+                        done.id = Some(id);
                         blocks.push(BlockContent::Paragraph(done));
                     }
                     TABLE_MARK if attributes.contains_key(TABLE_ID) => {
