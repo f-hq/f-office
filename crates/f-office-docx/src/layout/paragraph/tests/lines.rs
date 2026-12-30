@@ -3251,26 +3251,30 @@ fn fit_text_rounds_doubled_cell_spacing_per_half_cell_and_respects_residual_floo
     assert_eq!((lines[3][6] - lines[3][0]) / dot, 600);
 }
 
+/// The fake fonts with faces of 256 units per em, whose bold is made from the regular face.
+struct SyntheticBold256;
+impl crate::Fonts for SyntheticBold256 {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
+        face.metrics.units_per_em = 256;
+        face.synthetic_bold = crate::SyntheticBold::of(bold, bold);
+        Some(face)
+    }
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph > 0xFF { 256 } else { 128 })
+    }
+}
+
 #[test]
 fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
-    use f_office_fonts::{FamilyName, FontId};
-
-    struct SyntheticBold256;
-    impl crate::Fonts for SyntheticBold256 {
-        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
-            let mut face = crate::layout::testing::Fake.face(family, bold, italic)?;
-            face.metrics.units_per_em = 256;
-            face.synthetic_bold = crate::SyntheticBold::of(bold, bold);
-            Some(face)
-        }
-        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
-            crate::layout::testing::Fake.glyph(font, ch)
-        }
-        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
-            Some(if glyph > 0xFF { 256 } else { 128 })
-        }
-    }
-
     let styles = format!(
         r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
     );
@@ -3308,6 +3312,43 @@ fn fit_text_counts_synthetic_bold_font_unit_in_prefit_width() {
         (last_step - em).abs() <= 25_400 / 10,
         "expected unexpanded 20 pt final glyph advance, got {last_step} (em={em})"
     );
+}
+
+#[test]
+fn a_right_aligned_fitted_text_counts_the_font_unit_of_a_bold_made_from_the_regular_face() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let (device, quirks) = (profile.device(), profile.quirks());
+    let shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    // One regular letter of 20 pt, 167 dots, and nine bold ones, 2,506.67 dots with their spacing
+    // and 5.86 dots more with a unit of 1/256 em for each, both end at the right edge.
+    let fit = |look: &str, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:b/>{look}<w:fitText w:val="6030" w:id="1"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let right = |runs: &str| format!(r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr>{runs}</w:p>"#);
+    let body = right("<w:r><w:t>漢</w:t></w:r>")
+        + &right(&(fit(r#"<w:spacing w:val="302"/>"#, "漢漢漢漢漢漢漢漢") + &fit("", "字")));
+    let list = crate::layout::testing::pass_on(
+        &body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&SyntheticBold256 as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let lines = glyph_xs_by_line(&list);
+    let dot = device.dots(1).units();
+    let wider = (lines[0][0] - lines[1][0] + dot / 2).div_euclid(dot);
+    assert_eq!(wider, 2513 - 167);
 }
 
 #[test]

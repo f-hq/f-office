@@ -102,6 +102,18 @@ fn find_fit_run(fit_runs: &[FitRun], run: Option<u32>) -> Option<FitRun> {
     fit_runs.iter().copied().find(|entry| entry.run == run)
 }
 
+/// The ranges of `pieces` that the fitted runs `fit_runs` make up, whose glyphs take no pitch of
+/// the section's character grid.
+pub(super) fn ranges(pieces: &[Piece], fit_runs: &[FitRun]) -> Vec<std::ops::Range<usize>> {
+    if fit_runs.is_empty() {
+        return Vec::new();
+    }
+    collect_spans(pieces, 0, fit_runs)
+        .into_iter()
+        .map(|span| span.start..span.end)
+        .collect()
+}
+
 /// Groups immediately adjacent glyph pieces whose runs carry active `w:fitText` with the same
 /// `w:id` into contiguous spans, keeping the first run's target width. A tab inside a `w:fitText`
 /// run ends the span and leaves the rest of that run unfitted.
@@ -171,18 +183,6 @@ impl SpanCollector {
     }
 }
 
-/// Strips `w:docGrid/@w:charSpace` pitch from glyphs inside a `w:fitText` span.
-fn strip_grid_pitch(pieces: &mut [Piece], indices: &[usize]) {
-    for &idx in indices {
-        if let Some(Piece::Glyph(g)) = pieces.get_mut(idx)
-            && g.grid_pitch != Length::ZERO
-        {
-            g.advance -= g.grid_pitch;
-            g.grid_pitch = Length::ZERO;
-        }
-    }
-}
-
 /// Applies horizontal compression (when `natural - span.target > FIT_TEXT_RESIDUAL_FLOOR`) and
 /// expansion / residual spacing to a multi-character span.
 /// When `tail_only_residual` is set (a mismatched pre-fitted compressed span carrying `w:w < 100`
@@ -233,7 +233,6 @@ fn fit_span(
     let Some(&last_idx) = indices.last() else {
         return;
     };
-    strip_grid_pitch(pieces, &indices);
     let last_ext_auto = match pieces.get(last_idx) {
         Some(Piece::Glyph(g)) => g.trailing_auto_space,
         _ => Length::ZERO,

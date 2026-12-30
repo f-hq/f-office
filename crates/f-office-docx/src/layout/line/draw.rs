@@ -6077,6 +6077,21 @@ struct GuideSteps {
     /// What a fitted text's glyphs gain beside their advances in whole parts of a point
     /// ([`crate::text::Glyph::fit_rounding`]).
     gain: i64,
+    /// What the glyphs of a fitted text count beside their advances: the font unit that synthetic
+    /// bold widens each by ([`crate::text::Glyph::counted`]). `None` in a phonetic guide.
+    counted: Option<Length>,
+}
+
+impl GuideSteps {
+    /// The nearest whole dots to the width `width` of the piece, and from half a dot the lower one
+    /// when the whole parts of a point of its glyphs fall short of the width.
+    fn dots(&self, device: &Device, width: Length) -> Length {
+        if self.gain < 0 {
+            device.snap_half_down(width)
+        } else {
+            device.snap(width)
+        }
+    }
 }
 
 /// An equation that the steps of its line go across as one piece of whole dots.
@@ -6213,7 +6228,8 @@ impl EdgeGlyphs {
     }
 
     /// The place where the written text of a line ends: the place of the first trailing
-    /// space, which the steps give as they give each glyph's, or, with none, the dot that the
+    /// space, which the steps give as they give each glyph's, or, with none, the end of the
+    /// fitted text that ends the line, or else the dot that the
     /// steps give the written text's exact end `written` ([`written_end`]). `None` for a line
     /// without a glyph, such as a line of one picture, and on a target that keeps the PDF
     /// writer's steps.
@@ -6222,6 +6238,7 @@ impl EdgeGlyphs {
         self.trails_at.or_else(|| {
             let end = self
                 .rtl_mark_end
+                .or_else(|| self.fitted_end(device, written))
                 .or_else(|| self.edge.end(device, written))
                 .or_else(|| self.tab_end(device, written))?;
             Some(end + self.shift)
@@ -6458,6 +6475,14 @@ impl EdgeGlyphs {
         self.edge.end(device, last + advance?)
     }
 
+    /// The dot where a line ends with the fitted text that the steps stand in, whose exact end is
+    /// `end`: the text's whole dots from its first glyph. `None` outside a fitted text.
+    fn fitted_end(&self, device: &Device, end: Length) -> Option<Length> {
+        let guide = self.guide?;
+        let ((start, at), counted) = guide.first.zip(guide.counted)?;
+        Some(at + guide.dots(device, end - start + counted))
+    }
+
     /// Keeps the place of the first glyph of a phonetic guide, once the steps placed it.
     const fn note_guide_start(&mut self) {
         if let Some(GuideSteps {
@@ -6489,6 +6514,7 @@ impl EdgeGlyphs {
                     before: self.edge,
                     first: None,
                     gain: 0,
+                    counted: None,
                 });
                 // After guides alone since the line's start, the steps count from the last one's end.
                 let after_guide = self
@@ -6517,6 +6543,7 @@ impl EdgeGlyphs {
             && glyph.fit_text.is_some()
         {
             guide.gain += glyph.fit_rounding;
+            guide.counted = Some(guide.counted.unwrap_or_default() + glyph.counted);
         }
     }
 
@@ -6539,22 +6566,12 @@ impl EdgeGlyphs {
     /// ([`crate::grid::EdgeSteps::over_piece`]). The share of a justified line after the guide
     /// steps on its own, as after other text.
     fn end_guide(&mut self, device: &Device, end: Length) {
-        if let Some(GuideSteps {
-            before,
-            first: Some(first),
-            gain,
-        }) = self.guide.take()
+        if let Some(guide) = self.guide.take()
+            && let Some(first) = guide.first
         {
             let share = self.edge.last_share();
-            self.edge = before;
-            let width = end - share - first.0;
-            // A width on half a dot that its whole parts of a point fall short of goes to the
-            // lower dot.
-            let step = if gain < 0 {
-                device.snap_half_down(width)
-            } else {
-                device.snap(width)
-            };
+            self.edge = guide.before;
+            let step = guide.dots(device, end - share - first.0);
             self.edge.over_piece(first, end - share, step);
             self.edge
                 .after_extra(crate::grid::GlyphExtra::of(share, Length::ZERO));

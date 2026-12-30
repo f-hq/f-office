@@ -7771,11 +7771,16 @@ fn a_phonetic_guide_and_the_text_after_it_start_whole_dots_apart() {
 /// The dots from the first glyph of `first` to the glyph of each of `letters`, on one line of
 /// `runs` as Word for Windows places them.
 fn dots_on_word_win(runs: &str, first: char, letters: &str) -> Vec<i64> {
+    dots_in_body_on_word_win(&format!("<w:p>{runs}</w:p>"), first, letters)
+}
+
+/// As [`dots_on_word_win`], across the page in the layout of `body`.
+fn dots_in_body_on_word_win(body: &str, first: char, letters: &str) -> Vec<i64> {
     use super::testing::{NORMAL, find_all, pass_with};
     let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
     let dot = profile.device().dots(1).units();
     let list = pass_with(
-        &format!("<w:p>{runs}</w:p>"),
+        body,
         (NORMAL, None),
         None,
         crate::numbering::Numbering::default(),
@@ -7808,6 +7813,54 @@ fn the_text_after_a_fitted_text_goes_on_whole_dots_from_its_start() {
         let runs =
             looked_run(24, &spaced, "A") + &looked_run(24, &fit, "B") + &looked_run(24, "", "X");
         assert_eq!(dots_on_word_win(&runs, 'A', "X"), [after], "{spacing}");
+    }
+}
+
+/// A fitted text of the letters `letters` at 12 pt with `spacing` twips on each but the last.
+fn spaced_fit(letters: &str, spacing: usize) -> String {
+    let gaps = letters.len() - 1;
+    let fit = format!(
+        r#"<w:fitText w:val="{}" w:id="7"/>"#,
+        120 * letters.len() + spacing * gaps
+    );
+    let spaced = format!(r#"<w:spacing w:val="{spacing}"/>{fit}"#);
+    let (others, last) = letters.split_at(gaps);
+    looked_run(24, &spaced, others) + &looked_run(24, &fit, last)
+}
+
+#[test]
+fn an_aligned_line_ends_with_a_fitted_text_at_its_whole_dots() {
+    // `Z`, 50 dots wide, and the fitted text both end at the right edge, so that `A` lies as far
+    // left of `Z` as the text is wider. Widths on half a dot round as before text after it.
+    for (letters, spacing, width) in [
+        ("AB", 6, 103),
+        ("AB", 18, 107),
+        ("ABCDEFG", 13, 382),
+        ("ABCDEFGHI", 46, 603),
+        ("ABCDE", 151, 502),
+    ] {
+        let right =
+            |runs: &str| format!(r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr>{runs}</w:p>"#);
+        let body = right(&looked_run(24, "", "Z")) + &right(&spaced_fit(letters, spacing));
+        assert_eq!(
+            dots_in_body_on_word_win(&body, 'Z', "A"),
+            [50 - width],
+            "{letters}, {spacing}"
+        );
+    }
+}
+
+#[test]
+fn a_fitted_text_takes_nothing_of_the_character_grid() {
+    // A width of 112.5 dots, whose spacing neither gains nor loses in 1/4096 pt, goes up, also
+    // where the grid's space of an odd number of these parts loses.
+    for space in [0, 1453, -1187] {
+        let body = format!(
+            r#"<w:p>{}{}</w:p><w:sectPr><w:docGrid w:type="linesAndChars" w:linePitch="312" w:charSpace="{space}"/></w:sectPr>"#,
+            spaced_fit("AB", 30),
+            looked_run(24, "", "X")
+        );
+        assert_eq!(dots_in_body_on_word_win(&body, 'A', "X"), [113], "{space}");
     }
 }
 

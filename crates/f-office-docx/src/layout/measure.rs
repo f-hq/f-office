@@ -2782,16 +2782,19 @@ impl Layout<'_> {
     /// pitch to an unshortened full-width cell (a [`CharacterClass::FullWidthCell`] character or
     /// a full-em glyph on the East Asian font side) and to a glyph of a horizontal run that
     /// stands upright, which takes it across the line, and half of it to any other glyph
-    /// (including a punctuation mark shortened by East Asian punctuation kerning). The line fit
+    /// (including a punctuation mark shortened by East Asian punctuation kerning). A fitted text of
+    /// `fit_runs` takes none. The line fit
     /// counts the whole pitch and its half in its own way (`ShaperSettings::grid_fit_rounding`,
     /// `ShaperSettings::half_grid_fit_rounding`).
-    fn char_grid(&self, pieces: &mut [Piece], off_grid: &[u32]) {
+    fn char_grid(&self, pieces: &mut [Piece], (off_grid, fit_runs): (&[u32], &[fit_text::FitRun])) {
         let Some(pitch) = self.section.char_pitch else {
             return;
         };
-        for piece in pieces {
+        let fitted = fit_text::ranges(pieces, fit_runs);
+        for (at, piece) in pieces.iter_mut().enumerate() {
             if let Piece::Glyph(glyph) = piece
                 && snaps_to_grid(glyph, off_grid)
+                && !fitted.iter().any(|range| range.contains(&at))
             {
                 let added = if self.is_full_grid_cell(glyph) || glyph.horizontal.is_some() {
                     glyph.fit_rounding += self.shaper.settings().grid_fit_rounding(pitch);
@@ -3543,7 +3546,7 @@ impl Layout<'_> {
             ),
         }
         if props.snap_to_grid.unwrap_or(true) {
-            self.char_grid(pieces, &[]);
+            self.char_grid(pieces, (&[], &[]));
         }
         self.attach_run_borders(pieces);
         self.mark_leading_whitespace_border_runs(&props, pieces, None);
@@ -4078,7 +4081,7 @@ impl Layout<'_> {
             equation_edges.apply(&mut out.pieces);
             self.mark_note_mark_islands(&mut out.pieces);
         }
-        self.char_grid(&mut out.pieces, &out.off_grid);
+        self.char_grid(&mut out.pieces, (&out.off_grid, &out.fit_runs));
         warichu::close_rows(&mut out.pieces);
         self.attach_run_borders(&mut out.pieces);
         self.mark_pre_mode15_space_shrink(&mut out.pieces);
