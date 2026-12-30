@@ -43,7 +43,9 @@ impl fmt::Display for CollabError {
                     "the shared document has the form {version}, which this version does not read"
                 )
             }
-            Self::TrackedChanges => f.write_str("a live room does not take tracked changes yet"),
+            Self::TrackedChanges => {
+                f.write_str("a shared document does not take tracked changes yet")
+            }
             Self::NotShared => f.write_str("the change is not one that the shared document holds"),
             Self::Diverged => {
                 f.write_str("the edit engine's document differs from the shared document")
@@ -73,11 +75,56 @@ impl From<loro::LoroEncodeError> for CollabError {
 }
 
 impl From<CollabError> for EditRefusal {
-    /// The refusal that the editor shows: the engine's own, or the error's message.
+    /// The refusal that the editor shows: the engine's own, or one that says in plain words
+    /// what the shared document does not take. None of the others is a failed layout, so none
+    /// becomes [`EditRefusal::Host`].
     fn from(error: CollabError) -> Self {
         match error {
             CollabError::Engine(refusal) => refusal,
-            other => Self::Host(other.to_string()),
+            CollabError::TrackedChanges => Self::SharedSuggestion,
+            CollabError::NotShared => Self::NotShareable,
+            CollabError::Crdt(_)
+            | CollabError::File(_)
+            | CollabError::Malformed
+            | CollabError::Schema(_)
+            | CollabError::Diverged => Self::SharedCopy,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_of_the_shared_copy_says_neither_layout_nor_live_room() {
+        let errors = [
+            CollabError::Crdt("full".to_owned()),
+            CollabError::File("full".to_owned()),
+            CollabError::Malformed,
+            CollabError::Schema(9),
+            CollabError::TrackedChanges,
+            CollabError::NotShared,
+            CollabError::Diverged,
+        ];
+        for error in errors {
+            let refusal = EditRefusal::from(error.clone());
+            assert!(!matches!(refusal, EditRefusal::Host(_)), "{error:?}");
+            let message = refusal.user_message();
+            let internal = ["laid out", "room", "CRDT"]
+                .into_iter()
+                .find(|words| message.contains(words));
+            assert_eq!(internal, None, "{message}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_in_a_shared_document_and_the_engine_s_own_refusal_keep_their_words() {
+        assert_eq!(
+            EditRefusal::from(CollabError::TrackedChanges).user_message(),
+            "Suggestions are not available in shared documents yet."
+        );
+        let own = EditRefusal::Refused(Refusal::Locked);
+        assert_eq!(EditRefusal::from(CollabError::Engine(own.clone())), own);
     }
 }

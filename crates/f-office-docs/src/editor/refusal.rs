@@ -36,6 +36,13 @@ pub enum EditRefusal {
     NotAllowed,
     /// The document is open read-only, so that its file cannot be saved in its place.
     ReadOnly,
+    /// The document is shared for editing at the same time, and does not take suggestions yet.
+    SharedSuggestion,
+    /// The document is shared for editing at the same time, and does not take this change yet,
+    /// such as a new comment.
+    NotShareable,
+    /// The shared copy of the document could not take the change.
+    SharedCopy,
 }
 
 impl EditRefusal {
@@ -65,6 +72,15 @@ impl EditRefusal {
                 "This document is open read-only. Save a copy to keep the changes.".to_owned()
             }
             Self::NotAllowed => "This change is not allowed in this mode.".to_owned(),
+            Self::SharedSuggestion => {
+                "Suggestions are not available in shared documents yet.".to_owned()
+            }
+            Self::NotShareable => {
+                "This change is not available in shared documents yet.".to_owned()
+            }
+            Self::SharedCopy => {
+                "The shared document could not take the change. Try again.".to_owned()
+            }
         }
     }
 }
