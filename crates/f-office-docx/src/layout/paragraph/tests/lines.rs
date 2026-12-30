@@ -3827,8 +3827,10 @@ fn checks_text_end_marks(profile: &crate::profile::Profile, dot: i64, half_point
         (alone[0] - spaced[0]).abs() <= dot,
         "{half_points} {alone:?} {spaced:?}"
     );
-    // Spaces of a plain run after it that trail the line end it where its own would.
+    // Spaces of a plain run after it that trail the line end it where its own would, and
+    // after its own they leave its end at the first of its own.
     assert_eq!(ends("", "   ", Steps).0, spaced, "{half_points}");
+    assert_eq!(ends("   ", "   ", Steps).0, spaced, "{half_points}");
     // Else they end at the last letter's place with its advance, with the spaces too, at some
     // sizes a dot off the cell's end.
     let (advanced, _) = ends("", "", Advance);

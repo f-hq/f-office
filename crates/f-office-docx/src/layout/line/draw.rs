@@ -474,12 +474,8 @@ impl Layout<'_> {
         if st.parts.take(&glyph, in_rtl, st.run.as_mut()) {
             return;
         }
-        let ends = (
-            &glyph,
-            in_rtl,
-            st.edge_steps.waits(ctx.to_next, index >= ctx.spanned),
-        );
         let marks_of = (&mut st.edge_steps, &mut st.line_marks, &mut st.ended_before);
+        let ends = (&glyph, in_rtl, (ctx.to_next, index >= ctx.spanned));
         if self.end_run(&mut st.run, ends, ctx.origin, marks_of) {
             st.drawn = None;
         }
@@ -556,14 +552,15 @@ impl Layout<'_> {
     }
 
     /// Ends `run` before `glyph`, which lies in text that reads from the right when `in_rtl`,
-    /// where the glyph is not the run's, and says whether it did. When `to_next`, where the
-    /// run's fills and lines follow the steps of the line's glyphs ([`EdgeGlyphs::waits`]), the
-    /// run goes to `waiting`, to be drawn with its fills and lines to the glyph's place once the
-    /// line has placed it ([`Self::flush_to_step`]); else it is drawn now.
+    /// where the glyph is not the run's, and says whether it did. Where the run's fills and
+    /// lines follow the steps of the line's glyphs (`to_next`) and wait for the glyph, which
+    /// trails the line's last visible glyph when `trails` ([`EdgeGlyphs::waits`]), the run goes
+    /// to `waiting`, to be drawn with its fills and lines to the glyph's place once the line has
+    /// placed it ([`Self::flush_to_step`]); else it is drawn now.
     fn end_run(
         &mut self,
         run: &mut Option<RunBuilder>,
-        (glyph, in_rtl, to_next): (&crate::text::Glyph, bool, bool),
+        (glyph, in_rtl, (to_next, trails)): (&crate::text::Glyph, bool, (bool, bool)),
         origin: &Origin,
         (edge_steps, marks, waiting): (
             &mut EdgeGlyphs,
@@ -578,7 +575,7 @@ impl Layout<'_> {
         let ended = run
             .take()
             .and_then(|r| edge_steps.split.end(r, (glyph, in_rtl)));
-        if to_next {
+        if edge_steps.waits(to_next, trails) {
             *waiting = ended;
         } else {
             self.flush(ended, origin, Some(marks));
@@ -590,7 +587,8 @@ impl Layout<'_> {
     /// `line` placed at `at` on the device, with its fills and lines to the end of the cell of
     /// its last glyph: that place, or past it by as much as that cell, the glyph's exact place in
     /// `exact` with its advance and what the line adds after it, reaches past the next glyph's
-    /// exact place, where that glyph gives up a blank before its place.
+    /// exact place, where that glyph gives up a blank before its place. A run whose own glyphs
+    /// trail the line's last visible glyph before that glyph ends at the first of them.
     fn flush_to_step(
         &mut self,
         ended: Option<RunBuilder>,
@@ -602,7 +600,7 @@ impl Layout<'_> {
             let past = ended
                 .last_piece()
                 .map_or(Length::ZERO, |last| cell_past(line, exact, (last, index)));
-            ended.step_edges.1 = Some(at + past);
+            ended.step_edges.1 = Some(ended.trails_at.unwrap_or(at + past));
             self.flush(Some(ended), origin, Some(marks));
         }
     }
