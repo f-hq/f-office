@@ -129,13 +129,6 @@ pub(crate) enum DefaultLatinSlot {
     EastAsian,
 }
 
-impl DefaultLatinSlot {
-    /// Whether non-complex Latin text routes through the East Asian font slot.
-    pub(crate) const fn is_east_asian(self) -> bool {
-        matches!(self, Self::EastAsian)
-    }
-}
-
 /// What a shaper and its forks apply to every run: the document's settings and the target's
 /// quirks that shaping asks, made once for a layout ([`Self::of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
