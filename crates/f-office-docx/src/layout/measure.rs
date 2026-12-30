@@ -1742,9 +1742,15 @@ fn without_extension(name: &str) -> &str {
 }
 
 impl<'a> Layout<'a> {
-    /// Resolves the cascade ([`Self::resolve_shared`]).
+    /// Resolves the cascade ([`Self::resolve_shared`]). A paragraph whose label and first-line
+    /// indent go with its hidden break ([`LabelStart`]) starts at its left indent.
     pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
-        self.resolve_shared(paragraph)
+        let mut resolved = self.resolve_shared(paragraph);
+        if self.label_start(paragraph, &resolved).goes {
+            Rc::make_mut(&mut resolved.props).indent_first = Some(Length::ZERO);
+            resolved.label_shift = Length::ZERO;
+        }
+        resolved
     }
 
     /// Resolves the cascade. A list level's paragraph properties come after the paragraph style
@@ -2554,7 +2560,9 @@ impl<'a> Layout<'a> {
         self.shaper.reset_sticky_ea_fallback();
         let mut features = RunFeatures::default();
         let behind = self.text_background(&resolved.props);
-        if let Some(label) = resolved.label.as_ref() {
+        let label_start = self.label_start(paragraph, resolved);
+        let label = resolved.label.as_ref();
+        if let Some(label) = label.filter(|_| !label_start.goes) {
             // The label of a run-on paragraph takes the mark of its lead.
             let label_mark = resolved.label_mark().unwrap_or(&mark);
             let has_first_indent = resolved
@@ -2617,7 +2625,6 @@ impl<'a> Layout<'a> {
                 rules,
             );
         }
-        self.blank_label_at_hidden_break(&mut pieces, offset, (paragraph, resolved));
         let mut dropped_lead = false;
         if self.column.cell.is_some() {
             let on_leading = drops_cell_lead.then_some(|| dropped_lead = true);
@@ -2629,54 +2636,32 @@ impl<'a> Layout<'a> {
                 self.settings.mode_rules,
                 self.settings.wrap_trail_spaces,
             );
-            let starts_with_hidden = paragraph_starts_with_hidden(paragraph);
             label_after_page_breaks(
                 &mut pieces,
                 offset,
                 breaking.leading_breaks,
-                starts_with_hidden,
+                label_start.after_hidden,
             );
         }
         (pieces, mark_face, features, dropped_lead)
     }
 
-    /// Whether a page or column break of hidden text comes before all that a paragraph shows.
-    fn starts_at_hidden_break(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
-        paragraph
+    /// How the breaks and the hidden text at the start of a paragraph place its list label and
+    /// its first-line indent.
+    fn label_start(&self, paragraph: &Paragraph, resolved: &Resolved) -> LabelStart {
+        let leads = paragraph
             .runs
             .iter()
             .flat_map(|run| run.content.iter().map(move |content| (run, content)))
             .filter(|(_, content)| !super::paragraph::shows_nothing(content, false))
-            .map(|(run, content)| {
-                let breaks = matches!(content, Content::PageBreak | Content::ColumnBreak);
-                (self.run_hidden(run, resolved), breaks)
-            })
-            .take_while(|(hidden, _)| *hidden)
-            .any(|(_, breaks)| breaks)
-    }
-
-    /// Takes the text of the list label, the first `label` of a paragraph's `pieces`, out where a
-    /// hidden page or column break starts the paragraph, and keeps its width
-    /// (`HIDDEN_BREAK_LABEL_MODE`).
-    fn blank_label_at_hidden_break(
-        &self,
-        pieces: &mut [Piece],
-        label: usize,
-        (paragraph, resolved): (&Paragraph, &Resolved),
-    ) {
-        if label == 0
-            || self.settings.mode_rules.draws_label_at_hidden_break()
-            || !self.starts_at_hidden_break(paragraph, resolved)
-        {
-            return;
-        }
-        for piece in pieces.iter_mut().take(label) {
-            match piece {
-                Piece::Glyph(glyph) => *piece = label_gap(glyph.advance),
-                Piece::Object { width, .. } => *piece = label_gap(*width),
-                _ => {}
-            }
-        }
+            .map(|(run, content)| match content {
+                Content::PageBreak | Content::ColumnBreak if self.run_hidden(run, resolved) => {
+                    Lead::HiddenBreak
+                }
+                Content::PageBreak | Content::ColumnBreak => Lead::ShownBreak,
+                _ => Lead::Other,
+            });
+        LabelStart::of(leads, self.settings.mode_rules)
     }
 
     /// Places `w:fitText`, phonetic guides, non-breaking space stretch, character-grid cell
@@ -5930,14 +5915,13 @@ fn place_legacy_label(
         LabelAlign::Right => text - width - space,
     };
     if before > Length::ZERO {
-        pieces.insert(label_from, label_gap(before));
+        pieces.insert(label_from, legacy_gap(before));
     }
-    pieces.push(label_gap(text - width - before));
+    pieces.push(legacy_gap(text - width - before));
 }
 
-/// An empty piece of a list label, `width` wide: the room before or after the text of a legacy
-/// list level, or in place of a label's text that is not drawn.
-fn label_gap(width: Length) -> Piece {
+/// An empty piece of a label of a legacy list level, `width` wide, before or after its text.
+fn legacy_gap(width: Length) -> Piece {
     Piece::Object {
         width,
         height: Length::ZERO,
@@ -5951,19 +5935,58 @@ fn label_gap(width: Length) -> Piece {
     }
 }
 
-/// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
-/// vanished text run) before its first page or column break.
-fn paragraph_starts_with_hidden(paragraph: &Paragraph) -> bool {
-    paragraph
-        .runs
-        .iter()
-        .flat_map(|run| &run.content)
-        .find_map(|content| match content {
-            Content::PageBreak | Content::ColumnBreak => Some(false),
-            content if !super::paragraph::shows_nothing(content, false) => Some(true),
-            _ => None,
-        })
-        .unwrap_or(false)
+/// One content at the start of a paragraph, for the place of its list label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lead {
+    /// A page or column break in hidden text.
+    HiddenBreak,
+    /// A page or column break that shows.
+    ShownBreak,
+    /// Other content that shows, or would show if its run were not hidden.
+    Other,
+}
+
+/// How the breaks and the hidden text at the start of a paragraph place its list label and its
+/// first-line indent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LabelStart {
+    /// Whether other content, such as hidden text, comes before the first break, so that the
+    /// label of a paragraph that shows only page breaks is kept.
+    after_hidden: bool,
+    /// Whether the label and the first-line indent go with a hidden break, so that the paragraph
+    /// starts at its left indent, as the line after a break does.
+    goes: bool,
+}
+
+impl LabelStart {
+    /// The label's place for a paragraph whose contents are `leads`, in their order.
+    ///
+    /// Before `HIDDEN_BREAK_LABEL_MODE`, the first content decides both: the label goes with a
+    /// hidden break there unless a shown break follows the hidden breaks at once. From that
+    /// mode, a hidden break before the first shown one counts as a break that starts the
+    /// paragraph, whatever comes before it, and no label goes.
+    fn of(leads: impl Iterator<Item = Lead>, rules: crate::mode::ModeRules) -> Self {
+        let mut leads = leads.peekable();
+        if rules.draws_label_at_hidden_break() {
+            let mut after_hidden = false;
+            for lead in leads.take_while(|lead| *lead != Lead::ShownBreak) {
+                if lead == Lead::HiddenBreak {
+                    return Self::default();
+                }
+                after_hidden = true;
+            }
+            return Self {
+                after_hidden,
+                goes: false,
+            };
+        }
+        let first = leads.peek().copied();
+        Self {
+            after_hidden: first == Some(Lead::Other),
+            goes: first == Some(Lead::HiddenBreak)
+                && leads.find(|lead| *lead != Lead::HiddenBreak) != Some(Lead::ShownBreak),
+        }
+    }
 }
 
 /// Scans the leading page and column breaks in `tail` (where a column break may be preceded by
@@ -6028,6 +6051,46 @@ mod tests {
     use f_office_xml::{Document, Limits};
 
     use super::Pending;
+
+    #[test]
+    fn places_a_list_label_by_the_hidden_breaks_that_start_its_paragraph() {
+        use super::{LabelStart, Lead};
+        use crate::mode::{CompatibilityMode, ModeRules};
+        let (hidden, shown, other) = (Lead::HiddenBreak, Lead::ShownBreak, Lead::Other);
+        // The contents, then whether the label goes and whether it counts as after hidden text,
+        // before mode 15, and the latter from mode 15.
+        for (leads, goes, after_before_15, after_from_15) in [
+            (vec![hidden, other], true, false, false),
+            (vec![hidden, hidden, other], true, false, false),
+            (vec![hidden], true, false, false),
+            (vec![hidden, other, shown], true, false, false),
+            (vec![hidden, shown], false, false, false),
+            (vec![hidden, shown, other], false, false, false),
+            (vec![other, hidden, other], false, true, false),
+            (vec![other, hidden, shown], false, true, false),
+            (vec![other, shown], false, true, true),
+            (vec![shown, other], false, false, false),
+        ] {
+            let of = |mode| {
+                let rules = ModeRules::of(CompatibilityMode::read(Some(mode)));
+                LabelStart::of(leads.iter().copied(), rules)
+            };
+            for mode in [12, 14] {
+                let start = of(mode);
+                assert_eq!(
+                    (start.goes, start.after_hidden),
+                    (goes, after_before_15),
+                    "{leads:?} {mode}"
+                );
+            }
+            let start = of(15);
+            assert_eq!(
+                (start.goes, start.after_hidden),
+                (false, after_from_15),
+                "{leads:?}"
+            );
+        }
+    }
 
     #[test]
     fn moves_a_list_label_after_the_page_breaks_that_start_its_paragraph() {

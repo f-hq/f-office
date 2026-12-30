@@ -5023,9 +5023,9 @@ pub const FIRST_LINE_LEAST_WIDTH_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const RUN_ON_LEAD_LINES_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
-/// The compatibility mode of Word 2013, from which a paragraph draws its list label where hidden
-/// text with a page or column break comes before all that it shows. Before it, the label's place
-/// stays empty.
+/// The compatibility mode of Word 2013, from which a paragraph that starts with a page or column
+/// break in hidden text keeps its list label and its first-line indent. Before it, they go with
+/// the hidden break, unless a shown break follows the hidden ones at once.
 ///
 /// - unit: compatibility mode
 /// - status: measured
