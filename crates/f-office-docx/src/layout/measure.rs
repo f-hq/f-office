@@ -2336,7 +2336,8 @@ impl<'a> Layout<'a> {
             pre_m15_list_tab,
             at_implicit_stop,
         );
-        with_cell_drawings(paragraph, widest)
+        let shown = self.without_hidden_drawings(paragraph, resolved);
+        with_cell_drawings(shown.as_ref().unwrap_or(paragraph), widest)
     }
 
     /// Horizontal width contribution of a paragraph in a turned (`btLr`/`tbRl`) cell: one single
@@ -2655,6 +2656,7 @@ impl<'a> Layout<'a> {
                     (true, true) => Lead::HiddenBreak,
                     (true, false) => Lead::ShownBreak,
                     (false, true) => Lead::HiddenContent,
+                    (false, false) if matches!(content, Content::Floating(_)) => Lead::Anchor,
                     (false, false) => Lead::ShownContent,
                 }
             });
@@ -5945,7 +5947,9 @@ enum Lead {
     ShownBreak,
     /// Other content of hidden text, such as its letters.
     HiddenContent,
-    /// Other content that shows, or that stands beside the lines, such as an anchor.
+    /// The anchor of a floating drawing that shows.
+    Anchor,
+    /// Other content that shows.
     ShownContent,
 }
 
@@ -5956,7 +5960,7 @@ pub(super) enum ParagraphStart {
     /// After its leading breaks, as the target puts it.
     #[default]
     AfterBreaks,
-    /// Before its breaks: hidden text comes first, and the first line is that of the text.
+    /// Before its breaks: an anchor or hidden text comes first, and the first line is its line.
     BeforeBreaks,
     /// Nowhere: a hidden break ends the leading breaks, and the paragraph's start goes with it.
     Gone,
@@ -5968,11 +5972,10 @@ impl ParagraphStart {
     /// Before `HIDDEN_BREAK_START_MODE`, hidden breaks and hidden text count here as shown ones
     /// do. From that mode, they count nowhere.
     fn of(leads: impl Iterator<Item = Lead>, rules: crate::mode::ModeRules) -> Self {
-        let mut leads = leads.peekable();
-        if rules.starts_without_hidden_text() {
-            return Self::AfterBreaks;
-        }
-        if leads.peek() == Some(&Lead::HiddenContent) {
+        let shown_only = rules.starts_without_hidden_text();
+        let hidden = |lead: &Lead| matches!(lead, Lead::HiddenBreak | Lead::HiddenContent);
+        let mut leads = leads.filter(|lead| !shown_only || !hidden(lead)).peekable();
+        if matches!(leads.peek(), Some(Lead::Anchor | Lead::HiddenContent)) {
             return Self::BeforeBreaks;
         }
         let breaks = |lead: &Lead| matches!(lead, Lead::HiddenBreak | Lead::ShownBreak);
@@ -6039,7 +6042,7 @@ mod tests {
 
     #[test]
     fn starts_a_paragraph_by_the_hidden_breaks_and_text_that_come_first() {
-        use super::Lead::{HiddenBreak, HiddenContent, ShownBreak, ShownContent};
+        use super::Lead::{Anchor, HiddenBreak, HiddenContent, ShownBreak, ShownContent};
         use super::ParagraphStart::{self, AfterBreaks, BeforeBreaks, Gone};
         use crate::mode::{CompatibilityMode, ModeRules};
         for (leads, before_15) in [
@@ -6064,6 +6067,13 @@ mod tests {
                 let of = ParagraphStart::of(leads.iter().copied(), rules);
                 assert_eq!(of, start, "{leads:?} {mode}");
             }
+        }
+        // A shown anchor that comes first has the first line in every mode.
+        for mode in [12, 14, 15] {
+            let rules = ModeRules::of(CompatibilityMode::read(Some(mode)));
+            let of = |leads: &[super::Lead]| ParagraphStart::of(leads.iter().copied(), rules);
+            assert_eq!(of(&[Anchor, ShownBreak, ShownContent]), BeforeBreaks);
+            assert_eq!(of(&[ShownBreak, Anchor, ShownContent]), AfterBreaks);
         }
     }
 

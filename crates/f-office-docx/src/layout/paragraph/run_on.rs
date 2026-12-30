@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use crate::body::Paragraph;
+use crate::body::{Content, Paragraph};
 use crate::numbering::Label;
 use crate::props::{ParaProps, RunProps};
 
@@ -120,7 +120,8 @@ impl Layout<'_> {
     /// run-on paragraphs by their index: each holds the runs of its leads and then its own, and
     /// layout reads it in place of the paragraph there. Each lead's entry of `resolved` then
     /// says that it takes no room, and the joined paragraph's entry has the properties of the
-    /// run-on paragraph.
+    /// run-on paragraph. A paragraph whose hidden text anchors a drawing gets a copy without it in
+    /// the same way ([`Self::without_hidden_drawings`]).
     pub(in crate::layout) fn join_run_ons(
         &self,
         paragraphs: &[&Paragraph],
@@ -146,7 +147,48 @@ impl Layout<'_> {
                 joined.push((index, paragraph));
             }
         }
+        for (index, (paragraph, resolved)) in paragraphs.iter().zip(resolved.iter()).enumerate() {
+            if joined.iter().all(|(at, _)| *at != index)
+                && let Some(shown) = self.without_hidden_drawings(paragraph, resolved)
+            {
+                joined.push((index, shown));
+            }
+        }
+        joined.sort_by_key(|(index, _)| *index);
         joined
+    }
+
+    /// Whether a paragraph anchors a floating drawing in hidden text.
+    pub(in crate::layout) fn anchors_hidden_drawing(
+        &self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+    ) -> bool {
+        paragraph.runs.iter().any(|run| {
+            run.content
+                .iter()
+                .any(|c| matches!(c, Content::Floating(_)))
+                && self.run_hidden(run, resolved)
+        })
+    }
+
+    /// A paragraph without the floating drawings that its hidden text anchors, which the target
+    /// neither draws nor keeps text away from, or `None` where it has none.
+    pub(in crate::layout) fn without_hidden_drawings(
+        &self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+    ) -> Option<Paragraph> {
+        if !self.anchors_hidden_drawing(paragraph, resolved) {
+            return None;
+        }
+        let mut shown = paragraph.clone();
+        for run in &mut shown.runs {
+            if self.run_hidden(run, resolved) {
+                run.content.retain(|c| !matches!(c, Content::Floating(_)));
+            }
+        }
+        Some(shown)
     }
 
     /// Whether the paragraph at `index` is a run-on lead: it shows something and its mark is

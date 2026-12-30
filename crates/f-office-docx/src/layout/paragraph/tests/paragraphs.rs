@@ -910,6 +910,36 @@ fn lays_out_no_break_and_no_inline_object_in_hidden_text() {
 }
 
 #[test]
+fn hidden_text_anchors_no_drawing_and_a_shown_anchor_takes_the_first_line() {
+    let shape = crate::layout::testing::AnchoredShape {
+        across: ("column", 0),
+        down: ("paragraph", 0),
+        size: (914_400, 914_400),
+        wrap: r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let hidden = |content: &str| format!("<w:r><w:rPr><w:vanish/></w:rPr>{content}</w:r>");
+    let body = |runs: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:ind w:firstLine="720"/></w:pPr>{runs}<w:r><w:t>B</w:t></w:r></w:p>"#
+        )
+    };
+    for mode in [14, 15] {
+        let place = |runs: &str| find(&lay_out(&body(runs), "", Some(mode)), 'B');
+        // The text stands where it stands without the hidden drawing, and beside a shown one.
+        assert_eq!(place(&hidden(&shape)), place(""));
+        assert_ne!(place(&format!("<w:r>{shape}</w:r>")), place(""));
+        // After a leading page break the text is the first line, but not after an anchor and one.
+        let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
+        let anchored = place(&format!("<w:r>{shape}</w:r>{page}"));
+        let indent = f_office_units::Length::from_points(36).unwrap().units();
+        assert_eq!(place(page).1 - anchored.1, indent);
+    }
+}
+
+#[test]
 fn kerns_a_pair_across_two_runs_of_the_same_font_and_size() {
     // A run of "V" and a run of "A". At 10 pt, -100 of 1000 units is -1 pt.
     let x_of_a = |second: &str| {

@@ -1180,6 +1180,7 @@ impl<'a> Layout<'a> {
             let resolved = self.resolve(paragraph);
             let needs_eager = resolved.props.div.is_some()
                 || self.mark_hidden(&resolved)
+                || self.anchors_hidden_drawing(paragraph, &resolved)
                 || resolved.props.flags().continuous_end;
             state.resolved.push(resolved);
             if needs_eager {
