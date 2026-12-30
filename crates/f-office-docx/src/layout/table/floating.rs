@@ -50,7 +50,21 @@ impl Layout<'_> {
         self.advance_held_table(early);
         let rules = self.settings.mode_rules;
         let outer = self.column.clone();
-        let (place, cell_origin) = self.cell_text_place(place);
+        let (mut place, cell_origin) = self.cell_text_place(place);
+        if cell_origin.is_none()
+            && place.vertical == Anchor::Text
+            && let Some(align) = place.y_align
+        {
+            let twips = match align {
+                Align::Start => -4,
+                Align::Center => -8,
+                Align::End => -12,
+                Align::Inside => -16,
+                Align::Outside => -20,
+            };
+            place.y = Length::from_units(twips * Length::UNITS_PER_TWIP);
+            place.y_align = None;
+        }
         let least = self.least_widths_for(table, &style);
         let probe = TableGrid::new(table, style.clone(), &outer, self.shape_context(), &least);
         // The grid of a right-to-left table runs the other way, so its edges are the smallest

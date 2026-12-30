@@ -3,7 +3,7 @@
 //! `ST_XAlign` and `ST_YAlign` of ECMA-376 Part 1, which both elements use. Floating drawings
 //! and VML shapes use the same alignment, with the readers of their own formats.
 
-use f_office_xml::enumeration::{Values, another, own};
+use f_office_xml::enumeration::{Values, own};
 
 use crate::params;
 
@@ -89,14 +89,16 @@ pub(crate) enum YAlign {
     Align(Align),
 }
 
-/// `ST_YAlign`: `inside` is drawn at the top and `outside` at the bottom, on every page.
+/// `ST_YAlign`: `inside` and `outside` stay apart from `top` and `bottom` because Word encodes
+/// each alignment as its own negative twip code (`-4`, `-8`, `-12`, `-16`, `-20`) when anchored
+/// to text; against `page` or `margin`, `inside` aligns at the top and `outside` at the bottom.
 pub(crate) const Y_ALIGN: &Values<YAlign> = &Values::new(&[
     own("inline", YAlign::Inline),
     own("top", YAlign::Align(Align::Start)),
     own("center", YAlign::Align(Align::Center)),
     own("bottom", YAlign::Align(Align::End)),
-    another("inside", YAlign::Align(Align::Start)),
-    another("outside", YAlign::Align(Align::End)),
+    own("inside", YAlign::Align(Align::Inside)),
+    own("outside", YAlign::Align(Align::Outside)),
 ]);
 
 impl YAlign {

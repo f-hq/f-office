@@ -1533,7 +1533,7 @@ mod tests {
         let inside = placement(r#"w:tblpXSpec="outside" w:tblpYSpec="inside""#);
         assert_eq!(
             (inside.x_align, inside.y_align),
-            (Some(Align::Outside), Some(Align::Start))
+            (Some(Align::Outside), Some(Align::Inside))
         );
     }
 
