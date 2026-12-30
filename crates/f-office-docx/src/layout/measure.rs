@@ -3282,8 +3282,10 @@ impl Layout<'_> {
     }
 
     /// Hanging-punctuation mode for a line of `props` whose right edge inside the column is
-    /// `right_edge`. From `HANGING_PUNCTUATION_JUSTIFIED_MODE` onward, a floating wrap to the
-    /// line's right inside the column disables hanging punctuation.
+    /// `right_edge`. A non-zero right paragraph border descriptor (`w:pBdr/w:right` with a visible
+    /// style, `w:val="nil"`, or `w:val="none"` with `w:space > 0`) disables hanging punctuation in
+    /// all modes, and from `HANGING_PUNCTUATION_JUSTIFIED_MODE` onward a floating wrap to the
+    /// line's right inside the column disables hanging punctuation as well.
     pub(in crate::layout) fn overflow_punct_at(
         &self,
         props: &ParaProps,
@@ -3303,6 +3305,7 @@ impl Layout<'_> {
         );
         let active = self.column.cell.is_none()
             && !in_text_box
+            && !props.has_right_border_descriptor()
             && !flags.bidi
             && self
                 .shaper
@@ -8195,6 +8198,93 @@ mod tests {
                 dash_break_for(mode, cs, script, ea),
                 expected,
                 "mode={mode:?} cs={cs:?} script={script:?} ea={ea}"
+            );
+        }
+    }
+
+    #[test]
+    fn visible_right_paragraph_border_disables_hanging_punctuation() {
+        use crate::body::Block;
+        use crate::lines::OverflowPunct;
+        use crate::mode::{CompatibilityMode, ModeRules};
+        use crate::props::EastAsianScript;
+
+        let overflow_for = |mode: CompatibilityMode, ppr_extra: &str| -> OverflowPunct {
+            let styles_xml = format!(
+                r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsiaTheme="minorEastAsia"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+            );
+            let sdoc = Document::parse(styles_xml.as_bytes(), &Limits::default()).unwrap();
+            let styles = Styles::read(&mut PartReader::new(&sdoc), sdoc.root().unwrap());
+            let body_xml = format!(
+                r#"<w:hdr xmlns:w="{W}"><w:p><w:pPr><w:jc w:val="both"/>{ppr_extra}</w:pPr><w:r><w:t>あ、</w:t></w:r></w:p></w:hdr>"#
+            );
+            let bdoc = Document::parse(body_xml.as_bytes(), &Limits::default()).unwrap();
+            let blocks = crate::body::read_header_story(
+                &mut PartReader::new(&bdoc),
+                bdoc.root().unwrap(),
+                crate::reader::settings::ReaderSettings::base(),
+            );
+            let Block::Paragraph(paragraph) = &blocks[0] else {
+                panic!("expected paragraph");
+            };
+            let settings = Settings {
+                mode_rules: ModeRules::of(mode),
+                east_asian_script: Some(EastAsianScript::Japanese),
+                ..Settings::default()
+            };
+            let (theme, table) = (Theme::default(), FontTable::default());
+            let context = base_context(&styles, &settings);
+            let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
+            let stories = context.for_stories();
+            let section = Section::default();
+            let sections = Sections::one(SectionLayout::plain(&section, 1));
+            let mut layout = Layout::new(
+                (&context, &stories),
+                &sections,
+                Shaper::new(&EastAsianWidthFonts, &theme, &table, &shaper),
+            );
+            let resolved = layout.resolve(paragraph);
+            layout.overflow_punct(&resolved.props)
+        };
+
+        for mode in [CompatibilityMode::Mode14, CompatibilityMode::Mode15] {
+            assert_eq!(overflow_for(mode, ""), OverflowPunct::Hang);
+            assert_eq!(
+                overflow_for(
+                    mode,
+                    r#"<w:pBdr><w:right w:val="single" w:sz="4" w:space="4"/></w:pBdr>"#,
+                ),
+                OverflowPunct::Off,
+                "mode={mode:?} visible right border"
+            );
+            assert_eq!(
+                overflow_for(
+                    mode,
+                    r#"<w:pBdr><w:right w:val="single" w:sz="4" w:space="4"/></w:pBdr><w:overflowPunct w:val="1"/>"#,
+                ),
+                OverflowPunct::Off,
+                "mode={mode:?} explicit overflowPunct=1 with right border"
+            );
+            assert_eq!(
+                overflow_for(mode, r#"<w:pBdr><w:right w:val="nil"/></w:pBdr>"#,),
+                OverflowPunct::Off,
+                "mode={mode:?} right=nil border descriptor"
+            );
+            assert_eq!(
+                overflow_for(
+                    mode,
+                    r#"<w:pBdr><w:right w:val="none" w:sz="0" w:space="4"/></w:pBdr>"#,
+                ),
+                OverflowPunct::Off,
+                "mode={mode:?} right=none with space>0"
+            );
+            assert_eq!(
+                overflow_for(
+                    mode,
+                    r#"<w:pBdr><w:left w:val="single" w:sz="4" w:space="4"/><w:top w:val="single" w:sz="4" w:space="1"/><w:bottom w:val="single" w:sz="4" w:space="1"/><w:right w:val="none" w:sz="0" w:space="0"/></w:pBdr><w:shd w:val="clear" w:fill="EEEEEE"/>"#,
+                ),
+                OverflowPunct::Hang,
+                "mode={mode:?} left/top/bottom + right=none + shading"
             );
         }
     }

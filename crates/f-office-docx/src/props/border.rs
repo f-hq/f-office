@@ -1145,6 +1145,13 @@ impl NamedSides {
         }
     }
 
+    /// Whether the resolved right side holds a non-zero Word border descriptor (visible line,
+    /// `w:val="nil"`, or `w:val="none"` with `w:space > 0`).
+    #[must_use]
+    pub(crate) const fn has_non_zero_right(self) -> bool {
+        NamedSide::has_descriptor(self.right)
+    }
+
     /// Whether any resolved side holds a non-zero Word border descriptor (visible line, `w:val="nil"`,
     /// or `w:val="none"` with `w:space > 0`), which suppresses pre-mode-15 512-character text-piece
     /// splits.
@@ -1199,7 +1206,7 @@ pub(super) fn read_borders(reader: &mut PartReader, node: NodeId) -> (Borders, N
             .or_else(|| edge.then(|| read_none(reader, side))?);
         Some(match line {
             Some(border) => NamedSide::Line(border),
-            None if is_nil(side) => NamedSide::Nil,
+            None if is_nil(side) || (!edge && read_none(reader, side).is_some()) => NamedSide::Nil,
             None => NamedSide::Hidden,
         })
     };

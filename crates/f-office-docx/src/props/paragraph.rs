@@ -824,6 +824,21 @@ impl ParaProps {
                 .is_some_and(|sides| sides.has_non_zero_side())
     }
 
+    /// Whether the paragraph has a non-zero right border descriptor (`w:pBdr/w:right` or `w:end`
+    /// with a visible style, `w:val="nil"`, or `w:val="none"` with `w:space > 0`), which disables
+    /// hanging punctuation (`w:overflowPunct`).
+    #[must_use]
+    pub(crate) fn has_right_border_descriptor(&self) -> bool {
+        self.borders
+            .as_deref()
+            .and_then(|borders| borders.right)
+            .is_some_and(|border| !border.is_none())
+            || self
+                .named_sides
+                .as_deref()
+                .is_some_and(|sides| sides.has_non_zero_right())
+    }
+
     /// Takes the paragraph's borders side by side, each side from the nearest level of the
     /// cascade that names it ([`NamedSides::borders`]), in place of the whole `w:pBdr` of the
     /// nearest level that has one, for a target whose paragraphs take them so
