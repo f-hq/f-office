@@ -1966,7 +1966,7 @@ fn doc_grid_lowers_top_border_and_side_top_by_grid_above() {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            target.clone(),
+            target,
         )
         .list;
         let mut h_tops: Vec<i64> = Vec::new();
@@ -2038,7 +2038,7 @@ fn doc_grid_lowers_unbordered_paragraph_shading_top_and_keeps_group_flush() {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            target.clone(),
+            target,
         )
         .list;
         list.pages()[0]
@@ -2057,10 +2057,10 @@ fn doc_grid_lowers_unbordered_paragraph_shading_top_and_keeps_group_flush() {
         r#"<w:p><w:pPr>{shd}<w:snapToGrid w:val="0"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#
     ));
     let on_grid = run_shd(&format!(
-        r#"<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#
+        "<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p>"
     ));
     let pair = run_shd(&format!(
-        r#"<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr>{shd}</w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#
+        "<w:p><w:pPr>{shd}</w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr>{shd}</w:pPr><w:r><w:t>B</w:t></w:r></w:p>"
     ));
     assert_eq!(no_snap.len(), 1);
     assert_eq!(on_grid.len(), 1);
