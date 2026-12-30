@@ -336,15 +336,30 @@ static NEW_DOCUMENTS: AtomicUsize = AtomicUsize::new(0);
 /// POSIX reads them: the first that is set and not empty counts.
 const LOCALE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MEASUREMENT", "LANG"];
 
+/// The variables of the system's locale that name its language, in the order in which POSIX
+/// reads them: the first that is set and not empty counts.
+const LANGUAGE_VARIABLES: [&str; 3] = ["LC_ALL", "LC_MESSAGES", "LANG"];
+
+/// The first of the variables `names` that `variable` gives and that is not empty, or an empty
+/// text.
+fn first_set(names: &[&str], variable: impl Fn(&str) -> Option<String>) -> String {
+    names
+        .iter()
+        .find_map(|name| variable(name).filter(|value| !value.is_empty()))
+        .unwrap_or_default()
+}
+
+/// The locale of the system's language, such as `de_DE.UTF-8`, which a new document takes as
+/// Word's takes the language that Office is set up for; empty when the system names none.
+fn system_language() -> String {
+    first_set(&LANGUAGE_VARIABLES, |name| std::env::var(name).ok())
+}
+
 /// The unit of the locale that the variables `variable` gives ([`LOCALE_VARIABLES`]), as
 /// [`MeasurementUnit::from_locale`] reads it: inches when none is set, and for the `C` and
 /// `POSIX` locales.
 fn unit_of_locale_variables(variable: impl Fn(&str) -> Option<String>) -> MeasurementUnit {
-    let locale = LOCALE_VARIABLES
-        .iter()
-        .find_map(|name| variable(name).filter(|value| !value.is_empty()))
-        .unwrap_or_default();
-    MeasurementUnit::from_locale(&locale)
+    MeasurementUnit::from_locale(&first_set(&LOCALE_VARIABLES, variable))
 }
 
 /// The unit of the system's locale for measurements.
@@ -1315,7 +1330,7 @@ pub fn open_window_with_platform(
     let bytes = match path.as_deref().map(std::fs::read) {
         Some(Ok(bytes)) => bytes,
         Some(Err(error)) => return log_error(&format!("cannot read the file: {error}")),
-        None => match f_office::blank_document(&f_office::BlankDocument::default()) {
+        None => match crate::doc::new_document(&system_language()) {
             Ok(bytes) => bytes,
             Err(error) => return log_error(&format!("cannot make a new document: {error}")),
         },

@@ -745,18 +745,14 @@ pub fn new_document_docx() -> Result<Uint8Array, JsValue> {
 }
 
 /// F-Office's blank document as a DOCX file, which the editor opens once, as any other file.
-/// Its East Asian text takes the language and the font of the person's language when that is
-/// Japanese, Chinese or Korean ([`f_office::EastAsianDefaults::of_tag`]), as a new document of
-/// Word set up for that language does: the page's `locale` when the editor started, or else
-/// the browser's first language.
+/// It is in the person's language ([`crate::doc::new_document`]): the page's `locale` when the
+/// editor started or the one that it set since, or else the browser's first language.
 fn blank_docx() -> Result<Vec<u8>, JsValue> {
     let locale = PAGE_LOCALE
         .with(|slot| slot.borrow().clone())
         .or_else(crate::host::web::browser_language)
         .unwrap_or_default();
-    let mut options = f_office::BlankDocument::default();
-    options.east_asian = f_office::EastAsianDefaults::of_tag(&locale);
-    f_office::blank_document(&options)
+    crate::doc::new_document(&locale)
         .map_err(|err| JsValue::from_str(&format!("cannot make a new document: {err}")))
 }
 

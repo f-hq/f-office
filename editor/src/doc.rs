@@ -1706,6 +1706,30 @@ pub(crate) fn lay_out_file(docx: &[u8], fonts: &FontDb) -> Result<Document> {
         .value)
 }
 
+/// F-Office's blank document as a DOCX file, which names the language of the person's locale
+/// `locale`, such as `ja-JP` or `de_DE.UTF-8`, as the language of its text, so that it reads the
+/// same on every machine. A locale that names no language, such as `C`, leaves it in English of
+/// the United States.
+///
+/// # Errors
+///
+/// The package cannot be written.
+pub(crate) fn new_document(locale: &str) -> Result<Vec<u8>, f_office::BlankError> {
+    let mut options = BlankDocument::default();
+    options.language = language_of_locale(locale);
+    f_office::blank_document(&options)
+}
+
+/// The language tag of the locale `locale`, a language tag or a POSIX locale with its encoding
+/// or modifier, or none when it names no language.
+fn language_of_locale(locale: &str) -> Option<f_office_docx::LanguageTag> {
+    let name = locale.split(['.', '@']).next()?.trim();
+    if name.eq_ignore_ascii_case("posix") {
+        return None;
+    }
+    name.replace('_', "-").parse().ok()
+}
+
 /// The options with which the editor lays out a document that it edits: the target's defaults,
 /// with every tracked change drawn in the text, so that the
 /// person sees each suggestion, a deleted text too, as they make it. The review panel shows the
@@ -1751,6 +1775,32 @@ mod tests {
         PageChange::Band {
             top: Length::from_points(top).unwrap(),
             bottom: Length::from_points(bottom).unwrap(),
+        }
+    }
+
+    /// A new document names the language of the person's locale, by a language tag of a page or
+    /// a POSIX locale of the system, with a region where the locale has none.
+    #[test]
+    fn a_new_document_is_in_the_language_of_the_locale() {
+        for (locale, latin, east_asian) in [
+            ("", "en-US", "en-US"),
+            ("C", "en-US", "en-US"),
+            ("C.UTF-8", "en-US", "en-US"),
+            ("POSIX", "en-US", "en-US"),
+            ("en", "en-US", "en-US"),
+            ("en-GB", "en-GB", "en-GB"),
+            ("de", "de-DE", "de-DE"),
+            ("de_AT.UTF-8", "de-AT", "de-AT"),
+            ("de_DE@euro", "de-DE", "de-DE"),
+            ("ja", "en-US", "ja-JP"),
+            ("zh_TW.UTF-8", "en-US", "zh-TW"),
+        ] {
+            let docx = super::new_document(locale).unwrap();
+            let package =
+                f_office_opc::Package::open(&docx, &f_office_opc::Limits::default()).unwrap();
+            let styles = String::from_utf8_lossy(package.part("word/styles.xml").unwrap());
+            let lang = format!(r#"<w:lang w:val="{latin}" w:eastAsia="{east_asian}""#);
+            assert!(styles.contains(&lang), "{locale}: {styles}");
         }
     }
 
