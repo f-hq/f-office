@@ -10,6 +10,7 @@ import {
   actionOf,
   callbacksOf,
   chromeFields,
+  collaboratorFields,
   compactOf,
   errorOf,
   familiesOf,
@@ -18,6 +19,7 @@ import {
   inOwnBuffer,
   localPresenceOf,
   mimeTypeOf,
+  neededOf,
   pageStateOf,
   presenceFields,
   revisionOf,
@@ -29,6 +31,7 @@ import type {
   DocsEditor,
   DocsEditorAction,
   DocsEditorCallbacks,
+  DocsEditorCollaborator,
   DocsEditorError,
   DocsEditorLocalPresence,
   DocsEditorOptions,
@@ -65,6 +68,7 @@ export const GLUE_FUNCTIONS = [
   "focus_editor",
   "set_locale",
   "set_remote_presences",
+  "set_collaborators",
   "local_presence",
   "jump_to_collaborator",
   "set_following_collaborator",
@@ -267,6 +271,10 @@ class EditorHandle implements DocsEditor {
       onCollabChange: () => {
         this.#callbacks.onCollabChange?.();
       },
+      onCollaboratorsNeeded: (value: unknown) => {
+        const needed = neededOf(value);
+        if (needed !== null) this.#callbacks.onCollaboratorsNeeded?.(needed);
+      },
     };
     // The editor works out the selection's formatting and the reader's presence only for a
     // host that hears of them.
@@ -412,6 +420,11 @@ class EditorHandle implements DocsEditor {
   async setRemotePresences(presences: readonly DocsEditorPresence[]): Promise<void> {
     this.#check();
     await settled(this.#glue.set_remote_presences(presences.map(presenceFields)));
+  }
+
+  async setCollaborators(people: readonly DocsEditorCollaborator[]): Promise<void> {
+    this.#check();
+    await settled(this.#glue.set_collaborators(people.map(collaboratorFields)));
   }
 
   async getLocalPresence(): Promise<DocsEditorLocalPresence> {

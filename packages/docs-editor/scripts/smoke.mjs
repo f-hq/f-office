@@ -339,6 +339,7 @@ export async function insert_image(bytes, name) { calls.push(["insert_image", by
 export async function focus_editor() { calls.push(["focus_editor"]); }
 export async function set_locale(locale, messages) { calls.push(["set_locale", locale, messages]); }
 export async function set_remote_presences(list) { calls.push(["set_remote_presences", list]); }
+export async function set_collaborators(list) { calls.push(["set_collaborators", list]); }
 export async function local_presence() { return { selection: { anchor: 3, focus: 7 }, viewTop: 0 }; }
 export async function jump_to_collaborator(actor) { calls.push(["jump_to_collaborator", actor]); return actor === "a"; }
 export async function set_following_collaborator(actor) { calls.push(["set_following_collaborator", actor]); return true; }
@@ -563,6 +564,22 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(await editor.setFollowingCollaborator("a"), true);
     assert.equal(await editor.setFollowingCollaborator(null), true);
     assert.deepEqual(fake.calls.at(-1), ["set_following_collaborator", null]);
+  });
+
+  await check("the page names the accounts that the document needs", async () => {
+    const needed = [];
+    editor.setHostState({ userId: "u1", onCollaboratorsNeeded: (ids) => needed.push(ids) });
+    assert.deepEqual(fake.calls.at(-1), ["set_host_state", { userId: "u1" }]);
+    fake.state.host.onCollaboratorsNeeded({ userIds: ["u2", "u3"] });
+    fake.state.host.onCollaboratorsNeeded({ userIds: [4] });
+    fake.state.host.onCollaboratorsNeeded("nothing");
+    assert.deepEqual(needed, [{ userIds: ["u2", "u3"] }]);
+    const person = { userId: "u2", displayName: "Person B", isAgent: false };
+    const photo = { ...person, userId: "u3", avatarUrl: "https://example.com/b.png", email: "b@example.com" };
+    await editor.setCollaborators([{ ...person, unknown: true }, photo]);
+    assert.deepEqual(fake.calls.at(-1), ["set_collaborators", [person, photo]]);
+    editor.setHostState({ userId: null });
+    assert.deepEqual(fake.calls.at(-1), ["set_host_state", { userId: null }]);
   });
 
   await check("the handle carries the live room's shared document both ways", async () => {

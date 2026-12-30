@@ -9,6 +9,7 @@ import type {
   DocsEditorActionType,
   DocsEditorCallbacks,
   DocsEditorChrome,
+  DocsEditorCollaborator,
   DocsEditorError,
   DocsEditorFileActionType,
   DocsEditorFormat,
@@ -265,6 +266,28 @@ export function followOf(value: unknown): { readonly actorId: string | null } | 
   return undefined;
 }
 
+/** The account IDs of the editor's `onCollaboratorsNeeded` message, or null for a message that
+ * does not read. */
+export function neededOf(value: unknown): { readonly userIds: readonly string[] } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const userIds: unknown = Reflect.get(value, "userIds");
+  return Array.isArray(userIds) && userIds.every((id) => typeof id === "string")
+    ? { userIds }
+    : null;
+}
+
+/** The account `person` by the editor's names, with only the fields that it holds. */
+export function collaboratorFields(person: DocsEditorCollaborator): Record<string, unknown> {
+  const fields: Record<string, unknown> = {
+    userId: person.userId,
+    displayName: person.displayName,
+    isAgent: person.isAgent,
+  };
+  if (person.avatarUrl !== undefined) fields["avatarUrl"] = person.avatarUrl;
+  if (person.email !== undefined) fields["email"] = person.email;
+  return fields;
+}
+
 /** The presence `presence` by the editor's names, with only the fields that it holds. */
 export function presenceFields(presence: DocsEditorPresence): Record<string, unknown> {
   const fields: Record<string, unknown> = {
@@ -330,6 +353,7 @@ export function stateFields(state: DocsEditorHostState): Record<string, unknown>
   if (state.theme !== undefined) fields["theme"] = state.theme;
   if (state.unit !== undefined) fields["unit"] = state.unit;
   if (state.author !== undefined) fields["author"] = state.author;
+  if (state.userId !== undefined) fields["userId"] = state.userId;
   if (state.role !== undefined) fields["role"] = state.role;
   return fields;
 }
@@ -367,6 +391,7 @@ export const CALLBACK_NAMES = [
   "onPresenceChange",
   "onFollowChange",
   "onCollabChange",
+  "onCollaboratorsNeeded",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];
 
 /** The callbacks that `source` holds; the others are left out. */

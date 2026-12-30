@@ -15,6 +15,7 @@ export type {
   DocsEditorCallbacks,
   DocsEditorCapabilities,
   DocsEditorChrome,
+  DocsEditorCollaborator,
   DocsEditorError,
   DocsEditorFileActionType,
   DocsEditorFormat,

@@ -220,6 +220,21 @@ export interface DocsEditorLocalPresence {
   readonly viewTopCursor?: string;
 }
 
+/** An account of the live room, as the page names it now. */
+export interface DocsEditorCollaborator {
+  /** The account's ID, which the room checked on what the person wrote. */
+  readonly userId: string;
+  /** The account's name. */
+  readonly displayName: string;
+  /** The address of the account's photo. */
+  readonly avatarUrl?: string;
+  /** The email address, which a card shows on hover; give it only to people who hold a role on
+   * the file. */
+  readonly email?: string;
+  /** Whether it is an agent's account. */
+  readonly isAgent: boolean;
+}
+
 /** The callbacks of the editor, each of which the page may leave out. */
 export interface DocsEditorCallbacks {
   /**
@@ -256,6 +271,10 @@ export interface DocsEditorCallbacks {
   /** Hears, once after each such edit, that the person's edits in the live room made operations
    * that `takeCollabUpdate` gives; an editor whose document is in no room never calls it. */
   readonly onCollabChange?: () => void;
+  /** Gets the IDs of the accounts that the tracked changes and the comments of the live room's
+   * document name and that the editor cannot name yet, each once for one document;
+   * `setCollaborators` answers. */
+  readonly onCollaboratorsNeeded?: (needed: { readonly userIds: readonly string[] }) => void;
 }
 
 /** The host state that the page may change while the editor runs. */
@@ -279,6 +298,10 @@ export interface DocsEditorHostState {
   /** The reader's name, which their suggestions and comments record. Without one, the editor
    * refuses both. */
   readonly author?: string;
+  /** The ID of the reader's account in the document's live room, which their suggestions and
+   * comments carry there and which never goes into the DOCX file; `null` for a reader without an
+   * account, such as a guest of a link (default). */
+  readonly userId?: string | null;
   /** The reader's role in the document's room: `viewer` locks the editor in Viewing, and
    * `commenter` in Suggesting and Viewing (default `editor`, every mode). */
   readonly role?: DocsEditorPresenceRole;
@@ -382,6 +405,9 @@ export interface DocsEditor {
    * selections and name flags, and their avatars in the header. Leave the reader's own session
    * out. */
   setRemotePresences(presences: readonly DocsEditorPresence[]): Promise<void>;
+  /** Names the accounts of the live room in place of the list before, as the answer to
+   * `onCollaboratorsNeeded`: the review cards show their names, and mark them as verified. */
+  setCollaborators(people: readonly DocsEditorCollaborator[]): Promise<void>;
   /** What the reader's session shares now, as `onPresenceChange` gives it. */
   getLocalPresence(): Promise<DocsEditorLocalPresence>;
   /** Jumps to the person `actorId`, as a click on their avatar does; resolves to whether the
