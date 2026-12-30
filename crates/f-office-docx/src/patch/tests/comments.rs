@@ -20,7 +20,7 @@ use crate::package_check::{PackageCheck, Severity};
 use crate::params::MAX_PARA_ID;
 use crate::testing::assert_frozen;
 
-fn apply_bytes(bytes: &[u8], ops: &[Operation], options: &EditOptions) -> Vec<u8> {
+pub(super) fn apply_bytes(bytes: &[u8], ops: &[Operation], options: &EditOptions) -> Vec<u8> {
     let package = Package::open(bytes, &Limits::default()).unwrap();
     let blocks = blocks_of(bytes);
     let planned = plan(&package, &blocks, ops, options).unwrap();
@@ -47,7 +47,12 @@ pub(super) fn assert_package_valid(bytes: &[u8]) {
     assert!(errors.is_empty(), "PackageCheck errors: {errors:#?}");
 }
 
-fn add_root_comment(at: &str, text: Option<&str>, author: &str, body: &str) -> Operation {
+pub(super) fn add_root_comment(
+    at: &str,
+    text: Option<&str>,
+    author: &str,
+    body: &str,
+) -> Operation {
     let mut op = Operation::new(Verb::Add);
     op.at = Some(address(at));
     op.text = text.map(str::to_owned);

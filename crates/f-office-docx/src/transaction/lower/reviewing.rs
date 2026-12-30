@@ -11,11 +11,14 @@ use f_office_xml::{NodeKey, XmlPart};
 
 use super::order::STORY_ROOTS;
 use super::review::{RANGE_MARKERS, REVISION_LOCALS, Targets, removing_marks, review_of};
-use super::{Work, check_range, piece_of, rewrite, segments};
+use super::{Work, check_range, joins_next_in, piece_of, rewrite, segments};
 use crate::ns::W;
 use crate::source_tree::SourceTree;
 use crate::text_source::{Affinity, SourcePosition, TextSourceMap, is_other_story};
-use crate::transaction::markup::{check_unlocked, index_in_parent, next_block, w_child, w_name};
+use crate::transaction::markup::{
+    body_of, check_unlocked, index_in_parent, next_block, w_child, w_name,
+};
+use crate::transaction::shown::{markup_map, showing_all};
 use crate::transaction::{
     BlockChange, EditPosition, EditRange, PositionMap, Refusal, SourceDocument, TextChange,
 };
@@ -49,6 +52,20 @@ fn reviewed_within(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
         stack.extend(part.element_children(at));
     }
     found
+}
+
+/// The revision elements within `node` that a review of `author`, or of every author, takes.
+fn changes_by(part: &XmlPart, node: NodeKey, author: Option<&str>) -> BTreeSet<NodeKey> {
+    reviewed_within(part, node)
+        .into_iter()
+        .filter(|change| {
+            author.is_none_or(|author| {
+                part.attribute(*change, Some(W), "author")
+                    .unwrap_or_default()
+                    == author
+            })
+        })
+        .collect()
 }
 
 /// Whether `node` is gone from the part.
@@ -250,7 +267,7 @@ impl SourceDocument {
     ///
     /// Returns the refusal of the review before it changes anything, such as
     /// [`Refusal::OffText`] or [`Refusal::Backward`] when `range` does not name a forward span
-    /// of the current version's text.
+    /// of the current version's text with every change shown.
     pub fn review_authors(&self, range: EditRange) -> Result<BTreeSet<String>, Refusal> {
         let mut work = Work::new(
             (self.main.clone(), self.parts.clone()),
@@ -258,7 +275,7 @@ impl SourceDocument {
             self.numbers.clone(),
             false,
         );
-        let (_, found, _) = work.meet_range(range)?;
+        let (_, found, _) = work.showing_all(|work| work.meet_range(range))?;
         Ok(found
             .into_iter()
             .map(|node| {
@@ -272,21 +289,173 @@ impl SourceDocument {
 }
 
 impl Work<'_> {
-    /// Accepts (`accept`) or rejects the tracked changes that `range` meets, and gives the
-    /// range over the same text after the review.
+    /// Runs `work` on the text that shows every tracked change, whatever the markup mode of the
+    /// source shows.
+    pub(super) fn showing_all<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> R {
+        let mode = self.markup_mode;
+        self.markup_mode = showing_all(mode);
+        let result = work(self);
+        self.markup_mode = mode;
+        result
+    }
+
+    /// Accepts (`accept`) or rejects the tracked changes that `range` of the text with every
+    /// change shown meets, and gives the range over the same text after the review.
     pub(super) fn review_range(
         &mut self,
         range: EditRange,
         accept: bool,
     ) -> Result<EditRange, Refusal> {
-        let (paragraphs, mut found, touched) = self.meet_range(range)?;
+        let met = self.showing_all(|work| work.meet_range(range))?;
+        let mode = self.markup_mode;
+        let range = markup_map(&self.part, showing_all(mode), mode).map_range(range);
+        Ok(self
+            .review_met(met, accept)?
+            .map_or(range, |step| step.map_range(range)))
+    }
+
+    /// Accepts (`accept`) or rejects every tracked change of the document, or every one of
+    /// `author`: those of each paragraph of the body on their own, the last paragraph first, so
+    /// that each place of the text stays at its text; then those of the tables, those that no
+    /// text of the body holds, such as in text boxes and in the last section, and those of the
+    /// other stories.
+    pub(super) fn review_all(&mut self, author: Option<&str>, accept: bool) -> Result<(), Refusal> {
+        let body = body_of(&self.part).ok_or(Refusal::NoSuchElement)?;
+        let paragraphs: Vec<NodeKey> = self
+            .paragraphs_within(body)
+            .into_iter()
+            .filter(|paragraph| !self.is_in_other_story(*paragraph))
+            .collect();
+        for paragraph in paragraphs.into_iter().rev() {
+            if is_gone(&self.part, paragraph) {
+                continue;
+            }
+            let found: BTreeSet<NodeKey> = self
+                .changes_of(paragraph, author)
+                .into_iter()
+                .filter(|node| self.paragraph_of(*node) == Some(paragraph))
+                .collect();
+            if !found.is_empty() {
+                self.review_met((vec![paragraph], found, vec![paragraph]), accept)?;
+            }
+        }
+        self.review_tables(body, author, accept)?;
+        self.review_rest(body, author, accept)?;
+        self.review_other_stories(author, accept)
+    }
+
+    /// The revision elements within `node` that a review of `author`, or of every author, takes.
+    fn changes_of(&self, node: NodeKey, author: Option<&str>) -> BTreeSet<NodeKey> {
+        changes_by(&self.part, node, author)
+    }
+
+    /// Whether another story or an object, such as a text box, holds `node`.
+    fn is_in_other_story(&self, node: NodeKey) -> bool {
+        let mut at = self.part.parent(node);
+        while let Some(parent) = at {
+            if is_other_story(&self.part, parent) {
+                return true;
+            }
+            at = self.part.parent(parent);
+        }
+        false
+    }
+
+    /// Reviews the changes of the properties of the tables of `body`, of their rows and of
+    /// their cells, each outermost table on its own, the last first.
+    fn review_tables(
+        &mut self,
+        body: NodeKey,
+        author: Option<&str>,
+        accept: bool,
+    ) -> Result<(), Refusal> {
+        let mut tables: Vec<(NodeKey, BTreeSet<NodeKey>)> = Vec::new();
+        for node in self.changes_of(body, author) {
+            if self.is_in_other_story(node) || self.paragraph_of(node).is_some() {
+                continue;
+            }
+            let Some(table) = self.outermost_table(node) else {
+                continue;
+            };
+            match tables.iter_mut().find(|(known, _)| *known == table) {
+                Some((_, found)) => {
+                    found.insert(node);
+                }
+                None => tables.push((table, BTreeSet::from([node]))),
+            }
+        }
+        for (table, found) in tables {
+            let Some(first) = self.first_paragraph_within(table) else {
+                continue;
+            };
+            self.review_met((vec![first], found, Vec::new()), accept)?;
+        }
+        Ok(())
+    }
+
+    /// Reviews the changes that are left within `body`, which change none of its text: those of
+    /// the text boxes and of the last section. Each child of the body that holds one counts as
+    /// changed.
+    fn review_rest(
+        &mut self,
+        body: NodeKey,
+        author: Option<&str>,
+        accept: bool,
+    ) -> Result<(), Refusal> {
+        let found = self.changes_of(body, author);
+        let mut holders = BTreeSet::new();
+        for node in &found {
+            check_unlocked(&self.part, *node)?;
+            let mut at = *node;
+            while let Some(parent) = self.part.parent(at).filter(|parent| *parent != body) {
+                at = parent;
+            }
+            holders.insert(at);
+        }
+        self.apply_review(&found, accept)?;
+        for holder in holders {
+            let change = self.block_change(holder);
+            self.changes.record(change);
+        }
+        Ok(())
+    }
+
+    /// Reviews the changes of the headers, the footers, the notes and the comments.
+    fn review_other_stories(&mut self, author: Option<&str>, accept: bool) -> Result<(), Refusal> {
+        for name in self.parts.story_names() {
+            let Some(part) = self.parts.xml(&name) else {
+                continue;
+            };
+            let root = part.root_element().map_err(Refusal::Xml)?;
+            let found = changes_by(part, root, author);
+            if found.is_empty() {
+                continue;
+            }
+            for node in &found {
+                check_unlocked(part, *node)?;
+            }
+            let rewrites = review_of(part, 0, Targets::Nodes(&found), accept, root);
+            let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+            rewrite::apply(part, rewrites).map_err(|fault| Refusal::Xml(fault.fault))?;
+        }
+        Ok(())
+    }
+
+    /// Accepts (`accept`) or rejects what a review met, and gives the map of the places of the
+    /// text through it; none when it met no change.
+    fn review_met(
+        &mut self,
+        (paragraphs, mut found, touched): Met,
+        accept: bool,
+    ) -> Result<Option<PositionMap>, Refusal> {
         for node in &found {
             check_unlocked(&self.part, *node)?;
         }
         let dissolving = self.take_dissolving(&paragraphs, &mut found, accept);
         if found.is_empty() && dissolving.is_empty() {
-            return Ok(range);
+            return Ok(None);
         }
+        let paragraphs = self.with_readers(paragraphs);
         let before = self.before_review(paragraphs, (&found, &touched, &dissolving), accept);
         self.apply_review(&found, accept)?;
         for paragraph in dissolving {
@@ -295,9 +464,27 @@ impl Work<'_> {
             }
         }
         let step = self.record_review(&before)?;
-        let selection = step.map_range(range);
         self.positions.then(&step);
-        Ok(selection)
+        Ok(Some(step))
+    }
+
+    /// `paragraphs` with the paragraphs that the text in the source's markup mode reads as one
+    /// with the first and the last of them: a mode that hides deleted text joins paragraphs
+    /// whose marks are deleted.
+    fn with_readers(&self, paragraphs: Vec<NodeKey>) -> Vec<NodeKey> {
+        let (Some(&first), Some(&last)) = (paragraphs.first(), paragraphs.last()) else {
+            return paragraphs;
+        };
+        let mut found = segments(&self.part, first, self.markup_mode);
+        found.extend(paragraphs.into_iter().skip(1));
+        let mut at = last;
+        while joins_next_in(&self.part, at, self.markup_mode)
+            && let Some(next) = next_block(&self.part, at)
+        {
+            found.push(next);
+            at = next;
+        }
+        found
     }
 
     /// What the review of `range` meets, after each tracked change that holds content on both
@@ -539,6 +726,10 @@ impl Work<'_> {
         let mut held: Vec<NodeKey> = touched.to_vec();
         held.extend(found.iter().filter_map(|node| self.paragraph_of(*node)));
         held.extend(dissolving.iter().chain(&absorbing).copied());
+        if self.markup_mode != showing_all(self.markup_mode) {
+            // A paragraph of the text can read the content of others that the review changes.
+            held.extend(paragraphs.iter().copied());
+        }
         let mut seen = BTreeSet::new();
         held.retain(|paragraph| seen.insert(*paragraph));
         let touched = held

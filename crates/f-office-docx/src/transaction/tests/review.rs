@@ -373,7 +373,7 @@ fn the_range_of_a_listed_change_reviews_that_change_alone() {
     let original = word_package(LISTED, |builder| builder);
     let applied = apply_checked(&original, |source| {
         vec![Edit::RejectRevisions {
-            range: source.tracked_changes()[1].range,
+            range: source.tracked_changes()[1].shown,
         }]
     });
     assert_eq!(texts(&applied), ["abcdxye", "f"]);
@@ -410,7 +410,7 @@ fn an_inserted_mark_and_the_inserted_text_after_it_make_one_change() {
     );
     let applied = apply_checked(&original, |source| {
         vec![Edit::AcceptRevisions {
-            range: source.tracked_changes()[0].range,
+            range: source.tracked_changes()[0].shown,
         }]
     });
     assert_eq!(
@@ -434,12 +434,22 @@ fn a_change_in_a_paragraph_that_a_deleted_mark_joins_to_the_next_lists_in_the_ne
     let source = open_accepted(&word_package(body, |builder| builder));
     assert_eq!(
         listed(&source),
-        [(
-            TrackedChangeKind::Insertion,
-            "Bob".to_owned(),
-            "bc".to_owned(),
-            (1, 1),
-            (1, 3)
-        )]
+        [
+            (
+                TrackedChangeKind::Insertion,
+                "Bob".to_owned(),
+                "bc".to_owned(),
+                (1, 1),
+                (1, 3)
+            ),
+            // The view hides the deleted mark, which lists as a caret where it lies.
+            (
+                TrackedChangeKind::Deletion,
+                "Bob".to_owned(),
+                "\n".to_owned(),
+                (1, 3),
+                (1, 3)
+            )
+        ]
     );
 }

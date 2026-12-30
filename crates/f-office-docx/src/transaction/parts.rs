@@ -148,6 +148,16 @@ impl SourceParts {
         self.staged.add_bytes(name, bytes);
     }
 
+    /// The staged package of the source, and the name of its main document part.
+    pub(crate) fn staged(&self) -> (&StagedPackage, &str) {
+        (&self.staged, &self.main)
+    }
+
+    /// The staged package of the source, to change, and the name of its main document part.
+    pub(crate) fn staged_mut(&mut self) -> (&mut StagedPackage, &str) {
+        (&mut self.staged, &self.main)
+    }
+
     /// The names of the parts that the edits changed or added since the last call, in order,
     /// which it forgets.
     pub(crate) fn take_touched(&mut self) -> Vec<String> {
@@ -191,6 +201,19 @@ impl SourceParts {
     /// `suffix` names, such as `/numbering`.
     pub(crate) fn part_by_type(&self, suffix: &str) -> Option<String> {
         self.staged.part_by_type(&self.main, suffix)
+    }
+
+    /// The names of the parts of the other stories, whose text tracked changes may hold: the
+    /// headers, the footers, the notes and the comments.
+    pub(crate) fn story_names(&self) -> Vec<String> {
+        const STORIES: [&str; 5] = [
+            "/header",
+            "/footer",
+            crate::ns::REL_FOOTNOTES,
+            crate::ns::REL_ENDNOTES,
+            crate::ns::REL_COMMENTS,
+        ];
+        self.staged.parts_by_types(&self.main, &STORIES)
     }
 
     /// Adds a relationship of the main part of the type `kind` (the last segment of its URI,

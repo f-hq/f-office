@@ -4,6 +4,7 @@
 
 mod comments;
 mod parts;
+mod people;
 mod review;
 mod revisions;
 

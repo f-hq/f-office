@@ -5,11 +5,77 @@
 use std::collections::{HashMap, HashSet};
 
 use f_office_opc::{Package, Relationship};
-use f_office_xml::{Document, NodeId};
+use f_office_xml::{Document, XmlPart};
 
 use crate::ns::{self, R, W, W15};
 use crate::parts::{PartTrees, Reading, part_tree};
 use crate::reader::settings::ReaderSettings;
+use crate::source_tree::SourceTree;
+
+/// The parts that name the authors of a document's markup, as a reading of them takes them: the
+/// package that a document is read from, or the current version of its source.
+pub(crate) trait AuthorParts {
+    /// The tree of a part.
+    type Tree: SourceTree;
+
+    /// The name of the part that the main document's first relationship whose type ends in
+    /// `suffix` names.
+    fn by_type(&self, suffix: &str) -> Option<String>;
+
+    /// The name of the part that the main document's relationship `id` names.
+    fn by_id(&self, id: &str) -> Option<String>;
+
+    /// Gives `visit` the main document's tree and its root, when it reads.
+    fn main(&mut self, visit: &mut AuthorVisit<'_, Self::Tree>);
+
+    /// Gives `visit` the tree of the part `name` and its root, when it reads.
+    fn part(&mut self, name: &str, visit: &mut AuthorVisit<'_, Self::Tree>);
+
+    /// [`Self::part`] for the people part, which no other reader reads.
+    fn people(&mut self, name: &str, visit: &mut AuthorVisit<'_, Self::Tree>) {
+        self.part(name, visit);
+    }
+}
+
+/// What reads the authors of a part, from its tree and its root.
+pub(crate) type AuthorVisit<'v, T> = dyn FnMut(&T, <T as SourceTree>::Node) + 'v;
+
+/// The parts of a package as a reading of the document takes them, whose trees stay for the
+/// readers of the parts.
+struct PackageParts<'p> {
+    package: &'p Package,
+    trees: &'p mut PartTrees,
+    main: &'p str,
+    relationships: &'p [Relationship],
+}
+
+impl AuthorParts for PackageParts<'_> {
+    type Tree = Document;
+
+    fn by_type(&self, suffix: &str) -> Option<String> {
+        Relationship::by_type(self.relationships, suffix).map(|rel| rel.target.clone())
+    }
+
+    fn by_id(&self, id: &str) -> Option<String> {
+        Relationship::by_id(self.relationships, id).map(|rel| rel.target.clone())
+    }
+
+    fn main(&mut self, visit: &mut AuthorVisit<'_, Document>) {
+        self.part(self.main, visit);
+    }
+
+    fn part(&mut self, name: &str, visit: &mut AuthorVisit<'_, Document>) {
+        if let Some((doc, root)) = self.trees.tree(self.package, name) {
+            visit(doc, *root);
+        }
+    }
+
+    fn people(&mut self, name: &str, visit: &mut AuthorVisit<'_, Document>) {
+        if let Some(Ok((doc, root))) = part_tree(self.package, name) {
+            visit(&doc, root);
+        }
+    }
+}
 
 /// The authors of a document, each with its number from 0 in the order in which the target
 /// meets them, and the author of each comment by the comment's ID (**Author order**).
@@ -17,117 +83,140 @@ use crate::reader::settings::ReaderSettings;
 pub(crate) struct AuthorOrder {
     /// The number of each author.
     numbers: HashMap<String, usize>,
+    /// The authors, each at its number.
+    names: Vec<String>,
     /// The author of each comment, by the comment's `w:id`.
     comments: HashMap<String, String>,
 }
 
 impl AuthorOrder {
     /// Reads the authors of `package`, whose main document is the part `main` with the
-    /// relationships `relationships`, in this order: each author that the people part names,
-    /// in its order; the authors of the main document's tracked changes, in its order; those of
-    /// the headers and footers that it names, in the order of its references to them; those of
-    /// the comments part, the comments' authors with the authors of the changes in them; and
-    /// those of the footnotes and of the endnotes. A part that does not read adds no author;
-    /// its own reader warns of it. The trees of the parts that have a reader stay in `trees`, from
-    /// which their readers take them; the people part, which no reader reads, is not kept.
+    /// relationships `relationships`, in the order of [`Self::of`]. A part that does not read
+    /// adds no author; its own reader warns of it. The trees of the parts that have a reader
+    /// stay in `trees`, from which their readers take them; the people part, which no reader
+    /// reads, is not kept.
     pub(crate) fn read(
         package: &Package,
         trees: &mut PartTrees,
         main: &str,
         relationships: &[Relationship],
     ) -> Self {
+        Self::of(&mut PackageParts {
+            package,
+            trees,
+            main,
+            relationships,
+        })
+    }
+
+    /// Reads the authors of `parts` in this order: each author that the people part names, in
+    /// its order; the authors of the main document's tracked changes, in its order; those of the
+    /// headers and footers that it names, in the order of its references to them; those of the
+    /// comments part, the comments' authors with the authors of the changes in them; and those
+    /// of the footnotes and of the endnotes.
+    pub(crate) fn of<P: AuthorParts>(parts: &mut P) -> Self {
         let mut order = Self::default();
-        let related = |suffix: &str| {
-            Relationship::by_type(relationships, suffix).map(|rel| rel.target.as_str())
-        };
-        if let Some(Ok((doc, root))) =
-            related(ns::REL_PEOPLE).and_then(|name| part_tree(package, name))
-        {
-            order.meet_people(&doc, root);
+        if let Some(name) = parts.by_type(ns::REL_PEOPLE) {
+            parts.people(&name, &mut |tree, root| order.meet_people(tree, root));
         }
-        let stories = trees
-            .tree(package, main)
-            .map_or_else(Vec::new, |(doc, root)| order.meet_main(doc, *root));
+        let mut stories = Vec::new();
+        parts.main(&mut |tree, root| stories = order.meet_main(tree, root));
         let mut seen = HashSet::new();
-        for rel in stories
+        for name in stories
             .iter()
-            .filter_map(|id| Relationship::by_id(relationships, id))
+            .filter_map(|id| parts.by_id(id))
+            .collect::<Vec<_>>()
         {
-            if seen.insert(rel.target.as_str())
-                && let Some((doc, root)) = trees.tree(package, &rel.target)
-            {
-                walk(doc, *root, |node| order.meet_change(doc, node));
+            if seen.insert(name.clone()) {
+                parts.part(&name, &mut |tree, root| order.meet_changes(tree, root));
             }
         }
-        if let Some(name) = related(ns::REL_COMMENTS)
-            && let Some((doc, root)) = trees.tree(package, name)
-        {
-            order.meet_comments(doc, *root);
+        if let Some(name) = parts.by_type(ns::REL_COMMENTS) {
+            parts.part(&name, &mut |tree, root| order.meet_comments(tree, root));
         }
-        for name in [ns::REL_FOOTNOTES, ns::REL_ENDNOTES]
-            .into_iter()
-            .filter_map(related)
-        {
-            if let Some((doc, root)) = trees.tree(package, name) {
-                walk(doc, *root, |node| order.meet_change(doc, node));
+        for suffix in [ns::REL_FOOTNOTES, ns::REL_ENDNOTES] {
+            if let Some(name) = parts.by_type(suffix) {
+                parts.part(&name, &mut |tree, root| order.meet_changes(tree, root));
             }
         }
         order
     }
 
-    /// Meets each author that the people part `doc`, of the root `root`, names, in its order.
-    fn meet_people(&mut self, doc: &Document, root: NodeId) {
-        for person in doc.child_elements(root) {
-            if doc.is(person, W15, "person")
-                && let Some(author) = doc.attribute(person, Some(W15), "author")
-            {
-                self.meet(author);
-            }
+    /// The authors in their order.
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// The order once the document has the people part `people`: the authors that it names, in
+    /// its order, then the other authors of this order.
+    fn with_people(&self, people: &XmlPart) -> Self {
+        let mut order = Self {
+            comments: self.comments.clone(),
+            ..Self::default()
+        };
+        if let Ok(root) = people.root_element() {
+            order.meet_people(people, root);
+        }
+        for name in &self.names {
+            order.meet(name);
+        }
+        order
+    }
+
+    /// Meets each author that the people part `tree`, of the root `root`, names, in its order.
+    fn meet_people<T: SourceTree>(&mut self, tree: &T, root: T::Node) {
+        for author in people_of(tree, root) {
+            self.meet(author);
         }
     }
 
-    /// Meets the authors of the main document `doc`, of the root `root`, in its order, and
+    /// Meets the authors of the main document `tree`, of the root `root`, in its order, and
     /// gives the relationship IDs of its references to headers and footers, in its order.
-    fn meet_main(&mut self, doc: &Document, root: NodeId) -> Vec<String> {
+    fn meet_main<T: SourceTree>(&mut self, tree: &T, root: T::Node) -> Vec<String> {
         let mut stories = Vec::new();
-        walk(doc, root, |node| {
-            if doc.is(node, W, "headerReference") || doc.is(node, W, "footerReference") {
-                stories.extend(doc.attribute(node, Some(R), "id").map(str::to_owned));
+        walk(tree, root, |node| {
+            if tree.is(node, W, "headerReference") || tree.is(node, W, "footerReference") {
+                stories.extend(tree.attribute(node, Some(R), "id").map(str::to_owned));
             } else {
-                self.meet_change(doc, node);
+                self.meet_change(tree, node);
             }
         });
         stories
     }
 
-    /// Meets the authors of the comments part `doc`, of the root `root`, in its order, and
+    /// Meets the authors of the changes of the part `tree`, of the root `root`, in its order.
+    fn meet_changes<T: SourceTree>(&mut self, tree: &T, root: T::Node) {
+        walk(tree, root, |node| self.meet_change(tree, node));
+    }
+
+    /// Meets the authors of the comments part `tree`, of the root `root`, in its order, and
     /// notes the author of each comment by its ID.
-    fn meet_comments(&mut self, doc: &Document, root: NodeId) {
-        walk(doc, root, |node| {
-            if doc.is(node, W, "comment")
+    fn meet_comments<T: SourceTree>(&mut self, tree: &T, root: T::Node) {
+        walk(tree, root, |node| {
+            if tree.is(node, W, "comment")
                 && let (Some(id), Some(author)) = (
-                    doc.attribute(node, Some(W), "id"),
-                    doc.attribute(node, Some(W), "author"),
+                    tree.attribute(node, Some(W), "id"),
+                    tree.attribute(node, Some(W), "author"),
                 )
             {
                 self.comments.insert(id.to_owned(), author.to_owned());
             }
-            self.meet_change(doc, node);
+            self.meet_change(tree, node);
         });
     }
 
     /// Gives `author` the next number, unless it has one.
     fn meet(&mut self, author: &str) {
         if !self.numbers.contains_key(author) {
-            let number = self.numbers.len();
-            self.numbers.insert(author.to_owned(), number);
+            self.numbers.insert(author.to_owned(), self.names.len());
+            self.names.push(author.to_owned());
         }
     }
 
-    /// Meets the author of the element `node` of `doc`, when it has one (`w:author`): a tracked
-    /// change or a comment.
-    fn meet_change(&mut self, doc: &Document, node: NodeId) {
-        if let Some(author) = doc.attribute(node, Some(W), "author") {
+    /// Meets the author of the element `node` of `tree`, when it has one (`w:author`): a
+    /// tracked change or a comment.
+    fn meet_change<T: SourceTree>(&mut self, tree: &T, node: T::Node) {
+        if let Some(author) = tree.attribute(node, Some(W), "author") {
             self.meet(author);
         }
     }
@@ -137,21 +226,27 @@ impl AuthorOrder {
         self.numbers
             .get(author)
             .copied()
-            .unwrap_or(self.numbers.len())
+            .unwrap_or(self.names.len())
     }
 }
 
-/// Calls `visit` on each element under `root` of `doc` and on `root`, in the order of the part.
-fn walk(doc: &Document, root: NodeId, mut visit: impl FnMut(NodeId)) {
+/// The authors that the people part `tree`, of the root `root`, names, in its order.
+pub(crate) fn people_of<T: SourceTree>(tree: &T, root: T::Node) -> impl Iterator<Item = &str> {
+    tree.element_children(root)
+        .filter(|person| tree.is(*person, W15, "person"))
+        .filter_map(|person| tree.attribute(person, Some(W15), "author"))
+}
+
+/// Calls `visit` on each element under `root` of `tree` and on `root`, in the order of the part.
+fn walk<T: SourceTree>(tree: &T, root: T::Node, mut visit: impl FnMut(T::Node)) {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         visit(node);
-        stack.extend(
-            doc.child_elements(node)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev(),
-        );
+        let children = stack.len();
+        stack.extend(tree.element_children(node));
+        if let Some(added) = stack.get_mut(children..) {
+            added.reverse();
+        }
     }
 }
 
@@ -255,6 +350,17 @@ impl AuthorPalette {
     /// `order`.
     pub(crate) const fn new(settings: ReaderSettings, order: AuthorOrder) -> Self {
         Self { settings, order }
+    }
+
+    /// The palette once the document has the people part `people`
+    /// ([`AuthorOrder::with_people`]).
+    pub(crate) fn with_people(&self, people: &XmlPart) -> Self {
+        self.with_order(self.order.with_people(people))
+    }
+
+    /// The palette of the same settings for the author order `order`.
+    pub(crate) const fn with_order(&self, order: AuthorOrder) -> Self {
+        Self::new(self.settings, order)
     }
 
     /// The colors of the markup of `author`.

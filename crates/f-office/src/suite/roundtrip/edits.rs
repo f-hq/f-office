@@ -224,7 +224,7 @@ pub struct Made {
     /// that the operation does not change, and adds no part that the operation does not add:
     /// a comment and a picture change the main part's relationships part and the content types
     /// part, a comment also the comments part, which it adds when the file has none, and a
-    /// picture adds its image part.
+    /// picture adds its image part. A comment and a tracked change also write the people part.
     pub other_parts_kept: bool,
     /// Whether the operation warned that a note stays in its part ([`Warning::NoteKept`]).
     pub note_kept: bool,
@@ -419,7 +419,8 @@ fn before_blocks_clean(docx: &[u8]) -> bool {
 /// it adds. Every case changes the main document part. A comment and a picture also change the
 /// main part's relationships part (or add it, when the file had none), the content types part
 /// and, for a comment, the part that the main part's comments relationship names; a comment
-/// adds that part when the file had none, and a picture adds its image part.
+/// adds that part when the file had none, and a picture adds its image part. A comment and a
+/// tracked change also change the people part, which names their author, or add it.
 fn other_parts_kept(case: Case, before: &[u8], after: &[u8], track_changes: bool) -> bool {
     let limits = Limits::default();
     let (Ok(before), Ok(after)) = (
@@ -431,38 +432,30 @@ fn other_parts_kept(case: Case, before: &[u8], after: &[u8], track_changes: bool
     let Ok(main) = before.main_document() else {
         return false;
     };
-    let mut changed = vec![main.clone()];
-    let mut added = 0;
-    let relationships = relationships_part(&main);
-    let mut touches_rels_and_ct = false;
+    let comment = matches!(case, Case::Comment | Case::CommentText);
+    // The parts beside the comments part or the image part that the operation writes, by their
+    // relationships: it adds each that the file lacks.
+    let mut changed: Vec<String> = [
+        ("/commentsExtended", comment),
+        ("/settings", track_changes),
+        ("/people", comment || track_changes),
+    ]
+    .into_iter()
+    .filter(|&(_, writes)| writes)
+    .filter_map(|(suffix, _)| related_part(&after, &main, suffix))
+    .collect();
+    let lacked = |name: &str| before.part(name).is_none();
+    let mut added = changed.iter().filter(|name| lacked(name)).count();
     if case.adds_parts() {
         added += 1;
-        touches_rels_and_ct = true;
         changed.extend(related_part(&after, &main, "/comments"));
-        if matches!(case, Case::Comment | Case::CommentText) {
-            let comments_ex = related_part(&after, &main, "/commentsExtended");
-            if let Some(ref ex) = comments_ex
-                && before.part(ex).is_none()
-            {
-                added += 1;
-            }
-            changed.extend(comments_ex);
-        }
     }
-    if track_changes {
-        let settings = related_part(&after, &main, "/settings");
-        if let Some(ref s) = settings
-            && before.part(s).is_none()
-        {
-            added += 1;
-            touches_rels_and_ct = true;
-        }
-        changed.extend(settings);
-    }
-    if touches_rels_and_ct {
-        added += usize::from(before.part(&relationships).is_none());
+    if added > 0 {
+        let relationships = relationships_part(&main);
+        added += usize::from(lacked(&relationships));
         changed.extend([relationships, CONTENT_TYPES_PART.to_owned()]);
     }
+    changed.push(main);
     let is_changed = |name: &str| changed.iter().any(|part| part.eq_ignore_ascii_case(name));
     after.part_names().count() <= before.part_names().count() + added
         && before.part_names().all(|name| {

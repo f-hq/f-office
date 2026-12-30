@@ -1156,6 +1156,7 @@ fn adds_a_comment_and_a_picture_with_the_parts_that_they_change_and_add() {
             "word/commentsExtended.xml",
             "word/document.xml",
             "word/media/image1.png",
+            "word/people.xml",
             "word/styles.xml"
         ]
     );

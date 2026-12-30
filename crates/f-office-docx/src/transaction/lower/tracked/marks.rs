@@ -8,12 +8,13 @@
 use f_office_xml::NodeKey;
 
 use super::super::revisions::{RevisionStamp, paragraph_properties_marked, prefix, track_attrs};
-use super::super::{CaretMark, Work};
+use super::super::{CaretMark, Work, joins_next_in};
 use super::{Fault, refusal};
 use crate::ns::W;
 use crate::text_source::Affinity;
 use crate::transaction::markup::{index_in_parent, mark_deleted, next_block, w_child};
-use crate::transaction::{EditPosition, EditRange, Refusal};
+use crate::transaction::shown::reader_of;
+use crate::transaction::{BlockChange, EditPosition, EditRange, Refusal};
 
 /// The tracked changes that a paragraph's mark can carry, in the reverse of their order in the
 /// mark's properties (`EG_ParaRPrTrackChanges`), so that each one that goes in first
@@ -74,7 +75,8 @@ impl Work<'_> {
     /// that an insertion of the revision author holds goes, and the paragraphs join with the
     /// tracked changes of the mark of `second`; another mark is marked deleted by the revision
     /// author, and a mark that is deleted already stays. The caret goes to the end of the text
-    /// of `first`; the flag says whether the paragraphs joined.
+    /// of `first`; the flag says whether the text now reads the paragraphs as one, as it also
+    /// does in a markup mode that hides the deleted mark.
     pub(in crate::transaction::lower) fn merge_tracked(
         &mut self,
         first: NodeKey,
@@ -87,6 +89,8 @@ impl Work<'_> {
             return Ok((caret, false));
         }
         if self.mark_inserted_by(first, author) {
+            self.text_map(second)
+                .map_err(|_| Refusal::JoinedParagraph)?;
             let theirs = self.take_mark_changes(second)?;
             self.take_mark_changes(first)?;
             self.join(first, second)?;
@@ -95,11 +99,22 @@ impl Work<'_> {
             }
             return Ok((caret, true));
         }
+        let reader = reader_of(&self.part, second, self.markup_mode).unwrap_or(second);
+        let after = self.text_map(reader)?.text().len();
         let record = self.new_mark_change(first, MarkChange::Deleted, author)?;
         self.put_mark_change(first, &record)?;
-        self.changes
-            .record(crate::transaction::BlockChange::Changed { node: first });
-        Ok((caret, false))
+        self.changes.record(BlockChange::Changed { node: first });
+        if !joins_next_in(&self.part, first, self.markup_mode) {
+            return Ok((caret, false));
+        }
+        let total = length + after;
+        self.positions.regrouped(
+            vec![(first, length), (reader, after)],
+            vec![(reader, total)],
+            (total, 0),
+        );
+        self.changes.record(BlockChange::Changed { node: reader });
+        Ok((EditPosition::new(reader, length, Affinity::Before), true))
     }
 
     /// Puts `text` in place of the text of `range`, which runs across paragraphs of one
@@ -141,8 +156,8 @@ impl Work<'_> {
         }
         for (before, after) in pairs.into_iter().rev() {
             let (end, joined) = self.merge_tracked(before, after)?;
-            if joined && caret.paragraph == after {
-                caret = EditPosition::new(before, end.offset + caret.offset, caret.affinity);
+            if joined && (caret.paragraph == after || caret.paragraph == end.paragraph) {
+                caret = EditPosition::new(end.paragraph, end.offset + caret.offset, caret.affinity);
             }
         }
         Ok(caret)

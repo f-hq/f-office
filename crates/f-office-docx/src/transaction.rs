@@ -18,6 +18,7 @@ mod markup;
 mod navigation;
 mod parts;
 mod positions;
+mod shown;
 pub(crate) mod staged;
 pub(crate) mod styles;
 #[cfg(test)]
@@ -29,6 +30,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::revisions::MarkupMode;
+use crate::text_source::Changes;
 use crate::{BorderLine, LinkTarget};
 
 pub use crate::sources::StoryKey;
@@ -450,19 +452,30 @@ pub enum Edit {
         on: bool,
     },
     /// Accepts the tracked changes that `range` meets, as Word's Accept command does on a
-    /// selection: the part of a change that the range holds, the mark of each paragraph whose
+    /// selection, whether the source's markup mode shows them or not: the part of a change that the range holds, the mark of each paragraph whose
     /// end the range passes, the changes of the properties of its paragraphs, and of the cells,
     /// rows and tables that hold them. A caret accepts the changes that touch its place. The
     /// edit is no tracked change, also while the document tracks its changes.
     AcceptRevisions {
-        /// The text whose tracked changes are accepted.
+        /// The text whose tracked changes are accepted, in the text that shows every change
+        /// ([`TrackedChange::shown`]).
         range: EditRange,
     },
     /// Rejects the tracked changes that `range` meets, as Word's Reject command does on a
     /// selection, with the changes that [`Edit::AcceptRevisions`] takes.
     RejectRevisions {
-        /// The text whose tracked changes are rejected.
+        /// The text whose tracked changes are rejected, as [`Edit::AcceptRevisions`] takes it.
         range: EditRange,
+    },
+    /// Accepts or rejects every tracked change of the document, or every one of `author`, as
+    /// Word's Accept All Changes and Reject All Changes do: those of the body, of its text
+    /// boxes, its tables and its sections, and of the headers, the footers, the notes and the
+    /// comments. The edit is no tracked change, also while the document tracks its changes.
+    ReviewAll {
+        /// The author whose changes the review takes, none for those of every author.
+        author: Option<String>,
+        /// Whether the review accepts the changes, or rejects them.
+        accept: bool,
     },
     // Comments
     /// Adds a comment of the source's revision author with the text `text` on `range`, as
@@ -472,6 +485,17 @@ pub enum Edit {
     /// while the document tracks its changes.
     AddComment {
         /// The text that the comment is on; a caret puts the comment at one place.
+        range: EditRange,
+        /// The text of the comment.
+        text: String,
+        /// The date of the comment, as `w:date` holds it, when the caller gives one.
+        date: Option<String>,
+    },
+    /// Adds a comment as [`Edit::AddComment`] does on a tracked change, as a reply to it:
+    /// `range` holds deleted text too when the source's markup mode hides it.
+    CommentOnRevision {
+        /// The text of the change, in the text that shows every change
+        /// ([`TrackedChange::shown`]).
         range: EditRange,
         /// The text of the comment.
         text: String,
@@ -936,6 +960,15 @@ fn shown_before(shown: Option<&Composed>, commit: Commit) -> Commit {
     }
 }
 
+/// A step of the history to a version that it keeps: the version, what the step changes, how it
+/// moves the places of the text, and the selection after it.
+type KeptStep = (
+    history::Kept,
+    Arc<ChangeSet>,
+    PositionMap,
+    Option<EditRange>,
+);
+
 /// The name of the main part of a source whose parts are not known.
 const MAIN_PART: &str = "word/document.xml";
 
@@ -1041,6 +1074,25 @@ impl SourceDocument {
         self.parts.numbering_name()
     }
 
+    /// The name of the people part of the current version, which the main part's first people
+    /// relationship names.
+    pub(crate) fn people_part(&self) -> Option<String> {
+        self.parts.part_by_type(crate::ns::REL_PEOPLE)
+    }
+
+    /// The people part of the current version, when it has one that reads.
+    pub(crate) fn people(&self) -> Option<&XmlPart> {
+        self.parts.xml(&self.people_part()?)
+    }
+
+    /// The authors of the current version in the order that gives them their colors.
+    pub(crate) fn author_order(&self) -> crate::authors::AuthorOrder {
+        crate::authors::AuthorOrder::of(&mut lower::people::VersionParts {
+            main: &self.main,
+            parts: &self.parts,
+        })
+    }
+
     /// The package `original`, from which the source was read, written with the main part and
     /// the changed parts of the committed version, the relationships part without each
     /// relationship that an edit stopped naming and no attribute of the main part names; every
@@ -1088,6 +1140,29 @@ impl SourceDocument {
     #[must_use]
     pub const fn markup(&self) -> MarkupMode {
         self.markup_mode
+    }
+
+    /// Reads the text of the paragraphs in the markup mode `mode` from now on, as Word's
+    /// display for review shows a document with its tracked changes or without them. The
+    /// version stays, and the history: an undo moves the places of the text of `mode`. The
+    /// commit keeps the version, names no change, and gives the place of each place of the text
+    /// before in the text of `mode`: a place in text that `mode` hides goes to where that text
+    /// lies. A composition that the source shows ends first, as [`Self::end_composition`] says.
+    pub fn set_markup_mode(&mut self, mode: MarkupMode) -> Commit {
+        let ended = self.end_composition();
+        let shown = shown::markup_map(&self.main, self.markup_mode, mode);
+        self.markup_mode = mode;
+        self.sections.borrow_mut().take();
+        let mut commit = ended.unwrap_or_else(|| Commit {
+            before: self.version,
+            after: self.version,
+            revision: self.revision,
+            changes: Arc::new(ChangeSet::new()),
+            positions: PositionMap::default(),
+            selection: None,
+        });
+        commit.positions.then(&shown);
+        commit
     }
 
     /// Sets the revision author: the name that the tracked changes of the edits record while
@@ -1270,6 +1345,7 @@ impl SourceDocument {
                 after_selection: done.selection,
                 changes: Arc::clone(&changes),
                 positions: done.positions.clone(),
+                markup_mode: self.markup_mode,
             },
             mode,
         );
@@ -1396,6 +1472,8 @@ impl SourceDocument {
             entry.positions.inverse(),
             entry.before_selection,
         );
+        let markup = entry.markup_mode;
+        let kept = self.in_markup(kept, markup);
         Some(self.publish(kept, (replaced, HistoryStep::Undone)))
     }
 
@@ -1416,7 +1494,45 @@ impl SourceDocument {
             entry.positions.clone(),
             entry.after_selection,
         );
+        let markup = entry.markup_mode;
+        let kept = self.in_markup(kept, markup);
         Some(self.publish(kept, (replaced, HistoryStep::Redone)))
+    }
+
+    /// The step `kept` of the history, whose places are those of the text in the markup mode
+    /// `markup`, as a step of the text in the source's mode: its places go to the text of
+    /// `markup` in the current version, through the step, and back in the version that it makes
+    /// current, and its changes name the paragraphs, whose text differs in the two modes.
+    fn in_markup(&self, kept: KeptStep, markup: MarkupMode) -> KeptStep {
+        if Changes::of(markup) == Changes::of(self.markup_mode) {
+            return kept;
+        }
+        let (version, changes, positions, selection) = kept;
+        let (now, _) = self.committed();
+        let mut then = now.clone();
+        // A kept version is a version of this part, which restore takes.
+        let restored = then.restore(version.1.clone());
+        debug_assert!(restored.is_ok());
+        let back = shown::markup_map(&then, markup, self.markup_mode);
+        let mut through = shown::markup_map(&now, self.markup_mode, markup);
+        through.then(&positions);
+        through.then(&back);
+        let mut named = ChangeSet::new();
+        named.parts.clone_from(&changes.parts);
+        for block in &changes.blocks {
+            named.record(*block);
+            if let BlockChange::Changed { node } = *block
+                && let Some(reader) = shown::reader_of(&then, node, self.markup_mode)
+            {
+                named.record(BlockChange::Changed { node: reader });
+            }
+        }
+        (
+            version,
+            Arc::new(named),
+            through,
+            selection.map(|selection| back.map_range(selection)),
+        )
     }
 
     /// Takes back `step`, the last step of the source, so that its version, its other parts,
@@ -1492,12 +1608,7 @@ impl SourceDocument {
     /// shows goes first, as [`Self::apply`] says.
     fn publish(
         &mut self,
-        ((id, root, parts), changes, positions, selection): (
-            history::Kept,
-            Arc<ChangeSet>,
-            PositionMap,
-            Option<EditRange>,
-        ),
+        ((id, root, parts), changes, positions, selection): KeptStep,
         (mut replaced, history): (Replaced, HistoryStep),
     ) -> (Commit, SourceStep) {
         let before = self.version;

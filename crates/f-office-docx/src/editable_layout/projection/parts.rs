@@ -3,7 +3,8 @@
 //! package again with them. A step that adds pictures, changes only the main part's
 //! relationships or the content types, or only adds styles or lists keeps the store of the
 //! pictures, so that the pictures that both versions show stay equal, and reads again only the
-//! text that the step changed; a step that changes a picture that the engine read, changes or
+//! text that the step changed, and so does a step that changes the people part, which names the
+//! document's authors in the order that their colors come from; a step that changes a picture that the engine read, changes or
 //! removes a style or a list, defines a style or a list that the text named before, or changes
 //! another part, such as the theme, the settings or a header, reads the whole document again
 //! and lays it out again.
@@ -16,6 +17,7 @@ use f_office_fonts::FontDb;
 use f_office_opc::{Package, relationships_part};
 
 use super::Windows;
+use crate::authors::AuthorPalette;
 use crate::editable_layout::{
     DocFeatureFlags, EditableLayoutEngine, IncrementalEditUpdate, compute_buffer_fills,
     read_rel_target_lens,
@@ -57,6 +59,8 @@ pub(super) struct PartsAgain {
     lens: HashMap<String, usize>,
     styles: Option<Styles>,
     numbering: Option<Rc<Numbering>>,
+    /// The colors of the authors, when the version changed the people part.
+    authors: Option<AuthorPalette>,
 }
 
 /// The whole document of a version, read again from its package.
@@ -81,6 +85,7 @@ impl EditableLayoutEngine {
             .map_err(Error::Package)?;
         let source = &self.projection.source;
         let (styles_part, numbering_part) = (source.styles_part(), source.numbering_part());
+        let people_part = source.people_part();
         let named = |part: &Option<String>, name: &str| {
             part.as_deref().is_some_and(|part| {
                 part.trim_start_matches('/')
@@ -92,6 +97,7 @@ impl EditableLayoutEngine {
             self.reads_alone(&package, name)
                 || named(&styles_part, name)
                 || named(&numbering_part, name)
+                || named(&people_part, name)
         });
         let loader = self.parsed.image_loader.with_package(&package);
         let styles = changed(&styles_part).then(|| self.added_styles());
@@ -112,6 +118,10 @@ impl EditableLayoutEngine {
             lens,
             styles: styles.flatten(),
             numbering: numbering.flatten(),
+            authors: changed(&people_part)
+                .then(|| source.people())
+                .flatten()
+                .map(|people| self.parsed.authors.with_people(people)),
         })))
     }
 
@@ -176,7 +186,7 @@ impl EditableLayoutEngine {
     /// main part, with where its blocks come from in the source. The body is read from the
     /// source's own elements: the bytes written for `package` have other places than the bytes
     /// as opened, in which the source looks up an element that a reader found by its place.
-    fn reparse(&self, package: &Package) -> Result<Reparsed, Error> {
+    pub(super) fn reparse(&self, package: &Package) -> Result<Reparsed, Error> {
         let part = self.projection.source.main();
         let main = part.to_bytes();
         let package = package
@@ -210,6 +220,9 @@ impl EditableLayoutEngine {
             numbering: again
                 .numbering
                 .map(|numbering| std::mem::replace(&mut self.parsed.numbering, numbering)),
+            authors: again
+                .authors
+                .map(|authors| std::mem::replace(&mut self.parsed.authors, authors)),
         }
     }
 

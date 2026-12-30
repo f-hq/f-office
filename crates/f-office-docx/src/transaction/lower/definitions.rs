@@ -336,21 +336,7 @@ impl Work<'_> {
     /// The name of a new XML part beside the main part whose file takes the name `local`, as
     /// in Word's packages, or a free name of that stem when the package holds a part of it.
     pub(super) fn word_part_name(&self, local: &str) -> String {
-        let folder = self
-            .parts
-            .main()
-            .rsplit_once('/')
-            .map_or("", |(folder, _)| folder)
-            .to_owned();
-        let name = if folder.is_empty() {
-            format!("{local}.xml")
-        } else {
-            format!("{folder}/{local}.xml")
-        };
-        if self.parts.holds(&name) {
-            self.parts.free_name(&folder, local, "xml")
-        } else {
-            name
-        }
+        let (staged, main) = self.parts.staged();
+        staged.free_word_name(main, local)
     }
 }

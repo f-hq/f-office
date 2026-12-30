@@ -570,6 +570,34 @@ impl StagedPackage {
             })
     }
 
+    /// The names of the parts that the internal relationships of the part `source` whose types
+    /// end in one of `suffixes` name, each once, in the order of the relationships.
+    pub(crate) fn parts_by_types(&self, source: &str, suffixes: &[&str]) -> Vec<String> {
+        let relationships = f_office_opc::relationships_part(source);
+        let Some(part) = self.xml(&relationships) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for (_, element) in self.relationship_elements(&relationships) {
+            let (Some(kind), Some(target)) = (
+                part.attribute(element, None, "Type"),
+                part.attribute(element, None, "Target"),
+            ) else {
+                continue;
+            };
+            if part.attribute(element, None, "TargetMode") == Some("External")
+                || !suffixes.iter().any(|suffix| kind.ends_with(suffix))
+            {
+                continue;
+            }
+            let name = f_office_opc::resolve_target(source, target);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Adds a relationship of the part `source` of the type `kind` (the last segment of its
     /// URI, such as `hyperlink`, or a whole URI) to `target`, a part's name, or an outside
     /// address when `external`, and gives its ID: `rId` with the first number above those of
@@ -825,6 +853,34 @@ impl StagedPackage {
         let prefix = format!("{folder}/{stem}");
         let count = self.parts.len() + self.package.len();
         first_free((&prefix, &format!(".{extension}")), count, taken).unwrap_or_default()
+    }
+
+    /// The name `<local>.xml` of a new part in the folder of the main document part `main`, or
+    /// the first free name with a number when the package holds that one.
+    pub(crate) fn free_word_name(&self, main: &str, local: &str) -> String {
+        let folder = main.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let name = if folder.is_empty() {
+            format!("{local}.xml")
+        } else {
+            format!("{folder}/{local}.xml")
+        };
+        if self.holds(&name) {
+            self.free_name(folder, local, "xml")
+        } else {
+            name
+        }
+    }
+
+    /// Reads as XML the part `name` that an edit put into the stage as its bytes, so that a
+    /// later edit can change it; bytes that do not read stay as they are.
+    pub(crate) fn read_added(&mut self, name: &str) {
+        let limits = self.limits;
+        if let Some(entry) = Arc::make_mut(&mut self.parts).get_mut(&key(name))
+            && let Stored::Bytes(bytes) = &entry.part
+            && let Ok(part) = XmlPart::parse(Arc::clone(bytes), &limits, crate::ns::STRICT_ALIASES)
+        {
+            entry.part = Stored::Xml(part);
+        }
     }
 
     /// The names of the parts that edits changed, added or removed since the last call, in

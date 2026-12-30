@@ -11,6 +11,7 @@ use f_office_xml::XmlRoot;
 
 use super::{ChangeSet, EditRange, HistoryMode, PositionMap, SourceParts, VersionId};
 use crate::params::{HISTORY_BYTES, HISTORY_ELEMENT_COST, HISTORY_ENTRIES, HISTORY_ENTRY_COST};
+use crate::revisions::MarkupMode;
 
 /// A version that the history keeps: its ID, the version of the main part's edits and the
 /// other parts in that version.
@@ -55,6 +56,8 @@ pub(super) struct Entry {
     pub(super) after_selection: Option<EditRange>,
     pub(super) changes: Arc<ChangeSet>,
     pub(super) positions: PositionMap,
+    /// The markup mode of the text whose places the entry holds.
+    pub(super) markup_mode: MarkupMode,
 }
 
 impl Entry {
@@ -87,6 +90,7 @@ impl Entry {
             after_selection: later.after_selection,
             changes: Arc::new(changes),
             positions,
+            markup_mode: later.markup_mode,
         }
     }
 }
@@ -160,9 +164,9 @@ impl History {
     }
 
     /// Adds the entry of a new transaction, which joins the last entry under
-    /// [`HistoryMode::Join`] when that entry made the version before it. A new transaction
-    /// ends the redo of every undone one. A transaction under [`HistoryMode::Outside`] adds no
-    /// entry and ends every entry.
+    /// [`HistoryMode::Join`] when that entry made the version before it in the same markup mode.
+    /// A new transaction ends the redo of every undone one. A transaction under
+    /// [`HistoryMode::Outside`] adds no entry and ends every entry.
     pub(super) fn push(&mut self, entry: Entry, mode: HistoryMode) -> HistoryStep {
         if mode == HistoryMode::Outside {
             return HistoryStep::Cleared {
@@ -174,10 +178,9 @@ impl History {
         let undone = std::mem::take(&mut self.undone);
         self.bytes -= undone.iter().map(|(_, cost)| cost).sum::<usize>();
         let joins = mode == HistoryMode::Join
-            && self
-                .done
-                .back()
-                .is_some_and(|(last, _)| last.after.0 == entry.before.0);
+            && self.done.back().is_some_and(|(last, _)| {
+                last.after.0 == entry.before.0 && last.markup_mode == entry.markup_mode
+            });
         let joined = if joins {
             self.done.pop_back().map(Box::new)
         } else {

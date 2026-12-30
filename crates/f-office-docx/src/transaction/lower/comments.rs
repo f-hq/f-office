@@ -440,7 +440,7 @@ impl Work<'_> {
 }
 
 /// The prefix that binds the namespace `namespace` at the root of `part`.
-fn prefix_of(part: &f_office_xml::XmlPart, namespace: &str) -> Result<String, Refusal> {
+pub(super) fn prefix_of(part: &f_office_xml::XmlPart, namespace: &str) -> Result<String, Refusal> {
     let root = part.root_element()?;
     part.qualified_name(root, namespace, "x")
         .and_then(|name| name.strip_suffix(":x").map(str::to_owned))
@@ -455,7 +455,7 @@ fn last_paragraph(part: &f_office_xml::XmlPart, comment: NodeKey) -> Option<Node
 }
 
 /// Appends `xml` to the children of the root of `part`.
-fn append_child(part: &mut f_office_xml::XmlPart, xml: &str) -> Result<(), Refusal> {
+pub(super) fn append_child(part: &mut f_office_xml::XmlPart, xml: &str) -> Result<(), Refusal> {
     let root = part.root_element()?;
     let count = part.child_count(root);
     part.replace_children(root, count..count, xml)?;

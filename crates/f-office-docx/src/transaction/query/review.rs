@@ -8,9 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 use f_office_xml::{NodeKey, XmlPart};
 
-use super::super::lower::{segments, text_map};
+use super::super::lower::text_map;
 use super::super::markup::{elements, w_child};
 use super::super::navigation::path;
+use super::super::shown::showing_all;
 use super::super::{EditPosition, EditRange, SourceDocument};
 use crate::ns::{self, W, W14, W15};
 use crate::on_off::on_only_for_1_or_true;
@@ -54,6 +55,9 @@ pub struct CommentThread {
     /// a caret at its reference when it has no range; `None` when its marks stand in no
     /// paragraph of the body.
     pub range: Option<EditRange>,
+    /// The text of [`Self::range`] in the text that shows every tracked change, so that a
+    /// comment on deleted text marks it in every markup mode.
+    pub shown: Option<EditRange>,
 }
 
 /// What a **tracked change** does.
@@ -85,9 +89,12 @@ pub struct TrackedChange {
     pub date: Option<String>,
     /// The text that it changes, a paragraph's mark as `\n`.
     pub text: String,
-    /// The text that it changes, which `Edit::AcceptRevisions` and `Edit::RejectRevisions` take:
-    /// a paragraph's mark from the end of its paragraph to the start of the next one.
+    /// The text that it changes: a paragraph's mark from the end of its paragraph to the start
+    /// of the next one, and a caret where the markup mode hides the text.
     pub range: EditRange,
+    /// The text that it changes in the text that shows every tracked change, which
+    /// `Edit::AcceptRevisions` and `Edit::RejectRevisions` take.
+    pub shown: EditRange,
 }
 
 /// One change of a **tracked change**: a piece of text, an element in the text or a
@@ -234,6 +241,7 @@ impl SourceDocument {
             at
         };
         let ranges = self.comment_ranges();
+        let places = self.shown_places();
         let mut threads: Vec<(usize, CommentThread)> = Vec::new();
         for (index, (comment, paragraph)) in comments.iter().enumerate() {
             let first = first_of(index);
@@ -245,7 +253,8 @@ impl SourceDocument {
                 threads.push((
                     index,
                     CommentThread {
-                        range: ranges.get(&comment.id).copied(),
+                        range: (ranges.get(&comment.id)).map(|range| places.map_range(*range)),
+                        shown: ranges.get(&comment.id).copied(),
                         comment: comment.clone(),
                         replies: Vec::new(),
                         resolved,
@@ -259,9 +268,8 @@ impl SourceDocument {
     }
 
     /// The tracked changes of the body in reading order: of its text, of the elements in its
-    /// text and of its paragraphs' marks, and the changes of the properties of its runs, as far
-    /// as the text of the source's markup mode shows them, which shows every change in
-    /// `MarkupMode::AllMarkup`. A body without an element of a change costs one walk of its
+    /// text and of its paragraphs' marks, and the changes of the properties of its runs, those
+    /// that the source's markup mode hides among them. A body without an element of a change costs one walk of its
     /// nodes, and the list reads the text of a paragraph only when the paragraph holds such an
     /// element.
     #[must_use]
@@ -273,17 +281,15 @@ impl SourceDocument {
         {
             return Vec::new();
         }
-        let paragraphs = self.paragraphs();
+        let mode = showing_all(self.markup_mode);
+        let places = self.shown_places();
+        let paragraphs = self.paragraphs_shown_in(mode);
         let mut changes: Vec<TrackedChange> = Vec::new();
         for (index, paragraph) in paragraphs.iter().enumerate() {
-            if !holds_element(
-                part,
-                &segments(part, *paragraph, self.markup_mode),
-                is_change,
-            ) {
+            if !holds_element(part, &[*paragraph], is_change) {
                 continue;
             }
-            let Ok(map) = text_map(part, *paragraph, self.markup_mode) else {
+            let Ok(map) = text_map(part, *paragraph, mode) else {
                 continue;
             };
             let next = paragraphs.get(index + 1).copied();
@@ -291,21 +297,26 @@ impl SourceDocument {
                 let joins = changes.last().is_some_and(|last| {
                     last.kind == atom.kind
                         && last.author == atom.author
-                        && last.range.end.paragraph == atom.start.paragraph
-                        && last.range.end.offset == atom.start.offset
+                        && last.shown.end.paragraph == atom.start.paragraph
+                        && last.shown.end.offset == atom.start.offset
                 });
                 match changes.last_mut() {
                     Some(last) if joins => {
                         last.text.push_str(&atom.text);
-                        last.range = EditRange::new(last.range.start, atom.end);
+                        last.shown = EditRange::new(last.shown.start, atom.end);
+                        last.range = places.map_range(last.shown);
                     }
-                    _ => changes.push(TrackedChange {
-                        kind: atom.kind,
-                        author: atom.author,
-                        date: atom.date,
-                        text: atom.text,
-                        range: EditRange::new(atom.start, atom.end),
-                    }),
+                    _ => {
+                        let shown = EditRange::new(atom.start, atom.end);
+                        changes.push(TrackedChange {
+                            kind: atom.kind,
+                            author: atom.author,
+                            date: atom.date,
+                            text: atom.text,
+                            range: places.map_range(shown),
+                            shown,
+                        });
+                    }
                 }
             }
         }
@@ -372,19 +383,20 @@ impl SourceDocument {
         Some((comment, paragraph_id))
     }
 
-    /// The range of each comment of the main part by its ID: from the start of its range to
+    /// The range of each comment of the main part by its ID in the text that shows every
+    /// tracked change: from the start of its range to
     /// its end, or a caret at its reference for a comment without a range. It reads the text
     /// of a paragraph only when the paragraph holds a mark of a comment.
     fn comment_ranges(&self) -> HashMap<String, EditRange> {
-        let paragraphs = self.paragraphs();
+        let mode = showing_all(self.markup_mode);
+        let paragraphs = self.paragraphs_shown_in(mode);
         let mut marks = Marks::default();
         for paragraph in &paragraphs {
-            let segments = segments(&self.main, *paragraph, self.markup_mode);
-            if !holds_element(&self.main, &segments, MarkKind::is_name) {
+            if !holds_element(&self.main, &[*paragraph], MarkKind::is_name) {
                 continue;
             }
-            if let Ok(map) = text_map(&self.main, *paragraph, self.markup_mode) {
-                comment_marks(&self.main, &segments, &map, &mut marks);
+            if let Ok(map) = text_map(&self.main, *paragraph, mode) {
+                comment_marks(&self.main, &map, &mut marks);
             }
         }
         self.place_marks_between_paragraphs(&paragraphs, &mut marks);
@@ -434,7 +446,7 @@ impl SourceDocument {
                     .iter()
                     .rev()
                     .find(|(paragraph, _)| paragraph.as_slice() < at)?;
-                let end = text_map(&self.main, *paragraph, self.markup_mode)
+                let end = text_map(&self.main, *paragraph, showing_all(self.markup_mode))
                     .ok()?
                     .text()
                     .len();
@@ -476,10 +488,9 @@ fn comment_mark(part: &XmlPart, node: NodeKey) -> Option<(MarkKind, &str)> {
     Some((kind, part.attribute(node, Some(W), "id")?))
 }
 
-/// Records where the marks of comments in `segments`, whose text `map` reads, stand in that
-/// text: after the last piece of text or element in the text before them, in the order of the
+/// Records where the marks of comments in the paragraph of `map` stand in its text: after the last piece of text or element in the text before them, in the order of the
 /// document.
-fn comment_marks(part: &XmlPart, segments: &[NodeKey], map: &TextSourceMap, marks: &mut Marks) {
+fn comment_marks(part: &XmlPart, map: &TextSourceMap, marks: &mut Marks) {
     let walk = map.walk();
     let mut ends: HashMap<NodeKey, usize> = HashMap::new();
     for piece in &walk.pieces {
@@ -493,24 +504,22 @@ fn comment_marks(part: &XmlPart, segments: &[NodeKey], map: &TextSourceMap, mark
     }
     let paragraph = map.paragraph();
     let mut offset = 0;
-    for segment in segments {
-        let mut stack: Vec<NodeKey> = part.children(*segment).collect();
-        stack.reverse();
-        while let Some(node) = stack.pop() {
-            if let Some(end) = ends.get(&node) {
-                offset = *end;
-            }
-            if let Some((kind, id)) = comment_mark(part, node) {
-                marks
-                    .of_mut(kind)
-                    .entry(id.to_owned())
-                    .or_insert_with(|| EditPosition::new(paragraph, offset, kind.affinity()));
-                continue;
-            }
-            let mut children: Vec<NodeKey> = part.children(node).collect();
-            children.reverse();
-            stack.extend(children);
+    let mut stack: Vec<NodeKey> = part.children(paragraph).collect();
+    stack.reverse();
+    while let Some(node) = stack.pop() {
+        if let Some(end) = ends.get(&node) {
+            offset = *end;
         }
+        if let Some((kind, id)) = comment_mark(part, node) {
+            marks
+                .of_mut(kind)
+                .entry(id.to_owned())
+                .or_insert_with(|| EditPosition::new(paragraph, offset, kind.affinity()));
+            continue;
+        }
+        let mut children: Vec<NodeKey> = part.children(node).collect();
+        children.reverse();
+        stack.extend(children);
     }
 }
 

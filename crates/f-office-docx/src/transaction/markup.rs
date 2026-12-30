@@ -26,6 +26,13 @@ pub(super) fn elements(part: &XmlPart) -> impl Iterator<Item = NodeKey> + '_ {
     })
 }
 
+/// The body of the main part `part` (`w:body`): the first of its kind among the children of the
+/// root.
+pub(super) fn body_of(part: &XmlPart) -> Option<NodeKey> {
+    let root = part.root_element().ok()?;
+    part.children(root).find(|child| part.is(*child, W, "body"))
+}
+
 /// The index of `node` among the children of its parent.
 pub(super) fn index_in_parent(part: &XmlPart, node: NodeKey) -> Option<usize> {
     let parent = part.parent(node)?;

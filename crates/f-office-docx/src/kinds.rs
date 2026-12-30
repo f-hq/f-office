@@ -67,6 +67,16 @@ pub(crate) const COMMENTS_EXTENDED_CONTENT_TYPE: &str =
 pub(crate) const COMMENTS_EXTENDED_RELATIONSHIP: &str =
     "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
 
+/// The content type of a people part, which names the authors of the tracked changes and the
+/// comments (`w15:people`).
+pub(crate) const PEOPLE_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml";
+
+/// The full relationship type of a people part, which lies outside the base of the package's
+/// types.
+pub(crate) const PEOPLE_RELATIONSHIP: &str =
+    "http://schemas.microsoft.com/office/2011/relationships/people";
+
 /// A numbering definitions part.
 pub(crate) const NUMBERING: Kind = xml(
     "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",

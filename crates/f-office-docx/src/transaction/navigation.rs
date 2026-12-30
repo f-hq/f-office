@@ -7,9 +7,10 @@ use std::cmp::Ordering;
 use f_office_xml::{ChildKeys, NodeKey, XmlPart};
 
 use super::lower::joins_next_in;
-use super::markup::{mark_deleted, w_child};
+use super::markup::{body_of, mark_deleted, w_child};
 use super::{Block, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument};
 use crate::ns::W;
+use crate::revisions::MarkupMode;
 use crate::text_source::{Affinity, is_other_story};
 
 /// The elements of WordprocessingML in a paragraph or a run that its text holds as it reads, or
@@ -44,16 +45,19 @@ enum Reading {
 /// that each step looks only at the nodes between one paragraph and the next.
 struct ReadingOrder<'a> {
     document: &'a SourceDocument,
+    /// The markup mode in which the paragraphs are read.
+    mode: MarkupMode,
     /// The children still to read of each element on the path to the place, the innermost
     /// last.
     levels: Vec<ChildKeys<'a>>,
 }
 
 impl<'a> ReadingOrder<'a> {
-    /// The paragraphs within `node`.
-    fn within(document: &'a SourceDocument, node: NodeKey) -> Self {
+    /// The paragraphs within `node` in the markup mode `mode`.
+    fn within(document: &'a SourceDocument, node: NodeKey, mode: MarkupMode) -> Self {
         Self {
             document,
+            mode,
             levels: vec![document.main().children(node)],
         }
     }
@@ -72,7 +76,11 @@ impl<'a> ReadingOrder<'a> {
             node = parent;
         }
         levels.reverse();
-        Some(Self { document, levels })
+        Some(Self {
+            document,
+            mode: document.markup(),
+            levels,
+        })
     }
 }
 
@@ -85,7 +93,7 @@ impl Iterator for ReadingOrder<'_> {
                 self.levels.pop();
                 continue;
             };
-            match self.document.reading(child) {
+            match self.document.reading_in(child, self.mode) {
                 Reading::Paragraph => return Some(child),
                 Reading::Holder => self.levels.push(self.document.main().children(child)),
                 Reading::Neither => {}
@@ -108,7 +116,14 @@ impl SourceDocument {
     /// The paragraphs within `node` in reading order, as [`Self::paragraphs`] gives those of
     /// the body.
     fn paragraphs_in(&self, node: NodeKey) -> Vec<NodeKey> {
-        ReadingOrder::within(self, node).collect()
+        ReadingOrder::within(self, node, self.markup()).collect()
+    }
+
+    /// The paragraphs of the body as [`Self::paragraphs`] gives them in the markup mode `mode`.
+    pub(super) fn paragraphs_shown_in(&self, mode: MarkupMode) -> Vec<NodeKey> {
+        self.body().map_or_else(Vec::new, |body| {
+            ReadingOrder::within(self, body, mode).collect()
+        })
     }
 
     /// The blocks within `node`, the body or a table cell, in reading order: each paragraph of
@@ -213,13 +228,16 @@ impl SourceDocument {
     /// The body of the main part (`w:body`): the first of its kind among the children of the
     /// root.
     pub(super) fn body(&self) -> Option<NodeKey> {
-        let part = self.main();
-        let root = part.root_element().ok()?;
-        part.children(root).find(|child| part.is(*child, W, "body"))
+        body_of(self.main())
     }
 
     /// What `node` is to [`Self::paragraphs`] when the elements that hold it hold paragraphs.
     fn reading(&self, node: NodeKey) -> Reading {
+        self.reading_in(node, self.markup())
+    }
+
+    /// [`Self::reading`] in the markup mode `mode`.
+    fn reading_in(&self, node: NodeKey, mode: MarkupMode) -> Reading {
         let part = self.main();
         if part.name(node).is_none() || is_other_story(part, node) {
             return Reading::Neither;
@@ -227,7 +245,7 @@ impl SourceDocument {
         if !part.is(node, W, "p") {
             return Reading::Holder;
         }
-        if joins_next_in(part, node, self.markup()) {
+        if joins_next_in(part, node, mode) {
             Reading::Neither
         } else {
             Reading::Paragraph
@@ -374,7 +392,7 @@ impl SourceDocument {
     /// The place at the start of the text of the body's first paragraph.
     #[must_use]
     pub fn start(&self) -> Option<EditPosition> {
-        let first = ReadingOrder::within(self, self.body()?).next()?;
+        let first = ReadingOrder::within(self, self.body()?, self.markup()).next()?;
         Some(EditPosition::new(first, 0, Affinity::After))
     }
 
@@ -383,7 +401,7 @@ impl SourceDocument {
     #[must_use]
     pub fn whole(&self) -> Option<EditRange> {
         let body = self.body()?;
-        let first = ReadingOrder::within(self, body).next()?;
+        let first = ReadingOrder::within(self, body, self.markup()).next()?;
         let last = self.last_paragraph_of(body)?;
         self.span_of(&[first, last])
     }

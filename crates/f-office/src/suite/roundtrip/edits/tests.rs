@@ -198,6 +198,16 @@ fn keeps_other_parts_unless_the_case_changes_or_adds_them() {
     assert!(other_parts_kept(Case::ReplaceText, &before, &before, false));
     assert!(!other_parts_kept(Case::ReplaceText, &before, &more, false));
     assert!(other_parts_kept(Case::InlineAfter, &before, &more, false));
+    let named = testing::docx(&paragraph("", "words"))
+        .relationship(testing::DOCUMENT, "styles", "styles", "styles.xml")
+        .relationship(testing::DOCUMENT, "people", "people", "people.xml")
+        .part("word/styles.xml", testing::word("styles", STYLES))
+        .part("[Content_Types].xml", CONTENT_TYPES)
+        .part("word/people.xml", "people")
+        .zip()
+        .unwrap();
+    assert!(!other_parts_kept(Case::ReplaceText, &before, &named, false));
+    assert!(other_parts_kept(Case::ReplaceText, &before, &named, true));
     let restyled = testing::docx(&paragraph("", "words"))
         .relationship(testing::DOCUMENT, "styles", "styles", "styles.xml")
         .part("word/styles.xml", testing::word("styles", ""))

@@ -2197,6 +2197,8 @@ impl<'p, 'o> Planner<'p, 'o> {
                 self.additions.put_part(&change.name, data);
             }
         }
+        let tracked = self.track_changes.map(|track| track.author.as_str());
+        (self.additions.name_authors(tracked)).map_err(|fault| PatchError { edit: None, fault })?;
         Ok(self.additions.changes())
     }
 

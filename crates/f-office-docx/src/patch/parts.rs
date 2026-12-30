@@ -18,10 +18,13 @@ use f_office_xml::{Document, Limits as XmlLimits, NodeId, XmlPart};
 
 use super::comments_ops::{self, CommentExSpec};
 use super::{Comment, NewRelationship, PatchError, PatchFault, WholePartFault};
+use crate::authors::AuthorOrder;
 use crate::kinds::{self, Kind};
 use crate::ns::{self, MC, W, W14, W15};
 use crate::part_names::{first_free, key};
+use crate::parts::PartTrees;
 use crate::transaction::lower::numbers::NextNumbers;
+use crate::transaction::lower::people::People;
 use crate::transaction::lower::rewrite::{Place, Rewrite};
 use crate::transaction::lower::settings::{set_track_revisions, tracks_revisions};
 use crate::transaction::staged::{StagedPackage, StagedPartChange};
@@ -105,6 +108,8 @@ pub(super) struct Additions<'a> {
     /// first that it takes.
     numbers: Option<NextNumbers>,
     track_revisions: Option<TrackRevisions>,
+    /// Whether the list took a number for a tracked change.
+    writes_revisions: bool,
     /// The names of the parts that the list adds as a whole.
     reserved: Vec<String>,
 }
@@ -139,6 +144,7 @@ impl<'a> Additions<'a> {
             touched_comments: HashMap::new(),
             numbers: None,
             track_revisions: None,
+            writes_revisions: false,
             reserved: Vec::new(),
         }
     }
@@ -163,6 +169,7 @@ impl<'a> Additions<'a> {
         main: &XmlPart,
         extra: Option<&XmlPart>,
     ) -> Result<u64, PatchFault> {
+        self.writes_revisions = true;
         let numbers = self.numbers(main, extra);
         numbers
             .take_annotation()
@@ -660,6 +667,48 @@ impl<'a> Additions<'a> {
             .filter(|(changed, by)| *changed == name && *by != edit)
             .map(|(_, by)| *by)
             .min()
+    }
+
+    /// Names in the people part the authors of what the list wrote: `tracked`, the author of its
+    /// tracked changes, when it wrote one, and then those of its comments ([`People::add`]). It
+    /// runs after every other change of the list, so that the new part and its relationship
+    /// take a name and an ID that no operation gave. A list that removes the people part gets
+    /// no new one, and neither does a package whose parts for it do not read.
+    pub(super) fn name_authors(&mut self, tracked: Option<&str>) -> Result<(), PatchFault> {
+        let mut authors: Vec<&str> = (tracked.into_iter())
+            .filter(|_| self.writes_revisions)
+            .chain((self.comments.iter()).map(|new| new.comment.author.as_str()))
+            .collect();
+        if authors.is_empty() {
+            return Ok(());
+        }
+        let held = (self.package.relationships(self.main).ok())
+            .map_or(&[][..], |part| part.relationships.as_slice());
+        let old = Relationship::by_type(held, ns::REL_PEOPLE).filter(|rel| !rel.external);
+        let relationships = relationships_part(self.main);
+        for name in [CONTENT_TYPES_PART, &relationships] {
+            self.stage.read_from(self.package, name);
+            self.stage.read_added(name);
+        }
+        let part = self.stage.part_by_type(self.main, ns::REL_PEOPLE);
+        if old.is_some() && part.is_none() {
+            return Ok(());
+        }
+        if let Some(name) = &part {
+            self.stage.read_from(self.package, name);
+            self.stage.read_added(name);
+        }
+        let Some(people) = People::of(&self.stage, self.main) else {
+            return Ok(());
+        };
+        authors.retain(|author| !people.names(author));
+        if authors.is_empty() {
+            return Ok(());
+        }
+        let trees = &mut PartTrees::default();
+        let order = AuthorOrder::read(self.package, trees, self.main, held);
+        (people.add(&mut self.stage, self.main, &order, &authors))
+            .map_err(|refusal| refused(part.as_deref().unwrap_or(&relationships), refusal))
     }
 
     /// The changes of the parts of the stage, in the order of their names.

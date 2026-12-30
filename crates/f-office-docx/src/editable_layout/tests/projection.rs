@@ -1202,6 +1202,72 @@ fn paste_at(
     edit(engine, &[paste], fonts)
 }
 
+/// A first suggestion of a new author names the authors in the people part: it lays out again
+/// only from the changed text, and each author has the color that a reading from scratch gives.
+#[test]
+fn a_first_suggestion_lays_out_from_its_text_in_the_color_of_a_reading_from_scratch() {
+    let zoe = r#"<w:p><w:ins w:id="1" w:author="Zoe"><w:r><w:t>inserted</w:t></w:r></w:ins></w:p>"#;
+    let body = format!("{zoe}{}", paragraphs_body(60));
+    let original = docx_of_body(&body);
+    let (mut engine, fonts, art) = open_in(&body, MarkupMode::InlineMarkup);
+    let fonts = (&fonts, &art);
+    let color =
+        |engine: &EditableLayoutEngine, author: &str| engine.parsed.authors.markup(author).text;
+    let zoes = color(&engine, "Zoe");
+    engine.set_revision_author(Some("Alice".to_owned()));
+    engine.set_own_tracking(true);
+    let (key, _) = paragraph_of(&mut engine, 50);
+    let typed = Edit::ReplaceText {
+        range: EditRange::caret(at(key, 0)),
+        text: "suggested ".to_owned(),
+    };
+    let update = edit(&mut engine, &[typed], fonts);
+    assert!(
+        update.laid_out_blocks.start > 0,
+        "the step laid out the blocks {:?}",
+        update.laid_out_blocks
+    );
+    assert_eq!(color(&engine, "Zoe"), zoes);
+    assert_ne!(color(&engine, "Alice"), zoes);
+    let bytes = engine
+        .source()
+        .write_package(&original, &Limits::default())
+        .unwrap();
+    check_fresh_package(&mut engine, fonts, (MarkupMode::InlineMarkup, &bytes));
+}
+
+/// A change of the markup mode gives the pages of a layout from scratch in the new mode, from
+/// each mode to each: No Markup keeps no change bar of the mode before.
+#[test]
+fn a_change_of_the_markup_mode_gives_the_pages_of_a_layout_from_scratch() {
+    let modes = [
+        MarkupMode::InlineMarkup,
+        MarkupMode::SimpleMarkup,
+        MarkupMode::NoMarkup,
+        MarkupMode::Original,
+    ];
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">every </w:t></w:r><w:del w:id="1" w:author="Zoe"><w:r><w:delText>week</w:delText></w:r></w:del>"#,
+        r#"<w:ins w:id="2" w:author="Zoe"><w:r><w:t>month</w:t></w:r></w:ins></w:p><w:p><w:r><w:t>plain</w:t></w:r></w:p>"#,
+    );
+    for before in modes {
+        for after in modes {
+            let (mut engine, fonts, art) = open_in(body, before);
+            let fonts = (&fonts, &art);
+            engine.set_revision_author(Some("Zoe".to_owned()));
+            engine.set_own_tracking(true);
+            let (key, _) = paragraph_of(&mut engine, 0);
+            let typed = Edit::ReplaceText {
+                range: EditRange::caret(at(key, 0)),
+                text: "read ".to_owned(),
+            };
+            edit(&mut engine, &[typed], fonts);
+            engine.set_markup_mode(after, fonts).unwrap();
+            check_fresh_in(&mut engine, fonts, after);
+        }
+    }
+}
+
 /// A step that defines a style that paragraphs named before, which the engine read as a
 /// missing style, lays out the whole document again with it.
 #[test]

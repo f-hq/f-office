@@ -198,6 +198,9 @@ fn a_tracked_text_edit_writes_the_same_parts_by_list_and_by_source() {
         }]
     });
     assert_same_parts(&listed, &edited, "<w:delText>world</w:delText>");
+    let people = String::from_utf8(part(&listed, "word/people.xml")).unwrap();
+    assert!(people.contains(r#"w15:author="Alice""#), "{people}");
+    assert_eq!(people.as_bytes(), part(&edited, "word/people.xml"));
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub(super) mod format;
 pub(super) mod lists;
 pub(crate) mod numbers;
 pub(crate) mod order;
+pub(crate) mod people;
 pub(crate) mod picture;
 pub(crate) mod review;
 mod reviewing;
@@ -83,6 +84,8 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::SetTrackRevisions { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
+            | Edit::ReviewAll { .. }
+            | Edit::CommentOnRevision { .. }
             | Edit::AddComment { .. }
             | Edit::ReplyToComment { .. }
             | Edit::ResolveComment { .. }
@@ -99,6 +102,14 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::ReplaceParagraphs { .. }
             | Edit::SplitParagraph { .. }
             | Edit::MergeParagraphs { .. }
+    )
+}
+
+/// Whether the edit `edit` writes a comment of the revision author.
+const fn writes_comment(edit: &Edit) -> bool {
+    matches!(
+        edit,
+        Edit::AddComment { .. } | Edit::CommentOnRevision { .. } | Edit::ReplyToComment { .. }
     )
 }
 
@@ -454,6 +465,9 @@ impl<'d> Work<'d> {
     /// the switch of tracked changes, leaves the selection where the edits before left it.
     pub(super) fn edit(&mut self, edit: &Edit) -> Result<(), Refusal> {
         self.check_tracking(edit)?;
+        if writes_comment(edit) || (self.tracks() && has_tracked_form(edit)) {
+            self.name_author()?;
+        }
         if let Some(selection) = self.lower(edit)? {
             self.selection = Some(selection);
         }
@@ -531,6 +545,14 @@ impl<'d> Work<'d> {
             Edit::RejectRevisions { range } => {
                 let range = self.positions.map_range(*range);
                 self.review_range(range, false).map(Some)
+            }
+            Edit::ReviewAll { author, accept } => {
+                self.review_all(author.as_deref(), *accept).map(|()| None)
+            }
+            Edit::CommentOnRevision { range, text, date } => {
+                let range = self.positions.map_range(*range);
+                self.showing_all(|work| work.add_comment(range, text, date.as_deref()))
+                    .map(|()| None)
             }
             Edit::AddComment { range, text, date } => {
                 let range = self.positions.map_range(*range);
@@ -1064,6 +1086,20 @@ impl<'d> Work<'d> {
     fn merge(&mut self, first: NodeKey, second: NodeKey) -> Result<EditPosition, Refusal> {
         self.text_map(first)?;
         self.text_map(second)?;
+        if self.tracks() {
+            // The deleted mark goes between `first` and the first paragraph whose content
+            // `second` reads.
+            let next = segments(&self.part, second, self.markup_mode)
+                .first()
+                .copied()
+                .unwrap_or(second);
+            if next_block(&self.part, first) != Some(next) {
+                return Err(Refusal::AcrossContainers);
+            }
+            check_unlocked(&self.part, first)?;
+            check_unlocked(&self.part, next)?;
+            return self.merge_tracked(first, next).map(|(caret, _)| caret);
+        }
         self.check_unjoined(first)?;
         self.check_unjoined(second)?;
         if next_block(&self.part, first) != Some(second) {
@@ -1071,9 +1107,6 @@ impl<'d> Work<'d> {
         }
         check_unlocked(&self.part, first)?;
         check_unlocked(&self.part, second)?;
-        if self.tracks() {
-            return self.merge_tracked(first, second).map(|(caret, _)| caret);
-        }
         let length = self.text_map(first)?.text().len();
         self.join(first, second)?;
         Ok(EditPosition::new(first, length, Affinity::Before))

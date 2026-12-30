@@ -1,0 +1,151 @@
+//! The places of the text in one markup mode and in another: the text that shows every tracked
+//! change (**Shown text**) holds the deleted text and the paragraphs of deleted marks that a
+//! mode without markup leaves out. The map between the texts of two modes goes through the shown
+//! text: the text that a mode hides gives way to nothing, and the paragraphs that it joins are
+//! read as one.
+
+use f_office_xml::{NodeKey, XmlPart};
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use super::lower::segments;
+use super::markup::{body_of, is_paragraph};
+use super::{PositionMap, SourceDocument};
+use crate::ns::W;
+use crate::revisions::MarkupMode;
+use crate::text_source::{Changes, TextSourceMap};
+
+/// The elements whose content or mark a markup mode shows or hides.
+const HIDING: [&str; 4] = ["ins", "del", "moveFrom", "moveTo"];
+
+/// The markup mode in which a text that `mode` shows holds every tracked change: `mode` itself
+/// when it shows them all.
+pub(super) fn showing_all(mode: MarkupMode) -> MarkupMode {
+    if Changes::of(mode) == Changes::Shown {
+        mode
+    } else {
+        MarkupMode::InlineMarkup
+    }
+}
+
+/// The map from the places of the text of `part` in the markup mode `from` to those in `to`.
+pub(super) fn markup_map(part: &XmlPart, from: MarkupMode, to: MarkupMode) -> PositionMap {
+    if Changes::of(from) == Changes::of(to) {
+        return PositionMap::default();
+    }
+    let mut map = from_shown(part, from).inverse();
+    map.then(&from_shown(part, to));
+    map
+}
+
+/// The map from the places of the shown text of `part` to those of its text in `mode`.
+fn from_shown(part: &XmlPart, mode: MarkupMode) -> PositionMap {
+    let mut map = PositionMap::default();
+    if Changes::of(mode) == Changes::Shown {
+        return map;
+    }
+    let Some(body) = body_of(part) else {
+        return map;
+    };
+    let shown = showing_all(mode);
+    let paragraphs = changed_paragraphs(part, body);
+    for paragraph in &paragraphs {
+        let all = TextSourceMap::of(part, *paragraph, shown);
+        let left = TextSourceMap::of(part, *paragraph, mode);
+        for span in hidden(&all, &left).into_iter().rev() {
+            map.replaced(*paragraph, span, 0);
+        }
+    }
+    let mut read = BTreeSet::new();
+    for paragraph in paragraphs {
+        let Some(last) = reader_of(part, paragraph, mode).filter(|last| read.insert(*last)) else {
+            continue;
+        };
+        let group: Vec<(NodeKey, usize)> = segments(part, last, mode)
+            .into_iter()
+            .map(|segment| {
+                let text = TextSourceMap::of(part, segment, mode);
+                (segment, text.text().len())
+            })
+            .collect();
+        if group.len() > 1 {
+            let total = group.iter().map(|(_, length)| length).sum();
+            map.regrouped(group, vec![(last, total)], (total, 0));
+        }
+    }
+    map
+}
+
+/// The paragraph of the text in `mode` that reads the content of `paragraph`: itself, or the
+/// one that the deleted marks from it on join it to.
+pub(super) fn reader_of(part: &XmlPart, paragraph: NodeKey, mode: MarkupMode) -> Option<NodeKey> {
+    let mut at = paragraph;
+    while super::lower::joins_next_in(part, at, mode) {
+        at = super::markup::next_block(part, at)?;
+    }
+    Some(at)
+}
+
+/// The paragraphs within `body` that hold a tracked change that a mode may hide, in order.
+fn changed_paragraphs(part: &XmlPart, body: NodeKey) -> Vec<NodeKey> {
+    let mut found: Vec<NodeKey> = Vec::new();
+    let mut stack = vec![(body, None)];
+    while let Some((node, mut paragraph)) = stack.pop() {
+        if is_paragraph(part, node) {
+            paragraph = Some(node);
+        } else if let Some(paragraph) = paragraph
+            && found.last() != Some(&paragraph)
+            && HIDING.iter().any(|local| part.is(node, W, local))
+        {
+            found.push(paragraph);
+        }
+        let children = stack.len();
+        stack.extend(part.children(node).map(|child| (child, paragraph)));
+        if let Some(added) = stack.get_mut(children..) {
+            added.reverse();
+        }
+    }
+    found
+}
+
+/// The bytes of the text of `all`, of a paragraph with every change shown, that its text `left`
+/// in another mode leaves out, in order.
+fn hidden(all: &TextSourceMap, left: &TextSourceMap) -> Vec<Range<usize>> {
+    let kept: BTreeSet<NodeKey> = nodes(left).map(|(node, _)| node).collect();
+    let mut found: Vec<Range<usize>> = Vec::new();
+    let mut spans: Vec<Range<usize>> = nodes(all)
+        .filter(|(node, span)| !kept.contains(node) && !span.is_empty())
+        .map(|(_, span)| span)
+        .collect();
+    spans.sort_by_key(|span| (span.start, span.end));
+    for span in spans {
+        match found.last_mut() {
+            Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
+            _ => found.push(span),
+        }
+    }
+    found
+}
+
+/// The nodes that give the text of `map`, each with the bytes that it gives.
+fn nodes(map: &TextSourceMap) -> impl Iterator<Item = (NodeKey, Range<usize>)> + '_ {
+    let walk = map.walk();
+    let pieces = walk
+        .pieces
+        .iter()
+        .map(|piece| (piece.node, piece.start..piece.end()));
+    let stops = walk
+        .stops
+        .iter()
+        .map(|stop| (stop.node, stop.at..stop.at + stop.width));
+    pieces.chain(stops)
+}
+
+impl SourceDocument {
+    /// The map from the shown text of the current version to its text in the source's markup
+    /// mode.
+    pub(super) fn shown_places(&self) -> PositionMap {
+        markup_map(&self.main, showing_all(self.markup_mode), self.markup_mode)
+    }
+}

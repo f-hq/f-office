@@ -34,6 +34,7 @@ use crate::comments::Comments;
 use crate::layout::SectionLayout;
 use crate::ns::W;
 use crate::read_again::BodyAgain;
+use crate::revisions::MarkupMode;
 use crate::transaction::{
     BlockChange, ChangeSet, Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument,
     SourceStep,
@@ -448,6 +449,53 @@ impl EditableLayoutEngine {
         };
         let update = self.project_commit(&commit.changes, step, (fonts, art))?;
         Ok(Some((commit, update)))
+    }
+
+    /// Shows the document in the markup mode `mode` from now on, with its tracked changes or
+    /// without them, and lays it out again whole. The version and the history stay; the commit
+    /// moves the places of the text ([`SourceDocument::set_markup_mode`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditFailure::Unread`] when the engine cannot read the document in `mode`: it
+    /// then shows the document as before. Returns [`EditFailure::SourceLeft`] once the blocks
+    /// left the source.
+    pub fn set_markup_mode(
+        &mut self,
+        mode: MarkupMode,
+        (fonts, art): (&FontDb, &ArtPictures),
+    ) -> Result<(Commit, IncrementalEditUpdate), EditFailure> {
+        self.in_source()?;
+        let ended = self.end_composition((fonts, art))?;
+        let before = std::mem::replace(&mut self.options.markup_mode, mode);
+        let whole = match self.reparse(&self.package) {
+            Ok(whole) => whole,
+            Err(error) => {
+                self.options.markup_mode = before;
+                return Err(EditFailure::Unread(error));
+            }
+        };
+        let mut commit = self.projection.source.set_markup_mode(mode);
+        if let Some((ended, _)) = ended {
+            commit = ended.then(commit);
+        }
+        Ok((commit, self.put_reparsed(whole, (fonts, art))))
+    }
+
+    /// The authors of the document's tracked changes and comments, each with the color in which
+    /// the pages draw their changes, in the order in which the document gives the colors.
+    #[must_use]
+    pub fn author_colors(&self) -> Vec<(String, [u8; 3])> {
+        let order = self.projection.source.author_order();
+        let names = order.names().to_vec();
+        let palette = self.parsed.authors.with_order(order);
+        names
+            .into_iter()
+            .map(|name| {
+                let color = palette.markup(&name).text;
+                (name, color)
+            })
+            .collect()
     }
 
     /// Whether the engine takes edits of its source: [`EditFailure::SourceLeft`] once its blocks
