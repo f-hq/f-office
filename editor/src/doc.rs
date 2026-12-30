@@ -264,6 +264,9 @@ pub struct DocSession {
     layout_error: Option<String>,
     /// The authors of the tracked changes and the comments that the opened file held.
     file_authors: BTreeSet<String>,
+    /// The ID of the account that Word recorded in the opened file's people part for each
+    /// author that has one, by the author's name.
+    word_accounts: BTreeMap<String, String>,
     /// The body's story text of the last layout, as the session maps by it.
     body_text: BodyText,
     /// The body's text as one string of the current version of the source, which the
@@ -383,6 +386,12 @@ impl DocSession {
         let blocks = engine.text_blocks();
         let outline = build_outline(engine, &blocks, &body_text);
         let flat = Arc::new(FlatText::of(session.source()));
+        let word_accounts = session
+            .source()
+            .people_entries()
+            .into_iter()
+            .filter_map(|entry| Some((entry.author, entry.account?.user)))
+            .collect();
         let outline_waits = engine.has_pending_tail_reflow();
         let opening = IncrementalEditUpdate {
             dirty_pages: (0..total_pages)
@@ -409,6 +418,7 @@ impl DocSession {
             has_notes,
             layout_error: None,
             file_authors,
+            word_accounts,
             body_text,
             flat,
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
@@ -835,6 +845,13 @@ impl DocSession {
     #[must_use]
     pub const fn file_authors(&self) -> &BTreeSet<String> {
         &self.file_authors
+    }
+
+    /// The ID of the account that Word recorded in the opened file for each author that has
+    /// one, by the author's name, which the editor asks the app to link to its accounts.
+    #[must_use]
+    pub const fn word_accounts(&self) -> &BTreeMap<String, String> {
+        &self.word_accounts
     }
 
     /// Whether the document is in a live room.

@@ -412,10 +412,13 @@ pub trait AppHost: DocHost + 'static {
     fn collab_changed(&mut self) {}
 
     /// Hears the IDs `user_ids` of the accounts that the changes and the comments of the live
-    /// room's document name and that the editor cannot name yet, each once for one document; the
-    /// host answers with [`HostedView::set_collaborators`].
-    fn collaborators_needed(&mut self, user_ids: &[String]) {
-        let _ = user_ids;
+    /// room's document name and that the editor cannot name yet, and the hints `authors` of the
+    /// imported authors that no account links yet: their names in the Word file and the IDs of
+    /// the accounts that Word recorded for them, each once for one document. The host answers
+    /// with [`HostedView::set_collaborators`], whose accounts list the hints that it linked to
+    /// them.
+    fn collaborators_needed(&mut self, user_ids: &[String], authors: &[String]) {
+        let _ = (user_ids, authors);
     }
 
     /// Loads the photo at the address `url` for an avatar, and gives no other site a credential of the
@@ -606,6 +609,8 @@ pub struct HostedView<H: AppHost> {
     presence_send: Option<Task<()>>,
     /// The accounts of the open document that the host was asked to name.
     asked_people: BTreeSet<String>,
+    /// The hints of the imported authors of the open document that the host was asked to link.
+    asked_authors: BTreeSet<String>,
     /// The photos of the accounts that the review's cards show.
     photos: PhotoBook,
     /// How many times another file took the place of the open one.
@@ -759,6 +764,7 @@ impl<H: AppHost> HostedView<H> {
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
             asked_people: BTreeSet::new(),
+            asked_authors: BTreeSet::new(),
             photos: PhotoBook::default(),
             file: 0,
             _subscriptions: [events, edits],
@@ -801,6 +807,7 @@ impl<H: AppHost> HostedView<H> {
         cx: &mut Context<Self>,
     ) {
         self.asked_people.clear();
+        self.asked_authors.clear();
         if replacement == Replacement::AnotherFile {
             self.file += 1;
             self.photos = PhotoBook::default();
@@ -857,23 +864,38 @@ impl<H: AppHost> HostedView<H> {
     }
 
     /// Asks the host for the accounts that the changes and the comments of the live room's
-    /// document name and that the editor cannot name yet, each once for one document.
+    /// document name and that the editor cannot name yet, and for the accounts of the imported
+    /// authors that no account links yet, each once for one document.
     fn ask_collaborators(&mut self, cx: &App) {
         let view = self.view.read(cx);
         if !view.doc().in_room() {
             return;
         }
         let items = view.review_items();
+        let roster = view.roster();
         let needed: Vec<String> = items
             .signed
             .accounts()
             .into_iter()
-            .filter(|id| view.roster().person(id).is_none() && !self.asked_people.contains(*id))
+            .filter(|id| roster.person(id).is_none() && !self.asked_people.contains(*id))
             .map(str::to_owned)
             .collect();
-        if !needed.is_empty() {
-            self.host.collaborators_needed(&needed);
+        let mut authors: Vec<String> = Vec::new();
+        for name in items.imported_authors() {
+            let hints = items.author_hints(name);
+            if roster.imported(&hints).is_some() {
+                continue;
+            }
+            for hint in hints {
+                if !self.asked_authors.contains(hint) && !authors.iter().any(|held| held == hint) {
+                    authors.push(hint.to_owned());
+                }
+            }
+        }
+        if !needed.is_empty() || !authors.is_empty() {
+            self.host.collaborators_needed(&needed, &authors);
             self.asked_people.extend(needed);
+            self.asked_authors.extend(authors);
         }
     }
 
@@ -886,8 +908,10 @@ impl<H: AppHost> HostedView<H> {
         }
         let items = view.review_items();
         let own = items.signed.own.as_ref().and_then(account_of);
-        let imported = (items.file_authors.iter())
-            .filter_map(|name| Some(view.roster().imported(name)?.user_id.as_str()));
+        let imported = (items.file_authors.iter()).filter_map(|name| {
+            let hints = items.author_hints(name);
+            Some(view.roster().imported(&hints)?.user_id.as_str())
+        });
         let wanted = items
             .signed
             .accounts()

@@ -572,13 +572,19 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     editor.setHostState({ userId: "u1", onCollaboratorsNeeded: (ids) => needed.push(ids) });
     assert.deepEqual(fake.calls.at(-1), ["set_host_state", { userId: "u1" }]);
     fake.state.host.onCollaboratorsNeeded({ userIds: ["u2", "u3"] });
+    fake.state.host.onCollaboratorsNeeded({ userIds: [], authors: ["Author C", "S::c@example.com::7c"] });
     fake.state.host.onCollaboratorsNeeded({ userIds: [4] });
+    fake.state.host.onCollaboratorsNeeded({ userIds: [], authors: "Author C" });
     fake.state.host.onCollaboratorsNeeded("nothing");
-    assert.deepEqual(needed, [{ userIds: ["u2", "u3"] }]);
+    assert.deepEqual(needed, [
+      { userIds: ["u2", "u3"] },
+      { userIds: [], authors: ["Author C", "S::c@example.com::7c"] },
+    ]);
     const person = { userId: "u2", displayName: "Person B", isAgent: false };
     const photo = { ...person, userId: "u3", avatarUrl: "https://example.com/b.png", email: "b@example.com", importedAuthors: ["B. Author"] };
-    await editor.setCollaborators([{ ...person, unknown: true }, photo]);
-    assert.deepEqual(fake.calls.at(-1), ["set_collaborators", [person, photo]]);
+    const linked = { ...person, userId: "u4", importedAuthors: ["S::c@example.com::7c"] };
+    await editor.setCollaborators([{ ...person, unknown: true }, photo, linked]);
+    assert.deepEqual(fake.calls.at(-1), ["set_collaborators", [person, photo, linked]]);
     editor.setHostState({ userId: null });
     assert.deepEqual(fake.calls.at(-1), ["set_host_state", { userId: null }]);
   });

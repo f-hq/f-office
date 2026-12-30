@@ -74,7 +74,7 @@ use crate::contract::{
 };
 use crate::photos::Photos;
 use crate::presence::{Avatar, ReplyingPerson};
-use crate::roster::{Roster, Signatures};
+use crate::roster::{Roster, Signatures, account_of};
 use crate::theme::{self, ChromeTheme};
 use command::Command;
 use command_table::{
@@ -520,6 +520,9 @@ pub struct ReviewItems {
     pub colors: Vec<(String, u32)>,
     /// The authors whom the file held when it opened.
     pub file_authors: BTreeSet<String>,
+    /// The ID of the account that Word recorded for each author of the opened file that has
+    /// one, by the author's name (the people part's `w15:presenceInfo/@w15:userId`).
+    pub word_accounts: BTreeMap<String, String>,
     /// Who made the changes and the comments, as the live room's shared document holds them.
     pub signed: Signatures,
     /// The IDs of the comments whose text the open document held before and lost since.
@@ -532,6 +535,50 @@ impl ReviewItems {
     /// text looks the same in the file, so its card stays beside its place.
     pub fn text_deleted(&self, thread: &CommentThread) -> bool {
         thread.range.is_none() || self.emptied.contains(&thread.comment.id)
+    }
+
+    /// What names the author `name` of the opened file to the app: the name, and the ID of the
+    /// account that Word recorded for the author, when it recorded one.
+    #[must_use]
+    pub fn author_hints<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
+        let mut hints = vec![name];
+        hints.extend(self.word_accounts.get(name).map(String::as_str));
+        hints
+    }
+
+    /// The names of the authors of the opened file that wrote a change or a comment that no
+    /// account that the room checked signs (**Imported author**), each once, those of the
+    /// changes first.
+    #[must_use]
+    pub fn imported_authors(&self) -> Vec<&str> {
+        let changes = self
+            .changes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, change)| {
+                let signed = self.signed.changes.get(index).and_then(Option::as_ref);
+                signed
+                    .and_then(account_of)
+                    .is_none()
+                    .then_some(change.author.as_str())
+            });
+        let comments = self
+            .threads
+            .iter()
+            .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies))
+            .filter(|comment| {
+                self.signed
+                    .comments
+                    .get(&comment.id)
+                    .and_then(account_of)
+                    .is_none()
+            })
+            .map(|comment| comment.author.as_str());
+        let mut seen = BTreeSet::new();
+        changes
+            .chain(comments)
+            .filter(|name| self.file_authors.contains(*name) && seen.insert(*name))
+            .collect()
     }
 
     /// Whether the document has neither a comment nor a tracked change.

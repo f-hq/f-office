@@ -582,6 +582,7 @@ impl EditorView {
                 .map(|(name, [red, green, blue])| (name, u32::from_be_bytes([0, red, green, blue])))
                 .collect(),
             file_authors: self.doc.file_authors().clone(),
+            word_accounts: self.doc.word_accounts().clone(),
             emptied,
             ..ReviewItems::new(source, (threads, changes), signed)
         });

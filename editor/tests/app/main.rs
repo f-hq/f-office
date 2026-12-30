@@ -120,6 +120,8 @@ struct SheetHost {
     chrome: ChromeConfig,
     /// The accounts that the editor asked to name.
     asked: Vec<String>,
+    /// The hints of the imported authors that the editor asked to link to accounts.
+    asked_authors: Vec<String>,
     /// The addresses of the photos that the editor asked for.
     photos: Vec<String>,
 }
@@ -165,8 +167,9 @@ impl AppHost for SheetHost {
         Some(PERSON_ID.to_owned())
     }
 
-    fn collaborators_needed(&mut self, user_ids: &[String]) {
+    fn collaborators_needed(&mut self, user_ids: &[String], authors: &[String]) {
         self.asked.extend_from_slice(user_ids);
+        self.asked_authors.extend_from_slice(authors);
     }
 
     /// The photo of the colleague; the address of the person's gives none.
@@ -487,6 +490,14 @@ fn states() -> Vec<AppState> {
             act: review_of_three,
         },
         AppState {
+            name: "review-linked-writer",
+            shows: "A room whose page links the file's writer to an account: its name, still from Word",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: review_of_a_linked_writer,
+        },
+        AppState {
             name: "review-room",
             shows: "A room: a colleague by the name of the account, a guest with the person's name",
             width: 1280.0,
@@ -695,6 +706,9 @@ fn states() -> Vec<AppState> {
 /// The writer of the file that the scenes of the review open.
 const WRITER: &str = "Grace Hopper";
 
+/// The name of the account that the page links to [`WRITER`].
+const LINKED_WRITER: &str = "Grace B. Hopper";
+
 /// The agent of the room in the scenes of the review.
 const AGENT: &str = "Claude";
 
@@ -865,9 +879,14 @@ fn name_accounts(cx: &mut HeadlessAppContext, app: &OpenApp) {
         is_agent: false,
         imported_authors,
     });
+    set_collaborators(cx, app, people.to_vec());
+}
+
+/// Gives the editor the accounts `people`, as the page answers it.
+fn set_collaborators(cx: &mut HeadlessAppContext, app: &OpenApp, people: Vec<Collaborator>) {
     cx.update_window(app.handle, |_, _, cx| {
         app.hosted.update(cx, |hosted, cx| {
-            hosted.set_collaborators(people.to_vec(), cx);
+            hosted.set_collaborators(people, cx);
         });
     })
     .expect("the window is open");
@@ -876,6 +895,46 @@ fn name_accounts(cx: &mut HeadlessAppContext, app: &OpenApp) {
 /// The accounts that the editor asked its host to name so far.
 fn asked(cx: &mut HeadlessAppContext, app: &OpenApp) -> Vec<String> {
     cx.read_entity(&app.hosted, |hosted, _| hosted.host().asked.clone())
+}
+
+/// The hints of the imported authors that the editor asked its host to link so far.
+fn asked_authors(cx: &mut HeadlessAppContext, app: &OpenApp) -> Vec<String> {
+    cx.read_entity(&app.hosted, |hosted, _| hosted.host().asked_authors.clone())
+}
+
+/// Opens the room of [`review_of_three`], whose page then links the file's writer to an account
+/// of its own by the writer's name: the writer's cards show the account's name and stay imported.
+fn review_of_a_linked_writer(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    review_of_three(cx, app);
+    assert_eq!(
+        asked_authors(cx, app),
+        [WRITER],
+        "the page links the file's writer"
+    );
+    let mut grace = Collaborator {
+        user_id: "user-grace".to_owned(),
+        display_name: LINKED_WRITER.to_owned(),
+        avatar_url: None,
+        email: Some("grace@example.com".to_owned()),
+        is_agent: false,
+        imported_authors: vec![WRITER.to_owned()],
+    };
+    let mut people = vec![grace.clone()];
+    people.extend([(PERSON_ID, PERSON), COLLEAGUE].map(|(id, name)| {
+        grace.user_id = id.to_owned();
+        grace.display_name = name.to_owned();
+        grace.email = None;
+        grace.imported_authors = Vec::new();
+        grace.clone()
+    }));
+    set_collaborators(cx, app, people);
+    let review = state(cx, app).review;
+    assert!(
+        review.imported_authors().contains(&WRITER),
+        "the writer stays imported"
+    );
+    assert_eq!(asked_authors(cx, app), [WRITER], "each once");
+    "the file's writer shows the name of the linked account and stays imported from Word".to_owned()
 }
 
 /// Opens the file of [`reviewed_docx`] in a live room with an agent of the person, and lets the
@@ -1145,6 +1204,7 @@ fn open_app(
             let host = SheetHost {
                 chrome,
                 asked: Vec::new(),
+                asked_authors: Vec::new(),
                 photos: Vec::new(),
             };
             let hosted = hosted_view(doc, viewport, host, families, window, cx);

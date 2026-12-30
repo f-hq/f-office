@@ -268,14 +268,22 @@ export function followOf(value: unknown): { readonly actorId: string | null } | 
   return undefined;
 }
 
-/** The account IDs of the editor's `onCollaboratorsNeeded` message, or null for a message that
- * does not read. */
-export function neededOf(value: unknown): { readonly userIds: readonly string[] } | null {
+/** Whether `value` is a list of strings. */
+function isTexts(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** The account IDs and the hints of imported authors of the editor's `onCollaboratorsNeeded`
+ * message, or null for a message that does not read. */
+export function neededOf(
+  value: unknown,
+): { readonly userIds: readonly string[]; readonly authors?: readonly string[] } | null {
   if (typeof value !== "object" || value === null) return null;
   const userIds: unknown = Reflect.get(value, "userIds");
-  return Array.isArray(userIds) && userIds.every((id) => typeof id === "string")
-    ? { userIds }
-    : null;
+  const authors: unknown = Reflect.get(value, "authors");
+  if (!isTexts(userIds)) return null;
+  if (authors === undefined) return { userIds };
+  return isTexts(authors) ? { userIds, authors } : null;
 }
 
 /** The account `person` by the editor's names, with only the fields that it holds. */

@@ -55,7 +55,7 @@ use crate::contract::{
 use crate::dates::utc_now_text;
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::presence::{ActorKind, Avatar};
-use crate::roster::account_of;
+use crate::roster::{Collaborator, account_of};
 use crate::theme::{self, ChromeTheme};
 use crate::view::same_place;
 
@@ -1398,20 +1398,26 @@ impl<'a> Colors<'a> {
     fn photo(&self, writer: Writer<'_>) -> Option<&'a Arc<RenderImage>> {
         let account = match self.origin(writer) {
             Origin::Agent => None,
-            Origin::Imported => self
-                .state
-                .roster
-                .imported(writer.name)?
-                .user_id
-                .as_str()
-                .into(),
+            Origin::Imported => Some(self.linked(writer)?.user_id.as_str()),
             Origin::Verified | Origin::Unknown => writer.account(),
         };
         self.state.photos.get(account?)
     }
 
-    /// The name that a card shows for `writer`: the account's name now, and for an agent, a
-    /// guest and an account that the editor cannot name the name in the document.
+    /// The account that the page matched with `writer`, an imported author, by the author's name
+    /// or the ID of the account that Word recorded for the author. The match is the page's best
+    /// guess, so that the writer stays imported.
+    fn linked(&self, writer: Writer<'_>) -> Option<&'a Collaborator> {
+        if self.origin(writer) != Origin::Imported {
+            return None;
+        }
+        let hints = self.state.review.author_hints(writer.name);
+        self.state.roster.imported(&hints)
+    }
+
+    /// The name that a card shows for `writer`: the account's name now, the name of the account
+    /// that the page matched with an imported author, and for an agent, a guest and an account
+    /// that the editor cannot name the name in the document.
     fn shown_name<'b>(&self, writer: Writer<'b>) -> &'b str
     where
         'a: 'b,
@@ -1420,7 +1426,22 @@ impl<'a> Colors<'a> {
             .account()
             .filter(|_| !writer.is_agent())
             .and_then(|account| self.account_name(account))
+            .or_else(|| {
+                let linked = self.linked(writer)?;
+                Some(linked.display_name.as_str()).filter(|name| !name.is_empty())
+            })
             .unwrap_or(writer.name)
+    }
+
+    /// The email address that the name of `writer` shows on hover: that of the writer's account
+    /// or of the account that the app linked to an imported author, when the app gave one.
+    fn email(&self, writer: Writer<'_>) -> Option<&'a str> {
+        let person = match writer.account() {
+            Some(_) if writer.is_agent() => None,
+            Some(account) => self.state.roster.person(account),
+            None => self.linked(writer),
+        };
+        person?.email.as_deref()
     }
 }
 
@@ -1459,9 +1480,7 @@ fn author_row(
     } else {
         AVATAR / 2.0
     };
-    let email = (writer.account().filter(|_| !writer.is_agent()))
-        .and_then(|account| colors.state.roster.person(account)?.email.clone())
-        .map(SharedString::from);
+    let email = colors.email(writer).map(SharedString::from);
     let via = (writer.account().filter(|_| writer.is_agent()))
         .and_then(|account| colors.account_name(account))
         .map(|person| {
@@ -1731,6 +1750,41 @@ mod tests {
         assert_eq!(of("Ada", &claimed), (Origin::Imported, "Ada".to_owned()));
         assert_eq!(of("Me", &guest), (Origin::Unknown, "Me".to_owned()));
         assert_eq!(of("Bo", &guest), (Origin::Unknown, "Bo".to_owned()));
+    }
+
+    #[test]
+    fn an_imported_author_that_the_app_links_shows_the_accounts_name_and_stays_imported() {
+        let mut state = test_chrome_state("Plan", None);
+        let mut grace = account("grace", "Grace B. Hopper");
+        grace.email = Some("grace@example.com".to_owned());
+        grace.imported_authors = vec!["S::grace@example.com::7c".to_owned()];
+        let mut ada = account("ada", "Ada L.");
+        ada.imported_authors = vec!["Ada".to_owned()];
+        state.roster = Rc::new(Roster::of(vec![grace, ada]));
+        let review = Rc::make_mut(&mut state.review);
+        review.file_authors = ["Grace", "Ada", "Cy"].map(str::to_owned).into();
+        review.word_accounts = [("Grace".to_owned(), "S::grace@example.com::7c".to_owned())].into();
+        review.author = Some("Me".to_owned());
+        review.signed.own = Some(Attribution::user("me"));
+        let colors = colors(&state);
+        let guest = Attribution::unverified();
+        let of = |name| {
+            let writer = Writer {
+                name,
+                signed: Some(&guest),
+            };
+            let shown = colors.shown_name(writer).to_owned();
+            (colors.origin(writer), shown, colors.email(writer))
+        };
+        let email = Some("grace@example.com");
+        assert_eq!(
+            of("Grace"),
+            (Origin::Imported, "Grace B. Hopper".to_owned(), email)
+        );
+        assert_eq!(of("Ada"), (Origin::Imported, "Ada L.".to_owned(), None));
+        assert_eq!(of("Cy"), (Origin::Imported, "Cy".to_owned(), None));
+        // A guest whose name no author of the file had links to no account.
+        assert_eq!(of("Bo"), (Origin::Unknown, "Bo".to_owned(), None));
     }
 
     #[test]

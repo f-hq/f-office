@@ -852,9 +852,13 @@ impl AppHost for WebHost {
         }
     }
 
-    fn collaborators_needed(&mut self, user_ids: &[String]) {
+    fn collaborators_needed(&mut self, user_ids: &[String], authors: &[String]) {
         if let Some(callback) = &self.callbacks.collaborators_needed
-            && let Err(error) = call(callback, "onCollaboratorsNeeded", &needed_object(user_ids))
+            && let Err(error) = call(
+                callback,
+                "onCollaboratorsNeeded",
+                &needed_object(user_ids, authors),
+            )
         {
             log_error(&error);
         }

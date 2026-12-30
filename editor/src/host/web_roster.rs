@@ -1,9 +1,11 @@
 //! The live room's accounts in a web page. The editor asks the page for the accounts that its
-//! document names ([`needed_object`]) through `onCollaboratorsNeeded`, and the page names them as
-//! a list of plain objects ([`collaborators_of`]).
+//! document names and for those of its imported authors ([`needed_object`]) through
+//! `onCollaboratorsNeeded`, and the page names them as a list of plain objects
+//! ([`collaborators_of`]).
 //!
 //! Each account is an object with `userId`, `displayName` and `isAgent`, and it may hold
-//! `avatarUrl`, `email` and `importedAuthors`, the names of the file's authors who are the person.
+//! `avatarUrl`, `email` and `importedAuthors`, the hints of the file's authors who are the
+//! person: their names, or the IDs of the Word accounts that the file records for them.
 
 use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -57,11 +59,16 @@ fn names_of(value: &JsValue) -> Result<Vec<String>, String> {
         .ok_or_else(|| "importedAuthors is not a list of texts".to_owned())
 }
 
-/// The object of `onCollaboratorsNeeded`: `{ userIds }`.
+/// The object of `onCollaboratorsNeeded`: `{ userIds }`, with `authors`, the hints of the
+/// imported authors, when the editor asks for any.
 #[must_use]
-pub fn needed_object(user_ids: &[String]) -> Object {
+pub fn needed_object(user_ids: &[String], authors: &[String]) -> Object {
     let object = Object::new();
-    let ids: Array = user_ids.iter().map(|id| JsValue::from_str(id)).collect();
-    set(&object, "userIds", &ids);
+    let list =
+        |texts: &[String]| -> Array { texts.iter().map(|text| JsValue::from_str(text)).collect() };
+    set(&object, "userIds", &list(user_ids));
+    if !authors.is_empty() {
+        set(&object, "authors", &list(authors));
+    }
     object
 }

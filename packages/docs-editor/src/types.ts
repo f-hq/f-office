@@ -239,8 +239,10 @@ export interface DocsEditorCollaborator {
   readonly email?: string;
   /** Whether it is an agent's account. */
   readonly isAgent: boolean;
-  /** The names of the Word file's authors who are this person. Their cards show the person's photo
-   * and still say "Imported from Word", because anybody can write a name into a file. */
+  /** The hints of the Word file's authors who are this person, each one of the `authors` of
+   * `onCollaboratorsNeeded`: an author's name, or the ID of the Word account that the file records
+   * for the author. Their cards show the person's photo and name and still say "Imported from
+   * Word", because anybody can write a name or an ID into a file. */
   readonly importedAuthors?: readonly string[];
 }
 
@@ -281,9 +283,17 @@ export interface DocsEditorCallbacks {
    * that `takeCollabUpdate` gives; an editor whose document is in no room never calls it. */
   readonly onCollabChange?: () => void;
   /** Gets the IDs of the accounts that the tracked changes and the comments of the live room's
-   * document name and that the editor cannot name yet, each once for one document;
-   * `setCollaborators` answers. */
-  readonly onCollaboratorsNeeded?: (needed: { readonly userIds: readonly string[] }) => void;
+   * document name and that the editor cannot name yet, and in `authors` the hints of the
+   * authors of the opened Word file whose changes and comments no account signs and that no
+   * account links yet: each author's name in the file, and the ID of the account that Word
+   * recorded for the author (`w15:presenceInfo/@w15:userId`, such as an email address or
+   * `S::<email>::<id>`). Each comes once for one document; `setCollaborators` answers, with
+   * `importedAuthors` on the accounts that the page links to the hints. The editor never writes
+   * the hints into a file that it saves. */
+  readonly onCollaboratorsNeeded?: (needed: {
+    readonly userIds: readonly string[];
+    readonly authors?: readonly string[];
+  }) => void;
 }
 
 /** The host state that the page may change while the editor runs. */
@@ -415,7 +425,9 @@ export interface DocsEditor {
    * out. */
   setRemotePresences(presences: readonly DocsEditorPresence[]): Promise<void>;
   /** Names the accounts of the live room in place of the list before, as the answer to
-   * `onCollaboratorsNeeded`: the review cards show their names, and mark them as verified. */
+   * `onCollaboratorsNeeded`: the review cards show their names, and mark them as verified, and
+   * the cards of an imported author that an account's `importedAuthors` names show the
+   * account's name and stay "Imported from Word". */
   setCollaborators(people: readonly DocsEditorCollaborator[]): Promise<void>;
   /** What the reader's session shares now, as `onPresenceChange` gives it. */
   getLocalPresence(): Promise<DocsEditorLocalPresence>;

@@ -20,8 +20,11 @@ pub struct Collaborator {
     pub email: Option<String>,
     /// Whether it is an agent's account.
     pub is_agent: bool,
-    /// The names of the file's authors who are this person, as the page matched them. Anybody can
-    /// write a name into a file, so a match gives a card the person's photo and no other mark.
+    /// The hints of the file's authors who are this person, as the page matched them
+    /// (`importedAuthors`): each the name of an author or the ID of the Word account that the
+    /// file records for one, which the editor asked about. Anybody can write a name or an ID into
+    /// a file, so a match gives a card the person's photo and name and keeps it **Imported from
+    /// Word**.
     pub imported_authors: Vec<String>,
 }
 
@@ -47,11 +50,14 @@ impl Roster {
         self.0.get(user_id)
     }
 
-    /// The account of the file's author `name`: none for a name that the page matched with no
+    /// The account of the file's author of the hints `hints`, its name and the ID of the Word
+    /// account that the file records for it: none for hints that the page matched with no
     /// account or with several.
     #[must_use]
-    pub fn imported(&self, name: &str) -> Option<&Collaborator> {
-        let is = |person: &&Collaborator| person.imported_authors.iter().any(|known| known == name);
+    pub fn imported(&self, hints: &[&str]) -> Option<&Collaborator> {
+        let is = |person: &&Collaborator| {
+            (person.imported_authors.iter()).any(|known| hints.contains(&known.as_str()))
+        };
         let mut people = self.0.values().filter(is);
         people.next().filter(|_| people.next().is_none())
     }
@@ -108,12 +114,16 @@ mod tests {
         };
         let roster = Roster::of(vec![
             person("ada", &["A. Lovelace", "Author"]),
-            person("bo", &["Author"]),
+            person("bo", &["Author", "S::bo@example.com::1f"]),
         ]);
-        let account = |name| roster.imported(name).map(|person| person.user_id.as_str());
-        assert_eq!(account("A. Lovelace"), Some("ada"));
-        assert_eq!(account("Author"), None, "two people");
-        assert_eq!(account("ada"), None);
+        let account = |hints: &[&str]| roster.imported(hints).map(|person| person.user_id.as_str());
+        assert_eq!(account(&["A. Lovelace"]), Some("ada"));
+        assert_eq!(account(&["Author"]), None, "two people");
+        assert_eq!(account(&["ada"]), None);
+        assert_eq!(account(&[]), None);
+        // The ID that the file records for an author links them under any name.
+        assert_eq!(account(&["Bo Word", "S::bo@example.com::1f"]), Some("bo"));
+        assert_eq!(account(&["A. Lovelace", "S::bo@example.com::1f"]), None, "two people");
     }
 
     #[test]
