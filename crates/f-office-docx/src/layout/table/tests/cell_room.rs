@@ -60,7 +60,11 @@ fn cell_room_cuts_half_the_side_lines_down_to_a_whole_twip() {
     for (grid, lines) in [(707, 1), (706, 2)] {
         let body = table(props, &[grid], &[("", &[&p("nnn nnn")])]);
         for mode in [14, 15] {
-            assert_eq!(n_lines(&body, mode, target, 6), lines, "grid {grid}, mode {mode}");
+            assert_eq!(
+                n_lines(&body, mode, target, 6),
+                lines,
+                "grid {grid}, mode {mode}"
+            );
         }
     }
 }
