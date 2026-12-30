@@ -175,8 +175,9 @@ impl Device {
         let h_parts = self.twip_parts(twips)?;
         let (part, whole) = crate::params::EXACT_BASELINE;
         let parts = (h_parts * (whole - part)).div_euclid(whole);
-        let shared =
-            crate::params::HEIGHT_PARTS_PER_POINT.trailing_zeros().min(Length::UNITS_PER_POINT.trailing_zeros());
+        let shared = crate::params::HEIGHT_PARTS_PER_POINT
+            .trailing_zeros()
+            .min(Length::UNITS_PER_POINT.trailing_zeros());
         let rest_parts = crate::params::HEIGHT_PARTS_PER_POINT >> shared;
         let rest_per_part = Length::UNITS_PER_POINT >> shared;
         Some(parts * rest_per_part - below.units() * rest_parts)
