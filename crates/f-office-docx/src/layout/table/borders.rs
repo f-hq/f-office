@@ -2945,6 +2945,38 @@ impl Layout<'_> {
         }
     }
 
+    /// The junction squares of a row's lines `horizontal` across and `vertical` down, the joints
+    /// of its sides of more than one line, and whether the squares go to the lines that own
+    /// their joints ([`junctions`]). Where each line of a joint draws what the joint inks of it
+    /// as one piece (`CompoundJointPieces::Lines`), the joints' pieces take the place of their
+    /// crossings' squares, with heads down to the foot that `heads` holds.
+    fn row_squares(
+        &self,
+        (horizontal, vertical): (&[DrawnLine], &[DrawnLine]),
+        above: &[Point],
+        heads: Option<(Length, Length)>,
+    ) -> (Vec<Junction>, Vec<joints::Joint>, bool) {
+        let owned = decisions::owned_junction_squares(&self.context.quirks);
+        let compound_corners = decisions::joined_dashed_table_joints(&self.context.quirks);
+        let joint_lines = decisions::compound_joint_lines(&self.context.quirks);
+        let heads = heads.filter(|_| owned);
+        let squares = junctions(
+            horizontal,
+            vertical,
+            above,
+            (owned, compound_corners, joint_lines),
+            Some(&self.device),
+            heads,
+        );
+        let joints = self.nested_joints(horizontal, vertical, above);
+        let squares = if joint_lines {
+            joints::with_line_pieces(squares, &joints, heads.map(|(_, foot)| foot))
+        } else {
+            squares
+        };
+        (squares, joints, owned)
+    }
+
     /// Splits the lines from item `from` on at their junctions, as
     /// Paints one kept cut segment `piece` of `line` in `direction`, either as a tiled piece
     /// border strip or as a solid/dashed rectangle; returns `true` when the dashed-items limit
@@ -3019,17 +3051,7 @@ impl Layout<'_> {
             .map_or_else(Vec::new, |()| cell_cuts(&horizontal, &vertical, lead));
         let horizontal = joined(horizontal);
         let drawn = drawn_once(&vertical);
-        let owned = decisions::owned_junction_squares(&self.context.quirks);
-        let compound_corners = decisions::joined_dashed_table_joints(&self.context.quirks);
-        let squares = junctions(
-            &horizontal,
-            &drawn,
-            above,
-            (owned, compound_corners),
-            Some(&self.device),
-            heads.filter(|_| owned),
-        );
-        let joints = self.nested_joints(&horizontal, &drawn, above);
+        let (squares, joints, owned) = self.row_squares((&horizontal, &drawn), above, heads);
         let order = SquareOrder::of(&squares);
         let rooms: Vec<Junction> = cell_cuts.iter().map(|cell_cut| cell_cut.room).collect();
         let dashed_order = SquareOrder::of(&[squares.as_slice(), &rooms].concat());
@@ -3921,12 +3943,13 @@ fn row_top_band_stub(
 /// where a side of more than one line ends are merged into its dashes
 /// ([`merged_compound_corner`]). Where `heads` holds the row's top and the foot of the heads of
 /// its lines down, each single solid line down starts with its head ([`line_head`],
-/// [`push_line_head_caps`]).
+/// [`push_line_head_caps`]), and where `joint_lines` (`CompoundJointPieces::Lines`) each solid
+/// line down of a side of more than one line that no line across meets at the row's top too.
 fn junctions(
     horizontal: &[DrawnLine],
     vertical: &[DrawnLine],
     above: &[Point],
-    (owned, compound_corners): (bool, bool),
+    (owned, compound_corners, joint_lines): (bool, bool, bool),
     device: Option<&Device>,
     heads: Option<(Length, Length)>,
 ) -> Vec<Junction> {
@@ -4013,7 +4036,7 @@ fn junctions(
         push_vmerge_row_band_caps(horizontal, vertical, above, device, &mut squares);
     }
     if let Some(heads) = heads {
-        push_line_head_caps(vertical, heads, &mut squares);
+        push_line_head_caps(vertical, heads, joint_lines, &mut squares);
     }
     squares
 }
@@ -4021,9 +4044,14 @@ fn junctions(
 /// Whether `line` is a single solid line with no shadow, space or art, whose head starts its row
 /// where the target draws one ([`line_head`]).
 fn plain_solid(line: &DrawnLine) -> bool {
+    solid_lines(line, 1)
+}
+
+/// Whether `line` is a solid line with no shadow, space or art of a side of at most `most` lines.
+fn solid_lines(line: &DrawnLine, most: usize) -> bool {
     line.dash.is_none()
         && line.side.is_some_and(|(_, border)| {
-            border.lines().len() == 1 && !has_shadow_or_space(border) && border.piece.is_none()
+            border.lines().len() <= most && !has_shadow_or_space(border) && border.piece.is_none()
         })
 }
 
@@ -4081,13 +4109,17 @@ fn line_head(
 /// On `RowLineHeads::ContentTop`, the head of each single solid line down of `vertical` that
 /// starts at the row's top and that no line across meets there, as beside a cell that goes on
 /// with a vertical merge or in a row with no line at its top: from the row's top down to the
-/// foot where its content starts, the two that `heads` holds ([`line_head`]).
+/// foot where its content starts, the two that `heads` holds ([`line_head`]). Where
+/// `joint_lines` (`CompoundJointPieces::Lines`), each solid line of a side of two lines down
+/// starts so too.
 fn push_line_head_caps(
     vertical: &[DrawnLine],
     (top, foot): (Length, Length),
+    joint_lines: bool,
     squares: &mut Vec<Junction>,
 ) {
-    for down in vertical.iter().filter(|down| plain_solid(down)) {
+    let most = if joint_lines { 2 } else { 1 };
+    for down in vertical.iter().filter(|down| solid_lines(down, most)) {
         let v = down.edges;
         let met = squares.iter().any(|sq| {
             sq.edges.left < v.right

@@ -22,15 +22,34 @@ struct Arms {
     down: [bool; 2],
 }
 
+/// A rectangle that a joint inks, in its line's color: a piece of a line down where `down`, else
+/// of a line across.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ink {
+    edges: Edges<Length>,
+    color: Rgb,
+    down: bool,
+}
+
 /// A joint of a horizontal and a vertical side of a row's lines, one of them of more than one
 /// line: the numbers of the two sides, the joint's box from the first line to the last of each
-/// side, and the rectangles of the box that the joint inks, each in its line's color, the
-/// horizontal side's first.
+/// side, the rectangles of the box that the joint inks, each in its line's color, the
+/// horizontal side's first, and the pieces in which its lines draw it where each line draws
+/// what the joint inks of it as one piece. `starting` holds the lines down that start their row
+/// in the joint and run on below it, `runs_to_head` whether their pieces of the joint run on to
+/// their heads, `across_first` whether the lines across draw their pieces of the joint with
+/// their own first pieces, and `crossings` whether the joint keeps a square at each crossing of
+/// two of its lines, where a side is dashed or has more than two lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Joint {
     sides: (usize, usize),
     edges: Edges<Length>,
-    inked: Vec<(Edges<Length>, Rgb)>,
+    inked: Vec<Ink>,
+    pieces: Vec<Ink>,
+    starting: Vec<Band>,
+    runs_to_head: bool,
+    across_first: bool,
+    crossings: bool,
 }
 
 impl Joint {
@@ -43,9 +62,141 @@ impl Joint {
     fn ink(&self, b: Edges<Length>) -> Option<Rgb> {
         self.inked
             .iter()
-            .find(|(cover, _)| contains(*cover, b))
-            .map(|&(_, color)| color)
+            .find(|ink| contains(ink.edges, b))
+            .map(|ink| ink.color)
     }
+
+    /// Whether the junction square `square` is one of a crossing of the joint's two sides in its
+    /// box.
+    fn crosses_at(&self, square: &Junction) -> bool {
+        square.sides == (Some(self.sides.0), Some(self.sides.1)) && self.holds(square.edges)
+    }
+
+    /// The pieces in which the joint's lines draw it where each draws what the joint inks of it
+    /// as one piece, as junction squares drawn once in their lines' colors; where
+    /// `across_first`, the pieces of the lines across are drawn by those lines' first pieces,
+    /// which run on through them. Each line down that starts its row in the joint runs on down
+    /// to `foot`, where the row's content starts, where that lies below the joint: where
+    /// `runs_to_head`, its piece where it reaches the joint's foot, else a head from the joint's
+    /// foot. The pieces of the lines down come first at their places.
+    fn line_pieces(&self, foot: Option<Length>) -> Vec<Junction> {
+        let foot = foot.filter(|&foot| foot > self.edges.bottom);
+        let mut out: Vec<Junction> = self
+            .pieces
+            .iter()
+            .map(|piece| self.square_of(piece, foot))
+            .collect();
+        // What the joint inks beyond its pieces still cuts the lines down, undrawn.
+        out.extend(self.undrawn_inks());
+        if let Some(foot) = foot {
+            let heads = self.heads(&out, foot);
+            out.extend(heads);
+        }
+        out
+    }
+
+    /// The square of the joint's piece `piece`: where `runs_to_head`, the piece of a line down
+    /// that starts its row in the joint runs on from the joint's foot down to `foot`, and where
+    /// `across_first`, a piece of a line across is not drawn.
+    fn square_of(&self, piece: &Ink, foot: Option<Length>) -> Junction {
+        let mut edges = piece.edges;
+        if let Some(foot) = foot
+            && self.runs_to_head
+            && piece.down
+            && edges.bottom == self.edges.bottom
+            && self.starts(edges)
+        {
+            edges.bottom = foot;
+        }
+        let mut square = piece_square(edges, piece.color, piece.down);
+        if self.across_first && !piece.down {
+            square.count = 0;
+        }
+        square
+    }
+
+    /// Whether the line down at the left and right edges of `edges` starts its row in the joint.
+    fn starts(&self, edges: Edges<Length>) -> bool {
+        self.starting
+            .iter()
+            .any(|&((left, right), _)| (left, right) == (edges.left, edges.right))
+    }
+
+    /// The squares, not drawn, of what the joint inks beyond its pieces.
+    fn undrawn_inks(&self) -> impl Iterator<Item = Junction> + '_ {
+        self.inked
+            .iter()
+            .filter(|ink| {
+                !self
+                    .pieces
+                    .iter()
+                    .any(|piece| contains(piece.edges, ink.edges))
+            })
+            .map(|ink| Junction {
+                count: 0,
+                ..piece_square(ink.edges, ink.color, ink.down)
+            })
+    }
+
+    /// The heads, from the joint's foot down to `foot`, of the lines down that start their row
+    /// in the joint and that no head of `squares` already runs on to `foot`.
+    fn heads(&self, squares: &[Junction], foot: Length) -> Vec<Junction> {
+        let reached = |(left, right): (Length, Length)| {
+            squares.iter().any(|square| {
+                square.head
+                    && (square.edges.left, square.edges.right) == (left, right)
+                    && square.edges.bottom == foot
+            })
+        };
+        self.starting
+            .iter()
+            .filter(|&&(band, _)| !reached(band))
+            .map(|&((left, right), color)| {
+                let head = Edges {
+                    left,
+                    top: self.edges.bottom,
+                    right,
+                    bottom: foot,
+                };
+                piece_square(head, color, true)
+            })
+            .collect()
+    }
+}
+
+/// A piece of a joint's line as a junction square drawn once in `color`, which belongs to no
+/// side's joint; a piece of a line down (`down`) is drawn before the other squares at its place,
+/// as a line's head is.
+fn piece_square(edges: Edges<Length>, color: Rgb, down: bool) -> Junction {
+    Junction {
+        edges,
+        color,
+        count: 1,
+        sides: (None, None),
+        piece: None,
+        dash: None,
+        head: down,
+    }
+}
+
+/// The junction squares `squares` of a row where each line of a joint of `joints` whose sides
+/// are solid and have at most two lines draws what the joint inks of it as one piece
+/// (`CompoundJointPieces::Lines`): the
+/// squares of the crossings of the joint's two sides in its box give way to the joint's pieces,
+/// with the heads of its lines down to `foot`, where the row's content starts
+/// ([`Joint::line_pieces`]).
+pub(super) fn with_line_pieces(
+    squares: Vec<Junction>,
+    joints: &[Joint],
+    foot: Option<Length>,
+) -> Vec<Junction> {
+    let drawn: Vec<&Joint> = joints.iter().filter(|joint| !joint.crossings).collect();
+    let mut out: Vec<Junction> = squares
+        .into_iter()
+        .filter(|square| !drawn.iter().any(|joint| joint.crosses_at(square)))
+        .collect();
+    out.extend(drawn.iter().flat_map(|joint| joint.line_pieces(foot)));
+    out
 }
 
 /// Whether `outer` holds all of `inner`.
@@ -115,55 +266,133 @@ fn dashed(side: &Side<'_>) -> bool {
 /// box's size along them, or, up, where a line runs on from the row above (`above`).
 fn joint(across: &Side<'_>, down: &Side<'_>, above: &[Point], with_dashes: bool) -> Option<Joint> {
     let dashes = (dashed(across), dashed(down));
-    if across.lines.len() < 2 && down.lines.len() < 2
-        || across.border.touches()
-        || down.border.touches()
-        || !with_dashes && dashes != (false, false)
-    {
+    if !can_join((across, down), dashes, with_dashes) {
         return None;
     }
     let h = across.lines.first()?.edges;
     let v = down.lines.first()?.edges;
-    let even = across
-        .lines
-        .iter()
-        .all(|line| (line.edges.left, line.edges.right) == (h.left, h.right))
-        && down
-            .lines
-            .iter()
-            .all(|line| (line.edges.top, line.edges.bottom) == (v.top, v.bottom));
-    if !even {
-        return None;
-    }
-    let mut rows: Vec<Band> = across
-        .lines
-        .iter()
-        .map(|line| ((line.edges.top, line.edges.bottom), line.color))
-        .collect();
-    let mut columns: Vec<Band> = down
-        .lines
-        .iter()
-        .map(|line| ((line.edges.left, line.edges.right), line.color))
-        .collect();
-    rows.sort_unstable_by_key(|&(band, _)| band);
-    columns.sort_unstable_by_key(|&(band, _)| band);
-    let edges = Edges {
-        left: columns.first()?.0.0,
-        top: rows.first()?.0.0,
-        right: columns.last()?.0.1,
-        bottom: rows.last()?.0.1,
-    };
-    if h.left > edges.left || h.right < edges.right || v.top > edges.top || v.bottom < edges.bottom
-    {
-        return None;
-    }
-    let (wide, high) = (edges.width(), edges.height());
+    let rows = even_bands(across, false)?;
+    let columns = even_bands(down, true)?;
+    let edges = box_of(&rows, &columns)?;
     let runs_on = down.lines.iter().any(|line| {
         above.contains(&Point {
             x: line.edges.left,
             y: line.edges.top,
         })
     });
+    let arms = arms_of((h, v), edges, runs_on)?;
+    let nests = across.border.draws_like(&down.border);
+    let over_across = !nests && across_over(arms, edges, dashes);
+    let inked = if nests {
+        nested(&rows, &columns, arms, edges)
+    } else {
+        over(&rows, &columns, over_across, edges)
+    };
+    // The lines down run on through their pieces of the joint to their heads at a corner of
+    // sides that nest, and where the side down is over.
+    let corner = arms.across.contains(&false) && arms.down.contains(&false);
+    let runs_to_head = if nests { corner } else { !over_across };
+    let pieces = joint_pieces(
+        &inked,
+        (nests, over_across),
+        (arms, corner),
+        (edges, h.right),
+        rows.first()?.1,
+    );
+    let starting = if v.top >= edges.top && arms.down[1] {
+        columns
+    } else {
+        Vec::new()
+    };
+    // At the bottom-left corner, where the side across is over and starts and the side down
+    // ends, each line across draws the joint with its first piece.
+    let across_first = over_across && arms.across == [false, true] && arms.down == [true, false];
+    Some(Joint {
+        sides: (across.number, down.number),
+        edges,
+        inked,
+        pieces,
+        starting,
+        runs_to_head,
+        across_first,
+        crossings: keeps_crossings((across, down), dashes),
+    })
+}
+
+/// Whether the sides `across` and `down` can make a joint: one of them has more than one line,
+/// neither has lines that touch, and, unless `with_dashes`, neither is dashed (`dashes`).
+fn can_join(
+    (across, down): (&Side<'_>, &Side<'_>),
+    dashes: (bool, bool),
+    with_dashes: bool,
+) -> bool {
+    (across.lines.len() >= 2 || down.lines.len() >= 2)
+        && !across.border.touches()
+        && !down.border.touches()
+        && (with_dashes || dashes == (false, false))
+}
+
+/// Whether the joint of the sides `across` and `down` keeps a square at each crossing of two of
+/// its lines: where a side is dashed (`dashes`) or has more than two lines.
+fn keeps_crossings((across, down): (&Side<'_>, &Side<'_>), dashes: (bool, bool)) -> bool {
+    dashes != (false, false) || across.border.lines().len() > 2 || down.border.lines().len() > 2
+}
+
+/// The bands of the lines of `side` in order, each with its color: their tops and bottoms for a
+/// side across, their left and right edges for a side down (`down`). None where the side has no
+/// line or its lines do not all run over the same length.
+fn even_bands(side: &Side<'_>, down: bool) -> Option<Vec<Band>> {
+    let along = |e: Edges<Length>| {
+        if down {
+            (e.top, e.bottom)
+        } else {
+            (e.left, e.right)
+        }
+    };
+    let band = |e: Edges<Length>| {
+        if down {
+            (e.left, e.right)
+        } else {
+            (e.top, e.bottom)
+        }
+    };
+    let first = along(side.lines.first()?.edges);
+    if side.lines.iter().any(|line| along(line.edges) != first) {
+        return None;
+    }
+    let mut bands: Vec<Band> = side
+        .lines
+        .iter()
+        .map(|line| (band(line.edges), line.color))
+        .collect();
+    bands.sort_unstable_by_key(|&(band, _)| band);
+    Some(bands)
+}
+
+/// The box of a joint from the first to the last of its bands `rows` across and `columns` down;
+/// none without a band.
+fn box_of(rows: &[Band], columns: &[Band]) -> Option<Edges<Length>> {
+    Some(Edges {
+        left: columns.first()?.0.0,
+        top: rows.first()?.0.0,
+        right: columns.last()?.0.1,
+        bottom: rows.last()?.0.1,
+    })
+}
+
+/// The arms of the joint whose box is `edges`, of lines across that run over `h` and lines down
+/// that run over `v`, where a line down runs on from the row above where `runs_on`. None where
+/// a side does not run over the whole box or has no arm.
+fn arms_of(
+    (h, v): (Edges<Length>, Edges<Length>),
+    edges: Edges<Length>,
+    runs_on: bool,
+) -> Option<Arms> {
+    if h.left > edges.left || h.right < edges.right || v.top > edges.top || v.bottom < edges.bottom
+    {
+        return None;
+    }
+    let (wide, high) = (edges.width(), edges.height());
     let arms = Arms {
         across: [h.left < edges.left - wide, h.right > edges.right + wide],
         down: [
@@ -171,19 +400,59 @@ fn joint(across: &Side<'_>, down: &Side<'_>, above: &[Point], with_dashes: bool)
             v.bottom > edges.bottom + high,
         ],
     };
-    if arms.across == [false; 2] || arms.down == [false; 2] {
-        return None;
-    }
-    let inked = if across.border.draws_like(&down.border) {
-        nested(&rows, &columns, arms, edges)
+    (arms.across != [false; 2] && arms.down != [false; 2]).then_some(arms)
+}
+
+/// The pieces in which the lines of a joint draw what it inks (`inked`): of two sides that
+/// nest, [`nested_pieces`] in the color `across` of the side across; of two sides that differ,
+/// where the side across is over (`over_across`) and runs on through the joint, past as far
+/// from the box's left edge as it is thick (`h_right`, the right edge of its lines), each of its
+/// lines' pieces that wide; else what the joint inks.
+fn joint_pieces(
+    inked: &[Ink],
+    (nests, over_across): (bool, bool),
+    (arms, corner): (Arms, bool),
+    (edges, h_right): (Edges<Length>, Length),
+    across: Rgb,
+) -> Vec<Ink> {
+    let right = edges.left + edges.height();
+    if nests {
+        nested_pieces(inked, arms, corner, across)
+    } else if over_across && arms.across == [true; 2] && right < h_right {
+        inked
+            .iter()
+            .map(|ink| Ink {
+                edges: Edges { right, ..ink.edges },
+                ..*ink
+            })
+            .collect()
     } else {
-        over(&rows, &columns, across_over(arms, edges, dashes), edges)
-    };
-    Some(Joint {
-        sides: (across.number, down.number),
-        edges,
-        inked,
-    })
+        inked.to_vec()
+    }
+}
+
+/// The pieces in which the lines of a joint of two sides that draw the same lines draw what it
+/// inks (`inked`, from [`nested`]): at a corner, where both sides end in the joint, the piece of
+/// each line of both sides in its color; else, at a T or a cross, those of the side that runs
+/// on through the joint, the side down at a cross, in the color `across` of the side across,
+/// where a rectangle that both arms of a line ink alike, or that a line of the other side inks
+/// too, is drawn once.
+fn nested_pieces(inked: &[Ink], arms: Arms, corner: bool, across: Rgb) -> Vec<Ink> {
+    if corner {
+        return inked.to_vec();
+    }
+    let down = arms.down == [true; 2];
+    let mut out: Vec<Ink> = Vec::new();
+    for ink in inked.iter().filter(|ink| ink.down == down) {
+        let ink = Ink {
+            color: across,
+            ..*ink
+        };
+        if !out.contains(&ink) {
+            out.push(ink);
+        }
+    }
+    out
 }
 
 /// For each of `count` lines of a side, counted from its first end, the depth of the line
@@ -208,12 +477,7 @@ fn claims(count: usize, first: bool, last: bool) -> Vec<[Option<usize>; 2]> {
 /// line across runs from its arm to the far edge of the line down, and the line down from its
 /// arm to the far edge of the line across. A line that meets none in an arm runs on through the
 /// box, and a side draws nothing on the side of an arm that it lacks.
-fn nested(
-    rows: &[Band],
-    columns: &[Band],
-    arms: Arms,
-    edges: Edges<Length>,
-) -> Vec<(Edges<Length>, Rgb)> {
+fn nested(rows: &[Band], columns: &[Band], arms: Arms, edges: Edges<Length>) -> Vec<Ink> {
     let quarter = |across: usize, down: usize| {
         arms.across.get(across) == Some(&true) && arms.down.get(down) == Some(&true)
     };
@@ -259,15 +523,16 @@ fn nested(
                     .min();
                 (start.unwrap_or(edges.left), edges.right)
             };
-            inked.push((
-                Edges {
+            inked.push(Ink {
+                edges: Edges {
                     left,
                     top,
                     right,
                     bottom,
                 },
                 color,
-            ));
+                down: false,
+            });
         }
     }
     for (index, &((left, right), color)) in columns.iter().enumerate() {
@@ -292,15 +557,16 @@ fn nested(
                     .min();
                 (start.unwrap_or(edges.top), edges.bottom)
             };
-            inked.push((
-                Edges {
+            inked.push(Ink {
+                edges: Edges {
                     left,
                     top,
                     right,
                     bottom,
                 },
                 color,
-            ));
+                down: true,
+            });
         }
     }
     inked
@@ -327,37 +593,30 @@ fn across_over(arms: Arms, edges: Edges<Length>, dashes: (bool, bool)) -> bool {
 /// The inked rectangles of a joint of two sides that draw different lines, whose lines `rows`
 /// and `columns` cross in the box `edges`: the side across where `across_over`, else the side
 /// down, is over, and its lines cross the whole box.
-fn over(
-    rows: &[Band],
-    columns: &[Band],
-    across_over: bool,
-    edges: Edges<Length>,
-) -> Vec<(Edges<Length>, Rgb)> {
+fn over(rows: &[Band], columns: &[Band], across_over: bool, edges: Edges<Length>) -> Vec<Ink> {
     if across_over {
         rows.iter()
-            .map(|&((top, bottom), color)| {
-                (
-                    Edges {
-                        top,
-                        bottom,
-                        ..edges
-                    },
-                    color,
-                )
+            .map(|&((top, bottom), color)| Ink {
+                edges: Edges {
+                    top,
+                    bottom,
+                    ..edges
+                },
+                color,
+                down: false,
             })
             .collect()
     } else {
         columns
             .iter()
-            .map(|&((left, right), color)| {
-                (
-                    Edges {
-                        left,
-                        right,
-                        ..edges
-                    },
-                    color,
-                )
+            .map(|&((left, right), color)| Ink {
+                edges: Edges {
+                    left,
+                    right,
+                    ..edges
+                },
+                color,
+                down: true,
             })
             .collect()
     }

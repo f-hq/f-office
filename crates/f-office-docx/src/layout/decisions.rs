@@ -109,14 +109,14 @@ use crate::quirks::{
     CellBreak, CellClip, CellDrawingBounds, CellFillSides, CellFrames, CellLineFills,
     CellPaintOrder, CellTextRoom, CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder,
     ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows,
-    ChartSliceOutline, ChartUnitLabel, CheckBoxSide, ComputedFieldFormat, ControlObjects,
-    DashedTableJoints, EastAsianUnderline, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
-    FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop, FloatingOffsetText,
-    FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
-    FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
-    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
-    LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineDownEnds, LineFitUnit,
-    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders,
+    ChartSliceOutline, ChartUnitLabel, CheckBoxSide, CompoundJointPieces, ComputedFieldFormat,
+    ControlObjects, DashedTableJoints, EastAsianUnderline, EmfFrameSpan, ExactPageRowTop,
+    ExactRowMargin, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
+    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
+    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
+    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
+    LabelAloneRise, LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineDownEnds,
+    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders,
     MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand,
@@ -5005,6 +5005,18 @@ pub(in crate::layout) fn line_down_end<T>(
         LineDownEnds::Snapped => nearest(),
         // quirk: LineDownEnds::RowLineDot (src/quirks.rs)
         LineDownEnds::RowLineDot => row_line(),
+    }
+}
+
+/// Whether each line of a joint of a table's solid sides where one side has two lines and
+/// neither more draws what the joint inks of it as one piece, with the lines down of such a side
+/// starting their row with heads (`CompoundJointPieces::Lines`); else each crossing of two lines
+/// in the joint is a square of its own.
+pub(in crate::layout) fn compound_joint_lines(quirks: &Quirks) -> bool {
+    match quirks.compound_joint_pieces {
+        CompoundJointPieces::Crossings => false,
+        // quirk: CompoundJointPieces::Lines (src/quirks.rs)
+        CompoundJointPieces::Lines => true,
     }
 }
 

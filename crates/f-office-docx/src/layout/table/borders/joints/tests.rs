@@ -5,7 +5,7 @@ use f_office_paint::{Point, Rgb};
 use f_office_units::{Edges, Length};
 
 use super::super::{DrawnLine, Junction};
-use super::{joints, keeps, square_color};
+use super::{joints, keeps, square_color, with_line_pieces};
 use crate::props::{Border, BorderParts, Color};
 
 /// A border whose likeness tells the joints apart: two sides of one `width` draw the same
@@ -252,4 +252,131 @@ fn a_dashed_side_that_runs_on_through_a_t_is_over() {
     // Without the joints of dashed sides, the squares keep the color of the lines across.
     let apart = joints(&horizontal, &line, &[], false);
     assert_eq!(square_color(&apart, &square(96, 100)), Some(Rgb::default()));
+}
+
+const RED: Rgb = Rgb { r: 255, g: 0, b: 0 };
+const BLUE: Rgb = Rgb { r: 0, g: 0, b: 255 };
+
+/// The lines of `lines` in `color`.
+fn colored(lines: Vec<DrawnLine>, color: Rgb) -> Vec<DrawnLine> {
+    lines
+        .into_iter()
+        .map(|line| DrawnLine { color, ..line })
+        .collect()
+}
+
+/// The squares of the joints of `horizontal` and `vertical` where each line draws what a joint
+/// inks of it as one piece, with the heads of the lines down that start the row down to 108
+/// units: each square's edges in units, its color and the times it is drawn.
+fn line_pieces(
+    horizontal: &[DrawnLine],
+    vertical: &[DrawnLine],
+    above: &[Point],
+) -> Vec<([i64; 4], Rgb, usize)> {
+    let found = joints(horizontal, vertical, above, false);
+    let crossings = horizontal
+        .iter()
+        .flat_map(|h| {
+            vertical.iter().map(move |v| Junction {
+                edges: Edges {
+                    left: v.edges.left,
+                    top: h.edges.top,
+                    right: v.edges.right,
+                    bottom: h.edges.bottom,
+                },
+                ..square(0, 0)
+            })
+        })
+        .collect();
+    with_line_pieces(crossings, &found, Some(Length::from_units(108)))
+        .into_iter()
+        .map(|square| {
+            let e = square.edges;
+            (
+                [e.left, e.top, e.right, e.bottom].map(Length::units),
+                square.color,
+                square.count,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_line_of_a_corner_of_sides_that_nest_draws_its_piece_and_a_line_down_runs_on_to_its_head() {
+    let horizontal = colored(across(1, border(4), (100, 200), &DOUBLE), RED);
+    let vertical = colored(down(2, border(4), (100, 200), &DOUBLE), BLUE);
+    // The squares of the crossings give way to one piece of each line: the lines across from
+    // their lines down to the box's edge, and the lines down from their lines across on to
+    // their heads.
+    assert_eq!(
+        line_pieces(&horizontal, &vertical, &[]),
+        [
+            ([100, 100, 106, 102], RED, 1),
+            ([104, 104, 106, 106], RED, 1),
+            ([100, 100, 102, 108], BLUE, 1),
+            ([104, 104, 106, 108], BLUE, 1),
+        ]
+    );
+}
+
+#[test]
+fn at_a_t_of_sides_that_nest_the_running_side_draws_the_pieces_in_the_color_across() {
+    // A T across: the side across runs on, and the lines down start below it.
+    let horizontal = colored(across(1, border(4), (0, 200), &DOUBLE), RED);
+    let vertical = colored(down(2, border(4), (100, 200), &DOUBLE), BLUE);
+    // The outer line across runs through once, the inner one draws a piece at each line down,
+    // and each line down starts with a head from the box's foot.
+    assert_eq!(
+        line_pieces(&horizontal, &vertical, &[]),
+        [
+            ([100, 100, 106, 102], RED, 1),
+            ([100, 104, 102, 106], RED, 1),
+            ([104, 104, 106, 106], RED, 1),
+            ([100, 106, 102, 108], BLUE, 1),
+            ([104, 106, 106, 108], BLUE, 1),
+        ]
+    );
+    // A T down: the side down runs on from the row above, and the lines across start at it.
+    let stem = colored(across(1, border(4), (100, 200), &DOUBLE), RED);
+    let above = [100, 104].map(|x| Point {
+        x: Length::from_units(x),
+        y: Length::from_units(100),
+    });
+    // The outer line down runs through once and the inner one draws a piece at each line
+    // across, all in the color of the side across; the heads keep the color down.
+    assert_eq!(
+        line_pieces(&stem, &vertical, &above),
+        [
+            ([100, 100, 102, 106], RED, 1),
+            ([104, 100, 106, 102], RED, 1),
+            ([104, 104, 106, 106], RED, 1),
+            ([100, 106, 102, 108], BLUE, 1),
+            ([104, 106, 106, 108], BLUE, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_single_line_across_over_a_side_of_two_lines_draws_its_piece_as_wide_as_it_is_thick() {
+    // At a T across, the single line across draws a piece as wide as it is thick, and the rest
+    // of the box only cuts the lines down, which start with heads from its foot.
+    let horizontal = across(1, border(2), (0, 200), &[(100, 102)]);
+    let vertical = down(2, border(4), (100, 200), &DOUBLE);
+    assert_eq!(
+        line_pieces(&horizontal, &vertical, &[]),
+        [
+            ([100, 100, 102, 102], Rgb::default(), 1),
+            ([100, 100, 106, 102], Rgb::default(), 0),
+            ([100, 102, 102, 108], Rgb::default(), 1),
+            ([104, 102, 106, 108], Rgb::default(), 1),
+        ]
+    );
+    // At the bottom-left corner, where the side down ends, the line across draws the box with
+    // its first piece: the box's square is not drawn and does not cut it.
+    let corner = across(1, border(2), (100, 300), &[(104, 106)]);
+    let ending = down(2, border(4), (0, 106), &DOUBLE);
+    assert_eq!(
+        line_pieces(&corner, &ending, &[]),
+        [([100, 104, 106, 106], Rgb::default(), 0)]
+    );
 }

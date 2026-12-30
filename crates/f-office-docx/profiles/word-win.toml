@@ -2628,6 +2628,12 @@ value = "ContentTop"
 [quirks.LineDownEnds]
 value = "RowLineDot"
 
+# At a joint where a solid side of a table has two lines and neither side more, each line draws
+# what the joint inks of it as one piece, at a T or a cross only the side that runs on, and the
+# lines down of such a side start their row with heads to the content.
+[quirks.CompoundJointPieces]
+value = "Lines"
+
 # Where two cells meet, the heavier line, its width times its style's number; of one weight the
 # later style, and of one style the darker color.
 [quirks.CellLineConflicts]

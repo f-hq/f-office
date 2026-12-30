@@ -10630,6 +10630,39 @@ pub enum LineDownEnds {
 }
 quirk!(LineDownEnds: Snapped, RowLineDot);
 
+/// In which pieces a table draws a joint of two sides where one of them has more than one line,
+/// on a target whose lines nest or meet with one side over there ([`TableJoints::Nested`])
+/// (`layout/table/borders.rs`). The joint's ink is the same in both; only the cuts between the
+/// pieces differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompoundJointPieces {
+    /// Each crossing of a line across and a line down in the joint is a square of its own, and
+    /// the lines are cut at the squares. This is F-Office's earlier drawing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Crossings,
+    /// Where both sides are solid and neither has more than two lines, each line of the joint
+    /// draws what the joint inks of it as one piece, and the rest of the line starts at the
+    /// piece's end; a joint with a side of three lines keeps a square at each crossing. Of two
+    /// sides that nest, at a corner each line of both
+    /// sides draws its piece in its color; at a T or a cross only the side that runs on through
+    /// the joint does, the side down at a cross, each rectangle once and in the color of the side
+    /// across. Of two sides that differ, the side over draws; a side across over the side down
+    /// that runs on through the joint, past as far as it is thick, draws each of its lines'
+    /// pieces that wide from the joint's left edge, and at the bottom-left corner, where it starts
+    /// and the side down ends, its lines draw the joint with their first pieces. Each line down
+    /// of a side of two lines starts its row with a head down to where the row's content
+    /// starts, as a single solid line does: at a corner of sides that nest, and where the side
+    /// down is over, its piece runs on down to that foot; else the head starts at the joint's
+    /// foot, or at the row's top where no line across meets the side.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Lines,
+}
+quirk!(CompoundJointPieces: Crossings, Lines);
+
 /// Which of two lines a table draws where two cells meet, each cell giving the line a side of
 /// its own, of a region of the table's style or of the table's inside line
 /// (`layout/table.rs`).
@@ -12054,6 +12087,8 @@ pub struct Quirks {
     pub(crate) row_line_heads: RowLineHeads,
     /// See [`LineDownEnds`].
     pub(crate) line_down_ends: LineDownEnds,
+    /// See [`CompoundJointPieces`].
+    pub(crate) compound_joint_pieces: CompoundJointPieces,
     /// See [`CellLineConflicts`].
     pub(crate) cell_line_conflicts: CellLineConflicts,
     /// See [`EndnoteSeparatorKeep`].
@@ -12717,6 +12752,7 @@ pub const NAMES: &[&str] = &[
     TableJunctionSquares::NAME,
     RowLineHeads::NAME,
     LineDownEnds::NAME,
+    CompoundJointPieces::NAME,
     CellLineConflicts::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
@@ -13283,6 +13319,7 @@ impl Quirks {
             table_junction_squares: one(variant)?,
             row_line_heads: one(variant)?,
             line_down_ends: one(variant)?,
+            compound_joint_pieces: one(variant)?,
             cell_line_conflicts: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
@@ -13817,6 +13854,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_junction_squares),
             |quirks| chosen(quirks.row_line_heads),
             |quirks| chosen(quirks.line_down_ends),
+            |quirks| chosen(quirks.compound_joint_pieces),
             |quirks| chosen(quirks.cell_line_conflicts),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),
