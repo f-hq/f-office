@@ -896,6 +896,31 @@ fn strokes_the_outline_of_each_glyph_over_its_fill() {
 }
 
 #[test]
+fn strokes_a_horizontally_scaled_glyph_at_full_page_width() {
+    let (fonts, font) = carlito().unwrap();
+    let mut item = run(font, 100, Rgb::BLACK, &[(CARLITO_H, 50, 150)]);
+    if let Item::Glyphs(glyphs) = &mut item {
+        glyphs.outline = Some(Outline {
+            width: pt(4),
+            color: RED,
+            join: Join::Round,
+        });
+        glyphs.turn = Some(Turn {
+            xx: Turn::SCALE / 2,
+            yx: 0,
+            xy: 0,
+            yy: Turn::SCALE,
+        });
+    }
+    // Upright left stem edge of "H" at 100 pt is at 56.8 (6.8 from origin 50); at 50% width it
+    // lies at 53.4. A 4 px isotropic page-space stroke reaches 2 px left to 51.4, so pixel 52
+    // is red (a stroke squashed by the 0.5x turn would only reach 52.4 and leave pixel 52 white).
+    let pixmap = render_page(&page(200, 200, vec![item]), &fonts, 72).unwrap();
+    assert_eq!(pixel(&pixmap, 52, 100), [255, 0, 0, 255]);
+    assert_eq!(pixel(&pixmap, 50, 100), WHITE);
+}
+
+#[test]
 fn masks_the_line_along_the_outlines_only_when_the_clip_cuts_a_glyph() {
     let (fonts, font) = carlito().unwrap();
     let clipped = |left: i32| {

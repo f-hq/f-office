@@ -303,6 +303,8 @@ struct Reader {
     leans: Vec<f64>,
     /// The color, line width and join of each glyph run that the PDF strokes.
     stroked: Vec<([u8; 4], f32, Join)>,
+    /// `|det(CTM)|` of each stroked glyph run.
+    stroked_ctm_dets: Vec<f64>,
     filled: Vec<Filled>,
     shaded: Vec<Shaded>,
     tiled: Vec<Tiled>,
@@ -362,8 +364,10 @@ impl<'a> Device<'a> for Reader {
         let color = color_of(&props.paint);
         // A run that is filled and stroked comes once for each, and its text counts once.
         if let DrawMode::Stroke(stroke) = mode {
+            let [a, b, c, d, _, _] = props.transform.as_coeffs();
             self.stroked
                 .push((color, stroke.line_width, stroke.line_join));
+            self.stroked_ctm_dets.push((a * d - b * c).abs());
             return;
         }
         self.leans.extend(run.glyphs().iter().map(|glyph| {
@@ -1913,6 +1917,59 @@ fn leans_each_glyph_of_a_slanted_run_at_its_own_place() {
     assert_eq!(page.shown.len(), places.len());
     for (shown, (x, y)) in page.shown.iter().zip(places) {
         assert!(reads_as(shown.x, x) && reads_as(shown.y, y), "{shown:?}");
+    }
+}
+
+#[test]
+fn keeps_ctm_unscaled_when_stroking_a_scaled_or_slanted_glyph_run() {
+    let (fonts, font) = carlito().unwrap();
+    let mut scaled = run(
+        &fonts,
+        font,
+        "Scale",
+        pt(20),
+        Rgb::BLACK,
+        Placement::at(pt(50).units(), pt(100).units()),
+    );
+    let Item::Glyphs(glyphs) = &mut scaled else {
+        panic!("a run of glyphs");
+    };
+    glyphs.outline = Some(paint::Outline {
+        width: pt(2),
+        color: Rgb::BLACK,
+        join: paint::Join::Miter,
+    });
+    glyphs.turn = Some(paint::Turn {
+        xx: paint::Turn::SCALE / 2,
+        yx: 0,
+        xy: -333_333,
+        yy: paint::Turn::SCALE,
+    });
+    let places: Vec<_> = glyphs
+        .glyphs
+        .iter()
+        .map(|g| (g.x.units(), g.y.units()))
+        .collect();
+    let list = DisplayList::new(vec![Page::new(
+        pt(300),
+        pt(200),
+        Orientation::Portrait,
+        vec![scaled],
+    )]);
+    let pdf = write_pdf(&list, &fonts).unwrap();
+    let page = &read(&pdf)[0];
+    assert_eq!(page.shown.len(), places.len());
+    for (shown, (x, y)) in page.shown.iter().zip(places) {
+        assert!(reads_as(shown.x, x) && reads_as(shown.y, y), "{shown:?}");
+    }
+    assert!(!page.stroked.is_empty());
+    assert_eq!(page.stroked.len(), page.stroked_ctm_dets.len());
+    for (&(color, width, join), &det) in page.stroked.iter().zip(&page.stroked_ctm_dets) {
+        assert_eq!(color, [0, 0, 0, 255]);
+        assert!((width - 2.0).abs() < 1e-4, "{width}");
+        assert!(matches!(join, Join::Miter));
+        // CTM must stay unit-scale so PDF's `w` stroke width is not distorted by `Turn`.
+        assert!((det - 1.0).abs() < 1e-5, "CTM det={det}");
     }
 }
 

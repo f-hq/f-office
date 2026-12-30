@@ -471,11 +471,6 @@ impl Anchor {
         [1.0, 0.0, 0.0, -1.0, -points(self.x), points(self.foot)]
     }
 
-    pub(crate) fn turned_matrix(self, turn: paint::Turn) -> [f32; 6] {
-        let [xx, yx, xy, yy] = turn_entries(turn);
-        [xx, -yx, xy, -yy, points(self.x), points(self.foot)]
-    }
-
     pub(crate) fn local(self, x: Length, y: Length) -> (f32, f32) {
         (
             decimal((x - self.x).points_f64()),
@@ -563,16 +558,8 @@ fn hundredths_above(ratio: f64) -> u32 {
     (ratio * 100.0).ceil() as u32
 }
 
-pub(crate) fn upright_start(
-    turn: paint::Turn,
-    anchor: Anchor,
-    origin: &paint::Glyph,
-) -> (f64, f64) {
+pub(crate) fn upright_offset(turn: paint::Turn, dx: f64, dy: f64) -> (f64, f64) {
     let [xx, yx, xy, yy] = [turn.xx, turn.yx, turn.xy, turn.yy].map(i64::from);
-    let (dx, dy) = (
-        (origin.x - anchor.x).points_f64(),
-        (origin.y - anchor.y).points_f64(),
-    );
     let determinant = xx * yy - xy * yx;
     if determinant == 0 {
         return (dx, dy);

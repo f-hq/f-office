@@ -21,8 +21,8 @@ use crate::stream::{StreamPdf, deflate};
 use crate::structure::{ItemMark, opened_group};
 use crate::{
     Anchor, Error, FillAnchor, PdfStructureFault, SideStart, Warning, Warnings, clip_commands,
-    decimal, points, printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_run,
-    upright_start,
+    decimal, points, printed, side_scale, stop_offset, text, to_f32, turn_entries, upright_offset,
+    upright_run,
 };
 
 /// Shared cross-page registries for streaming a PDF document.
@@ -1296,6 +1296,7 @@ fn emit_turned_groups(
     style: PassStyle<'_>,
     turn: paint::Turn,
 ) {
+    let [xx, yx, xy, yy] = turn_entries(turn);
     let mut glyph_idx = 0_usize;
     for group in groups {
         let Some(orig_slice) = run.glyphs.get(glyph_idx..glyph_idx + group.glyphs.len()) else {
@@ -1308,7 +1309,9 @@ fn emit_turned_groups(
         let anchor = Anchor::at(ctx.height, orig_place.x, orig_place.y);
         ctx.content.save_state();
         apply_text_paint(&mut ctx.content, style.paint, style.invisible_gs);
-        ctx.content.transform(anchor.turned_matrix(turn));
+        // Keep the CTM unit-scale orthogonal and carry `turn` in `Tm`, so stroked text
+        // (`1 Tr` / `2 Tr` + `w`) keeps an isotropic page-space stroke width (ISO 32000-1 §9.3.6).
+        ctx.content.transform(anchor.matrix());
         ctx.content.begin_text();
         ctx.content.set_font(Name(font_name.as_bytes()), size);
         let wrap_actual = style.suppress_text || group.use_actual_text;
@@ -1321,14 +1324,36 @@ fn emit_turned_groups(
         let mut has_tm = false;
         let mut items: Vec<TjItem> = Vec::new();
         for (gl, orig) in group.glyphs.iter().zip(orig_slice) {
-            let (target_x, target_y) = upright_start(turn, anchor, orig);
-            push_glyph_tj(
-                &mut ctx.content,
-                &mut items,
-                (&mut has_tm, &mut cursor_x, &mut cursor_y),
-                (target_x, target_y, size),
-                gl,
-            );
+            let dx = (orig.x - anchor.x).points_f64();
+            let dy = (orig.y - anchor.y).points_f64();
+            let (target_x, target_y) = upright_offset(turn, dx, dy);
+            let same_line = has_tm && (target_y - cursor_y).abs() <= 1e-6;
+            if same_line {
+                let delta_pt = target_x - cursor_x;
+                if delta_pt.abs() > WIDTH_TOLERANCE_PT {
+                    let adj = to_f32(-delta_pt * 1000.0 / f64::from(size));
+                    if adj != 0.0 {
+                        items.push(TjItem::Adjust(adj));
+                        cursor_x -= printed(adj) * f64::from(size) / 1000.0;
+                    }
+                }
+            } else {
+                flush_tj(&mut ctx.content, &mut items);
+                let lx = decimal(dx);
+                let ly = decimal(dy);
+                ctx.content.set_text_matrix([xx, yx, -xy, -yy, lx, ly]);
+                let (started_x, _) = upright_offset(turn, printed(lx), printed(ly));
+                cursor_x = started_x;
+                cursor_y = target_y;
+                has_tm = true;
+            }
+            let cid_bytes = gl.cid.to_be_bytes();
+            if let Some(TjItem::Bytes(buf)) = items.last_mut() {
+                buf.extend_from_slice(&cid_bytes);
+            } else {
+                items.push(TjItem::Bytes(cid_bytes.to_vec()));
+            }
+            cursor_x += f64::from(gl.width_1000) * f64::from(size) / 1000.0;
         }
         flush_tj(&mut ctx.content, &mut items);
         if wrap_actual {

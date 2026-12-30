@@ -945,10 +945,17 @@ impl<'a> Painter<'a> {
             )?;
         }
         let mask = clip.filter(|_| !held);
-        // The line along the outlines goes over the fill of every glyph in the run. Its width
-        // is in pixels, and the glyph transform scales it, so it is given in font units.
+        // The line along the outlines goes over the fill of every glyph in the run. Upright runs
+        // have a uniform glyph transform (`scale`), so stroking in font units scales the line
+        // isotropically. Turned runs (`w:w` scaling or synthetic italic slant) can be anisotropic,
+        // so transform the outline into page pixels first and stroke with an isotropic page-space
+        // pen (matching PDF's `Tm` stroke semantics and Word's output).
         if let Some(line) = line {
-            let width = self.pixels(line.width) / scale;
+            let (points, width) = if run.turn.is_some() {
+                (GlyphPoints::InPixels, self.pixels(line.width))
+            } else {
+                (GlyphPoints::InFontUnits, self.pixels(line.width) / scale)
+            };
             let stroke = match line.join {
                 Join::Round => kurbo::Stroke::new(width).with_join(kurbo::Join::Round),
                 Join::Miter => kurbo::Stroke::new(width)
@@ -962,7 +969,7 @@ impl<'a> Painter<'a> {
             self.canvas.context.set_paint(color(line.color));
             let stroked = self.glyph_paths(
                 run,
-                (scale, GlyphPoints::InFontUnits),
+                (scale, points),
                 (reach, false),
                 |canvas, outline, transform, _| canvas.stroke_path(outline, transform),
             );
@@ -1082,6 +1089,11 @@ impl<'a> Painter<'a> {
             }
             match points {
                 GlyphPoints::InFontUnits => paint(&mut self.canvas, outline, transform, shows),
+                GlyphPoints::InPixels => {
+                    placed.truncate(0);
+                    placed.extend(outline.elements().iter().map(|element| transform * *element));
+                    paint(&mut self.canvas, &placed, Affine::IDENTITY, shows);
+                }
                 GlyphPoints::OnHalfEmus => {
                     // Each point of the outline on the page, at the nearest half-EMU.
                     let to_units = Affine::scale(1.0 / per_unit) * transform;
@@ -1476,8 +1488,11 @@ fn clip_path(path: BezPath, rect: kurbo::Rect, room: f64, level: Level, fill: Fi
 /// reader of a PDF puts the points of a glyph that it reads into a display list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GlyphPoints {
-    /// In font units, for a line along the outline, whose width the transform scales.
+    /// In font units, for a line along an upright outline, whose uniform transform scales it.
     InFontUnits,
+    /// In page pixels under `Affine::IDENTITY`, for a line along a turned outline so non-isotropic
+    /// scaling or slant in `run.turn` does not distort the stroke width.
+    InPixels,
     /// On the page, each point at the nearest half-EMU, for the fill.
     OnHalfEmus,
 }
