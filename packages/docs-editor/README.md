@@ -51,7 +51,7 @@ editor.setHostState({ sync: "saved" });
 
 Without `onSave`, a save becomes a download of the browser. Without `onAction`, the package downloads every file that an action carries and opens links in a new tab.
 
-The handle that `createDocsEditor` returns changes the running editor. `replaceDocument` opens another file in place, and `runCommand("bold")` runs a command as its menu item does. `setHostState` changes the title or the save state that the editor's header shows.
+The handle that `createDocsEditor` returns changes the running editor. `replaceDocument` opens another file in place, or a new version of the open one with `{ sameFile: true }`, which keeps a comment reply that the person did not post. `runCommand("bold")` runs a command as its menu item does. `setHostState` changes the title or the save state that the editor's header shows.
 
 ## People in the document
 

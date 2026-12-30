@@ -36,6 +36,7 @@ import type {
   DocsEditorPresence,
   DocsEditorTheme,
   DocsEditorUpdate,
+  ReplaceDocumentOptions,
 } from "./types.js";
 import type * as EditorGlueModule from "./wasm/f_office_editor.js";
 
@@ -328,10 +329,14 @@ class EditorHandle implements DocsEditor {
     return inOwnBuffer(await settled(this.#glue.document_docx()));
   }
 
-  async replaceDocument(docx: Uint8Array | ArrayBuffer, title?: string): Promise<void> {
+  async replaceDocument(
+    docx: Uint8Array | ArrayBuffer,
+    title?: string,
+    options?: ReplaceDocumentOptions,
+  ): Promise<void> {
     this.#check();
     if (title !== undefined) this.#glue.set_host_state({ title });
-    await settled(this.#glue.load_document(bytesOf(docx)));
+    await settled(this.#glue.load_document(bytesOf(docx), options?.sameFile !== true));
   }
 
   setHostState(update: DocsEditorUpdate): void {

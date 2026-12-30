@@ -328,7 +328,7 @@ export function set_host_state(fields) { calls.push(["set_host_state", fields]);
 export async function document_docx() { return new Uint8Array([0x50, 0x4b, 3, 4]); }
 export function document_font_needs(docx) { return ["Georgia", "Georgia", " "]; }
 export async function add_fonts(files) { calls.push(["add_fonts", files.length]); return files.length; }
-export async function load_document(docx) { calls.push(["load_document", docx.length]); }
+export async function load_document(docx, anotherFile) { calls.push(["load_document", docx.length, anotherFile]); }
 export async function run_command(id) {
   if (id === "nope") throw "no command of the editor has the id nope";
   calls.push(["run_command", id]);
@@ -465,8 +465,10 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     await editor.replaceDocument(new Uint8Array([1, 2, 3, 4, 5]), "Other");
     assert.deepEqual(fake.calls.slice(-2), [
       ["set_host_state", { title: "Other" }],
-      ["load_document", 5],
+      ["load_document", 5, true],
     ]);
+    await editor.replaceDocument(new Uint8Array([1, 2, 3]), undefined, { sameFile: true });
+    assert.deepEqual(fake.calls.at(-1), ["load_document", 3, false]);
     assert.deepEqual(await editor.getPageState(), { pageIndex: 2, pageCount: 5 });
     await editor.goToPage(1);
     assert.deepEqual(fake.calls.at(-1), ["go_to_page", 1]);

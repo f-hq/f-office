@@ -947,20 +947,22 @@ pub fn hosted_docx(cx: &mut App) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Puts the edit session `doc` in place of the page editor's document, whose bytes the page
-/// gave at `opened_at` on the input ledger's clock ([`HostedView::replace_document`]).
+/// Puts the edit session `doc`, which is what `replacement` says, in place of the page editor's
+/// document. The page gave its bytes at `opened_at` on the input ledger's clock
+/// ([`HostedView::replace_document`]).
 ///
 /// # Errors
 ///
 /// The editor has not started.
 pub fn replace_hosted_document(
     doc: DocSession,
+    replacement: Replacement,
     opened_at: f64,
     cx: &mut App,
 ) -> Result<(), String> {
     let hosted = hosted()?;
     hosted.update(cx, |hosted, cx| {
-        hosted.replace_document(doc, Replacement::NewVersion, opened_at, cx)
+        hosted.replace_document(doc, replacement, opened_at, cx)
     });
     Ok(())
 }

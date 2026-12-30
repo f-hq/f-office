@@ -331,12 +331,27 @@ export interface DocsEditorPageState {
   readonly pageCount: number;
 }
 
+/** What `replaceDocument` opens. */
+export interface ReplaceDocumentOptions {
+  /**
+   * Whether the file is a new version of the open one, as when your server or an agent changed
+   * it: the person then keeps a comment reply that they did not post, the open card and an open
+   * dialog. By default it is another file, and nothing of these goes with it.
+   */
+  readonly sameFile?: boolean;
+}
+
 /** A running editor. One page runs one editor at a time: a new editor ends the one before. */
 export interface DocsEditor {
   /** The DOCX file as the person has edited it. */
   getDocx(): Promise<Uint8Array<ArrayBuffer>>;
-  /** Opens `docx` in place of the document; the view keeps its zoom, scroll and settings. */
-  replaceDocument(docx: Uint8Array | ArrayBuffer, title?: string): Promise<void>;
+  /** Opens another file, or with `sameFile` a new version of the open one, in place of the
+   * document; the view keeps its zoom, scroll and settings. */
+  replaceDocument(
+    docx: Uint8Array | ArrayBuffer,
+    title?: string,
+    options?: ReplaceDocumentOptions,
+  ): Promise<void>;
   /** Changes the host's state and callbacks; the fields that `update` leaves out stay. */
   setHostState(update: DocsEditorUpdate): void;
   /** Sets the theme. */

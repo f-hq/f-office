@@ -34,4 +34,5 @@ export type {
   DocsEditorUnit,
   DocsEditorUpdate,
   FontFetcher,
+  ReplaceDocumentOptions,
 } from "./types.js";

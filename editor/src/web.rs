@@ -42,7 +42,7 @@ use crate::host::web::{
     replace_hosted_document, set_hosted_presences, start_unit, ui_font, update_host,
 };
 use crate::host::web_presence::{local_presence_object, presences_of, reduced_motion};
-use crate::host::{font_families, hosted_view, open_document};
+use crate::host::{Replacement, font_families, hosted_view, open_document};
 use crate::i18n::Catalog;
 use crate::latency::web::EventStamps;
 use crate::latency::{Disposition, LedgerSummary};
@@ -819,10 +819,14 @@ pub async fn add_fonts(files: Array) -> Result<usize, JsValue> {
     Ok(added)
 }
 
-/// Opens the DOCX file `docx` in place of the document, as when another writer, such as an
-/// agent, changed the page's file: the view keeps its zoom, scroll position, settings and
-/// focus, and the selection keeps its place in the text. The page's change callback is not
-/// called, because the file is the page's own.
+/// Opens the DOCX file `docx` in place of the document: the view keeps its zoom, scroll
+/// position, settings and focus, and the selection keeps its place in the text. The page's
+/// change callback is not called, because the file is the page's own.
+///
+/// `another_file` says which file it is ([`Replacement`]). When it is true, `docx` is another
+/// file, and a reply that the person did not post, the open card and an open dialog go with the
+/// file before it. When it is false or left out, `docx` is a new version of the same file, as
+/// when another writer, such as an agent, changed it, and the person goes on where they were.
 ///
 /// It waits until the editor's current event is done, so that the page may call it from its
 /// callbacks.
@@ -831,7 +835,7 @@ pub async fn add_fonts(files: Array) -> Result<usize, JsValue> {
 ///
 /// The editor has not started, or the file cannot be read or laid out.
 #[wasm_bindgen]
-pub async fn load_document(docx: Vec<u8>) -> Result<(), JsValue> {
+pub async fn load_document(docx: Vec<u8>, another_file: Option<bool>) -> Result<(), JsValue> {
     // The open's input of the input ledger begins when the page gives the bytes.
     let opened_at = crate::latency::now_ms();
     after_current_event().await?;
@@ -840,7 +844,12 @@ pub async fn load_document(docx: Vec<u8>) -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
     let doc = DocSession::open_docx_bytes(fonts, face_count, &docx, Some(0))
         .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
-    with_application(|cx| replace_hosted_document(doc, opened_at, cx))
+    let replacement = if another_file == Some(true) {
+        Replacement::AnotherFile
+    } else {
+        Replacement::NewVersion
+    };
+    with_application(|cx| replace_hosted_document(doc, replacement, opened_at, cx))
 }
 
 /// Runs the command whose id is `id` as its menu item or key does: a command of the editor's
@@ -1058,7 +1067,7 @@ pub async fn collab_join(state: Vec<u8>) -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
     let doc = DocSession::open_room(fonts, face_count, &state, Some(0))
         .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
-    with_application(|cx| replace_hosted_document(doc, opened_at, cx))
+    with_application(|cx| replace_hosted_document(doc, Replacement::NewVersion, opened_at, cx))
 }
 
 /// Takes the update `update` of another copy of the live room into the editor's document: only
@@ -1095,7 +1104,7 @@ pub async fn collab_leave() -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
     let doc = DocSession::open_docx_bytes(fonts, face_count, &docx, Some(0))
         .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
-    with_application(|cx| replace_hosted_document(doc, opened_at, cx))
+    with_application(|cx| replace_hosted_document(doc, Replacement::NewVersion, opened_at, cx))
 }
 
 /// The person's operations in the live room since the last take, as one update, or `null` for
