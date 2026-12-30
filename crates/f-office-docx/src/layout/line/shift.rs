@@ -1368,7 +1368,7 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
     if after_letter(line, index) {
         return true;
     }
-    let suppressed = is_gap_suppressed(line, index - 1) || is_gap_suppressed(line, index);
+    let suppressed = gap_suppressed_at(line, index);
     if include_spaces {
         (!suppressed
             && (full_width(index - 1)
@@ -1492,6 +1492,14 @@ fn is_gap_suppressed(line: &Line, index: usize) -> bool {
     )
 }
 
+/// Whether the gap before `index` is suppressed by an adjacent unbalanced OpenType/kerned
+/// non-East-Asian glyph: East Asian automatic-space boundaries (`w:autoSpaceDE` / `w:autoSpaceDN`)
+/// keep their Phase-3 and distributed gap share even when the adjacent non-EA glyph is suppressed.
+fn gap_suppressed_at(line: &Line, index: usize) -> bool {
+    auto_space_before(line, index) <= Length::ZERO
+        && (is_gap_suppressed(line, index - 1) || is_gap_suppressed(line, index))
+}
+
 /// Whether the gap before the piece at `index` of `line` takes no share under any
 /// [`GapSpreadMode`]: it is no inner gap ([`inner_piece`]), it lies beside a list label, a BMP
 /// emoji above Latin-1 ([`is_bmp_emoji`]), or inside a whole span ([`same_whole_span`]), or the
@@ -1527,8 +1535,7 @@ pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSprea
             !is_part
                 && !is_arabic_piece(line, index - 1)
                 && !is_arabic_piece(line, index)
-                && !is_gap_suppressed(line, index - 1)
-                && !is_gap_suppressed(line, index)
+                && !gap_suppressed_at(line, index)
         }
         GapSpreadMode::ThaiDistribute => {
             let attached = matches!(
@@ -2655,6 +2662,96 @@ mod tests {
         assert_eq!(
             (gap14.width.units(), sp14.map(Length::units)),
             (30, Some(40))
+        );
+    }
+
+    #[test]
+    fn auto_space_boundaries_beside_suppressed_glyphs_keep_phase3_and_distribute_gaps() {
+        use crate::lines::{Line, Piece, Placed};
+        use crate::text::{FaceIndex, FontSide, GapIsland, Glyph, SpaceKind};
+
+        let make = |items: &[(char, FontSide, GapIsland, i64)]| Line {
+            placed: items
+                .iter()
+                .enumerate()
+                .map(|(i, &(ch, side, gap_island, auto_after))| {
+                    let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+                    g.side = side;
+                    g.gap_island = gap_island;
+                    g.space = SpaceKind::Free;
+                    g.trailing_auto_space = Length::from_units(auto_after);
+                    Placed {
+                        x: Length::from_units(i64::try_from(i).unwrap_or(0) * 10),
+                        advance: Length::from_units(10),
+                        piece: Piece::Glyph(g),
+                        leader: None,
+                        tab: None,
+                    }
+                })
+                .collect(),
+            ..Line::default()
+        };
+
+        // `，AB乙丙`: `，|A` and `A|B` have no auto-space and stay suppressed; `B|乙` carries
+        // trailing_auto_space > 0 and keeps its Phase-3 and distribute gap share.
+        let line = make(&[
+            ('，', FontSide::EastAsian, GapIsland::None, 0),
+            ('A', FontSide::Other, GapIsland::Suppressed, 0),
+            ('B', FontSide::Other, GapIsland::Suppressed, 20),
+            ('乙', FontSide::EastAsian, GapIsland::None, 0),
+            ('丙', FontSide::EastAsian, GapIsland::None, 0),
+        ]);
+        let modes = [
+            super::GapSpreadMode::EastAsian,
+            super::GapSpreadMode::EastAsianWithSpaces,
+            super::GapSpreadMode::AllInner,
+            super::GapSpreadMode::AllInnerWithSpans,
+        ];
+        assert_eq!(
+            modes.map(|m| [1, 2, 3, 4].map(|i| super::spread_gap_in(&line, i, m))),
+            [[false, false, true, true]; 4]
+        );
+
+        let (auto_ea, gap_ea, _) = super::east_asian_gap_spread(
+            &line,
+            Length::from_units(100),
+            None,
+            crate::text::Faces::EMPTY,
+            |_| Length::ZERO,
+        );
+        let (auto_dist, gap_dist, _) = super::distribute_gap_spread(
+            &line,
+            Length::from_units(100),
+            Some(Length::ZERO),
+            crate::text::Faces::EMPTY,
+            |_| Length::ZERO,
+        );
+        assert_eq!(
+            (
+                auto_ea.before(&line, 3).units(),
+                auto_dist.before(&line, 3).units(),
+                [1, 2, 3, 4].map(|i| gap_ea.before(&line, i, crate::text::Faces::EMPTY).units()),
+                [1, 2, 3, 4].map(|i| gap_dist.before(&line, i, crate::text::Faces::EMPTY).units()),
+            ),
+            (20, 20, [0, 0, 40, 40], [0, 0, 40, 40])
+        );
+
+        let digits_on = make(&[
+            ('甲', FontSide::EastAsian, GapIsland::None, 15),
+            ('1', FontSide::Other, GapIsland::Suppressed, 15),
+            ('乙', FontSide::EastAsian, GapIsland::None, 0),
+        ]);
+        let digits_off = make(&[
+            ('甲', FontSide::EastAsian, GapIsland::None, 0),
+            ('1', FontSide::Other, GapIsland::Suppressed, 0),
+            ('乙', FontSide::EastAsian, GapIsland::None, 0),
+        ]);
+        assert_eq!(
+            (
+                [1, 2].map(|i| super::spread_gap(&digits_on, i, false)),
+                [1, 2].map(|i| super::spread_gap(&digits_off, i, false)),
+            ),
+            ([true, true], [false, false])
         );
     }
 }
