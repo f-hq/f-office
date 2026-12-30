@@ -10107,9 +10107,9 @@ pub enum FitPageHeight {
 quirk!(FitPageHeight: EachPage, FitPage);
 
 /// What a line before compatibility mode 15 under `compressPunctuation`, which shrinks its plain
-/// spaces down to a quarter of their face size when it runs past its width, does with a space
-/// that `w:balanceSingleByteDoubleByteWidth` balances while no East Asian character stands beside
-/// it, such as a space between a hyphen and a `PAGE` field.
+/// spaces down to a quarter of their face size when it runs past its width, does with a single
+/// plain space that `w:balanceSingleByteDoubleByteWidth` balances while no East Asian character
+/// stands beside it, such as a space between a hyphen and a `PAGE` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LatinBalancedSpaces {
     /// It keeps its width, as every balanced space does. This is F-Office's earlier layout.
@@ -10118,7 +10118,7 @@ pub enum LatinBalancedSpaces {
     /// - status: derived
     Fixed,
     /// It shrinks as a plain space does. A balanced space with an East Asian character on
-    /// either side keeps its width.
+    /// either side, and each space of a run of two or more balanced spaces, keeps its width.
     ///
     /// - class: undocumented
     /// - status: derived

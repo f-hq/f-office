@@ -701,24 +701,25 @@ fn spaces_alone_on_a_line_stay_or_go_apart_only_under_stay() {
 }
 
 #[test]
-fn a_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink() {
+fn a_lone_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink() {
     let base = Profile::base();
     let shrink = base.with_variant(LatinBalancedSpaces::Shrink).quirks();
     let fixed = base.with_variant(LatinBalancedSpaces::Fixed).quirks();
-    // Only a space with no East Asian character beside it, on lines that shrink their spaces.
+    // Only a single space with no East Asian character beside it, on lines that shrink their
+    // spaces.
     assert_eq!(
         latin_balanced_space(&shrink, true, true),
         SpaceKind::BalancedLatin
     );
-    for (latin, every_line) in [(true, false), (false, true), (false, false)] {
+    for (lone_latin, every_line) in [(true, false), (false, true), (false, false)] {
         assert_eq!(
-            latin_balanced_space(&shrink, latin, every_line),
+            latin_balanced_space(&shrink, lone_latin, every_line),
             SpaceKind::Balanced
         );
     }
-    for (latin, every_line) in [(true, true), (true, false), (false, true), (false, false)] {
+    for (lone_latin, every_line) in [(true, true), (true, false), (false, true), (false, false)] {
         assert_eq!(
-            latin_balanced_space(&fixed, latin, every_line),
+            latin_balanced_space(&fixed, lone_latin, every_line),
             SpaceKind::Balanced
         );
     }

@@ -1314,9 +1314,10 @@ pub enum SpaceKind {
     /// word space (neither stretching nor shrinking it, nor excluding it from Mode-15 Phase-2.5
     /// gap lead).
     Balanced,
-    /// A [`Self::Balanced`] space before compatibility mode 15 with no East Asian character beside
-    /// it, such as a space between a hyphen and a `PAGE` field: as a balanced space, except that a
-    /// line under `compressPunctuation` that runs past its width shrinks it as a plain space.
+    /// A [`Self::Balanced`] space before compatibility mode 15 that stands alone, with no East
+    /// Asian character on either side, such as a space between a hyphen and a `PAGE` field: as a
+    /// balanced space, except that a line under `compressPunctuation` that runs past its width
+    /// shrinks it as a plain space. A run of two or more balanced spaces stays [`Self::Balanced`].
     BalancedLatin,
     /// A space widened under mode 15+ `w:balanceSingleByteDoubleByteWidth` that is not isolated
     /// between two East Asian characters (such as consecutive spaces or a space adjacent to Latin

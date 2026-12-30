@@ -15,7 +15,7 @@ use super::line::shift::{
     spread_gap, spread_gap_in, spread_over_gaps, widen_end_mark_room,
 };
 use super::measure::{
-    EastAsianNeighbors, InlineBox, JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces,
+    BalancedSpan, InlineBox, JUSTIFIED_SHRINK, WORD_PERFECT_SHRINK, balanced_spaces,
     balanced_spaces_with_fields, place_in_paragraph, shrink, spaces_beside_east_asian,
 };
 use super::paragraph::{Previous, gap, holds_glyph_besides_ascii_space};
@@ -2507,27 +2507,27 @@ fn keeps_latin_spaces_and_spaces_beyond_a_tab() {
 
 #[test]
 fn balanced_spaces_matches_consecutive_leading_break_cjk_and_nbsp_rules() {
-    use EastAsianNeighbors::{Beside, Between, None as Apart};
-    let cases: [(&str, &[(usize, EastAsianNeighbors)]); 19] = [
+    use BalancedSpan::{BetweenEastAsian, LoneLatin, Other};
+    let cases: [(&str, &[(usize, BalancedSpan)]); 19] = [
         ("A B", &[]),
-        ("A  B", &[(1, Apart), (2, Apart)]),
-        (" A", &[(0, Apart)]),
-        ("A\n B", &[(2, Apart)]),
-        ("A\t B", &[(2, Apart)]),
-        ("A 文", &[(1, Beside)]),
-        ("文 B", &[(1, Beside)]),
-        ("文 字", &[(1, Between)]),
-        ("文  字", &[(1, Beside), (2, Beside)]),
+        ("A  B", &[(1, Other), (2, Other)]),
+        (" A", &[(0, LoneLatin)]),
+        ("A\n B", &[(2, LoneLatin)]),
+        ("A\t B", &[(2, LoneLatin)]),
+        ("A 文", &[(1, Other)]),
+        ("文 B", &[(1, Other)]),
+        ("文 字", &[(1, BetweenEastAsian)]),
+        ("文  字", &[(1, Other), (2, Other)]),
         ("A\u{00A0}B", &[]),
-        ("A\u{00A0}", &[(1, Apart)]),
-        ("A\u{00A0}\nB", &[(1, Apart)]),
+        ("A\u{00A0}", &[(1, Other)]),
+        ("A\u{00A0}\nB", &[(1, Other)]),
         ("A\u{00A0}\tB", &[]),
         ("\u{00A0}", &[]),
         ("文\u{00A0}", &[]),
-        ("A\u{00A0}\u{00A0}B", &[(1, Apart), (2, Apart)]),
+        ("A\u{00A0}\u{00A0}B", &[(1, Other), (2, Other)]),
         ("\u{00A0}\u{00A0}B", &[]),
         ("文\u{00A0}\u{00A0}字", &[]),
-        ("A \u{00A0}B", &[(1, Apart), (2, Apart)]),
+        ("A \u{00A0}B", &[(1, Other), (2, Other)]),
     ];
     for (text, expected) in cases {
         let pieces: Vec<Piece> = text
@@ -2538,9 +2538,9 @@ fn balanced_spaces_matches_consecutive_leading_break_cjk_and_nbsp_rules() {
                 _ => Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)),
             })
             .collect();
-        let got: Vec<(usize, EastAsianNeighbors)> = balanced_spaces(&pieces)
+        let got: Vec<(usize, BalancedSpan)> = balanced_spaces(&pieces)
             .into_iter()
-            .map(|s| (s.index, s.neighbors))
+            .map(|s| (s.index, s.span))
             .collect();
         assert_eq!(got, expected, "case {text:?}");
     }
@@ -2574,15 +2574,15 @@ fn balanced_spaces_matches_consecutive_leading_break_cjk_and_nbsp_rules() {
         .chars()
         .map(|ch| Piece::Glyph(Glyph::plain(FaceIndex::nth(0), ch)))
         .collect();
-    let hdr_got: Vec<(usize, EastAsianNeighbors)> =
+    let hdr_got: Vec<(usize, BalancedSpan)> =
         balanced_spaces_with_fields(&hdr_pieces, &[4..5, 9..10], &[])
             .into_iter()
-            .map(|s| (s.index, s.neighbors))
+            .map(|s| (s.index, s.span))
             .collect();
-    // No East Asian character stands beside them.
+    // Each is a single plain space with no East Asian character beside it.
     assert_eq!(
         hdr_got,
-        [3, 5, 8, 10].map(|index| (index, EastAsianNeighbors::None))
+        [3, 5, 8, 10].map(|index| (index, BalancedSpan::LoneLatin))
     );
 }
 

@@ -3138,8 +3138,9 @@ value = "Keep"
 [quirks.FitPageHeight]
 value = "FitPage"
 
-# Before mode 15 under compressPunctuation, a line that runs past its width shrinks a space that the
-# balancing widened as it shrinks a plain space, unless an East Asian character stands beside it.
+# Before mode 15 under compressPunctuation, a line that runs past its width shrinks a single space that
+# the balancing widened as it shrinks a plain space, unless an East Asian character stands beside it;
+# a run of two or more balanced spaces keeps its width.
 [quirks.LatinBalancedSpaces]
 value = "Shrink"
 
