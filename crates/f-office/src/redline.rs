@@ -42,6 +42,9 @@ use crate::{Target, Warned, Warnings};
 ///   `revised_docx`, with its own tracked changes accepted.
 /// - Rejecting all revisions restores those of `original_docx`, with its own tracked changes
 ///   accepted.
+/// - Its people part (`word/people.xml`) names the authors of its changes and comments, those of
+///   `original_docx` first, so that each author keeps their color in Word. The entries that it
+///   gains hold the names alone, with no account and no email address.
 /// - Documents whose stories are equal give zero revisions and return `original_docx` with its
 ///   own tracked changes accepted, unchanged when it has none, with the comments of
 ///   `revised_docx` added when it has some, and without its content controls that pair with
@@ -93,16 +96,17 @@ pub fn redline(
         &limits,
     )
     .map_err(redline_error)?;
-    Ok(match commented {
-        Some(docx) => Warned::new(
-            Edited {
-                docx,
-                expected: None,
-            },
-            edited.warnings,
-        ),
-        None => edited,
-    })
+    let track = compared.redline.is_some().then_some(track.author.as_str());
+    let docx = commented.unwrap_or(edited.value.docx);
+    let named =
+        planner::with_people(&docx, original_docx, track, &limits).map_err(redline_error)?;
+    Ok(Warned::new(
+        Edited {
+            docx: named.unwrap_or(docx),
+            expected: None,
+        },
+        edited.warnings,
+    ))
 }
 
 /// `docx` with every tracked change of its stories accepted, or `docx` itself when none holds

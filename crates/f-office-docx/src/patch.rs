@@ -61,6 +61,7 @@ use crate::transaction::staged::{self, StagedPartChange};
 use crate::transaction::{EditDefinitions, Inline};
 use expected::Outcome;
 use parts::Additions;
+pub(crate) use parts::{name_people, stage_of};
 use path::Selected;
 use tree::{Target, Tree};
 

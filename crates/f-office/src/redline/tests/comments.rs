@@ -545,6 +545,59 @@ fn redline_brings_a_comments_part_and_the_relationships_of_its_comments() {
     assert_eq!(rel.target, "https://example.com/guide");
 }
 
+/// The revised document's people part, which names the account and the email address of a person.
+const ACCOUNTS: &str = concat!(
+    r#"<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">"#,
+    r#"<w15:person w15:author="Gamma"><w15:presenceInfo w15:providerId="AD" w15:userId="S::gamma@example.com::77aa"/></w15:person>"#,
+    r#"</w15:people>"#,
+);
+
+/// The redline names its authors in the people part: the one of its changes, and then those of
+/// the comments that came from the revised document. The part holds their names alone, also when
+/// the revised document names a person's account.
+#[test]
+fn the_redline_names_its_authors_without_their_accounts() {
+    let original = document(&[plain(PLAN), plain(MONDAY)], &[], &[]);
+    let note = comment("0", "Check the plan.", None);
+    let types = format!(
+        r#"<Override PartName="/word/document.xml" ContentType="{TYPES}.document.main+xml"/><Override PartName="/word/comments.xml" ContentType="{TYPES}.comments+xml"/><Override PartName="/word/people.xml" ContentType="{TYPES}.people+xml"/>"#
+    );
+    let revised =
+        testing::docx(&[commented("0", "Read the ", "plan", "."), plain(TUESDAY)].concat())
+            .word_part("rIdComments", "comments", "comments.xml", "comments", &note)
+            .relationship(testing::DOCUMENT, "rIdPeople", "people", "people.xml")
+            .part("word/people.xml", ACCOUNTS.to_owned())
+            .part("[Content_Types].xml", content_types(&types))
+            .zip()
+            .unwrap();
+    let docx = redlined(&original, &revised);
+    let (name, xml) = related(&docx, "/people").unwrap();
+    assert_eq!(name, "word/people.xml");
+    let doc = parse(&xml);
+    let people: Vec<&str> = elements(&doc, W15, "person")
+        .into_iter()
+        .filter_map(|person| doc.attribute(person, Some(W15), "author"))
+        .collect();
+    assert_eq!(people, ["Reviewer", "Gamma"]);
+    assert!(elements(&doc, W15, "presenceInfo").is_empty(), "{xml}");
+    let package = Package::open(&docx, &Limits::default()).unwrap();
+    for part in package.part_names() {
+        let bytes = package.read_part(part).unwrap().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("gamma@example.com"), "{part}: {text}");
+        assert!(!text.contains("77aa"), "{part}: {text}");
+    }
+}
+
+/// Two documents of the same text give the original's bytes, with no people part.
+#[test]
+fn a_redline_without_a_change_names_nobody() {
+    let original = document(&[plain(PLAN)], &[], &[]);
+    let track = TrackChanges::new("Reviewer".to_owned());
+    let same = redline(&original, &original, &track, EditLimits::default()).unwrap();
+    assert!(same.value.docx == original);
+}
+
 /// Freezes every part that the redline of each case changes, with the anchors of the comments
 /// in the main part as the redline writes them itself, so that a writer that takes its place
 /// writes the same. No rendering of Word checked these bytes. The frozen listing stands in
@@ -559,7 +612,8 @@ fn the_redline_writes_the_frozen_parts_of_the_comments_of_both_documents() {
             (case.name, changed_parts(&original, &docx).unwrap())
         })
         .collect();
-    let listing = frozen_listing(&found);
+    // The people part ends its XML declaration with CR LF, which the listing holds as LF.
+    let listing = frozen_listing(&found).replace("\r\n", "\n");
     assert!(
         listing.trim() == include_str!("comments_frozen_parts.txt").trim(),
         "{listing}"

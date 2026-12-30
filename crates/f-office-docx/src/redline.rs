@@ -3,8 +3,8 @@
 //! written into the original as tracked changes. `f_office::redline` runs it: it accepts the
 //! tracked changes of both documents through the edit list with the operations of
 //! [`acceptances`], takes their comment anchors out ([`CommentAnchors::take`]), compares them
-//! ([`compare()`]), applies the track's settings to the redline, and puts the comments back
-//! ([`with_comments`]).
+//! ([`compare()`]), applies the track's settings to the redline, puts the comments back
+//! ([`with_comments`]), and names the redline's authors in its people part ([`with_people`]).
 //!
 //! The comparison reads each story of both packages (the body, the headers and footers, the
 //! footnotes and endnotes, and the text boxes inside them) as blocks: paragraphs and tables of
@@ -41,6 +41,7 @@ mod marked;
 mod markup;
 mod package;
 mod paragraph;
+mod people;
 mod runs;
 mod stage;
 mod story;
@@ -49,6 +50,7 @@ mod write;
 
 pub use accept::acceptances;
 pub use comments::{CommentAnchors, with_comments};
+pub use people::with_people;
 
 /// What the tests of a frontend of the redline read of the planner: the namespaces of the
 /// attributes that name a relationship, the Strict namespaces that the planner reads as their

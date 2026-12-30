@@ -117,15 +117,7 @@ pub(super) struct Additions<'a> {
 impl<'a> Additions<'a> {
     /// The additions of a list whose main document part is `main`.
     pub(super) fn new(package: &'a Package, main: &'a str, limits: &'a XmlLimits) -> Self {
-        let types = package
-            .relationships("")
-            .ok()
-            .and_then(|part| Relationship::by_type(&part.relationships, "/officeDocument"))
-            .and_then(|rel| rel.rel_type.strip_suffix(OFFICE_DOCUMENT))
-            .unwrap_or(TRANSITIONAL_TYPES);
-        let stage = StagedPackage::new(*limits)
-            .with_names(package.part_names())
-            .with_types(types);
+        let stage = stage_of(package, limits);
         Self {
             package,
             limits,
@@ -690,25 +682,12 @@ impl<'a> Additions<'a> {
             self.stage.read_from(self.package, name);
             self.stage.read_added(name);
         }
-        let part = self.stage.part_by_type(self.main, ns::REL_PEOPLE);
-        if old.is_some() && part.is_none() {
+        if old.is_some() && self.stage.part_by_type(self.main, ns::REL_PEOPLE).is_none() {
             return Ok(());
         }
-        if let Some(name) = &part {
-            self.stage.read_from(self.package, name);
-            self.stage.read_added(name);
-        }
-        let Some(people) = People::of(&self.stage, self.main) else {
-            return Ok(());
-        };
-        authors.retain(|author| !people.names(author));
-        if authors.is_empty() {
-            return Ok(());
-        }
-        let trees = &mut PartTrees::default();
-        let order = AuthorOrder::read(self.package, trees, self.main, held);
-        (people.add(&mut self.stage, self.main, &order, &authors))
-            .map_err(|refusal| refused(part.as_deref().unwrap_or(&relationships), refusal))
+        let (package, main) = (self.package, self.main);
+        let order = || AuthorOrder::read(package, &mut PartTrees::default(), main, held);
+        name_people(&mut self.stage, (package, main), order, &mut authors)
     }
 
     /// The changes of the parts of the stage, in the order of their names.
@@ -1055,6 +1034,50 @@ fn refused(name: &str, refusal: Refusal) -> PatchFault {
         part: name.to_owned(),
         why,
     }
+}
+
+/// The stage of the changes of `package`, whose XML parts read within `limits`.
+pub(crate) fn stage_of(package: &Package, limits: &XmlLimits) -> StagedPackage {
+    let types = package
+        .relationships("")
+        .ok()
+        .and_then(|part| Relationship::by_type(&part.relationships, "/officeDocument"))
+        .and_then(|rel| rel.rel_type.strip_suffix(OFFICE_DOCUMENT))
+        .unwrap_or(TRANSITIONAL_TYPES);
+    StagedPackage::new(*limits)
+        .with_names(package.part_names())
+        .with_types(types)
+}
+
+/// Names in the people part of `stage`, a stage of `package` whose main document part is
+/// `main`, those of `authors` whom the part lacks, after the authors of `order`
+/// ([`People::add`]). The part stays as it is when it names them all, and a package whose parts
+/// for it do not read gets none.
+pub(crate) fn name_people(
+    stage: &mut StagedPackage,
+    (package, main): (&Package, &str),
+    order: impl FnOnce() -> AuthorOrder,
+    authors: &mut Vec<&str>,
+) -> Result<(), PatchFault> {
+    let relationships = relationships_part(main);
+    for name in [CONTENT_TYPES_PART, &relationships] {
+        stage.read_from(package, name);
+        stage.read_added(name);
+    }
+    let part = stage.part_by_type(main, ns::REL_PEOPLE);
+    if let Some(name) = &part {
+        stage.read_from(package, name);
+        stage.read_added(name);
+    }
+    let Some(people) = People::of(stage, main) else {
+        return Ok(());
+    };
+    authors.retain(|author| !people.names(author));
+    if authors.is_empty() {
+        return Ok(());
+    }
+    (people.add(stage, main, &order(), authors))
+        .map_err(|refusal| refused(part.as_deref().unwrap_or(&relationships), refusal))
 }
 
 /// The fault of the part `name` that does not read.

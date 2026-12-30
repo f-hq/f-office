@@ -6,7 +6,8 @@
 //! paragraph of the redline has one of them, and then take new ones; the relationships that it
 //! names come into the redline's comments part. The part that links replies to their comments
 //! (`commentsExtended`) gains the copied comments' entries. A part of the comments' durable
-//! IDs, extensions or people comes from the revised document when the redline has none.
+//! IDs or extensions comes from the revised document when the redline has none; its people part
+//! does not, because it may name the people's accounts ([`super::super::with_people`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -40,8 +41,8 @@ const COMMENTS: &str = "/comments";
 const EXTENDED: &str = "/commentsExtended";
 
 /// The last segments of the relationship types of the parts beside the comments: their
-/// durable IDs, their extensions and the people who wrote them.
-const BESIDE: [&str; 3] = ["/commentsIds", "/commentsExtensible", "/people"];
+/// durable IDs and their extensions.
+const BESIDE: [&str; 2] = ["/commentsIds", "/commentsExtensible"];
 
 /// A part that a main part names by a relationship, with its XML.
 struct Related {
