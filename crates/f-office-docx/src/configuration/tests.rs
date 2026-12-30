@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
 use super::{
-    Configuration, Fonts, KEYS, NumberSeparators, PageOffset, Printer, Region, Screen,
+    Configuration, Fonts, KEYS, LanguageTag, NumberSeparators, PageOffset, Printer, Region, Screen,
     ScreenPixels, rank,
 };
 use crate::Target;
@@ -19,6 +19,12 @@ fn gives_each_target_the_defaults_of_its_profile() {
     );
     assert_eq!(win.region, Some(Region::EnSg));
     assert!(win.fonts.installed.is_empty() && win.fonts.uses.is_empty());
+}
+
+#[test]
+fn gives_word_for_windows_the_language_of_its_machine() {
+    let win = Configuration::of("word-win".parse().unwrap());
+    assert_eq!(win.language, Some("en-SG".parse::<LanguageTag>().unwrap()));
 }
 
 #[test]
@@ -41,9 +47,13 @@ fn has_no_screen_without_its_pixels() {
 
 #[test]
 fn reads_and_writes_the_keys_by_their_names() {
-    let json = r#"{"target":"word-win","printer":{"dots_per_inch":1200,"page_offset":"none"},"zone_minutes":-300,"number_separators":",.","region":"en-US","fonts":{"installed":{"Aptos":true,"Arial":false},"use":{"Calibri":"Carlito"}}}"#;
+    let json = r#"{"target":"word-win","printer":{"dots_per_inch":1200,"page_offset":"none"},"zone_minutes":-300,"number_separators":",.","region":"en-US","language":"ja-JP","fonts":{"installed":{"Aptos":true,"Arial":false},"use":{"Calibri":"Carlito"}}}"#;
     let configuration: Configuration = serde_json::from_str(json).unwrap();
     assert_eq!(configuration.printer.page_offset, Some(PageOffset::None));
+    assert_eq!(
+        configuration.language.as_ref().map(LanguageTag::as_str),
+        Some("ja-JP")
+    );
     assert_eq!(configuration.fonts.uses["Calibri"], "Carlito");
     assert_eq!(serde_json::to_string(&configuration).unwrap(), json);
     // An empty configuration sets nothing and writes nothing.
@@ -65,6 +75,11 @@ fn refuses_an_unknown_key_target_or_value() {
         r#"{"printer":{"page_offset":"some"}}"#,
         r#"{"number_separators":".."}"#,
         r#"{"region":"xx-XX"}"#,
+        r#"{"language":""}"#,
+        r#"{"language":"123"}"#,
+        r#"{"language":"en_US"}"#,
+        r#"{"language":"en--US"}"#,
+        r#"{"language":"ja-JP "}"#,
         r#"{"fonts":{"environment":"fonts/word-win.toml"}}"#,
         r#"{"fonts":{"installed":{"Aptos":"yes"}}}"#,
     ] {
@@ -117,6 +132,7 @@ fn every_field() -> Configuration {
         zone_minutes: Some(-300),
         number_separators: Some(NumberSeparators::new(',', '.').unwrap()),
         region: Some(Region::EnUs),
+        language: Some("ja-JP".parse().unwrap()),
         proofing_languages: Some(["de".to_owned(), "en".to_owned()].into()),
         fonts: Fonts {
             installed: [("Comic Sans MS".to_owned(), true)].into(),
@@ -143,6 +159,7 @@ fn gives_each_field_a_path_of_its_keys_in_their_order_and_merges_each_one() {
             "zone_minutes",
             "number_separators",
             "region",
+            "language",
             "proofing_languages",
             r#"fonts.installed."Comic Sans MS""#,
             "fonts.use.Aptos",

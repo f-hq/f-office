@@ -563,11 +563,13 @@ impl Layout<'_> {
     }
 
     /// The East Asian script governing punctuation compression and mark sides: the document
-    /// default run's East Asian language (`w:docDefaults/w:rPrDefault/w:rPr/w:lang/@w:eastAsia`).
+    /// default run's East Asian language (`w:docDefaults/w:rPrDefault/w:rPr/w:lang/@w:eastAsia`),
+    /// or the machine's preferred authoring language (`Configuration.language`) when omitted.
     /// `w:themeFontLang/@w:eastAsia` alone does not supply a punctuation language when
     /// `w:lang/@w:eastAsia` is absent.
     pub(super) fn east_asian_punctuation_script(&self) -> Option<EastAsianScript> {
-        self.styles.default_run().east_asian_script()
+        self.shaper
+            .effective_east_asian_script(self.styles.default_run().east_asian_language)
     }
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
@@ -584,11 +586,12 @@ impl Layout<'_> {
         ) && self.justifies_east_asian()
     }
 
-    /// Whether the document's East Asian language (theme or default run) is Korean.
+    /// Whether the document's East Asian language (theme, default run, or machine authoring
+    /// language) is Korean.
     pub(super) fn is_korean_document(&self) -> bool {
         self.settings
             .east_asian_script
-            .or(self.styles.default_run().east_asian_script())
+            .or_else(|| self.east_asian_punctuation_script())
             == Some(EastAsianScript::Korean)
     }
 

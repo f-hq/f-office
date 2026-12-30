@@ -16,6 +16,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+mod language;
 mod region;
 mod separators;
 
@@ -23,6 +24,7 @@ mod separators;
 /// read.
 pub use crate::profile::Error;
 pub use crate::profile::Target;
+pub use language::{LanguageTag, LanguageTagError};
 pub use region::Region;
 pub use separators::{NumberSeparators, NumberSeparatorsError};
 
@@ -50,6 +52,12 @@ pub struct Configuration {
     /// of the short date in the dates of charts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<Region>,
+    /// The preferred authoring language of Office on Word's machine, such as `"en-SG"`, `"ja-JP"`,
+    /// `"zh-CN"`, `"zh-TW"`, `"ko-KR"`, or `"de-DE"`. When a document omits `w:lang`, Word falls
+    /// back to this language for East Asian punctuation compression, kerning, hanging punctuation,
+    /// and PDF `/Lang`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<LanguageTag>,
     /// Installed proofing languages whose words automatic hyphenation may break (BCP-47 tags
     /// such as `"en"`, `"de"`, `"it"`). When unset, the target profile's default set applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,7 +335,7 @@ type Keys = Vec<String>;
 
 /// The keys of the configuration in the order of its fields: each the path of a value, or of a
 /// table of values by family name, such as `fonts.installed`.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "target",
     "printer.dots_per_inch",
     "printer.page_offset",
@@ -336,6 +344,7 @@ const KEYS: [&str; 11] = [
     "zone_minutes",
     "number_separators",
     "region",
+    "language",
     "proofing_languages",
     "fonts.installed",
     "fonts.use",

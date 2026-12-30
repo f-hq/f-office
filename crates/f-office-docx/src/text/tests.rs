@@ -12256,3 +12256,106 @@ fn suppresses_gap_spread_follows_unbalanced_non_east_asian_open_type_steps() {
         );
     }
 }
+
+#[test]
+fn machine_authoring_language_governs_absent_east_asian_punctuation_and_fallback_lang() {
+    use crate::configuration::LanguageTag;
+    use crate::props::{EastAsianLanguage, EastAsianScript, FontRef};
+
+    struct CjkPunctFonts;
+    impl crate::Fonts for CjkPunctFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.metrics.units_per_em = 1000;
+            chosen.metrics.east_asian = true;
+            Some(chosen)
+        }
+        fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Joining.glyph(font, ch)
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
+            Some(1000)
+        }
+    }
+
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let family = "TestCJK";
+    let props = RunProps {
+        font_east_asia: Some(Box::new(FontRef::Name(family.into()))),
+        font_ascii: Some(FontRef::Name(family.into())),
+        font_hansi: Some(FontRef::Name(family.into())),
+        size: Some(21),
+        ..RunProps::default()
+    };
+
+    let measure_marks = |tag: &str| {
+        let lang: LanguageTag = tag.parse().unwrap();
+        let settings = super::ShaperSettings::base().with_language(lang);
+        let mut shaper = super::Shaper::new(&CjkPunctFonts, &theme, &table, &settings);
+        let mut glyphs = Vec::new();
+        shaper.measure(
+            &props,
+            "\u{3001}\u{FF08}\u{30FB}\u{3016}\u{FE50}",
+            &mut glyphs,
+        );
+        let has_half: Vec<bool> = glyphs
+            .iter()
+            .map(|g| g.punctuation_half != super::PunctuationHalf::Absent)
+            .collect();
+        let ea_lang = glyphs[0].east_asian_language;
+        let default_kind = shaper.east_asian_default_kind(&RunProps::default());
+        let para_lang_id = shaper.paragraph_language(&RunProps::default()).unwrap();
+        let para_tag = shaper.language_tags()[para_lang_id.index()].clone();
+        (has_half, ea_lang, default_kind, para_tag)
+    };
+
+    // Marks tested in order: `、` (stop), `（` (universal bracket), `・` (ja), `〖` (zh-CN), `﹐` (zh-TW).
+    let cases = [
+        (
+            "en-SG",
+            Some([false, true, false, false, false]),
+            EastAsianLanguage::NonEastAsian,
+            super::EastAsianDefault::None,
+        ),
+        (
+            "ja-JP",
+            Some([true, true, true, false, false]),
+            EastAsianLanguage::Script(EastAsianScript::Japanese),
+            super::EastAsianDefault::ThemeSlot,
+        ),
+        (
+            "zh-CN",
+            Some([true, true, false, true, false]),
+            EastAsianLanguage::Script(EastAsianScript::Simplified),
+            super::EastAsianDefault::ThemeSlot,
+        ),
+        (
+            "zh-TW",
+            Some([true, true, false, false, true]),
+            EastAsianLanguage::Script(EastAsianScript::Traditional),
+            super::EastAsianDefault::ThemeSlot,
+        ),
+        (
+            "ko-KR",
+            None,
+            EastAsianLanguage::Script(EastAsianScript::Korean),
+            super::EastAsianDefault::ThemeSlot,
+        ),
+        (
+            "de-DE",
+            Some([false, true, false, false, false]),
+            EastAsianLanguage::NonEastAsian,
+            super::EastAsianDefault::None,
+        ),
+    ];
+    for (tag, expected_half, expected_ea, expected_def) in cases {
+        let (half, ea, def, para_tag) = measure_marks(tag);
+        if let Some(expected_half) = expected_half {
+            assert_eq!(half, expected_half, "{tag}");
+        }
+        assert_eq!(ea, Some(expected_ea), "{tag}");
+        assert_eq!(def, expected_def, "{tag}");
+        assert_eq!(para_tag, tag, "{tag}");
+    }
+}

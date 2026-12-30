@@ -2347,20 +2347,32 @@ impl<'a> Shaper<'a> {
     }
 
     /// The languages of the text of a run that names the tags `tags`, each kind of its text
-    /// that names no language taking the region's.
+    /// that names no language taking the machine's authoring language (`Configuration.language`).
     pub(crate) fn run_languages(&self, tags: RunTags<'_>) -> RunLanguages {
         RunLanguages::of(
             tags,
             &mut self.languages.borrow_mut(),
-            self.settings.region.tag(),
+            self.settings.language.as_str(),
         )
     }
 
     /// The language of a paragraph whose mark has the properties `mark`: the mark's Latin
-    /// language, or the region's where the mark names none.
+    /// language, or the machine's authoring language where the mark names none.
     pub(crate) fn paragraph_language(&self, mark: &RunProps) -> Option<LanguageId> {
-        let tag = mark.lang.as_deref().unwrap_or(self.settings.region.tag());
+        let tag = mark
+            .lang
+            .as_deref()
+            .unwrap_or(self.settings.language.as_str());
         self.languages.borrow_mut().id(tag)
+    }
+
+    /// The effective East Asian script for a run or document default: its explicit
+    /// `w:lang/@w:eastAsia`, or the machine's preferred authoring language when omitted.
+    pub(crate) fn effective_east_asian_script(
+        &self,
+        explicit: Option<crate::props::EastAsianLanguage>,
+    ) -> Option<crate::props::EastAsianScript> {
+        self.settings.effective_east_asian_script(explicit)
     }
 
     /// The language tags that the glyphs and the item sources of the text measured so far
@@ -3740,7 +3752,9 @@ impl<'a> Shaper<'a> {
             reflection: None,
             relief: None,
             kerned: kerned(props),
-            east_asian_script: props.east_asian_script(),
+            east_asian_script: self
+                .settings
+                .effective_east_asian_script(props.east_asian_language),
             ligatures: self.open_type_steps(props),
             scale: props.scale,
             border: face::RunBorder::None,
@@ -4459,9 +4473,12 @@ impl<'a> Shaper<'a> {
         // The font of the run's East Asian face, found when a character first asks for it.
         let mut east_asian: Option<Option<FontId>> = None;
         let mut last_punct_face: Option<(FaceIndex, bool)> = None;
+        let effective_ea = self
+            .settings
+            .effective_east_asian_language(props.east_asian_language);
         for glyph in measured.iter_mut() {
             glyph.direction = direction;
-            glyph.east_asian_language = props.east_asian_language;
+            glyph.east_asian_language = Some(effective_ea);
             let (ch, face) = (glyph.ch, glyph.face);
             let has_glyph = |side| match side {
                 FontSide::EastAsian => east_asian
@@ -4478,11 +4495,7 @@ impl<'a> Shaper<'a> {
                 (split_latin, split_complex),
                 has_glyph,
             );
-            if self.glyph_lacks_punctuation_half(
-                glyph,
-                props.east_asian_language,
-                &mut last_punct_face,
-            ) {
+            if self.glyph_lacks_punctuation_half(glyph, Some(effective_ea), &mut last_punct_face) {
                 glyph.punctuation_half = PunctuationHalf::Absent;
             }
         }
@@ -7333,7 +7346,17 @@ impl<'a> Shaper<'a> {
     /// `w:eastAsiaTheme`, and whether it is a theme slot or a literal East Asian font name.
     pub(crate) fn east_asian_default_kind(&self, defaults: &RunProps) -> EastAsianDefault {
         let Some(slot) = defaults.font_east_asia.as_deref() else {
-            return EastAsianDefault::None;
+            return if self
+                .settings
+                .language
+                .east_asian_language()
+                .script()
+                .is_some()
+            {
+                EastAsianDefault::ThemeSlot
+            } else {
+                EastAsianDefault::None
+            };
         };
         if matches!(slot, FontRef::MinorEastAsia | FontRef::MajorEastAsia) {
             return match self.theme_family(slot, defaults.east_asian_script()) {

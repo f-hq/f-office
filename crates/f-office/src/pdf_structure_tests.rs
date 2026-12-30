@@ -533,6 +533,21 @@ fn gives_each_sequence_of_text_its_language_and_a_part_of_another_language_a_spa
         read.sequences,
         [[span("en-SG"), span("de-DE"), span("en-SG")]]
     );
+
+    // Setting `configuration.language` independently overrides the fallback language tag while
+    // leaving `region` for chart date formatting.
+    let mut lang_options = Options::base();
+    lang_options.configuration.region = Some(crate::Region::EnSg);
+    lang_options.configuration.language = Some("ja-JP".parse().unwrap());
+    let ja_doc = Document::open(&docx(&body, ("", "")), &carlito(), &lang_options)
+        .unwrap()
+        .value;
+    let ja_read = self::read(&tagged_pdf(&ja_doc));
+    assert_eq!(ja_read.tree, "Document(P@0(Span[de]@0))");
+    assert_eq!(
+        ja_read.sequences,
+        [[span("ja-JP"), span("de-DE"), span("ja-JP")]]
+    );
 }
 
 #[test]

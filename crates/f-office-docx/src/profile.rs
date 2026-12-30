@@ -534,6 +534,9 @@ pub struct Profile {
     decimal_mark: char,
     /// The screen of the machine (`screen`), when a quirk draws on its pixels.
     screen: Option<crate::configuration::ScreenPixels>,
+    /// The preferred authoring language of Office on Word's machine (`language`), defaulting to
+    /// the machine's Windows region when unset.
+    language: crate::configuration::LanguageTag,
     /// Configured proofing languages for automatic hyphenation, or none to use the target
     /// profile's default language set.
     proofing_languages: Option<Vec<f_office_hyphenate::Language>>,
@@ -708,6 +711,11 @@ impl Profile {
         };
         let (proofing_languages, sea_line_break) =
             parse_proofing_languages(own.configuration.proofing_languages.as_ref())?;
+        let language = own.configuration.language.unwrap_or_else(|| {
+            crate::configuration::LanguageTag::of_region(
+                own.configuration.region.unwrap_or_default(),
+            )
+        });
         let environment_name = own
             .fonts
             .environment
@@ -744,6 +752,7 @@ impl Profile {
             zone_minutes,
             decimal_mark: number_separators.unwrap_or_default().decimal(),
             screen,
+            language,
             proofing_languages,
             sea_line_break,
             target,
@@ -813,6 +822,12 @@ impl Profile {
     #[must_use]
     pub(crate) const fn quirks(&self) -> crate::quirks::Quirks {
         self.quirks
+    }
+
+    /// The preferred authoring language of Office on Word's machine (`language`).
+    #[must_use]
+    pub(crate) const fn language(&self) -> crate::configuration::LanguageTag {
+        self.language
     }
 
     /// Configured proofing languages for automatic hyphenation, or `None` to use the target's

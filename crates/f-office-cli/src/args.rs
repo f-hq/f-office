@@ -372,6 +372,9 @@ The keys:
                           as .,
   region                  the region that Windows is set to on the machine, en-US or en-SG, for
                           the month names and the short date of charts
+  language                the preferred authoring language of Office on Word's machine, such as
+                          en-SG, ja-JP, zh-CN, zh-TW, ko-KR, or de-DE, for East Asian
+                          punctuation and PDF /Lang when a document omits w:lang
   fonts.installed.FAMILY  true when Word's machine has the family, as Word has the family of a
                           face that a document carries; false when it lacks the family
   fonts.use.FAMILY        the family that draws FAMILY where this computer has no face of

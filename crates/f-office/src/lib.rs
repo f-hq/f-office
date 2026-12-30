@@ -63,10 +63,10 @@ pub use f_office_docx::{
     AddressError, AddressStep, ArtPictures, ArtPicturesError, ArtPicturesFault, CellFrame,
     CellPlace, CheckpointDisabled, Configuration, ContentKind, DateTime, DirtyPage, EditFailure,
     EditableLayoutEngine, EndHyphen, FastPathBailout, HyphenationLanguage, HyphenationLoadError,
-    HyphenationPatterns, IncrementalEditUpdate, LineTextEnd, LineTurn, LinkTarget,
-    NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason, Region, StoryBookmark,
-    StoryLink, StoryNoteReference, StoryParagraph, Target, TextBlock, TextBlockKind, TextCluster,
-    TextLine, TextStory,
+    HyphenationPatterns, IncrementalEditUpdate, LanguageTag, LanguageTagError, LineTextEnd,
+    LineTurn, LinkTarget, NumberSeparators, NumberSeparatorsError, ParagraphHead, ReflowReason,
+    Region, StoryBookmark, StoryLink, StoryNoteReference, StoryParagraph, Target, TextBlock,
+    TextBlockKind, TextCluster, TextLine, TextStory,
 };
 pub use f_office_docx::{
     Alignment, BlockFormat, BlockFormats, BorderLine, BorderSide, BorderStyle, CellFormat,

@@ -177,8 +177,9 @@ pub struct ShaperSettings {
     /// exact in its height.
     pub(crate) use_word97_line_break_rules: crate::styles::CompatFlag,
     /// The region of Word's machine, whose language a run's text takes where the run names
-    /// none.
-    pub(crate) region: crate::configuration::Region,
+    /// The preferred authoring language of Office on Word's machine, used as fallback when a run
+    /// or document default omits `w:lang`.
+    pub(crate) language: crate::configuration::LanguageTag,
 }
 
 impl ShaperSettings {
@@ -219,15 +220,37 @@ impl ShaperSettings {
             dot_steps: None,
             suppress_top_spacing_wp,
             use_word97_line_break_rules,
-            region: crate::configuration::Region::default(),
+            language: crate::configuration::LanguageTag::default(),
         }
     }
 
-    /// Returns a copy for a machine of the region `region`.
+    /// Returns a copy for a machine with the preferred Office authoring language `language`.
     #[must_use]
-    pub(crate) const fn with_region(mut self, region: crate::configuration::Region) -> Self {
-        self.region = region;
+    pub(crate) const fn with_language(
+        mut self,
+        language: crate::configuration::LanguageTag,
+    ) -> Self {
+        self.language = language;
         self
+    }
+
+    /// The effective East Asian language for a run or document default: its explicit
+    /// `w:lang/@w:eastAsia`, or the machine's preferred authoring language when omitted.
+    #[must_use]
+    pub(crate) fn effective_east_asian_language(
+        &self,
+        explicit: Option<crate::props::EastAsianLanguage>,
+    ) -> crate::props::EastAsianLanguage {
+        explicit.unwrap_or_else(|| self.language.east_asian_language())
+    }
+
+    /// The effective East Asian script for a run or document default, if East Asian.
+    #[must_use]
+    pub(crate) fn effective_east_asian_script(
+        &self,
+        explicit: Option<crate::props::EastAsianLanguage>,
+    ) -> Option<crate::props::EastAsianScript> {
+        self.effective_east_asian_language(explicit).script()
     }
 
     /// Returns a copy with Southeast Asian word-boundary line breaking configured.

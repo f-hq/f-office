@@ -761,8 +761,8 @@ pub use body::ParagraphId;
 pub use body::links::LinkTarget;
 pub use comments::CommentInfo;
 pub use configuration::{
-    Configuration, NumberSeparators, NumberSeparatorsError, PageOffset, PageOffsetError, Printer,
-    Region, Target,
+    Configuration, LanguageTag, LanguageTagError, NumberSeparators, NumberSeparatorsError,
+    PageOffset, PageOffsetError, Printer, Region, Target,
 };
 pub use dates::DateTime;
 pub(crate) use font_choice::FontChoice;
@@ -1090,7 +1090,7 @@ impl ParsedDocx {
         text::ShaperSettings::of(&self.settings, &self.quirks, self.device.dot_size())
             .with_sea_line_break(profile.sea_line_break())
             .with_template_run_defaults(self.styles.template_run_defaults())
-            .with_region(self.reader.plot_rules().region())
+            .with_language(profile.language())
     }
 
     /// The text blocks of the body, in the order of the document, as a reader of the document

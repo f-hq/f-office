@@ -23,6 +23,9 @@ number_separators = ".,"
 # The region that Windows is set to, English (Singapore): the month names and the order of the
 # short date in chart labels.
 region = "en-SG"
+# The preferred authoring language of Office on Word's machine, English (Singapore): fallback
+# language when a document omits w:lang (East Asian punctuation, PDF /Lang).
+language = "en-SG"
 
 # The printer that Word lays out for has 600 dots per inch, and the layout device takes its
 # grid: glyphs step by whole dots of 0.12 pt, and text is drawn at the font size rounded to the

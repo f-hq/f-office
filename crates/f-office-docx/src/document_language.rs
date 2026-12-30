@@ -60,7 +60,7 @@ impl Languages {
 /// its first subtag is not a language subtag of letters, as in `x-none` or a hexadecimal
 /// language code such as `0409`, or when a subtag is empty, too long or holds another
 /// character than a letter or a digit.
-fn canonical(tag: &str) -> Option<String> {
+pub(crate) fn canonical(tag: &str) -> Option<String> {
     let mut subtags = tag.split('-');
     let language = subtags.next()?;
     let letters = language.bytes().all(|byte| byte.is_ascii_alphabetic());
