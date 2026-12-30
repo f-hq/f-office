@@ -375,11 +375,11 @@ impl ModeRules {
         self.holds_from(params::HIDDEN_MARK_BORDERS_MODE)
     }
 
-    /// Whether a paragraph that starts with a page or column break in hidden text keeps its list
-    /// label and its first-line indent. If not, it keeps them only where a shown break follows
-    /// at once (`HIDDEN_BREAK_LABEL_MODE`).
+    /// Whether a paragraph keeps its start (its list label, its first-line indent and its space
+    /// before) where a page or column break in hidden text ends its leading breaks
+    /// (`HIDDEN_BREAK_LABEL_MODE`).
     #[must_use]
-    pub fn draws_label_at_hidden_break(self) -> bool {
+    pub fn keeps_start_at_hidden_break(self) -> bool {
         self.holds_from(params::HIDDEN_BREAK_LABEL_MODE)
     }
 
