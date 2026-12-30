@@ -1223,14 +1223,17 @@ impl Layout<'_> {
     /// wrap/effect distance in modern layout), and that of the drawings that count for
     /// center/bottom vertical alignment (always including bottom wrap/effect distance). A
     /// drawing that does not wrap text counts there where its box reaches into the cell as the
-    /// target asks.
+    /// target asks. A drawing laid out outside the cell lowers neither bottom where the target
+    /// lays it out in the flow that holds the table.
     fn lower_cell_floor(
         &mut self,
         drawing: &Floating,
         (x, y, size, height): (Length, Length, Size, Length),
         from_cell: bool,
     ) {
-        if !drawing.v.from.follows_text() && !from_cell {
+        let in_table_flow = self.outside_its_cell(drawing)
+            && decisions::row_wrap(&self.context.quirks, ()).is_some();
+        if in_table_flow || !drawing.v.from.follows_text() && !from_cell {
             return;
         }
         let bottom = y + height;

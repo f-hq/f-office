@@ -6614,7 +6614,7 @@ pub enum OutsideCellDrawings {
     /// overlaps moves across into the first gap beside the wrap that is as wide as the table, or
     /// else down to the wrap's bottom, and the drawing keeps its place. The flow after the table
     /// keeps out of the wrap as out of a drawing of the body. A tight or through wrap moves no
-    /// row and stays the cell's.
+    /// row and stays the cell's. No drawing counts in the content that its cell aligns.
     ///
     /// - class: undocumented
     /// - status: derived

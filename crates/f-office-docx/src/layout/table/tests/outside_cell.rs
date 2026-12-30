@@ -7,7 +7,9 @@
 
 use f_office_units::Length;
 
-use crate::layout::testing::{AnchoredShape, SQUARE_WRAP, TIGHT_WRAP, moves_between, p, table};
+use crate::layout::testing::{
+    AnchoredShape, SQUARE_WRAP, TIGHT_WRAP, find, lay_out_as, moves_between, p, table,
+};
 use crate::quirks::OutsideCellDrawings;
 
 /// One point in EMU.
@@ -140,4 +142,37 @@ fn leaves_the_rows_of_a_tight_wrap_and_of_mode_15_where_they_lie() {
     assert_eq!(moves(&body(&tight, (1, 0)), 14, "abcz"), [(0, 0); 4]);
     let square = outside(("column", -30), ("paragraph", 10), (50, 30), SQUARE_WRAP);
     assert_eq!(moves(&body(&square, (1, 0)), 15, "abcz"), [(0, 0); 4]);
+}
+
+#[test]
+fn leaves_a_drawing_outside_its_cell_out_of_the_content_that_the_cell_aligns() {
+    // A rectangle of 20 by 60 pt in the middle cell, which lies in a row of 72 pt and 100 pt
+    // right of the margin.
+    let drawing = |across| {
+        let place = (("column", across), ("paragraph", 10));
+        outside(place.0, place.1, (20, 60), "<wp:wrapNone/>")
+    };
+    let aligned = |drawing: &str, align: &str| {
+        let cell = format!("<w:p><w:r>{drawing}</w:r><w:r><w:t>b</w:t>");
+        let properties = format!(r#"<w:tcPr><w:vAlign w:val="{align}"/></w:tcPr>"#);
+        body(drawing, (1, 0)).replacen(&cell, &format!("{properties}{cell}"), 1)
+    };
+    let label = |body: &str, mode, flow: OutsideCellDrawings| {
+        find(&lay_out_as(body, None, mode, flow), 'b').2
+    };
+    for align in ["center", "bottom"] {
+        let boxed = aligned(&drawing(140), align);
+        let [row, cell] = [OutsideCellDrawings::RowFlow, OutsideCellDrawings::CellFlow];
+        for mode in [12, 14] {
+            let alone = label(&aligned("", align), mode, row);
+            assert_eq!(label(&boxed, mode, row), alone, "{align} {mode}");
+            assert!(label(&boxed, mode, cell) < alone, "{align} {mode}");
+        }
+        // From mode 15 on, the drawing counts its place from its cell, lies in it and counts.
+        let alone = label(&aligned("", align), 15, row);
+        assert!(
+            label(&aligned(&drawing(40), align), 15, row) < alone,
+            "{align}"
+        );
+    }
 }
