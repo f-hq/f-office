@@ -244,7 +244,7 @@ fn keeps_measured_line_metrics_over_the_own_file_only_for_named_fonts() {
         .add_font(with_names(CARLITO, "Helvetica", "Version 1.0"))
         .unwrap()[0];
     let symbol = db
-        .add_font(with_names(CARLITO, "Symbol", "Version 1.0"))
+        .add_font(with_names(CARLITO, "Symbol", "Version 5.01"))
         .unwrap()[0];
     let environment = lines_and_names();
     let choice = FontChoice::new(&db, &environment, &with_line(HelveticaLine::TwelveTenthsEm));
@@ -1724,27 +1724,10 @@ fn lays_out_a_missing_symbol_font_with_its_stand_in_and_draws_it_with_its_drawin
 /// file, as Apple's: Carlito with the family Symbol, an ascent of 0.827 em, a descent of 0.299 em
 /// and, as Apple's has, its bullet at U+2022 and no glyph at the codes U+F020 to U+F0FF.
 fn symbol_file(version: &str) -> Vec<u8> {
-    let mut font = CARLITO.to_vec();
-    let names = table(&font, *b"name");
-    let storage = names + number(&font, names + 4, 2);
-    for record in (0..number(&font, names + 2, 2)).map(|index| names + 6 + 12 * index) {
-        let name = match number(&font, record + 6, 2) {
-            1 | 4 | 16 => "Symbol",
-            5 => version,
-            _ => continue,
-        };
-        // The Macintosh platform (1) writes one byte for a letter, the others UTF-16BE.
-        let text: Vec<u8> = if number(&font, record, 2) == 1 {
-            name.bytes().collect()
-        } else {
-            name.encode_utf16().flat_map(u16::to_be_bytes).collect()
-        };
-        assert!(text.len() <= number(&font, record + 8, 2));
-        let at = storage + number(&font, record + 10, 2);
-        font[at..at + text.len()].copy_from_slice(&text);
-        font[record + 8..record + 10]
-            .copy_from_slice(&u16::try_from(text.len()).unwrap().to_be_bytes());
-    }
+    let mut names = regular_names("Symbol", version);
+    names.retain(|(id, _)| *id != 6);
+    names.push((6, "Symbol".to_owned()));
+    let mut font = with_name_table(CARLITO, &names);
     let (hhea, os2) = (table(&font, *b"hhea"), os2_table(&font));
     let mut write = |at: usize, value: i16| {
         font[at..at + 2].copy_from_slice(&value.to_be_bytes());
