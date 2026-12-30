@@ -1091,7 +1091,12 @@ impl<'a> Painter<'a> {
                 GlyphPoints::InFontUnits => paint(&mut self.canvas, outline, transform, shows),
                 GlyphPoints::InPixels => {
                     placed.truncate(0);
-                    placed.extend(outline.elements().iter().map(|element| transform * *element));
+                    placed.extend(
+                        outline
+                            .elements()
+                            .iter()
+                            .map(|element| transform * *element),
+                    );
                     paint(&mut self.canvas, &placed, Affine::IDENTITY, shows);
                 }
                 GlyphPoints::OnHalfEmus => {
