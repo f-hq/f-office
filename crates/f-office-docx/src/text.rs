@@ -2741,14 +2741,27 @@ impl<'a> Shaper<'a> {
         self.settings.steps_without_bias(kerned, ch)
     }
 
-    /// Whether an OpenType feature of its run, such as standard ligatures, shapes the text of
-    /// the face `face`.
+    /// Whether OpenType shapes the East Asian text of the face `face`, so that the PDF writer
+    /// takes it script by script: an OpenType feature of its run is on, such as standard
+    /// ligatures, or the run is kerned, by the `GPOS` table of a face with proportional
+    /// punctuation, in another language than Simplified Chinese and Korean.
     pub(crate) fn shaped_by_open_type(&self, face: FaceIndex) -> bool {
         self.faces().get(face).is_some_and(|face| {
             let steps = self
                 .settings
                 .kerned_steps_of(face.kerned, face.ligatures, false);
-            steps.is_some_and(|(_, open_type)| open_type)
+            steps.is_some_and(|(_, open_type)| {
+                open_type
+                    || !matches!(
+                        face.east_asian_script,
+                        Some(
+                            crate::props::EastAsianScript::Simplified
+                                | crate::props::EastAsianScript::Korean
+                        )
+                    ) && self.fonts.kerning_source(face.font)
+                        == f_office_fonts::KerningSource::Gpos
+                        && self.has_proportional_punctuation(face.font)
+            })
         })
     }
 

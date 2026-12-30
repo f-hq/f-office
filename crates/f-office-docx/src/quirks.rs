@@ -662,8 +662,9 @@ pub enum EquationObjects {
 quirk!(EquationObjects: ByKind);
 
 /// Whether the PDF writer starts a text object inside East Asian text that an OpenType feature
-/// of its run shapes, such as standard ligatures (`w14:ligatures`), where the script of its
-/// letters changes (`grid::ShapedScript`, `grid::TextObjects`).
+/// of its run shapes, such as standard ligatures (`w14:ligatures`), or a kerned run in a face with
+/// proportional punctuation that kerns by `GPOS`, where the script of its letters changes
+/// (`grid::ShapedScript`, `grid::TextObjects`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapedScriptObjects {
     /// The writer starts a text object at a letter of another East Asian script than the letter

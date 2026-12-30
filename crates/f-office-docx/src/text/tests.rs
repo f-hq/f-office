@@ -6536,6 +6536,73 @@ impl crate::Fonts for Instructed {
     }
 }
 
+/// [`Hinted`] whose bracket `「` is `bracket` units wide beside 100 of the other glyphs, and whose
+/// pair kerning comes from `source`.
+struct Bracketed {
+    bracket: u16,
+    source: f_office_fonts::KerningSource,
+}
+
+impl crate::Fonts for Bracketed {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Hinted.face(family, bold, italic)
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph == u32::from('「') {
+            self.bracket
+        } else {
+            100
+        })
+    }
+
+    fn kerning_source(&self, _font: f_office_fonts::FontId) -> f_office_fonts::KerningSource {
+        self.source
+    }
+}
+
+#[test]
+fn shapes_kerned_text_by_script_in_faces_with_proportional_brackets_and_languages_that_do() {
+    use f_office_fonts::KerningSource::{Gpos, KernTable};
+    let theme = crate::styles::Theme::default();
+    let table = crate::styles::FontTable::default();
+    let settings = on_steps(|p| p.with_variant(crate::quirks::LigatureSteps::AsKernedRun));
+    let shaped = |(bracket, source), kern: Option<i64>, language: &str| {
+        let fonts = Bracketed { bracket, source };
+        let mut shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
+        let props = RunProps {
+            kern,
+            east_asian_language: Some(crate::props::EastAsianLanguage::of(language)),
+            ..RunProps::default()
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.shaped_by_open_type(face)
+    };
+    let narrow = (50, Gpos);
+    for (language, starts) in [
+        ("ja-JP", true),
+        ("zh-TW", true),
+        ("en-US", true),
+        ("zh-CN", false),
+        ("ko-KR", false),
+    ] {
+        assert_eq!(shaped(narrow, Some(2), language), starts, "{language}");
+    }
+    // A run that does not kern, a face with full-width brackets, and a face without `GPOS` kerning.
+    for (fonts, kern) in [
+        (narrow, None),
+        (narrow, Some(400)),
+        ((100, Gpos), Some(2)),
+        ((50, KernTable), Some(2)),
+    ] {
+        assert!(!shaped(fonts, kern, "ja-JP"), "{fonts:?} {kern:?}");
+    }
+}
+
 #[test]
 fn takes_the_device_width_of_the_targets_own_face_from_its_instructions() {
     use crate::quirks::GridAdvances::{RightEdgeSteps, RoundToPdfSteps};
