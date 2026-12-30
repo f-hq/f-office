@@ -391,7 +391,8 @@ impl Layout<'_> {
         let exact = self.line_exact_places(line, order, origin, &departures);
         let line_marks = self.open_line_marks(line, &exact, origin);
         edge_steps.left_ends = self.left_end_spaces(line, (order, &exact), origin, &edge_steps);
-        let trailing = self.trailing_space(line, (&exact, rtl), origin);
+        let trailing =
+            self.trailing_space(line, (&exact, rtl), origin, edge_steps.tabs.hung_pullback());
         let stretches = self.right_to_left_stretches(line, &exact, order, origin.mark);
         let device_stretches =
             self.ltr_device_stretches(line, order, origin, &exact, (&edge_steps, &stretches));
@@ -1398,6 +1399,7 @@ impl Layout<'_> {
         line: &Line,
         (exact, rtl): (&[(Length, Length)], &[bool]),
         origin: &Origin,
+        hung_pullback: Length,
     ) -> Option<(usize, TrailingEnd)> {
         let ltr_justified = origin.right_to_left.is_none()
             && origin.narrowing.is_none()
@@ -1421,7 +1423,7 @@ impl Layout<'_> {
                 index,
                 TrailingEnd::Space(TrailingSpace {
                     x,
-                    end: x + origin.space_rest + (line.fit_width() - line.width()),
+                    end: x + origin.space_rest + (line.fit_width() - line.width()) - hung_pullback,
                     edge: origin.edge,
                     advance: next.advance,
                     spacing: space.spacing,
@@ -1455,7 +1457,7 @@ impl Layout<'_> {
         Some((
             index,
             TrailingEnd::EastAsianEnd {
-                end_dot: end_dot + hang,
+                end_dot: end_dot + hang - hung_pullback,
                 check_short,
             },
         ))
@@ -2773,7 +2775,8 @@ impl Layout<'_> {
             return false;
         };
         let baseline = origin.baseline;
-        let span = (x, placed.advance);
+        let width = (placed.advance - edge_steps.tabs.hung_pullback_for(index)).max(Length::ZERO);
+        let span = (x, width);
         if let Some(ch) = placed.leader {
             // quirk: LeaderEnds::DrawnText (src/quirks.rs)
             let ends = edge_steps.leader_ends(&self.device, (index, placed, origin), span);
@@ -6440,6 +6443,10 @@ impl EdgeGlyphs {
                 placed.piece,
                 Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
             );
+        let tab_start = self
+            .edge
+            .end(device, origin.x + placed.x)
+            .unwrap_or_else(|| device.snap(origin.x + placed.x));
         if self.after_tab {
             self.edge.tab();
             self.edge.with_stop_nudge(
@@ -6451,7 +6458,7 @@ impl EdgeGlyphs {
         self.word_steps.clear_space();
         self.objects.restart();
         self.finish(run);
-        self.tabs.after_gap(index, placed);
+        self.tabs.after_gap(index, placed, tab_start);
     }
 
     /// Takes the pending `(lead, base_italic)` carried into the first glyph of a stacked script.

@@ -4015,3 +4015,149 @@ fn grid_parts_rounded_foot_fit_uses_unrounded_centered_text_bottom() {
         .collect();
     assert_eq!(got, vec![(false, true); 3]);
 }
+
+/// Lays out `body` on a 600-DPI dot-aligned East Asian device (`zh-CN`, 12 pt full-em glyphs)
+/// under compatibility mode 12 with `numbering` and punctuation compression `punct`.
+fn hung_tab_layout(
+    body: &str,
+    numbering: Numbering,
+    punct: crate::styles::Punctuation,
+) -> (f_office_paint::DisplayList, i64) {
+    use crate::grid::{Advances, Device};
+    use crate::quirks::{AlignedEnds, DeviceAdvance};
+
+    let styles = format!(
+        concat!(
+            r#"<w:docDefaults><w:rPrDefault><w:rPr>"#,
+            r#"<w:rFonts w:ascii="{f}" w:eastAsia="{f}" w:hAnsi="{f}"/>"#,
+            r#"<w:sz w:val="24"/><w:szCs w:val="24"/>"#,
+            r#"<w:lang w:eastAsia="zh-CN"/>"#,
+            r#"</w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{normal}"#,
+        ),
+        f = EAST_ASIAN_FAKE,
+        normal = NORMAL,
+    );
+    let profile = crate::profile::Profile::base()
+        .with_variant(DeviceAdvance::ExtrasOnTheirOwn)
+        .with_variant(AlignedEnds::OnDots);
+    let quirks = profile.quirks();
+    let device = Device::of(600, &quirks)
+        .unwrap()
+        .with_advances(Advances::RightEdge {
+            bias: Length::ZERO,
+            limit: Length::from_units(4_572),
+            segment: Length::from_units(1_024 * 3_048),
+            point_steps: None,
+            start: f_office_paint::WriterOffset::NONE,
+        });
+    let mut shaper = crate::text::ShaperSettings::of(
+        &crate::styles::Settings::default(),
+        &quirks,
+        device.dot_size(),
+    );
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+    let list = crate::layout::testing::in_passes(
+        (body, (&styles, Some(12)), None),
+        numbering,
+        (device, quirks),
+        (&FullEmEastAsian as &dyn crate::Fonts, shaper),
+        &|settings| settings.character_spacing = punct,
+        |pass| pass(&crate::layout::EarlierPass::default()),
+    )
+    .list;
+    (list, device.dots(1).units())
+}
+
+#[test]
+fn hanging_punctuation_pulls_back_body_tab_and_shortens_underline() {
+    use crate::styles::Punctuation;
+
+    // Body tab at 7200 twips (3600 dots from page left); 9 full-em 12 pt chars (900 dots) fill to
+    // the 4500-dot right margin so '，' hangs (100 dots). Under doNotCompress, the post-tab
+    // segment pulls back by 100 dots to x=3500 dots, and the underlined tab ends at 3500 dots
+    // (`rects` reports 300-DPI dots: 700..3500 -> 350..1750).
+    let single = concat!(
+        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="7200"/></w:tabs></w:pPr>"#,
+        r#"<w:r><w:t>甲</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:tab/></w:r>"#,
+        r#"<w:r><w:t>乙乙乙乙乙乙乙乙乙，</w:t></w:r></w:p>"#,
+    );
+    let (kept, dot) = hung_tab_layout(single, Numbering::default(), Punctuation::Kept);
+    let xs = glyph_xs_by_line(&kept);
+    assert_eq!((xs.len(), xs[0][0] / dot, xs[0][1] / dot), (1, 600, 3500));
+    let ul: Vec<(i64, i64)> = rects(&kept, 0)
+        .into_iter()
+        .map(|(x, _, w, _)| (x, x + w))
+        .collect();
+    assert_eq!(ul, vec![(350, 1750)]);
+
+    // Under compressPunctuation, the hanging mark's 0.5 em trailing blank (50 dots) is subtracted,
+    // so pullback is 50 dots (x=3550 dots) and the tab underline ends at 3550 (1775 at 300 DPI).
+    let (compressed, dot) = hung_tab_layout(single, Numbering::default(), Punctuation::Compressed);
+    let cxs = glyph_xs_by_line(&compressed);
+    assert_eq!((cxs.len(), cxs[0][1] / dot), (1, 3550));
+    let cul: Vec<(i64, i64)> = rects(&compressed, 0)
+        .into_iter()
+        .map(|(x, _, w, _)| (x, x + w))
+        .collect();
+    assert_eq!(cul, vec![(350, 1775)]);
+}
+
+#[test]
+fn hanging_punctuation_clamps_second_tab_and_skips_list_and_non_hung() {
+    use crate::styles::Punctuation;
+
+    // Two tabs: first at 6840 twips (3450 dots) holds '丙' (3450..3550); second at 7200 twips
+    // (3600 dots) has only 50 dots of room. Pullback clamps at 3550 dots; '丙' does not move.
+    let two_tabs = concat!(
+        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="6840"/><w:tab w:val="left" w:pos="7200"/></w:tabs></w:pPr>"#,
+        r#"<w:r><w:t>甲</w:t><w:tab/><w:t>丙</w:t><w:tab/><w:t>乙乙乙乙乙乙乙乙乙，</w:t></w:r></w:p>"#,
+    );
+    let (clamped, dot) = hung_tab_layout(two_tabs, Numbering::default(), Punctuation::Kept);
+    let txs = glyph_xs_by_line(&clamped);
+    assert_eq!(
+        (txs.len(), txs[0][1] / dot, txs[0][2] / dot),
+        (1, 3450, 3550)
+    );
+
+    // Non-hung control (w:overflowPunct="0"): post-tab text stays at 3600 dots.
+    let non_hung = concat!(
+        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="7200"/></w:tabs><w:overflowPunct w:val="0"/></w:pPr>"#,
+        r#"<w:r><w:t>甲</w:t><w:tab/><w:t>乙乙乙乙乙乙乙乙，</w:t></w:r></w:p>"#,
+    );
+    let (nh, dot) = hung_tab_layout(non_hung, Numbering::default(), Punctuation::Kept);
+    assert_eq!(glyph_xs_by_line(&nh)[0][1] / dot, 3600);
+
+    // Numbered list label tab (Piece::LabelTab) does not pull back even when the line hangs.
+    let num_xml = format!(
+        concat!(
+            r#"<w:numbering xmlns:w="{w}">"#,
+            r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0">"#,
+            r#"<w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>"#,
+            r#"<w:pPr><w:ind w:left="7200" w:hanging="7200"/></w:pPr>"#,
+            r#"</w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+        ),
+        w = crate::ns::W,
+    );
+    let num_doc = crate::layout::testing::parse(&num_xml);
+    let (_, quirks) = crate::layout::testing::on_base();
+    let numbering = Numbering::read(
+        &mut crate::reader::PartReader::new(&num_doc),
+        num_doc.root().unwrap(),
+        crate::reader::settings::ReaderSettings::of(&quirks),
+    );
+    let list_body = concat!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>"#,
+        r#"<w:r><w:t>乙乙乙乙乙乙乙乙乙，</w:t></w:r></w:p>"#,
+    );
+    let (labeled, dot) = hung_tab_layout(list_body, numbering, Punctuation::Kept);
+    assert_eq!(
+        (
+            glyph_xs_by_line(&labeled).len(),
+            find(&labeled, '乙').1 / dot
+        ),
+        (1, 3600)
+    );
+}

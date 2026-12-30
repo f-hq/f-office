@@ -15,15 +15,22 @@ enum TabAlign {
     Right,
     Center,
     Decimal,
+    /// The last body tab (`Piece::Tab`) on a line with hanging East Asian punctuation
+    /// (`line.hung`), which pulls back so the hanging mark ends at the line's right edge
+    /// without going left of the tab's own start.
+    HungEnd,
 }
 
-/// The text after a tab to a right, center, or decimal stop, as a drawing of its line places it.
+/// The text after a tab to a right, center, or decimal stop (or the last body tab of a
+/// hanging-punctuation line), as a drawing of its line places it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TabText {
     /// The index of the tab's piece in its line.
     tab: usize,
     /// The alignment kind of the stop.
     align: TabAlign,
+    /// The dot where the tab itself starts (lower bound for [`TabAlign::HungEnd`] pullback).
+    tab_start: Length,
     /// Whether a decimal segment has seen an ASCII digit in its prefix.
     decimal_seen_digit: bool,
     /// Whether a decimal segment has already reached its alignment boundary and locked its end.
@@ -40,12 +47,17 @@ pub(super) struct TabText {
     end: Option<Length>,
 }
 
-/// What a drawing of a line does with the text after its tabs to right, center, and decimal stops.
+/// What a drawing of a line does with the text after its tabs to right, center, and decimal stops
+/// (and after the last body tab of a hanging-punctuation line).
 #[derive(Debug)]
 pub(super) enum TabTexts {
     /// Draws the line as its exact places give it, and keeps where the text after each such
     /// tab starts and ends.
     Find {
+        /// Whether tabs to right, center, and decimal stops are tracked in this pass.
+        track_aligned: bool,
+        /// Optional last body tab index to track as [`TabAlign::HungEnd`].
+        hung_tab: Option<usize>,
         open: Option<TabText>,
         found: Vec<TabText>,
     },
@@ -53,6 +65,8 @@ pub(super) enum TabTexts {
     /// that it names, and carries the resulting shift across any check boxes in the segment.
     Place {
         starts: Vec<(usize, Length)>,
+        /// `(tab_index, pullback)` when [`TabAlign::HungEnd`] pulled a body tab left.
+        hung_pullback: Option<(usize, Length)>,
         pending: Option<Length>,
         offset: Length,
     },
@@ -62,6 +76,7 @@ impl Default for TabTexts {
     fn default() -> Self {
         Self::Place {
             starts: Vec::new(),
+            hung_pullback: None,
             pending: None,
             offset: Length::ZERO,
         }
@@ -87,17 +102,31 @@ fn aligned_tab(placed: &Placed) -> Option<TabAlign> {
 
 impl TabTexts {
     /// After the piece `placed` at `index`, which has a width and ends the text before it:
-    /// opens the text after it when it is a tab to a right, center, or decimal stop, or says where
-    /// that text's first piece goes. A check box stays inside the open aligned-tab segment.
-    pub(super) fn after_gap(&mut self, index: usize, placed: &Placed) {
+    /// opens the text after it when it is a tab to a right, center, or decimal stop (or the
+    /// tracked hanging-punctuation body tab), or says where that text's first piece goes. A check
+    /// box stays inside the open aligned-tab segment.
+    pub(super) fn after_gap(&mut self, index: usize, placed: &Placed, tab_start: Length) {
         if matches!(placed.piece, Piece::CheckBox { .. }) {
             return;
         }
         match self {
-            Self::Find { open, .. } => {
-                *open = aligned_tab(placed).map(|align| TabText {
+            Self::Find {
+                track_aligned,
+                hung_tab,
+                open,
+                ..
+            } => {
+                let align = if *hung_tab == Some(index) {
+                    Some(TabAlign::HungEnd)
+                } else if *track_aligned {
+                    aligned_tab(placed)
+                } else {
+                    None
+                };
+                *open = align.map(|align| TabText {
                     tab: index,
                     align,
+                    tab_start,
                     decimal_seen_digit: false,
                     decimal_done: false,
                     first: None,
@@ -111,6 +140,7 @@ impl TabTexts {
                 starts,
                 pending,
                 offset,
+                ..
             } => {
                 *pending = starts
                     .iter()
@@ -118,6 +148,34 @@ impl TabTexts {
                     .map(|&(_, dot)| dot);
                 *offset = Length::ZERO;
             }
+        }
+    }
+
+    /// How far [`TabAlign::HungEnd`] pulled the hanging-punctuation post-tab segment left
+    /// (`Length::ZERO` when no pullback applies).
+    pub(super) const fn hung_pullback(&self) -> Length {
+        match self {
+            Self::Place {
+                hung_pullback: Some((_, pullback)),
+                ..
+            } => *pullback,
+            Self::Place {
+                hung_pullback: None,
+                ..
+            }
+            | Self::Find { .. } => Length::ZERO,
+        }
+    }
+
+    /// How far [`TabAlign::HungEnd`] shortened the tab at `index` (`Length::ZERO` for any other
+    /// tab or when no pullback applies).
+    pub(super) const fn hung_pullback_for(&self, index: usize) -> Length {
+        match self {
+            Self::Place {
+                hung_pullback: Some((tab, pullback)),
+                ..
+            } if *tab == index => *pullback,
+            Self::Place { .. } | Self::Find { .. } => Length::ZERO,
         }
     }
 
@@ -293,7 +351,7 @@ impl TabTexts {
     /// first trailing space, its last check box's end dot, or the dot that the steps give its
     /// exact end.
     pub(super) fn close(&mut self, device: &Device, edge: &EdgeSteps) {
-        let Self::Find { open, found } = self else {
+        let Self::Find { open, found, .. } = self else {
             return;
         };
         let Some(mut text) = open.take() else {
@@ -308,19 +366,33 @@ impl TabTexts {
         found.push(text);
     }
 
-    /// The starts of the texts that a drawing found on `line`, drawn from `origin`: a text
-    /// after a right or decimal stop ends (or puts its `.`) on the stop's dot, and a text after a
-    /// center stop starts half of its width in dots, rounded down, left of it. The stop's dot is
-    /// the dot of its distance from the column's edge, with the halves of `Device::line_start`.
-    fn starts(self, device: &Device, line: &Line, origin: &Origin) -> Vec<(usize, Length)> {
+    /// Turns the texts that a drawing found on `line`, drawn from `origin`, into placement rules:
+    /// a text after a right or decimal stop ends (or puts its `.`) on the stop's dot, a text after
+    /// a center stop starts half of its width in dots, rounded down, left of it, and the last body
+    /// tab on a hanging-punctuation line pulls back so the hanging mark (less its compressed
+    /// trailing blank `hung_blank`) ends on the line's right edge without going left of the tab's
+    /// start.
+    fn place(self, device: &Device, line: &Line, origin: &Origin, hung_blank: Length) -> Self {
         let Self::Find { found, .. } = self else {
-            return Vec::new();
+            return Self::default();
         };
-        found
+        let mut hung_pullback = None;
+        let starts = found
             .into_iter()
             .filter_map(|text| {
                 let (first_dot, first_x) = text.first?;
                 let end = text.end? - first_dot;
+                if text.align == TabAlign::HungEnd {
+                    let right = origin.room_right - origin.grid_shift;
+                    let end_dot = origin.edge + device.snap(device.line_start(right - origin.edge));
+                    let effective_end = (end - hung_blank).max(Length::ZERO);
+                    let target = (end_dot - effective_end).min(first_dot).max(text.tab_start);
+                    if target < first_dot {
+                        hung_pullback = Some((text.tab, first_dot - target));
+                        return Some((text.tab, target));
+                    }
+                    return None;
+                }
                 let tab = line.placed.get(text.tab)?;
                 let after: Vec<Piece> = line
                     .placed
@@ -333,6 +405,7 @@ impl TabTexts {
                 let part = match text.align {
                     TabAlign::Center => width.div_toward_zero(2),
                     TabAlign::Right | TabAlign::Decimal => width,
+                    TabAlign::HungEnd => unreachable!(),
                 };
                 let distance = tab.x + tab.advance + part;
                 let stop = device.snap(
@@ -341,26 +414,73 @@ impl TabTexts {
                 let back = match text.align {
                     TabAlign::Center => device.dots(device.count(end, Rounding::Down) / 2),
                     TabAlign::Right | TabAlign::Decimal => end,
+                    TabAlign::HungEnd => unreachable!(),
                 };
                 Some((text.tab, stop - back))
             })
-            .collect()
+            .collect();
+        Self::Place {
+            starts,
+            hung_pullback,
+            pending: None,
+            offset: Length::ZERO,
+        }
     }
+}
+
+/// Returns the index of the last body tab (`Piece::Tab`) before the hanging punctuation mark on a
+/// hanging-punctuation line (`line.hung`), when that tab is a left tab with positive advance and
+/// no inline drawing sits in its post-tab segment. List-label tabs (`Piece::LabelTab`) do not pull
+/// back.
+fn hung_pullback_tab(line: &Line) -> Option<usize> {
+    if !line.hung {
+        return None;
+    }
+    let last = line.last_visible()?;
+    let tab_index = line.placed.get(..last)?.iter().rposition(|placed| {
+        matches!(
+            placed.piece,
+            Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
+        )
+    })?;
+    let tab = line.placed.get(tab_index)?;
+    if !matches!(tab.piece, Piece::Tab(_))
+        || tab.advance <= Length::ZERO
+        || aligned_tab(tab).is_some()
+    {
+        return None;
+    }
+    if line.placed.get(tab_index + 1..=last)?.iter().any(|p| {
+        matches!(
+            p.piece,
+            Piece::Object {
+                drawing: Some(_),
+                ..
+            }
+        )
+    }) {
+        return None;
+    }
+    Some(tab_index)
 }
 
 impl Layout<'_> {
     /// How a drawing of `line` from `origin` places the text after its tabs to right and center
-    /// stops. On a target that starts an aligned line on a dot, Word places such a text as it
-    /// places an aligned line: from a dot, and then whole dots right, so that its written end
-    /// lies on the stop's dot after a right stop, and its start half of its written width,
-    /// rounded down, left of the stop's dot after a center stop. A line of a right-to-left
-    /// paragraph or with an inline drawing keeps the exact places.
+    /// stops, and after the last body tab of a hanging-punctuation line. On a target that starts
+    /// an aligned line on a dot, Word places such a text as it places an aligned line: from a
+    /// dot, and then whole dots right, so that its written end lies on the stop's dot after a
+    /// right stop, its start half of its written width, rounded down, left of the stop's dot
+    /// after a center stop, and a hanging-punctuation post-tab segment ends on the line's right
+    /// edge (clamped at the tab's start).
     pub(super) fn tab_texts(
         &mut self,
         line: &Line,
         order: super::draw::VisualOrder<'_>,
         origin: &Origin,
     ) -> TabTexts {
+        if !self.device.aligns_on_dots() || origin.right_to_left.is_some() {
+            return TabTexts::default();
+        }
         let boxed = line.placed.iter().any(|placed| {
             matches!(
                 placed.piece,
@@ -370,27 +490,30 @@ impl Layout<'_> {
                 }
             )
         });
-        if !self.device.aligns_on_dots()
-            || boxed
-            || origin.right_to_left.is_some()
-            || !line
+        let track_aligned = !boxed
+            && line
                 .placed
                 .iter()
-                .any(|placed| aligned_tab(placed).is_some())
-        {
+                .any(|placed| aligned_tab(placed).is_some());
+        let hung_tab = hung_pullback_tab(line);
+        if !track_aligned && hung_tab.is_none() {
             return TabTexts::default();
         }
         let drawn = self.items.len();
         let find = TabTexts::Find {
+            track_aligned,
+            hung_tab,
             open: None,
             found: Vec::new(),
         };
         let (_, _, found) = self.emit_with(line, order, origin, find);
         self.items.cut(drawn);
-        TabTexts::Place {
-            starts: found.starts(&self.device, line, origin),
-            pending: None,
-            offset: Length::ZERO,
-        }
+        let hung_blank = if hung_tab.is_some() && self.compresses_punctuation() {
+            self.device
+                .snap(super::end_mark_blank(line, self.mark_sides()))
+        } else {
+            Length::ZERO
+        };
+        found.place(&self.device, line, origin, hung_blank)
     }
 }
