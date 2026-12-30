@@ -61,8 +61,7 @@ impl<H: SourceHost> EditorSession<H> {
                 })
             }
             EditorCommand::RejectAllChanges(author) => {
-                if self.editing_access != EditingAccess::Edit
-                    && !self.all_own_of(author.as_deref())
+                if self.editing_access != EditingAccess::Edit && !self.all_own_of(author.as_deref())
                 {
                     return Err(EditRefusal::NotAllowed);
                 }

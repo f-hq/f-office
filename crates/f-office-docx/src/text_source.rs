@@ -599,7 +599,10 @@ impl TextSourceMap {
         let mut touching = pieces.filter(|(index, piece)| {
             piece.start <= at
                 && at <= piece.end()
-                && self.nodes.get(*index).is_some_and(|nodes| !nodes.is_empty())
+                && self
+                    .nodes
+                    .get(*index)
+                    .is_some_and(|nodes| !nodes.is_empty())
         });
         let found = match affinity {
             Affinity::Before => touching.next(),

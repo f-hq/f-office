@@ -279,13 +279,20 @@ fn deleted_text_that_goes_takes_its_tracked_change_along() {
     source
         .apply(&[edit(start, "new")], None, HistoryMode::Outside)
         .unwrap();
-    assert_eq!(spans(&source), [("new".into(), String::new(), String::new())]);
+    assert_eq!(
+        spans(&source),
+        [("new".into(), String::new(), String::new())]
+    );
 }
 
 #[test]
 fn text_goes_in_beside_a_text_element_without_text() {
     for (xml, at, wanted) in [
-        ("<w:p><w:r><w:t>a</w:t></w:r><w:r><w:t/></w:r></w:p>", 1, "ab"),
+        (
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:t/></w:r></w:p>",
+            1,
+            "ab",
+        ),
         ("<w:p><w:r><w:t/></w:r></w:p>", 0, "b"),
     ] {
         let mut source = marked(xml);
