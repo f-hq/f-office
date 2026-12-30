@@ -110,10 +110,10 @@ impl Device {
     /// The offset of the baseline from the rounded top of an exact line's box that holds the
     /// room `before` above the line and the room `after` below it, of the exact `height` with
     /// the baseline `baseline` below the line's own top. The box height and the two rooms round
-    /// on their own (through [`Self::top_dot`], so whole-twip half-dot ties follow the target's
-    /// fixed-point rule), and the baseline sits at the midpoint (a half-dot up) between its
-    /// rounded ascent (`snap(baseline)`) and its descent-side place in the remaining room
-    /// (`room - snap_half_down(height - baseline)`).
+    /// on their own (through [`Self::top_dot`], with a box of whole twips on half a dot decided
+    /// on the sum of its three lengths as [`Self::twip_parts`] enters each), and the baseline
+    /// sits at the midpoint (a half-dot up) between its rounded ascent (`snap(baseline)`) and
+    /// its descent-side place in the remaining room (`room - exact_below(height - baseline)`).
     #[must_use]
     pub fn centred_room_baseline(
         self,
@@ -121,10 +121,65 @@ impl Device {
         (height, baseline): (Length, Length),
     ) -> Length {
         let room =
-            self.top_dot(before + height + after) - self.top_dot(before) - self.top_dot(after);
+            self.top_dot_sum([before, height, after]) - self.top_dot(before) - self.top_dot(after);
         let from_top = self.snap(baseline);
-        let from_bottom = room - self.snap_half_down(height - baseline);
+        let below = height - baseline;
+        let from_bottom = room - self.exact_below(below, self.entered_below_rest(height, below));
         self.top_dot(before) + self.snap((from_top + from_bottom).div_toward_zero(2))
+    }
+
+    /// The dot of the sum of `lengths` as a top ([`Self::top_dot`]), except that under
+    /// `TopHalves::FixedPoint` and `TwipLengthUnit::Nearest4096ths` a sum of whole twips that
+    /// lies exactly half a dot past a whole dot takes the dot of the sum of its individually
+    /// entered parts (`Self::twip_parts`): the shorter dot when that sum lies below the exact
+    /// length, and the longer dot otherwise.
+    fn top_dot_sum(self, [before, height, after]: [Length; 3]) -> Length {
+        let sum = before + height + after;
+        if self.quirks.top_halves != crate::quirks::TopHalves::FixedPoint
+            || !self.half_dot_side(sum).is_eq()
+        {
+            return self.top_dot(sum);
+        }
+        let mut parts_sum: i128 = 0;
+        let mut twips_sum: i128 = 0;
+        for length in [before, height, after] {
+            if length.units() % Length::UNITS_PER_TWIP != 0 {
+                return self.top_dot(sum);
+            }
+            let twips = length.units() / Length::UNITS_PER_TWIP;
+            let Some(parts) = self.twip_parts(twips) else {
+                return self.top_dot(sum);
+            };
+            parts_sum += i128::from(parts);
+            twips_sum += i128::from(twips);
+        }
+        let per_twip = i128::from(f_office_units::scale::TWIPS_PER_POINT);
+        let per_point = i128::from(crate::params::HEIGHT_PARTS_PER_POINT);
+        // quirk: TopHalves::FixedPoint (src/quirks.rs)
+        if parts_sum * per_twip < twips_sum * per_point {
+            self.snap_half_down(sum)
+        } else {
+            self.snap(sum)
+        }
+    }
+
+    /// The rest of the part `below` the baseline of an exact line of `height` whole twips
+    /// relative to the entered share of `height` in whole `1/HEIGHT_PARTS_PER_POINT` pt,
+    /// matching `layout::line::height::entered_below_rest`. `None` if `height` is not whole
+    /// twips or the device uses half-EMUs.
+    fn entered_below_rest(self, height: Length, below: Length) -> Option<i64> {
+        if height.units() % Length::UNITS_PER_TWIP != 0 {
+            return None;
+        }
+        let twips = height.units() / Length::UNITS_PER_TWIP;
+        let h_parts = self.twip_parts(twips)?;
+        let (part, whole) = crate::params::EXACT_BASELINE;
+        let parts = (h_parts * (whole - part)).div_euclid(whole);
+        let shared =
+            crate::params::HEIGHT_PARTS_PER_POINT.trailing_zeros().min(Length::UNITS_PER_POINT.trailing_zeros());
+        let rest_parts = crate::params::HEIGHT_PARTS_PER_POINT >> shared;
+        let rest_per_part = Length::UNITS_PER_POINT >> shared;
+        Some(parts * rest_per_part - below.units() * rest_parts)
     }
 
     /// Where the baseline of a line below single spacing of `height` goes, whose exact

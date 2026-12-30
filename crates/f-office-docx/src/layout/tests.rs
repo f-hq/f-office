@@ -1308,6 +1308,78 @@ fn centred_room_baseline_uses_fixed_point_top_ties_and_handles_fractional_after(
 }
 
 #[test]
+fn centred_room_baseline_sums_entered_twip_parts() {
+    use crate::quirks::{ExactFifthHalves, TopHalves, TwipLengthUnit};
+    let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+    let device = crate::layout::testing::device_at(600, |p| {
+        p.with_variant(TopHalves::FixedPoint)
+            .with_variant(TwipLengthUnit::Nearest4096ths)
+            .with_variant(ExactFifthHalves::Entered)
+    });
+    let dot = device.dots(1);
+    let baseline = |h: i64| (twips(h) * 4).div_round(5);
+    // Downward flip: 44 + 318 + 160 = 522 twips (217.5 dots). Rests sum to -0.6 part (< 0),
+    // so the box rounds to 217 dots (room 132, offset 124) instead of 218 (offset 125).
+    assert_eq!(
+        device.centred_room_baseline((twips(44), twips(160)), (twips(318), baseline(318))),
+        dot * 124
+    );
+    // Zero before, downward flip: 0 + 204 + 18 = 222 twips (92.5 dots). Rests sum to -0.6 part.
+    assert_eq!(
+        device.centred_room_baseline((Length::ZERO, twips(18)), (twips(204), baseline(204))),
+        dot * 68
+    );
+    // Upward flip: 0 + 222 + 12 = 234 twips (97.5 dots). Rests sum to +0.8 part.
+    assert_eq!(
+        device.centred_room_baseline((Length::ZERO, twips(12)), (twips(222), baseline(222))),
+        dot * 75
+    );
+    // Exact zero rest sum: 0 + 216 + 54 = 270 twips (112.5 dots) rounds up to 113 dots.
+    assert_eq!(
+        device.centred_room_baseline((Length::ZERO, twips(54)), (twips(216), baseline(216))),
+        dot * 73
+    );
+}
+
+#[test]
+fn centred_room_baseline_uses_exact_below_on_half_dot_fifths() {
+    use crate::quirks::{ExactFifthHalves, TopHalves, TwipLengthUnit};
+    let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+    let device = |fifths| {
+        crate::layout::testing::device_at(600, |p| {
+            p.with_variant(TopHalves::FixedPoint)
+                .with_variant(TwipLengthUnit::Nearest4096ths)
+                .with_variant(fifths)
+        })
+    };
+    let entered = device(ExactFifthHalves::Entered);
+    let dot = entered.dots(1);
+    let baseline = |h: i64| (twips(h) * 4).div_round(5);
+    // Height 150 twips (fifth 12.5 dots, 6,144 whole parts on the half) rounds to 13 dots
+    // under Entered (offset 68 for room 63), instead of snap_half_down's 12 (offset 69).
+    assert_eq!(
+        entered.centred_room_baseline((twips(44), twips(152)), (twips(150), baseline(150))),
+        dot * 68
+    );
+    // Height 102 twips (fifth 8.5 dots, 4,177 whole parts past the half) rounds to 9 dots.
+    assert_eq!(
+        entered.centred_room_baseline((Length::ZERO, Length::ZERO), (twips(102), baseline(102))),
+        dot * 34
+    );
+    // Height 210 twips (fifth 17.5 dots, 8,601 whole parts below the half) rounds to 17 dots
+    // under Entered and 18 dots under AsTops.
+    assert_eq!(
+        entered.centred_room_baseline((twips(44), twips(152)), (twips(210), baseline(210))),
+        dot * (18 + 71)
+    );
+    assert_eq!(
+        device(ExactFifthHalves::AsTops)
+            .centred_room_baseline((twips(44), twips(152)), (twips(210), baseline(210))),
+        dot * (18 + 70)
+    );
+}
+
+#[test]
 fn an_at_least_line_below_a_border_room_takes_the_room_as_its_rounded_bottom_less_the_line() {
     use crate::quirks::SpaceBeforeAscent;
     let device =
