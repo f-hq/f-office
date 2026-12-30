@@ -27,7 +27,9 @@ pub enum MarkupMode {
     AllMarkup,
     /// Inline tracked insertions and deletions with author colors, margin change bars, and the
     /// highlights of the comments that are not resolved, on pages of their own size: nothing
-    /// stands beside the page, for a view that shows the comments and the changes itself.
+    /// stands beside the page, for a view that shows the comments and the changes itself. The
+    /// pages of an `EditableLayoutEngine` leave out the highlights, which its view draws
+    /// (`EditableLayoutEngine::comment_fill`).
     InlineMarkup,
     /// Original document text before tracked changes (insertions removed, deletions restored).
     Original,

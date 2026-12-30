@@ -1546,6 +1546,11 @@ impl Layout<'_> {
             .iter()
             .any(|entry| !self.context.earlier.later_anchors.contains(entry));
         let vertical_shifts = std::mem::take(&mut self.output.page_vertical_shifts);
+        // A reflow draws no fill of a comment's range, so the pages of an editor have none from
+        // the start, and its view marks the ranges itself.
+        if !self.context.markup_mode.prints_balloons() {
+            self.comment_markup.drop_fills();
+        }
         let (pass, header_prefixes, body_places, footnotes, endnotes) =
             self.finish_ended_pass_with_meta();
         let final_pages = pass.list.pages();

@@ -10,8 +10,10 @@
 //! changed, and draws the pages that the viewer core asks for.
 
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -591,6 +593,93 @@ impl DocSession {
             .iter()
             .map(|range| TextRange::between(place(range.start)?, place(range.end)?))
             .collect()
+    }
+
+    /// The parts of the pages' text that show `ranges` of the document's source within the
+    /// paragraphs `shown` of the body's story text, in their order: none for a range that has no
+    /// text there. A range may reach over many paragraphs and into one that waits for its layout
+    /// or that the text does not show. Only an end in a paragraph of `shown` takes a map, so that
+    /// a long range costs no more than its part.
+    #[must_use]
+    pub fn text_ranges_within(
+        &self,
+        ranges: &[EditRange],
+        shown: &Range<usize>,
+    ) -> Vec<Option<TextRange>> {
+        let mut paragraphs: HashMap<usize, Option<ShownText>> = HashMap::new();
+        ranges
+            .iter()
+            .map(|range| {
+                let first = self.body_paragraph_of(range.start.paragraph);
+                let last = self.body_paragraph_of(range.end.paragraph);
+                if first.is_some_and(|first| first >= shown.end)
+                    || last.is_some_and(|last| last < shown.start)
+                {
+                    return None;
+                }
+                let mut read = |index: usize| {
+                    paragraphs
+                        .entry(index)
+                        .or_insert_with(|| self.shown_text(index))
+                        .clone()
+                };
+                let start = match first {
+                    Some(first) if first >= shown.start => {
+                        place_in(first, &read(first)?.map, range.start)?
+                    }
+                    Some(_) => body_place(shown.start, 0),
+                    // The first paragraph after the start, which the text does not show.
+                    None => shown
+                        .clone()
+                        .find(|&index| self.stands(read(index), range.start, Ordering::Greater))
+                        .map(|index| body_place(index, 0))?,
+                };
+                let end = match last {
+                    Some(last) if last < shown.end => place_in(last, &read(last)?.map, range.end)?,
+                    Some(_) => {
+                        let index = shown.end.checked_sub(1)?;
+                        body_place(index, read(index)?.len)
+                    }
+                    // The last paragraph before the end, which the text does not show.
+                    None => {
+                        let index = shown
+                            .clone()
+                            .rev()
+                            .find(|&index| self.stands(read(index), range.end, Ordering::Less))?;
+                        body_place(index, read(index)?.len)
+                    }
+                };
+                (start.at < end.at).then(|| TextRange::between(start, end))?
+            })
+            .collect()
+    }
+
+    /// Whether the source's paragraph that `text` shows stands on the side `side` of `position`
+    /// in the document.
+    fn stands(&self, text: Option<ShownText>, position: EditPosition, side: Ordering) -> bool {
+        text.is_some_and(|text| {
+            let start = text.map.edit_position(0, Affinity::After);
+            self.source().order(start, position) == side
+        })
+    }
+
+    /// The map and the length of the paragraph `index` of the body's story text.
+    fn shown_text(&self, index: usize) -> Option<ShownText> {
+        let shown = self.shown_paragraph(index)?;
+        work::count(Counter::ParagraphMapsBuilt, 1);
+        let map = self.source().shown_map(&shown.head, &shown.text)?;
+        Some(ShownText {
+            map: Rc::new(map),
+            len: u32::try_from(shown.text.len()).ok()?,
+        })
+    }
+
+    /// The highlight of the text that a comment of `author` marks, as `0xRRGGBB`
+    /// ([`EditableLayoutEngine::comment_fill`]).
+    #[must_use]
+    pub fn comment_fill(&self, author: &str) -> u32 {
+        let [red, green, blue] = self.session.host().engine().comment_fill(author);
+        u32::from_be_bytes([0, red, green, blue])
     }
 
     /// The index in the body's story text of the last layout of the paragraph that shows the
@@ -1405,18 +1494,28 @@ fn build_outline(
     })
 }
 
+/// What a mark reads of a paragraph of the body's story text: the map between its text and its
+/// source's, and the length of its text in bytes.
+#[derive(Clone)]
+struct ShownText {
+    map: Rc<ShownMap>,
+    len: u32,
+}
+
+/// The place at `offset` in the paragraph `paragraph` of the body's story text.
+const fn body_place(paragraph: usize, offset: u32) -> TextPlace {
+    TextPlace {
+        story: TextStory::Body,
+        at: StoryOffset { paragraph, offset },
+        line_end: false,
+    }
+}
+
 /// The place of the pages' text that shows `position` of the document's source in the paragraph
 /// `paragraph` of the body's story text, whose map is `map`; none for a position that the map's
 /// paragraph does not hold.
 fn place_in(paragraph: usize, map: &ShownMap, position: EditPosition) -> Option<TextPlace> {
-    Some(TextPlace {
-        story: TextStory::Body,
-        at: StoryOffset {
-            paragraph,
-            offset: map.shown_offset(position)?,
-        },
-        line_end: false,
-    })
+    Some(body_place(paragraph, map.shown_offset(position)?))
 }
 
 /// Converts an RGBA8 `f_office_raster::Pixmap` into a BGRA8 GPUI `RenderImage`.
@@ -1608,7 +1707,7 @@ pub(crate) fn lay_out_file(docx: &[u8], fonts: &FontDb) -> Result<Document> {
 }
 
 /// The options with which the editor lays out a document that it edits: the target's defaults,
-/// with every tracked change drawn in the text and the open comments highlighted, so that the
+/// with every tracked change drawn in the text, so that the
 /// person sees each suggestion, a deleted text too, as they make it. The review panel shows the
 /// comments and the changes on its cards, so the pages keep their size and draw no balloons. A
 /// whole-file layout for a PDF or a print keeps the target's own markup.
@@ -1653,6 +1752,52 @@ mod tests {
             top: Length::from_points(top).unwrap(),
             bottom: Length::from_points(bottom).unwrap(),
         }
+    }
+
+    /// A comment over a whole document that opens in steps marks the text of the pages that are
+    /// laid out, and all of its text once the rest is. A part of the pages takes its part.
+    #[test]
+    fn a_comment_marks_its_part_of_the_pages_near_the_view_while_others_wait() {
+        use super::{DocSession, body_place, load_test_fonts};
+        use crate::contract::{EditorCommand, EditorSession};
+        use f_office_docx::TextStory;
+
+        const LINE: &str = "One paragraph of a long document";
+        let mut writer = EditorSession::blank().unwrap();
+        writer.set_revision_author(Some("Ada".to_owned()));
+        for index in 0..200 {
+            if index > 0 {
+                writer.dispatch(EditorCommand::SplitParagraph).unwrap();
+            }
+            let text = EditorCommand::InsertText(LINE.to_owned());
+            writer.dispatch(text).unwrap();
+        }
+        writer.dispatch(EditorCommand::SelectAll).unwrap();
+        let comment = EditorCommand::AddComment {
+            text: "All of it?".to_owned(),
+            date: None,
+        };
+        writer.dispatch(comment).unwrap();
+        let docx = writer.to_docx_bytes().unwrap();
+        let (fonts, faces) = load_test_fonts();
+        let mut doc = DocSession::open_docx_bytes(fonts, faces, &docx, Some(0)).unwrap();
+        assert!(doc.layout_waits(), "later pages wait");
+        let range = doc.session().comment_threads()[0].range.unwrap();
+        let shown = doc.story_paragraphs_on(TextStory::Body, &[0]).1.unwrap();
+        assert!(shown.start == 0 && shown.end < 200, "{shown:?}");
+        let len = u32::try_from(LINE.len()).unwrap();
+        let part = |doc: &DocSession, shown: std::ops::Range<usize>| {
+            let mark = doc.text_ranges_within(&[range], &shown)[0].expect("a mark");
+            assert_eq!(mark.start, body_place(shown.start, 0).at);
+            assert_eq!(mark.end, body_place(shown.end - 1, len).at);
+        };
+        part(&doc, shown.clone());
+        while doc.layout_waits() {
+            doc.step_tail_reflow(super::TAIL_SLICE_BUDGET);
+        }
+        part(&doc, shown);
+        part(&doc, 90..120);
+        part(&doc, 0..200);
     }
 
     #[test]

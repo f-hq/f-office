@@ -254,9 +254,10 @@ impl PageDrawings {
 
     /// The page ink of the pixels of the drawing of `page` under `mark`, with the box in the
     /// viewport of the pixels that it covers, for a drawing whose box in the viewport is
-    /// `drawing_box` ([`PageDrawing::place`]): the pixels that hold any part of the mark, made
-    /// the first time that a mark covers them and kept while one does. None while the page has
-    /// no drawing or the mark lies off the drawing.
+    /// `drawing_box` ([`PageDrawing::place`]): the pixels nearest to the mark's edges, made
+    /// the first time that a mark covers them and kept while one does. The mark paints in that
+    /// box, so that its ink lies on the page's own pixels and stays as sharp as they are. None
+    /// while the page has no drawing or the mark lies off the drawing or covers no whole pixel.
     pub fn mark_ink(
         &mut self,
         page: usize,
@@ -274,10 +275,10 @@ impl PageDrawings {
             f64::from(height) / drawing_box.height,
         );
         let pixel = |at: f64, scale: f64, most: u32| (at * scale).clamp(0.0, f64::from(most));
-        let left = pixel(mark.left - drawing_box.left, scale.0, width).floor() as u32;
-        let right = pixel(mark.right() - drawing_box.left, scale.0, width).ceil() as u32;
-        let top = pixel(mark.top - drawing_box.top, scale.1, height).floor() as u32;
-        let bottom = pixel(mark.bottom() - drawing_box.top, scale.1, height).ceil() as u32;
+        let left = pixel(mark.left - drawing_box.left, scale.0, width).round() as u32;
+        let right = pixel(mark.right() - drawing_box.left, scale.0, width).round() as u32;
+        let top = pixel(mark.top - drawing_box.top, scale.1, height).round() as u32;
+        let bottom = pixel(mark.bottom() - drawing_box.top, scale.1, height).round() as u32;
         if right <= left || bottom <= top {
             return None;
         }
@@ -669,12 +670,13 @@ mod tests {
             width: 16.0,
             height: 8.0,
         };
-        // A mark from 3.5 to 5 pixels across and 1 to 2 down covers pixels 3 and 4 of row 1.
+        // A mark from 3.4 to 5.1 pixels across and 0.9 to 2.2 down takes the pixels nearest to its
+        // edges, 3 and 4 of row 1, whole.
         let mark = Rect {
-            left: 17.0,
-            top: 22.0,
-            width: 3.0,
-            height: 2.0,
+            left: 16.8,
+            top: 21.8,
+            width: 3.4,
+            height: 2.6,
         };
         let (covered, ink) = drawings.mark_ink(0, drawing_box, mark).unwrap();
         assert_eq!(

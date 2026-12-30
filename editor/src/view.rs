@@ -36,6 +36,7 @@ use gpui_component::{
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
 };
 
+use crate::chrome::ReviewItems;
 use crate::chrome::browser_keys::KeyHost;
 use crate::clipboard;
 #[cfg(target_family = "wasm")]
@@ -182,6 +183,17 @@ pub struct EditorView {
     pub(crate) presence_wake: Option<Task<()>>,
     /// The time of that repaint, on the input ledger's clock.
     pub(crate) presence_wake_at: Option<f64>,
+    /// The comment threads and the tracked changes read last, so that a frame lists them again
+    /// only after an edit or another document.
+    review: RefCell<Option<ReadReview>>,
+}
+
+/// The review's items of one version of one document. Each document counts its versions from the
+/// same number, so the version alone names none.
+struct ReadReview {
+    /// The document epoch and the source's version that the items are of.
+    version: (u64, VersionId),
+    items: Rc<ReviewItems>,
 }
 
 /// The view hands its host the host actions of the canvas, such as Ctrl+click on a link
@@ -249,6 +261,7 @@ impl EditorView {
             reader_typed_at: None,
             presence_wake: None,
             presence_wake_at: None,
+            review: RefCell::default(),
         };
         view.viewport.restart_raster(view.raster.place());
         view.selection_to_core();
@@ -520,18 +533,70 @@ impl EditorView {
         self.viewport.set_selection(places);
     }
 
+    /// The comment threads and the tracked changes of the session's current version, with the
+    /// person's name: the list read last while the document, its version and the name stay, or
+    /// else a new one. The review panel and the marks of the comments' text share it.
+    pub fn review_items(&self) -> Rc<ReviewItems> {
+        let session = self.doc.session();
+        let source = session.source();
+        let version = (self.viewport.document_epoch(), source.version());
+        let author = source.revision_author();
+        let mut cache = self.review.borrow_mut();
+        if let Some(read) = cache.as_ref()
+            && read.version == version
+            && read.items.author.as_deref() == author
+        {
+            return Rc::clone(&read.items);
+        }
+        let items = Rc::new(ReviewItems::of(session));
+        *cache = Some(ReadReview {
+            version,
+            items: Rc::clone(&items),
+        });
+        items
+    }
+
+    /// The body's paragraphs on the pages near the viewport, as a range of its story text.
+    fn near_paragraphs(&self) -> Option<Range<usize>> {
+        let near: Vec<usize> = self
+            .viewport
+            .frame()
+            .map(|frame| frame.pages.iter().map(|shown| shown.index).collect())
+            .unwrap_or_default();
+        self.doc.story_paragraphs_on(TextStory::Body, &near).1
+    }
+
+    /// The text of the open comments on the pages near the viewport, each in its author's fill.
+    /// The view marks it over the pages, whose layout draws none, so that every way of laying
+    /// out a page shows it: the steps of an open, an edit's reflow and a whole layout.
+    fn comment_ranges(&self) -> Vec<(TextRange, MarkKind)> {
+        let Some(shown) = self.near_paragraphs() else {
+            return Vec::new();
+        };
+        let review = self.review_items();
+        let (ranges, fills): (Vec<EditRange>, Vec<u32>) = review
+            .threads
+            .iter()
+            .filter(|thread| !thread.resolved)
+            .filter_map(|thread| {
+                Some((thread.range?, self.doc.comment_fill(&thread.comment.author)))
+            })
+            .unzip();
+        self.doc
+            .text_ranges_within(&ranges, &shown)
+            .into_iter()
+            .zip(fills)
+            .filter_map(|(range, color_rgb)| Some((range?, MarkKind::Comment { color_rgb })))
+            .collect()
+    }
+
     /// The edit session's search matches in the paragraphs of the pages near the viewport, as
     /// text ranges of the pages' text, the current one marked apart, as Google Docs marks every
     /// match and the current one darker. The overlays mark the matches on those pages alone, so
     /// that the view maps no match of another page, and the work of a frame does not grow with
     /// the matches of the whole document. A match that the pages' text does not hold has no mark.
     fn found_ranges(&self) -> Vec<(TextRange, MarkKind)> {
-        let near: Vec<usize> = self
-            .viewport
-            .frame()
-            .map(|frame| frame.pages.iter().map(|shown| shown.index).collect())
-            .unwrap_or_default();
-        let Some(shown) = self.doc.story_paragraphs_on(TextStory::Body, &near).1 else {
+        let Some(shown) = self.near_paragraphs() else {
             return Vec::new();
         };
         // A match lies in one paragraph of the source.
@@ -1277,7 +1342,8 @@ impl Render for EditorView {
             })
             .unwrap_or_default();
         let caret_shown = self.caret_visible && self.focus_handle.is_focused(window);
-        let mut ranges = self.found_ranges();
+        let mut ranges = self.comment_ranges();
+        ranges.extend(self.found_ranges());
         let remote = self.remote_drawing(window, cx);
         ranges.extend(remote.marks);
         let mut overlays = Overlays::collect(

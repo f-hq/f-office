@@ -324,9 +324,9 @@ fn raises_pixel_bars_with_the_line_s_tallest_run_outside_the_range() {
     }
 }
 
-/// The pages of a document with a comment whose thread is resolved as `resolved` says, a deleted
-/// word and a change of formatting, in the markup mode `mode`.
-fn marked_up(mode: crate::revisions::MarkupMode, resolved: bool) -> crate::LaidOut {
+/// A document with a comment whose thread is resolved as `resolved` says, a deleted word and a
+/// change of formatting.
+fn reviewed(resolved: bool) -> Vec<u8> {
     let body = format!(
         r#"<w:p><w:commentRangeStart w:id="1"/>{}<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:del w:id="2" w:author="Ann"><w:r><w:delText>gone</w:delText></w:r></w:del><w:r><w:rPr><w:b/><w:rPrChange w:id="3" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:t>bold</w:t></w:r></w:p>{SECTION}"#,
         run("aaa ")
@@ -336,7 +336,7 @@ fn marked_up(mode: crate::revisions::MarkupMode, resolved: bool) -> crate::LaidO
     let extended = format!(
         r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="A1" w15:done="{done}"/></w15:commentsEx>"#
     );
-    let bytes = crate::testing::docx(&body)
+    crate::testing::docx(&body)
         .word_part(
             "rIdComments",
             "comments",
@@ -352,7 +352,12 @@ fn marked_up(mode: crate::revisions::MarkupMode, resolved: bool) -> crate::LaidO
         )
         .part("word/commentsExtended.xml", extended)
         .zip()
-        .unwrap();
+        .unwrap()
+}
+
+/// The pages of the document of [`reviewed`] in the markup mode `mode`.
+fn marked_up(mode: crate::revisions::MarkupMode, resolved: bool) -> crate::LaidOut {
+    let bytes = reviewed(resolved);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
         markup_mode: mode,
@@ -418,4 +423,32 @@ fn the_inline_mode_highlights_the_open_comments_alone() {
     let count = |mode, resolved| rects(&marked_up(mode, resolved)).len();
     assert_eq!(count(InlineMarkup, false), count(InlineMarkup, true) + 1);
     assert_eq!(count(AllMarkup, false), count(AllMarkup, true));
+}
+
+/// The pages of an editable layout in the inline mode have no fill, which its view draws in the
+/// color that the engine gives: a print of the same file has the fill in that color.
+#[test]
+fn the_inline_pages_of_an_editable_layout_leave_the_highlight_to_their_view() {
+    let options = crate::Options {
+        markup_mode: crate::revisions::MarkupMode::InlineMarkup,
+        ..crate::Options::base()
+    };
+    let resources = (
+        &f_office_fonts::FontDb::default(),
+        &crate::ArtPictures::new(),
+    );
+    let engine =
+        crate::EditableLayoutEngine::open_bytes(&reviewed(false), options, resources, None)
+            .unwrap();
+    let [red, green, blue] = engine.comment_fill("Ann");
+    let fill = super::super::rgb([red, green, blue]);
+    let filled = |items: &[Item]| {
+        let fills = items
+            .iter()
+            .filter(|item| matches!(item, Item::Rect(rect) if rect.color == fill));
+        fills.count()
+    };
+    let print = marked_up(crate::revisions::MarkupMode::InlineMarkup, false);
+    assert_eq!(filled(print.list.pages()[0].items()), 1);
+    assert_eq!(filled(engine.pages()[0].items()), 0);
 }

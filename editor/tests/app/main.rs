@@ -347,7 +347,12 @@ fn states() -> Vec<AppState> {
             embedded: false,
             act: |cx, app| {
                 let alone = page_place(cx, app);
-                resolve_the_comment(cx, app);
+                comment(cx, app);
+                let caret = offset(5, "Read");
+                select(cx, app, caret, caret);
+                assert_highlighted(cx, app, PERSON, "goals of the next quarter");
+                resolve(cx, app);
+                assert_eq!(highlight(cx, app, PERSON), None, "no highlight");
                 assert_eq!(page_place(cx, app), alone, "the page is where it was");
                 "the page stands where it stood without a comment".to_owned()
             },
@@ -381,7 +386,33 @@ fn states() -> Vec<AppState> {
                 assert_eq!(shown.review.threads.len(), 1);
                 assert_eq!(shown.review.changes.len(), 2, "a deletion and an insertion");
                 assert!(shown.review.shows_panel(shown.view.review_panel));
-                "the panel shows the file's two cards before any edit".to_owned()
+                assert_highlighted(cx, app, "Grace Hopper", "goals of the next quarter");
+                "the file's two cards and its comment's highlight show before any edit".to_owned()
+            },
+        },
+        AppState {
+            name: "comment-typing",
+            shows: "Text typed in and before a comment of an opened file: its highlight stays",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                open_reviewed_file(cx, app);
+                let inside = offset(1, "goals of the next") + "goals ".len();
+                select(cx, app, inside, inside);
+                for letter in ["b", "i", "g", " "] {
+                    run(cx, app, typed(letter));
+                    let words = "goals of the next quarter";
+                    assert_highlighted(cx, app, "Grace Hopper", words);
+                }
+                let before = offset(1, "This plan");
+                select(cx, app, before, before);
+                run(cx, app, typed("Read me. "));
+                let marked = "goals big of the next quarter";
+                assert_highlighted(cx, app, "Grace Hopper", marked);
+                run(cx, app, EditorCommand::Undo);
+                assert_highlighted(cx, app, "Grace Hopper", marked);
+                "the highlight follows its words through each key and an undo".to_owned()
             },
         },
         AppState {
@@ -484,6 +515,11 @@ fn open_reviewed_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
 /// Comments as [`comment`] does and resolves the thread.
 fn resolve_the_comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
     comment(cx, app);
+    resolve(cx, app);
+}
+
+/// Resolves the document's only comment.
+fn resolve(cx: &mut HeadlessAppContext, app: &OpenApp) {
     let comment = state(cx, app).review.threads[0].comment.id.clone();
     let resolve = EditorCommand::ResolveComment {
         comment,
@@ -493,6 +529,37 @@ fn resolve_the_comment(cx: &mut HeadlessAppContext, app: &OpenApp) {
     let shown = state(cx, app);
     assert!(shown.review.threads[0].resolved);
     assert!(!shown.review.shows_panel(shown.view.review_panel));
+}
+
+/// The box in the picture of the pixels that have the fill of a comment of `author`, as its left,
+/// top, right and bottom; none when no pixel has it.
+fn highlight(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    author: &str,
+) -> Option<(u32, u32, u32, u32)> {
+    let fill = cx.read_entity(&app.view, |view, _| view.doc().comment_fill(author));
+    let [_, fill @ ..] = fill.to_be_bytes();
+    settle(cx, app.handle);
+    let picture = cx.capture_screenshot(app.handle).expect("a picture");
+    picture
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel.0[..3] == fill)
+        .map(|(x, y, _)| (x, y, x, y))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Checks that the picture has the highlight of a comment of `author` on one line, about as wide
+/// as `words` are at the size of the body's text.
+fn assert_highlighted(cx: &mut HeadlessAppContext, app: &OpenApp, author: &str, words: &str) {
+    let found = highlight(cx, app, author);
+    let (left, top, right, bottom) = found.expect("the comment's text has its highlight");
+    let (width, height) = (right - left, bottom - top);
+    let least = u32::try_from(words.len()).expect("a few words") * 4;
+    assert!(
+        (least..least * 3).contains(&width) && (8..40).contains(&height),
+        "{words:?} takes {width} by {height} pixels"
+    );
 }
 
 /// Where the first page stands in the viewport.

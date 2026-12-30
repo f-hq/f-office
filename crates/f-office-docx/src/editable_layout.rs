@@ -471,6 +471,14 @@ impl EditableLayoutEngine {
         &self.fonts
     }
 
+    /// The red, green and blue of the highlight of the text that a comment of `author` marks, as
+    /// a print with all markup fills it. The engine's pages in `MarkupMode::InlineMarkup` have no
+    /// such highlight, because a reflow draws none: the view draws it over them.
+    #[must_use]
+    pub fn comment_fill(&self, author: &str) -> [u8; 3] {
+        self.parsed.authors.markup(author).fill
+    }
+
     /// The family of the face that draws text that asks for the family `family`, for the
     /// document's target and the fonts of the last layout: `family` itself where the fonts hold a
     /// face of it that the target's font environment permits, else the family that stands in for

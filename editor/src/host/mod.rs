@@ -36,7 +36,7 @@ use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
     ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
-    RecentDocument, ReviewItems, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
+    RecentDocument, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -514,14 +514,6 @@ pub enum Replacement {
     AnotherFile,
 }
 
-/// The review panel's items of one version of one document. Each document counts its versions
-/// from the same number, so the version alone names none.
-struct ReadReview {
-    /// The document epoch and the source's version that the items are of.
-    version: (u64, VersionId),
-    items: Rc<ReviewItems>,
-}
-
 /// The editor's view with its document host: the document view that the editor chrome
 /// surrounds in the app.
 pub struct HostedView<H: AppHost> {
@@ -570,9 +562,6 @@ pub struct HostedView<H: AppHost> {
     presence_sent_at: f64,
     /// The send of the last state that waits for [`PRESENCE_SEND_MS`] to pass.
     presence_send: Option<Task<()>>,
-    /// The review panel's items that the chrome last read, so that a frame lists the threads and
-    /// the changes again only after an edit or another document.
-    review: RefCell<Option<ReadReview>>,
     /// How many times another file took the place of the open one.
     file: u64,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
@@ -721,33 +710,9 @@ impl<H: AppHost> HostedView<H> {
             presence: None,
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
-            review: RefCell::default(),
             file: 0,
             _subscriptions: [events, edits],
         }
-    }
-
-    /// The comment threads and the tracked changes of the session's current version, with the
-    /// person's name: the list that the chrome read last while the version and the name stay,
-    /// or else a new one.
-    fn review_items(&self, view: &EditorView) -> Rc<ReviewItems> {
-        let session = view.session();
-        let source = session.source();
-        let version = (view.viewport().document_epoch(), source.version());
-        let author = source.revision_author();
-        let mut cache = self.review.borrow_mut();
-        if let Some(read) = cache.as_ref()
-            && read.version == version
-            && read.items.author.as_deref() == author
-        {
-            return Rc::clone(&read.items);
-        }
-        let items = Rc::new(ReviewItems::of(session));
-        *cache = Some(ReadReview {
-            version,
-            items: Rc::clone(&items),
-        });
-        items
     }
 
     /// Gives the session the person's access and name as the host knows them now
@@ -1316,7 +1281,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             collaborators: view.presences().avatars(latency::now_ms()),
             following: view.presences().following().map(SharedString::from),
             access: session.editing_access(),
-            review: self.review_items(view),
+            review: view.review_items(),
             file: self.file,
             format,
         }

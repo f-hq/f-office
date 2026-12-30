@@ -205,6 +205,12 @@ impl CommentMarkup<'_> {
         }
     }
 
+    /// Forgets the fills of the comments' ranges, for pages whose view marks the ranges itself.
+    pub(in crate::layout) fn drop_fills(&mut self) {
+        self.fills.clear();
+        self.fill_slots.clear();
+    }
+
     /// Records a comment's fill on a line. A later record of the same comment on the same line
     /// comes from laying the same line out again, as a table does after it measures its rows,
     /// and replaces the earlier one.

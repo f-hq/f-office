@@ -1,22 +1,22 @@
 //! The overlays of the viewport, painted over the pages in the frame that paints them: the marks
-//! of the edit session's search matches, of the other people's selections and of the selection,
+//! of the text of the open comments, of the edit session's search matches, of the other people's selections and of the selection,
 //! the underline of the input method's composition, the other people's carets, the caret, and
 //! the dotted table guide of a table line drag, as Word draws it.
 //!
 //! A mark lies under the text, as Google Docs's selection does: the mark's color, and over it
-//! the page ink of the pixels of its page's drawing under the mark, clipped to the mark. Black
-//! and grey text so keep their color on the mark, as the multiply blend of the Tier 1 viewer's
-//! marks gives, which GPUI does not have. The page ink of a mark covers its own pixels alone and
-//! is kept while a mark covers them, so that a selection or a match makes no ink of the rest of
-//! the page.
+//! the page ink of the pixels of its page's drawing under the mark, both in the box of those
+//! pixels, so that the text stays sharp and in its place. Black and grey text so keep their color
+//! on the mark, as the multiply blend of the Tier 1 viewer's marks gives, which GPUI does not
+//! have. The page ink of a mark covers its own pixels alone and is kept while a mark covers them,
+//! so that a selection or a match makes no ink of the rest of the page.
 //!
 //! Every box comes from the viewer core: the selection's and the caret's from its frame, the
-//! matches' and the other people's selections' from its boxes of their text ranges, the other
-//! people's carets from its caret boxes of their places, and the composition's from its boxes of
-//! the composed text in the display document, the document with the composition in it that the
-//! pages show while the input method composes. A remote caret does not blink, so that the reader
-//! always tells their own caret apart, and while its name flag is hidden it has a small square
-//! at its top, as Google Docs draws it.
+//! comments', the matches' and the other people's selections' from its boxes of their text
+//! ranges, the other people's carets from its caret boxes of their places, and the composition's
+//! from its boxes of the composed text in the display document, the document with the composition
+//! in it that the pages show while the input method composes. A remote caret does not blink, so
+//! that the reader always tells their own caret apart, and while its name flag is hidden it has a
+//! small square at its top, as Google Docs draws it.
 
 use std::sync::Arc;
 
@@ -72,6 +72,11 @@ impl OverlayColors {
 /// What a mark marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkKind {
+    /// The text of an open comment, in its author's fill as `0xRRGGBB`.
+    Comment {
+        /// The fill.
+        color_rgb: u32,
+    },
     /// A match of the search.
     Found,
     /// The current match of the search.
@@ -137,7 +142,7 @@ pub struct Mark {
 /// The overlays of one frame, in the viewport's CSS pixels.
 #[derive(Clone, Default)]
 pub struct Overlays {
-    /// The marks, in the order of their paint: the matches, the other people's selections, then
+    /// The marks, in the order of their paint: the comments, the matches, the other people's selections, then
     /// the selection.
     pub marks: Vec<Mark>,
     /// The underlines of the composition.
@@ -153,7 +158,7 @@ pub struct Overlays {
 
 impl Overlays {
     /// The overlays of the pages near the viewport: the marks of the text ranges of `ranges`,
-    /// each with its kind, in their order (the matches, then the other people's selections), and
+    /// each with its kind, in their order (the comments, the matches, then the other people's selections), and
     /// of the selection, the underline of `composition`, the composed text in the display
     /// document, and the caret when `caret_shown`. The page ink that no mark of the frame uses
     /// goes.
@@ -222,6 +227,7 @@ impl Overlays {
     pub fn paint(&self, window: &mut Window, origin: Point<Pixels>, colors: OverlayColors) {
         for mark in &self.marks {
             let color = match mark.kind {
+                MarkKind::Comment { color_rgb } => rgb(color_rgb).into(),
                 MarkKind::Found => colors.found,
                 MarkKind::CurrentFound => colors.current_found,
                 MarkKind::Remote { color_rgb } => {
@@ -232,11 +238,11 @@ impl Overlays {
             let bounds = window_bounds(origin, mark.place);
             match &mark.ink {
                 Some((covered, ink)) => {
-                    window.paint_quad(fill(bounds, color));
                     let covered = window_bounds(origin, *covered);
+                    window.paint_quad(fill(covered, color));
                     // A failed upload leaves the mark over the text.
                     let _ = window.paint_image(
-                        bounds,
+                        covered,
                         covered,
                         Corners::default(),
                         ink.clone(),
