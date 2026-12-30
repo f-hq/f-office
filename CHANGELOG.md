@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-31
+
+### Added
+
+- Suggest formatting changes as Word tracked changes (`w:rPrChange` and `w:pPrChange`) in Suggesting mode, sync them across live rooms, and accept or reject each suggestion card individually with Undo toasts.
+- Add live collaborative review controls in the editor: All Markup, Simple Markup, and No Markup views, author filtering, Accept/Reject all changes, comment replies with live replying presence, profile photos on review cards, and notes for comments anchored on deleted text.
+- Share document styles, numbering definitions, and Word's Track Changes switch across live collaborative rooms, link imported Word authors (`word/people.xml`) to room accounts, and write `word/people.xml` during `foffice redline`.
+- Verify collaborative updates on the server with `SharedDocument.checkCommenterUpdate` (allowing commenters and visitors to suggest text, suggest formatting, and comment without direct edits) and `SharedDocument.updateActors` (preventing forged CRDT actor IDs).
+- Set the authoring language of new documents from `foffice new --set language=...`, the browser or page language in the web editor, and the system locale on desktop, and format date and time fields in the language of their field code.
+- Render plain DrawingML WordArt text warps with their frames, strokes, and shadows as Word for Windows does.
+
+### Fixed
+
+- Fix macOS Option/Alt keyboard shortcuts in the web editor (including Suggesting mode and review shortcuts) so physical key codes are matched instead of dead-key symbols.
+- Draw floating shapes anchored after a page or column break on the page after the break (#26, thanks @RazorII).
+- Apply table-style and document-default font sizes before Normal 12 pt in compatibility mode 14 and older (#29, thanks @RazorII).
+- Keep shapes anchored beside floating tables and frames in compatibility mode 14 and older from overlapping the table (#30, thanks @RazorII).
+- Render phonetic guides written as `EQ` fields, ignore out-of-cell drawings when aligning table cells on Word for Windows, and align upright glyphs and emphasis marks on their own axis beside larger text (thanks @Ryujiyasu).
+- Fix collaborative edge cases found by multi-peer fuzzing, including table-cell paragraph rejections syncing across copies, comments on empty trailing paragraphs after tables, guest formatting of other guests' suggestions, namesake author attribution, and comment range marker order.
+- Improve Word-for-Windows layout fidelity across wavy underlines, cell diagonal borders, half-twip cell borders and fills, East Asian document default languages, inline objects in aligned vertical lines, overstrike `EQ` boxes, rotated auto-fit text boxes, and DrawingML `upArrow` and zero-radius arcs.
+
 ## [0.16.1] - 2026-12-30
 
 ### Added
@@ -614,7 +635,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/f-hq/f-office/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/f-hq/f-office/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/f-hq/f-office/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/f-hq/f-office/compare/v0.14.0...v0.15.0
