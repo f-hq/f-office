@@ -881,6 +881,35 @@ fn lays_out_no_tab_in_hidden_text() {
 }
 
 #[test]
+fn lays_out_no_break_and_no_inline_object_in_hidden_text() {
+    // Hidden content between two words, alone in a paragraph and at the start of one leaves every
+    // place as it is without the content.
+    let object = r#"<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="457200" cy="457200"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"#;
+    let places = |props: &str, content: &str| {
+        let run = format!("<w:r>{props}{content}</w:r>");
+        let body = format!(
+            r"<w:p><w:r><w:t>A</w:t></w:r>{run}{run}<w:r><w:t>B</w:t></w:r></w:p><w:p>{run}</w:p><w:p>{run}<w:r><w:t>C</w:t></w:r></w:p>"
+        );
+        let list = lay_out(&body, "", None);
+        ['A', 'B', 'C'].map(|ch| find(&list, ch))
+    };
+    let hidden = "<w:rPr><w:vanish/></w:rPr>";
+    for content in [
+        "<w:br/>",
+        "<w:cr/>",
+        r#"<w:br w:type="textWrapping"/>"#,
+        r#"<w:br w:clear="all"/>"#,
+        r#"<w:br w:type="page"/>"#,
+        r#"<w:br w:type="column"/>"#,
+        r#"<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>"#,
+        object,
+    ] {
+        assert_eq!(places(hidden, content), places("", ""), "{content}");
+        assert_ne!(places("", content), places("", ""), "{content}");
+    }
+}
+
+#[test]
 fn kerns_a_pair_across_two_runs_of_the_same_font_and_size() {
     // A run of "V" and a run of "A". At 10 pt, -100 of 1000 units is -1 pt.
     let x_of_a = |second: &str| {

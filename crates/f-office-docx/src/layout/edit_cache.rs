@@ -8,7 +8,7 @@ use f_office_paint::{Item, Page};
 use f_office_units::Length;
 
 use crate::body::{
-    Block, Body, Content, LineNumberRestart, PageAlign, Paragraph, ParagraphId, Section,
+    Block, Body, Content, LineNumberRestart, PageAlign, Paragraph, ParagraphId, Run, Section,
 };
 use crate::lines::{Line, Piece, Placed};
 use crate::note_setup::NoteRestart;
@@ -1384,11 +1384,13 @@ pub(crate) fn cell_keeps_bailout(old: &Cell, new: &Cell) -> Option<FastPathBailo
     })
 }
 
-/// Whether `para` contains exactly one explicit `Content::PageBreak` and zero visible/note
-/// content before that break (so the break flushes the preceding page without adding items to it).
-fn has_leading_page_break_only(para: &Paragraph) -> bool {
+/// Whether the runs of `para` that `hidden` does not name contain exactly one explicit
+/// `Content::PageBreak` and zero visible/note content before that break (so the break flushes the
+/// preceding page without adding items to it).
+fn has_leading_page_break_only(para: &Paragraph, hidden: impl Fn(&Run) -> bool) -> bool {
     let mut seen_break = false;
-    for content in para.runs.iter().flat_map(|r| &r.content) {
+    let shown = para.runs.iter().filter(|run| !hidden(run));
+    for content in shown.flat_map(|r| &r.content) {
         if matches!(content, Content::PageBreak) {
             if seen_break {
                 return false;
@@ -3217,7 +3219,7 @@ impl Layout<'_> {
         let lines_end = self.output.placed.len();
         let (moved_wholly, same_page, breaks_before_items) = self.classify_paragraph_break(
             block_idx,
-            (para, section_index),
+            (para, pstate.resolved_at(local_i), section_index),
             (&snap, page_after, lines_end),
             rec,
         );
@@ -3313,7 +3315,7 @@ impl Layout<'_> {
     fn classify_paragraph_break(
         &self,
         block_idx: usize,
-        (para, section_index): (&Paragraph, usize),
+        (para, resolved, section_index): (&Paragraph, Option<&Resolved>, usize),
         (snap, page_after, lines_end): (&PreParagraphSnap, usize, usize),
         rec: &mut Recorder<'_>,
     ) -> (bool, bool, bool) {
@@ -3328,7 +3330,9 @@ impl Layout<'_> {
         let same_page = page_after == snap.page;
         let breaks_before_items = !moved_wholly
             && page_after == snap.page + 1
-            && has_leading_page_break_only(para)
+            && resolved.is_some_and(|resolved| {
+                has_leading_page_break_only(para, |run| self.run_hidden(run, resolved))
+            })
             && !para_lines.is_empty()
             && para_lines.iter().any(|l| l.page == page_after);
         if breaks_before_items && rec.checkpoints.len() <= page_after {

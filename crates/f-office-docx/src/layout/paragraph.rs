@@ -361,13 +361,26 @@ impl Layout<'_> {
 
     /// Whether a run of a paragraph is hidden, from the paragraph's style, the run's character
     /// style or its own properties.
-    fn run_hidden(&self, run: &crate::body::Run, resolved: &Resolved) -> bool {
+    pub(super) fn run_hidden(&self, run: &crate::body::Run, resolved: &Resolved) -> bool {
         let mut props = RunProps::clone(&resolved.run);
         if let Some(style) = &run.style {
             self.styles.apply_character(&mut props, style);
         }
         props.apply(&run.props);
         props.hidden.unwrap_or(false)
+    }
+
+    /// Whether a paragraph anchors a floating drawing before its first column break that is not
+    /// hidden.
+    fn anchors_before_column_break(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+        paragraph
+            .runs
+            .iter()
+            .flat_map(|run| run.content.iter().map(move |content| (run, content)))
+            .take_while(|(run, content)| {
+                !matches!(content, Content::ColumnBreak) || self.run_hidden(run, resolved)
+            })
+            .any(|(_, content)| matches!(content, Content::Floating(_)))
     }
 
     /// Whether a paragraph is a lone page break of the body that draws none of its border
@@ -2824,7 +2837,7 @@ impl<'a> Layout<'a> {
         }
         self.note_styled_parts(paragraph, resolved, index == 0);
         let (top, page) = (self.y, self.output.pages.len());
-        let carries = !anchors || !anchors_before_column_break(paragraph);
+        let carries = !anchors || !self.anchors_before_column_break(paragraph, resolved);
         let placed = self.output.placed.len();
         let run_script = resolved.run.east_asian_script();
         let next_before = self.line_at_break(
@@ -5355,16 +5368,6 @@ fn kept_past_wrap_edge(
     } else {
         Length::ZERO
     }
-}
-
-/// Whether a paragraph anchors a floating drawing before its first column break.
-fn anchors_before_column_break(paragraph: &Paragraph) -> bool {
-    paragraph
-        .runs
-        .iter()
-        .flat_map(|run| &run.content)
-        .take_while(|content| !matches!(content, Content::ColumnBreak))
-        .any(|content| matches!(content, Content::Floating(_)))
 }
 
 /// Breaks the lines of a paragraph from `index` on again for `frame`, the paragraph's frame

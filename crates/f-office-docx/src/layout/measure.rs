@@ -1002,6 +1002,19 @@ pub(in crate::layout) const fn is_space_transparent(piece: &Piece) -> bool {
     )
 }
 
+/// Whether `content` takes room or ends a line, column or page without glyphs of its run, so that
+/// hidden text (`w:vanish`) leaves it out as a whole: a tab, a break or an inline object.
+const fn left_out_when_hidden(content: &Content) -> bool {
+    is_line_segment_break(content)
+        || matches!(
+            content,
+            Content::Tab
+                | Content::PositionTab { .. }
+                | Content::Object { .. }
+                | Content::Drawing(_)
+        )
+}
+
 /// Whether `content` ends the current `w:br`-delimited line segment.
 const fn is_line_segment_break(content: &Content) -> bool {
     matches!(
@@ -2615,7 +2628,7 @@ impl<'a> Layout<'a> {
                 self.settings.mode_rules,
                 self.settings.wrap_trail_spaces,
             );
-            let starts_with_hidden = paragraph_starts_with_hidden(paragraph);
+            let starts_with_hidden = self.paragraph_starts_with_hidden(paragraph, resolved);
             label_after_page_breaks(
                 &mut pieces,
                 offset,
@@ -2624,6 +2637,20 @@ impl<'a> Layout<'a> {
             );
         }
         (pieces, mark_face, features, dropped_lead)
+    }
+
+    /// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
+    /// vanished text run or a vanished break) before its first page or column break that shows.
+    fn paragraph_starts_with_hidden(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+        paragraph
+            .runs
+            .iter()
+            .flat_map(|run| run.content.iter().map(move |content| (run, content)))
+            .find(|(_, content)| !super::paragraph::shows_nothing(content, false))
+            .is_some_and(|(run, content)| {
+                !matches!(content, Content::PageBreak | Content::ColumnBreak)
+                    || self.run_hidden(run, resolved)
+            })
     }
 
     /// Places `w:fitText`, phonetic guides, non-breaking space stretch, character-grid cell
@@ -3945,8 +3972,10 @@ impl<'a> Layout<'a> {
             record_off_grid(&mut out.off_grid, index, &props);
             let mut first = true;
             for content in &run.content {
+                // A break in hidden text ends no line.
+                let ends_line = is_line_segment_break(content) && !props.hidden.unwrap_or(false);
                 self.step_display_line(
-                    (content, run.display_align),
+                    (ends_line, run.display_align),
                     (&mut line_display_emitted, &mut pending, &mut out.pieces),
                 );
                 match (content, &mut pending) {
@@ -4048,14 +4077,14 @@ impl<'a> Layout<'a> {
     /// breaks.
     fn step_display_line(
         &mut self,
-        (content, align): (&Content, Option<crate::props::DisplayLineAlign>),
+        (ends_line, align): (bool, Option<crate::props::DisplayLineAlign>),
         (emitted, pending, pieces): (
             &mut Option<crate::props::DisplayLineAlign>,
             &mut Option<Pending>,
             &mut Vec<Piece>,
         ),
     ) {
-        if is_line_segment_break(content) {
+        if ends_line {
             *emitted = None;
         } else if let Some(align) = align
             && *emitted != Some(align)
@@ -5192,14 +5221,6 @@ impl<'a> Layout<'a> {
         decisions::header_footer_break(&context.quirks, || self.mark_face_of(props, direction))
     }
 
-    /// Measures a tab character of a run of the properties `props`. A tab in hidden text takes no
-    /// room, as the text has no glyphs.
-    fn measure_tab(&mut self, props: &RunProps, pieces: &mut Vec<Piece>) {
-        if !props.hidden.unwrap_or(false) {
-            pieces.push(Piece::Tab(self.shaper.face(props, true)));
-        }
-    }
-
     fn measure_column_break(&mut self, props: &RunProps, pieces: &mut Vec<Piece>) {
         if let Some(piece) = self.header_footer_break(props) {
             pieces.push(piece);
@@ -5212,10 +5233,15 @@ impl<'a> Layout<'a> {
         pieces.push(Piece::ColumnBreak);
     }
 
+    /// Measures one content of a run of the properties `props`. Hidden text shows none of its
+    /// tabs, breaks and inline objects, as it has no glyphs ([`left_out_when_hidden`]).
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
+        if props.hidden.unwrap_or(false) && left_out_when_hidden(content) {
+            return;
+        }
         match content {
             Content::Text(text) => self.measure_text(text, props, pieces),
-            Content::Tab => self.measure_tab(props, pieces),
+            Content::Tab => pieces.push(Piece::Tab(self.shaper.face(props, true))),
             Content::PositionTab { kind, leader } => {
                 let stop = self.position_stop(*kind, *leader);
                 pieces.push(Piece::PositionTab(self.shaper.face(props, true), stop));
@@ -5896,21 +5922,6 @@ fn legacy_gap(width: Length) -> Piece {
         joins_before: false,
         label: true,
     }
-}
-
-/// Whether a paragraph has content that would show (ignoring run-level hiding, such as a
-/// vanished text run) before its first page or column break.
-fn paragraph_starts_with_hidden(paragraph: &Paragraph) -> bool {
-    paragraph
-        .runs
-        .iter()
-        .flat_map(|run| &run.content)
-        .find_map(|content| match content {
-            Content::PageBreak | Content::ColumnBreak => Some(false),
-            content if !super::paragraph::shows_nothing(content, false) => Some(true),
-            _ => None,
-        })
-        .unwrap_or(false)
 }
 
 /// Scans the leading page and column breaks in `tail` (where a column break may be preceded by
