@@ -2961,7 +2961,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
@@ -3234,7 +3234,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -3329,7 +3329,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3341,7 +3341,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3351,7 +3351,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3369,7 +3369,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3425,7 +3425,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3446,7 +3446,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_unix",
@@ -3488,7 +3488,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_macos",
@@ -3527,7 +3527,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3556,7 +3556,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_windows",
@@ -3584,7 +3584,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3592,7 +3592,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "etagere 0.3.1",
@@ -3609,7 +3609,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3637,7 +3637,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3651,7 +3651,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "schemars",
  "serde",
@@ -3661,7 +3661,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "heapless 0.9.4",
  "rayon",
@@ -3670,7 +3670,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=fec8316f3b2a38c5b6b5c75c4b19c287a7114b04#fec8316f3b2a38c5b6b5c75c4b19c287a7114b04"
+source = "git+https://github.com/osolmaz/gpui?rev=8f1941b2efc59f2548f66f95c9220ea44997b4af#8f1941b2efc59f2548f66f95c9220ea44997b4af"
 dependencies = [
  "anyhow",
  "log",

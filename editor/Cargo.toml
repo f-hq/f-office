@@ -231,24 +231,26 @@ strip = false
 [patch.crates-io]
 # Match root Cargo.toml fearless_simd pin for deterministic f-office-raster output.
 fearless_simd = { git = "https://github.com/osolmaz/fearless_simd", rev = "4213335f57ff19541d8bd167ee5e10b6e5332e6a" }
-# Pin the official zed-industries/gpui workspace to one matching revision across
-# gpui, gpui_platform (with headless-renderer + text-system + single-threaded
-# gpui_platform_web), and gpui-base / gpui-component (eb183b773d).
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui-macros = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_http_client = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_apple = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_ios = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_linux = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_macos = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_web = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_platform_windows = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_refineable = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_derive_refineable = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_scheduler = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_shared_string = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_sum_tree = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
-gpui_util = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+# Pin the gpui workspace to one matching revision across gpui, gpui_platform
+# (with headless-renderer + text-system + single-threaded gpui_platform_web),
+# and gpui-base / gpui-component (eb183b773d). Uses the osolmaz/gpui fork of
+# fec8316f3b with the macOS Option/Alt KeyboardEvent.code fix (upstream issue
+# https://github.com/zed-industries/gpui/issues/1282).
+gpui = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui-macros = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_http_client = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_apple = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_ios = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_linux = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_macos = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_web = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_platform_windows = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_refineable = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_derive_refineable = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_renderer_d3d11 = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_renderer_wgpu = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_scheduler = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_shared_string = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_sum_tree = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
+gpui_util = { git = "https://github.com/osolmaz/gpui", rev = "8f1941b2efc59f2548f66f95c9220ea44997b4af" }
