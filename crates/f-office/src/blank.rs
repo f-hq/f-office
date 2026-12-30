@@ -152,6 +152,9 @@ mod tests {
             (None, "en-US", "en-US", "Arial"),
             (Some("de-DE"), "de-DE", "de-DE", "Arial"),
             (Some("en-SG"), "en-SG", "en-SG", "Arial"),
+            (Some("de"), "de-DE", "de-DE", "Arial"),
+            (Some("en"), "en-US", "en-US", "Arial"),
+            (Some("eo"), "eo", "eo", "Arial"),
             (Some("ja-JP"), "en-US", "ja-JP", "Yu Mincho"),
             (Some("zh-Hant"), "en-US", "zh-TW", "PMingLiU"),
         ] {

@@ -11,6 +11,7 @@ use f_office_opc::{
 use f_office_units::Length;
 
 use crate::configuration::LanguageTag;
+use crate::dates::DateLanguage;
 use crate::ns::{A, PIC, R, W, WP};
 
 /// The language of a blank document that names none.
@@ -184,7 +185,8 @@ pub struct BlankDocument {
     /// Asian text, so that the document reads the same on every machine; none is English of the
     /// United States. Japanese, Chinese or Korean gives East Asian text that language, with its
     /// font where `east_asian` is none, and leaves Latin text in English of the United States, as
-    /// Word set up for that language does.
+    /// Word set up for that language does. A language without a region takes its first one, such
+    /// as `de-DE` for `de`.
     pub language: Option<LanguageTag>,
 }
 
@@ -238,7 +240,9 @@ impl BlankDocument {
             .as_ref()
             .map(LanguageTag::as_str)
             .filter(|tag| EastAsianDefaults::of_tag(tag).is_none())
-            .unwrap_or(ENGLISH)
+            .map_or(ENGLISH, |tag| {
+                DateLanguage::tag_with_region(tag).unwrap_or(tag)
+            })
     }
 
     /// The parts of the package, each with its name, in the order of the package: the content

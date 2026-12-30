@@ -87,6 +87,15 @@ impl DateLanguage {
             })
             .unwrap_or(Self::ENGLISH)
     }
+
+    /// The tag with a region of the language `language`, given without one, such as `de-DE` of
+    /// `de`, or none for a language that is not here.
+    pub(crate) fn tag_with_region(language: &str) -> Option<&'static str> {
+        LANGUAGES.iter().map(|known| known.tag).find(|tag| {
+            tag.split_once('-')
+                .is_some_and(|(primary, _)| primary.eq_ignore_ascii_case(language))
+        })
+    }
 }
 
 const ENGLISH: Names = Names {
