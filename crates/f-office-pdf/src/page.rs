@@ -1296,7 +1296,6 @@ fn emit_turned_groups(
     style: PassStyle<'_>,
     turn: paint::Turn,
 ) {
-    let [xx, yx, xy, yy] = turn_entries(turn);
     let mut glyph_idx = 0_usize;
     for group in groups {
         let Some(orig_slice) = run.glyphs.get(glyph_idx..glyph_idx + group.glyphs.len()) else {
@@ -1326,34 +1325,13 @@ fn emit_turned_groups(
         for (gl, orig) in group.glyphs.iter().zip(orig_slice) {
             let dx = (orig.x - anchor.x).points_f64();
             let dy = (orig.y - anchor.y).points_f64();
-            let (target_x, target_y) = upright_offset(turn, dx, dy);
-            let same_line = has_tm && (target_y - cursor_y).abs() <= 1e-6;
-            if same_line {
-                let delta_pt = target_x - cursor_x;
-                if delta_pt.abs() > WIDTH_TOLERANCE_PT {
-                    let adj = to_f32(-delta_pt * 1000.0 / f64::from(size));
-                    if adj != 0.0 {
-                        items.push(TjItem::Adjust(adj));
-                        cursor_x -= printed(adj) * f64::from(size) / 1000.0;
-                    }
-                }
-            } else {
-                flush_tj(&mut ctx.content, &mut items);
-                let lx = decimal(dx);
-                let ly = decimal(dy);
-                ctx.content.set_text_matrix([xx, yx, -xy, -yy, lx, ly]);
-                let (started_x, _) = upright_offset(turn, printed(lx), printed(ly));
-                cursor_x = started_x;
-                cursor_y = target_y;
-                has_tm = true;
-            }
-            let cid_bytes = gl.cid.to_be_bytes();
-            if let Some(TjItem::Bytes(buf)) = items.last_mut() {
-                buf.extend_from_slice(&cid_bytes);
-            } else {
-                items.push(TjItem::Bytes(cid_bytes.to_vec()));
-            }
-            cursor_x += f64::from(gl.width_1000) * f64::from(size) / 1000.0;
+            push_glyph_tj(
+                &mut ctx.content,
+                &mut items,
+                (&mut has_tm, &mut cursor_x, &mut cursor_y),
+                (dx, dy, size, Some(turn)),
+                gl,
+            );
         }
         flush_tj(&mut ctx.content, &mut items);
         if wrap_actual {
@@ -1398,7 +1376,7 @@ fn emit_anchored_text_object(
                 content,
                 &mut items,
                 (&mut has_tm, &mut cursor_x, &mut cursor_y),
-                (target_x, target_y, size),
+                (target_x, target_y, size, None),
                 gl,
             );
         }
@@ -1433,9 +1411,10 @@ fn push_glyph_tj(
     content: &mut Content,
     items: &mut Vec<TjItem>,
     (has_tm, cursor_x, cursor_y): (&mut bool, &mut f64, &mut f64),
-    (target_x, target_y, size): (f64, f64, f32),
+    (dx, dy, size, turn): (f64, f64, f32, Option<paint::Turn>),
     gl: &PreparedGlyph,
 ) {
+    let (target_x, target_y) = turn.map_or((dx, dy), |t| upright_offset(t, dx, dy));
     let same_line = *has_tm && (target_y - *cursor_y).abs() <= 1e-6;
     if same_line {
         let delta_pt = target_x - *cursor_x;
@@ -1448,10 +1427,17 @@ fn push_glyph_tj(
         }
     } else {
         flush_tj(content, items);
-        let lx = decimal(target_x);
-        let ly = decimal(target_y);
-        content.set_text_matrix([1.0, 0.0, 0.0, -1.0, lx, ly]);
-        *cursor_x = printed(lx);
+        let lx = decimal(dx);
+        let ly = decimal(dy);
+        let [a, b, c, d] = turn.map_or([1.0, 0.0, 0.0, -1.0], |t| {
+            let [xx, yx, xy, yy] = turn_entries(t);
+            [xx, yx, -xy, -yy]
+        });
+        content.set_text_matrix([a, b, c, d, lx, ly]);
+        *cursor_x = turn.map_or_else(
+            || printed(lx),
+            |t| upright_offset(t, printed(lx), printed(ly)).0,
+        );
         *cursor_y = target_y;
         *has_tm = true;
     }
