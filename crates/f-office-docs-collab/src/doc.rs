@@ -697,19 +697,31 @@ fn open_in(docx: &[u8], mode: MarkupMode) -> Result<SourceDocument, CollabError>
         .map_err(|error| CollabError::File(error.to_string()))
 }
 
-/// Whether the own values of the document `after` differ from those of `before` as a rise from
-/// the first form makes them differ, or not at all.
+/// Whether the own values of the document `after` differ from those of `before` as a rise of
+/// its form makes them differ, or not at all: to the second form from the first, or to the third
+/// from either when `after` holds a definition.
 pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
     let [old, new] = [before, after].map(|doc| doc.get_map(META).get_deep_value());
     let (LoroValue::Map(old), LoroValue::Map(new)) = (old, new) else {
         return false;
     };
-    let mut raised = (*old).clone();
-    if raised.get(SCHEMA_KEY) == Some(&LoroValue::I64(FIRST_SCHEMA)) {
-        raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(SCHEMA));
-        raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
-    }
-    *new == *old || *new == raised
+    let form = match old.get(SCHEMA_KEY) {
+        Some(LoroValue::I64(form)) => *form,
+        _ => return *new == *old,
+    };
+    let raised = |to: i64| {
+        let mut raised = (*old).clone();
+        if form < to {
+            raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(to));
+            if form == FIRST_SCHEMA {
+                raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
+            }
+        }
+        raised
+    };
+    *new == *old
+        || *new == raised(SCHEMA)
+        || (definitions::defines(after) && *new == raised(DEFINED_SCHEMA))
 }
 
 /// Whether the shared document `doc` or the file of `source` holds comments.

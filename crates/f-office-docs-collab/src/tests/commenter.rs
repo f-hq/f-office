@@ -405,6 +405,29 @@ fn a_person_of_the_same_name_is_another_one() {
 }
 
 #[test]
+fn a_commenter_adds_no_style_and_turns_no_switch_and_takes_an_editors() {
+    use f_office::transaction::BuiltInStyle;
+    let mut shared = Shared::new(&["one"]);
+    shared.refused(|_| Edit::AddStyle {
+        style: BuiltInStyle::Heading(6),
+    });
+    shared.refused(|_| Edit::SetTrackRevisions { on: true });
+    // An editor's style and switch, which raise the form, reach the commenter, whose next
+    // suggestion passes.
+    let style = Edit::AddStyle {
+        style: BuiltInStyle::Heading(5),
+    };
+    edit(shared.room.client(0), style);
+    shared.send(0);
+    edit(shared.room.client(0), Edit::SetTrackRevisions { on: true });
+    shared.send(0);
+    assert!(shared.room.clients[1].source().tracks_revisions());
+    let two = replacing(&shared.room.clients[1], (3, 3), " two");
+    shared.passes(two);
+    shared.room.check();
+}
+
+#[test]
 fn an_undo_of_what_another_person_accepted_is_refused() {
     let mut shared = Shared::new(&["one"]);
     let two = replacing(&shared.room.clients[1], (3, 3), " two");
