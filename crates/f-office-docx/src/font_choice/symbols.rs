@@ -1,16 +1,18 @@
 //! The symbol stand-in face: the face that the font choice gives a symbol font that the caller
-//! has no file of. It lays out with the target's font environment symbol metrics, and draws each
-//! code with the glyph of Noto Symbols CF ([`SymbolFont::DRAWING_FAMILY`]) for the character
-//! that the code stands for, centered in the code's width. Its font ID lies past the faces of
-//! the font database, so only the font choice answers for it, and the font choice turns its
-//! glyph runs into runs of Noto Symbols CF when the layout ends
-//! ([`FontChoice::draw_symbol_stand_ins`]).
+//! has no file of, or whose file of it is another version than the target's, such as Apple's
+//! Symbol. It lays out with the target's font environment symbol metrics. It draws each code
+//! with the caller's own file, or else with the glyph of Noto Symbols CF
+//! ([`SymbolFont::DRAWING_FAMILY`]) for the character that the code stands for, centered in the
+//! code's width. Its font ID lies past the faces of the font database, so only the font choice
+//! answers for it, and the font choice turns its glyph runs into runs of the face that draws it
+//! when the layout ends ([`FontChoice::draw_symbol_stand_ins`]).
 
 use std::collections::BTreeMap;
 
 use f_office_fonts::{
-    FaceClassification, FamilyName, FontDb, FontId, FontMetrics, OutlineError, PathCommand, Point,
-    ShapeDirection, ShapeRequest, ShapedGlyph, SymbolFont, plain_device_width,
+    FaceClassification, FaceOrigin, FamilyName, FontDb, FontId, FontMetrics, OutlineError,
+    PathCommand, Point, ShapeDirection, ShapeRequest, ShapedGlyph, SymbolFont, plain_device_width,
+    version_number,
 };
 use f_office_paint::{DisplayList, GlyphRun, Item, Turn};
 use f_office_units::Length;
@@ -19,7 +21,7 @@ use f_office_units::scale::THOUSANDTHS;
 use super::file_metrics::font_metrics;
 use super::{FontChoice, apply_line, font_units, metrics_of};
 use crate::profile::fonts::SymbolFontEntry;
-use crate::{ChosenFace, OutlineCommand};
+use crate::{ChosenFace, FaceMetrics, OutlineCommand};
 
 /// Symbol-font metrics defined by the target's font environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,6 +108,9 @@ pub(crate) struct SymbolWidths {
 /// a symbol font are 0x20 to 0xFF, so none is 0.
 const MISSING_GLYPH: u32 = 0;
 
+/// Where the private use form U+F020 to U+F0FF of the codes 0x20 to 0xFF starts.
+const PRIVATE_USE_START: u32 = 0xF000;
+
 /// The widths of one code of a symbol font's file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CodeWidths {
@@ -170,6 +175,11 @@ impl SymbolWidths {
             codes,
             heights: entry.heights.clone(),
         })
+    }
+
+    /// Whether `version`, a face's version string, is the version of the target's file.
+    fn is_version(&self, version: Option<&str>) -> bool {
+        version.is_some_and(|version| version_number(version) == version_number(&self.version))
     }
 
     /// The units per em of the file, which measure its advances and metrics.
@@ -267,12 +277,16 @@ fn in_order(sizes: &[u16]) -> Option<Vec<u16>> {
 }
 
 /// The face of the font database that draws the codes of the symbol stand-in faces, with its
-/// units per em and its glyph of the space, which draws a code that stands for no character.
+/// units per em and what it draws a code with where it lacks a glyph for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SymbolDrawing {
     font: FontId,
     units_per_em: u16,
-    space: u32,
+    /// The glyph of a code that the face has no glyph for: the space of Noto Symbols CF, and the
+    /// missing glyph of the caller's own file.
+    lacking: u32,
+    /// Whether the face is the caller's own file of the symbol font.
+    own_file: bool,
 }
 
 impl SymbolDrawing {
@@ -287,7 +301,18 @@ impl SymbolDrawing {
         Some(Self {
             font,
             units_per_em: db.metrics(font)?.units_per_em,
-            space: db.glyph_id(font, ' ').unwrap_or(0),
+            lacking: db.glyph_id(font, ' ').unwrap_or(MISSING_GLYPH),
+            own_file: false,
+        })
+    }
+
+    /// The caller's own file `font` of a symbol font, which draws its codes with its own glyphs.
+    fn own_file(db: &FontDb, font: FontId) -> Option<Self> {
+        Some(Self {
+            font,
+            units_per_em: db.metrics(font)?.units_per_em,
+            lacking: MISSING_GLYPH,
+            own_file: true,
         })
     }
 }
@@ -302,17 +327,96 @@ pub(super) struct SymbolFace<'a> {
 
 impl FontChoice<'_> {
     /// The symbol stand-in face whose font ID is `font`, if it is one: an ID past the faces of
-    /// the database, at the place of its symbol font among the font environment's.
+    /// the database. First come the faces that Noto Symbols CF draws, at the place of each symbol
+    /// font among the font environment's, then the faces that the caller's own files draw, at the
+    /// place of each file's face in the database.
     pub(super) fn symbol_face(&self, font: FontId) -> Option<SymbolFace<'_>> {
-        let drawing = self.symbol_drawing?;
-        let at = font
+        let past = font
             .index()
             .checked_sub(u32::try_from(self.db.len()).ok()?)?;
-        let (symbol, widths) = self.symbols.at(usize::try_from(at).ok()?)?;
+        let (at, drawing) = match past.checked_sub(u32::try_from(self.symbols.0.len()).ok()?) {
+            None => (usize::try_from(past).ok()?, self.symbol_drawing?),
+            Some(own) => self.own_symbol_file(FontId::from_index(own))?,
+        };
+        let (symbol, widths) = self.symbols.at(at)?;
         Some(SymbolFace {
             font: symbol,
             widths,
             drawing,
+        })
+    }
+
+    /// The place of the symbol font of the database's face `font` among the font environment's,
+    /// and the face as the one that draws it, kept for each face.
+    fn own_symbol_file(&self, font: FontId) -> Option<(usize, SymbolDrawing)> {
+        *(self.own_symbol_files.borrow_mut())
+            .entry(font)
+            .or_insert_with(|| {
+                let (at, _) = self.symbols.by_family(&self.db.info(font)?.family)?;
+                Some((at, SymbolDrawing::own_file(self.db, font)?))
+            })
+    }
+
+    /// The face `chosen` for `family`, or, when it is the caller's own file of a symbol font in
+    /// another version than the target's, the symbol stand-in face that it draws, which lays out
+    /// with the target's metrics and widths. A face that the document carries stays as it is.
+    pub(super) fn with_target_symbols(
+        &self,
+        chosen: ChosenFace,
+        family: &str,
+        named: bool,
+    ) -> ChosenFace {
+        self.other_version_symbols(chosen, family, named)
+            .unwrap_or(chosen)
+    }
+
+    /// The symbol stand-in face of [`Self::with_target_symbols`], where `chosen` takes one.
+    fn other_version_symbols(
+        &self,
+        chosen: ChosenFace,
+        family: &str,
+        named: bool,
+    ) -> Option<ChosenFace> {
+        let info = self.db.info(chosen.font)?;
+        let (_, widths) = self.symbols.by_family(&info.family)?;
+        if chosen.stands_in
+            || self.db.origin(chosen.font) == Some(FaceOrigin::Embedded)
+            || widths.is_version(info.version.as_deref())
+            || self.is_target_file(info)
+        {
+            return None;
+        }
+        let first = u32::try_from(self.db.len() + self.symbols.0.len()).ok()?;
+        let font = FontId::from_index(first.checked_add(chosen.font.index())?);
+        self.symbol_face(font)?;
+        Some(ChosenFace {
+            font,
+            metrics: self.symbol_metrics(widths, family, named),
+            ..chosen
+        })
+    }
+
+    /// The metrics of the target's file with the numbers `widths`, with Word's line for `family`
+    /// where the document names it and the line holds over the font's own file.
+    fn symbol_metrics(&self, widths: &SymbolWidths, family: &str, named: bool) -> FaceMetrics {
+        let own = metrics_of(&widths.metrics);
+        let line = (self.line(family)).filter(|line| named && line.over_own_file);
+        line.map_or(own, |line| apply_line(line, own))
+    }
+
+    /// The database's face that draws `font`: the caller's own file for a symbol stand-in face
+    /// that it draws, else `font` itself.
+    pub(super) fn own_file_of(&self, font: FontId) -> FontId {
+        self.symbol_face(font)
+            .filter(|face| face.drawing.own_file)
+            .map_or(font, |face| face.drawing.font)
+    }
+
+    /// The code that the stand-in face `face` draws the character `ch` with, if the target's file
+    /// maps it and the caller's own file, where that draws the face, has a glyph for it.
+    pub(super) fn symbol_code(&self, face: &SymbolFace<'_>, ch: char) -> Option<u32> {
+        face.widths.code(ch).filter(|&code| {
+            !face.drawing.own_file || self.symbol_glyph(face, code) != MISSING_GLYPH
         })
     }
 
@@ -332,29 +436,32 @@ impl FontChoice<'_> {
         let (at, widths) = self.symbols.by_family(family)?;
         let first = u32::try_from(self.db.len()).ok()?;
         let font = FontId::from_index(first.checked_add(u32::try_from(at).ok()?)?);
-        let own = metrics_of(&widths.metrics);
-        let line = (self.line(family)).filter(|line| named && line.over_own_file);
         Some(ChosenFace {
             font,
-            metrics: line.map_or(own, |line| apply_line(line, own)),
+            metrics: self.symbol_metrics(widths, family, named),
             synthetic_bold: crate::SyntheticBold::of(bold, bold),
             synthetic_italic: italic,
             stands_in: true,
         })
     }
 
-    /// The glyph of the drawing face for the code `code` of the stand-in face `face`: its glyph
-    /// of the character that the code stands for, else its space, and its own missing glyph
-    /// for the missing glyph, which draws a box as the missing glyph of each symbol font's file
-    /// does.
+    /// The glyph of the drawing face for the code `code` of the stand-in face `face`: the glyph
+    /// that the caller's own file has for the code, or else the drawing face's glyph of the
+    /// character that the code stands for, else the glyph for a code that it lacks, and its own
+    /// missing glyph for the missing glyph, which draws a box as the missing glyph of each symbol
+    /// font's file does.
     fn symbol_glyph(&self, face: &SymbolFace<'_>, code: u32) -> u32 {
         if code == MISSING_GLYPH {
             return MISSING_GLYPH;
         }
-        character(face.font, code)
-            .and_then(|ch| self.db.glyph_id(face.drawing.font, ch))
-            .filter(|&glyph| glyph != 0)
-            .unwrap_or(face.drawing.space)
+        let glyph =
+            |ch| (self.db.glyph_id(face.drawing.font, ch)).filter(|&glyph| glyph != MISSING_GLYPH);
+        let own_code = (face.drawing.own_file)
+            .then(|| char::from_u32(PRIVATE_USE_START + code))
+            .flatten();
+        (own_code.and_then(glyph))
+            .or_else(|| character(face.font, code).and_then(glyph))
+            .unwrap_or(face.drawing.lacking)
     }
 
     /// The outline of the code `code` of the stand-in face `face` in its own whole font units:
@@ -478,7 +585,7 @@ impl FontChoice<'_> {
         let version = info
             .version
             .as_deref()
-            .map(|version| f_office_fonts::version_number(version).to_owned());
+            .map(|version| version_number(version).to_owned());
         Some((info.family.clone(), version))
     }
 
@@ -503,9 +610,6 @@ impl FontChoice<'_> {
     /// that draws it: each glyph is that face's glyph for its code, moved to the middle of the
     /// code's width along the run. The run's text and every other property stay.
     pub(crate) fn draw_symbol_stand_ins(&self, list: DisplayList) -> DisplayList {
-        if self.symbol_drawing.is_none() {
-            return list;
-        }
         let pages = (list.into_pages().into_iter())
             .map(|page| page.map_items(|items| self.drawn_items(items)))
             .collect();
@@ -515,9 +619,6 @@ impl FontChoice<'_> {
     /// The items `items` of a page with each glyph run of a symbol stand-in face drawn, as
     /// [`Self::draw_symbol_stand_ins`] draws those of its pages.
     pub(crate) fn draw_item_stand_ins(&self, items: Vec<Item>) -> Vec<Item> {
-        if self.symbol_drawing.is_none() {
-            return items;
-        }
         self.drawn_items(items)
     }
 

@@ -4,7 +4,8 @@
 //! configuration names (`fonts.use`) or F-Office's own rule names, or else the best compatible
 //! font that the Compatifont descriptions of the database and the known ones name, with the line
 //! that Word gives the family where the font environment records one. A symbol font that the
-//! database lacks takes a symbol stand-in face (`symbols`).
+//! database lacks, or holds in another version than the target's, takes a symbol stand-in face
+//! (`symbols`).
 
 mod cloud;
 mod file_metrics;
@@ -103,6 +104,10 @@ pub struct FontChoice<'a> {
     /// The face of the database that draws the symbol stand-in faces, without which a symbol
     /// font that the database lacks has none.
     symbol_drawing: Option<SymbolDrawing>,
+    /// The database's faces of the symbol fonts that draw symbol stand-in faces, each with the
+    /// place of its symbol font among `symbols` ([`FontChoice::own_symbol_file`]). The answer
+    /// depends on the face's file, which does not change while the font choice lives.
+    own_symbol_files: RefCell<HashMap<FontId, Option<(usize, SymbolDrawing)>>>,
     /// The metrics of the target's own files of the families that Word draws characters with
     /// when the run's face lacks them, with which their glyph stand-ins lay out.
     file_metrics: Arc<TargetFileMetrics>,
@@ -267,7 +272,7 @@ impl Fonts for FontChoice<'_> {
 
     fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
         match self.symbol_face(font) {
-            Some(face) => face.widths.code(ch),
+            Some(face) => self.symbol_code(&face, ch),
             None => self.db.glyph_id(font, ch),
         }
     }
@@ -709,6 +714,7 @@ impl<'a> FontChoice<'a> {
             cloud_faces: profile.cloud_faces(),
             symbols: profile.symbol_fonts(),
             symbol_drawing: SymbolDrawing::of(db),
+            own_symbol_files: RefCell::default(),
             file_metrics: profile.file_metrics(),
             chosen: RefCell::default(),
             kerning_sources: RefCell::default(),
@@ -801,7 +807,7 @@ impl<'a> FontChoice<'a> {
         italic: bool,
     ) -> Option<FontId> {
         if let Some(chosen) = self.choose(family, bold, italic, false) {
-            return Some(chosen.font);
+            return Some(self.own_file_of(chosen.font));
         }
         let font = self.db.query_with(family, bold, italic, |_, info| {
             f_office_fonts::SymbolFont::of(&info.family).is_none()
@@ -901,7 +907,8 @@ impl<'a> FontChoice<'a> {
             return face;
         }
         let face = self
-            .load_chosen(|not_loaded| self.choose_anew(family, bold, italic, named, not_loaded));
+            .load_chosen(|not_loaded| self.choose_anew(family, bold, italic, named, not_loaded))
+            .map(|chosen| self.with_target_symbols(chosen, family.as_str(), named));
         self.chosen
             .borrow_mut()
             .entry(family.clone())

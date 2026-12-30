@@ -1201,18 +1201,25 @@ fn the_search_goes_on_past_a_face_whose_file_does_not_load_to_the_stand_in() {
     assert_eq!(files_not_read(&choice), [("calibri.ttf".to_owned(), gone)]);
 }
 
+/// The number of `len` bytes at `at` of `font`.
+fn number(font: &[u8], at: usize, len: usize) -> usize {
+    font[at..at + len]
+        .iter()
+        .fold(0_usize, |value, byte| value << 8 | usize::from(*byte))
+}
+
+/// Where the table `tag` of `font` starts.
+fn table(font: &[u8], tag: [u8; 4]) -> usize {
+    let record = (0..number(font, 4, 2))
+        .map(|index| 12 + 16 * index)
+        .find(|&at| font[at..at + 4] == tag)
+        .unwrap();
+    number(font, record + 8, 4)
+}
+
 /// Where the `OS/2` table of `font` starts.
 fn os2_table(font: &[u8]) -> usize {
-    let number = |at: usize, len: usize| {
-        font[at..at + len]
-            .iter()
-            .fold(0_usize, |value, byte| value << 8 | usize::from(*byte))
-    };
-    let os2 = (0..number(4, 2))
-        .map(|index| 12 + 16 * index)
-        .find(|&at| &font[at..at + 4] == b"OS/2")
-        .unwrap();
-    number(os2 + 8, 4)
+    table(font, *b"OS/2")
 }
 
 /// The bytes of `font` with the bold bit set in `fsSelection` of its `OS/2` table, as in the
@@ -1710,6 +1717,129 @@ fn lays_out_a_missing_symbol_font_with_its_stand_in_and_draws_it_with_its_drawin
             .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
             .collect();
         assert_eq!(ticks, [tick, tick]);
+    }
+}
+
+/// A file of the symbol font Symbol in the version `version` with other metrics than Word's
+/// file, as Apple's: Carlito with the family Symbol, an ascent of 0.827 em, a descent of 0.299 em
+/// and, as Apple's has, its bullet at U+2022 and no glyph at the codes U+F020 to U+F0FF.
+fn symbol_file(version: &str) -> Vec<u8> {
+    let mut font = CARLITO.to_vec();
+    let names = table(&font, *b"name");
+    let storage = names + number(&font, names + 4, 2);
+    for record in (0..number(&font, names + 2, 2)).map(|index| names + 6 + 12 * index) {
+        let name = match number(&font, record + 6, 2) {
+            1 | 4 | 16 => "Symbol",
+            5 => version,
+            _ => continue,
+        };
+        // The Macintosh platform (1) writes one byte for a letter, the others UTF-16BE.
+        let text: Vec<u8> = if number(&font, record, 2) == 1 {
+            name.bytes().collect()
+        } else {
+            name.encode_utf16().flat_map(u16::to_be_bytes).collect()
+        };
+        assert!(text.len() <= number(&font, record + 8, 2));
+        let at = storage + number(&font, record + 10, 2);
+        font[at..at + text.len()].copy_from_slice(&text);
+        font[record + 8..record + 10]
+            .copy_from_slice(&u16::try_from(text.len()).unwrap().to_be_bytes());
+    }
+    let (hhea, os2) = (table(&font, *b"hhea"), os2_table(&font));
+    let mut write = |at: usize, value: i16| {
+        font[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    };
+    // The ascender, descender and line gap of `hhea`, and `usWinAscent` and `usWinDescent`.
+    for (at, value) in [(4, 1694), (6, -612), (8, 0)] {
+        write(hhea + at, value);
+    }
+    for (at, value) in [(74, 1694), (76, 612)] {
+        write(os2 + at, value);
+    }
+    font
+}
+
+/// The baselines, in points, of the lines of a page of five list items in Arial at 11 pt with
+/// Symbol's bullet, laid out for `target` with the fonts `db`, and the faces of the bullets.
+fn bullet_lines(db: &FontDb, target: crate::Target) -> (Vec<f64>, Vec<FontId>) {
+    use crate::testing::WordParts as _;
+    use f_office_paint::Item;
+    let numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:hint="default"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="22"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="22"/></w:rPr><w:t>item</w:t></w:r></w:p>"#.repeat(5);
+    let bytes = crate::testing::docx(&body)
+        .plain_styles()
+        .word_part("n1", "numbering", "numbering.xml", "numbering", numbering)
+        .zip()
+        .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        configuration: crate::Configuration::of(target),
+        ..crate::Options::default()
+    };
+    let laid_out = crate::layout_lines(&package, (db, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let points = |units: i64| {
+        f64::from(i32::try_from(units).unwrap())
+            / f64::from(i32::try_from(f_office_units::Length::UNITS_PER_POINT).unwrap())
+    };
+    (laid_out.list.pages().iter())
+        .flat_map(f_office_paint::Page::items)
+        .filter_map(|item| match item {
+            Item::Glyphs(run) if run.text.starts_with('\u{2022}') => {
+                Some((points(run.glyphs[0].y.units()), run.font))
+            }
+            _ => None,
+        })
+        .unzip()
+}
+
+#[test]
+fn lays_out_another_version_of_a_symbol_font_with_words_metrics_and_draws_it_with_its_own_glyphs() {
+    let symbol = FamilyName::from_static("Symbol");
+    for (target, profile, _, advance, device_width) in with_symbol_widths(SymbolFont::Symbol, 0xB7)
+    {
+        let (mut db, noto) = open_fonts();
+        let without = bullet_lines(&db, target);
+        let own = db.add_font(symbol_file("13.0d2e2")).unwrap()[0];
+        let choice = FontChoice::of(&db, &profile);
+        let chosen = choice.face(&symbol, false, false).unwrap();
+        let fonts = profile.symbol_fonts();
+        let (_, widths) = fonts.get(SymbolFont::Symbol).unwrap();
+        assert_eq!(chosen.metrics, super::metrics_of(&widths.metrics));
+        assert!(!chosen.stands_in);
+        let numbers = (
+            choice.glyph(chosen.font, '\u{F0B7}'),
+            choice.advance(chosen.font, 0xB7),
+            choice.device_width(chosen.font, 0xB7, 100),
+        );
+        assert_eq!(numbers, (Some(0xB7), Some(advance), Some(device_width)));
+        // Its own bullet draws the code, and a code that it has no glyph for has none.
+        let bullet = db.glyph_id(own, '\u{2022}').unwrap();
+        let (_, drawn) = drawn_run(&choice, chosen.font, 0xB7);
+        assert_eq!((drawn.font, drawn.glyphs[0].id), (own, bullet));
+        let heart = SymbolFont::Symbol.character('\u{F0A9}').unwrap();
+        assert_eq!(db.glyph_id(own, heart), None);
+        assert_eq!(choice.glyph(chosen.font, '\u{F0A9}'), None);
+        // The lines stand where they stand without the file: 13.4 pt apart, as in Word.
+        let (baselines, faces) = bullet_lines(&db, target);
+        assert_eq!((&baselines, faces), (&without.0, vec![own; 5]));
+        assert_eq!(without.1, vec![noto; 5]);
+        let step = (baselines[4] - baselines[0]) / 4.0;
+        assert!((step - 13.4).abs() < 0.1, "{target:?}: {step}");
+    }
+}
+
+#[test]
+fn keeps_the_metrics_of_the_symbol_file_of_the_targets_version() {
+    let symbol = FamilyName::from_static("Symbol");
+    for (_, profile, ..) in with_symbol_widths(SymbolFont::Symbol, 0xB7) {
+        let (mut db, _) = open_fonts();
+        let own = db.add_font(symbol_file("Version 5.01")).unwrap()[0];
+        let choice = FontChoice::of(&db, &profile);
+        let chosen = choice.face(&symbol, false, false).unwrap();
+        assert_eq!(chosen.font, own);
+        assert_eq!(Some(chosen.metrics), choice.metrics(own));
     }
 }
 
