@@ -1742,9 +1742,9 @@ fn symbol_file(version: &str) -> Vec<u8> {
     font
 }
 
-/// The baselines, in points, of the lines of a page of five list items in Arial at 11 pt with
+/// The baselines of the lines of a page of five list items in Arial at 11 pt with
 /// Symbol's bullet, laid out for `target` with the fonts `db`, and the faces of the bullets.
-fn bullet_lines(db: &FontDb, target: crate::Target) -> (Vec<f64>, Vec<FontId>) {
+fn bullet_lines(db: &FontDb, target: crate::Target) -> (Vec<f_office_units::Length>, Vec<FontId>) {
     use crate::testing::WordParts as _;
     use f_office_paint::Item;
     let numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:hint="default"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
@@ -1762,15 +1762,11 @@ fn bullet_lines(db: &FontDb, target: crate::Target) -> (Vec<f64>, Vec<FontId>) {
     let laid_out = crate::layout_lines(&package, (db, &crate::ArtPictures::new()), &options)
         .unwrap()
         .value;
-    let points = |units: i64| {
-        f64::from(i32::try_from(units).unwrap())
-            / f64::from(i32::try_from(f_office_units::Length::UNITS_PER_POINT).unwrap())
-    };
     (laid_out.list.pages().iter())
         .flat_map(f_office_paint::Page::items)
         .filter_map(|item| match item {
             Item::Glyphs(run) if run.text.starts_with('\u{2022}') => {
-                Some((points(run.glyphs[0].y.units()), run.font))
+                Some((run.glyphs[0].y, run.font))
             }
             _ => None,
         })
@@ -1778,19 +1774,19 @@ fn bullet_lines(db: &FontDb, target: crate::Target) -> (Vec<f64>, Vec<FontId>) {
 }
 
 #[test]
-fn lays_out_another_version_of_a_symbol_font_with_words_metrics_and_draws_it_with_its_own_glyphs() {
+fn gives_another_version_of_a_symbol_font_words_metrics_and_draws_it_with_its_own_glyphs() {
     let symbol = FamilyName::from_static("Symbol");
-    for (target, profile, _, advance, device_width) in with_symbol_widths(SymbolFont::Symbol, 0xB7)
-    {
-        let (mut db, noto) = open_fonts();
-        let without = bullet_lines(&db, target);
+    for (_, profile, _, advance, device_width) in with_symbol_widths(SymbolFont::Symbol, 0xB7) {
+        let (mut db, _) = open_fonts();
         let own = db.add_font(symbol_file("13.0d2e2")).unwrap()[0];
         let choice = FontChoice::of(&db, &profile);
         let chosen = choice.face(&symbol, false, false).unwrap();
         let fonts = profile.symbol_fonts();
         let (_, widths) = fonts.get(SymbolFont::Symbol).unwrap();
-        assert_eq!(chosen.metrics, super::metrics_of(&widths.metrics));
-        assert!(!chosen.stands_in);
+        assert_eq!(
+            (chosen.metrics, chosen.stands_in),
+            (super::metrics_of(&widths.metrics), false)
+        );
         let numbers = (
             choice.glyph(chosen.font, '\u{F0B7}'),
             choice.advance(chosen.font, 0xB7),
@@ -1802,14 +1798,27 @@ fn lays_out_another_version_of_a_symbol_font_with_words_metrics_and_draws_it_wit
         let (_, drawn) = drawn_run(&choice, chosen.font, 0xB7);
         assert_eq!((drawn.font, drawn.glyphs[0].id), (own, bullet));
         let heart = SymbolFont::Symbol.character('\u{F0A9}').unwrap();
-        assert_eq!(db.glyph_id(own, heart), None);
-        assert_eq!(choice.glyph(chosen.font, '\u{F0A9}'), None);
-        // The lines stand where they stand without the file: 13.4 pt apart, as in Word.
-        let (baselines, faces) = bullet_lines(&db, target);
-        assert_eq!((&baselines, faces), (&without.0, vec![own; 5]));
-        assert_eq!(without.1, vec![noto; 5]);
-        let step = (baselines[4] - baselines[0]) / 4.0;
-        assert!((step - 13.4).abs() < 0.1, "{target:?}: {step}");
+        let hearts = (
+            db.glyph_id(own, heart),
+            choice.glyph(chosen.font, '\u{F0A9}'),
+        );
+        assert_eq!(hearts, (None, None));
+    }
+}
+
+#[test]
+fn puts_the_lines_of_another_version_of_symbol_where_words_file_puts_them() {
+    use f_office_units::Length;
+    for (target, ..) in with_symbol_widths(SymbolFont::Symbol, 0xB7) {
+        let (mut db, noto) = open_fonts();
+        let (without, faces) = bullet_lines(&db, target);
+        assert_eq!(faces, vec![noto; 5]);
+        let own = db.add_font(symbol_file("13.0d2e2")).unwrap()[0];
+        assert_eq!(bullet_lines(&db, target), (without.clone(), vec![own; 5]));
+        // Four steps of 13.4 pt, as in Word, within half a point; Apple's metrics would give 50.6.
+        let steps = (without[4] - without[0]).units();
+        let half = Length::UNITS_PER_POINT / 2;
+        assert!((steps - 536 * Length::UNITS_PER_POINT / 10).abs() < half);
     }
 }
 
