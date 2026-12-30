@@ -172,16 +172,14 @@ fn holds_kept_leading_break_space_in_first_line_box_for_exact_baseline() {
     let body = format!(
         r#"<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before="200" w:after="0" w:line="320" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r><w:r><w:t>B</w:t></w:r></w:p><w:sectPr>{page}</w:sectPr>"#
     );
-    let profile = crate::profile::testing::Machine::WORD_WIN
-        .profile()
-        .unwrap();
+    let profile = crate::profile::testing::Machine::Word.profile().unwrap();
     let dot = profile.device_dot().units();
     let list = pass_with(
         &body,
         (NORMAL, Some(12)),
         None,
         Numbering::default(),
-        crate::profile::testing::Machine::WORD_WIN,
+        (profile.device(), profile.quirks()),
     )
     .list;
     let b = find(&list, 'B');
