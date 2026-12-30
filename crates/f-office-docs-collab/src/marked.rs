@@ -5,7 +5,7 @@
 //! ([`MarkedHistory`]), and the undo of the step puts the ranges on the characters that came
 //! back. The new range goes into the shared document, so that every copy shows it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use loro::cursor::{Cursor, Side};
@@ -118,13 +118,13 @@ impl MarkedHistory {
         let map = doc.get_map(COMMENTS);
         let mut wrote = false;
         // The first of the writes that one step joins has what the comments marked before it.
-        let mut settled = BTreeMap::new();
+        let mut settled = BTreeSet::new();
         let within = |step: &Step| (span.start..span.end).contains(&step.start);
         for step in self.steps.iter().filter(|step| within(step)) {
             let left: Vec<(&String, &Marked)> = step
                 .marked
                 .iter()
-                .filter(|(id, _)| settled.insert((*id).clone(), ()).is_none())
+                .filter(|(id, _)| settled.insert((*id).clone()))
                 .collect();
             if left.is_empty() {
                 continue;
@@ -329,28 +329,24 @@ mod tests {
     #[test]
     fn a_marked_text_is_found_again_after_the_changes_around_and_in_it() {
         // "one two three", with a comment on "two".
-        assert_eq!(place(4, "two", &[]), Some((4, 7)));
-        assert_eq!(place(4, "two", &[come("ab")]), Some((6, 9)));
-        assert_eq!(place(4, "two", &[keep(8), go(5)]), Some((4, 7)));
-        // It went and came back alone, in either order, with its neighbors, and with the words of
-        // another person.
-        assert_eq!(
-            place(4, "two", &[keep(4), go(3), come("two")]),
-            Some((4, 7))
-        );
-        assert_eq!(
-            place(4, "two", &[keep(4), come("two"), go(3)]),
-            Some((4, 7))
-        );
-        let whole = [go(13), come("one two three")];
-        assert_eq!(place(4, "two", &whole), Some((4, 7)));
-        let more = [go(13), come("Zwölf: one two three")];
-        assert_eq!(place(4, "two", &more), Some((11, 14)));
-        // A part of it went and came back.
-        let part = [keep(5), go(2), come("wo")];
-        assert_eq!(place(4, "two", &part), Some((4, 7)));
-        // All of it is still gone, or a part is.
-        assert_eq!(place(4, "two", &[keep(4), go(3)]), None);
-        assert_eq!(place(4, "two", &[keep(4), go(2)]), Some((4, 5)));
+        let cases = [
+            (vec![], Some((4, 7))),
+            (vec![come("ab")], Some((6, 9))),
+            (vec![keep(8), go(5)], Some((4, 7))),
+            // It went and came back alone, in either order, with its neighbors, and with the
+            // words of another person.
+            (vec![keep(4), go(3), come("two")], Some((4, 7))),
+            (vec![keep(4), come("two"), go(3)], Some((4, 7))),
+            (vec![go(13), come("one two three")], Some((4, 7))),
+            (vec![go(13), come("Zwölf: one two three")], Some((11, 14))),
+            // A part of it went and came back.
+            (vec![keep(5), go(2), come("wo")], Some((4, 7))),
+            // All of it is still gone, or a part is.
+            (vec![keep(4), go(3)], None),
+            (vec![keep(4), go(2)], Some((4, 5))),
+        ];
+        for (delta, found) in cases {
+            assert_eq!(place(4, "two", &delta), found, "{delta:?}");
+        }
     }
 }

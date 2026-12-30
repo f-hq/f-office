@@ -271,7 +271,7 @@ fn emit_messages_rs(entries: &[(String, String)]) -> Result<String, String> {
     }
     out.push_str("];\n\n");
 
-    let _ = writeln!(out, "const KEY_LOOKUP: [(&str, MessageKey); {count}] = [");
+    let _ = writeln!(out, "static KEY_LOOKUP: [(&str, MessageKey); {count}] = [");
     for (variant, key, _) in &variants {
         let _ = writeln!(out, "    ({key:?}, MessageKey::{variant}),");
     }
