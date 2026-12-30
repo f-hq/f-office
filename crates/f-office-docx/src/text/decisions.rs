@@ -118,6 +118,24 @@ pub(super) struct DrawnEffects {
     pub(super) legacy: bool,
 }
 
+/// Which font slot non-complex Latin text uses by default, from `w:docDefaults` `w:lang/@w:val`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DefaultLatinSlot {
+    /// Normal Latin / high-ANSI slot (`w:ascii` / `w:hAnsi`).
+    #[default]
+    Latin,
+    /// East Asian slot (`w:eastAsia` / `w:eastAsiaTheme`), when `w:docDefaults` names an East
+    /// Asian `w:lang/@w:val`.
+    EastAsian,
+}
+
+impl DefaultLatinSlot {
+    /// Whether non-complex Latin text routes through the East Asian font slot.
+    pub(crate) const fn is_east_asian(self) -> bool {
+        matches!(self, Self::EastAsian)
+    }
+}
+
 /// What a shaper and its forks apply to every run: the document's settings and the target's
 /// quirks that shaping asks, made once for a layout ([`Self::of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +176,7 @@ pub struct ShaperSettings {
     pub(crate) template_run_defaults: bool,
     /// Whether `w:docDefaults` sets an East Asian Latin language (`w:lang/@w:val`), routing
     /// non-complex run text through the East Asian font slot (`w:eastAsia` / `w:eastAsiaTheme`).
-    pub(crate) default_latin_east_asian: bool,
+    pub(crate) default_latin_slot: DefaultLatinSlot,
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
     pub(crate) no_leading: crate::styles::CompatFlag,
@@ -218,7 +236,7 @@ impl ShaperSettings {
             dot,
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
-            default_latin_east_asian: false,
+            default_latin_slot: DefaultLatinSlot::Latin,
             no_leading,
             line_dot: None,
             dot_steps: None,
@@ -282,7 +300,11 @@ impl ShaperSettings {
         mut self,
         default_latin_east_asian: bool,
     ) -> Self {
-        self.default_latin_east_asian = default_latin_east_asian;
+        self.default_latin_slot = if default_latin_east_asian {
+            DefaultLatinSlot::EastAsian
+        } else {
+            DefaultLatinSlot::Latin
+        };
         self
     }
 
