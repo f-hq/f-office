@@ -13,9 +13,9 @@ use super::{
     opening_without_half, own_size_share, page_field_space, play_emf, play_wmf, property_date,
     row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
     shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
-    slice_stroke, start_mark_share, top_band_rows, translucent_paint, unhung_mark_lead,
-    unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
+    slice_stroke, start_mark_share, top_band_rows, translucent_paint, turned_fit_corner,
+    unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along,
+    upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -39,10 +39,10 @@ use crate::quirks::{
     LatinBalancedSpaces, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
     MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
     PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
-    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TwipsAskRows,
-    UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross, UprightAlong,
-    UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TurnedFitCorner,
+    TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross,
+    UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm,
+    WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -2135,4 +2135,31 @@ fn names_the_columns_that_pay_for_a_column_under_a_cell_across_percent_columns()
             equally: 0..2
         })
     );
+}
+
+#[test]
+fn places_a_turned_fitted_box_at_the_swapped_corner_of_its_extent_rounded_down_to_whole_twips() {
+    let emus = |emus: i64| Length::from_units(2 * emus);
+    let base = Profile::base();
+    // A frame at 1,440 and 2,000 twips whose extent is 108 pt wide and 458,724 EMU, 722.4
+    // twips, high, fitted to 604 twips: the extent swapped about its center starts at 2,158.8
+    // and 1,281.2 twips, which round down to 2,158 and 1,281, and the fitted frame, swapped
+    // about its own center, starts there when its corner lies 778 twips, half of what the
+    // fitted height takes from the width, left of and below that place.
+    let corner = (twips(1_440), twips(2_000));
+    let extent = (emus(1_371_600), emus(458_724));
+    let fitted = (twips(2_160), twips(604));
+    let placed = base.with_variant(TurnedFitCorner::Placed).quirks();
+    assert_eq!(
+        turned_fit_corner(&placed, corner, extent, fitted),
+        (twips(1_380), twips(2_059))
+    );
+    // The extent cut to 722 twips would start the box a twip further right, at 2,159 twips.
+    let cut = (emus(1_371_600), twips(722));
+    assert_eq!(
+        turned_fit_corner(&placed, corner, cut, fitted),
+        (twips(1_381), twips(2_059))
+    );
+    let frame = base.with_variant(TurnedFitCorner::Frame).quirks();
+    assert_eq!(turned_fit_corner(&frame, corner, extent, fitted), corner);
 }

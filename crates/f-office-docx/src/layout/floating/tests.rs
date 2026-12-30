@@ -22,7 +22,7 @@ use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
     FitPageHeight, FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace,
-    PolygonWrap, ShareSize, StepEnd, TextBoxClip, VmlAlignedBox, VmlBoxOutline,
+    PolygonWrap, ShareSize, StepEnd, TextBoxClip, TurnedFitCorner, VmlAlignedBox, VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -1317,6 +1317,102 @@ fn fitted_box_span(down: (&str, i64), before: usize, rule: FittedBoxHeight) -> L
     });
     let list = pass_with(&body, ("", None), None, Numbering::default(), target).list;
     shape_y_span(&list.pages()[0]).0.1
+}
+
+/// The box that the fill of a text box that fits its text, turned by `rotation` 60,000ths of
+/// a degree, covers on the page, `(left, top, right, bottom)`, under the variant `corner`: the
+/// frame lies at 1,440 and 2,000 twips, and its extent is 108 pt wide and 722.4 twips high.
+fn turned_fitted_box(rotation: i64, corner: TurnedFitCorner) -> (Length, Length, Length, Length) {
+    let shape = AnchoredShape {
+        across: ("page", 1_440 * 635),
+        down: ("page", 2_000 * 635),
+        size: (1_371_600, 458_724),
+        wrap: "<wp:wrapNone/>",
+        outline: None,
+        text: Some(ShapeText {
+            blocks: "<w:p><w:r><w:t>a</w:t></w:r></w:p>",
+            body: "<wps:bodyPr><a:spAutoFit/></wps:bodyPr>",
+        }),
+    };
+    let turn = format!(r#"<wps:spPr><a:xfrm rot="{rotation}"/>"#);
+    let fill = r#"<a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>"#;
+    let drawing = shape.drawing().replacen("<wps:spPr>", &turn, 1).replacen(
+        r#"<a:prstGeom prst="rect"/>"#,
+        fill,
+        1,
+    );
+    let body = format!("<w:p><w:r>{drawing}</w:r></w:p>");
+    let target = on_base_with(|p| p.with_variant(corner));
+    let list = pass_with(&body, ("", None), None, Numbering::default(), target).list;
+    let points: Vec<_> = list.pages()[0]
+        .painted()
+        .into_iter()
+        .find_map(|item| match item {
+            f_office_paint::Painted::Path(path) => Some(path.commands.clone()),
+            _ => None,
+        })
+        .expect("the fill")
+        .into_iter()
+        .filter_map(|command| match command {
+            f_office_paint::PathCommand::MoveTo(point)
+            | f_office_paint::PathCommand::LineTo(point) => Some(point),
+            _ => None,
+        })
+        .collect();
+    let across = points.iter().map(|point| point.x);
+    let down = points.iter().map(|point| point.y);
+    (
+        across.clone().min().unwrap(),
+        down.clone().min().unwrap(),
+        across.max().unwrap(),
+        down.max().unwrap(),
+    )
+}
+
+/// A length of `count` twips.
+fn whole_twips(count: i64) -> Length {
+    Length::from_units(count * Length::UNITS_PER_TWIP)
+}
+
+/// Whether `length` lies within 2 half-EMUs of `want`, as a turn of whole quarter turns keeps it.
+fn near(length: Length, want: Length) -> bool {
+    (length - want).units().abs() <= 2
+}
+
+#[test]
+fn places_a_turned_fitted_box_at_the_swapped_corner_of_its_extent_where_the_target_does() {
+    // A quarter turn swaps the box. Its extent, swapped about its center, starts at 2,158.8 and
+    // 1,281.2 twips: the fitted box starts at those places rounded down to whole twips, and
+    // reaches down as far as the box is wide.
+    let (left, top, _, bottom) = turned_fitted_box(5_400_000, TurnedFitCorner::Placed);
+    assert!(near(left, whole_twips(2_158)), "{left:?}");
+    assert!(near(top, whole_twips(1_281)), "{top:?}");
+    assert!(near(bottom - top, whole_twips(2_160)), "{top:?} {bottom:?}");
+}
+
+#[test]
+fn turns_a_fitted_box_about_its_own_center_where_the_target_keeps_the_frame_corner() {
+    // The frame's corner turns the fitted box about its own center, as wide across as the
+    // fitted height, so that the box starts the rest of the extent's height further right and
+    // higher than at the swapped corner.
+    let (left, top, right, _) = turned_fitted_box(5_400_000, TurnedFitCorner::Frame);
+    let fitted = right - left;
+    let (placed_left, _, placed_right, _) = turned_fitted_box(5_400_000, TurnedFitCorner::Placed);
+    assert!(near(placed_right - placed_left, fitted), "{fitted:?}");
+    assert!(fitted < whole_twips(722), "{fitted:?}");
+    let half = Length::from_units((whole_twips(2_160) - fitted).units() / 2);
+    assert!(near(left, whole_twips(1_440) + half), "{left:?}");
+    assert!(near(top, whole_twips(2_000) - half), "{top:?}");
+}
+
+#[test]
+fn keeps_the_frame_corner_of_a_fitted_box_whose_turn_does_not_swap_it() {
+    use TurnedFitCorner::{Frame, Placed};
+    // Half a quarter turn swaps the box; a little less does not, and keeps the frame's corner.
+    let half_turn = turned_fitted_box(2_700_000, Placed);
+    assert_ne!(half_turn, turned_fitted_box(2_700_000, Frame));
+    let less = turned_fitted_box(2_640_000, Placed);
+    assert_eq!(less, turned_fitted_box(2_640_000, Frame));
 }
 
 #[test]

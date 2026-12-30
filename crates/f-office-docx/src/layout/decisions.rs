@@ -94,6 +94,7 @@ use crate::quirks::PercentCellRounding;
 use crate::quirks::PlainRowClosing;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
+use crate::quirks::TurnedFitCorner;
 use crate::quirks::TurnedWrapBox;
 use crate::quirks::TwipsAskRows;
 use crate::quirks::VmlObjectSteps;
@@ -3135,6 +3136,39 @@ pub(in crate::layout) const fn turned_wrap_box(
             height,
             width,
         )),
+    }
+}
+
+/// The top left corner of the frame before the turn at which a floating text box that fits its
+/// text lies when its turn swaps its box (a turn nearest an odd number of quarter turns), from
+/// the corner `(left, top)` of its frame, the size `extent` of its extent as the file gives it,
+/// its `width` and the height that it fits to `fitted`: the frame's own corner
+/// (`TurnedFitCorner::Frame`), or the corner of the fitted frame whose box, swapped about its
+/// center, starts where the box of the extent swapped about its center starts, rounded down to
+/// whole twips across and down (`TurnedFitCorner::Placed`).
+pub(in crate::layout) const fn turned_fit_corner(
+    quirks: &Quirks,
+    (left, top): (Length, Length),
+    extent: (Length, Length),
+    (width, fitted): (Length, Length),
+) -> (Length, Length) {
+    match quirks.turned_fit_corner {
+        TurnedFitCorner::Frame => (left, top),
+        // quirk: TurnedFitCorner::Placed (src/quirks.rs)
+        TurnedFitCorner::Placed => {
+            // The swapped box's corner lies half the extent's height left of the frame's center
+            // and half its width above it: twice the lengths keep the halves until the twips
+            // round down.
+            let (across_extent, down_extent) = (extent.0.units(), extent.1.units());
+            let twip = 2 * Length::UNITS_PER_TWIP;
+            let across = (2 * left.units() + across_extent - down_extent).div_euclid(twip);
+            let down = (2 * top.units() + down_extent - across_extent).div_euclid(twip);
+            let half = (width.units() - fitted.units()) / 2;
+            (
+                Length::from_units(across * Length::UNITS_PER_TWIP - half),
+                Length::from_units(down * Length::UNITS_PER_TWIP + half),
+            )
+        }
     }
 }
 

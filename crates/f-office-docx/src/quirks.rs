@@ -6732,6 +6732,32 @@ pub enum TurnedWrapBox {
 }
 quirk!(TurnedWrapBox: Frame, Turned);
 
+/// Where a floating text box that fits its text (`a:spAutoFit`) lies when its shape is turned
+/// (`layout::floating`): with the top left corner of its frame before the turn kept, or with
+/// that of the box as it is placed, which a turn nearest an odd number of quarter turns swaps
+/// about its center. The box is drawn, wraps text and reaches down in its cell from that place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnedFitCorner {
+    /// The top left corner of the frame before the turn, at every turn: the box fits below the
+    /// frame's top and turns about its own center. This is F-Office's layout before the rule of
+    /// the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Frame,
+    /// The top left corner of the box as it is placed: the frame's own corner when the turn,
+    /// with half a quarter turn added, is an even number of quarter turns, and else the corner
+    /// of the frame swapped about its center, rounded down to whole twips across and down. The
+    /// fitted box, swapped about its own center, keeps that corner, so that it lies left and
+    /// down of the frame's corner by half of what it shrinks from its declared height, or right
+    /// and up by half of what it grows.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Placed,
+}
+quirk!(TurnedFitCorner: Frame, Placed);
+
 /// Which widths an inline table of the body keeps where the wraps of the page move it across
 /// into a gap beside them: those that the gap gives, or those that its own column gives
 /// (`layout::table`).
@@ -11870,6 +11896,8 @@ pub struct Quirks {
     pub(crate) inline_table_wraps: InlineTableWraps,
     /// See [`TurnedWrapBox`].
     pub(crate) turned_wrap_box: TurnedWrapBox,
+    /// See [`TurnedFitCorner`].
+    pub(crate) turned_fit_corner: TurnedFitCorner,
     /// See [`GapTableWidths`].
     pub(crate) gap_table_widths: GapTableWidths,
     /// See [`CellFillSides`].
@@ -12757,6 +12785,7 @@ pub const NAMES: &[&str] = &[
     CellTableAnchors::NAME,
     InlineTableWraps::NAME,
     TurnedWrapBox::NAME,
+    TurnedFitCorner::NAME,
     GapTableWidths::NAME,
     CellFillSides::NAME,
     CellFillRows::NAME,
@@ -13333,6 +13362,7 @@ impl Quirks {
             cell_table_anchors: one(variant)?,
             inline_table_wraps: one(variant)?,
             turned_wrap_box: one(variant)?,
+            turned_fit_corner: one(variant)?,
             gap_table_widths: one(variant)?,
             cell_fill_sides: one(variant)?,
             cell_fill_rows: one(variant)?,
@@ -13877,6 +13907,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_table_anchors),
             |quirks| chosen(quirks.inline_table_wraps),
             |quirks| chosen(quirks.turned_wrap_box),
+            |quirks| chosen(quirks.turned_fit_corner),
             |quirks| chosen(quirks.gap_table_widths),
             |quirks| chosen(quirks.cell_fill_sides),
             |quirks| chosen(quirks.cell_fill_rows),

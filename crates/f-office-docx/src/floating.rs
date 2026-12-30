@@ -267,6 +267,10 @@ pub struct Floating {
     pub width: Length,
     /// The height of the drawing.
     pub height: Length,
+    /// The size `(width, height)` of the drawing's `wp:extent` as the file gives it, before
+    /// `width` and `height` keep its whole twips, or `None` for a drawing without one, whose
+    /// `width` and `height` are its size.
+    pub exact_extent: Option<(Length, Length)>,
     /// The space between the box edges and its text.
     pub insets: Edges<Length>,
     /// Which edge of the outline the text keeps its insets from.
@@ -535,6 +539,7 @@ impl Floating {
             v: Position::default(),
             width: Length::ZERO,
             height: Length::ZERO,
+            exact_extent: None,
             insets: Edges::default(),
             inset_edge: InsetEdge::default(),
             text_rect: None,
@@ -747,6 +752,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
         v: position(reader, (anchor, &shown), ("positionV", ALIGN_V)),
         width,
         height,
+        exact_extent: Some((raw_width, raw_height)),
         wrap: parsed.wrap,
         wrap_distances: parsed.distances,
         outline: parsed.outline,

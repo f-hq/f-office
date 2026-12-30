@@ -664,7 +664,35 @@ impl Layout<'_> {
             size
         };
         let (y, bottom_clamped) = self.below_top_margin(drawing, y, kept, paragraph, p.height);
+        let (x, y) = self.turned_fit_place(drawing, size, (x, y));
         (size, x, y, p.height, cell_top.is_some(), bottom_clamped)
+    }
+
+    /// The top left corner of the frame before the turn at which the floating drawing
+    /// `drawing`, of `size` with its frame's corner at `x` and `y`, lies: for a text box that
+    /// fits its text and whose turn swaps its box ([`super::text_path::swaps_sides`]), as the
+    /// target places such a box ([`decisions::turned_fit_corner`]); else at `x` and `y`. The
+    /// drawing is drawn, wraps text and reaches down in its cell from that corner.
+    fn turned_fit_place(
+        &mut self,
+        drawing: &Floating,
+        size: Size,
+        (x, y): (Length, Length),
+    ) -> (Length, Length) {
+        let swapped = drawing
+            .look
+            .as_ref()
+            .is_some_and(|look| super::text_path::swaps_sides(look.rotation()));
+        if !swapped || !fits_its_text(drawing) {
+            return (x, y);
+        }
+        let fitted = self.drawn_height(drawing, size, (x, y));
+        // A size relative to the page takes the place of the extent.
+        let extent = match drawing.exact_extent {
+            Some(exact) if (size.width, size.height) == (drawing.width, drawing.height) => exact,
+            _ => (size.width, size.height),
+        };
+        decisions::turned_fit_corner(&self.context.quirks, (x, y), extent, (size.width, fitted))
     }
 
     /// Places the floating drawing `drawing`, the drawing of the index `anchor.1` among the
@@ -2144,12 +2172,7 @@ impl Layout<'_> {
     /// text (`a:spAutoFit`) and whose body does not turn its text, from its top to the end of
     /// its text and its bottom inset; for another drawing, the height of `size`.
     fn drawn_height(&mut self, drawing: &Floating, size: Size, (x, y): (Length, Length)) -> Length {
-        let chart = drawing
-            .chart
-            .as_ref()
-            .is_some_and(|chart| chart.columns.is_some());
-        let text_box = !chart && drawing.text_path.is_none() && !drawing.blocks.is_empty();
-        if !drawing.fits_text || !text_box || body_turn(drawing.text_turn).is_some() {
+        if !fits_its_text(drawing) {
             return size.height;
         }
         let insets = self.text_insets(drawing, size);
@@ -4252,6 +4275,18 @@ const fn body_turn(turn: TextTurn) -> Option<(Turn, TurnedGlyphs)> {
         }
         TextTurn::Upright | TextTurn::UprightSwapped(_) | TextTurn::WithShape => None,
     }
+}
+
+/// Whether `drawing` is a text box that fits its text (`a:spAutoFit`) and whose body does not
+/// turn its text, so that it is drawn as high as its fitted text ([`Layout::drawn_height`]): a
+/// chart, a text path and a shape without text are not.
+fn fits_its_text(drawing: &Floating) -> bool {
+    let chart = drawing
+        .chart
+        .as_ref()
+        .is_some_and(|chart| chart.columns.is_some());
+    let text_box = !chart && drawing.text_path.is_none() && !drawing.blocks.is_empty();
+    drawing.fits_text && text_box && body_turn(drawing.text_turn).is_none()
 }
 
 /// Rotates `items` about the center of the box `(x, y, size)` when `drawing` turns its text with

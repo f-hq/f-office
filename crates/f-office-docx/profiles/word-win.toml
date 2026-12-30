@@ -2192,6 +2192,12 @@ value = "InsideHeight"
 [quirks.TurnedWrapBox]
 value = "Turned"
 
+# Word for Windows places a turned text box that fits its text with the top left corner of the box
+# as it is placed kept: for a turn nearest an odd number of quarter turns, the frame swapped about
+# its center, its corner rounded down to whole twips.
+[quirks.TurnedFitCorner]
+value = "Placed"
+
 # Word for Windows keeps the widths that an inline table's own column gives where the wraps of
 # the page move the table across into a gap beside them, so that a table half the column wide
 # stays so.
