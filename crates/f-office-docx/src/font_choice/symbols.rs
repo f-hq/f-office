@@ -20,6 +20,7 @@ use f_office_units::scale::THOUSANDTHS;
 
 use super::file_metrics::font_metrics;
 use super::{FontChoice, apply_line, font_units, metrics_of};
+use crate::params::SYMBOL_AREA;
 use crate::profile::fonts::SymbolFontEntry;
 use crate::{ChosenFace, FaceMetrics, OutlineCommand};
 
@@ -107,9 +108,6 @@ pub(crate) struct SymbolWidths {
 /// does not map, the missing glyph, and the place of its widths among the codes: the codes of
 /// a symbol font are 0x20 to 0xFF, so none is 0.
 const MISSING_GLYPH: u32 = 0;
-
-/// Where the private use form U+F020 to U+F0FF of the codes 0x20 to 0xFF starts.
-const PRIVATE_USE_START: u32 = 0xF000;
 
 /// The widths of one code of a symbol font's file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -250,22 +248,25 @@ pub(crate) fn character(font: SymbolFont, code: u32) -> Option<char> {
     font.character(char::from(u8::try_from(code).ok()?))
 }
 
-/// The characters at which Apple's Symbol has its glyphs of codes where the symbol map gives
-/// another character: the asterisk and tilde operators, the overline that extends a radical, and
-/// the angle brackets of East Asian text, as the character map of Apple's file has them.
-const APPLE_SYMBOL: [(u32, char); 5] = [
-    (0x2A, '\u{2217}'),
-    (0x60, '\u{F8E5}'),
-    (0x7E, '\u{223C}'),
-    (0xE1, '\u{3008}'),
-    (0xF1, '\u{3009}'),
+/// The characters at which Apple's Symbol has its glyphs of codes, each in its private use form,
+/// where the symbol map gives another character: the asterisk and tilde operators, the overline
+/// that extends a radical, and the angle brackets of East Asian text, as the character map of
+/// Apple's file has them.
+const APPLE_SYMBOL: [(char, char); 5] = [
+    ('\u{F02A}', '\u{2217}'),
+    ('\u{F060}', '\u{F8E5}'),
+    ('\u{F07E}', '\u{223C}'),
+    ('\u{F0E1}', '\u{3008}'),
+    ('\u{F0F1}', '\u{3009}'),
 ];
 
 /// The character other than [`character`] at which a file of the symbol font `font` may have its
 /// glyph of the code `code`.
 fn other_character(font: SymbolFont, code: u32) -> Option<char> {
     (APPLE_SYMBOL.iter())
-        .find(|&&(of, _)| font == SymbolFont::Symbol && of == code)
+        .find(|&&(of, _)| {
+            font == SymbolFont::Symbol && SymbolFont::code(of).map(u32::from) == Some(code)
+        })
         .map(|&(_, ch)| ch)
 }
 
@@ -477,7 +478,7 @@ impl FontChoice<'_> {
             |ch| (self.db.glyph_id(face.drawing.font, ch)).filter(|&glyph| glyph != MISSING_GLYPH);
         let own_file = |ch: Option<char>| ch.filter(|_| face.drawing.own_file);
         [
-            own_file(char::from_u32(PRIVATE_USE_START + code)),
+            own_file(char::from_u32(u32::from(SYMBOL_AREA[0]) + code)),
             own_file(other_character(face.font, code)),
             character(face.font, code),
         ]
