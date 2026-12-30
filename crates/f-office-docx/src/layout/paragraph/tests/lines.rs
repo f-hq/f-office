@@ -3772,6 +3772,12 @@ fn ends_a_run_s_underline_where_the_steps_would_place_a_glyph_where_the_line_s_t
             r#"<w:p><w:r><w:rPr><w:u w:val="single"/><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">abcabcabcab{trail}</w:t></w:r></w:p>"#
         )
     };
+    // The same paragraph with three spaces in a plain run after the underlined one.
+    let plain_after = |half_points: u32| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:u w:val="single"/><w:sz w:val="{half_points}"/></w:rPr><w:t>abcabcabcab</w:t></w:r><w:r><w:rPr><w:sz w:val="{half_points}"/></w:rPr><w:t xml:space="preserve">   </w:t></w:r></w:p>"#
+        )
+    };
     // On the target's device, whose glyphs take the steps of their right edges, in half-EMUs.
     let profile = crate::profile::testing::Machine::Word.profile().unwrap();
     assert!(matches!(
@@ -3810,6 +3816,9 @@ fn ends_a_run_s_underline_where_the_steps_would_place_a_glyph_where_the_line_s_t
             (alone[0] - spaced[0]).abs() <= dot,
             "{half_points} {alone:?} {spaced:?}"
         );
+        // Spaces of a plain run after it that trail the line end it where its own would.
+        let (before_plain, _) = ends(&plain_after(half_points), Steps);
+        assert_eq!(before_plain, spaced, "{half_points}");
         // Else they end at the last letter's place with its advance, with the spaces too, at
         // some sizes a dot off the cell's end.
         let (advanced, _) = ends(&paragraph(half_points, ""), Advance);

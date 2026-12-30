@@ -474,8 +474,9 @@ impl Layout<'_> {
         if st.parts.take(&glyph, in_rtl, st.run.as_mut()) {
             return;
         }
+        let waits = st.edge_steps.waits(ctx.to_next, index >= ctx.spanned);
         let marks_of = (&mut st.edge_steps, &mut st.line_marks, &mut st.ended_before);
-        let ends = (&glyph, in_rtl, ctx.to_next && index < ctx.spanned);
+        let ends = (&glyph, in_rtl, waits);
         if self.end_run(&mut st.run, ends, ctx.origin, marks_of) {
             st.drawn = None;
         }
@@ -553,10 +554,9 @@ impl Layout<'_> {
 
     /// Ends `run` before `glyph`, which lies in text that reads from the right when `in_rtl`,
     /// where the glyph is not the run's, and says whether it did. When `to_next`, where the
-    /// run's fills and lines follow the steps of the line's glyphs and the glyph is no space at
-    /// the line's end, the run goes to `waiting`, to be drawn with its fills and lines to the
-    /// glyph's place once the line has placed it ([`Self::flush_to_step`]); else it is drawn
-    /// now.
+    /// run's fills and lines follow the steps of the line's glyphs ([`EdgeGlyphs::waits`]), the
+    /// run goes to `waiting`, to be drawn with its fills and lines to the glyph's place once the
+    /// line has placed it ([`Self::flush_to_step`]); else it is drawn now.
     fn end_run(
         &mut self,
         run: &mut Option<RunBuilder>,
@@ -6515,6 +6515,15 @@ impl EdgeGlyphs {
             self.text_end(device, run.advances.last().copied())
                 .map(|end| end + self.shift)
         })
+    }
+
+    /// Whether a run that ends before a glyph of another run waits for that glyph's place on
+    /// the device, to end its fills and lines there: where its fills and lines follow the steps
+    /// of the line's glyphs (`to_next`), before a glyph that does not trail the line's last
+    /// visible glyph, and before one that does (`trails`) where the run's fills and lines end at
+    /// the cell of its last glyph where the line's text stops ([`StopEnds::Cell`]).
+    fn waits(&self, to_next: bool, trails: bool) -> bool {
+        to_next && (!trails || self.stop_ends == StopEnds::Cell)
     }
 
     /// The dot where the steps would put a glyph after the one placed last, whose advance is

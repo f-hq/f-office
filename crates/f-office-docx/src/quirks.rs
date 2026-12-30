@@ -10183,9 +10183,9 @@ pub enum RunLineSpan {
 quirk!(RunLineSpan: Advances, Steps);
 
 /// Where the fills and lines of a run (its underline, strike lines, highlight and shading) end
-/// where no glyph of another run follows its last glyph on its line: where the line's text
-/// stops, at its end or before a piece that is no glyph, such as a tab or an object, or before
-/// spaces of its own that trail the line.
+/// where no visible glyph of another run follows its last glyph on its line: where the line's
+/// text stops, at its end or before a piece that is no glyph, such as a tab or an object, or
+/// before spaces that trail the line, its own or of a run after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextEndMarks {
     /// At its last glyph's place on the device with that glyph's advance. This is F-Office's
@@ -10195,8 +10195,8 @@ pub enum TextEndMarks {
     /// - status: derived
     Advance,
     /// On a line of text that reads from the left, at the end of its last glyph's cell on the
-    /// device's steps: the place of its first space that trails the line, or, with none, the
-    /// dot that the steps give the exact end of its last glyph.
+    /// device's steps: the place of the first space that trails the line after it, or, with
+    /// none, the dot that the steps give the exact end of its last glyph.
     ///
     /// - class: undocumented
     /// - status: derived

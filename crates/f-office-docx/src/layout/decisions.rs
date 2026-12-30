@@ -682,11 +682,11 @@ pub(in crate::layout) fn run_marks_follow_steps(quirks: &Quirks, right_to_left: 
     }
 }
 
-/// Whether a run whose last glyph no glyph of another run follows on its line, on a line that
-/// holds text that reads from the right when `right_to_left`, ends its fills and lines where the
-/// line's steps would place a glyph at the end of that glyph's cell: under
-/// `TextEndMarks::Steps`, on a line of text that reads from the left only, the place of the
-/// run's first space that trails the line, or else the dot that the steps give the glyph's exact
+/// Whether a run whose last glyph no visible glyph of another run follows on its line, on a
+/// line that holds text that reads from the right when `right_to_left`, ends its fills and lines
+/// at the end of that glyph's cell on the line's steps: under `TextEndMarks::Steps`, on a line
+/// of text that reads from the left only, the place of the first space that trails the line
+/// after it, its own or of a run after it, or else the dot that the steps give the glyph's exact
 /// end; else they end at the glyph's place with its advance.
 pub(in crate::layout) fn text_end_marks_follow_steps(quirks: &Quirks, right_to_left: bool) -> bool {
     match quirks.text_end_marks {
