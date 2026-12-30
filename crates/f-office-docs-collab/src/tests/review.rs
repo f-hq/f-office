@@ -565,3 +565,84 @@ fn a_person_owns_what_their_account_made_and_not_what_carries_their_name() {
     });
     assert_eq!(wrote, [1, 0]);
 }
+
+/// The text that the first comment of `client` marks.
+fn marked(client: &Client) -> String {
+    let source = client.source();
+    let on = source.comment_threads()[0].range.unwrap();
+    assert_eq!(on.start.paragraph, on.end.paragraph);
+    let text = source.text(on.start.paragraph).unwrap();
+    text.text()[on.start.offset..on.end.offset].to_owned()
+}
+
+/// Checks after a sync that the first comment of both copies marks `text`.
+fn check_marked(room: &mut Room, text: &str) {
+    room.sync();
+    room.check();
+    assert_eq!([0, 1].map(|index| marked(&room.clients[index])), [text; 2]);
+}
+
+#[test]
+fn an_undo_of_a_deletion_puts_the_comment_back_on_its_text_in_every_copy() {
+    let mut room = room(&["one two three"]);
+    let comment = commenting(room.client(0), (4, 7), "Which?");
+    edit(room.client(0), comment);
+    room.sync();
+    // The other person deletes more than the commented word, and types elsewhere.
+    let deletion = replacing(room.client(1), (2, 9), "");
+    edit(room.client(1), deletion);
+    check_marked(&mut room, "");
+    type_at(room.client(0), 0, 0, "Zero. ");
+    room.sync();
+    for _ in 0..2 {
+        SourceHost::undo(room.client(1)).unwrap();
+        check_marked(&mut room, "two");
+        SourceHost::redo(room.client(1)).unwrap();
+        check_marked(&mut room, "");
+    }
+    SourceHost::undo(room.client(1)).unwrap();
+    room.sync();
+    // Text that goes into the word is part of it again.
+    type_at(room.client(0), 0, "Zero. one tw".len(), "oo");
+    check_marked(&mut room, "twooo");
+}
+
+#[test]
+fn the_undos_of_a_word_deleted_letter_by_letter_put_the_comment_back() {
+    for joined in [false, true] {
+        let mut room = room(&["one two three"]);
+        let comment = commenting(room.client(0), (4, 7), "Which?");
+        edit(room.client(0), comment);
+        for end in (5..=7).rev() {
+            let letter = replacing(room.client(0), (end - 1, end), "");
+            let mode = if joined && end < 7 {
+                HistoryMode::Join
+            } else {
+                HistoryMode::New
+            };
+            SourceHost::apply(room.client(0), &[letter], None, mode).unwrap();
+        }
+        check_marked(&mut room, "");
+        let steps: &[&str] = if joined {
+            &["two"]
+        } else {
+            &["t", "tw", "two"]
+        };
+        for text in steps {
+            SourceHost::undo(room.client(0)).unwrap();
+            check_marked(&mut room, text);
+        }
+    }
+}
+
+#[test]
+fn an_undo_of_a_replacement_puts_the_comment_back_on_the_first_words() {
+    let mut room = room(&["one two three"]);
+    let comment = commenting(room.client(0), (4, 7), "Which?");
+    edit(room.client(0), comment);
+    let replacement = replacing(room.client(0), (4, 7), "second");
+    edit(room.client(0), replacement);
+    room.sync();
+    SourceHost::undo(room.client(0)).unwrap();
+    check_marked(&mut room, "two");
+}

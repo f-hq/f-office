@@ -12,6 +12,7 @@
 //! input method composes, the core's caret stands at the composition's cursor.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -43,8 +44,8 @@ use crate::clipboard;
 use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
-    Affinity, CommandOutcome, EditPosition, EditRange, EditRefusal, EditingAccess, EditorCommand,
-    EditorSession, HostAction, MarkupDisplay, Selection, SelectionFormat, ZoomLevel,
+    Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
+    EditorCommand, EditorSession, HostAction, MarkupDisplay, Selection, SelectionFormat, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
@@ -173,6 +174,11 @@ pub struct EditorView {
     pub(crate) drop_listener: Option<crate::clipboard::web::DropListener>,
     /// The other sessions in the document.
     pub(crate) presences: Presences,
+    /// The comment to which the reader writes a reply now, by its ID in the document.
+    pub(crate) replying: Option<String>,
+    /// How many times the reader's commands changed the document, with each other document
+    /// that took its place: an undo takes back the last of these.
+    own_edits: u64,
     /// The accounts that the page or the window named, for the cards of the review.
     roster: Rc<Roster>,
     /// The person's account, none for a person without one.
@@ -191,6 +197,8 @@ pub struct EditorView {
     /// The comment threads and the tracked changes read last, so that a frame lists them again
     /// only after an edit or another document.
     review: RefCell<Option<ReadReview>>,
+    /// The IDs of the comments that had text in one of the document's versions so far.
+    comments_on_text: RefCell<BTreeSet<String>>,
 }
 
 /// The review's items of one version of one document. Each document counts its versions from the
@@ -261,6 +269,8 @@ impl EditorView {
             #[cfg(target_family = "wasm")]
             drop_listener: None,
             presences: Presences::new(),
+            replying: None,
+            own_edits: 0,
             roster: Rc::default(),
             account: None,
             presence_text,
@@ -269,6 +279,7 @@ impl EditorView {
             presence_wake: None,
             presence_wake_at: None,
             review: RefCell::default(),
+            comments_on_text: RefCell::default(),
         };
         view.viewport.restart_raster(view.raster.place());
         view.selection_to_core();
@@ -564,12 +575,14 @@ impl EditorView {
         let colors = session.host().engine().author_colors();
         let (threads, changes) = (session.comment_threads(), session.tracked_changes());
         let signed = self.doc.signatures(&changes, &threads);
+        let emptied = self.emptied_comments(&threads);
         let items = Rc::new(ReviewItems {
             colors: colors
                 .into_iter()
                 .map(|(name, [red, green, blue])| (name, u32::from_be_bytes([0, red, green, blue])))
                 .collect(),
             file_authors: self.doc.file_authors().clone(),
+            emptied,
             ..ReviewItems::new(source, (threads, changes), signed)
         });
         *cache = Some(ReadReview {
@@ -577,6 +590,27 @@ impl EditorView {
             items: Rc::clone(&items),
         });
         items
+    }
+
+    /// The IDs of the comments of `threads` that have no text now and had some in an earlier
+    /// version of the open document. A tracked deletion keeps the text until someone accepts it.
+    fn emptied_comments(&self, threads: &[CommentThread]) -> BTreeSet<String> {
+        let mut with_text = self.comments_on_text.borrow_mut();
+        // A new comment can take the ID of one that was deleted.
+        with_text.retain(|id| threads.iter().any(|thread| thread.comment.id == *id));
+        let mut emptied = BTreeSet::new();
+        for thread in threads {
+            let id = &thread.comment.id;
+            let place = |at: EditPosition| (at.paragraph, at.offset);
+            let has_text =
+                (thread.shown).is_some_and(|shown| place(shown.start) != place(shown.end));
+            if has_text {
+                with_text.insert(id.clone());
+            } else if with_text.contains(id) {
+                emptied.insert(id.clone());
+            }
+        }
+        emptied
     }
 
     /// The body's paragraphs on the pages near the viewport, as a range of its story text.
@@ -756,6 +790,16 @@ impl EditorView {
     pub(crate) fn put_document(&mut self, doc: DocSession) {
         self.doc = doc;
         self.doc.set_account(self.account.as_deref());
+        self.own_edits += 1;
+        // The other document numbers its comments on its own.
+        self.comments_on_text.take();
+    }
+
+    /// How many times the reader's commands changed the document so far, so that an offer to undo
+    /// one of them ends at the next; an edit of another person counts for nothing.
+    #[must_use]
+    pub const fn own_edits(&self) -> u64 {
+        self.own_edits
     }
 
     /// The accounts that the editor can name.
@@ -824,6 +868,9 @@ impl EditorView {
             self.refusal = Some(refusal.clone());
         })?;
         self.refusal = None;
+        if self.doc.source().version() != before {
+            self.own_edits += 1;
+        }
         if let CommandOutcome::Clipboard { payload, .. } = &outcome {
             clipboard::write(payload, cx);
         }

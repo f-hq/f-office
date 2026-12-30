@@ -1009,7 +1009,7 @@ pub async fn set_collaborators(people: JsValue) -> Result<(), JsValue> {
 }
 
 /// What the reader's session shares with the live room now, as `onPresenceChange` gives it:
-/// `{ selection, viewTop, viewTopCursor }`.
+/// `{ selection, viewTop, viewTopCursor, replyingCommentId }`.
 ///
 /// # Errors
 ///

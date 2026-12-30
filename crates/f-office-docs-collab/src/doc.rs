@@ -582,10 +582,16 @@ impl CollabDoc {
     /// person for text of another.
     pub(crate) fn settle_undo(&mut self, before: &VersionVector) -> Result<(), CollabError> {
         if take_strays(&self.doc, before, &mut self.past)? {
-            self.doc
-                .commit_with(CommitOptions::new().origin(SETTLED_ORIGIN));
+            self.commit_settled();
         }
         Ok(())
+    }
+
+    /// Commits what this copy changed of the comments' ranges after an undo, which no undo takes
+    /// back.
+    pub(crate) fn commit_settled(&self) {
+        self.doc
+            .commit_with(CommitOptions::new().origin(SETTLED_ORIGIN));
     }
 
     /// The Loro document.

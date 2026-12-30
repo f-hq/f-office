@@ -184,6 +184,17 @@ fn range_value(start: &[u8], end: &[u8]) -> LoroValue {
     LoroValue::Binary(bytes.into())
 }
 
+/// Makes the comment `id` of `map` mark the text from the shared position `start` to `end`.
+pub(crate) fn put_range(
+    map: &LoroMap,
+    id: &str,
+    start: &[u8],
+    end: &[u8],
+) -> Result<(), CollabError> {
+    map.insert(&key_of(id, RANGE), range_value(start, end))?;
+    Ok(())
+}
+
 /// The comments that a copy's bridge knows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Comments {
@@ -199,6 +210,11 @@ impl Comments {
     /// Whether it knows no comment.
     pub(crate) fn is_empty(&self) -> bool {
         self.known.is_empty()
+    }
+
+    /// The IDs in the shared document of the comments and the replies that it knows.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &String> {
+        self.known.keys()
     }
 
     /// Takes the first version's comments, which `source` holds, as ones that the shared
@@ -255,7 +271,7 @@ impl Comments {
     }
 
     /// The ID in the shared document of the engine's comment `engine`.
-    fn shared_id(&self, engine: &str) -> Option<String> {
+    pub(crate) fn shared_id(&self, engine: &str) -> Option<String> {
         self.known
             .iter()
             .find(|(_, own)| *own == engine)
@@ -407,7 +423,7 @@ impl Bridge {
             let end = EditPosition::new(range.end.paragraph, range.end.offset, Affinity::Before);
             let start = self.encode_position(doc, source, start)?;
             let end = self.encode_position(doc, source, end)?;
-            map.insert(&key_of(&id, RANGE), range_value(&start, &end))?;
+            put_range(map, &id, &start, &end)?;
         }
         Ok(())
     }

@@ -6,8 +6,10 @@
 //! and, while it is the open card, a field for a reply; `Ctrl+Enter` posts the text of a field and
 //! Escape leaves it. A suggestion card names its change and offers Accept and Reject; a deletion
 //! of one author next to their insertion makes one card, Replace. A comment on a change is a reply
-//! to it and shows on its card, whose field for a reply shows while it is the open card. Resolved
-//! threads wait in a group at the end, which a click opens.
+//! to it and shows on its card, whose field for a reply shows while it is the open card. A line
+//! names each person of the live room who writes a reply to the thread now. The threads whose text
+//! was deleted, and the resolved ones, wait in two groups at the end, which a click opens; a
+//! thread comes back to its place when its text does.
 //!
 //! The head holds the display of the changes on the pages (All Markup, Simple Markup and No
 //! Markup, as in Word), the author whose cards show, and Accept all and Reject all, which take the
@@ -25,13 +27,14 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use f_office_docs_collab::Attribution;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseDownEvent, ObjectFit,
+    ParentElement as _, RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Window, div, img, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::{
     Disableable as _, Sizable as _,
@@ -44,7 +47,7 @@ use gpui_component::{
 use super::avatar_stack::{AGENT_CORNER, avatar_colors, initial};
 use super::command_table::{MARKUP_DISPLAYS, RunCommand, markup_label_for};
 use super::icons::Icon;
-use super::{ChromeState, Command, EditorShell, ReviewItems};
+use super::{ChromeState, Command, EditorShell, PresenceAction, ReviewItems};
 use crate::contract::{
     CommentThread, EditPosition, EditRange, EditingAccess, EditingMode, EditorCommand, Selection,
     ThreadComment, TrackedChange, TrackedChangeKind, UiDialog,
@@ -72,6 +75,9 @@ pub const NARROWEST_WINDOW: f32 = 720.0;
 
 /// The most characters of a change's text that its card shows.
 const SHOWN_CHARACTERS: usize = 60;
+
+/// The most people whom a thread names as writing a reply.
+const REPLYING_MOST: usize = 3;
 
 /// The color of a name that neither the room nor the pages give a color, as `0xRRGGBB`.
 const NEUTRAL: u32 = 0x005f_6368;
@@ -345,6 +351,15 @@ enum OpenCard {
     Change(EditRange),
 }
 
+/// A group of threads at the end of the panel, which have no place beside the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// The open threads whose text was deleted.
+    Deleted,
+    /// The resolved threads.
+    Resolved,
+}
+
 /// The fields of the panel, the card that is open and the author whose cards show.
 pub(super) struct ReviewPanelState {
     /// The field of a new comment.
@@ -355,6 +370,10 @@ pub(super) struct ReviewPanelState {
     open: Option<OpenCard>,
     /// The author whose cards show, none for everyone's.
     author: Option<String>,
+    /// The comment to which the live room knows that the person writes a reply.
+    replying: Option<String>,
+    /// Whether the group of threads whose text was deleted is open.
+    deleted_open: bool,
     /// Whether the group of resolved threads is open.
     resolved_open: bool,
     _events: [Subscription; 2],
@@ -392,7 +411,10 @@ impl ReviewPanelState {
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } => shell.post_reply(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    shell.share_reply(&shell.state(cx), window, cx);
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -401,6 +423,8 @@ impl ReviewPanelState {
             reply,
             open: None,
             author: None,
+            replying: None,
+            deleted_open: false,
             resolved_open: false,
             _events: [draft_events, reply_events],
         }
@@ -426,6 +450,7 @@ impl ReviewPanelState {
         }
         self.open = None;
         self.author = None;
+        self.deleted_open = false;
         self.resolved_open = false;
     }
 
@@ -517,6 +542,32 @@ impl EditorShell {
             self.review_panel
                 .reply
                 .update(cx, |field, cx| field.set_value("", window, cx));
+            self.share_reply(&self.state(cx), window, cx);
+        }
+    }
+
+    /// Tells the live room to which comment the person writes a reply, when that changed: the
+    /// thread of the open card while its field holds text. A change without a reply has no thread
+    /// yet, so nobody hears of its first one before it is there.
+    pub(super) fn share_reply(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let writes = Allowed::of(state).comments()
+            && !self.review_panel.reply.read(cx).value().trim().is_empty();
+        let thread = match self.review_panel.open.as_ref().filter(|_| writes) {
+            Some(OpenCard::Thread(comment)) => (state.review.threads.iter())
+                .find(|thread| thread.comment.id == *comment && !thread.resolved)
+                .map(|thread| thread.comment.id.clone()),
+            Some(OpenCard::Change(change)) => state.review.reply_on(*change),
+            None => None,
+        };
+        if thread != self.review_panel.replying {
+            self.review_panel.replying.clone_from(&thread);
+            let action = PresenceAction::Reply(thread.map(SharedString::from));
+            (self.target.presence_action)(action, window, cx);
         }
     }
 
@@ -526,6 +577,7 @@ impl EditorShell {
             .reply
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.review_panel.open = None;
+        self.share_reply(&self.state(cx), window, cx);
         self.focus_document(window, cx);
         cx.notify();
     }
@@ -557,6 +609,7 @@ impl EditorShell {
                 .reply
                 .update(cx, |field, cx| field.set_value("", window, cx));
             self.review_panel.open = Some(card);
+            self.share_reply(&self.state(cx), window, cx);
         }
     }
 
@@ -613,7 +666,7 @@ impl EditorShell {
         }
         let entries = &review.entries;
         let author = self.review_panel.shown_author(review);
-        let mut resolved = Vec::new();
+        let (mut deleted, mut resolved) = (Vec::new(), Vec::new());
         for (index, entry) in entries.iter().enumerate() {
             if author.is_some_and(|author| !review.is_by(entry, author)) {
                 continue;
@@ -625,6 +678,8 @@ impl EditorShell {
                     };
                     if found.resolved {
                         resolved.push(*thread);
+                    } else if review.text_deleted(found) {
+                        deleted.push((index, *thread));
                     } else {
                         panel = panel.child(self.render_thread(index, found, allowed, &colors, cx));
                     }
@@ -655,6 +710,9 @@ impl EditorShell {
                     ));
                 }
             }
+        }
+        if !deleted.is_empty() {
+            panel = panel.child(self.render_deleted(&deleted, review, allowed, &colors, cx));
         }
         if !resolved.is_empty() {
             panel = panel.child(self.render_resolved(&resolved, review, allowed, &colors, cx));
@@ -928,7 +986,7 @@ impl EditorShell {
                 palette.border.hsla()
             });
         body = body.child(self.render_comments(thread, resolve, allowed, colors, cx));
-        if thread.range.is_none() {
+        if colors.state.review.text_deleted(thread) {
             body = body.child(
                 div()
                     .text_size(px(12.0))
@@ -980,7 +1038,7 @@ impl EditorShell {
     }
 
     /// The comments of `thread`, the first with `action` beside its author, each with its date,
-    /// its text and its delete as the person may.
+    /// its text and its delete as the person may, and the people who write a reply to it now.
     fn render_comments(
         &self,
         thread: &CommentThread,
@@ -1029,6 +1087,24 @@ impl EditorShell {
                     .text_size(px(13.0))
                     .text_color(palette.foreground.hsla())
                     .child(SharedString::from(comment.text.clone())),
+            );
+        }
+        let people = (colors.state.replying.iter())
+            .filter(|person| person.comment == thread.comment.id)
+            .take(REPLYING_MOST);
+        for (at, person) in people.enumerate() {
+            let name = format!("review-replying-{}-{at}", thread.comment.id);
+            let said = t_fmt(
+                cx,
+                MessageKey::EditorReviewReplying,
+                &[("name", Arg::Str(&person.name))],
+            );
+            list = list.child(
+                div()
+                    .debug_selector(move || name)
+                    .text_size(px(12.0))
+                    .text_color(palette.muted_foreground.hsla())
+                    .child(said),
             );
         }
         list.into_any_element()
@@ -1110,9 +1186,88 @@ impl EditorShell {
         .into_any_element()
     }
 
-    /// The group of resolved threads: a line with their number, which opens the group, and
-    /// their cards with Reopen while it is open. With no open item beside it, the group is what
-    /// the person opened the panel for, and it is always open.
+    /// The start of the group `group` of `count` threads: a line with their number, which opens
+    /// and closes the group. Returns whether the group shows its cards: with no open item beside
+    /// it, the group is what the person opened the panel for, and it is always open.
+    fn render_thread_group(
+        &self,
+        group: Group,
+        count: usize,
+        review: &ReviewItems,
+        cx: &mut Context<Self>,
+    ) -> (gpui::Div, bool) {
+        let palette = ChromeTheme::palette(cx);
+        let (name, message, opened) = match group {
+            Group::Deleted => (
+                "review-deleted",
+                MessageKey::EditorReviewDeletedText,
+                self.review_panel.deleted_open,
+            ),
+            Group::Resolved => (
+                "review-resolved",
+                MessageKey::EditorReviewResolved,
+                self.review_panel.resolved_open,
+            ),
+        };
+        let alone = !review.has_open();
+        let words = t_fmt(cx, message, &[("count", Arg::Uint(count))]);
+        let line = if alone {
+            div()
+                .pl(px(12.0))
+                .text_size(px(12.0))
+                .text_color(palette.muted_foreground.hsla())
+                .child(words)
+                .into_any_element()
+        } else {
+            Button::new(name)
+                .ghost()
+                .small()
+                .label(words)
+                .on_click(cx.listener(move |shell, _: &ClickEvent, _, cx| {
+                    let panel = &mut shell.review_panel;
+                    let open = match group {
+                        Group::Deleted => &mut panel.deleted_open,
+                        Group::Resolved => &mut panel.resolved_open,
+                    };
+                    *open = !*open;
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let start = div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(named(name.to_owned(), line));
+        (start, alone || opened)
+    }
+
+    /// The group of the open threads whose text was deleted, each with its place among the panel's
+    /// cards and its index. The thread of the open card keeps its card, so that a reply that the
+    /// person writes stays before them.
+    fn render_deleted(
+        &self,
+        deleted: &[(usize, usize)],
+        review: &ReviewItems,
+        allowed: Allowed<'_>,
+        colors: &Colors<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (mut group, open) = self.render_thread_group(Group::Deleted, deleted.len(), review, cx);
+        for (index, thread) in deleted {
+            let Some(found) = review.threads.get(*thread) else {
+                continue;
+            };
+            let kept = matches!(&self.review_panel.open,
+                Some(OpenCard::Thread(id)) if *id == found.comment.id);
+            if open || kept {
+                group = group.child(self.render_thread(*index, found, allowed, colors, cx));
+            }
+        }
+        group.into_any_element()
+    }
+
+    /// The group of resolved threads, whose cards have Reopen.
     fn render_resolved(
         &self,
         resolved: &[usize],
@@ -1122,37 +1277,8 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let count = resolved.len();
-        let alone = !review.has_open();
-        let open = alone || self.review_panel.resolved_open;
-        let words = t_fmt(
-            cx,
-            MessageKey::EditorReviewResolved,
-            &[("count", Arg::Uint(count))],
-        );
-        let line = if alone {
-            div()
-                .pl(px(12.0))
-                .text_size(px(12.0))
-                .text_color(palette.muted_foreground.hsla())
-                .child(words)
-                .into_any_element()
-        } else {
-            Button::new("review-resolved")
-                .ghost()
-                .small()
-                .label(words)
-                .on_click(cx.listener(|shell, _: &ClickEvent, _, cx| {
-                    shell.review_panel.resolved_open = !shell.review_panel.resolved_open;
-                    cx.notify();
-                }))
-                .into_any_element()
-        };
-        let mut group = div()
-            .flex()
-            .flex_col()
-            .gap(px(GAP))
-            .child(named("review-resolved".to_owned(), line));
+        let (mut group, open) =
+            self.render_thread_group(Group::Resolved, resolved.len(), review, cx);
         if !open {
             return group.into_any_element();
         }
@@ -1266,6 +1392,24 @@ impl<'a> Colors<'a> {
         }
     }
 
+    /// The photo of `writer`: that of their account, or of the account that the page matched with
+    /// an author of the file. An agent shares the account of its person, whose photo would hide
+    /// that an agent wrote it.
+    fn photo(&self, writer: Writer<'_>) -> Option<&'a Arc<RenderImage>> {
+        let account = match self.origin(writer) {
+            Origin::Agent => None,
+            Origin::Imported => self
+                .state
+                .roster
+                .imported(writer.name)?
+                .user_id
+                .as_str()
+                .into(),
+            Origin::Verified | Origin::Unknown => writer.account(),
+        };
+        self.state.photos.get(account?)
+    }
+
     /// The name that a card shows for `writer`: the account's name now, and for an agent, a
     /// guest and an account that the editor cannot name the name in the document.
     fn shown_name<'b>(&self, writer: Writer<'b>) -> &'b str
@@ -1295,7 +1439,8 @@ fn card(cx: &App) -> gpui::Div {
         .shadow_md()
 }
 
-/// The row of an author: their avatar, their name and the date of what they wrote, and room on
+/// The row of an author: their avatar, which is the photo of their account once it is loaded and
+/// else the initial of their name on their color, their name and the date of what they wrote, and room on
 /// the right for the card's buttons. The name of an account with an email address that the reader
 /// may see shows it on hover; `key` names the row among the panel's.
 fn author_row(
@@ -1329,6 +1474,7 @@ fn author_row(
     let imported =
         (origin == Origin::Imported).then(|| t(cx, MessageKey::EditorReviewImportedFromWord));
     let details = [via, imported, date].into_iter().flatten();
+    let photo = colors.photo(writer);
     let face = div()
         .flex()
         .flex_none()
@@ -1340,7 +1486,18 @@ fn author_row(
         .text_color(Hsla::from(rgb(ink)))
         .text_size(px(AVATAR * 0.45))
         .font_weight(FontWeight::MEDIUM)
-        .child(initial(author));
+        .map(|face| match photo {
+            Some(photo) => {
+                let name = format!("review-photo-{key}");
+                face.debug_selector(move || name).child(
+                    img(photo.clone())
+                        .size(px(AVATAR))
+                        .rounded(px(corner))
+                        .object_fit(ObjectFit::Cover),
+                )
+            }
+            None => face.child(initial(author)),
+        });
     let words = div()
         .flex()
         .flex_col()
@@ -1508,6 +1665,7 @@ mod tests {
             avatar_url: None,
             email: None,
             is_agent: false,
+            imported_authors: Vec::new(),
         }
     }
 

@@ -71,14 +71,14 @@ pub fn open<'a>(
 
 /// A real full-stack editor (`EditorShell` -> `HostedView<NullHost>` -> `EditorView`) mounted in a
 /// test window, with an observer counter that records every notification `EditorShell` emits.
-pub struct ShellRig {
+pub struct ShellRig<H: AppHost = NullHost> {
     pub shell: Entity<EditorShell>,
     pub view: Entity<EditorView>,
-    pub hosted: Entity<HostedView<NullHost>>,
+    pub hosted: Entity<HostedView<H>>,
     pub shell_notifies: Rc<Cell<usize>>,
 }
 
-impl ShellRig {
+impl<H: AppHost> ShellRig<H> {
     /// Resets and returns the count of `EditorShell` notifications since the last reset.
     pub fn take_shell_notifies(&self) -> usize {
         self.shell_notifies.replace(0)
@@ -91,15 +91,24 @@ pub fn open_shell<'a>(
     cx: &'a mut TestAppContext,
     docx: &[u8],
 ) -> (ShellRig, &'a mut VisualTestContext) {
+    open_shell_of(cx, docx, NullHost::default())
+}
+
+/// [`open_shell`] with the host `host`.
+pub fn open_shell_of<'a, H: AppHost>(
+    cx: &'a mut TestAppContext,
+    docx: &[u8],
+    host: H,
+) -> (ShellRig<H>, &'a mut VisualTestContext) {
     cx.update(gpui_component::init);
     let (fonts, face_count) = load_test_fonts();
     assert!(face_count > 0, "the tests need fonts");
     let families = font_families(&fonts);
     let (doc, viewport) = open_document(docx, fonts, face_count).expect("the document opens");
-    let slot: Rc<RefCell<Option<Entity<HostedView<NullHost>>>>> = Rc::default();
+    let slot: Rc<RefCell<Option<Entity<HostedView<H>>>>> = Rc::default();
     let kept = slot.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
-        let hosted = hosted_view(doc, viewport, NullHost::default(), families, window, cx);
+        let hosted = hosted_view(doc, viewport, host, families, window, cx);
         let _ = bind_keys(&hosted, cx);
         let focus = hosted.read(cx).focus_handle(cx);
         window.focus(&focus, cx);

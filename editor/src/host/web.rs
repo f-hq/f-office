@@ -49,9 +49,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use futures::channel::oneshot;
-use gpui::{App, Context, Entity, SharedString, WeakEntity, Window};
+use gpui::{App, Context, Entity, RenderImage, SharedString, Task, WeakEntity, Window};
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -61,6 +62,7 @@ use super::message::{
     CUSTOM_TYPE, FormatValue, RENAME_TYPE, action_message, chrome_fields, format_fields,
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
+use super::web_photos;
 use super::web_presence::{following_object, local_presence_object};
 use super::web_roster::needed_object;
 use super::{AppHost, HostedView, Replacement, log_error};
@@ -685,6 +687,15 @@ impl AppHost for WebHost {
             _ => return false,
         }
         true
+    }
+
+    fn load_photo(
+        &mut self,
+        url: &str,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Task<Option<Arc<RenderImage>>> {
+        let url = url.to_owned();
+        cx.spawn(async move |_, _| web_photos::load(&url).await.ok().flatten())
     }
 
     fn document_changed(&mut self, revision: DocumentRevision) {

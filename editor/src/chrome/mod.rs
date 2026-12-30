@@ -72,7 +72,8 @@ use crate::contract::{
     Selection, SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog,
     WordCount,
 };
-use crate::presence::Avatar;
+use crate::photos::Photos;
+use crate::presence::{Avatar, ReplyingPerson};
 use crate::roster::{Roster, Signatures};
 use crate::theme::{self, ChromeTheme};
 use command::Command;
@@ -492,6 +493,13 @@ pub struct ChromeState {
     pub author_signed_in: bool,
     /// The accounts that the editor can name.
     pub roster: Rc<Roster>,
+    /// The photos of the accounts on the cards, by the account's ID, once they are loaded.
+    pub photos: Rc<Photos>,
+    /// The other people who write a reply to a comment now.
+    pub replying: Vec<ReplyingPerson>,
+    /// How many times the person's commands changed the document, which ends the offer to undo
+    /// the one before.
+    pub own_edits: u64,
 }
 
 /// What the review panel shows of the current version: its comment threads and its tracked
@@ -514,17 +522,29 @@ pub struct ReviewItems {
     pub file_authors: BTreeSet<String>,
     /// Who made the changes and the comments, as the live room's shared document holds them.
     pub signed: Signatures,
+    /// The IDs of the comments whose text the open document held before and lost since.
+    pub emptied: BTreeSet<String>,
 }
 
 impl ReviewItems {
+    /// Whether the text of `thread` was deleted: the text that it had in the open document is
+    /// gone, or its marks went with their text. A comment that a person or a file placed on no
+    /// text looks the same in the file, so its card stays beside its place.
+    pub fn text_deleted(&self, thread: &CommentThread) -> bool {
+        thread.range.is_none() || self.emptied.contains(&thread.comment.id)
+    }
+
     /// Whether the document has neither a comment nor a tracked change.
     pub fn is_empty(&self) -> bool {
         self.threads.is_empty() && self.changes.is_empty()
     }
 
-    /// Whether a comment thread is not resolved or a tracked change waits for a decision.
+    /// Whether a comment thread on the text is not resolved or a tracked change waits for a
+    /// decision. A thread whose text was deleted has no place beside the text, so it waits in the
+    /// list, as a resolved one does.
     pub fn has_open(&self) -> bool {
-        !self.changes.is_empty() || self.threads.iter().any(|thread| !thread.resolved)
+        let on_text = |thread: &CommentThread| !thread.resolved && !self.text_deleted(thread);
+        !self.changes.is_empty() || self.threads.iter().any(on_text)
     }
 
     /// Whether the panel in the mode `mode` shows the cards of these items.
@@ -636,6 +656,8 @@ pub enum PresenceAction {
     Jump(SharedString),
     /// Follows the person with this actor ID, or stops following with none.
     Follow(Option<SharedString>),
+    /// Says that the person writes a reply to the comment with this ID, or none.
+    Reply(Option<SharedString>),
 }
 
 /// The search's matches.
@@ -1368,6 +1390,25 @@ impl EditorShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<CommandOutcome> {
+        let Some(done) = toast::review_message(&command) else {
+            return self.carry_out(command, window, cx);
+        };
+        let before = self.state(cx).own_edits;
+        let outcome = self.carry_out(command, window, cx);
+        let edits = self.state(cx).own_edits;
+        if outcome.is_some() && edits != before {
+            self.offer_undo((done, edits), window, cx);
+        }
+        outcome
+    }
+
+    /// Carries out `command` when the chrome offers it.
+    fn carry_out(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<CommandOutcome> {
         if !self.available(&command, cx) {
             return None;
         }
@@ -1496,6 +1537,7 @@ impl EditorShell {
         let dialog_changed = state.view.active_dialog != self.dialog;
         self.dialog_changed(&state, window, cx);
         self.toast_changed(&state, window, cx);
+        self.share_reply(&state, window, cx);
         self.account_changed(state.account.as_ref(), window, cx);
         self.cached_state = (!dialog_changed).then_some(state);
         cx.notify();
@@ -1695,6 +1737,7 @@ impl Render for EditorShell {
             Some(_) => {}
         }
         canvas = canvas.children(self.render_toast(cx));
+        canvas = canvas.children(self.render_undo_toast(&state, cx));
         let panel = if config.paper_only {
             None
         } else {
@@ -1993,5 +2036,8 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         review: Rc::default(),
         author_signed_in: false,
         roster: Rc::default(),
+        photos: Rc::default(),
+        replying: Vec::new(),
+        own_edits: 0,
     }
 }

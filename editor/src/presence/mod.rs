@@ -31,7 +31,7 @@ use crate::contract::EditingAccess;
 
 pub mod view;
 
-pub use view::LocalPresence;
+pub use view::{LocalPresence, ReplyingPerson};
 
 /// How long a person may go without an action before they are idle, in milliseconds: 10
 /// minutes, as Google Docs marks a person idle.
@@ -180,6 +180,16 @@ pub enum ActorKind {
 /// room, several times the length of a real one.
 pub const SHARED_POSITION_BASE64_MOST: usize = 256;
 
+/// The most bytes of the comment's ID in a presence that the hosts take from a page or a room.
+pub const COMMENT_ID_MOST: usize = 256;
+
+/// The comment's ID `id` of a presence: none for an empty one and for one longer than
+/// [`COMMENT_ID_MOST`].
+#[must_use]
+pub fn comment_id_of(id: String) -> Option<String> {
+    (!id.is_empty() && id.len() <= COMMENT_ID_MOST).then_some(id)
+}
+
 /// A **shared position** of the live room's shared document, as its bytes
 /// (`CollabHost::encode_position`): a character of the shared document's text and a side of it,
 /// which every copy that holds the character reads as the same place, also after the other
@@ -298,6 +308,9 @@ pub struct Presence {
     pub view_top: Option<usize>,
     /// The shared position of the view's top, as of the selection's ends.
     pub view_top_cursor: Option<SharedPosition>,
+    /// The comment to which the person writes a reply now, by the ID that every copy of the
+    /// document knows it by ([`crate::doc::DocSession::shared_comment_id`]).
+    pub replying_comment_id: Option<String>,
     /// The milliseconds since the session's last action, when the page gave the presence.
     pub inactive_ms: f64,
 }
@@ -589,6 +602,34 @@ impl Presences {
                     opacity: arriving * if idle { IDLE_OPACITY } else { 1.0 },
                 }
             })
+            .collect()
+    }
+
+    /// The people who write a reply at `now`, each with the comment's ID, once for each comment, in
+    /// the order in which their sessions came. An idle person's draft waits, and shows nobody.
+    #[must_use]
+    pub fn replying(&self, now: f64) -> Vec<(&str, &str)> {
+        let mut people: Vec<(&str, &str, &str)> = Vec::new();
+        for session in &self.sessions {
+            let Presence {
+                actor_id,
+                display_name,
+                replying_comment_id: Some(comment),
+                ..
+            } = &session.presence
+            else {
+                continue;
+            };
+            let known = people
+                .iter()
+                .any(|(id, actor, _)| id == comment && actor == actor_id);
+            if now - session.active_at < IDLE_AFTER_MS && !known {
+                people.push((comment, actor_id, display_name));
+            }
+        }
+        people
+            .into_iter()
+            .map(|(comment, _, name)| (comment, name))
             .collect()
     }
 
@@ -1002,6 +1043,7 @@ mod tests {
             selection: focus.map(SharedSelection::caret),
             view_top: None,
             view_top_cursor: None,
+            replying_comment_id: None,
             inactive_ms: 0.0,
         }
     }
@@ -1336,5 +1378,41 @@ mod tests {
         assert!(SharedPosition::from_base64(&longest).is_some());
         let longer = "A".repeat(SHARED_POSITION_BASE64_MOST + 4);
         assert_eq!(SharedPosition::from_base64(&longer), None);
+    }
+
+    #[test]
+    fn a_person_who_writes_a_reply_counts_once_until_they_are_idle() {
+        let on = |session: &str, actor: &str, comment: Option<&str>, inactive_ms: f64| Presence {
+            replying_comment_id: comment.map(str::to_owned),
+            inactive_ms,
+            ..presence(session, actor, None)
+        };
+        let mut people = Presences::new();
+        people.set(
+            vec![
+                on("s1", "a", Some("c1"), 0.0),
+                on("s2", "a", Some("c1"), 0.0),
+                on("s3", "b", Some("c1"), IDLE_AFTER_MS / 2.0),
+                on("s4", "c", None, 0.0),
+                on("s5", "a", Some("c2"), 0.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            people.replying(0.0),
+            [("c1", "Person a"), ("c1", "Person b"), ("c2", "Person a")]
+        );
+        assert_eq!(
+            people.replying(IDLE_AFTER_MS / 2.0),
+            [("c1", "Person a"), ("c2", "Person a")]
+        );
+        assert!(people.replying(IDLE_AFTER_MS).is_empty());
+    }
+
+    #[test]
+    fn a_presence_holds_no_empty_and_no_long_comment_id() {
+        assert_eq!(comment_id_of(String::new()), None);
+        assert_eq!(comment_id_of("c".repeat(COMMENT_ID_MOST + 1)), None);
+        assert_eq!(comment_id_of("c1".to_owned()).as_deref(), Some("c1"));
     }
 }

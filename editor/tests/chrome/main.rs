@@ -129,6 +129,9 @@ fn sample_state() -> ChromeState {
         review: Rc::default(),
         author_signed_in: false,
         roster: Rc::default(),
+        photos: Rc::default(),
+        replying: Vec::new(),
+        own_edits: 0,
         fonts: FontChoices {
             headings: "Aptos Display".into(),
             body: "Aptos".into(),

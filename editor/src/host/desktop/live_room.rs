@@ -55,7 +55,9 @@ use super::auth::{AppOrigin, SessionToken};
 use super::ipc::CloudHandle;
 use super::websocket::{self, CLOSE_NORMAL, Message, WebSocket, WsError};
 use crate::host::log_error;
-use crate::presence::{ActorKind, LocalPresence, Presence, Role, SharedPosition, SharedSelection};
+use crate::presence::{
+    ActorKind, LocalPresence, Presence, Role, SharedPosition, SharedSelection, comment_id_of,
+};
 
 /// The version of the room's messages of presence that this client speaks.
 pub(super) const SCHEMA_VERSION: u64 = 1;
@@ -172,6 +174,8 @@ pub(super) struct Peer {
     pub(super) view_top: Option<usize>,
     /// The shared position of that place.
     pub(super) view_top_cursor: Option<SharedPosition>,
+    /// The comment to which the person writes a reply now, by its ID in the shared document.
+    pub(super) replying_comment_id: Option<String>,
     /// The milliseconds since its last action, when the room sent it.
     pub(super) inactive_ms: f64,
 }
@@ -209,6 +213,7 @@ struct WirePeer {
     selection: Option<WireSelection>,
     view_top: Option<usize>,
     view_top_cursor: Option<String>,
+    replying_comment_id: Option<String>,
     role: String,
     #[serde(default)]
     is_agent: bool,
@@ -254,6 +259,7 @@ fn peer_of(value: Value) -> Result<Peer, String> {
         view_top_cursor: wire
             .view_top
             .and(shared_of(wire.view_top_cursor.as_deref())),
+        replying_comment_id: wire.replying_comment_id.and_then(comment_id_of),
         inactive_ms: wire.inactive_ms,
     })
 }
@@ -535,6 +541,7 @@ pub(super) fn presence_message(seq: Option<u64>, local: &LocalPresence, active: 
         "selection": selection,
         "view_top": view_top,
         "view_top_cursor": view_top.and(base64_of(local.view_top_cursor.as_ref())),
+        "replying_comment_id": local.replying_comment_id,
         "active": active,
     })
     .to_string()
@@ -631,6 +638,7 @@ impl RoomPeople {
                     selection: peer.selection.clone().filter(|_| located),
                     view_top: peer.view_top.filter(|_| located),
                     view_top_cursor: peer.view_top_cursor.clone().filter(|_| located),
+                    replying_comment_id: peer.replying_comment_id.clone(),
                     inactive_ms: now - active_at,
                 }
             })
@@ -1270,6 +1278,7 @@ mod tests {
             }),
             view_top: Some(2),
             view_top_cursor: None,
+            replying_comment_id: None,
         };
         let sent: Value =
             serde_json::from_str(&presence_message(Some(6), &local, true)).expect("JSON");
@@ -1278,13 +1287,15 @@ mod tests {
             json!({ "type": "presence", "schema_version": 1, "file_seq": 6,
                 "selection": { "anchor": 4, "focus": 9, "focus_line_end": true,
                     "anchor_cursor": null, "focus_cursor": null },
-                "view_top": 2, "view_top_cursor": null, "active": true })
+                "view_top": 2, "view_top_cursor": null, "replying_comment_id": null,
+                "active": true })
         );
         // In a room that keeps a shared document, each place carries its shared position.
         if let Some(selection) = &mut local.selection {
             selection.anchor_cursor = Some(SharedPosition::new(vec![0, 1, 2]));
             selection.focus_cursor = Some(SharedPosition::new(vec![4, 5, 6]));
         }
+        local.replying_comment_id = Some("3@7".to_owned());
         local.view_top_cursor = Some(SharedPosition::new(vec![7, 8]));
         let shared: Value =
             serde_json::from_str(&presence_message(Some(6), &local, true)).expect("JSON");
@@ -1293,7 +1304,8 @@ mod tests {
             json!({ "type": "presence", "schema_version": 1, "file_seq": 6,
                 "selection": { "anchor": 4, "focus": 9, "focus_line_end": true,
                     "anchor_cursor": "AAEC", "focus_cursor": "BAUG" },
-                "view_top": 2, "view_top_cursor": "Bwg=", "active": true })
+                "view_top": 2, "view_top_cursor": "Bwg=", "replying_comment_id": "3@7",
+                "active": true })
         );
         let away: Value =
             serde_json::from_str(&presence_message(None, &local, false)).expect("JSON");
@@ -1301,13 +1313,15 @@ mod tests {
             away,
             json!({ "type": "presence", "schema_version": 1, "file_seq": null,
                 "selection": null, "view_top": null, "view_top_cursor": null,
-                "active": false })
+                "replying_comment_id": "3@7", "active": false }),
+            "the comment's ID needs no version"
         );
         // The room's own message of the session reads back as the places that the window gave.
         let mut session = session("session-2", "user-2", Some(6));
         session["selection"] = shared["selection"].clone();
         session["view_top"] = shared["view_top"].clone();
         session["view_top_cursor"] = shared["view_top_cursor"].clone();
+        session["replying_comment_id"] = shared["replying_comment_id"].clone();
         let back = match parse_message(
             &json!({ "type": "presence", "schema_version": 1, "session": session }).to_string(),
         ) {
@@ -1315,6 +1329,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(back.selection, local.selection);
+        assert_eq!(back.replying_comment_id, local.replying_comment_id);
         assert_eq!(
             (back.view_top, back.view_top_cursor),
             (local.view_top, local.view_top_cursor)

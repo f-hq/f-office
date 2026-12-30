@@ -249,11 +249,13 @@ function selectionOf(value: unknown): DocsEditorSelection | null {
 export function localPresenceOf(value: unknown): DocsEditorLocalPresence | null {
   if (!isRecord(value)) return null;
   const viewTop = positionOf(value["viewTop"]);
+  const replying = value["replyingCommentId"];
   const viewTopCursor = viewTop === null ? undefined : sharedPositionOf(value["viewTopCursor"]);
   return {
     selection: selectionOf(value["selection"]),
     viewTop,
     ...(viewTopCursor === undefined ? {} : { viewTopCursor }),
+    ...(typeof replying === "string" && replying !== "" ? { replyingCommentId: replying } : {}),
   };
 }
 
@@ -285,6 +287,7 @@ export function collaboratorFields(person: DocsEditorCollaborator): Record<strin
   };
   if (person.avatarUrl !== undefined) fields["avatarUrl"] = person.avatarUrl;
   if (person.email !== undefined) fields["email"] = person.email;
+  if (person.importedAuthors !== undefined) fields["importedAuthors"] = [...person.importedAuthors];
   return fields;
 }
 
@@ -320,6 +323,9 @@ export function presenceFields(presence: DocsEditorPresence): Record<string, unk
   }
   if (presence.viewTop !== undefined) fields["viewTop"] = presence.viewTop;
   if (presence.viewTopCursor !== undefined) fields["viewTopCursor"] = presence.viewTopCursor;
+  if (presence.replyingCommentId !== undefined) {
+    fields["replyingCommentId"] = presence.replyingCommentId;
+  }
   return fields;
 }
 

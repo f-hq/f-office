@@ -16,6 +16,7 @@ use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
 use crate::delta::CollabDelta;
 use crate::doc::{AgentBatch, BatchId, CollabDoc, FORM_ORIGIN};
+use crate::marked::{MarkedHistory, Place};
 use crate::stamp::{Attribution, public_name};
 
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
@@ -61,6 +62,8 @@ pub struct CollabHost<H> {
     doc: CollabDoc,
     bridge: Bridge,
     undo: UndoManager,
+    /// What the comments marked before this copy's steps that took their text away.
+    marked: MarkedHistory,
     /// Whether the source shows the composition of an input method, which an update of another
     /// copy waits for.
     composing: bool,
@@ -114,11 +117,13 @@ impl<H: SourceHost> CollabHost<H> {
             &[CollabDelta::Document],
             &mut Engine::new(&mut host),
         )?;
+        let (undo, marked) = history_of(&doc);
         let client = Self {
             host,
-            undo: history_of(&doc),
+            undo,
             doc,
             bridge,
+            marked,
             composing: false,
             held: Vec::new(),
             tracking: false,
@@ -384,6 +389,13 @@ impl<H: SourceHost> CollabHost<H> {
         self.bridge.comment_attribution(self.doc.loro(), comment)
     }
 
+    /// The ID in the shared document of the comment or the reply `comment`, which it has in every
+    /// copy, by its ID in this copy's source: none for one that the shared document does not hold.
+    #[must_use]
+    pub fn shared_comment_id(&self, comment: &str) -> Option<String> {
+        self.bridge.comments.shared_id(comment)
+    }
+
     /// Writes the commit `commit`, which the source host made, into the shared document as one
     /// step of this copy's history, or as part of the last when `mode` joins it.
     fn write(&mut self, commit: &Commit, mode: HistoryMode) -> Result<(), CollabError> {
@@ -436,6 +448,21 @@ impl<H: SourceHost> CollabHost<H> {
         commit.map_err(|failure| CollabError::Engine(failure.into()))
     }
 
+    /// The place of this copy's history, with what the comments mark there.
+    fn place(&self) -> Place {
+        MarkedHistory::place(self.doc.loro(), self.bridge.comments.ids())
+    }
+
+    /// Puts the ranges of the comments on the text that an undo or a redo from `place` brought
+    /// back, and keeps those whose text it took away.
+    fn settle_marked(&mut self, place: Place) -> Result<(), CollabError> {
+        self.marked.note(self.doc.loro(), place);
+        if self.marked.restore(self.doc.loro())? {
+            self.doc.commit_settled();
+        }
+        Ok(())
+    }
+
     /// Makes the gate of a commenter hold what the shared document holds, before the next edit.
     fn ready_gate(&mut self) -> Result<(), CollabError> {
         if !self.commenting {
@@ -465,7 +492,7 @@ impl<H: SourceHost> CollabHost<H> {
             return Ok(true);
         }
         self.doc.go_back_to(gate)?;
-        self.undo = history_of(&self.doc);
+        (self.undo, self.marked) = history_of(&self.doc);
         Ok(false)
     }
 
@@ -500,9 +527,11 @@ impl<H: SourceHost> CollabHost<H> {
                 return Ok(None);
             }
             let before = self.doc.loro().oplog_vv();
+            let place = self.place();
             let stepped = step(&mut self.undo)
                 .map_err(CollabError::from)
-                .and_then(|stepped| self.doc.settle_undo(&before).map(|()| stepped));
+                .and_then(|stepped| self.doc.settle_undo(&before).map(|()| stepped))
+                .and_then(|stepped| self.settle_marked(place).map(|()| stepped));
             if self.followed(stepped)? {
                 let passed = self.passes_gate();
                 if !self.followed(passed)? {
@@ -540,7 +569,11 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         let edits = plain.as_deref().unwrap_or(edits);
         let commit = self.own_edit(|host| host.apply(edits, selection, HistoryMode::New))?;
         self.composing = false;
+        let place = edits.iter().any(takes_text).then(|| self.place());
         let Err(error) = self.write_own(&commit, mode) else {
+            if let Some(place) = place {
+                self.marked.note(self.doc.loro(), place);
+            }
             return Ok(commit);
         };
         // The source takes the edit back. The shared document took nothing of a change that it
@@ -637,12 +670,13 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     }
 }
 
-/// The history of this copy's own steps in `doc`.
-fn history_of(doc: &CollabDoc) -> UndoManager {
+/// The history of this copy's own steps in `doc`, with what the comments marked before them.
+fn history_of(doc: &CollabDoc) -> (UndoManager, MarkedHistory) {
     let mut undo = UndoManager::new(doc.loro());
     undo.set_merge_interval(0);
     undo.add_exclude_origin_prefix(FORM_ORIGIN);
-    undo
+    let marked = MarkedHistory::of(&mut undo);
+    (undo, marked)
 }
 
 /// The edit `edit` of a commenter: a split of a paragraph gives the new paragraph no other style
@@ -655,6 +689,14 @@ fn plain_split(edit: &Edit) -> Edit {
         },
         edit => edit.clone(),
     }
+}
+
+/// Whether `edit` can take text away: each edit but one that puts text at a caret.
+fn takes_text(edit: &Edit) -> bool {
+    let Edit::ReplaceText { range, .. } = edit else {
+        return true;
+    };
+    (range.start.paragraph, range.start.offset) != (range.end.paragraph, range.end.offset)
 }
 
 /// The commits `commits`, one after the other, as one.

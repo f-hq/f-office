@@ -13,6 +13,8 @@ pub mod message;
 #[cfg(target_family = "wasm")]
 pub mod web;
 #[cfg(target_family = "wasm")]
+mod web_photos;
+#[cfg(target_family = "wasm")]
 pub mod web_presence;
 #[cfg(target_family = "wasm")]
 pub mod web_roster;
@@ -27,8 +29,8 @@ use std::time::Duration;
 use f_office_docx::transaction::VersionId;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task,
-    Window, WindowHandle, canvas, div,
+    ParentElement as _, Pixels, Point, Render, RenderImage, SharedString, Styled as _,
+    Subscription, Task, Window, WindowHandle, canvas, div,
 };
 
 use crate::chrome::command::{Indents, Margins, Rgb, Twips, first_line_twips};
@@ -50,8 +52,9 @@ use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
 use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency;
+use crate::photos::PhotoBook;
 use crate::presence::LocalPresence;
-use crate::roster::{Collaborator, Roster};
+use crate::roster::{Collaborator, Roster, account_of};
 use crate::view::EditorView;
 use crate::viewport::Viewport;
 
@@ -415,6 +418,21 @@ pub trait AppHost: DocHost + 'static {
         let _ = user_ids;
     }
 
+    /// Loads the photo at the address `url` for an avatar, and gives no other site a credential of the
+    /// person's: none when the host loads none, refuses the address or fails, and the avatar keeps its
+    /// initial. The editor asks for each address once for one document.
+    fn load_photo(
+        &mut self,
+        url: &str,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Task<Option<Arc<RenderImage>>>
+    where
+        Self: Sized,
+    {
+        let _ = (url, cx);
+        Task::ready(None)
+    }
+
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
     fn chrome_changed(&mut self, compact: bool) {
@@ -588,6 +606,8 @@ pub struct HostedView<H: AppHost> {
     presence_send: Option<Task<()>>,
     /// The accounts of the open document that the host was asked to name.
     asked_people: BTreeSet<String>,
+    /// The photos of the accounts that the review's cards show.
+    photos: PhotoBook,
     /// How many times another file took the place of the open one.
     file: u64,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
@@ -671,6 +691,7 @@ impl<H: AppHost> HostedView<H> {
                 this.host.zoom_changed(zoom);
             }
             this.ask_collaborators(cx);
+            this.ask_photos(cx);
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
@@ -738,6 +759,7 @@ impl<H: AppHost> HostedView<H> {
             presence_sent_at: f64::NEG_INFINITY,
             presence_send: None,
             asked_people: BTreeSet::new(),
+            photos: PhotoBook::default(),
             file: 0,
             _subscriptions: [events, edits],
         }
@@ -781,6 +803,7 @@ impl<H: AppHost> HostedView<H> {
         self.asked_people.clear();
         if replacement == Replacement::AnotherFile {
             self.file += 1;
+            self.photos = PhotoBook::default();
             // Another file has other people, whom the person may not see here.
             self.set_collaborators(Vec::new(), cx);
         }
@@ -829,6 +852,7 @@ impl<H: AppHost> HostedView<H> {
             self.fonts_need_scan = false;
         }
         self.ask_collaborators(cx);
+        self.ask_photos(cx);
         cx.notify();
     }
 
@@ -850,6 +874,48 @@ impl<H: AppHost> HostedView<H> {
         if !needed.is_empty() {
             self.host.collaborators_needed(&needed);
             self.asked_people.extend(needed);
+        }
+    }
+
+    /// Asks the host for the photos of the people whose cards the review shows and whose address
+    /// the page or the room gave, and shows each when it comes.
+    fn ask_photos(&mut self, cx: &mut Context<Self>) {
+        let view = self.view.read(cx);
+        if !view.doc().in_room() {
+            return;
+        }
+        let items = view.review_items();
+        let own = items.signed.own.as_ref().and_then(account_of);
+        let imported = (items.file_authors.iter())
+            .filter_map(|name| Some(view.roster().imported(name)?.user_id.as_str()));
+        let wanted = items
+            .signed
+            .accounts()
+            .into_iter()
+            .chain(own)
+            .chain(imported)
+            .filter_map(|account| {
+                let named = view.roster().person(account);
+                let present = view.presences().last_of(account);
+                let url = named
+                    .and_then(|person| person.avatar_url.as_ref())
+                    .or_else(|| present?.avatar_url.as_ref())?;
+                Some((account.to_owned(), url.clone()))
+            })
+            .collect();
+        for url in self.photos.want(wanted) {
+            let photo = self.host.load_photo(&url, cx);
+            cx.spawn(async move |this, cx| {
+                let Some(photo) = photo.await else {
+                    return;
+                };
+                // The view is gone only with its window.
+                let _ = this.update(cx, |this, cx| {
+                    this.photos.take(&url, photo);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
     }
 
@@ -887,8 +953,8 @@ impl<H: AppHost> HostedView<H> {
         }
     }
 
-    /// Carries out an action of the avatar stack on the view: a jump to a person, or the start
-    /// or the end of follow mode.
+    /// Carries out an action of the chrome on the presences: a jump to a person, the start or the
+    /// end of follow mode, or the start or the end of a reply that the person writes.
     pub fn run_presence_action(&mut self, action: &PresenceAction, cx: &mut Context<Self>) {
         self.view.update(cx, |view, cx| match action {
             PresenceAction::Jump(actor_id) => {
@@ -896,6 +962,9 @@ impl<H: AppHost> HostedView<H> {
             }
             PresenceAction::Follow(actor_id) => {
                 view.set_following(actor_id.as_deref(), cx);
+            }
+            PresenceAction::Reply(comment) => {
+                view.set_replying(comment.as_ref().map(ToString::to_string), cx);
             }
         });
     }
@@ -1348,6 +1417,9 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             review: view.review_items(),
             author_signed_in: self.host.author_signed_in(cx),
             roster: Rc::clone(view.roster()),
+            photos: Rc::clone(self.photos.shown()),
+            replying: view.replying_people(),
+            own_edits: view.own_edits(),
             file: self.file,
             format,
         }

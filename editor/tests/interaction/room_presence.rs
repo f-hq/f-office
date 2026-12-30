@@ -109,6 +109,7 @@ fn caret_at(
         }),
         view_top: None,
         view_top_cursor: None,
+        replying_comment_id: None,
         inactive_ms: 0.0,
     }
 }
@@ -451,6 +452,7 @@ fn the_card_of_the_account_that_the_room_checked_has_the_mark(cx: &mut TestAppCo
             avatar_url: None,
             email: Some("bo@example.com".to_owned()),
             is_agent: false,
+            imported_authors: Vec::new(),
         };
         hosted.set_collaborators(vec![person], cx);
     });

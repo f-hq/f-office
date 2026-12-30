@@ -48,6 +48,7 @@ mod input;
 pub mod latency;
 pub mod overlays;
 pub mod perf;
+pub mod photos;
 pub mod pictures;
 pub mod presence;
 pub mod raster_worker;

@@ -14,6 +14,7 @@ mod doc;
 mod engine;
 mod error;
 mod host;
+mod marked;
 mod stamp;
 mod store;
 mod table;

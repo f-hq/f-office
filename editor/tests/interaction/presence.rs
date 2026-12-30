@@ -39,6 +39,7 @@ fn presence(session_id: &str, actor_id: &str, caret: usize) -> Presence {
         selection: Some(SharedSelection::caret(caret)),
         view_top: None,
         view_top_cursor: None,
+        replying_comment_id: None,
         inactive_ms: 0.0,
     }
 }

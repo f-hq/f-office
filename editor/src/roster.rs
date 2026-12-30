@@ -20,6 +20,9 @@ pub struct Collaborator {
     pub email: Option<String>,
     /// Whether it is an agent's account.
     pub is_agent: bool,
+    /// The names of the file's authors who are this person, as the page matched them. Anybody can
+    /// write a name into a file, so a match gives a card the person's photo and no other mark.
+    pub imported_authors: Vec<String>,
 }
 
 /// The accounts that the editor can name (**Collaborator roster**).
@@ -42,6 +45,15 @@ impl Roster {
     #[must_use]
     pub fn person(&self, user_id: &str) -> Option<&Collaborator> {
         self.0.get(user_id)
+    }
+
+    /// The account of the file's author `name`: none for a name that the page matched with no
+    /// account or with several.
+    #[must_use]
+    pub fn imported(&self, name: &str) -> Option<&Collaborator> {
+        let is = |person: &&Collaborator| person.imported_authors.iter().any(|known| known == name);
+        let mut people = self.0.values().filter(is);
+        people.next().filter(|_| people.next().is_none())
     }
 }
 
@@ -83,6 +95,26 @@ pub fn account_of(attribution: &Attribution) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_author_of_the_file_is_the_one_account_that_the_page_matched() {
+        let person = |id: &str, names: &[&str]| Collaborator {
+            user_id: id.to_owned(),
+            display_name: id.to_owned(),
+            avatar_url: None,
+            email: None,
+            is_agent: false,
+            imported_authors: names.iter().map(|&name| name.to_owned()).collect(),
+        };
+        let roster = Roster::of(vec![
+            person("ada", &["A. Lovelace", "Author"]),
+            person("bo", &["Author"]),
+        ]);
+        let account = |name| roster.imported(name).map(|person| person.user_id.as_str());
+        assert_eq!(account("A. Lovelace"), Some("ada"));
+        assert_eq!(account("Author"), None, "two people");
+        assert_eq!(account("ada"), None);
+    }
 
     #[test]
     fn only_verified_attributions_name_an_account() {

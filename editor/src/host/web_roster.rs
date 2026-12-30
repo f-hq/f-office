@@ -3,7 +3,7 @@
 //! a list of plain objects ([`collaborators_of`]).
 //!
 //! Each account is an object with `userId`, `displayName` and `isAgent`, and it may hold
-//! `avatarUrl` and `email`.
+//! `avatarUrl`, `email` and `importedAuthors`, the names of the file's authors who are the person.
 
 use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast as _, JsValue};
@@ -42,7 +42,19 @@ fn collaborator_of(item: &JsValue) -> Result<Collaborator, String> {
         is_agent: field(item, "isAgent")
             .as_bool()
             .ok_or("isAgent is not true or false")?,
+        imported_authors: names_of(&field(item, "importedAuthors"))?,
     })
+}
+
+/// The names of the page's list `value`, none for a missing list.
+fn names_of(value: &JsValue) -> Result<Vec<String>, String> {
+    if value.is_null() || value.is_undefined() {
+        return Ok(Vec::new());
+    }
+    value
+        .dyn_ref::<Array>()
+        .and_then(|names| names.iter().map(|name| name.as_string()).collect())
+        .ok_or_else(|| "importedAuthors is not a list of texts".to_owned())
 }
 
 /// The object of `onCollaboratorsNeeded`: `{ userIds }`.

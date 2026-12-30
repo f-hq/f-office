@@ -5,8 +5,9 @@
 //! Each presence is an object with `sessionId`, `actorId`, `displayName`, `colorRgb` (the
 //! person's color as the number `0xRRGGBB`, which the room gives at the join), `role` (`owner`,
 //! `editor`, `commenter` or `viewer`) and `inactiveMs` (the milliseconds since the session's last
-//! action), and it may hold `email`, `avatarUrl`, `isAgent`, `selection`, `viewTop` and
-//! `viewTopCursor`. A selection is `{ anchor, focus, focusLineEnd, anchorCursor, focusCursor }`.
+//! action), and it may hold `email`, `avatarUrl`, `isAgent`, `selection`, `viewTop`,
+//! `viewTopCursor` and `replyingCommentId`, the ID of the comment to which the person writes a
+//! reply now, which the other editor gave; a missing one or `null` is none. A selection is `{ anchor, focus, focusLineEnd, anchorCursor, focusCursor }`.
 //! Its `anchor` and `focus` and the `viewTop` are byte offsets of the body's flat text, which
 //! another editor of the same version gave in its own presence and which the page passes on
 //! unchanged. `focusLineEnd`, which may be left out for false, says that at a wrap the caret is at
@@ -22,7 +23,9 @@ use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast as _, JsValue};
 
 use super::web::{field, set};
-use crate::presence::{ActorKind, LocalPresence, Presence, Role, SharedPosition, SharedSelection};
+use crate::presence::{
+    ActorKind, LocalPresence, Presence, Role, SharedPosition, SharedSelection, comment_id_of,
+};
 
 /// The largest whole number that a JavaScript number holds exactly, 2^53 - 1.
 const LARGEST_EXACT_NUMBER: f64 = 9_007_199_254_740_991.0;
@@ -82,8 +85,21 @@ fn presence_of(item: &JsValue) -> Result<Presence, String> {
         selection: selection_of(&field(item, "selection"))?,
         view_top,
         view_top_cursor: view_top.and(cursor_of(&field(item, "viewTopCursor"), "viewTopCursor")?),
+        replying_comment_id: optional_text(item, "replyingCommentId")?.and_then(comment_id_of),
         inactive_ms,
     })
+}
+
+/// The text field `name` of `object`, or none for `null` or a missing field.
+fn optional_text(object: &JsValue, name: &str) -> Result<Option<String>, String> {
+    let value = field(object, name);
+    if value.is_null() || value.is_undefined() {
+        return Ok(None);
+    }
+    value
+        .as_string()
+        .map(Some)
+        .ok_or_else(|| format!("{name} is not a text"))
 }
 
 /// The selection `{ anchor, focus, focusLineEnd, anchorCursor, focusCursor }`, or none for
@@ -198,6 +214,9 @@ pub fn local_presence_object(presence: &LocalPresence) -> Object {
         "viewTopCursor",
         &cursor_value(presence.view_top_cursor.as_ref()),
     );
+    if let Some(comment) = &presence.replying_comment_id {
+        set(&object, "replyingCommentId", &JsValue::from_str(comment));
+    }
     object
 }
 

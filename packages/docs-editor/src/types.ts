@@ -206,6 +206,9 @@ export interface DocsEditorPresence {
   readonly viewTop?: number | null;
   /** The shared position of `viewTop`, as of the selection's ends. */
   readonly viewTopCursor?: string | null;
+  /** The ID of the comment to which the person writes a reply now, as another editor's
+   * `onPresenceChange` gave it; null for none. */
+  readonly replyingCommentId?: string | null;
   /** The milliseconds since the session's last action; after 10 minutes the person is idle. */
   readonly inactiveMs: number;
 }
@@ -218,6 +221,9 @@ export interface DocsEditorLocalPresence {
   readonly viewTop: number | null;
   /** The shared position of `viewTop` in a live room that keeps a shared document. */
   readonly viewTopCursor?: string;
+  /** The ID of the comment to which the reader writes a reply now, which names the same comment
+   * in every editor of the live room; missing for none. The document never holds it. */
+  readonly replyingCommentId?: string;
 }
 
 /** An account of the live room, as the page names it now. */
@@ -233,6 +239,9 @@ export interface DocsEditorCollaborator {
   readonly email?: string;
   /** Whether it is an agent's account. */
   readonly isAgent: boolean;
+  /** The names of the Word file's authors who are this person. Their cards show the person's photo
+   * and still say "Imported from Word", because anybody can write a name into a file. */
+  readonly importedAuthors?: readonly string[];
 }
 
 /** The callbacks of the editor, each of which the page may leave out. */

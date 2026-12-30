@@ -33,6 +33,7 @@ pub mod ipc;
 pub mod keychain;
 pub mod live_room;
 pub mod local_socket;
+mod photos;
 pub mod platform;
 pub mod print;
 pub mod redline;
@@ -51,8 +52,9 @@ use std::time::Duration;
 use f_office_docx::transaction::VersionId;
 use f_office_fonts::FontDb;
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, Global, PromptLevel, SharedString, Subscription, Task,
-    TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowHandle, WindowOptions,
+    AnyWindowHandle, App, Context, Entity, Global, PromptLevel, RenderImage, SharedString,
+    Subscription, Task, TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowHandle,
+    WindowOptions,
 };
 
 pub use crate::chrome::command_table::Quit;
@@ -2662,6 +2664,16 @@ impl AppHost for DesktopHost {
 
     fn hears_fonts_needed(&self) -> bool {
         false
+    }
+
+    fn load_photo(
+        &mut self,
+        url: &str,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Task<Option<Arc<RenderImage>>> {
+        let url = url.to_owned();
+        cx.background_executor()
+            .spawn(async move { photos::load(&url) })
     }
 
     /// A Drive window shares the reader's selection and view in its file's live room.

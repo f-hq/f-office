@@ -37,6 +37,18 @@ pub struct LocalPresence {
     /// The shared position of that place; none outside a live room that keeps a shared
     /// document.
     pub view_top_cursor: Option<SharedPosition>,
+    /// The comment to which the reader writes a reply now, by the ID that every copy of the
+    /// document knows it by. The document never holds it.
+    pub replying_comment_id: Option<String>,
+}
+
+/// A person of the live room who writes a reply now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyingPerson {
+    /// The ID in this document of the comment that they answer.
+    pub comment: String,
+    /// The person's name.
+    pub name: String,
 }
 
 /// The other people's carets, selections and flags of one frame.
@@ -125,7 +137,49 @@ impl EditorView {
             }),
             view_top: top.map(|(position, _)| self.flat_offset(position)),
             view_top_cursor: top.and_then(|(position, _)| shared(position)),
+            replying_comment_id: self
+                .replying
+                .as_deref()
+                .and_then(|comment| self.doc.shared_comment_id(comment)),
         }
+    }
+
+    /// Notes that the reader writes a reply to the comment `comment` of the document, or none,
+    /// which the other people see while they do.
+    pub fn set_replying(&mut self, comment: Option<String>, cx: &mut Context<Self>) {
+        if self.replying != comment {
+            self.replying = comment;
+            cx.notify();
+        }
+    }
+
+    /// The other people who write a reply now, each with the ID in this document of the comment
+    /// that they answer.
+    #[must_use]
+    pub fn replying_people(&self) -> Vec<ReplyingPerson> {
+        let replying = self.presences.replying(latency::now_ms());
+        if replying.is_empty() {
+            return Vec::new();
+        }
+        let review = self.review_items();
+        let here: Vec<(String, &str)> = review
+            .threads
+            .iter()
+            .filter_map(|thread| {
+                let id = thread.comment.id.as_str();
+                Some((self.doc.shared_comment_id(id)?, id))
+            })
+            .collect();
+        replying
+            .into_iter()
+            .filter_map(|(shared, name)| {
+                let (_, id) = here.iter().find(|(known, _)| known == shared)?;
+                Some(ReplyingPerson {
+                    comment: (*id).to_owned(),
+                    name: name.to_owned(),
+                })
+            })
+            .collect()
     }
 
     /// Jumps to the person `actor_id`, at once and with no motion: the caret of an editor or a

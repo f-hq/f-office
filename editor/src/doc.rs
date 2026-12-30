@@ -614,6 +614,17 @@ impl DocSession {
         }
     }
 
+    /// The ID by which the other people's editors know the comment or the reply `comment`: that of
+    /// the live room's shared document, because each copy numbers a new comment on its own, and
+    /// for a document in no room its ID in the file. None for one that the room does not hold.
+    #[must_use]
+    pub fn shared_comment_id(&self, comment: &str) -> Option<String> {
+        match self.session.host().room() {
+            Some(room) => room.shared_comment_id(comment),
+            None => Some(comment.to_owned()),
+        }
+    }
+
     /// The place of the pages' text that shows `position` of the document's source, in the
     /// story text of the body of the last layout; none for a position of a paragraph that the
     /// text does not show.

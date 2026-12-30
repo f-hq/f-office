@@ -17,6 +17,7 @@ mod sheet;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use documents::{built, typed};
 use f_office::transaction::{Edit, HistoryMode, SourceDocument};
@@ -34,12 +35,14 @@ use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
     AppHost, HostedView, Replacement, font_families, hosted_view, open_document,
 };
+use f_office_editor::photos::{PHOTO_SIDE, photo_of};
+use f_office_editor::presence::{ActorKind, Presence, Role};
 use f_office_editor::roster::Collaborator;
 use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString,
-    Window, WindowHandle, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Keystroke,
+    RenderImage, SharedString, Task, Window, WindowHandle, px, size,
 };
 use headless::{app, capture, click};
 use image::RgbaImage;
@@ -117,6 +120,8 @@ struct SheetHost {
     chrome: ChromeConfig,
     /// The accounts that the editor asked to name.
     asked: Vec<String>,
+    /// The addresses of the photos that the editor asked for.
+    photos: Vec<String>,
 }
 
 impl DocHost for SheetHost {
@@ -162,6 +167,19 @@ impl AppHost for SheetHost {
 
     fn collaborators_needed(&mut self, user_ids: &[String]) {
         self.asked.extend_from_slice(user_ids);
+    }
+
+    /// The photo of the colleague; the address of the person's gives none.
+    fn load_photo(
+        &mut self,
+        url: &str,
+        _: &mut Context<HostedView<Self>>,
+    ) -> Task<Option<Arc<RenderImage>>> {
+        self.photos.push(url.to_owned());
+        let photo = (url == COLLEAGUE_PHOTO)
+            .then(portrait)
+            .and_then(|pixels| photo_of(PHOTO_SIDE, pixels));
+        Task::ready(photo)
     }
 }
 
@@ -477,6 +495,123 @@ fn states() -> Vec<AppState> {
             act: review_of_a_guest,
         },
         AppState {
+            name: "review-photos",
+            shows: "Photos on the cards: the colleague's, and the initial of one that did not load",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                review_of_a_guest(cx, app);
+                settle(cx, app.handle);
+                let shown = state(cx, app);
+                assert_eq!(shown.photos.keys().collect::<Vec<_>>(), [COLLEAGUE.0]);
+                let asked = cx.read_entity(&app.hosted, |hosted, _| hosted.host().photos.clone());
+                assert_eq!(asked.len(), 2, "each address once: {asked:?}");
+                "the matched author of the file has the photo and stays Imported from Word"
+                    .to_owned()
+            },
+        },
+        AppState {
+            name: "review-replying",
+            shows: "Dark: a colleague writes a reply to the comment, and one to the suggestion",
+            width: 1280.0,
+            theme: ThemeMode::Dark,
+            embedded: false,
+            act: |cx, app| {
+                review_of_a_guest(cx, app);
+                let comment = state(cx, app).review.threads[0].comment.id.clone();
+                colleague_replies(cx, app, &comment);
+                let replying = state(cx, app).replying;
+                assert_eq!(replying.len(), 1);
+                assert_eq!(replying[0].comment, comment);
+                "the comment's card names the colleague".to_owned()
+            },
+        },
+        AppState {
+            name: "review-undo-accept",
+            shows: "After Accept: the undo toast at the bottom left, above the word count",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                review_of_three(cx, app);
+                let change = state(cx, app).review.changes[0].shown;
+                run(cx, app, EditorCommand::AcceptChange(change));
+                assert_eq!(state(cx, app).review.changes.len(), 3);
+                "the change is in the text, and Undo stands beside the words".to_owned()
+            },
+        },
+        AppState {
+            name: "review-undo-resolve",
+            shows: "Dark: after the last comment is resolved, the undo toast in the corner",
+            width: 1280.0,
+            theme: ThemeMode::Dark,
+            embedded: false,
+            act: |cx, app| {
+                resolve_the_comment(cx, app);
+                "the panel closed, and Undo brings the comment back".to_owned()
+            },
+        },
+        AppState {
+            name: "review-undone",
+            shows: "After a click on the toast's Undo: the comment is open again, no toast",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                resolve_the_comment(cx, app);
+                run(cx, app, EditorCommand::Undo);
+                let shown = state(cx, app);
+                assert!(!shown.review.threads[0].resolved);
+                assert!(shown.review.shows_panel(shown.view.review_panel));
+                "the card is back beside its text".to_owned()
+            },
+        },
+        AppState {
+            name: "review-text-deleted",
+            shows: "The text of a comment deleted: a closed group below the suggestion's card",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                delete_the_comments_text(cx, app);
+                "one comment on deleted text waits at the end".to_owned()
+            },
+        },
+        AppState {
+            name: "review-text-deleted-open",
+            shows: "Only a comment on deleted text: the panel opened on it, with its line",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                delete_the_comments_text(cx, app);
+                run(cx, app, EditorCommand::AcceptAllChanges(None));
+                let shown = state(cx, app);
+                assert!(!shown.review.has_open());
+                assert!(!shown.review.shows_panel(shown.view.review_panel));
+                run(cx, app, EditorCommand::ToggleReviewPanel);
+                "the card says that its text was deleted, with Resolve".to_owned()
+            },
+        },
+        AppState {
+            name: "review-text-undeleted",
+            shows: "The deletion undone: the comment's card is beside its text again",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                delete_the_comments_text(cx, app);
+                run(cx, app, EditorCommand::Undo);
+                let review = state(cx, app).review;
+                assert!(!review.text_deleted(&review.threads[0]));
+                let caret = offset(5, "Read");
+                select(cx, app, caret, caret);
+                assert_highlighted(cx, app, PERSON, "goals of the next quarter");
+                "the highlight and the card are back".to_owned()
+            },
+        },
+        AppState {
             name: "review-simple-markup",
             shows: "Simple Markup: the final text with a bar beside each changed line",
             width: 1280.0,
@@ -569,6 +704,71 @@ const PERSON_ID: &str = "user-ada";
 /// The account of another person of the room, and their name in the app.
 const COLLEAGUE: (&str, &str) = ("user-kat", "Katherine Johnson");
 
+/// The address of the colleague's photo.
+const COLLEAGUE_PHOTO: &str = "https://example.com/kat.jpg";
+
+/// The RGBA pixels of the colleague's photo: a drawn head and shoulders before a blue wall.
+fn portrait() -> Vec<u8> {
+    let side = f64::from(PHOTO_SIDE);
+    let within = |x: f64, y: f64, (cx, cy, rx, ry): (f64, f64, f64, f64)| {
+        ((x / side - cx) / rx).powi(2) + ((y / side - cy) / ry).powi(2) < 1.0
+    };
+    let picture = RgbaImage::from_fn(PHOTO_SIDE, PHOTO_SIDE, |x, y| {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let color = if within(x, y, (0.5, 0.42, 0.17, 0.22)) {
+            [0xc6, 0x8a, 0x62]
+        } else if within(x, y, (0.5, 0.36, 0.24, 0.28)) {
+            [0x3b, 0x26, 0x1c]
+        } else if within(x, y, (0.5, 1.0, 0.42, 0.34)) {
+            [0xd8, 0x4b, 0x3c]
+        } else {
+            [0x8f, 0xc1, 0xe3]
+        };
+        let [red, green, blue] = color;
+        image::Rgba([red, green, blue, 255])
+    });
+    picture.into_raw()
+}
+
+/// Shows the presence of the colleague of the room, who writes a reply to the comment `comment`.
+fn colleague_replies(cx: &mut HeadlessAppContext, app: &OpenApp, comment: &str) {
+    cx.update_window(app.handle, |_, _, cx| {
+        app.view.update(cx, |view, cx| {
+            let presence = Presence {
+                session_id: "session-kat".to_owned(),
+                actor_id: COLLEAGUE.0.to_owned(),
+                display_name: COLLEAGUE.1.to_owned(),
+                email: None,
+                avatar_url: Some(COLLEAGUE_PHOTO.to_owned()),
+                on_behalf_of: None,
+                color_rgb: 0x0000_7a5a,
+                role: Role::Commenter,
+                kind: ActorKind::Person,
+                selection: None,
+                view_top: None,
+                view_top_cursor: None,
+                replying_comment_id: view.doc().shared_comment_id(comment),
+                inactive_ms: 0.0,
+            };
+            view.set_remote_presences(vec![presence], true, cx);
+        });
+    })
+    .expect("the window is open");
+    settle(cx, app.handle);
+}
+
+/// Deletes the text of the comment of [`comment`], with a suggestion beside it.
+fn delete_the_comments_text(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    suggest(cx, app);
+    comment(cx, app);
+    select_goals(cx, app);
+    run(cx, app, EditorCommand::DeleteBackward);
+    let shown = state(cx, app);
+    assert!(shown.review.text_deleted(&shown.review.threads[0]));
+    assert!(shown.review.shows_panel(shown.view.review_panel));
+    assert_eq!(highlight(cx, app, PERSON), None, "no highlight");
+}
+
 /// Another copy of the live room of `state`, that of `name` with the attribution `who`.
 fn room_copy(state: &[u8], (name, who): (&str, Attribution)) -> CollabHost<SourceDocument> {
     let shared = CollabDoc::load(state).expect("the room's document reads");
@@ -652,12 +852,18 @@ fn open_room(
 
 /// Names the accounts of the room, as the page answers the editor.
 fn name_accounts(cx: &mut HeadlessAppContext, app: &OpenApp) {
-    let people = [(PERSON_ID, PERSON), COLLEAGUE].map(|(id, name)| Collaborator {
+    let missing = "https://example.com/missing.jpg";
+    let people = [
+        ((PERSON_ID, PERSON), missing, Vec::new()),
+        (COLLEAGUE, COLLEAGUE_PHOTO, vec![WRITER.to_owned()]),
+    ];
+    let people = people.map(|((id, name), photo, imported_authors)| Collaborator {
         user_id: id.to_owned(),
         display_name: name.to_owned(),
-        avatar_url: None,
+        avatar_url: Some(photo.to_owned()),
         email: None,
         is_agent: false,
+        imported_authors,
     });
     cx.update_window(app.handle, |_, _, cx| {
         app.hosted.update(cx, |hosted, cx| {
@@ -939,6 +1145,7 @@ fn open_app(
             let host = SheetHost {
                 chrome,
                 asked: Vec::new(),
+                photos: Vec::new(),
             };
             let hosted = hosted_view(doc, viewport, host, families, window, cx);
             *kept.borrow_mut() = Some(hosted.clone());

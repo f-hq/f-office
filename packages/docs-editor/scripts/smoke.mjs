@@ -498,7 +498,7 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     const [name, fields] = fake.calls.at(-1);
     assert.equal(name, "set_host_state");
     assert.equal(typeof fields.onPresenceChange, "function");
-    fields.onPresenceChange({ selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 });
+    fields.onPresenceChange({ selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1, replyingCommentId: "3@7" });
     fields.onPresenceChange({ selection: { anchor: -1, focus: 5 }, viewTop: null });
     fields.onPresenceChange({
       selection: { anchor: 2, focus: 5, anchorCursor: "AAEC", focusCursor: "not base64!" },
@@ -512,7 +512,7 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     });
     fields.onPresenceChange("nothing");
     assert.deepEqual(presences, [
-      { selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1 },
+      { selection: { anchor: 2, focus: 5, focusLineEnd: true }, viewTop: 1, replyingCommentId: "3@7" },
       { selection: null, viewTop: null },
       {
         selection: { anchor: 2, focus: 5, focusLineEnd: false, anchorCursor: "AAEC" },
@@ -549,6 +549,7 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
       selection: { anchor: 1, focus: 4, anchorCursor: "AAEC", focusCursor: null },
       viewTop: 0,
       viewTopCursor: "Bwg=",
+      replyingCommentId: "3@7",
     };
     await editor.setRemotePresences([placed]);
     assert.deepEqual(fake.calls.at(-1), [
@@ -575,7 +576,7 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     fake.state.host.onCollaboratorsNeeded("nothing");
     assert.deepEqual(needed, [{ userIds: ["u2", "u3"] }]);
     const person = { userId: "u2", displayName: "Person B", isAgent: false };
-    const photo = { ...person, userId: "u3", avatarUrl: "https://example.com/b.png", email: "b@example.com" };
+    const photo = { ...person, userId: "u3", avatarUrl: "https://example.com/b.png", email: "b@example.com", importedAuthors: ["B. Author"] };
     await editor.setCollaborators([{ ...person, unknown: true }, photo]);
     assert.deepEqual(fake.calls.at(-1), ["set_collaborators", [person, photo]]);
     editor.setHostState({ userId: null });
