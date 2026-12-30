@@ -474,9 +474,12 @@ impl Layout<'_> {
         if st.parts.take(&glyph, in_rtl, st.run.as_mut()) {
             return;
         }
-        let waits = st.edge_steps.waits(ctx.to_next, index >= ctx.spanned);
+        let ends = (
+            &glyph,
+            in_rtl,
+            st.edge_steps.waits(ctx.to_next, index >= ctx.spanned),
+        );
         let marks_of = (&mut st.edge_steps, &mut st.line_marks, &mut st.ended_before);
-        let ends = (&glyph, in_rtl, waits);
         if self.end_run(&mut st.run, ends, ctx.origin, marks_of) {
             st.drawn = None;
         }
