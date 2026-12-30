@@ -135,32 +135,31 @@ impl Device {
     /// length, and the longer dot otherwise.
     fn top_dot_sum(self, [before, height, after]: [Length; 3]) -> Length {
         let sum = before + height + after;
-        if self.quirks.top_halves != crate::quirks::TopHalves::FixedPoint
-            || !self.half_dot_side(sum).is_eq()
-        {
-            return self.top_dot(sum);
-        }
+        let entered_below = if self.half_dot_side(sum).is_eq() {
+            self.sum_entered_below([before, height, after])
+        } else {
+            None
+        };
+        self.top_dot_entered(sum, entered_below)
+    }
+
+    /// Whether the sum of `lengths`, each rounded individually via [`Self::twip_parts`], lies
+    /// below the exact sum. `None` if any length is not whole twips or the device uses half-EMUs.
+    fn sum_entered_below(self, lengths: [Length; 3]) -> Option<bool> {
         let mut parts_sum: i128 = 0;
         let mut twips_sum: i128 = 0;
-        for length in [before, height, after] {
+        for length in lengths {
             if length.units() % Length::UNITS_PER_TWIP != 0 {
-                return self.top_dot(sum);
+                return None;
             }
             let twips = length.units() / Length::UNITS_PER_TWIP;
-            let Some(parts) = self.twip_parts(twips) else {
-                return self.top_dot(sum);
-            };
+            let parts = self.twip_parts(twips)?;
             parts_sum += i128::from(parts);
             twips_sum += i128::from(twips);
         }
         let per_twip = i128::from(f_office_units::scale::TWIPS_PER_POINT);
         let per_point = i128::from(crate::params::HEIGHT_PARTS_PER_POINT);
-        // quirk: TopHalves::FixedPoint (src/quirks.rs)
-        if parts_sum * per_twip < twips_sum * per_point {
-            self.snap_half_down(sum)
-        } else {
-            self.snap(sum)
-        }
+        Some(parts_sum * per_twip < twips_sum * per_point)
     }
 
     /// The rest of the part `below` the baseline of an exact line of `height` whole twips

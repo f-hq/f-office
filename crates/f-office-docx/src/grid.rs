@@ -1142,9 +1142,20 @@ impl Device {
     /// heights, lies on half a dot only in F-Office's half-EMUs and keeps the half up.
     #[must_use]
     pub fn top_dot(self, top: Length) -> Length {
+        self.top_dot_entered(top, None)
+    }
+
+    /// As [`Self::top_dot`], except that when `entered_below` is `Some(below)` under
+    /// `TopHalves::FixedPoint`, a half-dot tie takes the shorter dot if `below` is true and the
+    /// longer dot otherwise (used when the entered length is summed from separate parts).
+    pub(super) fn top_dot_entered(self, top: Length, entered_below: Option<bool>) -> Length {
         match self.quirks.top_halves {
             // quirk: TopHalves::FixedPoint (src/quirks.rs)
-            crate::quirks::TopHalves::FixedPoint => self.fixed_point_or(top, Self::snap),
+            crate::quirks::TopHalves::FixedPoint => match entered_below {
+                Some(true) => self.snap_half_down(top),
+                Some(false) => self.snap(top),
+                None => self.fixed_point_or(top, Self::snap),
+            },
             crate::quirks::TopHalves::AwayFromTop => self.snap(top),
         }
     }
