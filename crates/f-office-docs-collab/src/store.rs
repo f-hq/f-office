@@ -6,6 +6,7 @@
 //! for each child of its properties, by the child's qualified name. A table cell's story is a
 //! text and a map of paragraphs of the same form in the cell's map.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use loro::cursor::PosType;
@@ -21,6 +22,7 @@ use crate::content::{
 };
 use crate::diff::{Change, HEAVY, LIGHT, aligned, diff, differing_stretches};
 use crate::stamp::{DELETED, INSERTED, MARK_INSERTED, Pen, shown_value};
+use crate::table::CELLS;
 
 /// The root text of the body.
 pub(crate) const BODY: &str = "body";
@@ -234,7 +236,8 @@ impl Story {
                     let held = || {
                         let value = attributes.get(key)?;
                         let is_fresh = fresh.iter().any(|range| range.contains(&index));
-                        if is_fresh && pen.is_namesake(key, value) {
+                        let is_marked = target.as_ref().is_some_and(Option::is_some);
+                        if is_marked && is_fresh && pen.is_namesake(key, value) {
                             return None;
                         }
                         shown_value(key, value)
@@ -341,6 +344,36 @@ impl Story {
         let map = self.paragraphs.ensure_mergeable_map(id)?;
         write_values(&map, wanted, pen)
     }
+}
+
+/// The stories of `doc`: its body and its tables' cells.
+pub(crate) fn stories(doc: &LoroDoc) -> Vec<Story> {
+    let mut found = vec![Story::body(doc)];
+    doc.get_map(TABLES).for_each(|_, table| {
+        if let ValueOrContainer::Container(Container::Map(table)) = table
+            && let Some(cells) = map_at(&table, CELLS)
+        {
+            cells.for_each(|_, cell| {
+                if let ValueOrContainer::Container(Container::Map(cell)) = cell {
+                    found.extend(Story::in_map(&cell));
+                }
+            });
+        }
+    });
+    found
+}
+
+/// The IDs of the paragraph marks of `text`.
+pub(crate) fn paragraph_ids(text: &LoroText) -> HashSet<String> {
+    text.to_delta()
+        .into_iter()
+        .filter_map(|item| match item {
+            TextDelta::Insert { insert, attributes } if insert.contains(PARAGRAPH_MARK) => {
+                string_of(attributes?.get(PARAGRAPH_ID))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The marks that the characters of `new` are to hold, in their order: the marks of each

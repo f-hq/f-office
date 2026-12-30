@@ -568,6 +568,12 @@ fn random_sessions_end_with_one_document_on_every_copy() {
     assert_eq!(failed, [0; 0], "the seeds of the sessions that failed");
 }
 
+/// Text typed within a deletion of another person of the same name took the deletion's mark.
+#[test]
+fn the_session_of_the_seed_418_ends_with_one_document() {
+    run(418);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 24,

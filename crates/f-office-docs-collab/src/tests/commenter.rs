@@ -3,6 +3,7 @@
 //! suggestions and the comments of others does not, and the editor of a commenter refuses what
 //! the room would refuse.
 
+use f_office::transaction::TrackedChangeKind;
 use f_office_docs::editor::EditRefusal;
 use loro::{ContainerTrait as _, LoroDoc, LoroValue};
 use proptest::prelude::*;
@@ -11,7 +12,9 @@ use super::random::{Seeded, random_edit, review_edit};
 use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
 use crate::content::{MARK_KEY, PARAGRAPH_ID};
-use crate::stamp::{INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, revision_value};
+use crate::stamp::{
+    INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, each_revision, revision_of, revision_value,
+};
 use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, TABLES, configure};
 
 /// A room of the editor Ada (0) and the commenter Bo (1), with the room's own copy.
@@ -85,6 +88,47 @@ impl Shared {
         attempt(&mut other, &edit).unwrap();
         let update = other.take_update().unwrap().unwrap();
         assert_eq!(self.verdict(&update), Some(false), "{edit:?}");
+    }
+
+    /// What the room says of the update of an agent, a commenter with Ada's name, that edits a
+    /// file of the room's document by `edit` in Suggesting mode, and to whom the document then
+    /// says that its suggestions belong, each once.
+    fn merged(
+        &mut self,
+        edit: impl FnOnce(&mut SourceDocument),
+    ) -> (Option<bool>, Vec<Attribution>) {
+        let version = self.server.export_version();
+        let docx = self.server.export_docx().unwrap();
+        let mut source = open_source(&docx).unwrap();
+        source.set_revision_author(Some("Ada".to_owned()));
+        source.set_revision_date(Some(DATE.to_owned()));
+        source.set_own_tracking(true);
+        edit(&mut source);
+        let docx = source.write_package(&docx, &Limits::default()).unwrap();
+        let mut merging = CollabDoc::load(&self.server.export_snapshot().unwrap()).unwrap();
+        let batch = merging.merge_agent_docx(&version, &docx, &agent()).unwrap();
+        self.commenter = agent();
+        let verdict = self.verdict(&batch.change.update);
+        self.server.apply_update(&batch.change.update).unwrap();
+        let client = join(&self.server.export_snapshot().unwrap(), 9);
+        assert_eq!(
+            dump(client.source()),
+            dump(&open_source(&docx).unwrap()),
+            "the copies show the agent's file"
+        );
+        let changes = client.source().tracked_changes();
+        let mut found: Vec<Attribution> = client
+            .change_attributions(&changes)
+            .into_iter()
+            .flatten()
+            .collect();
+        each_revision(self.server.loro(), &mut |_, value, _| {
+            let (stamp, _) = revision_of(value).unwrap();
+            found.push(stamp.attribution());
+        });
+        found.sort_by_key(|one| format!("{one:?}"));
+        found.dedup();
+        (verdict, found)
     }
 
     fn verdict(&mut self, update: &[u8]) -> Option<bool> {
@@ -910,6 +954,129 @@ fn without_bo(server: &CollabDoc) -> Option<String> {
     let mut out = String::new();
     dump_blocks(&source, &source.body_blocks(), 0, &mut out);
     Some(out)
+}
+
+#[test]
+fn text_typed_within_a_deletion_of_a_namesake_is_not_deleted() {
+    let mut shared = Shared::new(&["third one"]);
+    sign_in(shared.room.client(0), "Bo", Some(ADA));
+    let theirs = replacing(&shared.room.clients[0], (0, 4), "");
+    suggest(shared.room.client(0), theirs);
+    shared.send(0);
+    let within = replacing(&shared.room.clients[1], (2, 2), "ay");
+    shared.passes(within);
+    let kinds: Vec<_> = (shared.room.clients[1].source().tracked_changes().iter())
+        .map(|change| (change.kind, change.text.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (TrackedChangeKind::Deletion, "th".to_owned()),
+            (TrackedChangeKind::Insertion, "ay".to_owned()),
+            (TrackedChangeKind::Deletion, "ir".to_owned()),
+        ]
+    );
+    shared.room.check();
+}
+
+/// [`Shared::merged`] of the suggestion `edit` in the document "one two" with Ada's suggestions
+/// "abc" after "one" and to delete "two".
+fn of_a_namesake(edit: impl Fn(&SourceDocument) -> Edit) -> (Option<bool>, Vec<Attribution>) {
+    let mut shared = Shared::new(&["one two"]);
+    for (range, text) in [((4, 7), ""), ((3, 3), "abc")] {
+        let theirs = replacing(&shared.room.clients[0], range, text);
+        suggest(shared.room.client(0), theirs);
+    }
+    shared.send(0);
+    shared.merged(|source| {
+        let edit = edit(source);
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+    })
+}
+
+#[test]
+fn an_agent_suggests_beside_and_within_what_a_namesake_suggested() {
+    let place = |source: &SourceDocument, from, to| {
+        let first = source.paragraphs()[0];
+        if from == to {
+            return EditRange::caret(typing(source, first, from));
+        }
+        EditRange::new(
+            position_on(source, first, from, Affinity::After),
+            position_on(source, first, to, Affinity::Before),
+        )
+    };
+    // "one" + "abc" + " " + "two" deleted.
+    for (from, to, text) in [
+        (6, 6, "xyz"),
+        (6, 6, "b"),
+        (3, 3, "xyz"),
+        (3, 3, "abc"),
+        (4, 4, "xyz"),
+        (5, 5, "b"),
+        (7, 7, "xyz"),
+        (8, 8, "w"),
+        (10, 10, "o"),
+        (0, 1, ""),
+        (6, 7, ""),
+        (0, 1, "a"),
+    ] {
+        let (verdict, found) = of_a_namesake(|source| Edit::ReplaceText {
+            range: place(source, from, to),
+            text: text.to_owned(),
+        });
+        let case = format!("{text:?} from {from} to {to}");
+        assert_eq!(verdict, Some(true), "{case}");
+        assert!(found.contains(&agent()), "{case}: {found:?}");
+        assert!(found.contains(&Attribution::user(ADA)), "{case}: {found:?}");
+    }
+    let (verdict, _) = of_a_namesake(|source| Edit::SplitParagraph {
+        at: place(source, 1, 1).start,
+    });
+    assert_eq!(verdict, Some(true));
+}
+
+#[test]
+fn a_split_beside_that_of_a_namesake_is_the_agents_own() {
+    let mut shared = Shared::new(&["one two"]);
+    let at = range(&shared.room.clients[0], (0, 3), (0, 3)).start;
+    suggest(shared.room.client(0), Edit::SplitParagraph { at });
+    shared.send(0);
+    let (verdict, found) = shared.merged(|source| {
+        let at = typing(source, source.paragraphs()[0], 1);
+        source
+            .apply(&[Edit::SplitParagraph { at }], None, HistoryMode::New)
+            .unwrap();
+    });
+    assert_eq!(verdict, Some(true));
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
+#[test]
+fn a_suggestion_that_an_agent_moves_stays_its_authors() {
+    let mut shared = Shared::new(&["one", "two"]);
+    let theirs = replacing(&shared.room.clients[0], (3, 3), "abc");
+    suggest(shared.room.client(0), theirs);
+    shared.send(0);
+    let (_, found) = shared.merged(|source| {
+        source.set_own_tracking(false);
+        let [first, second] = [0, 1].map(|index| source.paragraphs()[index]);
+        let delete = Edit::ReplaceText {
+            range: EditRange::new(
+                position_on(source, first, 3, Affinity::After),
+                position_on(source, first, 6, Affinity::Before),
+            ),
+            text: String::new(),
+        };
+        let insert = Edit::ReplaceText {
+            range: EditRange::caret(typing(source, second, 3)),
+            text: "abc".to_owned(),
+        };
+        source.apply(&[delete], None, HistoryMode::New).unwrap();
+        source.set_own_tracking(true);
+        source.apply(&[insert], None, HistoryMode::New).unwrap();
+    });
+    assert_eq!(found, [Attribution::user(ADA)]);
 }
 
 /// Whether `edit` stays within paragraphs of `source` that have the same properties: a join of

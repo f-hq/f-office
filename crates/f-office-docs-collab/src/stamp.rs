@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CollabError;
 use crate::content::{MARK_KEY, PARAGRAPH_KEY};
-use crate::store::{BODY, BODY_PARAGRAPHS, TABLES};
+use crate::store::{BODY, BODY_PARAGRAPHS, TABLES, map_at, paragraph_ids, stories, string_of};
 
 /// The key of the mark of a character that a tracked change inserted.
 pub(crate) const INSERTED: &str = "ins";
@@ -255,6 +255,9 @@ pub(crate) fn shown_value(key: &str, value: &str) -> Option<String> {
         .then(|| revision_value(&stamp.unsigned(), xml))
 }
 
+/// The value of a tracked change that the shared document held, and the texts that it stood on.
+type HeldRevision = (String, BTreeSet<String>);
+
 /// What writes the engine's changes into the shared document (**Pen**): it gives the new
 /// paragraph marks, tables, rows, columns and comments their IDs, and signs the tracked changes
 /// and the comments that the copy makes.
@@ -263,9 +266,12 @@ pub(crate) struct Pen<'a> {
     next: &'a mut u64,
     author: Option<String>,
     attribution: Attribution,
-    /// The values of the tracked changes that the shared document held, by their shown values,
+    /// The values of the tracked changes that the shared document held, by their keys and their
+    /// shown values,
     /// each with the texts that it stood on: people of one name may share a shown value.
-    held: HashMap<String, Vec<(String, BTreeSet<String>)>>,
+    held: HashMap<(String, String), Vec<HeldRevision>>,
+    /// The shared document that it learned them from, as it is now.
+    doc: Option<LoroDoc>,
     /// Whether it signed a value.
     signed: bool,
 }
@@ -285,6 +291,7 @@ impl<'a> Pen<'a> {
             author,
             attribution,
             held: HashMap::new(),
+            doc: None,
             signed: false,
         }
     }
@@ -292,12 +299,13 @@ impl<'a> Pen<'a> {
     /// Learns the tracked changes that `doc` holds, so that content that goes to another place
     /// keeps who changed it.
     pub(crate) fn learn(&mut self, doc: &LoroDoc) {
+        self.doc = Some(doc.clone());
         let held = &mut self.held;
         each_revision(doc, &mut |key, value, texts| {
             let Some(shown) = shown_value(key, value) else {
                 return;
             };
-            let values = held.entry(shown).or_default();
+            let values = held.entry((key.to_owned(), shown)).or_default();
             match values.iter_mut().find(|(known, _)| known == value) {
                 Some((_, known)) => known.extend(texts),
                 None => values.push((value.to_owned(), texts)),
@@ -328,21 +336,43 @@ impl<'a> Pen<'a> {
     }
 
     /// Whether the value `value` of the mark `key`, which text of the copy's own took from the
-    /// text around it, names another account under the name of the copy's author, so that the
-    /// text needs a stamp of its own.
+    /// text around it, names another account, so that the text needs a stamp of its own: one
+    /// under the name of the copy's author, or any when the copy writes an agent's file, whose
+    /// author it does not know.
     pub(crate) fn is_namesake(&self, key: &str, value: &str) -> bool {
         matches!(key, INSERTED | DELETED)
             && revision_of(value).is_some_and(|(stamp, _)| {
                 stamp.attribution() != self.attribution
-                    && self.author == Some(stamp.unsigned().author_name)
+                    && (self.author.is_none() || self.author == Some(stamp.unsigned().author_name))
             })
+    }
+
+    /// Whether the document that the pen learned still holds the text `text` under the tracked
+    /// change `value` of `key`, so that the same change on other text is a new one, whose author
+    /// has the same name, and not that text at another place.
+    fn stands(&self, key: &str, value: &str, text: &str) -> bool {
+        self.doc.as_ref().is_some_and(|doc| {
+            stories(doc).iter().any(|story| match key {
+                INSERTED | DELETED => marked_texts(&story.text)
+                    .get(&(key.to_owned(), value.to_owned()))
+                    .is_some_and(|texts| holds(texts, text)),
+                // Several paragraphs may have a copy of another change of a property.
+                MARK_INSERTED | MARK_DELETED => paragraph_ids(&story.text).iter().any(|id| {
+                    map_at(&story.paragraphs, id)
+                        .and_then(|held| string_of(held.get(key)?.as_value()))
+                        .as_deref()
+                        == Some(value)
+                }),
+                _ => false,
+            })
+        })
     }
 
     /// The value for the shared document of the shown value `shown` of the mark or the property
     /// `key`, which stands on the text `text`, empty for a property. A tracked change by the
-    /// copy's own author is the copy's; another one keeps the attribution that the shared
-    /// document holds for it on that text, and one that it does not hold there is the copy's
-    /// too, which brought it.
+    /// copy's own author is the copy's; another one that came to another place keeps the
+    /// attribution that the shared document held for it on that text, and one that it did not
+    /// hold there, or still holds where it was, is the copy's too, which brought it.
     pub(crate) fn sign(&mut self, key: &str, shown: &str, text: &str) -> String {
         if !is_revision_key(key) {
             return shown.to_owned();
@@ -351,11 +381,12 @@ impl<'a> Pen<'a> {
             return shown.to_owned();
         };
         let own = self.author.as_ref() == Some(&stamp.author_name);
-        let held = self
-            .held
-            .get(shown)
-            .filter(|_| !own)
-            .and_then(|values| values.iter().find(|(_, texts)| holds(texts, text)));
+        let name = (key.to_owned(), shown.to_owned());
+        let held = self.held.get(&name).filter(|_| !own).and_then(|values| {
+            values
+                .iter()
+                .find(|(held, texts)| holds(texts, text) && !self.stands(key, held, text))
+        });
         if let Some((held, _)) = held {
             self.signed = true;
             return held.clone();
@@ -403,10 +434,10 @@ pub(crate) fn marked_texts(text: &LoroText) -> MarkedTexts {
 
 /// What takes a tracked change: its key, its value and the texts that it holds, an empty one
 /// for a change of a property.
-type TakeRevision<'a> = &'a mut dyn FnMut(&str, &str, BTreeSet<String>);
+pub(crate) type TakeRevision<'a> = &'a mut dyn FnMut(&str, &str, BTreeSet<String>);
 
 /// Calls `take` with each tracked change that `doc` holds.
-fn each_revision(doc: &LoroDoc, take: TakeRevision<'_>) {
+pub(crate) fn each_revision(doc: &LoroDoc, take: TakeRevision<'_>) {
     text_revisions(&doc.get_text(BODY), take);
     for root in [BODY_PARAGRAPHS, TABLES] {
         map_revisions(&doc.get_map(root), take);
@@ -522,7 +553,7 @@ mod tests {
             Attribution::user("u1"),
         );
         pen.held.insert(
-            shown_value(INSERTED, &other).unwrap(),
+            (INSERTED.to_owned(), shown_value(INSERTED, &other).unwrap()),
             vec![(other.clone(), BTreeSet::from(["their words".to_owned()]))],
         );
         let shown = |name| revision_value(&stamp(name, &Attribution::unverified()), None);

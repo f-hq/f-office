@@ -32,7 +32,7 @@ use crate::stamp::{Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, 
 use crate::stamp::{Stamp, is_revision_key};
 use crate::store::{
     BODY, BODY_PARAGRAPHS, COMMENTS, META, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES, map_at,
-    string_of,
+    paragraph_ids, stories, string_of,
 };
 use crate::table::CELLS;
 
@@ -188,19 +188,7 @@ impl Looks {
 /// The property values that `doc` holds.
 fn looks_in(doc: &LoroDoc) -> HashSet<(String, String)> {
     let mut found = HashSet::new();
-    let mut stories = vec![Story::body(doc)];
-    doc.get_map(TABLES).for_each(|_, table| {
-        if let ValueOrContainer::Container(Container::Map(table)) = table
-            && let Some(cells) = map_at(&table, CELLS)
-        {
-            cells.for_each(|_, cell| {
-                if let ValueOrContainer::Container(Container::Map(cell)) = cell {
-                    stories.extend(Story::in_map(&cell));
-                }
-            });
-        }
-    });
-    for story in stories {
+    for story in stories(doc) {
         for item in story.text.to_delta() {
             if let TextDelta::Insert {
                 attributes: Some(attributes),
@@ -253,19 +241,6 @@ fn chars_of(text: &LoroText, range: Range<usize>) -> Result<Vec<(char, Attribute
         }
     }
     Ok(found)
-}
-
-/// The IDs of the paragraph marks of `text`.
-fn paragraph_ids(text: &LoroText) -> HashSet<String> {
-    text.to_delta()
-        .into_iter()
-        .filter_map(|item| match item {
-            TextDelta::Insert { insert, attributes } if insert.contains(PARAGRAPH_MARK) => {
-                string_of(attributes?.get(PARAGRAPH_ID))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// The properties of the paragraph `id` of `story`; none when they hold what is no string.
