@@ -832,9 +832,10 @@ fn dot_spread_gaps(first: usize, at: usize, delta: Length, dot: Length) -> Optio
 /// Room past the segment-counted right edge of the ink of `line`'s last visible mark (rounded
 /// to the nearest device dot, half up) when the device steps glyphs by
 /// [`crate::grid::Advances::RightEdge`]. Stops stepping before the final mark so its ink width
-/// (`advance - past`) never triggers a segment restart past the mark itself. Falls back to
-/// `default_room` if the line holds non-glyph pieces (tabs, objects), carries character spacing
-/// or grid pitch, or uses a different advance mode.
+/// (`advance - past`) never triggers a segment restart past the mark itself, while still counting
+/// half of the final mark's own synthetic bold extra (`end_bold_extra`) for its ink half. Falls
+/// back to `default_room` if the line holds non-glyph pieces (tabs, objects), carries character
+/// spacing or grid pitch, or uses a different advance mode.
 pub(in crate::layout) fn end_mark_counted_room(
     device: &crate::grid::Device,
     line: &Line,
@@ -842,6 +843,7 @@ pub(in crate::layout) fn end_mark_counted_room(
     past: Length,
     default_room: Length,
     tell_step: impl Fn(&crate::text::Glyph, &mut crate::grid::EdgeSteps),
+    end_bold_extra: impl Fn(&crate::text::Glyph) -> Option<(i64, i64)>,
 ) -> Length {
     let crate::grid::Advances::RightEdge {
         bias,
@@ -856,6 +858,9 @@ pub(in crate::layout) fn end_mark_counted_room(
         return default_room;
     };
     let Some(end_placed) = line.placed.get(last) else {
+        return default_room;
+    };
+    let Piece::Glyph(end_glyph) = end_placed.piece else {
         return default_room;
     };
     if past <= Length::ZERO {
@@ -877,6 +882,16 @@ pub(in crate::layout) fn end_mark_counted_room(
         let _ = edge.place(device, numbers, placed.x, placed.advance);
     }
     let (counted, per) = edge.counted_right_edge(device, end_placed.x, end_placed.advance - past);
+    let (counted, per) = match end_bold_extra(&end_glyph) {
+        Some((extra, extra_per)) if extra_per > 0 => {
+            let extra_den = 2 * i128::from(extra_per);
+            (
+                counted * extra_den + i128::from(extra) * per,
+                per * extra_den,
+            )
+        }
+        _ => (counted, per),
+    };
     let dot_units = i128::from(device.dots(1).units().max(1));
     let step = dot_units * per;
     let Ok(dots) = i64::try_from((counted + step / 2).div_euclid(step)) else {

@@ -4433,7 +4433,15 @@ fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
     let past16 = em16.div_toward_zero(2);
     let col16 = Length::from_units(8_318 * 1_270);
     let default16 = col16 - (em16 * 25 + (em16 - past16));
-    let room16 = end_mark_counted_room(&device, &line16, col16, past16, default16, |_, _| {});
+    let room16 = end_mark_counted_room(
+        &device,
+        &line16,
+        col16,
+        past16,
+        default16,
+        |_, _| {},
+        |_| None,
+    );
     assert_eq!(room16, col16 - dot * 3_399);
     assert_eq!(
         (room16.units() + dot.units() / 2) / dot.units(),
@@ -4447,14 +4455,119 @@ fn end_mark_counted_room_uses_active_segment_anchor_and_stops_before_mark() {
     let past125 = em125.div_toward_zero(2);
     let col125 = dot * 1_000;
     let default125 = col125 - (em125 * 9 + (em125 - past125));
-    let room125 = end_mark_counted_room(&device, &line125, col125, past125, default125, |_, _| {});
+    let room125 = end_mark_counted_room(
+        &device,
+        &line125,
+        col125,
+        past125,
+        default125,
+        |_, _| {},
+        |_| None,
+    );
     assert_eq!(room125, col125 - dot * 990);
 
     // PdfSteps fallback leaves default_room untouched.
     let pdf_device = Device::of(600, &Profile::base().quirks()).unwrap();
     assert_eq!(
-        end_mark_counted_room(&pdf_device, &line16, col16, past16, default16, |_, _| {}),
+        end_mark_counted_room(
+            &pdf_device,
+            &line16,
+            col16,
+            past16,
+            default16,
+            |_, _| {},
+            |_| None
+        ),
         default16
+    );
+}
+
+#[test]
+fn end_mark_counted_room_counts_half_of_trailing_bold_extra() {
+    use crate::grid::{Advances, Device};
+    use crate::profile::Profile;
+
+    let advances = Advances::RightEdge {
+        bias: Length::from_units(127),
+        limit: Length::from_units(4_572),
+        segment: Length::from_units(1_024 * 3_048),
+        point_steps: std::num::NonZeroU32::new(1_024),
+        start: f_office_paint::WriterOffset::NONE,
+    };
+    let device = Device::of(600, &Profile::base().quirks())
+        .unwrap()
+        .with_advances(advances);
+    let dot = device.dots(1);
+    let em16 = Length::from_units(16 * 25_400);
+    let half16 = em16.div_toward_zero(2);
+    let bold16 = Some((em16.units(), 256));
+
+    let build = |text: &str, half_range: std::ops::Range<usize>| {
+        let mut line = line_of(text);
+        let mut x = Length::ZERO;
+        for (i, placed) in line.placed.iter_mut().enumerate() {
+            let adv = if half_range.contains(&i) {
+                half16
+            } else {
+                em16
+            };
+            placed.x = x;
+            placed.advance = adv;
+            if let Piece::Glyph(g) = &mut placed.piece {
+                g.advance = adv;
+            }
+            x += adv;
+        }
+        (line, x)
+    };
+
+    // Bold trailing mark at 16 pt (256 upm): half of its synthetic bold extra is 0.2604 dots,
+    // which keeps frac 0.000 at 3399 (not 3400 as a full extra would).
+    let (line16, end16) = build(&format!("{}。", "甲".repeat(25)), 0..0);
+    let col16 = Length::from_units(8_318 * 1_270);
+    let default16 = col16 - (end16 - half16);
+    assert_eq!(
+        end_mark_counted_room(
+            &device,
+            &line16,
+            col16,
+            half16,
+            default16,
+            |_, _| {},
+            |_| bold16
+        ),
+        col16 - dot * 3_399
+    );
+
+    // Mixed 22 full-width + 2 half-width + end mark at 16 pt: shares line16's anchor at i=21
+    // (2800.0 -> 2799), so the counted edge before bold extra sits at 3132.333 dots (2 em below
+    // line16's 3399.0). Half of the trailing mark's bold extra (+0.2604 dots) crosses .5 to 3133.
+    let (mixed, end_mixed) = build(&format!("{}AB）", "甲".repeat(22)), 22..24);
+    let col_mixed = Length::from_units(7_678 * 1_270);
+    let default_mixed = col_mixed - (end_mixed - half16);
+    assert_eq!(
+        end_mark_counted_room(
+            &device,
+            &mixed,
+            col_mixed,
+            half16,
+            default_mixed,
+            |_, _| {},
+            |_| None
+        ),
+        col_mixed - dot * 3_132
+    );
+    assert_eq!(
+        end_mark_counted_room(
+            &device,
+            &mixed,
+            col_mixed,
+            half16,
+            default_mixed,
+            |_, _| {},
+            |_| bold16
+        ),
+        col_mixed - dot * 3_133
     );
 }
 

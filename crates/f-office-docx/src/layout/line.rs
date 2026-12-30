@@ -1050,10 +1050,15 @@ impl Layout<'_> {
                     ..EastAsianSteps::default()
                 };
             }
-            let counted_room =
-                end_mark_counted_room(&self.device, line, width, past, room, |g, edge| {
-                    self.tell_device_step(g, edge);
-                });
+            let counted_room = end_mark_counted_room(
+                &self.device,
+                line,
+                width,
+                past,
+                room,
+                |g, edge| self.tell_device_step(g, edge),
+                |g| self.shaper.bold_counted_extra_without_auto_space(g),
+            );
             let end_share =
                 widen_end_mark_room(line, counted_room, self.device.dots(1)).unwrap_or_default();
             return EastAsianSteps {
