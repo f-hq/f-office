@@ -346,7 +346,10 @@ fn draws_a_zero_radius_arc_using_its_angles_directly_and_skips_double_zero() {
         Segment::Cubic([[50, 50], [59, 50], [70, 50]])
     );
     // Non-cardinal angle with `hR == 0`: 45° through +90° moves by 20 * (cos 135° - cos 45°) ≈ -28.
-    let hr0_noncardinal = arc_path([50, 50], r#"wR="20" hR="0" stAng="2700000" swAng="5400000""#);
+    let hr0_noncardinal = arc_path(
+        [50, 50],
+        r#"wR="20" hR="0" stAng="2700000" swAng="5400000""#,
+    );
     assert_eq!(
         segments(&hr0_noncardinal, 100, 100)[1],
         Segment::Cubic([[42, 50], [30, 50], [22, 50]])
@@ -357,7 +360,10 @@ fn draws_a_zero_radius_arc_using_its_angles_directly_and_skips_double_zero() {
         segments(&wr0_from_90, 100, 100)[1],
         Segment::Cubic([[50, 50], [50, 41], [50, 30]])
     );
-    let wr0_from_270 = arc_path([50, 50], r#"wR="0" hR="20" stAng="16200000" swAng="-5400000""#);
+    let wr0_from_270 = arc_path(
+        [50, 50],
+        r#"wR="0" hR="20" stAng="16200000" swAng="-5400000""#,
+    );
     assert_eq!(
         segments(&wr0_from_270, 100, 100)[1],
         Segment::Cubic([[50, 50], [50, 59], [50, 70]])

@@ -157,8 +157,12 @@ fn draws_left_and_right_braces_with_zero_adj1_inside_their_box() {
     let red = Rgb { r: 255, g: 0, b: 0 };
     for prst in ["leftBrace", "rightBrace"] {
         let mut warnings = Warnings::new();
-        let geom = geometry(prst, &[("adj1", "val 0"), ("adj2", "val 50000")], &mut warnings)
-            .unwrap();
+        let geom = geometry(
+            prst,
+            &[("adj1", "val 0"), ("adj2", "val 50000")],
+            &mut warnings,
+        )
+        .unwrap();
         assert!(warnings.is_empty());
         let drawn = items(&geom, &place(400, 1_000), Some(red), None).unwrap();
         let Item::Path(fill) = &drawn[0] else {
@@ -176,7 +180,9 @@ fn draws_left_and_right_braces_with_zero_adj1_inside_their_box() {
             })
             .collect();
         assert!(
-            endpoints.iter().all(|&(x, y)| (0..=400).contains(&x) && (0..=1_000).contains(&y)),
+            endpoints
+                .iter()
+                .all(|&(x, y)| (0..=400).contains(&x) && (0..=1_000).contains(&y)),
             "{prst} endpoints out of box: {endpoints:?}"
         );
         // Both braces must reach their tip edge (`x = 0` for `leftBrace`, `x = 400` for
