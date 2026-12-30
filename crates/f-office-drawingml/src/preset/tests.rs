@@ -57,16 +57,21 @@ fn reads_every_definition_and_draws_it_in_boxes_of_any_shape() {
     }
 }
 
-/// The definitions and the names of `ST_ShapeType` agree: each name but `upArrow` has a
-/// definition, and each definition has a name of the type, which `a:prstGeom` reads.
+/// The ECMA table holds every `ST_ShapeType` name except `upArrow`, and [`definition`] covers
+/// all 187 names of `ST_ShapeType` and no other name.
 #[test]
-fn defines_each_shape_type_but_up_arrow_and_no_other_name() {
+fn defines_each_shape_type_and_no_other_name() {
     let defined: Vec<&str> = DEFINITIONS.iter().map(|&(name, _)| name).collect();
-    let undefined: Vec<&str> = SHAPE_TYPES
+    let missing_from_file: Vec<&str> = SHAPE_TYPES
         .into_iter()
         .filter(|name| !defined.contains(name))
         .collect();
-    assert_eq!(undefined, ["upArrow"]);
+    assert_eq!(missing_from_file, ["upArrow"]);
+    let missing_overall: Vec<&str> = SHAPE_TYPES
+        .into_iter()
+        .filter(|name| definition(name).is_none())
+        .collect();
+    assert_eq!(missing_overall, [] as [&str; 0]);
     let outside: Vec<&str> = defined
         .into_iter()
         .filter(|name| !SHAPE_TYPES.contains(name))
@@ -75,11 +80,73 @@ fn defines_each_shape_type_but_up_arrow_and_no_other_name() {
 }
 
 #[test]
-fn has_no_definition_of_up_arrow_or_of_a_name_outside_the_file() {
+fn has_no_definition_of_a_name_outside_shape_types() {
     let mut warnings = Warnings::new();
-    assert!(geometry("upArrow", &[], &mut warnings).is_none());
+    assert!(geometry("upArrow", &[], &mut warnings).is_some());
+    assert!(warnings.is_empty());
     assert!(geometry("nothing", &[], &mut warnings).is_none());
     assert!(definition("upDownArrow").is_some());
+}
+
+#[test]
+fn draws_up_arrow_as_vertical_mirror_of_down_arrow_with_text_rect_and_clamps() {
+    let mut warnings = Warnings::new();
+    let up = geometry("upArrow", &[], &mut warnings).unwrap();
+    let down = geometry("downArrow", &[], &mut warnings).unwrap();
+    assert!(warnings.is_empty());
+    // Portrait 800 x 1800 units: ss = 800, default head height = 400, shaft x = [200, 600].
+    let up_pts = corners(&up, &place(800, 1_800));
+    assert_eq!(
+        up_pts,
+        [
+            (0, 400),
+            (400, 0),
+            (800, 400),
+            (600, 400),
+            (600, 1_800),
+            (200, 1_800),
+            (200, 400),
+        ]
+    );
+    // Every vertex is the vertical mirror (y -> h - y) of `downArrow`.
+    let down_mirrored: Vec<(i64, i64)> = corners(&down, &place(800, 1_800))
+        .into_iter()
+        .map(|(x, y)| (x, 1_800 - y))
+        .collect();
+    assert!(up_pts.iter().all(|pt| down_mirrored.contains(pt)));
+    // Text rectangle: x1 = 200, y1 = 400 - (200 * 400 / 400) = 200, x2 = 600, b = 1800.
+    let rect = text_rect("upArrow", &[]).unwrap();
+    let insets = rect
+        .insets_in(Length::from_units(800), Length::from_units(1_800))
+        .unwrap();
+    assert_eq!(
+        (
+            insets.left.units(),
+            insets.top.units(),
+            insets.right.units(),
+            insets.bottom.units()
+        ),
+        (200, 200, 200, 0),
+    );
+    // Clamping: adj1 > 100000 pins to 100000, adj2 > maxAdj2 pins head base to bottom edge.
+    let clamped = geometry(
+        "upArrow",
+        &[("adj1", "val 120000"), ("adj2", "val 300000")],
+        &mut warnings,
+    )
+    .unwrap();
+    assert_eq!(
+        corners(&clamped, &place(800, 1_600)),
+        [
+            (0, 1_600),
+            (400, 0),
+            (800, 1_600),
+            (800, 1_600),
+            (800, 1_600),
+            (0, 1_600),
+            (0, 1_600),
+        ]
+    );
 }
 
 #[test]

@@ -27,8 +27,39 @@ use f_office_units::fixed::{ONE, rounded};
 
 mod definitions;
 
-/// The definition of the preset shape `name`, or `None` when the file has none.
+/// The preset definition of `upArrow`, omitted from ECMA-376's `presetShapeDefinitions.xml`
+/// (which lists `upDownArrow` twice). Mirrors `downArrow` vertically, matching Word for Windows's
+/// outline, adjust-value clamping (`adj1`, `adj2`), and text rectangle (`a:rect`).
+const UP_ARROW: &str = "\
+a adj1 val 50000
+a adj2 val 50000
+g maxAdj2 */ 100000 h ss
+g a1 pin 0 adj1 100000
+g a2 pin 0 adj2 maxAdj2
+g dy2 */ ss a2 100000
+g y2 +- t dy2 0
+g dx1 */ w a1 200000
+g x1 +- hc 0 dx1
+g x2 +- hc dx1 0
+g dy1 */ x1 dy2 wd2
+g y1 +- y2 0 dy1
+r x1 y1 x2 b
+p 0 0 norm true
+M l y2
+L hc t
+L r y2
+L x2 y2
+L x2 b
+L x1 b
+L x1 y2
+Z
+";
+
+/// The definition of the preset shape `name`, or `None` when none exists.
 fn definition(name: &str) -> Option<&'static str> {
+    if name == "upArrow" {
+        return Some(UP_ARROW);
+    }
     let place = definitions::DEFINITIONS
         .binary_search_by(|(own, _)| (*own).cmp(name))
         .ok()?;
