@@ -19,6 +19,7 @@ use super::part_records::PartRecords;
 use super::rows::AlignBottom;
 use super::split::{NO_LIMIT, Part, PartLimits, PlacedPart, SplitCell, carried_cell};
 use super::{Shape, Slot, move_items_by};
+use crate::grid::Device;
 use crate::layout::notes::PageNotes;
 use crate::layout::{Layout, PlacedLine, decisions};
 
@@ -43,7 +44,7 @@ impl RegionStart {
     /// The limits of the content of the region's first cell `slot` laid out again: its cut on
     /// the region's first page, its parts on the pages after it so far, fixed, and `rest` after
     /// them, below the footnotes of height `notes`.
-    fn flow_limits(&self, slot: &Slot, rest: Rest, notes: Length) -> PartLimits {
+    fn flow_limits(&self, slot: &Slot, rest: Rest, notes: Length, device: &Device) -> PartLimits {
         let (top, bottom) = (slot.margins.top, slot.margins.bottom);
         let mut limits = match rest {
             Rest::NextPage(base) => {
@@ -57,7 +58,8 @@ impl RegionStart {
                 base_step: row.base_step,
                 wrap_tops: row.wrap_tops,
                 band_span: (!slot.floating).then_some((slot.left, slot.right)),
-                headed_area: row.headed_area,
+                top_rests: row.top_rests.and_then(|r| r.add(device, top)),
+                headed_area: row.headed_area_with(device, top),
                 ..PartLimits::fixed(self.first_cut.limit, row.next_top + top, NO_LIMIT, notes)
             },
         };
@@ -121,7 +123,7 @@ impl Layout<'_> {
         start: &RegionStart,
         (rest, from): (Rest, usize),
     ) -> Vec<LaidPart> {
-        let limits = start.flow_limits(slot, rest, self.notes_height());
+        let limits = start.flow_limits(slot, rest, self.notes_height(), &self.device);
         let (mark, trial) = (self.row_mark(), self.output.start_trial());
         let (y, y_rest, twips) = (self.y, self.y_rest, self.twips_here());
         let (column, previous) = (self.column.clone(), self.previous.clone());

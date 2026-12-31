@@ -217,7 +217,10 @@ impl Layout<'_> {
             keep_first_line: holder_limits.keep_first_line,
             fn_caps: Vec::new(),
             placed: Vec::new(),
-            headed_area: holder_limits.headed_area,
+            top_rests: holder_limits
+                .top_rests
+                .and_then(|r| r.add(&self.device, later_border)),
+            headed_area: holder_limits.headed_area_with(&self.device, later_border),
         };
         let had_note_split = self.page_notes.part.is_some();
         let mut carried = Vec::new();

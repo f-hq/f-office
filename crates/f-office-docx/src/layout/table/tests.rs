@@ -2101,6 +2101,123 @@ fn rounds_a_single_top_above_its_space_before() {
     assert_eq!(held_one_dot_up(None, &body), 0);
 }
 
+/// Exact-spacing paragraph of `twips` holding `text`, with optional `before` space.
+fn exact_para(twips: u32, before: u32, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:spacing w:before="{before}" w:after="0" w:line="{twips}" w:lineRule="exact"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+/// Short 7-inch page table with two repeated header rows ending at 3,030 twips (1,262.5 dots,
+/// single-length rest 0, carried rest -2.0 parts) above `body_rows`.
+fn split_below_neg_headers_table(body_rows: &[(&str, &[&str])]) -> String {
+    let borders = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#,
+        r#"<w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#,
+        r#"<w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let h1: String = (0..4).map(|_| exact_para(264, 0, "h")).collect();
+    let h2: String = (0..2).map(|_| exact_para(263, 0, "h")).collect();
+    let hdr = "<w:tblHeader/>";
+    let h1_slice: [&str; 1] = [&h1];
+    let h2_slice: [&str; 1] = [&h2];
+    let mut rows: Vec<(&str, &[&str])> = vec![(hdr, &h1_slice), (hdr, &h2_slice)];
+    rows.extend_from_slice(body_rows);
+    table(borders, &[4000], &rows)
+        + r#"<w:sectPr><w:pgSz w:w="11906" w:h="10080"/><w:pgMar w:top="1418" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+}
+
+#[test]
+fn carries_repeated_header_twips_rest_into_split_row_continuation_and_following_row() {
+    // Below repeated headers ending at 3,030 twips (1,262.5 dots, single rest 0, carried rest
+    // -2.0 parts), exact 270-twip lines (112.5 dots) land on half-dots on page 2 ('b') and
+    // page 3 ('c'), and the following row's exact 254-twip line ('d') inherits the negative
+    // carried rest from the split row's last part.
+    let mut split_cell = String::new();
+    for i in 0..46 {
+        let ch = match i {
+            21 => "b",
+            41 => "c",
+            _ => "a",
+        };
+        split_cell.push_str(&exact_para(270, 0, ch));
+    }
+    let next_cell = exact_para(254, 0, "d");
+    let body = split_below_neg_headers_table(&[("", &[&split_cell]), ("", &[&next_cell])]);
+    let dot = Length::UNITS_PER_INCH / 600;
+    let diff = |ch: char| {
+        use crate::quirks::TwipLengthUnit;
+        let baseline = |unit| {
+            let (device, quirks) = crate::layout::testing::target_at(600, |p| p.with_variant(unit));
+            let list = pass_with(
+                &body,
+                (NORMAL, None),
+                None,
+                Numbering::default(),
+                (device, quirks),
+            )
+            .list;
+            run_of(&list, ch).glyphs.first().unwrap().y.units()
+        };
+        baseline(TwipLengthUnit::HalfEmus) - baseline(TwipLengthUnit::Nearest4096ths)
+    };
+    assert_eq!(diff('b'), dot, "page 2 split continuation");
+    assert_eq!(diff('c'), dot, "page 3 split continuation");
+    assert_eq!(diff('d'), dot, "row following split row");
+}
+
+#[test]
+fn carries_page_top_and_cell_margin_twips_rest_into_split_row_without_headers() {
+    // Without repeated headers:
+    // - top_mar=1428 (-0.4) + tcMar.top=18 (-0.4) = 1446 twips (602.5 dots): sum is -0.8 (up)
+    //   whereas single-length 1446 is +0.2 (down).
+    // - top_mar=1422 (+0.4) + tcMar.top=12 (+0.4) = 1434 twips (597.5 dots): sum is +0.8 (down)
+    //   whereas single-length 1434 is -0.2 (up).
+    let make_body = |top_mar: u32, tc_top: u32| {
+        let mut cell = format!(
+            r#"<w:tcPr><w:tcMar><w:top w:w="{tc_top}" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tcMar></w:tcPr>"#
+        );
+        for i in 0..30 {
+            cell.push_str(&exact_para(270, 0, if i == 27 { "b" } else { "a" }));
+        }
+        table("", &[4000], &[("", &[&cell])])
+            + &format!(
+                r#"<w:sectPr><w:pgSz w:w="11906" w:h="10080"/><w:pgMar w:top="{top_mar}" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+            )
+    };
+    let dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(held_one_dot_up(None, &make_body(1428, 18)), dot);
+    assert_eq!(held_one_dot_up(None, &make_body(1422, 12)), 0);
+}
+
+#[test]
+fn carries_space_before_twips_rest_on_split_row_continuation_start() {
+    // Top margin 1,440 twips (rest 0) + first continuation line with w:before=18 (-0.4) starts
+    // at 1,458 twips (607.5 dots). Exact 270-twip lines (0 rest, 112.5 dots) put line 27 ('b')
+    // bottom at 1,458 + 540 = 1,998 twips (832.5 dots) with carried rest -0.4 (goes up).
+    let mut cell = String::new();
+    for i in 0..30 {
+        let before = if i == 26 { 18 } else { 0 };
+        cell.push_str(&exact_para(270, before, if i == 27 { "b" } else { "a" }));
+    }
+    let body = table("", &[4000], &[("", &[&cell])])
+        + r#"<w:sectPr><w:pgSz w:w="11906" w:h="10080"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    assert_eq!(held_one_dot_up(None, &body), Length::UNITS_PER_INCH / 600);
+}
+
+#[test]
+fn rounds_a_single_top_in_split_row_continuation_with_carried_header_rest() {
+    // Below repeated headers ending at 3,030 twips (1,262.5 dots, exact half-dot) with carried
+    // rest -2.0 parts, the single-spaced line ('b') starting the split continuation part takes
+    // the carried negative rest and goes up one dot.
+    let mut split_cell: String = (0..20).map(|_| exact_para(270, 0, "a")).collect();
+    split_cell.push_str(&p("b"));
+    let body = split_below_neg_headers_table(&[("", &[&split_cell])]);
+    assert_eq!(held_one_dot_up(None, &body), Length::UNITS_PER_INCH / 600);
+}
+
 #[test]
 fn moves_every_cell_of_a_bottom_aligned_row() {
     let cell = |text| format!(r#"<w:tcPr><w:vAlign w:val="bottom"/></w:tcPr>{}"#, p(text));

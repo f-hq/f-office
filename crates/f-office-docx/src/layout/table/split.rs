@@ -73,11 +73,56 @@ pub(super) struct PartLimits {
     /// before are placed; the parts after them follow `next_top` and the areas from the
     /// next column or page on. Empty for every other cell.
     pub(super) placed: Vec<PlacedPart>,
+    /// Carried vertical rests for continuation parts of this split row/cell, or `None` when the
+    /// continuation top carries no rest (such as a fixed or pre-placed part).
+    pub(super) top_rests: Option<TopRests>,
     /// The area, counted from the one where the row starts and from the second after it on,
     /// whose part starts lower than at the area's top by the given length: the last part of a
-    /// row with `w:cantSplit`, below the header rows that repeat above it alone. A part on the
-    /// next area starts lower with `next_top`.
-    pub(super) headed_area: Option<(usize, Length)>,
+    /// row with `w:cantSplit`, below the header rows that repeat above it alone, together with
+    /// its carried vertical rests. A part on the next area starts lower with `next_top`.
+    pub(super) headed_area: Option<(usize, Length, Option<TopRests>)>,
+}
+
+/// Measured repeated headers above a split row's continuation parts: their height and the
+/// carried vertical rests at their bottom.
+#[derive(Clone, Copy, Debug)]
+struct SplitHeaders {
+    height: Length,
+    rests: Option<TopRests>,
+}
+
+/// Carried vertical rests for continuation parts of a split row, measured from a continuation
+/// area's base rests (`base_twips`, `base_height`) down through any repeated headers, top
+/// borders, and cell top margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TopRests {
+    base_twips: i64,
+    base_height: i64,
+    twips: i64,
+    height: i64,
+    /// Whether continuation area `1` cleared a floating table (so area `1` carries no rest).
+    first_cleared: bool,
+}
+
+impl TopRests {
+    /// Creates carried continuation rests starting from `base` and ending at `end`.
+    const fn new((base_twips, base_height): (i64, i64), (twips, height): (i64, i64)) -> Self {
+        Self {
+            base_twips,
+            base_height,
+            twips,
+            height,
+            first_cleared: false,
+        }
+    }
+
+    /// Adds a whole-twip inset `length` (a top border or cell top margin) to these rests.
+    pub(super) fn add(self, device: &Device, length: Length) -> Option<Self> {
+        Some(Self {
+            twips: self.twips + twips_rest(device, length)?,
+            ..self
+        })
+    }
 }
 
 /// A placed part: a part of a cell of a row that splits that is fixed already, with the top of
@@ -110,26 +155,38 @@ impl PartLimits {
             keep_first_line: false,
             fn_caps: Vec::new(),
             placed: Vec::new(),
+            top_rests: None,
             headed_area: None,
         }
     }
 
     /// Lets the part `step` (`step >= 1`) of a row that splits start `by` lower, below the
-    /// header rows that repeat above it.
-    fn lower_part(&mut self, step: usize, by: Length) {
+    /// header rows that repeat above it, with `rests` carried through those headers.
+    fn lower_part(&mut self, step: usize, by: Length, rests: Option<TopRests>) {
         if step == 1 {
             self.next_top += by;
+            self.top_rests = rests;
         } else {
-            self.headed_area = Some((self.base_step + step, by));
+            self.headed_area = Some((self.base_step + step, by, rests));
         }
+    }
+
+    /// Adds a whole-twip top inset `length` to [`Self::headed_area`]'s carried rests, if any.
+    pub(super) fn headed_area_with(
+        &self,
+        device: &Device,
+        length: Length,
+    ) -> Option<(usize, Length, Option<TopRests>)> {
+        self.headed_area
+            .map(|(at, by, rests)| (at, by, rests.and_then(|r| r.add(device, length))))
     }
 
     /// How far below its area's top the part on area `area` starts, beyond the room above
     /// every later part.
     fn headed_drop(&self, area: usize) -> Length {
         (self.headed_area)
-            .filter(|&(at, _)| at == area)
-            .map_or(Length::ZERO, |(_, by)| by)
+            .filter(|&(at, _, _)| at == area)
+            .map_or(Length::ZERO, |(_, by, _)| by)
     }
 
     /// Returns any legacy footnote-overflow line-bottom cap for `step`.
@@ -660,15 +717,8 @@ impl Layout<'_> {
         let top = row_top.at;
         let start_left = shape.grid.left_edge();
         let mark = self.row_mark();
-        let saved_y = (self.y, self.y_rest, self.twips_here());
         let next_start = self.split_continuation_start(shape);
-        self.move_to(next_start.0);
-        // The header rows are laid out here only to measure them, and again on the next page.
-        let headers = self.headers(shape, index);
-        self.back_to_row_mark(&mark);
-        self.move_to(saved_y.0);
-        self.y_rest = saved_y.1;
-        self.set_twips(saved_y.2);
+        let headers = self.measure_split_headers(shape, index, &mark, next_start);
         let above = self.page_edges(index, merges).above;
         let Some((
             SplitTrial {
@@ -765,8 +815,40 @@ impl Layout<'_> {
             (top, end, fills, rests, content),
         );
         self.finish_split_row(shape, (index, edges, step), last, (mark.lines, merges));
-        self.keep_left_out_room(merges, edges, (step, headers));
+        self.keep_left_out_room(merges, edges, (step, headers.height));
         true
+    }
+
+    /// Measures the repeated header rows above split row `index` at `next_start`, returning their
+    /// height and carried vertical rests while rewinding layout state back to `mark`.
+    fn measure_split_headers(
+        &mut self,
+        shape: &Shape,
+        index: usize,
+        mark: &crate::layout::columns::RowMark,
+        next_start: (Length, Option<[Length; 3]>),
+    ) -> SplitHeaders {
+        let saved_y = (self.y, self.y_rest, self.twips_here());
+        let next_area_rests = self.continuation_area_rests(1, next_start.1);
+        self.move_to(next_start.0);
+        if let Some((twips, height)) = next_area_rests {
+            self.set_twips(Some(twips));
+            self.y_rest = height;
+        }
+        // The header rows are laid out here only to measure them, and again on the next page.
+        let height = self.headers(shape, index);
+        let rests = if shape.grid.has_headers_above(index) {
+            next_area_rests
+                .zip(self.twips_here().map(|twips| (twips, self.y_rest)))
+                .map(|(base, end)| TopRests::new(base, end))
+        } else {
+            Some(TopRests::new((0, 0), (0, 0)))
+        };
+        self.back_to_row_mark(mark);
+        self.move_to(saved_y.0);
+        self.y_rest = saved_y.1;
+        self.set_twips(saved_y.2);
+        SplitHeaders { height, rests }
     }
 
     /// Where the header rows of height `headers` gave way to the row's last part, part `step`,
@@ -793,7 +875,11 @@ impl Layout<'_> {
         shape: &mut Shape,
         (index, top, above): (usize, Length, Above),
         (mark, merges): (&crate::layout::columns::RowMark, &mut Merges),
-        (next_start, headers, defer_first_notes): ((Length, Option<[Length; 3]>), Length, bool),
+        (next_start, headers, defer_first_notes): (
+            (Length, Option<[Length; 3]>),
+            SplitHeaders,
+            bool,
+        ),
     ) -> Option<(SplitTrial, LaterEdges, PartLimits)> {
         let headed = self.later_above(shape, index);
         let gives_way = self.headers_give_way(shape, index, merges);
@@ -802,7 +888,14 @@ impl Layout<'_> {
         } else {
             LaterEdges::below_headers(headed)
         };
-        let inset = if gives_way { Length::ZERO } else { headers };
+        let inset = if gives_way {
+            SplitHeaders {
+                height: Length::ZERO,
+                rests: Some(TopRests::new((0, 0), (0, 0))),
+            }
+        } else {
+            headers
+        };
         let mut row_limits = self.split_row_limits(
             shape,
             (index, merges),
@@ -817,8 +910,14 @@ impl Layout<'_> {
             // above, in place of the row's top border at the page's top.
             let below = Shape::top_part(&Self::next_page_slots(shape, index, headed));
             let page_top = Shape::top_part(&Self::next_page_slots(shape, index, edges.above(1)));
-            let lowering = headers + below - page_top;
-            self.split_cells_giving_way(shape, (at, from), &mut row_limits, (edges, lowering))
+            let lowering = headers.height + below - page_top;
+            let headed_rests = headers.rests.and_then(|r| r.add(&self.device, below));
+            self.split_cells_giving_way(
+                shape,
+                (at, from),
+                &mut row_limits,
+                (edges, lowering, headed_rests),
+            )
         } else {
             (self.split_cells_clearing_floating(shape, at, from, &mut row_limits))
                 .map(|split| (split, edges))
@@ -849,7 +948,7 @@ impl Layout<'_> {
             (&crate::layout::columns::RowMark, &Merges, Length),
         ),
         row_limits: &mut PartLimits,
-        (edges, lowering): (LaterEdges, Length),
+        (edges, lowering, headed_rests): (LaterEdges, Length, Option<TopRests>),
     ) -> Option<(SplitTrial, LaterEdges)> {
         let from = (mark, merges, next_top_base);
         let trial = self.output.start_trial();
@@ -862,7 +961,7 @@ impl Layout<'_> {
         self.back_to_row_mark(mark);
         let step = parts + 1;
         let mut lowered = row_limits.clone();
-        lowered.lower_part(step, lowering);
+        lowered.lower_part(step, lowering, headed_rests);
         let trial = self.output.start_trial();
         let headed = (self.split_cells_clearing_floating(shape, at, from, &mut lowered))
             .filter(|split| later_part_count(&split.cells) == parts);
@@ -1017,6 +1116,9 @@ impl Layout<'_> {
         self.output.end_trial(trial, false);
         self.back_to_row_mark(mark);
         row_limits.next_top += cleared_y - next_top_base;
+        if let Some(rests) = row_limits.top_rests.as_mut() {
+            rests.first_cleared = true;
+        }
         row_limits.fn_caps.retain(|&(step, _)| step == 0);
         let SplitPass {
             trial: trial2,
@@ -1098,7 +1200,7 @@ impl Layout<'_> {
         (index, merges): (usize, &Merges),
         ((next_top, wrap_tops), headers, later_above): (
             (Length, Option<[Length; 3]>),
-            Length,
+            SplitHeaders,
             Option<Above>,
         ),
         defer_first_notes: bool,
@@ -1106,8 +1208,8 @@ impl Layout<'_> {
         let foot_room = shape.split_foot_room(index);
         let limit = self.rows_end(merges) - foot_room;
         let later_limit = self.later_limit(shape, index, merges);
-        let top_inset =
-            headers + Shape::top_part(&Self::next_page_slots(shape, index, later_above));
+        let border = Shape::top_part(&Self::next_page_slots(shape, index, later_above));
+        let top_inset = headers.height + border;
         PartLimits {
             limit,
             next_top: next_top + top_inset,
@@ -1122,6 +1224,7 @@ impl Layout<'_> {
             keep_first_line: false,
             fn_caps: Vec::new(),
             placed: Vec::new(),
+            top_rests: headers.rests.and_then(|r| r.add(&self.device, border)),
             headed_area: None,
         }
     }
@@ -1413,6 +1516,51 @@ impl Layout<'_> {
         }
     }
 
+    /// Carried `(twips, height)` rests at the top of continuation area `step`, or `None` for a
+    /// same-page column, a header/footer wrap-cleared top, or a page top without a twips rest.
+    fn continuation_area_rests(
+        &self,
+        step: usize,
+        wrap_tops: Option<[Length; 3]>,
+    ) -> Option<(i64, i64)> {
+        let (page, same_page) = self.area_after(step);
+        if same_page {
+            return None;
+        }
+        let page_top = self.page_top(page);
+        if wrap_tops
+            .and_then(|tops| tops.get(self.page_kind_slot(page)).copied())
+            .is_some_and(|top| top != page_top)
+        {
+            return None;
+        }
+        let (twips, height) = self.body_top_rests(page);
+        twips.map(|t| (t, height))
+    }
+
+    /// Carried `(twips, height)` rests at the text top of continuation part `next_step`
+    /// (`next_step >= 1`), combining the continuation area's top rests with any repeated headers,
+    /// top borders, and cell top margins.
+    fn part_top_rests(&self, limits: &PartLimits, next_step: usize) -> Option<(i64, i64)> {
+        if placed_part(limits, next_step).is_some() {
+            return None;
+        }
+        let step = next_step.saturating_sub(limits.placed.len());
+        let area = limits.base_step + step;
+        let rests = match limits.headed_area {
+            Some((at, _, headed)) if at == area => headed?,
+            _ => limits.top_rests?,
+        };
+        if area == 1 && rests.first_cleared {
+            return None;
+        }
+        let (area_twips, area_height) = self.continuation_area_rests(area, limits.wrap_tops)?;
+        Some((
+            rests.twips + (area_twips - rests.base_twips),
+            rests.height + (area_height - rests.base_height),
+        ))
+    }
+
     /// Bottom of the body area `step` advances after the current one.
     fn area_bottom_at(&self, step: usize) -> Length {
         let (page, same_page) = self.area_after(step);
@@ -1504,6 +1652,7 @@ impl Layout<'_> {
                 .get(step..)
                 .unwrap_or_default()
                 .to_vec(),
+            top_rests: holder.limits.top_rests,
             headed_area: holder.limits.headed_area,
         }
     }
@@ -1741,7 +1890,10 @@ impl Layout<'_> {
             keep_first_line: row_limits.keep_first_line,
             fn_caps: row_limits.cell_fn_caps(slot.margins.bottom),
             placed: Vec::new(),
-            headed_area: row_limits.headed_area,
+            top_rests: row_limits
+                .top_rests
+                .and_then(|r| r.add(&self.device, slot.margins.top)),
+            headed_area: row_limits.headed_area_with(&self.device, slot.margins.top),
         };
         let (first, drawn) = (self.items.len(), self.items.count());
         let (bottom, fragment) = self.fragment_content(slot, top, limits, moved_on);
@@ -2398,10 +2550,12 @@ impl Layout<'_> {
 
     /// Moves the cursor to `top`, the text top of a cell's part on a later page in a row that
     /// splits, and then down by `before`, the space before of the line that starts the part.
-    /// That text top, a length of whole twips from the page's top, starts the cursor's twips
-    /// rest, as the text top of a cell that carries no rest does. The bands and the boxes of the
-    /// page that the cell leaves keep no line of the part out, while an inline table cell picks
-    /// up the continuation page's own outer wrap bands overlapping its horizontal span.
+    /// Where the continuation area's top, any repeated header rows, the row's top border, and the
+    /// cell's top margin carry vertical rests, the part carries them as a cell below them does;
+    /// otherwise `top`, a length of whole twips from the page's top, starts the cursor's twips
+    /// rest anew. `before` advances the cursor's twips rest with it. The bands and the boxes of
+    /// the page that the cell leaves keep no line of the part out, while an inline table cell
+    /// picks up the continuation page's own outer wrap bands overlapping its horizontal span.
     fn move_to_part(&mut self, top: Length, before: Length, limits: &PartLimits, next_step: usize) {
         self.bands.clear();
         self.squares.clear();
@@ -2426,8 +2580,17 @@ impl Layout<'_> {
         }
         self.move_to(top);
         // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
-        self.start_twips(top);
-        self.y += before;
+        if let Some((twips, height)) = self.part_top_rests(limits, next_step) {
+            self.set_twips(Some(twips));
+            self.y_rest = height;
+            self.table_twips.carried = true;
+        } else {
+            self.start_twips(top);
+            self.table_twips.carried = false;
+        }
+        if before != Length::ZERO {
+            self.advance_space(before);
+        }
     }
 }
 

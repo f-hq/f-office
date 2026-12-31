@@ -2140,17 +2140,29 @@ impl<'a> Layout<'a> {
         let top = self.body_top_of(index);
         let laid = self.laid_move(index);
         self.move_to(top.at() + laid.map_or(Length::ZERO, |moved| moved.at));
-        match top {
+        let (twips, height) = self.body_top_rests(index);
+        self.set_twips(twips);
+        self.y_rest = height;
+    }
+
+    /// The `(twips, height)` rests at the body top of page `index`, matching
+    /// [`Self::move_to_body_top`].
+    pub(super) fn body_top_rests(&self, index: usize) -> (Option<i64>, i64) {
+        let top = self.body_top_of(index);
+        let laid = self.laid_move(index);
+        let y = top.at() + laid.map_or(Length::ZERO, |moved| moved.at);
+        let (mut twips, mut height) = match top {
             // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
-            BodyTop::Margin(at) => self.start_twips(at),
+            BodyTop::Margin(at) => (twips_rest(&self.device, at), 0),
             // quirk: HeaderTwips::FromDistance (src/quirks.rs)
-            BodyTop::BelowHeader(_, twips) => self.set_twips(twips),
-        }
+            BodyTop::BelowHeader(_, twips) => (twips, 0),
+        };
         match laid.map(|moved| moved.rest) {
-            Some(Some(rest)) => self.y_rest = rest,
-            Some(None) => self.start_twips(self.y),
+            Some(Some(rest)) => height = rest,
+            Some(None) => twips = twips_rest(&self.device, y),
             None => {}
         }
+        (twips, height)
     }
 }
 
