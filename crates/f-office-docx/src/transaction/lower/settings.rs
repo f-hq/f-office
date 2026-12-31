@@ -262,13 +262,13 @@ impl Work<'_> {
             .enumerate()
             .find(|(_, child)| part.is(*child, W, "evenAndOddHeaders"))
             .map(|(index, _)| index);
-        let range = match found {
-            Some(index) => index..index + 1,
-            None => {
+        let range = found.map_or_else(
+            || {
                 let index = place_of(part, root, "evenAndOddHeaders");
                 index..index
-            }
-        };
+            },
+            |index| index..index + 1,
+        );
         let markup = if on {
             let namespace = self.parts.namespace(W);
             setting_markup((part, root), "evenAndOddHeaders", "", namespace)

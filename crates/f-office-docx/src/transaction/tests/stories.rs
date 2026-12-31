@@ -510,46 +510,65 @@ fn the_switches_of_the_first_and_the_even_pages_turn_off_and_keep_their_headers(
         let given = apply_checked(&original, |source| {
             vec![margin(false, source.start().unwrap(), pages)]
         });
-        let switch = |source: &SourceDocument, on: bool| {
-            let at = source.start().unwrap();
-            if pages == HeaderPages::First {
-                Edit::SetOwnFirstPage { at, on }
-            } else {
-                Edit::SetEvenAndOddHeaders { on }
-            }
-        };
-        let start = given.source.start().unwrap();
-        let place = given.source.section_at(start).unwrap();
-        assert_eq!((place.index, place.count, place.end), (0, 1, None));
-        assert_eq!(place.own_first_page, pages == HeaderPages::First);
-        assert_eq!(given.source.tells_even_pages(), pages == HeaderPages::Even);
-        let off = apply_checked(&given.bytes, |source| vec![switch(source, false)]);
-        let section = super::package::section(&off.source);
-        assert!(!section.contains("titlePg"), "{section}");
-        let reference = format!(r#"<w:headerReference w:type="{name}" r:id="#);
-        assert!(section.contains(&reference), "{section}");
-        let settings = part_text(&off.bytes, "word/settings.xml").unwrap_or_default();
-        assert!(!settings.contains("evenAndOddHeaders"), "{settings}");
-        let start = off.source.start().unwrap();
-        assert!(!off.source.section_at(start).unwrap().own_first_page);
-        assert!(!off.source.tells_even_pages());
-        assert_eq!(off.source.shown_margin(start, pages, true), None);
-        assert!(
-            off.source
-                .section_margins()
-                .iter()
-                .any(|m| m.pages == pages)
-        );
+        check_section_place(&given.source, pages);
+        let off = apply_checked(&given.bytes, |source| vec![switch(source, pages, false)]);
+        check_switched_off_markup(&off, name);
+        check_switched_off_reading(&off.source, pages);
         // Turned on again, the section shows the header that it kept.
-        let on = apply_checked(&off.bytes, |source| vec![switch(source, true)]);
-        check_margin_markup(&on.source, &on.bytes, ("header", name));
-        let start = on.source.start().unwrap();
-        assert!(on.source.shown_margin(start, pages, true).is_some());
-        assert_eq!(on.source.stories().len(), 2);
-        // A switch that is already so changes nothing.
-        let same = apply_checked(&on.bytes, |source| vec![switch(source, true)]);
-        assert_eq!(same.bytes, on.bytes);
+        let on = apply_checked(&off.bytes, |source| vec![switch(source, pages, true)]);
+        check_switched_on(&on, pages, name);
     }
+}
+
+/// The edit that turns the switch of the pages `pages` of `source`'s first section on or off
+/// (`on`): Different First Page for the first page, Different Odd & Even for the even pages.
+fn switch(source: &SourceDocument, pages: HeaderPages, on: bool) -> Edit {
+    if pages == HeaderPages::First {
+        let at = source.start().unwrap();
+        Edit::SetOwnFirstPage { at, on }
+    } else {
+        Edit::SetEvenAndOddHeaders { on }
+    }
+}
+
+/// Checks that the one section of `source` gives the pages `pages` a header of their own.
+fn check_section_place(source: &SourceDocument, pages: HeaderPages) {
+    let place = source.section_at(source.start().unwrap()).unwrap();
+    assert_eq!((place.index, place.count, place.end), (0, 1, None));
+    assert_eq!(place.own_first_page, pages == HeaderPages::First);
+    assert_eq!(source.tells_even_pages(), pages == HeaderPages::Even);
+}
+
+/// Checks that the markup of `off` turns the switch off and keeps the header `name` named.
+fn check_switched_off_markup(off: &Applied, name: &str) {
+    let section = super::package::section(&off.source);
+    assert!(!section.contains("titlePg"), "{section}");
+    let reference = format!(r#"<w:headerReference w:type="{name}" r:id="#);
+    assert!(section.contains(&reference), "{section}");
+    let settings = part_text(&off.bytes, "word/settings.xml").unwrap_or_default();
+    assert!(!settings.contains("evenAndOddHeaders"), "{settings}");
+}
+
+/// Checks that `source`, with the switch of the pages `pages` off, shows their header no more
+/// and still lists it.
+fn check_switched_off_reading(source: &SourceDocument, pages: HeaderPages) {
+    let start = source.start().unwrap();
+    assert!(!source.section_at(start).unwrap().own_first_page);
+    assert!(!source.tells_even_pages());
+    assert_eq!(source.shown_margin(start, pages, true), None);
+    let listed = source.section_margins().iter().any(|m| m.pages == pages);
+    assert!(listed);
+}
+
+/// Checks that `on`, with the switch of the pages `pages` on again, shows their header `name`,
+/// and that the same switch then changes nothing.
+fn check_switched_on(on: &Applied, pages: HeaderPages, name: &str) {
+    check_margin_markup(&on.source, &on.bytes, ("header", name));
+    let start = on.source.start().unwrap();
+    assert!(on.source.shown_margin(start, pages, true).is_some());
+    assert_eq!(on.source.stories().len(), 2);
+    let same = apply_checked(&on.bytes, |source| vec![switch(source, pages, true)]);
+    assert_eq!(same.bytes, on.bytes);
 }
 
 /// A section without a header of its own shows that of the section before it, which the edit
@@ -613,18 +632,7 @@ fn a_new_note_has_word_s_parts_and_its_caret_after_the_mark() {
         let caret = commit.selection.unwrap().start;
         assert_eq!(caret.offset, 4);
         let story = source.story_of(caret.paragraph).unwrap();
-        assert!(story.is_note());
-        let place = source.note_place(story).unwrap();
-        assert_eq!((place.paragraph, place.offset), (source.paragraphs()[0], 6));
-        // The reference is the character after its start and before its end, and no other.
-        let paragraph = source.paragraphs()[0];
-        let at = |offset, affinity| source.note_at(EditPosition::new(paragraph, offset, affinity));
-        assert_eq!(at(3, Affinity::After), Some(story));
-        assert_eq!(at(6, Affinity::Before), Some(story));
-        assert_eq!(
-            (at(3, Affinity::Before), at(6, Affinity::After)),
-            (None, None)
-        );
+        check_note_reference(&source, story);
         check_note_markup(&bytes, kind);
         // Typed text goes on in the note.
         let on = apply_checked(&bytes, |source| {
@@ -632,6 +640,23 @@ fn a_new_note_has_word_s_parts_and_its_caret_after_the_mark() {
         });
         assert_eq!(texts(&on.source)[1], "\u{fffc} Seen.");
     }
+}
+
+/// Checks that the note `story` of `source` has its reference at the fourth character of the
+/// first paragraph: the reference is the character after its start and before its end, and no
+/// other.
+fn check_note_reference(source: &SourceDocument, story: StoryKey) {
+    assert!(story.is_note());
+    let paragraph = source.paragraphs()[0];
+    let place = source.note_place(story).unwrap();
+    assert_eq!((place.paragraph, place.offset), (paragraph, 6));
+    let at = |offset, affinity| source.note_at(EditPosition::new(paragraph, offset, affinity));
+    assert_eq!(at(3, Affinity::After), Some(story));
+    assert_eq!(at(6, Affinity::Before), Some(story));
+    assert_eq!(
+        (at(3, Affinity::Before), at(6, Affinity::After)),
+        (None, None)
+    );
 }
 
 /// A suggested note is one insertion of its author in the text and one in the note, and its

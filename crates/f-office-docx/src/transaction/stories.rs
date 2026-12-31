@@ -464,7 +464,7 @@ impl SourceDocument {
     #[must_use]
     pub fn note_at(&self, at: EditPosition) -> Option<StoryKey> {
         let map = self.text(at.paragraph).ok()?;
-        let offset = at.offset as usize;
+        let offset = at.offset;
         map.walk()
             .stops
             .iter()
