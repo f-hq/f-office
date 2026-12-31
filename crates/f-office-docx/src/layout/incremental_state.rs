@@ -360,6 +360,7 @@ impl<'a> Layout<'a> {
             dropped_inline_before: Length::ZERO,
             pending_dropped_inline_before: Length::ZERO,
             held_borders: state.held_borders,
+            box_opening: super::paragraph::BoxOpening::NONE,
             drawings_under_fill: state.drawings_under_fill,
             open_frame: state.open_frame,
             // The frame that a frame's story lies in closes it as the story ends, so it holds

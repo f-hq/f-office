@@ -163,6 +163,28 @@ pub(super) struct FillMeet {
     line_between: Option<Length>,
 }
 
+/// Where the box of a paragraph opens, its side lines and its shading. A paragraph whose first
+/// line starts the next page opened its box on the page before, and the box then starts at the
+/// top of the column, also over the room that at-least spacing puts above the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BoxOpening {
+    /// On this page of the layout.
+    OnPage(usize),
+    /// On the page before the first page of the layout, which resumes at the paragraph.
+    PageBefore,
+}
+
+impl BoxOpening {
+    /// The opening before the first paragraph of a layout.
+    pub(super) const NONE: Self = Self::OnPage(0);
+
+    /// The opening of the paragraph that starts a page, for a layout that starts with that page:
+    /// on the page before when `before`.
+    pub(super) const fn at_page_start(before: bool) -> Self {
+        if before { Self::PageBefore } else { Self::NONE }
+    }
+}
+
 /// What the own space before of a paragraph does when its first line starts the next page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum NewPageSpace {
@@ -2511,7 +2533,11 @@ impl<'a> Layout<'a> {
         let (top, between) = after_break
             .as_ref()
             .map_or((top, between), |_| (None, None));
-        let fills = self.open_paragraph_fill(opening);
+        let page = BoxOpening::OnPage(self.output.pages.len());
+        let moved_here = std::mem::replace(&mut self.box_opening, page) == BoxOpening::PageBefore;
+        let fills = (!moved_here)
+            .then(|| self.open_paragraph_fill(opening))
+            .flatten();
         let waiting = self.floating(
             paragraph,
             (self.y - self.own_space_before, lines, props, mark_face),
@@ -2523,8 +2549,9 @@ impl<'a> Layout<'a> {
             (top, between, above),
             (props, opening, group),
             (lines, frame, mark_face),
-            (fills, start, paragraph, anchors, later),
+            ((fills, moved_here), start, paragraph, anchors, later),
         );
+        self.box_opening = BoxOpening::OnPage(from.fill.1);
         (bottom, after_break, waiting, from)
     }
 
@@ -3015,14 +3042,15 @@ impl<'a> Layout<'a> {
     /// its floating drawings: clears full-width wraps before a top or `between` border so the
     /// border moves below them with the first line, draws `between` and `top` above the first
     /// line of `lines`, and opens the part frame with `opening` (the properties of the leading
-    /// page-break line when the box starts after it).
+    /// page-break line when the box starts after it). A box that opened on the page before the
+    /// layout's first one, as `moved_here` says, starts at the top of the column.
     fn open_paragraph_box(
         &mut self,
         (top, between, above): (Option<Border>, Option<Border>, Option<&FillMeet>),
         (props, opening, group): (&ParaProps, &ParaProps, &Group),
         (lines, frame, mark_face): (&[Line], &Frame, Option<FaceIndex>),
-        (fills, start, paragraph, anchors, later): (
-            Option<FillsEntry>,
+        ((fills, moved_here), start, paragraph, anchors, later): (
+            (Option<FillsEntry>, bool),
             Length,
             &Paragraph,
             bool,
@@ -3066,7 +3094,11 @@ impl<'a> Layout<'a> {
         }
         self.draw_top_line(top, props, (lines, mark_face), (&mut sides, &mut fill));
         if top.is_none() && between.is_none() {
-            fill.2 += self.room_above_fill(opening, (lines, mark_face), above);
+            if moved_here {
+                (sides, fill) = self.continued_start();
+            } else {
+                fill.2 += self.room_above_fill(opening, (lines, mark_face), above);
+            }
         }
         let framed = self.open_part_frame(opening, (sides, fill));
         BoxFrom {

@@ -24,7 +24,9 @@ use super::line::{LinePlace, first_text_place};
 use super::notes::{NoteNumbers, NumberedNote, PageNotes};
 use super::output::BodyArea;
 use super::page_items::BodyPlaces;
-use super::paragraph::{HeldBorders, NewPageSpace, ParagraphChunkState, Previous, drops_after};
+use super::paragraph::{
+    BoxOpening, HeldBorders, NewPageSpace, ParagraphChunkState, Previous, drops_after,
+};
 use super::sections::SectionIndex;
 use super::shift_list::{Moved, Shift, ShiftList};
 use super::style_refs::StoryShown;
@@ -533,6 +535,9 @@ pub(crate) struct PageCheckpoint {
     after_break: bool,
     alone_break: super::paragraph::BreakPrevious,
     page_from_break: bool,
+    /// Where the box of the paragraph that starts the page opened, for a layout that starts with
+    /// the page: on the page before, where the paragraph's first line had no room, or on it.
+    box_opening: BoxOpening,
     new_page_space: NewPageSpace,
     started: bool,
     section_first_page: usize,
@@ -645,6 +650,7 @@ impl PageCheckpoint {
             && live.alone_break == self.alone_break
             && live.page_from_break == self.page_from_break
             && live.new_page_space == self.new_page_space
+            && live.box_opening == self.box_opening
             && live.started == self.started
             && (!keeps_line_count || live.line_count == self.line_count)
             && live.chapter_number == self.chapter_number
@@ -2723,6 +2729,7 @@ impl Layout<'_> {
             (0, (0, None))
         };
         self.new_page_space = ckpt.new_page_space;
+        self.box_opening = ckpt.box_opening;
         self.started = ckpt.started;
         self.output.line_count = (ckpt.line_count, None);
         self.output.chapter_number = ckpt.chapter_number;
@@ -2835,6 +2842,7 @@ impl Layout<'_> {
             after_break: self.after_break,
             alone_break: self.alone_break.clone(),
             page_from_break: self.page_from_break == Some(local_page),
+            box_opening: BoxOpening::at_page_start(self.box_opening == BoxOpening::PageBefore),
             new_page_space: self.new_page_space,
             started: self.started,
             section_first_page,
@@ -2977,6 +2985,9 @@ impl Layout<'_> {
             after_break,
             alone_break: dropped_space,
             page_from_break: false,
+            box_opening: BoxOpening::at_page_start(
+                self.box_opening == BoxOpening::OnPage(pages_before),
+            ),
             new_page_space: NewPageSpace::Goes,
             started: true,
             section_first_page,
@@ -3696,6 +3707,7 @@ impl Layout<'_> {
             after_break: true,
             alone_break: self.alone_break.clone(),
             page_from_break: self.page_from_break == Some(page_after),
+            box_opening: BoxOpening::NONE,
             new_page_space: NewPageSpace::Goes,
             started: true,
             section_first_page,

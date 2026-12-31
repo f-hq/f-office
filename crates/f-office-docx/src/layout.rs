@@ -2059,6 +2059,9 @@ pub struct Layout<'a> {
     /// paragraph left open for the frame to close once the frame's last line has its place
     /// ([`Self::close_frame_last_box`]). None otherwise.
     open_last_box: Option<paragraph::OpenLastBox>,
+    /// Where the box of the last paragraph opened, its side lines and shading, or that the box of
+    /// the next one opened on the page before the first page of this layout.
+    box_opening: paragraph::BoxOpening,
     /// What the own space before of the paragraph being laid out does at the top of the next
     /// page: it stays for the first paragraph after a continuous section end.
     new_page_space: NewPageSpace,
@@ -2474,6 +2477,7 @@ impl<'a> Layout<'a> {
             drawings_under_fill: None,
             open_frame: None,
             open_last_box: None,
+            box_opening: paragraph::BoxOpening::NONE,
             new_page_space: NewPageSpace::Goes,
             last_bar: None,
             text_part: ((0, 0), (0, 0)),

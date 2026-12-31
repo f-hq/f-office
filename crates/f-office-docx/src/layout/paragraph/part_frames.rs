@@ -104,7 +104,7 @@ impl Layout<'_> {
 
     /// Where the side lines and the shading of a part after a paragraph's first start: at the
     /// top of the column being filled, with no top line drawn there and the page's own fills.
-    fn continued_start(&self) -> (SidesFrom, FillFrom) {
+    pub(super) fn continued_start(&self) -> (SidesFrom, FillFrom) {
         let page = self.output.pages.len();
         ((page, self.column_top, None), (None, page, self.column_top))
     }

@@ -1339,6 +1339,9 @@ impl Layout<'_> {
             moved_first_space: _,
             moved_with_prior_wrap: _,
             held_borders: _,
+            // Only the first paragraph of a layout that resumes reads it from before, and each
+            // paragraph sets it when its box opens.
+            box_opening: _,
             new_page_space: _,
             text_part: _,
             text_piece_length: _,

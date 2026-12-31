@@ -4,6 +4,7 @@
 mod collapsed;
 mod fast_path;
 mod objects;
+mod shading;
 
 use f_office_xml::{NodeKey, XmlPart};
 
