@@ -778,7 +778,7 @@ fn a_lone_page_break_stays_at_a_pages_foot_without_room_for_its_space_before() {
     };
     let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
     let text = "<w:r><w:t>t</w:t></w:r>";
-    // The page of "x" after `lines` lines, of which 63 fill the page, and the paragraph.
+    // The page of "x" after `lines` lines, of which 64 fill the page, and the paragraph.
     let next =
         |lines: usize, paragraph: &str| pages(&(filler(lines) + paragraph + &p("x")), NORMAL, "x");
     // The line has room, and the space before does not.
@@ -794,4 +794,35 @@ fn a_lone_page_break_stays_at_a_pages_foot_without_room_for_its_space_before() {
     // A kept line above stays with the break.
     let chain = filler(61) + &kept("k") + &spaced(1440, page) + &p("x");
     assert_eq!(pages(&chain, NORMAL, "kx"), [0, 1]);
+}
+
+#[test]
+fn a_page_field_shows_the_page_of_its_line_and_breaks_the_lines_at_that_number() {
+    let field = r#"<w:fldSimple w:instr=" PAGE "><w:r><w:t>0</w:t></w:r></w:fldSimple>"#;
+    let text = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let br = |kind: &str| format!("<w:r><w:br{kind}/></w:r>");
+    let end = r#"<w:sectPr><w:pgNumType w:start="8"/></w:sectPr>"#;
+    // The pages of the digit `ch` where the first page is page 8.
+    let digit = |body: &str, ch: char| -> Vec<usize> {
+        let list = lay_out(&format!("{body}{end}"), NORMAL, Some(15));
+        find_all(&list, ch).iter().map(|place| place.0).collect()
+    };
+    // The whole line moves.
+    let moved = filler(64) + &format!("<w:p>{}{field}</w:p>", text("m"));
+    assert_eq!((digit(&moved, '8'), digit(&moved, '9')), (vec![], vec![1]));
+    // Lines on four pages: 8, 9, 10 and 11, with a digit of the text beside each field.
+    let next = br(r#" w:type="page""#);
+    let parts = [text("8 "), text("9 "), text("8 "), text("9 ")].map(|digit| digit + field);
+    let split = format!("<w:p>{}</w:p>", parts.join(&next));
+    assert_eq!(digit(&split, '8'), [0, 0, 2]);
+    assert_eq!(digit(&split, '9'), [1, 1, 3]);
+    assert_eq!(digit(&split, '1'), [2, 3, 3]);
+    assert_eq!(digit(&split, '0'), [2]);
+    // A row that splits between two pages.
+    let lines = vec![field; 3].join(&br(""));
+    let row = format!(
+        "<w:tbl><w:tr><w:tc><w:p><w:pPr><w:widowControl w:val=\"0\"/></w:pPr>{lines}</w:p></w:tc></w:tr></w:tbl>"
+    );
+    let row = filler(62) + &row + &p("e");
+    assert_eq!((digit(&row, '8'), digit(&row, '9')), (vec![0, 0], vec![1]));
 }

@@ -18,6 +18,8 @@ pub(super) struct PageFields {
     page: usize,
     /// The number as they show it.
     text: String,
+    /// The numbers that the fields of the lines on earlier pages show.
+    earlier: Vec<String>,
 }
 
 impl Layout<'_> {
@@ -33,6 +35,7 @@ impl Layout<'_> {
         holds.then(|| PageFields {
             page: self.text_page(),
             text: self.page_text(&Content::PageNumber),
+            earlier: Vec::new(),
         })
     }
 
@@ -68,14 +71,15 @@ impl Layout<'_> {
             return false;
         };
         let text = self.page_text(&Content::PageNumber);
-        let from = std::mem::replace(&mut fields.text, text);
+        let shown = std::mem::replace(&mut fields.text, text);
+        fields.earlier.push(shown);
         fields.page = page;
         let Some(start) = lines.get(index).map(|line| line.source.start) else {
             return false;
         };
         let renewed = self.pieces_again(paragraph, resolved);
         let head = pieces.get(..start).unwrap_or_default();
-        let Some(at) = same_place(head, &renewed, (&from, &fields.text)) else {
+        let Some(at) = same_place(head, &renewed, (&fields.earlier, &fields.text)) else {
             return false;
         };
         pieces.truncate(start);
@@ -93,12 +97,13 @@ impl Layout<'_> {
 }
 
 /// How many pieces of `renewed` hold what the pieces `head` at the start of the paragraph hold, when
-/// its `PAGE` fields show the second of `texts` there and the first in `head`, or a number of an
-/// earlier page; `None` when the two do not agree.
-fn same_place(head: &[Piece], renewed: &[Piece], (from, to): (&str, &str)) -> Option<usize> {
-    if from.chars().count() == to.chars().count() {
-        return Some(head.len()).filter(|&at| at <= renewed.len());
-    }
+/// its `PAGE` fields show `to` there and one of `earlier` in `head`; `None` when the two do not
+/// agree.
+fn same_place(
+    head: &[Piece],
+    renewed: &[Piece],
+    (earlier, to): (&[String], &str),
+) -> Option<usize> {
     let shows = |pieces: &[Piece], at: usize, text: &str| {
         text.chars().enumerate().all(
             |(n, ch)| matches!(pieces.get(at + n), Some(Piece::Glyph(glyph)) if glyph.ch == ch),
@@ -110,7 +115,10 @@ fn same_place(head: &[Piece], renewed: &[Piece], (from, to): (&str, &str)) -> Op
     };
     let (mut old, mut new) = (0, 0);
     while old < head.len() {
-        if shows(head, old, from) && shows(renewed, new, to) && !shows(head, old, to) {
+        let field = Some(new)
+            .filter(|&new| shows(renewed, new, to) && !shows(head, old, to))
+            .and_then(|_| earlier.iter().find(|from| shows(head, old, from)));
+        if let Some(from) = field {
             old += from.chars().count();
             new += to.chars().count();
         } else if same(head.get(old)?, renewed.get(new)?) {
