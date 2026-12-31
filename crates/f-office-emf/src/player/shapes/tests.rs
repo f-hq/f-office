@@ -258,6 +258,27 @@ fn gradient_fill_and_setpixel_play_cleanly() {
 }
 
 #[test]
+fn gradient_fill_triangle_is_skipped_without_stopping_later_records() {
+    let mut tri = le(&[0, 0, 40, 20, 3, 1, 2]);
+    for (x, y, r, g, b) in [
+        (0, 20, 0xFF00u16, 0, 0),
+        (40, 20, 0, 0xFF00, 0),
+        (20, 0, 0, 0, 0xFF00),
+    ] {
+        tri.extend(le(&[x, y]));
+        for c in [r, g, b, 0u16] {
+            tri.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    tri.extend(le(&[0, 1, 2]));
+    let records = [record(118, &tri), record(15, &le(&[5, 5, 0x0000_00FF]))];
+    let played = play(&file(&records), frame()).unwrap();
+    assert!(played.warnings.is_empty());
+    assert_eq!(played.value.len(), 1);
+    assert!(matches!(&played.value[0], Drawing::Item(Item::Path(_))));
+}
+
+#[test]
 fn stock_fonts_opaque_bkmode_and_strikeout_play_cleanly() {
     let mut font_strike = font("Arial", -12, 400);
     font_strike[26] = 1; // lfStrikeOut = 1
