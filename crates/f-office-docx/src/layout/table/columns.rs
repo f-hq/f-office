@@ -4236,6 +4236,39 @@ mod tests {
     }
 
     #[test]
+    fn a_column_without_a_width_takes_its_least_width_where_the_asked_widths_do_not_fit() {
+        let spec = |min: i64, max: i64, asked: Option<i64>| ColumnSpec {
+            min: tw(min),
+            max: tw(max),
+            pad: tw(216),
+            asked: asked.map_or(AskedWidth::Auto, |width| AskedWidth::Fixed {
+                width: tw(width),
+                from_span: false,
+            }),
+            ..ColumnSpec::default()
+        };
+        let fit = |last: ColumnSpec, target: i64| {
+            let mut specs = [spec(500, 500, Some(3000)), spec(500, 500, Some(1500)), last];
+            let rules = rules(PercentRest::AsWithoutPercent);
+            fit_autofit_columns(&mut specs, Some(tw(target)), tw(9360), false, &rules)
+        };
+        // 4,000 twips lack 1,100 beside the least width: the others give them up 5 to 2.
+        assert_eq!(
+            fit(spec(600, 2500, None), 4000),
+            vec![tw(2214), tw(1186), tw(600)]
+        );
+        // A column of 0 twips has its least width there too, and widens with the others.
+        assert_eq!(
+            fit(spec(600, 2500, Some(0)), 4000),
+            vec![tw(2214), tw(1186), tw(600)]
+        );
+        assert_eq!(
+            fit(spec(600, 2500, Some(0)), 7650),
+            vec![tw(4500), tw(2250), tw(900)]
+        );
+    }
+
+    #[test]
     fn columns_beside_a_percent_column_share_the_rest_as_without_percents_where_the_target_does() {
         // A column of 1,800 twips whose least width is 1,842, a column that asks for nothing
         // and a column of 40% (3,738 of 9,344 twips).
