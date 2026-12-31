@@ -613,6 +613,12 @@ impl Line {
         index == 0 && !last && self.holds_only_page_break()
     }
 
+    /// Whether the line is the only one of its paragraph and holds only a page break.
+    #[must_use]
+    pub fn is_lone_page_break(&self, index: usize, last: bool) -> bool {
+        index == 0 && last && self.holds_only_page_break()
+    }
+
     /// Whether the line holds nothing and ends at a page break.
     #[must_use]
     pub fn holds_only_page_break(&self) -> bool {

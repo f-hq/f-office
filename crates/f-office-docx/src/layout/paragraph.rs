@@ -1741,6 +1741,11 @@ impl<'a> Layout<'a> {
         }) {
             return Some((y, true));
         }
+        if let [line] = lines.as_slice()
+            && line.is_lone_page_break(0, true)
+        {
+            y -= std::mem::take(&mut space_before);
+        }
         let may_split = !whole && splits_kept(r, lines.len());
         let frame = self.frame(r);
         let dropped = next.is_some_and(|next| drops_after(&Previous::of(&r.props), &next.props));
@@ -2752,6 +2757,9 @@ impl<'a> Layout<'a> {
             return (false, false);
         };
         let last = index + 1 == lines.len();
+        if line.is_lone_page_break(index, last) {
+            self.drop_space_of_lone_page_break(line, props, mark_face);
+        }
         let stays = self.empty_lines() == super::EmptyLines::Stay && line.placed.is_empty();
         let can_leave =
             !waiting.has_placed() || holds_later(line, later) || waiting.holds_waiting(line);
@@ -2764,6 +2772,26 @@ impl<'a> Layout<'a> {
             self.own_space_before = self.leave_column(self.own_space_before);
         }
         (stays, overflowed)
+    }
+
+    /// Takes the space before away from the paragraph of `line`, which holds only a page break,
+    /// where the page has room for the line alone: that space needs no room at a page's foot.
+    fn drop_space_of_lone_page_break(
+        &mut self,
+        line: &Line,
+        props: &ParaProps,
+        mark: Option<FaceIndex>,
+    ) {
+        let space = self.own_space_before;
+        if space == Length::ZERO || !self.leaves_page(line, props, (mark, 0, true)) {
+            return;
+        }
+        self.y -= space;
+        if self.leaves_page(line, props, (mark, 0, true)) {
+            self.y += space;
+        } else {
+            self.own_space_before = Length::ZERO;
+        }
     }
 
     /// Places one line of `paragraph`, updates anchor-page, widow, and above-line border room

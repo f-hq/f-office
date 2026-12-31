@@ -770,3 +770,25 @@ fn carried_column_break_space_before_survives_wrap_clearing_in_next_column() {
         "carried w:before=200 must remain below cleared wrap band: y0={y0} y200={y200}"
     );
 }
+
+#[test]
+fn a_lone_page_break_stays_at_a_pages_foot_without_room_for_its_space_before() {
+    let spaced = |before: u32, runs: &str| {
+        format!(r#"<w:p><w:pPr><w:spacing w:before="{before}" w:after="0"/></w:pPr>{runs}</w:p>"#)
+    };
+    let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
+    let text = "<w:r><w:t>t</w:t></w:r>";
+    // The page of "x" after `lines` lines of the 63 that fit and the paragraph.
+    let next =
+        |lines: usize, paragraph: &str| pages(&(filler(lines) + paragraph + &p("x")), NORMAL, "x");
+    // The line has room, and the space before does not.
+    assert_eq!(next(62, &spaced(240, page)), [1]);
+    assert_eq!(next(62, &spaced(1440, page)), [1]);
+    // Neither has room, so the break moves and leaves a page empty.
+    assert_eq!(next(63, &spaced(240, page)), [2]);
+    // A break after text needs the room of the space, as text does.
+    assert_eq!(next(62, &spaced(240, &format!("{text}{page}"))), [2]);
+    // A kept line above stays with the break.
+    let chain = filler(61) + &kept("k") + &spaced(240, page) + &p("x");
+    assert_eq!(pages(&chain, NORMAL, "kx"), [0, 1]);
+}
