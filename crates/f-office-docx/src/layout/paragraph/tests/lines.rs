@@ -604,6 +604,59 @@ fn centers_at_least_grid_text_between_its_exact_top_and_bottom_dots() {
 }
 
 #[test]
+fn clamps_at_least_grid_baseline_to_page_box_bottom() {
+    // At 300 dpi (1 twip = 5/24 dot, 1 dot = 4.8 twips) on pitch = 312 twips (65 dots):
+    // 15.5 pt fake face has ascent = 51.667 (52 dots), descent = 12.917 (13 dots), sum = 64.583
+    // (65 dots == pitch, extra = 0.208 -> 0 dots).
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let make_after_spacer = |spacer: u32, before: u32, min: u32, after: u32, size: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{spacer}" w:lineRule="exact" w:after="0"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="{min}" w:lineRule="atLeast"/><w:rPr><w:sz w:val="{size}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    // 1) spacer = 243 twips (50.625 dots -> top = 350.625, rounds to 351); min = 402 twips
+    // (83.75 dots, rounds up to 84). Relative clamp gives 351 + (84 - 13) = 422, but exact
+    // page bottom is 350.625 + 83.75 = 434.375 -> dot 434, so baseline clamps to 434 - 13 = 421.
+    assert_eq!(make_after_spacer(243, 0, 402, 0, 31), 421);
+    // 2) Same fractional top and min with 10.5 pt (extra = 10.625 dots > 0): relative baseline is
+    // 351 + 64 = 415, well above clamp 434 - 9 = 425, so the clamp does not move it.
+    assert_eq!(make_after_spacer(243, 0, 402, 0, 21), 415);
+    // 3) Same 15.5 pt line with after = 100 twips (20.833 dots): box bottom is 434.375 + 20.833
+    // = 455.208 -> dot 455, well below 422 + 13 = 435, so the clamp does not act.
+    assert_eq!(make_after_spacer(243, 0, 402, 100, 31), 422);
+    // 4) before > 0 where boxed = before + min rounds down (AtLeastBox): spacer = 241 (50.208d,
+    // box_top = 350.208 -> 350), before = 27 (5.625d, line_top = 355.833 -> 356), min = 402
+    // (83.75d). boxed = 429 twips = 89.375d (rounds DOWN to 89). Exact bottom is 439.583 -> 440,
+    // but AtLeastBox bottom is place(box_top) + snap(boxed) = 350 + 89 = 439 -> 439 - 13 = 426.
+    assert_eq!(make_after_spacer(241, 27, 402, 0, 31), 426);
+    // 5) before > 0 where min alone rounds down (400 twips = 83.333d -> 0-origin clamp would cut
+    // unclamped 71 to 70), while boxed = before + min rounds up (27 + 400 = 427 twips = 88.958d):
+    // spacer = 243 (50.625d, box_top = 350.625), line_top = 356.25d (-> 356), exact bottom is
+    // 439.583d (-> 440), so the page-position clamp 440 - 13 = 427 must NOT double-clamp
+    // 356 + 71 = 427 down to 426.
+    assert_eq!(make_after_spacer(243, 27, 400, 0, 31), 427);
+    // 6) Exact half-dot page bottom tie decided by twips_rest (300 dpi): top_mar = 1440 (300d,
+    // rest 0), three spacers summing to 234 twips (48.75d -> top = 348.75d), min = 402 twips
+    // (83.75d, rest +0.4 part). Both land at top + min = 432.500d (exact half-dot):
+    let make_tie = |s1: u32, s2: u32, s3: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{s1}" w:lineRule="exact" w:after="0"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:line="{s2}" w:lineRule="exact" w:after="0"/></w:pPr><w:r><w:t>y</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:line="{s3}" w:lineRule="exact" w:after="0"/></w:pPr><w:r><w:t>z</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:line="402" w:lineRule="atLeast" w:after="0"/><w:rPr><w:sz w:val="31"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="31"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    // Both land at top = 348.75d (rounds to 349), top + min = 432.500d (exact half-dot!):
+    // - negative cumulative twips_rest (113 + 118 + 3 = 234, rest -1.2 + 0.4 = -0.8):
+    //   bottom rounds DOWN to 432 -> clamps to 432 - 13 = 419.
+    assert_eq!(make_tie(113, 118, 3), 419);
+    // - positive cumulative twips_rest (112 + 112 + 10 = 234, rest +0.4 + 0.4 + 0 + 0.4 = +1.2):
+    //   bottom rounds UP to 433 -> 433 - 13 = 420 (no clamp).
+    assert_eq!(make_tie(112, 112, 10), 420);
+}
+
+#[test]
 fn drops_cell_end_after_autospacing_in_grid_line_box() {
     let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
     // At the end of a table cell under HTML automatic spacing, `afterAutospacing="1"` is dropped

@@ -125,6 +125,11 @@ pub(in crate::layout) struct StepsBand {
     /// Exact distance from the line's top to the top of its centered single text (including any
     /// `atLeast` room above the grid steps when the minimum exceeds the grid steps).
     pub(in crate::layout) exact_top: Length,
+    /// Space after following an at-least grid line whose minimum exceeds its grid steps
+    /// (`on_grid_at_least`), used to clamp the placed baseline so the rounded descent never ends
+    /// below the dot of the bottom of the minimum and space after at the line's page position.
+    /// `None` for automatic spacing and at-least lines whose minimum does not exceed the steps.
+    pub(in crate::layout) at_least_after: Option<Length>,
 }
 
 /// Where a line lies in the steps of a line grid with its ascent and descent rounded apart
@@ -1269,15 +1274,14 @@ impl Layout<'_> {
             .dots(box_bottom - nearest_dots(&self.device, extra + after_parts));
         // The rounded ascent and descent stand centered between the dots of the text's exact
         // top and bottom: half of the dots that they leave free goes above them, a half dot
-        // down the page, but the rounded descent never ends below the dot of the bottom of the
-        // minimum and the space after.
+        // down the page. The clamp against the bottom of the minimum and the space after is
+        // enforced at the line's exact page position in `grid_at_least_clamped`.
         let above = self.device.snap(ascent);
         let below = self.device.snap(descent);
         let free = self
             .device
             .count(text_bottom - text_top - above - below, Rounding::HalfUp);
-        let baseline = (text_top + above + self.device.dots((free + 1).div_euclid(2)))
-            .min(self.device.dots(box_bottom) - below);
+        let baseline = text_top + above + self.device.dots((free + 1).div_euclid(2));
         let steps_band = steps_band.map(|_| StepsBand {
             above: baseline - text_top,
             height: self.device.dots(nearest_dots(&self.device, min_parts)),
@@ -1288,6 +1292,7 @@ impl Layout<'_> {
                 ))
                 .unwrap_or(0),
             ),
+            at_least_after: Some(after),
         });
         (min, baseline, None, steps_band)
     }
@@ -3421,12 +3426,49 @@ fn boxed_baseline_and_form(
     } else if device.snap(size.baseline) == size.baseline {
         // A baseline whole dots below the top rounds with the top, on every line that comes
         // here: of multiple spacing, beside a taller object, or with its space after outside
-        // its box.
-        let at = box_top_place(device, top, ties, box_top) + size.baseline;
+        // its box. An at-least line on a document line grid whose minimum exceeds its grid steps
+        // also clamps so its rounded descent never ends below the dot of the bottom of its
+        // minimum and space after at the line's page position.
+        let at = grid_at_least_clamped(
+            device,
+            (top, before),
+            size,
+            ties,
+            (own, twips),
+            box_top_place(device, top, ties, box_top) + size.baseline,
+        );
         (at, BaselineForm::WholeDotsBelowTop)
     } else {
         rounded_baseline_and_form(device, top, size, ties)
     }
+}
+
+/// Clamps the placed baseline `at` of an at-least line on a document line grid whose minimum
+/// exceeds its grid steps (`StepsBand::at_least_after`) so its rounded descent never ends below
+/// the dot of the bottom of its box (`before + min + after`) at the line's exact page position
+/// `top`: `place(top - before) + snap(boxed)` when the box's height rounds down (as in
+/// `BaselineForm::AtLeastBox`), else `place(top + min + after)`. Leaves every other line
+/// untouched.
+fn grid_at_least_clamped(
+    device: &Device,
+    (top, before): (ExactPlace, Length),
+    size: &LineBox,
+    ties: Ties,
+    (own, twips): (i64, Option<i64>),
+    at: Length,
+) -> Length {
+    let Some(after) = size.steps_band.and_then(|band| band.at_least_after) else {
+        return at;
+    };
+    let boxed = before + size.height + after;
+    let bottom_dot = if device.snap(boxed) < boxed {
+        place(device, top - before, ties) + device.snap(boxed)
+    } else {
+        let after_rest = twips.and_then(|_| twips_rest(device, after)).unwrap_or(0);
+        let bottom = ExactPlace::carried(top.at + size.height + after, top.rest + own + after_rest);
+        place(device, bottom, ties)
+    };
+    at.min(bottom_dot - device.snap(size.descent))
 }
 
 /// The baseline and its form of a line whose baseline lies whole dots below the top of its box
@@ -3663,6 +3705,7 @@ fn grid_parts_line(
         exact_top: Length::from_units(
             i64::try_from(div_round_i128(centered_top, i128::from(STEPS_PARTS))).unwrap_or(0),
         ),
+        at_least_after: None,
     };
     let parts = steps_parts(
         device,
