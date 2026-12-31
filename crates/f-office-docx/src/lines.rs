@@ -50,7 +50,8 @@ pub enum ScriptPart {
 /// the item on the dots of the box ([`ScriptPart::FirstItem`], [`ScriptPart::NextItem`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverstrikeItem {
-    /// The item's width, with the room between its letters.
+    /// The item's width, with the room between its letters, or the box's width for an item that
+    /// [`Self::spread`] spreads over the box.
     pub width: Length,
     /// The width of the widest item, which is the box's width.
     pub widest: Length,
@@ -59,6 +60,10 @@ pub struct OverstrikeItem {
     pub lead: Length,
     /// Where the item stands in the room that the widest item leaves it.
     pub align: crate::body::OverstrikeAlign,
+    /// Whether the item spreads over the whole box with its room as spacing, as a narrower item
+    /// under `\ad` does: the device then counts its places from the box's start and ends it at
+    /// the box's end.
+    pub spread: bool,
 }
 
 impl OverstrikeItem {

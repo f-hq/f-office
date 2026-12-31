@@ -8366,6 +8366,13 @@ fn dots_in_body_on_word_win(body: &str, first: char, letters: &str) -> Vec<i64> 
         .collect()
 }
 
+/// A field of the code `code` at 10 pt, in runs of its own.
+fn eq_overstrike_field(code: &str) -> String {
+    format!(
+        r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
+    )
+}
+
 /// A run of `text` at `size` half-points with the run properties `look`.
 fn looked_run(size: u32, look: &str, text: &str) -> String {
     format!(
@@ -9175,15 +9182,11 @@ fn an_eq_overstrike_box_starts_at_the_dot_nearest_its_exact_place() {
     // the steps take as 42. After some counts of letters the steps reach a dot right of the one
     // nearest to the next letter's exact place. A box starts at the nearest one, where a letter in
     // its place goes where the steps reach, and the letter after the box goes on 42 dots later.
-    let field = |code: &str| {
-        format!(
-            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
-        )
-    };
     let mut apart = 0;
     for count in 1..8 {
         let before = looked_run(20, "", &format!("S{}", "a".repeat(count)));
-        let boxed = before.clone() + &field(" eq \\o\\ac(B,C)") + &looked_run(20, "", "X");
+        let boxed =
+            before.clone() + &eq_overstrike_field(" eq \\o\\ac(B,C)") + &looked_run(20, "", "X");
         let nearest = (i64::try_from(count + 1).unwrap() * 125 + 1) / 3;
         assert_eq!(
             dots_on_word_win(&boxed, 'S', "BX"),
@@ -9205,17 +9208,33 @@ fn the_later_items_of_an_eq_overstrike_go_on_from_the_dots_of_the_items_before()
     // item the device goes on by the item's own nearest dots, 42 for `C`, and back by its lead
     // and counted width, so that `DDD` lands 0 and 1 dots right of the box's start and `EE` after
     // its lead from there. The text after the box goes on 125 dots after its start.
-    let field = |code: &str| {
-        format!(
-            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
-        )
-    };
     for (count, dots) in [(1, [124, 83, 103, 208]), (3, [209, 168, 189, 292])] {
         let runs = looked_run(20, "", &format!("S{}", "a".repeat(count)))
-            + &field(" eq \\o\\ac(C,DDD,EE)")
+            + &eq_overstrike_field(" eq \\o\\ac(C,DDD,EE)")
             + &looked_run(20, "", "X");
         assert_eq!(dots_on_word_win(&runs, 'S', "CDEX"), dots, "{count}");
     }
+}
+
+#[test]
+fn the_device_goes_on_across_the_items_of_an_eq_overstrike_as_across_one_text() {
+    // After `S` and two `a` the box starts on dot 125, and each fake letter is 41 2/3 dots wide.
+    // The device goes on across `C` to dot 42 and across `C` and `E` to dot 83, the nearest to
+    // their summed 83 1/3, one dot short of the 84 of their own nearest dots, so that `DDD`, after
+    // two shifts back of a lead and 42 dots each, lands one dot left of the box's start.
+    let runs = looked_run(20, "", "Saa")
+        + &eq_overstrike_field(" eq \\o\\ac(C,E,DDD)")
+        + &looked_run(20, "", "X");
+    assert_eq!(dots_on_word_win(&runs, 'S', "CEDX"), [166, 166, 124, 250]);
+}
+
+#[test]
+fn a_narrower_item_of_an_eq_overstrike_under_ad_ends_at_the_end_of_the_box() {
+    // After `S` and three `a` the box starts at 166 2/3 dots, on dot 167. `C` counts 41 dots from
+    // there and has 42 of its own, but under `\ad` it spreads over the box with its room after it,
+    // and the device ends it at the box's end, 83 dots on, so that `DD` stands on the box's dot.
+    let runs = looked_run(20, "", "Saaa") + &eq_overstrike_field(" eq \\o\\ad(C,DD)");
+    assert_eq!(dots_on_word_win(&runs, 'S', "CD"), [167, 167]);
 }
 
 #[test]
