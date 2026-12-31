@@ -7489,6 +7489,196 @@ mod tests {
         );
     }
 
+    fn run_symbol_ea_layout<R>(
+        fonts: &dyn crate::Fonts,
+        balance: bool,
+        run: impl FnOnce(&mut Layout<'_>) -> R,
+    ) -> R {
+        let styles_xml = format!(
+            concat!(
+                r#"<w:styles xmlns:w="{W}">"#,
+                r#"<w:docDefaults><w:rPrDefault><w:rPr>"#,
+                r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Fake Mincho"/>"#,
+                r#"<w:sz w:val="24"/>"#,
+                r#"</w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#,
+            ),
+            W = W,
+        );
+        let sp = Document::parse(styles_xml.as_bytes(), &Limits::default()).unwrap();
+        let styles = Styles::read(&mut PartReader::new(&sp), sp.root().unwrap());
+        let mut settings = Settings::default();
+        if balance {
+            settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+        }
+        let (theme, table) = (Theme::default(), FontTable::default());
+        let mut context = base_context(&styles, &settings);
+        context.quirks.east_asian_auto_space = crate::quirks::EastAsianAutoSpace::AverageWidthHalf;
+        context.quirks.symbol_text = crate::quirks::SymbolText::TableOrSymbol;
+        let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
+        let stories = context.for_stories();
+        let section = Section::default();
+        let sections = Sections::one(SectionLayout::plain(&section, 1));
+        let mut layout = Layout::new(
+            (&context, &stories),
+            &sections,
+            Shaper::new(fonts, &theme, &table, &shaper),
+        );
+        run(&mut layout)
+    }
+
+    #[test]
+    fn symbol_font_text_runs_suppress_east_asian_auto_space_while_w_sym_keeps_it() {
+        use f_office_units::Length;
+
+        let spaced = |inner: &str| -> Vec<bool> {
+            run_symbol_ea_layout(&NarrowSpaceFonts, false, |layout| {
+                let para_xml = format!(r#"<w:hdr xmlns:w="{W}"><w:p>{inner}</w:p></w:hdr>"#);
+                let parsed = Document::parse(para_xml.as_bytes(), &Limits::default()).unwrap();
+                let blocks =
+                    crate::body::read_blocks(&mut PartReader::new(&parsed), parsed.root().unwrap());
+                let Block::Paragraph(paragraph) = &blocks[0] else {
+                    panic!("expected paragraph");
+                };
+                let resolved = layout.resolve(paragraph);
+                let (pieces, _, _, _) = layout.paragraph_pieces(
+                    paragraph,
+                    &resolved,
+                    false,
+                    super::RuleRoom::default(),
+                );
+                pieces
+                    .into_iter()
+                    .filter_map(|p| match p {
+                        Piece::Glyph(g) => Some(g.auto_space > Length::ZERO),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+
+        // `<w:t>` runs in a symbol font map through U+F000 + byte before autoSpaceDE/autoSpaceDN.
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>本</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr><w:t>A</w:t></w:r><w:r><w:t>本</w:t></w:r>"#
+            ),
+            vec![false, false, false]
+        );
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>本</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t>本</w:t></w:r>"#
+            ),
+            vec![false, false, false]
+        );
+        // `<w:sym>` classifies autoSpaceDE/autoSpaceDN on both sides from its source code point.
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>本</w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="0041"/></w:r><w:r><w:t>本</w:t></w:r>"#
+            ),
+            vec![true, true, false]
+        );
+        assert_eq!(
+            spaced(
+                r#"<w:r><w:t>本</w:t></w:r><w:r><w:sym w:font="Wingdings" w:char="0031"/></w:r><w:r><w:t>本</w:t></w:r>"#
+            ),
+            vec![true, true, false]
+        );
+    }
+
+    #[test]
+    fn balanced_symbol_fonts_switch_only_referenced_symbol_w_sym_to_quarter_em() {
+        use f_office_units::Length;
+
+        struct WideSymbolFonts;
+        impl crate::Fonts for WideSymbolFonts {
+            fn face(
+                &self,
+                family: &f_office_fonts::FamilyName,
+                bold: bool,
+                italic: bool,
+            ) -> Option<crate::ChosenFace> {
+                let mut chosen = Fake.face(family, bold, italic)?;
+                if f_office_fonts::SymbolFont::of(family.as_str()).is_some() {
+                    chosen.metrics.east_asian = false;
+                    chosen.metrics.average_width = 880;
+                }
+                Some(chosen)
+            }
+            fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+                Fake.glyph(font, ch)
+            }
+            fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+                Fake.advance(font, glyph)
+            }
+        }
+
+        let measure_gap = |body_inner: &str, balance: bool| -> (Length, Length) {
+            run_symbol_ea_layout(&WideSymbolFonts, balance, |layout| {
+                let xml = format!(r#"<w:hdr xmlns:w="{W}">{body_inner}</w:hdr>"#);
+                let parsed = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+                let blocks =
+                    crate::body::read_blocks(&mut PartReader::new(&parsed), parsed.root().unwrap());
+                layout.record_balanced_symbol_fonts(&blocks);
+                let mut gap = |idx: usize| {
+                    let Block::Paragraph(p) = &blocks[idx] else {
+                        panic!("expected paragraph");
+                    };
+                    let resolved = layout.resolve(p);
+                    let (pieces, _, _, _) =
+                        layout.paragraph_pieces(p, &resolved, false, super::RuleRoom::default());
+                    match &pieces[0] {
+                        Piece::Glyph(g) => g.auto_space,
+                        _ => panic!("expected glyph"),
+                    }
+                };
+                (gap(0), gap(1))
+            })
+        };
+
+        let quarter = Length::from_points(3).unwrap();
+        let sym_paras = concat!(
+            r#"<w:p><w:r><w:sym w:font="Wingdings" w:char="00FE"/></w:r><w:r><w:t>本</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:sym w:font="Symbol" w:char="0061"/></w:r><w:r><w:t>本</w:t></w:r></w:p>"#,
+        );
+        // Bare <w:sym>: both Wingdings and Symbol use AverageWidthHalf (> 3 pt).
+        let (wd0, sym0) = measure_gap(sym_paras, true);
+        assert!(wd0 > quarter && sym0 > quarter);
+        // Trailing body run with ascii+hAnsi=Wingdings switches only Wingdings to QuarterEm.
+        let with_wd = format!(
+            r#"{sym_paras}<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr><w:t>A</w:t></w:r></w:p>"#
+        );
+        assert_eq!(measure_gap(&with_wd, true), (quarter, sym0));
+        // Without balanceSingleByteDoubleByteWidth, Wingdings stays AverageWidthHalf.
+        assert_eq!(measure_gap(&with_wd, false), (wd0, sym0));
+        // Non-triggering mentions (ascii-only, empty run, non-EA eastAsia) leave Symbol unchanged.
+        let non_triggers = format!(
+            concat!(
+                "{sym_paras}",
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rFonts w:hAnsi="Symbol"/></w:rPr></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:eastAsia="Calibri"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+            ),
+            sym_paras = sym_paras
+        );
+        assert_eq!(measure_gap(&non_triggers, true), (wd0, sym0));
+        // hAnsi-only Symbol with a non-ASCII character switches only Symbol to QuarterEm.
+        let hansi_sym = format!(
+            r#"{sym_paras}<w:p><w:r><w:rPr><w:rFonts w:hAnsi="Symbol"/></w:rPr><w:t>é</w:t></w:r></w:p>"#
+        );
+        assert_eq!(measure_gap(&hansi_sym, true), (wd0, quarter));
+        // Realized face key must match size, bold, italic, and scale (w:w).
+        let diff_axes = format!(
+            concat!(
+                "{sym_paras}",
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/><w:sz w:val="28"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/><w:b/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/><w:i/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/><w:w w:val="80"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+            ),
+            sym_paras = sym_paras
+        );
+        assert_eq!(measure_gap(&diff_axes, true), (wd0, sym0));
+    }
+
     #[test]
     fn a_list_label_takes_no_auto_space_inside_or_before_the_text() {
         let list = |label: &str| {

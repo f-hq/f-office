@@ -2032,6 +2032,11 @@ pub struct Shaper<'a> {
     /// other than the Western `00` ([`Self::set_east_asian_default_in_use`]); true until the
     /// layout of a body finds otherwise.
     east_asian_default_in_use: bool,
+    /// Realized `(SymbolFont, size, bold, italic, scale)` keys referenced in rendered story
+    /// runs/paragraph marks with matching `w:hAnsi` and an East Asian `w:eastAsia` slot
+    /// ([`Self::set_balanced_symbols`]), which switch `<w:sym>` East Asian auto-space from
+    /// `AverageWidthHalf` to `QuarterEm` under `w:balanceSingleByteDoubleByteWidth`.
+    balanced_symbols: Option<std::rc::Rc<[BalancedSymbolKey]>>,
     /// The curly quotation marks that have a blank half in the paragraph that the shaper
     /// measures ([`Self::set_blank_quotes`]).
     blank_quotes: BlankQuotes,
@@ -2081,6 +2086,17 @@ impl MeasurePass {
     }
 }
 
+/// Realized font-face key `(font, size, bold, italic, scale)` for a symbol font switched to
+/// `BalanceWidth::HalfEm` under `w:balanceSingleByteDoubleByteWidth`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct BalancedSymbolKey {
+    font: SymbolFont,
+    size: Length,
+    bold: bool,
+    italic: bool,
+    scale: i64,
+}
+
 /// Owned, lifetime-free shaper state preserved across incremental layout steps.
 pub(crate) struct ShaperState {
     faces: Vec<Face>,
@@ -2095,6 +2111,7 @@ pub(crate) struct ShaperState {
     measure_pass: MeasurePass,
     east_asian_default: bool,
     east_asian_default_in_use: bool,
+    balanced_symbols: Option<std::rc::Rc<[BalancedSymbolKey]>>,
     languages: std::rc::Rc<std::cell::RefCell<LanguageTable>>,
 }
 
@@ -2123,6 +2140,7 @@ impl<'a> Shaper<'a> {
             measure_pass: self.measure_pass,
             east_asian_default: self.east_asian_default,
             east_asian_default_in_use: self.east_asian_default_in_use,
+            balanced_symbols: self.balanced_symbols,
             languages: self.languages,
         }
     }
@@ -2152,6 +2170,7 @@ impl<'a> Shaper<'a> {
             measure_pass: state.measure_pass,
             east_asian_default: state.east_asian_default,
             east_asian_default_in_use: state.east_asian_default_in_use,
+            balanced_symbols: state.balanced_symbols,
             blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
@@ -2338,6 +2357,7 @@ impl<'a> Shaper<'a> {
             measure_pass: MeasurePass::Line,
             east_asian_default: false,
             east_asian_default_in_use: true,
+            balanced_symbols: None,
             blank_quotes: BlankQuotes::EastAsian,
             sticky_ea_fallback: None,
             sticky_block_substitute: None,
@@ -2432,6 +2452,78 @@ impl<'a> Shaper<'a> {
     /// ([`Self::set_east_asian_default_in_use`]).
     pub(crate) const fn east_asian_default_in_use(&self) -> bool {
         self.east_asian_default_in_use
+    }
+
+    /// Builds the realized font-face cache key for `font` and `props`.
+    fn balanced_symbol_key(font: SymbolFont, props: &RunProps) -> BalancedSymbolKey {
+        BalancedSymbolKey {
+            font,
+            size: full_size(props),
+            bold: props.bold.unwrap_or(false),
+            italic: props.italic.unwrap_or(false),
+            scale: props.scale.unwrap_or(f_office_units::scale::PERCENT),
+        }
+    }
+
+    /// Records the realized symbol font-face keys whose `<w:sym>` East Asian auto-space switches
+    /// to `HalfEm` (`QuarterEm`) under `w:balanceSingleByteDoubleByteWidth`.
+    pub(crate) fn set_balanced_symbols(&mut self, keys: Option<std::rc::Rc<[BalancedSymbolKey]>>) {
+        self.balanced_symbols = keys;
+    }
+
+    /// Returns the recorded realized symbol font-face keys.
+    pub(crate) fn balanced_symbols(&self) -> Option<std::rc::Rc<[BalancedSymbolKey]>> {
+        self.balanced_symbols.clone()
+    }
+
+    /// Whether `font` with `props` matches a recorded East-Asian-balanced symbol face key.
+    fn is_balanced_symbol(&self, font: SymbolFont, props: &RunProps) -> bool {
+        let Some(keys) = self.balanced_symbols.as_deref() else {
+            return false;
+        };
+        keys.contains(&Self::balanced_symbol_key(font, props))
+    }
+
+    /// Symbol font resolved by a single font slot (`w:ascii` or `w:hAnsi`), if any.
+    fn symbol_font_of_slot(&self, slot: Option<&FontRef>) -> Option<SymbolFont> {
+        slot.and_then(|f| self.theme().family(f))
+            .and_then(SymbolFont::of)
+    }
+
+    /// Realized symbol face key switched to `HalfEm` by a paragraph mark (`w:pPr/w:rPr`) with
+    /// resolved `props`.
+    pub(crate) fn balanced_symbol_for_mark(&self, props: &RunProps) -> Option<BalancedSymbolKey> {
+        let sym = self.symbol_font_of_slot(props.font_hansi.as_ref())?;
+        (self.symbol_font_of_slot(props.font_ascii.as_ref()) == Some(sym)
+            && self.run_has_east_asian_font(props))
+        .then(|| Self::balanced_symbol_key(sym, props))
+    }
+
+    /// Realized symbol face key switched to `HalfEm` by a non-empty run with resolved `props`
+    /// and `content`.
+    pub(crate) fn balanced_symbol_for_run(
+        &self,
+        props: &RunProps,
+        content: &[crate::body::Content],
+    ) -> Option<BalancedSymbolKey> {
+        let sym = self.symbol_font_of_slot(props.font_hansi.as_ref())?;
+        if !self.run_has_east_asian_font(props) {
+            return None;
+        }
+        let matches = match props.from_symbol {
+            Some(crate::props::SymbolOrigin::ElementWithOwnFonts) => true,
+            Some(crate::props::SymbolOrigin::Element) => false,
+            None => {
+                let ascii_matches =
+                    self.symbol_font_of_slot(props.font_ascii.as_ref()) == Some(sym);
+                content.iter().any(|item| match item {
+                    crate::body::Content::Text(text) if ascii_matches => !text.is_empty(),
+                    crate::body::Content::Text(text) => text.chars().any(|ch| ch > '\u{7F}'),
+                    _ => false,
+                })
+            }
+        };
+        matches.then(|| Self::balanced_symbol_key(sym, props))
     }
 
     /// Sets the East Asian default-run flag directly (used by unit tests).
@@ -3033,6 +3125,7 @@ impl<'a> Shaper<'a> {
         forked.theme_override.clone_from(&self.theme_override);
         forked.east_asian_default = self.east_asian_default;
         forked.east_asian_default_in_use = self.east_asian_default_in_use;
+        forked.balanced_symbols.clone_from(&self.balanced_symbols);
         forked.measure_pass = self.measure_pass;
         forked.languages = std::rc::Rc::clone(&self.languages);
         forked
@@ -4394,7 +4487,9 @@ impl<'a> Shaper<'a> {
             glyph.sizing = self.line_sizing(faces, (ch, small, all_complex), glyph.face);
             let mapped = self.settings.symbol_text(ch, symbol_font, glyph.id);
             if mapped != ch {
-                glyph.symbol_source = Some(ch);
+                if props.from_symbol.is_some() {
+                    glyph.symbol_source = Some(ch);
+                }
                 glyph.ch = mapped;
             }
             if (symbol_font.is_some() || ch == '\u{F020}') && glyph.ch == ' ' {
@@ -7541,8 +7636,12 @@ impl<'a> Shaper<'a> {
     /// Which width unit balanced spaces and East Asian auto-space use for a run with `metrics`
     /// and `props`.
     fn face_balance_width(&self, metrics: &FaceMetrics, props: &RunProps) -> face::BalanceWidth {
-        if self.any_symbol_font(props).is_some() {
-            face::BalanceWidth::AverageWidth
+        if let Some(sym) = self.any_symbol_font(props) {
+            if props.from_symbol.is_some() && self.is_balanced_symbol(sym, props) {
+                face::BalanceWidth::HalfEm
+            } else {
+                face::BalanceWidth::AverageWidth
+            }
         } else if metrics.east_asian || self.run_has_east_asian_font(props) {
             face::BalanceWidth::HalfEm
         } else {

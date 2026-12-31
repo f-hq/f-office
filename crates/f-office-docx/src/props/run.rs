@@ -318,6 +318,10 @@ pub struct RunProps {
     /// Whether the run lies in the shown result of a text form field (`FORMTEXT`). No markup
     /// sets it; the reader of fields does.
     pub form_text: Option<bool>,
+    /// Whether the run came from a `<w:sym>` element, and whether its enclosing `<w:rPr>` already
+    /// named the same symbol font in both `w:ascii` and `w:hAnsi`. No markup sets it directly;
+    /// `read_symbol` does.
+    pub(crate) from_symbol: Option<SymbolOrigin>,
     /// The font for East Asian characters, such as Chinese, Japanese and Korean
     /// (`w:rFonts w:eastAsia`).
     pub font_east_asia: Option<Box<FontRef>>,
@@ -359,6 +363,17 @@ pub struct RunProps {
     /// The properties that show a feature that F-Office does not draw, which the layout warns
     /// of where the run draws text.
     pub unsupported: UnsupportedProperties,
+}
+
+/// Origin of a `<w:sym>` run for symbol-font East Asian auto-spacing rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SymbolOrigin {
+    /// `<w:sym>` whose enclosing `<w:rPr>` did not already name the same symbol font in both
+    /// `w:ascii` and `w:hAnsi`.
+    Element,
+    /// `<w:sym>` whose enclosing `<w:rPr>` already named the same symbol font in both `w:ascii`
+    /// and `w:hAnsi`.
+    ElementWithOwnFonts,
 }
 
 /// East Asian emphasis mark (`w:rPr/w:em`, `ST_Em`, ECMA-376 Part 1, 17.18.24).
@@ -1808,6 +1823,7 @@ impl RunProps {
             rtl,
             field_rtl,
             form_text,
+            from_symbol,
             font_east_asia,
             east_asian_hint,
             east_asian_language,

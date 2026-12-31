@@ -51,7 +51,8 @@ pub use run::{
 #[cfg(test)]
 pub use run::{BidiScript, TextEffect, UnsupportedProperty};
 pub(crate) use run::{
-    EquationOuter, MathSpaceSize, RunBorderSpec, SmallCapsForm, SmallFractions, UNDERLINE,
+    EquationOuter, MathSpaceSize, RunBorderSpec, SmallCapsForm, SmallFractions, SymbolOrigin,
+    UNDERLINE,
 };
 
 /// The value of a property with the name of the part that sets it: the part of the layer of

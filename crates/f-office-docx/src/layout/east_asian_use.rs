@@ -108,4 +108,91 @@ impl Layout<'_> {
         self.blocks_use_east_asian_default(&drawing.blocks, None)
             || (drawing.parts.iter()).any(|(_, _, part)| self.drawing_uses_east_asian_default(part))
     }
+
+    /// Records in the shaper which realized symbol font faces `(font, size, bold, italic, scale)`
+    /// appear in a rendered story's paragraph mark or non-empty run with matching `w:hAnsi` and an
+    /// East Asian `w:eastAsia` slot. Under `w:balanceSingleByteDoubleByteWidth`, Word switches
+    /// `<w:sym>` East Asian auto-space in those exact realized faces from `AverageWidthHalf` to
+    /// `QuarterEm`.
+    pub(super) fn record_balanced_symbol_fonts(&mut self, blocks: &[Block]) {
+        let keys = if self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice {
+            let mut keys = Vec::new();
+            for story in std::iter::once(blocks).chain(self.story_blocks()) {
+                self.collect_balanced_symbol_fonts(story, None, &mut keys);
+            }
+            (!keys.is_empty()).then(|| std::rc::Rc::from(keys))
+        } else {
+            None
+        };
+        self.shaper.set_balanced_symbols(keys);
+    }
+
+    fn collect_balanced_symbol_fonts(
+        &self,
+        blocks: &[Block],
+        cell: Option<&TableStyle>,
+        keys: &mut Vec<crate::text::BalancedSymbolKey>,
+    ) {
+        for block in blocks {
+            match block {
+                Block::Paragraph(paragraph) => {
+                    self.collect_paragraph_balanced_symbols(paragraph, cell, keys);
+                }
+                Block::Table(table) => {
+                    let style = self.styles.table(table.props.style.as_deref());
+                    for (_, _, cell, cell_style) in style.cell_styles(table) {
+                        self.collect_balanced_symbol_fonts(&cell.blocks, Some(&cell_style), keys);
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_paragraph_balanced_symbols(
+        &self,
+        paragraph: &Paragraph,
+        cell: Option<&TableStyle>,
+        keys: &mut Vec<crate::text::BalancedSymbolKey>,
+    ) {
+        let (_, base) = self
+            .styles
+            .paragraph(paragraph.props.style.as_deref(), cell);
+        let mark_props = super::measure::mark_run_props(self.styles, &base, &paragraph.props);
+        if let Some(key) = self.shaper.balanced_symbol_for_mark(&mark_props)
+            && !keys.contains(&key)
+        {
+            keys.push(key);
+        }
+        for run in &paragraph.runs {
+            let props = crate::cascade::run(self.styles, &self.context.quirks, run, &base);
+            if !run.content.is_empty()
+                && let Some(key) = self.shaper.balanced_symbol_for_run(&props, &run.content)
+                && !keys.contains(&key)
+            {
+                keys.push(key);
+            }
+            for content in &run.content {
+                match content {
+                    Content::Drawing(drawing) => {
+                        self.collect_drawing_balanced_symbols(&drawing.shape, keys);
+                    }
+                    Content::Floating(floating) => {
+                        self.collect_drawing_balanced_symbols(floating, keys);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn collect_drawing_balanced_symbols(
+        &self,
+        drawing: &Floating,
+        keys: &mut Vec<crate::text::BalancedSymbolKey>,
+    ) {
+        self.collect_balanced_symbol_fonts(&drawing.blocks, None, keys);
+        for (_, _, part) in &drawing.parts {
+            self.collect_drawing_balanced_symbols(part, keys);
+        }
+    }
 }

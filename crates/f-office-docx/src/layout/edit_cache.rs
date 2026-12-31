@@ -469,10 +469,11 @@ impl Resume {
 }
 
 /// East Asian body-text and default-font tracking carried across page checkpoints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct EastAsianState {
     text: BodyEastAsian,
     default_in_use: bool,
+    balanced_symbols: Option<std::rc::Rc<[crate::text::BalancedSymbolKey]>>,
 }
 
 /// Snapshot of layout state captured at the first body block of a fresh page.
@@ -2225,6 +2226,8 @@ impl Layout<'_> {
         self.east_asian_text = stored.east_asian.text;
         self.shaper
             .set_east_asian_default_in_use(stored.east_asian.default_in_use);
+        self.shaper
+            .set_balanced_symbols(stored.east_asian.balanced_symbols.clone());
     }
 
     /// Lays out the content of the cell of `slot` in `table` alone, on page `page` of `ckpt`, as
@@ -2630,6 +2633,8 @@ impl Layout<'_> {
         self.east_asian_text = ckpt.east_asian.text;
         self.shaper
             .set_east_asian_default_in_use(ckpt.east_asian.default_in_use);
+        self.shaper
+            .set_balanced_symbols(ckpt.east_asian.balanced_symbols.clone());
         self.section = ckpt.section;
         self.page_align = self.section.vertical;
         self.section_index = SectionIndex::from_raw(ckpt.section_index);
@@ -2797,6 +2802,7 @@ impl Layout<'_> {
             east_asian: EastAsianState {
                 text: self.east_asian_text,
                 default_in_use: self.shaper.east_asian_default_in_use(),
+                balanced_symbols: self.shaper.balanced_symbols(),
             },
             body_area,
             body_top,
@@ -2935,7 +2941,7 @@ impl Layout<'_> {
             line_count: snap.line_count.0,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
-            east_asian: snap.east_asian,
+            east_asian: snap.east_asian.clone(),
             body_area,
             body_top,
             tops: self.tops,
@@ -3100,6 +3106,7 @@ impl Layout<'_> {
             east_asian: EastAsianState {
                 text: self.east_asian_text,
                 default_in_use: self.shaper.east_asian_default_in_use(),
+                balanced_symbols: self.shaper.balanced_symbols(),
             },
         }
     }
@@ -3647,7 +3654,7 @@ impl Layout<'_> {
             line_count: snap.line_count.0,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
-            east_asian: snap.east_asian,
+            east_asian: snap.east_asian.clone(),
             body_area: self.current_body_area(page_after),
             body_top: self.body_top_of(page_after),
             tops: self.tops,

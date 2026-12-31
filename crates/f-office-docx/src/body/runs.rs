@@ -1416,6 +1416,18 @@ pub(crate) fn read_symbol_char(
 fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> {
     let (ch, font) = read_symbol_char(reader, node)?;
     let mut props = run.props.clone();
+    let own_symbol_fonts = match (&run.props.font_ascii, &run.props.font_hansi) {
+        (Some(FontRef::Name(ascii)), Some(FontRef::Name(hansi))) => {
+            f_office_fonts::SymbolFont::of(ascii)
+                .is_some_and(|s| f_office_fonts::SymbolFont::of(hansi) == Some(s))
+        }
+        _ => false,
+    };
+    props.from_symbol = Some(if own_symbol_fonts {
+        crate::props::SymbolOrigin::ElementWithOwnFonts
+    } else {
+        crate::props::SymbolOrigin::Element
+    });
     if let Some(font) = font {
         let is_symbol = f_office_fonts::SymbolFont::of(&font).is_some();
         let font = FontRef::Name(font);
