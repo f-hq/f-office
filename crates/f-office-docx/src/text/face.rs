@@ -1148,10 +1148,9 @@ impl Glyph {
     }
 
     /// Whether this glyph participates as a full-width East Asian character in East Asian line
-    /// breaking and justified inter-character gap spread: any character in
-    /// [`crate::character_class::CharacterClass::FullWidthCell`] or the Supplementary Ideographic
-    /// Plane, or any BMP non-halfwidth, non-whitespace, non-soft-hyphen, non-PUA character routed
-    /// to [`FontSide::EastAsian`].
+    /// breaking: any character in [`crate::character_class::CharacterClass::FullWidthCell`] or the
+    /// Supplementary Ideographic Plane, or any BMP non-halfwidth, non-whitespace, non-soft-hyphen,
+    /// non-PUA character routed to [`FontSide::EastAsian`].
     #[must_use]
     pub(crate) fn is_east_asian_cell(&self) -> bool {
         crate::character_class::CharacterClass::FullWidthCell.contains(self.ch)
@@ -1162,6 +1161,20 @@ impl Glyph {
                 && !self.ch.is_whitespace()
                 && self.ch != '\u{00AD}'
                 && !('\u{E000}'..='\u{F8FF}').contains(&self.ch))
+    }
+
+    /// Whether this glyph opens East Asian justified inter-character gap spread on its sides
+    /// (`w:jc="both"`): every [`Self::is_east_asian_cell`] glyph plus half-width East Asian forms
+    /// and signs (`U+FF61..=U+FFDC`, `U+FFE8..=U+FFEE`) routed to [`FontSide::EastAsian`],
+    /// excluding glyphs whose East Asian run language is Korean (`ko-KR`).
+    #[must_use]
+    pub(crate) fn spreads_east_asian_gap(&self) -> bool {
+        if self.east_asian_language == Some(EastAsianLanguage::Script(EastAsianScript::Korean)) {
+            return false;
+        }
+        self.is_east_asian_cell()
+            || (self.side == FontSide::EastAsian
+                && crate::character_class::is_halfwidth_east_asian(self.ch))
     }
 
     /// Which part of a horizontal run that stands upright the glyph is; none for a glyph of no

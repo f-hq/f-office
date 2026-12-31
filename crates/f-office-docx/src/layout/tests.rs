@@ -4212,6 +4212,52 @@ fn east_asian_gap_spread_opens_cjk_gap_before_stretched_space() {
 }
 
 #[test]
+fn east_asian_gap_spread_handles_halfwidth_forms_and_excludes_korean() {
+    use crate::props::{EastAsianLanguage, EastAsianScript};
+    use crate::text::{Face, FaceIndex, Faces, FontSide};
+
+    let u = Length::from_units;
+    let faces_vec = [Face::for_tests(Length::from_points(8).unwrap())];
+    let faces = Faces::from_slice(&faces_vec);
+
+    let make = |text: &str, ea_lang: Option<EastAsianLanguage>| {
+        let mut line = line_of(text);
+        for p in &mut line.placed {
+            if let Piece::Glyph(g) = &mut p.piece {
+                g.face = FaceIndex::nth(0);
+                g.side = FontSide::EastAsian;
+                g.east_asian_language = ea_lang;
+            }
+        }
+        line
+    };
+
+    let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+    let ko = Some(EastAsianLanguage::Script(EastAsianScript::Korean));
+
+    let hw = make("ｺﾐｭﾆ", ja);
+    let (_, g_hw, _) = east_asian_gap_spread(&hw, u(30), None, faces, |_| Length::ZERO);
+    assert_eq!(
+        [1, 2, 3].map(|i| g_hw.before(&hw, i, faces)),
+        [u(10), u(10), u(10)]
+    );
+
+    let hw_ko = make("ｺﾐｭﾆ", ko);
+    let (_, g_ko, _) = east_asian_gap_spread(&hw_ko, u(30), None, faces, |_| Length::ZERO);
+    assert_eq!(
+        [1, 2, 3].map(|i| g_ko.before(&hw_ko, i, faces)),
+        [Length::ZERO, Length::ZERO, Length::ZERO]
+    );
+
+    let han_ko = make("漢字文章", ko);
+    let (_, g_han_ko, _) = east_asian_gap_spread(&han_ko, u(30), None, faces, |_| Length::ZERO);
+    assert_eq!(
+        [1, 2, 3].map(|i| g_han_ko.before(&han_ko, i, faces)),
+        [Length::ZERO, Length::ZERO, Length::ZERO]
+    );
+}
+
+#[test]
 fn compressed_marks_cap_at_half_em_and_spill_overrun_into_auto_space() {
     let u = Length::from_units;
     let mut line = line_of("永，永1永");

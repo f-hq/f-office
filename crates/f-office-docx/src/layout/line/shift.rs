@@ -1407,7 +1407,7 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
     let full_width = |i: usize| {
         matches!(
             line.placed.get(i).map(|p| p.piece),
-            Some(Piece::Glyph(g)) if g.is_east_asian_cell()
+            Some(Piece::Glyph(g)) if g.spreads_east_asian_gap()
         )
     };
     let balanced_space = |i: usize| {
@@ -1462,9 +1462,10 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
     }
 }
 
-/// Whether `line` contains any non-label full-width glyph, East Asian gap-spread island, or
-/// balanced East Asian space that enables East Asian gap spread on a justified line with spaces, or
-/// a gap after a letter that takes a share.
+/// Whether `line` contains any non-label East Asian gap-spread glyph (full-width or half-width
+/// East Asian outside `ko-KR`), East Asian gap-spread island, or balanced East Asian space that
+/// enables East Asian gap spread on a justified line with spaces, or a gap after a letter that
+/// takes a share.
 fn has_east_asian_spread_piece(line: &Line) -> bool {
     (1..line.placed.len()).any(|index| after_letter(line, index))
         || line.placed.iter().enumerate().any(|(i, p)| {
@@ -1473,7 +1474,7 @@ fn has_east_asian_spread_piece(line: &Line) -> bool {
                     p.piece,
                     Piece::Glyph(g)
                         if g.gap_island.is_island()
-                            || g.is_east_asian_cell()
+                            || g.spreads_east_asian_gap()
                             || matches!(
                                 g.space,
                                 crate::text::SpaceKind::Balanced
@@ -2482,13 +2483,15 @@ mod tests {
     }
 
     #[test]
-    fn east_asian_slot_symbols_spread_justified_gaps_unlike_latin_or_halfwidth() {
+    fn east_asian_slot_symbols_and_halfwidth_forms_spread_justified_gaps() {
         use crate::lines::{Line, Piece, Placed};
+        use crate::props::{EastAsianLanguage, EastAsianScript};
         use crate::text::{FaceIndex, FontSide, Glyph};
 
-        let make_line = |ch: char, side: FontSide| {
+        let make_line = |ch: char, side: FontSide, ea_lang: Option<EastAsianLanguage>| {
             let mut mid = Glyph::plain(FaceIndex::nth(0), ch);
             mid.side = side;
+            mid.east_asian_language = ea_lang;
             let placed = [
                 Piece::Glyph(Glyph::plain(FaceIndex::nth(0), '1')),
                 Piece::Glyph(mid),
@@ -2509,17 +2512,28 @@ mod tests {
                 ..Line::default()
             }
         };
+        let ja = Some(EastAsianLanguage::Script(EastAsianScript::Japanese));
+        let ko = Some(EastAsianLanguage::Script(EastAsianScript::Korean));
         let cases = [
-            ('\u{2014}', FontSide::EastAsian, true),
-            ('\u{00D7}', FontSide::EastAsian, true),
-            ('\u{25CB}', FontSide::EastAsian, true),
-            ('\u{2014}', FontSide::HighAnsi, false),
-            ('\u{00D7}', FontSide::Other, false),
-            ('\u{FF71}', FontSide::EastAsian, false),
-            ('\u{F0A3}', FontSide::EastAsian, false),
+            ('\u{2014}', FontSide::EastAsian, None, true),
+            ('\u{00D7}', FontSide::EastAsian, None, true),
+            ('\u{25CB}', FontSide::EastAsian, None, true),
+            ('\u{2014}', FontSide::HighAnsi, None, false),
+            ('\u{00D7}', FontSide::Other, None, false),
+            ('\u{FF71}', FontSide::EastAsian, ja, true),
+            ('\u{FF9E}', FontSide::EastAsian, ja, true),
+            ('\u{FF65}', FontSide::EastAsian, ja, true),
+            ('\u{FFA1}', FontSide::EastAsian, ja, true),
+            ('\u{FFE8}', FontSide::EastAsian, ja, true),
+            ('\u{FF71}', FontSide::Other, ja, false),
+            ('\u{FF71}', FontSide::EastAsian, ko, false),
+            ('\u{FFA1}', FontSide::EastAsian, ko, false),
+            ('\u{FFE8}', FontSide::EastAsian, ko, false),
+            ('漢', FontSide::EastAsian, ko, false),
+            ('\u{F0A3}', FontSide::EastAsian, None, false),
         ];
-        for (ch, side, expected) in cases {
-            let line = make_line(ch, side);
+        for (ch, side, ea_lang, expected) in cases {
+            let line = make_line(ch, side, ea_lang);
             assert_eq!(
                 (
                     super::spread_gap(&line, 1, false),
@@ -2527,7 +2541,7 @@ mod tests {
                     super::has_east_asian_spread_piece(&line),
                 ),
                 (expected, expected, expected),
-                "ch={ch:?} side={side:?}"
+                "ch={ch:?} side={side:?} ea_lang={ea_lang:?}"
             );
         }
     }

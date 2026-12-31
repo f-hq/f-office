@@ -4871,7 +4871,8 @@ impl Breaker<'_> {
             .fold((0i64, Length::ZERO), |(n, cap), p| {
                 (n + 1, cap + p.advance.div_toward_zero(2))
             });
-        let full_width = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.is_east_asian_cell());
+        let full_width =
+            |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.spreads_east_asian_gap());
         let labeled = |p: &Placed| matches!(p.piece, Piece::Glyph(g) if g.label);
         let bmp_emoji = |p: &Placed| {
             matches!(
