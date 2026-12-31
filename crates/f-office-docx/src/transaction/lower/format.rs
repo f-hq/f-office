@@ -7,11 +7,11 @@
 use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart};
 
-use super::super::markup::{check_unlocked, w_child};
+use super::super::markup::{check_unlocked, w_child, w_name};
 use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal};
-use super::Work;
 use super::order::{PARAGRAPH, PARAGRAPH_BORDERS, RUN, is_color};
 use super::records::Recorded;
+use super::{Work, first_key};
 use crate::ns::W;
 use crate::params;
 use crate::text_source::{Affinity, SourcePosition};
@@ -796,8 +796,52 @@ impl Work<'_> {
         to: EditRange,
         paragraphs: bool,
     ) -> Result<(), Refusal> {
-        let source = self.source_properties(from)?;
-        let paragraph_source = w_child(&self.part, from.paragraph, "pPr");
+        if from.paragraph.part() == self.part.number() {
+            let source = self.source_properties(from)?;
+            let paragraph_source = w_child(&self.part, from.paragraph, "pPr");
+            return self.give_formatting((source, paragraph_source), to, paragraphs);
+        }
+        // The place lies in another part, such as the body for a header: a paragraph that stands
+        // beside the text for the time of the copy brings its properties.
+        self.focus(from.paragraph)?;
+        let look = [
+            w_child(&self.part, from.paragraph, "pPr"),
+            self.source_properties(from)?.properties,
+        ]
+        .map(|node| {
+            let bytes = node.map(|node| self.part.node_bytes(node));
+            String::from_utf8(bytes.unwrap_or_default()).unwrap_or_default()
+        });
+        self.focus(to.start.paragraph)?;
+        let holder = self
+            .part
+            .parent(to.start.paragraph)
+            .ok_or(Refusal::NoSuchParagraph)?;
+        let [p, r] = [
+            w_name(&self.part, holder, "p")?,
+            w_name(&self.part, holder, "r")?,
+        ];
+        let count = self.part.child_count(holder);
+        let markup = format!("<{p}>{}<{r}>{}</{r}></{p}>", look[0], look[1]);
+        let keys = self.part.replace_children(holder, count..count, &markup)?;
+        let brought = first_key(&keys)?;
+        let run = w_child(&self.part, brought, "r");
+        let source = Source {
+            properties: run.and_then(|run| w_child(&self.part, run, "rPr")),
+        };
+        let paragraph_source = w_child(&self.part, brought, "pPr");
+        self.give_formatting((source, paragraph_source), to, paragraphs)?;
+        self.remove(brought)
+    }
+
+    /// Gives the runs of `to` the run properties of `source`, and each paragraph that it touches
+    /// the properties `paragraph_source` when `paragraphs`.
+    fn give_formatting(
+        &mut self,
+        (source, paragraph_source): (Source, Option<NodeKey>),
+        to: EditRange,
+        paragraphs: bool,
+    ) -> Result<(), Refusal> {
         self.each_run(to, |work, target, mark| {
             if source.properties == Some(target) {
                 return Ok(());

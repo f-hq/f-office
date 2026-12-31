@@ -2253,6 +2253,11 @@ impl<'p, 'o> Planner<'p, 'o> {
     /// there, or into a copy of its editable part.
     fn write_part(&mut self, name: &str, rewrites: Vec<Rewrite>) -> Result<(), PatchError> {
         if let Some(part) = self.additions.staged_part(name) {
+            // The rewrites name the nodes of the list's own reading of the part.
+            let number = part.number();
+            let rewrites = (rewrites.into_iter())
+                .map(|rewrite| rewrite.in_part(number))
+                .collect();
             write_rewrites(part, rewrites, self.limits)?;
             return Ok(());
         }

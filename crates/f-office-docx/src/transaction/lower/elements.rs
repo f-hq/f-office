@@ -7,7 +7,8 @@
 use f_office_xml::NodeKey;
 
 use super::super::elements::{is_revision, revisions_within};
-use super::super::markup::{check_unlocked, w_child};
+use super::super::markup::{body_of, check_unlocked, w_child, w_name};
+use super::super::stories::box_contents;
 use super::super::{
     BlockChange, Edit, EditPosition, EditRange, PropertyOwner, Refusal, RevisionMark,
 };
@@ -82,6 +83,9 @@ impl Work<'_> {
             })?;
             return Ok(Some(range));
         }
+        if owner == PropertyOwner::Body {
+            return self.set_last_section(name, (markup, mark)).map(|()| None);
+        }
         let target = self.property_target(owner, name)?;
         self.put_property_element(target.properties, target.order, name, (markup, mark))?;
         if target.removable {
@@ -95,11 +99,28 @@ impl Work<'_> {
         Ok(None)
     }
 
+    /// Sets the properties of the last section, the child `name` of the body, to `markup`, or
+    /// removes them for `None`.
+    fn set_last_section(
+        &mut self,
+        name: &str,
+        markup: (Option<&str>, Option<&RevisionMark>),
+    ) -> Result<(), Refusal> {
+        let body = body_of(&self.part).ok_or(Refusal::NoSuchElement)?;
+        if !self.names_child(body, name, "sectPr")? {
+            return Err(Refusal::InvalidValue);
+        }
+        self.put_property_element(body, &["sectPr"], name, markup)?;
+        let node = w_child(&self.part, body, "sectPr").unwrap_or(body);
+        self.changes.record(BlockChange::Changed { node });
+        Ok(())
+    }
+
     /// The properties that an edit of the child `name` of the properties of `owner` changes,
     /// made when missing.
     fn property_target(&mut self, owner: PropertyOwner, name: &str) -> Result<Target, Refusal> {
         let target = match owner {
-            PropertyOwner::Runs(_) => return Err(Refusal::NoSuchElement),
+            PropertyOwner::Runs(_) | PropertyOwner::Body => return Err(Refusal::NoSuchElement),
             PropertyOwner::Mark(paragraph) => {
                 self.text_map(paragraph)?;
                 check_unlocked(&self.part, paragraph)?;
@@ -284,6 +305,9 @@ impl Work<'_> {
                     .any(|local| self.part.is(*object, W, local)) => {}
             _ => return Err(Refusal::InvalidValue),
         }
+        for object in objects {
+            self.fill_shell(object)?;
+        }
         let width = self
             .text_map(at.paragraph)?
             .text()
@@ -297,5 +321,17 @@ impl Work<'_> {
             at.offset + width,
             Affinity::Before,
         ))
+    }
+
+    /// Gives each text box of the new object `object` that holds nothing an empty paragraph, and
+    /// a reference to a note without an ID a new note.
+    fn fill_shell(&mut self, object: NodeKey) -> Result<(), Refusal> {
+        for content in box_contents(&self.part, object) {
+            if self.part.child_count(content) == 0 {
+                let markup = format!("<{}/>", w_name(&self.part, content, "p")?);
+                self.part.replace_children(content, 0..0, &markup)?;
+            }
+        }
+        self.make_referenced_note(object)
     }
 }

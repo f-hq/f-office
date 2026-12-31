@@ -4,7 +4,8 @@
 //! paragraph's ID as a mark; a table is one character that carries the table's ID, and its grid
 //! is a map in the root map `tables`. The properties of a run are marks of its characters, one
 //! for each child of its properties, by the child's qualified name. A table cell's story is a
-//! text and a map of paragraphs of the same form in the cell's map.
+//! text and a map of paragraphs of the same form in the cell's map, and so is each story besides
+//! the body, a header, a footer, a note or the text of a text box, in the root map `stories`.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -44,6 +45,13 @@ pub(crate) const DEFINITIONS: &str = "definitions";
 
 /// The root map of the settings of the whole document that copies wrote.
 pub(crate) const SETTINGS: &str = "settings";
+
+/// The root map of the stories besides the body, each a map like that of a cell's story, by its
+/// key ([`crate::stories`]).
+pub(crate) const STORIES: &str = "stories";
+
+/// The root map of the headers and the footers that copies gave to sections.
+pub(crate) const MARGINS: &str = "margins";
 
 /// The key of a story's text in the map that holds the story.
 pub(crate) const STORY_TEXT: &str = "text";
@@ -352,7 +360,7 @@ impl Story {
     }
 }
 
-/// The stories of `doc`: its body and its tables' cells.
+/// The stories of `doc`: its body, its tables' cells and the stories besides the body.
 pub(crate) fn stories(doc: &LoroDoc) -> Vec<Story> {
     let mut found = vec![Story::body(doc)];
     doc.get_map(TABLES).for_each(|_, table| {
@@ -364,6 +372,11 @@ pub(crate) fn stories(doc: &LoroDoc) -> Vec<Story> {
                     found.extend(Story::in_map(&cell));
                 }
             });
+        }
+    });
+    doc.get_map(STORIES).for_each(|_, story| {
+        if let ValueOrContainer::Container(Container::Map(story)) = story {
+            found.extend(Story::in_map(&story));
         }
     });
     found

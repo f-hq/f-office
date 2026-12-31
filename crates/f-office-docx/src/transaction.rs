@@ -21,6 +21,7 @@ mod parts;
 mod positions;
 mod shown;
 pub(crate) mod staged;
+mod stories;
 pub(crate) mod styles;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,7 @@ pub(crate) use parts::SourceParts;
 
 mod query;
 pub use lower::settings::DocumentProtection;
+pub use lower::stories::HeaderPages;
 pub(crate) use query::Formats;
 pub use query::format::{ListKind, SelectionFormat, TabStop, TriState};
 pub use query::formatted::FormatChange;
@@ -70,6 +72,7 @@ pub use query::review::{
     ChangeScope, CommentThread, ThreadComment, TrackedChange, TrackedChangeKind,
 };
 pub use query::{FindQuery, PageSetup, WordCount};
+pub use stories::SectionMargin;
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the
 /// paragraph's own `w:p` element, the byte of its text ([`TextSourceMap::text`]) and the side
@@ -450,6 +453,55 @@ pub enum Edit {
         /// The properties to set.
         properties: Vec<SectionProperty>,
     },
+    /// Gives the section of `at` a header on the pages `pages`, as Word's Edit Header does, with
+    /// the caret in it: the header that the section shows on those pages, its own or that of a
+    /// section before it, stays as it is, and else the section takes a new header with one empty
+    /// paragraph. Pages of [`HeaderPages::First`] and [`HeaderPages::Even`] take headers and
+    /// footers of their own with it. The edit is no tracked change, as in Word.
+    InsertHeader {
+        /// A place of the body in the section.
+        at: EditPosition,
+        /// The pages.
+        pages: HeaderPages,
+    },
+    /// Gives the section of `at` a footer on the pages `pages`, as [`Edit::InsertHeader`] gives
+    /// it a header.
+    InsertFooter {
+        /// A place of the body in the section.
+        at: EditPosition,
+        /// The pages.
+        pages: HeaderPages,
+    },
+    /// Takes the header on the pages `pages` from the section of `at` itself, as the undo of
+    /// [`Edit::InsertHeader`] does: the section then shows that of a section before it, or none.
+    /// The edit is no tracked change.
+    RemoveHeader {
+        /// A place of the body in the section.
+        at: EditPosition,
+        /// The pages.
+        pages: HeaderPages,
+    },
+    /// Takes the footer on the pages `pages` from the section of `at` itself, as
+    /// [`Edit::RemoveHeader`] takes its header.
+    RemoveFooter {
+        /// A place of the body in the section.
+        at: EditPosition,
+        /// The pages.
+        pages: HeaderPages,
+    },
+    /// Inserts a footnote with its reference at `at`, as Word's Insert Footnote does, with the
+    /// caret in it after its mark and a space. A place outside the body and its tables is
+    /// refused. A note leaves the source with the last reference to it.
+    InsertFootnote {
+        /// Where the reference goes.
+        at: EditPosition,
+    },
+    /// Inserts an endnote with its reference at `at`, as [`Edit::InsertFootnote`] inserts a
+    /// footnote.
+    InsertEndnote {
+        /// Where the reference goes.
+        at: EditPosition,
+    },
     // Clipboard
     /// Puts the content of `fragment` in place of `range`: the fragment's paragraphs and runs
     /// with their properties, adding referenced styles, lists and pictures to the source parts
@@ -633,7 +685,8 @@ pub enum Edit {
     /// Inserts a run of its own at `at` that holds the element `xml` and the properties of
     /// the run of the place, such as a picture in its text line or a page break: an element
     /// that stands in the text as one character. A text element, an element of properties and
-    /// markup that is not one element are refused.
+    /// markup that is not one element are refused. A text box without a paragraph gets an empty
+    /// one, and a reference to a note without an ID gets a new note ([`TextSpan::shell`]).
     InsertObject {
         /// Where the run goes.
         at: EditPosition,
@@ -713,28 +766,28 @@ impl Commit {
     }
 }
 
-/// What a transaction changed in a story of the source (**Change set**): the text that it
-/// replaced in each paragraph, the elements of the story that it changed, added and removed,
-/// each by its identity, and the other parts of the source that it changed or added.
+/// What a transaction changed in the stories of the source (**Change set**): the text that it
+/// replaced in each paragraph, the elements of the stories that it changed, added and removed,
+/// each by its identity, and the other parts of the source that it changed or added. The key of
+/// each element names its story ([`SourceDocument::story_of`]) and its part
+/// ([`NodeKey::part`](f_office_xml::NodeKey::part)), 0 for the main part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChangeSet {
-    /// The story that it changed.
-    pub story: StoryKey,
     /// The text that it replaced, in order.
     pub text: Vec<TextChange>,
-    /// The elements of the story that it changed, added and removed. A change of a section's
+    /// The elements of the stories that it changed, added and removed. A change of a section's
     /// properties names the section's own `w:sectPr` element.
     pub blocks: Vec<BlockChange>,
     /// The names of the parts beside the main part that it changed or added, such as the
-    /// numbering part or the main part's relationships, in the order of their names.
+    /// numbering part, the main part's relationships or the part of a header whose text it
+    /// changed, in the order of their names.
     pub parts: Vec<String>,
 }
 
 impl ChangeSet {
     fn new() -> Self {
         Self {
-            story: StoryKey::Body,
             text: Vec::new(),
             blocks: Vec::new(),
             parts: Vec::new(),
@@ -745,11 +798,26 @@ impl ChangeSet {
     /// added, each with its identity.
     fn inverse(&self) -> Self {
         Self {
-            story: self.story,
             text: self.text.iter().rev().map(TextChange::inverse).collect(),
             blocks: self.blocks.iter().map(BlockChange::inverse).collect(),
             parts: self.parts.clone(),
         }
+    }
+
+    /// The changes without those of the elements of other parts than the main part, whose names
+    /// stay among the parts.
+    #[must_use]
+    pub fn of_main_part(&self) -> std::borrow::Cow<'_, Self> {
+        let main = |node: NodeKey| node.part() == 0;
+        if self.text.iter().all(|change| main(change.paragraph))
+            && self.blocks.iter().all(|change| main(change.node()))
+        {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut own = self.clone();
+        own.text.retain(|change| main(change.paragraph));
+        own.blocks.retain(|change| main(change.node()));
+        std::borrow::Cow::Owned(own)
     }
 
     /// Adds the changes of `later`, made after this one's.
@@ -897,6 +965,9 @@ pub enum Refusal {
     /// The source holds the largest number of a kind that the edit gives, such as a drawing ID
     /// or the number of an annotation.
     NoFreeNumber,
+    /// Word turns the edit off in the story of its place, such as a comment, a page break or a
+    /// note in a footnote, a header or a text box.
+    NotInStory,
     /// The document tracks its changes and the source has no revision author, whose name a
     /// tracked change records ([`SourceDocument::set_revision_author`]).
     MissingRevisionAuthor,
@@ -925,6 +996,9 @@ impl fmt::Display for Refusal {
             Self::InvalidValue => f.write_str("a value of the edit is outside its property"),
             Self::NoFreeNumber => {
                 f.write_str("the source holds the largest number of a kind that the edit gives")
+            }
+            Self::NotInStory => {
+                f.write_str("the edit does not apply in a header, a footer, a note or a text box")
             }
             Self::MissingRevisionAuthor => {
                 f.write_str("the document tracks its changes and no revision author is set")
@@ -1191,7 +1265,8 @@ impl SourceDocument {
     ) -> Result<Vec<u8>, f_office_opc::WriteError> {
         let (main, parts) = self.committed();
         let main_bytes = main.is_edited().then(|| main.to_bytes());
-        let written = parts.written(|| named_relationships(&main));
+        let written =
+            parts.written(|source| named_relationships(parts.xml(source).unwrap_or(&main)));
         let mut changes: Vec<f_office_opc::PartChange<'_>> = main_bytes
             .iter()
             .map(|data| f_office_opc::PartChange::Replace {
@@ -1228,7 +1303,7 @@ impl SourceDocument {
     /// lies. A composition that the source shows ends first, as [`Self::end_composition`] says.
     pub fn set_markup_mode(&mut self, mode: MarkupMode) -> Commit {
         let ended = self.end_composition();
-        let shown = shown::markup_map(&self.main, self.markup_mode, mode);
+        let shown = shown::stories_map((&self.main, &self.parts), self.markup_mode, mode);
         self.markup_mode = mode;
         self.sections.borrow_mut().take();
         let mut commit = ended.unwrap_or_else(|| Commit {
@@ -1348,7 +1423,7 @@ impl SourceDocument {
     ///
     /// Returns [`Refusal::NoSuchParagraph`] for an element that is no paragraph of the text.
     pub fn text(&self, paragraph: NodeKey) -> Result<TextSourceMap, Refusal> {
-        lower::text_map(&self.main, paragraph, self.markup_mode)
+        lower::text_map(self.part_of(paragraph), paragraph, self.markup_mode)
     }
 
     /// The entries that the undo history keeps, done and undone, each with the versions before
@@ -1419,7 +1494,7 @@ impl SourceDocument {
         for edit in edits {
             work.edit(edit)?;
         }
-        let (part, parts, done) = work.finish();
+        let (part, parts, done) = work.finish()?;
         let mut replaced = self.replaced();
         let before = self.version;
         let (shown, before_root, before_parts) = self.leave_composition(parts);
@@ -1494,7 +1569,7 @@ impl SourceDocument {
         for edit in edits {
             work.edit(edit)?;
         }
-        let (part, parts, done) = work.finish();
+        let (part, parts, done) = work.finish()?;
         let replaced = self.replaced();
         let (shown, root, committed_parts) = self.leave_composition(parts);
         self.main = part;
@@ -1607,13 +1682,13 @@ impl SourceDocument {
             return kept;
         }
         let (version, changes, positions, selection) = kept;
-        let (now, _) = self.committed();
+        let (now, now_parts) = self.committed();
         let mut then = now.clone();
         // A kept version is a version of this part, which restore takes.
         let restored = then.restore(version.1.clone());
         debug_assert!(restored.is_ok());
-        let back = shown::markup_map(&then, markup, self.markup_mode);
-        let mut through = shown::markup_map(&now, self.markup_mode, markup);
+        let back = shown::stories_map((&then, &version.2), markup, self.markup_mode);
+        let mut through = shown::stories_map((&now, &now_parts), self.markup_mode, markup);
         through.then(&positions);
         through.then(&back);
         let mut named = ChangeSet::new();
@@ -1621,7 +1696,11 @@ impl SourceDocument {
         for block in &changes.blocks {
             named.record(*block);
             if let BlockChange::Changed { node } = *block
-                && let Some(reader) = shown::reader_of(&then, node, self.markup_mode)
+                && let Some(reader) = shown::reader_of(
+                    version.2.xml_numbered(node.part()).unwrap_or(&then),
+                    node,
+                    self.markup_mode,
+                )
             {
                 named.record(BlockChange::Changed { node: reader });
             }

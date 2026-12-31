@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::lower::segments;
-use super::markup::{body_of, is_paragraph};
-use super::{BlockChange, ChangeSet, EditPosition, PositionMap, SourceDocument};
+use super::markup::is_paragraph;
+use super::{BlockChange, ChangeSet, EditPosition, PositionMap, SourceDocument, SourceParts};
 use crate::ns::W;
 use crate::revisions::MarkupMode;
 use crate::text_source::{Changes, TextSourceMap};
@@ -39,17 +39,43 @@ pub(super) fn markup_map(part: &XmlPart, from: MarkupMode, to: MarkupMode) -> Po
     map
 }
 
+/// The parts of a version that hold its stories: the main part and those of the other stories.
+fn story_parts<'v>(main: &'v XmlPart, parts: &'v SourceParts) -> impl Iterator<Item = &'v XmlPart> {
+    std::iter::once(main).chain(
+        parts
+            .text_parts()
+            .into_iter()
+            .filter_map(|name| parts.xml(&name)),
+    )
+}
+
+/// The map from the places of the text of every story of the version of `main` and `parts` in
+/// the markup mode `from` to those in `to`, as [`markup_map`] gives that of one part.
+pub(super) fn stories_map(
+    (main, parts): (&XmlPart, &SourceParts),
+    from: MarkupMode,
+    to: MarkupMode,
+) -> PositionMap {
+    let mut map = PositionMap::default();
+    if Changes::of(from) != Changes::of(to) {
+        for part in story_parts(main, parts) {
+            map.then(&markup_map(part, from, to));
+        }
+    }
+    map
+}
+
 /// The map from the places of the shown text of `part` to those of its text in `mode`.
 fn from_shown(part: &XmlPart, mode: MarkupMode) -> PositionMap {
     let mut map = PositionMap::default();
     if Changes::of(mode) == Changes::Shown {
         return map;
     }
-    let Some(body) = body_of(part) else {
+    let Ok(root) = part.root_element() else {
         return map;
     };
     let shown = showing_all(mode);
-    let paragraphs = changed_paragraphs(part, body);
+    let paragraphs = changed_paragraphs(part, root);
     for paragraph in &paragraphs {
         let all = TextSourceMap::of(part, *paragraph, shown);
         let left = TextSourceMap::of(part, *paragraph, mode);
@@ -90,25 +116,26 @@ pub(super) fn reader_of(part: &XmlPart, paragraph: NodeKey, mode: MarkupMode) ->
 /// How a source that hides tracked changes shows its text before a transaction whose places are
 /// those of the shown text.
 pub(super) struct Display {
-    before: XmlPart,
+    before: (XmlPart, SourceParts),
     mode: MarkupMode,
 }
 
 impl Display {
-    /// How `part` shows its text in `mode`; none when that is the shown text.
-    pub(super) fn of(part: &XmlPart, mode: MarkupMode) -> Option<Self> {
+    /// How the version of `main` and `parts` shows its text in `mode`; none when that is the
+    /// shown text.
+    pub(super) fn of((main, parts): (&XmlPart, &SourceParts), mode: MarkupMode) -> Option<Self> {
         (showing_all(mode) != mode).then(|| Self {
-            before: part.clone(),
+            before: (main.clone(), parts.clone()),
             mode,
         })
     }
 
     /// The map from the places of the displayed text before the transaction to those after it,
-    /// where `positions` maps the shown text of the one to that of `after`. Each paragraph that
+    /// where `positions` maps the shown text of the one to that of the version `after`. Each paragraph that
     /// displays the content of one that changed counts among `changes` too.
     pub(super) fn show(
         &self,
-        after: &XmlPart,
+        after: (&XmlPart, &SourceParts),
         changes: &mut ChangeSet,
         positions: &PositionMap,
     ) -> PositionMap {
@@ -118,28 +145,35 @@ impl Display {
             .map(|change| change.paragraph)
             .chain(changes.blocks.iter().map(|change| change.node()))
             .collect();
+        let before = (&self.before.0, &self.before.1);
+        let holding =
+            |(main, parts): (&'_ XmlPart, &'_ SourceParts), node: NodeKey| match node.part() {
+                0 => Some(main.clone()),
+                number => parts.xml_numbered(number).cloned(),
+            };
         for node in named {
-            for part in [&self.before, after] {
-                if is_paragraph(part, node)
-                    && let Some(reader) = reader_of(part, node, self.mode)
-                    && after.parent(reader).is_some()
+            let now = holding(after, node);
+            for part in [holding(before, node), now.clone()].into_iter().flatten() {
+                if is_paragraph(&part, node)
+                    && let Some(reader) = reader_of(&part, node, self.mode)
+                    && now.as_ref().is_some_and(|now| now.parent(reader).is_some())
                 {
                     changes.record(BlockChange::Changed { node: reader });
                 }
             }
         }
         let shown = showing_all(self.mode);
-        let mut map = markup_map(&self.before, self.mode, shown);
+        let mut map = stories_map(before, self.mode, shown);
         map.then(positions);
-        map.then(&markup_map(after, shown, self.mode));
+        map.then(&stories_map(after, shown, self.mode));
         map
     }
 }
 
-/// The paragraphs within `body` that hold a tracked change that a mode may hide, in order.
-fn changed_paragraphs(part: &XmlPart, body: NodeKey) -> Vec<NodeKey> {
+/// The paragraphs within `root` that hold a tracked change that a mode may hide, in order.
+fn changed_paragraphs(part: &XmlPart, root: NodeKey) -> Vec<NodeKey> {
     let mut found: Vec<NodeKey> = Vec::new();
-    let mut stack = vec![(body, None)];
+    let mut stack = vec![(root, None)];
     while let Some((node, mut paragraph)) = stack.pop() {
         if is_paragraph(part, node) {
             paragraph = Some(node);
@@ -210,18 +244,21 @@ impl SourceDocument {
     /// The place in the shown text of the place `position` of the current version's text.
     #[must_use]
     pub fn place_in_shown(&self, position: EditPosition) -> EditPosition {
-        markup_map(&self.main, self.markup_mode, showing_all(self.markup_mode)).map(position)
+        let part = self.part_of(position.paragraph);
+        markup_map(part, self.markup_mode, showing_all(self.markup_mode)).map(position)
     }
 
     /// The place in the current version's text of the place `position` of its shown text.
     #[must_use]
     pub fn place_of_shown(&self, position: EditPosition) -> EditPosition {
-        self.shown_places().map(position)
+        let part = self.part_of(position.paragraph);
+        markup_map(part, showing_all(self.markup_mode), self.markup_mode).map(position)
     }
 
     /// The map from the shown text of the current version to its text in the source's markup
     /// mode.
     pub(super) fn shown_places(&self) -> PositionMap {
-        markup_map(&self.main, showing_all(self.markup_mode), self.markup_mode)
+        let version = (&self.main, &self.parts);
+        stories_map(version, showing_all(self.markup_mode), self.markup_mode)
     }
 }

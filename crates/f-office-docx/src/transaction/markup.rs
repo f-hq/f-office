@@ -15,7 +15,14 @@ pub(super) fn w_name(part: &XmlPart, at: NodeKey, local: &str) -> Result<String,
 
 /// Every element of `part` once, from its root on.
 pub(super) fn elements(part: &XmlPart) -> impl Iterator<Item = NodeKey> + '_ {
-    let mut stack: Vec<NodeKey> = part.root_element().ok().into_iter().collect();
+    let root = part.root_element().ok();
+    root.into_iter()
+        .flat_map(|root| elements_within(part, root))
+}
+
+/// The element `node` of `part` and every element within it, in no order.
+pub(super) fn elements_within(part: &XmlPart, node: NodeKey) -> impl Iterator<Item = NodeKey> + '_ {
+    let mut stack = vec![node];
     std::iter::from_fn(move || {
         let node = stack.pop()?;
         stack.extend(

@@ -222,7 +222,7 @@ impl Work<'_> {
             return Ok(());
         };
         let order = AuthorOrder::of(&mut VersionParts {
-            main: &self.part,
+            main: self.main_part(),
             parts: &self.parts,
         });
         let (staged, main) = self.parts.staged_mut();

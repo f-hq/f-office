@@ -10,9 +10,9 @@ use crate::kinds;
 use crate::ns::{REL_SETTINGS, W};
 use crate::on_off::on_unless_off;
 
-/// The elements of the settings (`CT_Settings`) that come before `w:trackRevisions` in the
-/// order of the schema of the transitional conformance.
-const BEFORE_TRACK_REVISIONS: [&str; 31] = [
+/// The elements of the settings (`CT_Settings`) up to the settings of the notes, in the order of
+/// the schema of the transitional conformance.
+const ORDER: [&str; 80] = [
     "writeProtection",
     "view",
     "zoom",
@@ -44,7 +44,68 @@ const BEFORE_TRACK_REVISIONS: [&str; 31] = [
     "documentType",
     "mailMerge",
     "revisionView",
+    "trackRevisions",
+    "doNotTrackMoves",
+    "doNotTrackFormatting",
+    "documentProtection",
+    "autoFormatOverride",
+    "styleLockTheme",
+    "styleLockQFSet",
+    "defaultTabStop",
+    "autoHyphenation",
+    "consecutiveHyphenLimit",
+    "hyphenationZone",
+    "doNotHyphenateCaps",
+    "showEnvelope",
+    "summaryLength",
+    "clickAndTypeStyle",
+    "defaultTableStyle",
+    "evenAndOddHeaders",
+    "bookFoldRevPrinting",
+    "bookFoldPrinting",
+    "bookFoldPrintingSheets",
+    "drawingGridHorizontalSpacing",
+    "drawingGridVerticalSpacing",
+    "displayHorizontalDrawingGridEvery",
+    "displayVerticalDrawingGridEvery",
+    "doNotUseMarginsForDrawingGridOrigin",
+    "drawingGridHorizontalOrigin",
+    "drawingGridVerticalOrigin",
+    "doNotShadeFormData",
+    "noPunctuationKerning",
+    "characterSpacingControl",
+    "printTwoOnOne",
+    "strictFirstAndLastChars",
+    "noLineBreaksAfter",
+    "noLineBreaksBefore",
+    "savePreviewPicture",
+    "doNotValidateAgainstSchema",
+    "saveInvalidXml",
+    "ignoreMixedContent",
+    "alwaysShowPlaceholderText",
+    "doNotDemarcateInvalidXml",
+    "saveXmlDataOnly",
+    "useXSLTWhenSaving",
+    "saveThroughXslt",
+    "showXMLTags",
+    "alwaysMergeEmptyNamespace",
+    "updateFields",
+    "hdrShapeDefaults",
+    "footnotePr",
+    "endnotePr",
 ];
+
+/// The index among the children of `root` where the setting `local` goes: after the last setting
+/// that comes before it in [`ORDER`].
+fn place_of(part: &XmlPart, root: NodeKey, local: &str) -> usize {
+    let before = ORDER.iter().take_while(|known| **known != local);
+    let names: Vec<&str> = before.copied().collect();
+    part.children(root)
+        .enumerate()
+        .filter(|(_, child)| names.iter().any(|name| part.is(*child, W, name)))
+        .last()
+        .map_or(0, |(index, _)| index + 1)
+}
 
 /// The switch element of the settings part `part` and its index among the settings, if the
 /// part holds one.
@@ -85,36 +146,36 @@ pub(crate) fn set_track_revisions(
         }
         (Some(_), true) if tracks_revisions(part) => Ok(()),
         (Some((index, _)), true) => {
-            let element = switch_markup(part, root, namespace);
+            let element = setting_markup((part, root), "trackRevisions", "", namespace);
             part.replace_children(root, index..index + 1, &element)?;
             Ok(())
         }
         (None, true) => {
-            let index = part
-                .children(root)
-                .enumerate()
-                .filter(|(_, child)| {
-                    BEFORE_TRACK_REVISIONS
-                        .iter()
-                        .any(|local| part.is(*child, W, local))
-                })
-                .last()
-                .map_or(0, |(index, _)| index + 1);
-            let element = switch_markup(part, root, namespace);
+            let index = place_of(part, root, "trackRevisions");
+            let element = setting_markup((part, root), "trackRevisions", "", namespace);
             part.replace_children(root, index..index, &element)?;
             Ok(())
         }
     }
 }
 
-/// The markup of the switch that turns tracked changes on, written among the children of
-/// `root`: with the prefix that binds the WordprocessingML namespace there, or with a
-/// declaration of `namespace`, the URI of that namespace in the package's conformance.
-fn switch_markup(part: &XmlPart, root: NodeKey, namespace: &str) -> String {
-    part.qualified_name(root, W, "trackRevisions").map_or_else(
-        || format!(r#"<w:trackRevisions xmlns:w="{}"/>"#, escaped(namespace)),
-        |name| format!("<{name}/>"),
-    )
+/// The markup of the setting `local` with the content `content`, whose elements take the prefix
+/// `w`, written among the children of `root`: with the prefix that binds the WordprocessingML
+/// namespace there, or with a declaration of `namespace`, the URI of that namespace in the
+/// package's conformance.
+fn setting_markup(
+    (part, root): (&XmlPart, NodeKey),
+    local: &str,
+    content: &str,
+    namespace: &str,
+) -> String {
+    let declared = || format!(r#" xmlns:w="{}""#, escaped(namespace));
+    match part.qualified_name(root, W, local) {
+        Some(name) if content.is_empty() => format!("<{name}/>"),
+        Some(name) if name.starts_with("w:") => format!("<{name}>{content}</{name}>"),
+        _ if content.is_empty() => format!("<w:{local}{}/>", declared()),
+        _ => format!("<w:{local}{}>{content}</w:{local}>", declared()),
+    }
 }
 
 /// The edits that a protected document leaves to a reader (**Document protection**,
@@ -169,14 +230,93 @@ impl Work<'_> {
         if self.tracking == on {
             return Ok(());
         }
-        let name = match self.parts.part_by_type(REL_SETTINGS) {
-            Some(name) => name,
-            None => self.add_word_part(kinds::SETTINGS)?,
-        };
+        let name = self.settings_name()?;
         let namespace = self.parts.namespace(W);
         let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         set_track_revisions(part, on, namespace)?;
         self.tracking = on;
         Ok(())
+    }
+
+    /// Whether the even pages have headers and footers of their own.
+    pub(super) fn tells_even_pages(&self) -> bool {
+        let part = self
+            .parts
+            .part_by_type(REL_SETTINGS)
+            .and_then(|name| self.parts.xml(&name));
+        part.is_some_and(|part| {
+            part.root_element().is_ok_and(|root| {
+                part.children(root).any(|child| {
+                    part.is(child, W, "evenAndOddHeaders")
+                        && on_unless_off(part.attribute(child, Some(W), "val"))
+                })
+            })
+        })
+    }
+
+    /// Gives the even pages headers and footers of their own (`w:evenAndOddHeaders`).
+    pub(super) fn tell_even_pages(&mut self) -> Result<(), Refusal> {
+        let name = self.settings_name()?;
+        let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
+        let root = part.root_element()?;
+        let found = part
+            .children(root)
+            .enumerate()
+            .find(|(_, child)| part.is(*child, W, "evenAndOddHeaders"));
+        let range = match found {
+            Some((_, node)) if on_unless_off(part.attribute(node, Some(W), "val")) => return Ok(()),
+            Some((index, _)) => index..index + 1,
+            None => {
+                let index = place_of(part, root, "evenAndOddHeaders");
+                index..index
+            }
+        };
+        let namespace = self.parts.namespace(W);
+        let markup = setting_markup((part, root), "evenAndOddHeaders", "", namespace);
+        let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+        part.replace_children(root, range, &markup)?;
+        Ok(())
+    }
+
+    /// Lists the separators `list`, elements `element` whose prefix is `w`, in the settings of
+    /// the notes `local` (`w:footnotePr` or `w:endnotePr`), which hold them after their other
+    /// settings: a list that is there stays.
+    pub(super) fn list_separators(
+        &mut self,
+        local: &str,
+        element: &str,
+        list: &str,
+    ) -> Result<(), Refusal> {
+        let name = self.settings_name()?;
+        let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
+        let root = part.root_element()?;
+        let namespace = self.parts.namespace(W);
+        let found = part.children(root).find(|child| part.is(*child, W, local));
+        let Some(settings) = found else {
+            let index = place_of(part, root, local);
+            let markup = setting_markup((part, root), local, list, namespace);
+            let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+            part.replace_children(root, index..index, &markup)?;
+            return Ok(());
+        };
+        if part
+            .children(settings)
+            .any(|child| part.is(child, W, element))
+        {
+            return Ok(());
+        }
+        let list = list.replace("/>", &format!(r#" xmlns:w="{}"/>"#, escaped(namespace)));
+        let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
+        let count = part.child_count(settings);
+        part.replace_children(settings, count..count, &list)?;
+        Ok(())
+    }
+
+    /// The name of the settings part, which the edit adds when the source has none.
+    fn settings_name(&mut self) -> Result<String, Refusal> {
+        match self.parts.part_by_type(REL_SETTINGS) {
+            Some(name) => Ok(name),
+            None => self.add_word_part(kinds::SETTINGS),
+        }
     }
 }

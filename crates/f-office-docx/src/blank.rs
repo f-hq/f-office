@@ -364,6 +364,22 @@ pub(crate) fn list_bullet_style_content() -> &'static str {
     r#"<w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/><w:pPr><w:ind w:left="720" w:hanging="360"/><w:contextualSpacing/></w:pPr>"#
 }
 
+/// Inner XML of the built-in `Header` and `Footer` paragraph styles: a tab stop in the middle
+/// and one at the end of a line of six and a half inches.
+pub(crate) const fn margin_style_content() -> &'static str {
+    r#"<w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:pPr><w:tabs><w:tab w:val="center" w:pos="4680"/><w:tab w:val="right" w:pos="9360"/></w:tabs><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>"#
+}
+
+/// Inner XML of the built-in `FootnoteText` and `EndnoteText` paragraph styles.
+pub(crate) const fn note_text_style_content() -> &'static str {
+    r#"<w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>"#
+}
+
+/// Inner XML of the built-in `FootnoteReference` and `EndnoteReference` character styles.
+pub(crate) const fn note_reference_style_content() -> &'static str {
+    r#"<w:basedOn w:val="DefaultParagraphFont"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>"#
+}
+
 /// Inner XML of the built-in `DefaultParagraphFont` character style, the default character
 /// style.
 pub(crate) const fn default_paragraph_font_content() -> &'static str {

@@ -24,6 +24,10 @@ pub enum EditRefusal {
     /// The command needs a place that the selection does not give, such as a table command
     /// outside a table.
     InvalidPosition,
+    /// The two ends of a selection stand in two stories, such as a header and the body.
+    AcrossStories,
+    /// Word turns the command off in the story of the selection, such as a comment in a footnote.
+    NotInStory,
     /// A value of the command is outside what it takes, with why.
     InvalidArgument(String),
     /// No transaction is left to undo.
@@ -57,12 +61,20 @@ impl EditRefusal {
             Self::Refused(Refusal::AcrossContainers) => {
                 "The selection crosses the edge of a table cell or a content control.".to_owned()
             }
-            Self::Refused(refusal) => format!("The change was refused: {refusal}."),
             Self::Host(reason) => format!("The document could not be laid out: {reason}."),
             Self::RevisionMismatch { expected, actual } => {
                 format!("Document changed concurrently (expected rev {expected}, actual {actual}).")
             }
             Self::InvalidPosition => "The command does not apply at the selection.".to_owned(),
+            Self::AcrossStories => {
+                "A selection stays in the body, or in one header, footer, note or text box."
+                    .to_owned()
+            }
+            Self::NotInStory | Self::Refused(Refusal::NotInStory) => {
+                "This command is not available in a header, a footer, a note or a text box."
+                    .to_owned()
+            }
+            Self::Refused(refusal) => format!("The change was refused: {refusal}."),
             Self::InvalidArgument(reason) => reason.clone(),
             Self::NothingToUndo => "Nothing to undo.".to_owned(),
             Self::NothingToRedo => "Nothing to redo.".to_owned(),

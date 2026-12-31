@@ -36,6 +36,24 @@ pub(crate) enum Place {
     NoAttribute(NodeKey, AttributeName),
 }
 
+impl Place {
+    /// The same place in a part of the number `number` that was read from the same bytes.
+    fn in_part(self, number: u32) -> Self {
+        let of = |node: NodeKey| node.in_part(number);
+        match self {
+            Self::Node(node) => Self::Node(of(node)),
+            Self::Nodes(first, last) => Self::Nodes(of(first), of(last)),
+            Self::Before(node) => Self::Before(of(node)),
+            Self::After(node) => Self::After(of(node)),
+            Self::First(node) => Self::First(of(node)),
+            Self::Last(node) => Self::Last(of(node)),
+            Self::Content(node) => Self::Content(of(node)),
+            Self::Attribute(node, name) => Self::Attribute(of(node), name),
+            Self::NoAttribute(node, name) => Self::NoAttribute(of(node), name),
+        }
+    }
+}
+
 /// The name of an attribute: its namespace URI (none for an unprefixed attribute), its local
 /// name, and its name as an operation writes a new attribute of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +94,12 @@ pub(crate) struct Rewrite {
 }
 
 impl Rewrite {
+    /// The same rewrite for a part of the number `number` that was read from the same bytes.
+    pub(crate) fn in_part(self, number: u32) -> Self {
+        let place = self.place.in_part(number);
+        Self { place, ..self }
+    }
+
     /// The XML `xml` of the operation `edit` at `place`, inside its element.
     pub(crate) const fn new(edit: usize, place: Place, xml: String) -> Self {
         Self {

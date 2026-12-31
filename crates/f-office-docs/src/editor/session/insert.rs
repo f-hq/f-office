@@ -125,7 +125,7 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::RemoveLink => self.remove_link(),
             EditorCommand::SetPageSetup(setup) => {
-                let range = self.selection_range();
+                let range = self.section_range();
                 self.set_page_setup(range, setup)
             }
             EditorCommand::SetMargins {
@@ -134,7 +134,7 @@ impl<H: SourceHost> EditorSession<H> {
                 left_twips,
                 right_twips,
             } => {
-                let mut setup = self.source().page_setup(self.document.selection.focus);
+                let mut setup = self.source().page_setup(self.place_in_body());
                 let margins = [
                     (top_twips, &mut setup.margin_top_twips),
                     (bottom_twips, &mut setup.margin_bottom_twips),
@@ -146,7 +146,7 @@ impl<H: SourceHost> EditorSession<H> {
                         *slot = value;
                     }
                 }
-                let here = EditRange::caret(self.document.selection.focus);
+                let here = EditRange::caret(self.place_in_body());
                 self.set_page_setup(here, setup)
             }
             EditorCommand::SetColumns(columns) => self.set_columns(columns),
@@ -501,11 +501,11 @@ impl<H: SourceHost> EditorSession<H> {
                 "Column count must be between 1 and {MOST_COLUMNS}."
             )));
         }
-        let mut setup = self.source().page_setup(self.document.selection.focus);
+        let mut setup = self.source().page_setup(self.place_in_body());
         setup.columns = columns;
         setup.column_space_twips = i32::try_from(COLUMN_SPACE).unwrap_or_default();
         check_page_setup(&setup)?;
-        let range = self.selection_range();
+        let range = self.section_range();
         self.commit_here(&[Edit::SetSectionProperties {
             range,
             properties: vec![SectionProperty::Columns {

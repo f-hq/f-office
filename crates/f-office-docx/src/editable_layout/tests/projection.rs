@@ -127,7 +127,7 @@ fn check_fresh_styled(
 
 /// [`check_fresh`] with every part that the source's edits changed: the package that the source
 /// writes from `original`, the package that the engine opened.
-fn check_fresh_written(
+pub(super) fn check_fresh_written(
     engine: &mut EditableLayoutEngine,
     fonts: (&FontDb, &ArtPictures),
     original: &[u8],

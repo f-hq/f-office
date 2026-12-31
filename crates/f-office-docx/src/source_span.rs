@@ -98,6 +98,21 @@ impl SourceSpan {
         .key(part)
     }
 
+    /// Makes the span name the element `key` of `part`, and the children that a paragraph took
+    /// from others by their keys, so that it needs the part's bytes no more.
+    pub(crate) fn set_key(&mut self, key: NodeKey, part: &XmlPart) {
+        self.key = Some(key);
+        for place in &mut self.joined {
+            place.key = place.key(part);
+        }
+    }
+
+    /// The key that the span carries, for an element of a part that the reader read from a
+    /// version of it, or that the engine bound to its part.
+    pub(crate) const fn bound(&self) -> Option<NodeKey> {
+        self.key
+    }
+
     /// For a paragraph, the paragraphs of `part` that its content comes from, in order: those
     /// that it joined, then its own element. Empty for one that F-Office made itself.
     pub(crate) fn segments(&self, part: &XmlPart) -> Vec<NodeKey> {

@@ -472,8 +472,9 @@ fn a_shared_document_of_the_first_form_takes_suggestions_and_comments() {
     let mut room = room_of(FIRST_FORM);
     assert_eq!(texts(room.clients[0].source())[0], "one 2 two");
     room.check();
-    type_at(room.client(0), 0, 0, "a ");
     assert!(form(&room.clients[0]).contains("I64(1)"));
+    type_at(room.client(0), 0, 0, "a ");
+    assert!(form(&room.clients[0]).contains("I64(4)"));
     let change = replacing(room.client(0), (0, 1), "b");
     suggest(room.client(0), change);
     let comment = commenting(room.client(1), (0, 3), "Mine");
@@ -483,7 +484,7 @@ fn a_shared_document_of_the_first_form_takes_suggestions_and_comments() {
     assert!(
         room.clients
             .iter()
-            .all(|client| form(client).contains("I64(2)"))
+            .all(|client| form(client).contains("I64(4)"))
     );
     assert_eq!(changes(&room.clients[1]).len(), 2);
     assert_eq!(room.clients[0].source().comment_threads().len(), 1);

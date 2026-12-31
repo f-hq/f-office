@@ -1,0 +1,213 @@
+//! The story that the person edits (**Active story**): the body, a header, a footer, a note or a
+//! text box. The selection stays in one story, and names the active one by itself. A command
+//! opens another story or goes back to the body, as a double click on a header and Word's Close
+//! Header and Footer do, and what Word turns off in a story is refused.
+
+use f_office::transaction::{
+    Affinity, Edit, EditPosition, EditRange, HeaderPages, HistoryMode, StoryKey,
+};
+
+use super::EditorSession;
+use crate::editor::commands::{CommandOutcome, EditorCommand};
+use crate::editor::{EditRefusal, Selection, SourceHost};
+
+/// The text at the start of a new note, its mark and a space, after which Word puts the caret.
+const NOTE_START: &str = "\u{fffc} ";
+
+/// Whether the commands of the stories run `cmd`.
+pub(super) const fn handles(cmd: &EditorCommand) -> bool {
+    matches!(
+        cmd,
+        EditorCommand::EnterStory(_)
+            | EditorCommand::LeaveStory
+            | EditorCommand::InsertHeader(_)
+            | EditorCommand::InsertFooter(_)
+            | EditorCommand::InsertFootnote
+            | EditorCommand::InsertEndnote
+    )
+}
+
+/// Whether Word turns `cmd` off in every story but the body: a comment, a note, and a page or a
+/// column break.
+const fn needs_body(cmd: &EditorCommand) -> bool {
+    matches!(
+        cmd,
+        EditorCommand::AddComment { .. }
+            | EditorCommand::OpenCommentDraft
+            | EditorCommand::ReplyToChange { .. }
+            | EditorCommand::InsertFootnote
+            | EditorCommand::InsertEndnote
+            | EditorCommand::InsertPageBreak
+            | EditorCommand::InsertColumnBreak
+    )
+}
+
+impl<H: SourceHost> EditorSession<H> {
+    /// The story that the selection stands in, which the person edits (**Active story**).
+    #[must_use]
+    pub fn active_story(&self) -> StoryKey {
+        self.source()
+            .story_of(self.document.selection.focus.paragraph)
+            .unwrap_or(StoryKey::Body)
+    }
+
+    /// Whether `cmd` is one that Word turns off in the active story, so that its control is off
+    /// there: outside the body a comment, a footnote or an endnote, and a page or a column break.
+    #[must_use]
+    pub fn is_turned_off(&self, cmd: &EditorCommand) -> bool {
+        needs_body(cmd) && self.active_story() != StoryKey::Body
+    }
+
+    pub(super) fn dispatch_story(
+        &mut self,
+        cmd: &EditorCommand,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        match *cmd {
+            EditorCommand::EnterStory(story) => {
+                let at = self.start_of(story).ok_or(EditRefusal::InvalidPosition)?;
+                Ok(self.go_to(at))
+            }
+            EditorCommand::LeaveStory => {
+                if self.active_story() == StoryKey::Body {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                Ok(self.go_to(self.place_in_body()))
+            }
+            EditorCommand::InsertHeader(pages) => self.open_margin(pages, true),
+            EditorCommand::InsertFooter(pages) => self.open_margin(pages, false),
+            EditorCommand::InsertFootnote => {
+                let at = self.selection_range().end;
+                self.make_story(Edit::InsertFootnote { at })
+            }
+            EditorCommand::InsertEndnote => {
+                let at = self.selection_range().end;
+                self.make_story(Edit::InsertEndnote { at })
+            }
+            _ => Ok(CommandOutcome::NoOp),
+        }
+    }
+
+    /// Opens the header, or the footer, that the section of the caret shows on the pages `pages`,
+    /// and makes a new one where it shows none.
+    fn open_margin(
+        &mut self,
+        pages: HeaderPages,
+        header: bool,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let at = self.place_in_body();
+        let edit = if header {
+            Edit::InsertHeader { at, pages }
+        } else {
+            Edit::InsertFooter { at, pages }
+        };
+        if let Some(open) = self.source().shown_margin(at, pages, header) {
+            return Ok(self.go_to(open));
+        }
+        self.make_story(edit)
+    }
+
+    /// Makes a story with `edit` and puts the caret in it.
+    fn make_story(&mut self, edit: Edit) -> Result<CommandOutcome, EditRefusal> {
+        self.remember_body();
+        let commit = self.commit(&[edit], HistoryMode::New)?;
+        self.caret_after(&commit);
+        self.pending.clear();
+        self.find_here();
+        Ok(self.changed())
+    }
+
+    /// Finds the matches of an open Find in the active story, once it is another one.
+    fn find_here(&mut self) {
+        if self.find.query.is_some() {
+            self.refresh_matches();
+            self.find.current = None;
+        }
+    }
+
+    /// Puts the caret at `at`, in the active story or in another.
+    fn go_to(&mut self, at: EditPosition) -> CommandOutcome {
+        self.remember_body();
+        self.document.selection = Selection::caret(at);
+        self.pending.clear();
+        self.find_here();
+        CommandOutcome::SelectionChanged
+    }
+
+    /// Where the caret goes when the person opens `story`: the start of its text, in a note after
+    /// its mark.
+    fn start_of(&self, story: StoryKey) -> Option<EditPosition> {
+        let source = self.source();
+        let start = source.story_start(story)?;
+        if !story.is_note() {
+            return Some(start);
+        }
+        let text = source.text(start.paragraph).ok()?;
+        Some(if text.text().starts_with(NOTE_START) {
+            EditPosition::new(start.paragraph, NOTE_START.len(), Affinity::Before)
+        } else {
+            start
+        })
+    }
+
+    /// Keeps the caret as the place in the body to go back to, while it stands in the body.
+    pub(super) fn remember_body(&mut self) {
+        if self.active_story() == StoryKey::Body {
+            self.body_place = Some(self.document.selection.focus);
+        }
+    }
+
+    /// The place of the body that the active story belongs to: the caret in the body, the place
+    /// right after the reference to the active note, and else the caret's last place in the
+    /// body.
+    pub(super) fn place_in_body(&self) -> EditPosition {
+        let focus = self.document.selection.focus;
+        let story = self.active_story();
+        if story == StoryKey::Body {
+            return focus;
+        }
+        let source = self.source();
+        source
+            .note_place(story)
+            .or_else(|| {
+                self.body_place
+                    .filter(|place| source.story_of(place.paragraph) == Some(StoryKey::Body))
+            })
+            .or_else(|| source.start())
+            .unwrap_or(focus)
+    }
+
+    /// The text whose sections the commands of the page setup change: the selection in the body,
+    /// and else the place that the active story belongs to.
+    pub(super) fn section_range(&self) -> EditRange {
+        if self.active_story() == StoryKey::Body {
+            self.selection_range()
+        } else {
+            EditRange::caret(self.place_in_body())
+        }
+    }
+
+    /// Puts the caret back into the text when a change took the story or the paragraph that held
+    /// it, such as the undo of a new header.
+    pub(super) fn keep_in_text(&mut self) {
+        let source = self.source();
+        let selection = self.document.selection;
+        let stands = |at: EditPosition| {
+            source.story_of(at.paragraph).is_some()
+                && source
+                    .text(at.paragraph)
+                    .is_ok_and(|text| text.text().is_char_boundary(at.offset))
+        };
+        let one_story = source.story_of(selection.anchor.paragraph)
+            == source.story_of(selection.focus.paragraph);
+        if stands(selection.anchor) && stands(selection.focus) && one_story {
+            return;
+        }
+        let place = self
+            .body_place
+            .filter(|place| stands(*place))
+            .or_else(|| source.start());
+        if let Some(place) = place {
+            self.document.selection = Selection::caret(place);
+        }
+    }
+}

@@ -11,6 +11,7 @@
 mod body_index;
 mod parts;
 mod states;
+mod stories;
 mod table_cell;
 mod tree;
 
@@ -160,8 +161,9 @@ impl Windows {
 
 impl Projection {
     /// The source of the document `parsed`, read from its package `package`.
-    pub(super) fn read(package: &Package, parsed: &ParsedDocx) -> Result<Self, Error> {
+    pub(super) fn read(package: &Package, parsed: &mut ParsedDocx) -> Result<Self, Error> {
         let source = parsed.source_document(package)?;
+        stories::bind_stories(parsed, &source);
         let part = source.main();
         let root = part.root_element().map_err(Error::Xml)?;
         let body = part
@@ -578,15 +580,31 @@ impl EditableLayoutEngine {
             }
             Err(error) => return Err(self.refuse(step, error)),
         };
-        match self.read_changes(changes) {
-            Ok(read) => Ok(self.put(read, (fonts, art))),
-            Err(error) => {
-                if let Some(kept) = replaced {
-                    self.swap_parts(kept);
-                }
-                Err(self.refuse(step, error))
+        let stories = self.swap_stories(parts.changed);
+        let read = match &stories {
+            Ok(_) => self.read_changes(changes),
+            Err(error) => Err(error.clone()),
+        };
+        let (error, stories) = match (read, stories) {
+            (Ok(read), Ok(stories)) => {
+                let update = self.put(read, (fonts, art));
+                let shown =
+                    stories.and_then(|(_, changed)| self.lay_out_stories(&changed, (fonts, art)));
+                return Ok(match shown {
+                    Some(shown) => tail::merge_updates(Some(update), shown),
+                    None => update,
+                });
             }
+            (Err(error), stories) => (error, stories.ok().flatten()),
+            (Ok(_), Err(error)) => (error, None),
+        };
+        if let Some((kept, _)) = stories {
+            self.restore_stories(kept);
         }
+        if let Some(kept) = replaced {
+            self.swap_parts(kept);
+        }
+        Err(self.refuse(step, error))
     }
 
     /// Takes back the source's step `step`, whose version the engine could not read for
@@ -599,6 +617,7 @@ impl EditableLayoutEngine {
     /// Reads again what `changes` changed in the current version of the source, and changes
     /// nothing.
     fn read_changes(&self, changes: &ChangeSet) -> Result<Read, Error> {
+        let changes = &*changes.of_main_part();
         #[cfg(test)]
         if FAIL_READS.with(std::cell::Cell::get) {
             return Err(Error::NoBody);
@@ -847,7 +866,11 @@ impl EditableLayoutEngine {
             None
         } else {
             let parts = &again.body.sections;
-            Some(self.parsed.sections_again(&self.package, parts)?)
+            Some(self.parsed.sections_again(
+                &self.package,
+                parts,
+                self.projection.source.story_trees(),
+            )?)
         };
         Ok(WholeRead {
             again,

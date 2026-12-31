@@ -293,11 +293,14 @@ impl Work<'_> {
         let id = self.numbers.take_drawing().ok_or(Refusal::NoFreeNumber)?;
         let (extension, content_type) = picture.file.extension_and_type();
         let name = self.add_media(picture.file.data(), extension, content_type)?;
-        let relationship = self.parts.add_relationship("image", &name, false)?;
+        let relationship = self.parts.add_story_relationship("image", &name, false)?;
         let svg_relationship = match picture.file.svg_data() {
             Some(svg) => {
                 let svg_name = self.add_media(svg, "svg", "image/svg+xml")?;
-                Some(self.parts.add_relationship("image", &svg_name, false)?)
+                Some(
+                    self.parts
+                        .add_story_relationship("image", &svg_name, false)?,
+                )
             }
             None => None,
         };
@@ -467,7 +470,9 @@ impl Work<'_> {
         let old = self.part.attribute(link, Some(R), "id").map(str::to_owned);
         match target {
             LinkTarget::External(address) => {
-                let id = self.parts.add_relationship("hyperlink", address, true)?;
+                let id = self
+                    .parts
+                    .add_story_relationship("hyperlink", address, true)?;
                 self.part.set_attribute(link, Some(R), "id", &id)?;
                 self.part.remove_attribute(link, Some(W), "anchor")?;
             }
@@ -489,7 +494,9 @@ impl Work<'_> {
         let w = w_prefix(&name)?;
         Ok(match target {
             LinkTarget::External(address) => {
-                let id = self.parts.add_relationship("hyperlink", address, true)?;
+                let id = self
+                    .parts
+                    .add_story_relationship("hyperlink", address, true)?;
                 let attribute = match self.part.qualified_name(parent, R, "id") {
                     Some(attribute) => attribute,
                     None => format!(r#"xmlns:r="{}" r:id"#, self.parts.namespace(R)),
@@ -628,7 +635,7 @@ impl Work<'_> {
     /// The properties of the section of `paragraph` (`w:sectPr`): those of the first paragraph
     /// of the body from the body's block that holds it on that ends a section, else the
     /// body's own, which are added when the body has none.
-    fn section_of(&mut self, paragraph: NodeKey) -> Result<NodeKey, Refusal> {
+    pub(super) fn section_of(&mut self, paragraph: NodeKey) -> Result<NodeKey, Refusal> {
         let mut block = paragraph;
         let body = loop {
             let parent = self.part.parent(block).ok_or(Refusal::NoSuchElement)?;

@@ -5,7 +5,7 @@
 //!
 //! A local commit goes into the shared document as the changes of the blocks that it touched:
 //! the bridge finds the blocks of the body between the first and the last block that changed,
-//! and the cells and the tables whose own elements changed, and writes the engine's content of
+//! the cells, the tables and the stories besides the body whose own elements changed, and writes the engine's content of
 //! each over what the shared document holds there, character by character. A remote update
 //! comes into the engine the other way: the bridge reads the blocks of the shared document
 //! around the characters that the update changed, and makes the engine's blocks there hold
@@ -32,7 +32,8 @@ use crate::engine::{
     EngineBlock, block_node, engine_blocks, format_edits, property_edit, text_edits,
 };
 use crate::stamp::Pen;
-use crate::store::{COMMENTS, Story, TABLES, signed, stored_chars};
+use crate::store::{COMMENTS, STORIES, Story, TABLES, signed, stored_chars};
+use crate::stories::{margin_ids, named_story};
 use crate::table::{
     CellKey, EngineTable, SharedTable, TableIds, cell_story, engine_table, ensure_cell_story,
     shared_table, table_ids, write_cell_entry, write_table,
@@ -75,7 +76,7 @@ impl EngineHost for SourceDocument {
 
 /// A block of a story of the engine as the shared document holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
+pub(crate) struct Entry {
     node: NodeKey,
     kind: BlockKind,
     /// The ID of its paragraph mark or of its table; none for a paragraph that the shared
@@ -148,11 +149,13 @@ struct Known {
     ids: TableIds,
 }
 
-/// Where a story of the engine stands: the body, or a table cell.
+/// Where a story of the engine stands: the body, a table cell, or a story besides the body.
 #[derive(Clone, Copy, Debug)]
-enum Place {
+pub(crate) enum Place {
     Body,
     Cell(NodeKey),
+    /// Another story than the body.
+    Story(StoryKey),
 }
 
 impl Place {
@@ -161,6 +164,7 @@ impl Place {
         match self {
             Self::Body => Ok(source.body_blocks()),
             Self::Cell(cell) => Ok(source.cell_blocks(cell)?),
+            Self::Story(story) => Ok(source.story_blocks(story)),
         }
     }
 }
@@ -217,12 +221,24 @@ fn keeps_blocks(edit: &Edit) -> bool {
     }
 }
 
-/// What a local commit changed: blocks of the body, tables by their own elements, and cells.
+/// What a local commit changed: blocks of the body, tables by their own elements, cells, and
+/// stories besides the body.
 #[derive(Default)]
 struct Dirty {
     body: HashSet<NodeKey>,
     tables: BTreeSet<String>,
     cells: BTreeMap<(String, CellKey), NodeKey>,
+    stories: BTreeSet<(String, StoryKey)>,
+}
+
+/// What a remote update can change besides the texts and the tables.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Other {
+    /// The headers or the footers of a section, or the properties of the last section.
+    Margins,
+    Comments,
+    /// The definitions or the settings.
+    Definitions,
 }
 
 /// What a remote update changed, from its deltas.
@@ -234,10 +250,10 @@ struct Work {
     paragraphs: BTreeSet<String>,
     tables: BTreeSet<String>,
     cells: BTreeSet<(String, CellKey)>,
-    /// Whether comments changed.
-    comments: bool,
-    /// Whether definitions or the settings changed.
-    definitions: bool,
+    /// The stories besides the body that changed.
+    stories: BTreeSet<String>,
+    /// What else changed.
+    others: BTreeSet<Other>,
     /// Whether the copy reads the whole document again.
     all: bool,
 }
@@ -267,12 +283,27 @@ impl Work {
                         },
                     ));
                 }
-                CollabDelta::Comment { .. } => work.comments = true,
-                CollabDelta::Definition { .. } | CollabDelta::Settings => work.definitions = true,
+                CollabDelta::Story { id } => {
+                    work.stories.insert(id.clone());
+                }
+                CollabDelta::Margins => work.note(Other::Margins),
+                CollabDelta::Comment { .. } => work.note(Other::Comments),
+                CollabDelta::Definition { .. } | CollabDelta::Settings => {
+                    work.note(Other::Definitions);
+                }
                 CollabDelta::Document => work.all = true,
             }
         }
         work
+    }
+
+    fn note(&mut self, other: Other) {
+        self.others.insert(other);
+    }
+
+    /// Whether the update changed `other`, or the copy reads the whole document again.
+    fn has(&self, other: Other) -> bool {
+        self.all || self.others.contains(&other)
     }
 
     /// Takes in that `removed` characters from `start` gave way to `inserted`, in the text as
@@ -304,6 +335,29 @@ pub(crate) struct Bridge {
     tables: HashMap<String, Known>,
     table_of: HashMap<NodeKey, String>,
     cells: HashMap<NodeKey, (String, CellKey)>,
+    /// The engine's stories besides the body by their keys in the shared document: one for a
+    /// key, or several (**twins**) after several copies brought the character of one note back,
+    /// which then stands in the text more than once.
+    pub(crate) stories: HashMap<String, Vec<StoryKey>>,
+    /// The keys of the stories with twins that this copy wrote, whose twins the engine does not
+    /// hold so yet.
+    pub(crate) stale: BTreeSet<String>,
+    /// Whether this copy wrote a cell that the shared document did not hold, such as one whose
+    /// column an undo of another copy took away: a comment that lost its place with the cell may
+    /// have it again.
+    pub(crate) revived: bool,
+    /// The key of each of those stories by its element.
+    pub(crate) story_ids: HashMap<NodeKey, String>,
+    /// The IDs of the relationships of the headers and the footers of the first version's
+    /// sections.
+    pub(crate) margin_ids: BTreeSet<String>,
+    /// The markup of the properties of the first version's last section.
+    pub(crate) first_section: String,
+    /// Whether the bridge writes the first version without its stories besides the body.
+    pub(crate) first: bool,
+    /// The keys of the stories that the engine's document has and the shared one does not hold
+    /// yet, which [`Bridge::write_born`] writes.
+    pub(crate) born: Vec<String>,
     /// Whether the shared document holds none of the tracked changes of its first version, since
     /// its form is the first and the file had some: then the bridge neither reads nor writes
     /// tracked changes and comments.
@@ -314,7 +368,8 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
-    /// Writes the body of `source` and its tables into the empty shared document `doc`, and
+    /// Writes the body of `source` and its tables into the empty shared document `doc`, without
+    /// the stories besides the body ([`Self::write_first_stories`]), and
     /// gives the bridge of the two. The same source and the same IDs give the same operations,
     /// so that each copy can know the IDs of a document's first version.
     pub(crate) fn import(
@@ -322,7 +377,11 @@ impl Bridge {
         source: &SourceDocument,
         pen: &mut Pen<'_>,
     ) -> Result<Self, CollabError> {
-        let mut bridge = Self::default();
+        let mut bridge = Self {
+            first: true,
+            margin_ids: margin_ids(source.main()),
+            ..Self::default()
+        };
         let nodes = source.body_blocks();
         let story = Story::body(doc);
         let stored: &[BlockContent] = &[];
@@ -342,17 +401,25 @@ impl Bridge {
     /// Makes the shared document `doc` hold the whole body of `source` and its tables, as the
     /// edits of an agent that wrote a new file do: each block that both share keeps its IDs,
     /// and the characters of the others change one by one. `comments` are the comments of the
-    /// shared document by their IDs in the file that the agent read.
+    /// shared document by their IDs in the file that the agent read, `read` the file with its
+    /// bridge, none for one without stories besides the body, and `first` the bridge of the first
+    /// version. The new stories come after it
+    /// ([`Self::write_born`]).
     pub(crate) fn rewrite(
         doc: &LoroDoc,
         source: &SourceDocument,
-        comments: Comments,
+        (comments, read, first): (Comments, Option<&(SourceDocument, Self)>, &Self),
         pen: &mut Pen<'_>,
     ) -> Result<Self, CollabError> {
         let mut bridge = Self {
             comments,
+            margin_ids: first.margin_ids.clone(),
+            first_section: first.first_section.clone(),
             ..Self::default()
         };
+        if let Some((was, known)) = read {
+            bridge.know_as_in(source, (was, known));
+        }
         let story = Story::body(doc);
         let stored = story.read_all()?;
         let nodes = source.body_blocks();
@@ -365,6 +432,15 @@ impl Bridge {
             pen,
         )?;
         bridge.body = entries;
+        let known: BTreeMap<String, StoryKey> = bridge
+            .stories
+            .iter()
+            .filter_map(|(id, stories)| Some((id.clone(), *stories.first()?)))
+            .collect();
+        for (id, story) in known {
+            bridge.write_named((doc, source), &id, story, pen)?;
+        }
+        bridge.write_margins(doc, source, pen)?;
         bridge.write_comments(doc, source, pen)?;
         Ok(bridge)
     }
@@ -387,13 +463,24 @@ impl Bridge {
             .map(|change| change.paragraph)
             .chain(changes.blocks.iter().copied().map(BlockChange::node))
             .collect();
-        let nodes: Vec<NodeKey> = source
-            .body_blocks()
+        let mut stories: Vec<StoryKey> = touched
+            .iter()
+            .filter_map(|node| source.story_of(*node))
+            .chain([StoryKey::Body])
+            .collect();
+        stories.sort_unstable();
+        stories.dedup();
+        let nodes: Vec<Option<NodeKey>> = stories
             .into_iter()
-            .filter_map(block_node)
+            .flat_map(|story| {
+                let blocks = source.story_blocks(story).into_iter().map(block_node);
+                blocks.chain([None])
+            })
             .collect();
         for pair in nodes.windows(2).rev() {
-            let [before, after] = pair else { continue };
+            let [Some(before), Some(after)] = pair else {
+                continue;
+            };
             if touched.contains(after)
                 && !touched.contains(before)
                 && has_deleted_mark(source, *before)
@@ -412,8 +499,9 @@ impl Bridge {
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a commit that changed what the shared document
-    /// does not hold: another story than the body, a part other than relationships, the content
-    /// types, the styles, the numbering, the settings and those of the comments, a comment of
+    /// does not hold: a part other than relationships, the content types, those of the headers,
+    /// the footers and the notes, the styles, the numbering, the settings and those of the
+    /// comments, a comment of
     /// the first version that a shared document of the first form does not hold, or any commit
     /// that leaves Word's switch of Track Changes on in such a document, which holds no tracked
     /// changes.
@@ -429,11 +517,11 @@ impl Bridge {
         let shared = |part: &String| {
             relationships(part)
                 || content_types(part)
+                || source.is_story_part(part)
                 || defining_part(source, part)
                 || (!self.plain && comment_part(part))
         };
-        if changes.story != StoryKey::Body
-            || !changes.parts.iter().all(shared)
+        if !changes.parts.iter().all(shared)
             || (commented && !self.comments.keeps_unshared(source))
             || (self.plain && source.tracks_revisions())
         {
@@ -446,6 +534,35 @@ impl Bridge {
         {
             pen.learn(doc);
         }
+        let touched: Vec<NodeKey> = changes
+            .text
+            .iter()
+            .map(|change| change.paragraph)
+            .chain(changes.blocks.iter().copied().map(BlockChange::node))
+            .collect();
+        self.write_touched(doc, source, &touched, pen)?;
+        if touched
+            .iter()
+            .any(|node| node.part() != 0 || source.is_section(*node))
+        {
+            self.write_margins(doc, source, pen)?;
+        }
+        self.prune(source);
+        if commented || !self.comments.is_empty() {
+            self.write_comments(doc, source, pen)?;
+        }
+        Ok(defined)
+    }
+
+    /// Writes the blocks, the tables, the cells and the stories of `source` that hold the elements
+    /// `touched` into the shared document `doc`.
+    pub(crate) fn write_touched(
+        &mut self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        touched: &[NodeKey],
+        pen: &mut Pen<'_>,
+    ) -> Result<(), CollabError> {
         let nodes = source.body_blocks();
         let body_nodes: HashSet<NodeKey> = self
             .body
@@ -454,13 +571,8 @@ impl Bridge {
             .chain(nodes.iter().copied().filter_map(block_node))
             .collect();
         let mut dirty = Dirty::default();
-        let touched = changes
-            .text
-            .iter()
-            .map(|change| change.paragraph)
-            .chain(changes.blocks.iter().copied().map(BlockChange::node));
         for node in touched {
-            self.classify(source, node, &body_nodes, &mut dirty);
+            self.classify(source, *node, &body_nodes, &mut dirty);
         }
         self.write_body(doc, source, &nodes, &dirty.body, pen)?;
         for id in &dirty.tables {
@@ -483,11 +595,12 @@ impl Bridge {
                 self.write_cell((doc, source), id, key, *cell, pen)?;
             }
         }
-        self.prune(source);
-        if commented || !self.comments.is_empty() {
-            self.write_comments(doc, source, pen)?;
+        for (id, story) in &dirty.stories {
+            if source.has_story(*story) {
+                self.write_named((doc, source), id, *story, pen)?;
+            }
         }
-        Ok(defined)
+        Ok(())
     }
 
     /// Writes into the shared document `doc` the definitions and the switch of Track Changes
@@ -506,8 +619,8 @@ impl Bridge {
     }
 
     /// Adds to `dirty` what the change of the element `node` changed: the table whose own
-    /// element it is or holds it outside a cell, the cell whose story holds it, or the block of
-    /// the body that holds it.
+    /// element it is or holds it outside a cell, the cell whose story holds it, the story besides
+    /// the body that holds it, or the block of the body that holds it.
     fn classify(
         &self,
         source: &SourceDocument,
@@ -515,9 +628,14 @@ impl Bridge {
         body: &HashSet<NodeKey>,
         dirty: &mut Dirty,
     ) {
-        let part = source.main();
+        let part = source.part_of(node);
         let mut at = Some(node);
         while let Some(current) = at {
+            if let Some(id) = self.story_ids.get(&current) {
+                let story = self.story_at(id, current);
+                dirty.stories.extend(story.map(|story| (id.clone(), story)));
+                return;
+            }
             if let Some(id) = self.table_of.get(&current) {
                 dirty.tables.insert(id.clone());
                 return;
@@ -592,7 +710,7 @@ impl Bridge {
     /// Writes the engine's blocks `nodes`, which stand between blocks of the kinds `around`,
     /// into `story` over its blocks `stored` from the character `start`, writes each table
     /// among them that the shared document does not hold yet, and gives their entries.
-    fn write_story(
+    pub(crate) fn write_story(
         &mut self,
         (doc, source): (&LoroDoc, &SourceDocument),
         story: &Story,
@@ -601,12 +719,17 @@ impl Bridge {
         around: (Option<BlockKind>, Option<BlockKind>),
         pen: &mut Pen<'_>,
     ) -> Result<Vec<Entry>, CollabError> {
-        let engine = engine_blocks(
-            source,
-            nodes,
-            &|node| self.table_of.get(&node).cloned(),
-            self.plain,
-        )?;
+        let read = |bridge: &Self| {
+            let reading = bridge.reading();
+            let table_id = |node: NodeKey| bridge.table_of.get(&node).cloned();
+            let blocks = engine_blocks(source, nodes, &table_id, &reading)?;
+            Ok::<_, CollabError>((blocks, reading.unknown.take()))
+        };
+        let (mut engine, unknown) = read(self)?;
+        if !unknown.is_empty() {
+            self.name_stories(&unknown, pen);
+            engine = read(self)?.0;
+        }
         let held = held(&engine, around);
         let new: Vec<BlockContent> = engine
             .iter()
@@ -632,6 +755,14 @@ impl Bridge {
         }
         for (node, id) in new_tables {
             self.write_table_of((doc, source), node, &id, None, pen)?;
+        }
+        for story in unknown {
+            let id = story
+                .element()
+                .and_then(|node| self.story_ids.get(&node).cloned());
+            if let Some(id) = id {
+                self.write_named((doc, source), &id, story, pen)?;
+            }
         }
         Ok(entries)
     }
@@ -692,6 +823,7 @@ impl Bridge {
                 write_cell_entry(&tables, id, key, found, pen)?;
             }
         }
+        self.revived |= cell_story(&tables, id, key).is_none();
         let story = ensure_cell_story(&tables, id, key)?;
         let stored = story.read_all()?;
         let nodes = source.cell_blocks(cell)?;
@@ -732,8 +864,9 @@ impl Bridge {
         );
     }
 
-    /// Forgets the tables and the cells that are no longer in the document.
+    /// Forgets the tables, the cells and the stories that are no longer in the document.
     fn prune(&mut self, source: &SourceDocument) {
+        self.prune_stories(source);
         let gone: Vec<String> = self
             .tables
             .iter()
@@ -760,7 +893,7 @@ impl Bridge {
         work: &Work,
         commits: &mut Vec<Commit>,
     ) -> Result<(), CollabError> {
-        if !(work.all || work.definitions) {
+        if !(work.has(Other::Definitions)) {
             return Ok(());
         }
         let edits = definitions::edits(doc, host.source(), &self.base)?;
@@ -793,6 +926,26 @@ impl Bridge {
         self.sync_definitions(doc, host, &work, &mut commits)?;
         let mut synced = HashSet::new();
         self.sync_body(doc, host, &work, (&mut commits, &mut synced))?;
+        self.sync_tables(doc, host, &work, (&mut commits, &mut synced))?;
+        self.sync_stories(doc, host, &work, (&mut commits, &mut synced))?;
+        self.prune(host.source());
+        // A comment moves with its text, and one whose text was gone comes back with it.
+        let commented = !self.comments.is_empty() || !doc.get_map(COMMENTS).is_empty();
+        if !self.plain && (work.has(Other::Comments) || commented) {
+            self.sync_comments(doc, host, &mut commits)?;
+        }
+        Ok(commits)
+    }
+
+    /// Makes the tables and the cells that `work` names hold those of the shared document, but
+    /// those that `synced` has already.
+    fn sync_tables(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        work: &Work,
+        (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
         for id in &work.tables {
             let Some(known) = self.tables.get(id).cloned() else {
                 continue;
@@ -807,12 +960,7 @@ impl Bridge {
                 .map(|(_, key)| key.clone())
                 .collect();
             let cells = (!work.all).then_some(&cells);
-            self.sync_table(
-                doc,
-                host,
-                (id, known.node, cells),
-                (&mut commits, &mut synced),
-            )?;
+            self.sync_table(doc, host, (id, known.node, cells), (commits, synced))?;
         }
         for (id, key) in &work.cells {
             if work.tables.contains(id) || synced.contains(id) {
@@ -822,16 +970,39 @@ impl Bridge {
                 continue;
             };
             if attached(host.source(), cell) {
-                self.sync_cell(doc, host, (id, key, cell), (&mut commits, &mut synced))?;
+                self.sync_cell(doc, host, (id, key, cell), (commits, synced))?;
             }
         }
-        self.prune(host.source());
-        // A comment moves with its text, and one whose text was gone comes back with it.
-        let commented = !self.comments.is_empty() || !doc.get_map(COMMENTS).is_empty();
-        if !self.plain && (work.all || work.comments || commented) {
-            self.sync_comments(doc, host, &mut commits)?;
+        Ok(())
+    }
+
+    /// Makes the headers, the footers, the notes and the text boxes that `work` names hold those
+    /// of the shared document, but those that `synced` has already.
+    fn sync_stories(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        work: &Work,
+        (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        let body_changed = work.hull.is_some() || !work.paragraphs.is_empty();
+        if work.has(Other::Margins) || body_changed {
+            self.sync_margins(doc, host, (commits, synced))?;
         }
-        Ok(commits)
+        let stories: Vec<String> = if work.all {
+            self.stories
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        } else {
+            work.stories.iter().cloned().collect()
+        };
+        for id in stories {
+            self.sync_named(doc, host, &id, (commits, synced))?;
+        }
+        Ok(())
     }
 
     /// The engine's cell of the key `key` of the table `id`.
@@ -980,7 +1151,7 @@ impl Bridge {
     /// are `before`, hold `wanted`: the text edits in one transaction, the formatting edits in a
     /// second, then the grid and the cells of each table there that the engine did not hold as
     /// that table. Gives the entries of the blocks.
-    fn sync_story(
+    pub(crate) fn sync_story(
         &mut self,
         doc: &LoroDoc,
         host: &mut dyn EngineHost,
@@ -993,7 +1164,7 @@ impl Bridge {
             host.source(),
             region,
             &|node| self.table_of.get(&node).cloned(),
-            self.plain,
+            &self.reading(),
         )?;
         let edits = text_edits(&old, wanted)?;
         if !edits.is_empty() {
@@ -1015,11 +1186,14 @@ impl Bridge {
             .ok_or(CollabError::Diverged)?;
         let mut format = Vec::new();
         let mut tables = Vec::new();
+        let mut stories = Vec::new();
         let mut entries = Vec::with_capacity(wanted.len());
         for (block, content) in region.iter().zip(wanted) {
             match (*block, content) {
                 (Block::Paragraph(node), BlockContent::Paragraph(paragraph)) => {
-                    let engine = paragraph_of(&host.source().paragraph_elements(node)?, self.plain);
+                    stories.extend(self.adopt(host.source(), node, paragraph)?);
+                    let elements = host.source().paragraph_elements(node)?;
+                    let engine = paragraph_of(&elements, &self.reading());
                     format.extend(format_edits(node, &engine, paragraph)?);
                 }
                 (Block::Table(node), BlockContent::Table(Some(id))) => {
@@ -1037,6 +1211,11 @@ impl Bridge {
             if self.table_of.get(&node) != Some(&id) {
                 self.sync_table(doc, host, (&id, node, None), (commits, synced))?;
             }
+        }
+        for id in stories {
+            // A story whose character came back is another element of the engine.
+            synced.remove(&id);
+            self.sync_named(doc, host, &id, (commits, synced))?;
         }
         Ok(entries)
     }
@@ -1174,11 +1353,16 @@ impl Bridge {
         if self.body.iter().any(|entry| entry.node == paragraph) {
             return Ok((Story::body(doc), Cow::Borrowed(self.body.as_slice())));
         }
-        let (id, key, cell) = self
-            .cell_holding(source, paragraph)
-            .ok_or(CollabError::NotShared)?;
-        let story = cell_story(&doc.get_map(TABLES), &id, &key).ok_or(CollabError::NotShared)?;
-        let entries = cell_entries(source, &story, cell)?;
+        let (story, blocks) = match self.holding(source, paragraph) {
+            Some(Holding::Cell(id, key, cell)) => (
+                cell_story(&doc.get_map(TABLES), &id, &key),
+                source.cell_blocks(cell)?,
+            ),
+            Some(Holding::Story(id, story)) => (named_story(doc, &id), source.story_blocks(story)),
+            None => return Err(CollabError::NotShared),
+        };
+        let story = story.ok_or(CollabError::NotShared)?;
+        let entries = entries_of(&story, &blocks)?;
         Ok((story, Cow::Owned(entries)))
     }
 
@@ -1226,7 +1410,8 @@ impl Bridge {
         None
     }
 
-    /// The entries of the story whose text is `container`: the body's, or a cell's.
+    /// The entries of the story whose text is `container`: the body's, a cell's, or those of a
+    /// story besides the body.
     fn story_entries(
         &self,
         doc: &LoroDoc,
@@ -1237,6 +1422,15 @@ impl Bridge {
             return Some(Cow::Borrowed(&self.body));
         }
         let keys = path_keys(&doc.get_path_to_container(container)?);
+        if let [stories, id, ..] = keys.as_slice()
+            && stories == STORIES
+        {
+            let story = *self.held_stories(source, id).first()?;
+            let blocks = source.story_blocks(story);
+            return entries_of(&named_story(doc, id)?, &blocks)
+                .ok()
+                .map(Cow::Owned);
+        }
         let [tables, id, cells, key, ..] = keys.as_slice() else {
             return None;
         };
@@ -1246,26 +1440,46 @@ impl Bridge {
         let key = CellKey::parse(key)?;
         let cell = self.cell_node(id, &key)?;
         let story = cell_story(&doc.get_map(TABLES), id, &key)?;
-        cell_entries(source, &story, cell).ok().map(Cow::Owned)
+        let blocks = source.cell_blocks(cell).ok()?;
+        entries_of(&story, &blocks).ok().map(Cow::Owned)
     }
 
-    /// The cell that holds the paragraph `paragraph` of `source`, with its table's ID and its
-    /// key.
-    fn cell_holding(
-        &self,
-        source: &SourceDocument,
-        paragraph: NodeKey,
-    ) -> Option<(String, CellKey, NodeKey)> {
-        let part = source.main();
+    /// The cell or the story besides the body that holds the paragraph `paragraph` of `source`
+    /// most closely.
+    fn holding(&self, source: &SourceDocument, paragraph: NodeKey) -> Option<Holding> {
+        let part = source.part_of(paragraph);
         let mut at = part.parent(paragraph);
         while let Some(current) = at {
             if let Some((id, key)) = self.cells.get(&current) {
-                return Some((id.clone(), key.clone(), current));
+                return Some(Holding::Cell(id.clone(), key.clone(), current));
+            }
+            if let Some(id) = self.story_ids.get(&current) {
+                return Some(Holding::Story(id.clone(), self.story_at(id, current)?));
             }
             at = part.parent(current);
         }
         None
     }
+
+    /// The ID in the shared document of the paragraph `node` of the body.
+    pub(crate) fn paragraph_id(&self, node: NodeKey) -> Option<String> {
+        let entry = self.body.iter().find(|entry| entry.node == node)?;
+        entry.id.clone().filter(|id| !id.is_empty())
+    }
+
+    /// The engine's paragraph of the body with the ID `id`.
+    pub(crate) fn paragraph_node(&self, id: &str) -> Option<NodeKey> {
+        let index = self.paragraph_indexes(id).next()?;
+        self.body.get(index).map(|entry| entry.node)
+    }
+}
+
+/// What holds a paragraph outside the body itself.
+enum Holding {
+    /// A cell, with the ID of its table and its key.
+    Cell(String, CellKey, NodeKey),
+    /// A story besides the body, with its key.
+    Story(String, StoryKey),
 }
 
 /// The place of `source` after the character `offset` of the paragraph `paragraph`, on the
@@ -1285,14 +1499,10 @@ fn paragraph_place(
     Some(EditPosition::new(paragraph, bytes, affinity))
 }
 
-/// The entries of the engine's cell `cell`, whose story in the shared document is `story`.
-fn cell_entries(
-    source: &SourceDocument,
-    story: &Story,
-    cell: NodeKey,
-) -> Result<Vec<Entry>, CollabError> {
+/// The entries of the engine's blocks `nodes`, all those of a story that is `story` in the shared
+/// document.
+fn entries_of(story: &Story, nodes: &[Block]) -> Result<Vec<Entry>, CollabError> {
     let wanted = complete(None, story.read_all()?, None);
-    let nodes = source.cell_blocks(cell)?;
     if nodes.len() != wanted.len() {
         return Err(CollabError::Diverged);
     }
@@ -1326,9 +1536,9 @@ fn lengths(entries: Option<&[Entry]>) -> usize {
     entries.map_or(0, |entries| entries.iter().map(|entry| entry.len).sum())
 }
 
-/// Whether the element `node` is in the current version of `source`'s main part.
+/// Whether the element `node` is in the current version of its part of `source`.
 fn attached(source: &SourceDocument, node: NodeKey) -> bool {
-    let part = source.main();
+    let part = source.part_of(node);
     let Ok(root) = part.root_element() else {
         return false;
     };

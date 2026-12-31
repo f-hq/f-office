@@ -2,7 +2,7 @@
 
 use f_office::transaction::{
     BuiltInStyle, CellBorderSides, ChangeScope, EditPosition, EditRange, FindQuery, Fragment,
-    PageSetup, TabStopKind,
+    HeaderPages, PageSetup, StoryKey, TabStopKind,
 };
 use f_office::{
     Alignment, BorderLine, BorderStyle, HighlightColor, Length, LineSpacing, LineStyle, MarkupMode,
@@ -568,6 +568,21 @@ pub enum EditorCommand {
     SelectAll,
     /// Update the active caret or selection.
     SetSelection(Selection),
+    /// Puts the caret into a story, such as the header of a double click: at its start, in a note
+    /// after its mark.
+    EnterStory(StoryKey),
+    /// Puts the caret back into the body, as Word's Close Header and Footer does: from a note
+    /// after its reference, and else where it last stood there.
+    LeaveStory,
+    /// Opens the header that the section of the caret shows on the pages, or gives it a new one,
+    /// as Word's Edit Header does.
+    InsertHeader(HeaderPages),
+    /// Opens the footer that the section of the caret shows on the pages, or gives it a new one.
+    InsertFooter(HeaderPages),
+    /// Inserts a footnote at the end of the selection, with the caret in it.
+    InsertFootnote,
+    /// Inserts an endnote at the end of the selection, with the caret in it.
+    InsertEndnote,
     /// Update live IME pre-edit text without mutating the document or undo stack.
     ImePreedit {
         /// Marked pre-edit text.
@@ -915,7 +930,8 @@ command_kinds! {
     InsertPageBreak, InsertColumnBreak, InsertHorizontalLine, InsertTable, InsertImage, EditTable,
     ResizeTableColumn, ResizeTableRow, SetCellSize, SetCellBorders, ApplyBorderPen, InsertTab,
     OutdentTab, InsertTabCharacter,
-    SelectAll, SetSelection, ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
+    SelectAll, SetSelection, EnterStory, LeaveStory, InsertHeader, InsertFooter, InsertFootnote,
+    InsertEndnote, ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
     ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, ToggleSuperscript,
     ToggleSubscript, SetFontFamily, SetFontSize, GrowFont, ShrinkFont, GrowFontOnePoint,
     ShrinkFontOnePoint, SetTextColor, SetHighlight, ResetCharacterFormatting,

@@ -62,18 +62,22 @@ impl<H: SourceHost> EditorSession<H> {
         }
     }
 
-    /// Finds the matches of the query again in the current version.
-    fn refresh_matches(&mut self) {
+    /// Finds the matches of the query again in the active story of the current version.
+    pub(super) fn refresh_matches(&mut self) {
         self.find.matches = match &self.find.query {
-            Some(query) => self.source().find(query, None),
+            Some(query) => {
+                let source = self.source();
+                let within = source.story_range(self.active_story());
+                within.map_or_else(Vec::new, |within| source.find(query, Some(within)))
+            }
             None => Vec::new(),
         };
     }
 
     /// Finds the matches of the query again after a commit that made `changes`: in each
     /// paragraph whose content it changed, keeping the matches of every other paragraph, whose
-    /// text it left as it was; in the whole body when it added or removed an element or changed
-    /// one that is no paragraph of the body.
+    /// text it left as it was; in the whole story when it added or removed an element or changed
+    /// one that is no paragraph of a story.
     fn refresh_matches_after(&mut self, changes: &ChangeSet) {
         let Some(edited) = self.changed_paragraphs(changes) else {
             self.refresh_matches();
@@ -131,7 +135,7 @@ impl<H: SourceHost> EditorSession<H> {
         }
     }
 
-    /// Selects the next match, or the previous one, wrapping around the ends of the body.
+    /// Selects the next match, or the previous one, wrapping around the ends of the story.
     fn step_match(&mut self, forward: bool) -> CommandOutcome {
         let count = self.find.matches.len();
         if count == 0 {

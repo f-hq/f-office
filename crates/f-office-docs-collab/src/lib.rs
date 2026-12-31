@@ -18,6 +18,7 @@ mod host;
 mod marked;
 mod stamp;
 mod store;
+mod stories;
 mod table;
 #[cfg(test)]
 mod tests;

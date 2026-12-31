@@ -20,12 +20,65 @@ use crate::text_source::TextSourceMap;
 #[cfg(test)]
 mod tests;
 
-/// The story of the document that a paragraph belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A story of a document's source (**Story**): a text of its own, whose caret and selection
+/// stay in it. Each story but the body is named by the element that holds its paragraphs, whose
+/// key names it among the stories of every part of the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum StoryKey {
-    /// The body of the main document part, with the text boxes of its paragraphs.
+    /// The body of the main document part (`w:body`).
     Body,
+    /// A header, by the root element of its part (`w:hdr`).
+    Header(NodeKey),
+    /// A footer, by the root element of its part (`w:ftr`).
+    Footer(NodeKey),
+    /// A footnote, by its element in the footnotes part (`w:footnote`).
+    Footnote(NodeKey),
+    /// An endnote, by its element in the endnotes part (`w:endnote`).
+    Endnote(NodeKey),
+    /// The text of a text box, by the element that holds it (`w:txbxContent`), in any other
+    /// story.
+    TextBox(NodeKey),
+}
+
+impl StoryKey {
+    /// The story whose paragraphs the element `node` of `part` holds, if it holds those of one:
+    /// the separators of the notes and their notices are none, since no person writes in them.
+    pub(crate) fn held_by(part: &XmlPart, node: NodeKey) -> Option<Self> {
+        let name = part.name(node).filter(|name| name.namespace == Some(W))?;
+        let normal = || {
+            part.attribute(node, Some(W), "type")
+                .is_none_or(|kind| kind == "normal")
+        };
+        Some(match name.local {
+            "body" => Self::Body,
+            "hdr" => Self::Header(node),
+            "ftr" => Self::Footer(node),
+            "footnote" if normal() => Self::Footnote(node),
+            "endnote" if normal() => Self::Endnote(node),
+            "txbxContent" => Self::TextBox(node),
+            _ => return None,
+        })
+    }
+
+    /// The element that names the story, but for the body, whose element the main part holds.
+    #[must_use]
+    pub const fn element(self) -> Option<NodeKey> {
+        match self {
+            Self::Body => None,
+            Self::Header(node)
+            | Self::Footer(node)
+            | Self::Footnote(node)
+            | Self::Endnote(node)
+            | Self::TextBox(node) => Some(node),
+        }
+    }
+
+    /// Whether the story is a footnote or an endnote.
+    #[must_use]
+    pub const fn is_note(self) -> bool {
+        matches!(self, Self::Footnote(_) | Self::Endnote(_))
+    }
 }
 
 /// What an element that holds a paragraph is.
@@ -127,6 +180,18 @@ impl ContainerPath {
     #[must_use]
     pub fn as_slice(&self) -> &[Container] {
         &self.0
+    }
+
+    /// The story of the body's paragraph that they hold: the innermost text box among them, or
+    /// the body.
+    fn story(&self) -> StoryKey {
+        self.0
+            .iter()
+            .rev()
+            .find(|container| container.kind == ContainerKind::TextBox)
+            .map_or(StoryKey::Body, |container| {
+                StoryKey::TextBox(container.node)
+            })
     }
 
     /// The kinds of the containers, from the outermost.
@@ -311,13 +376,14 @@ impl Walk<'_> {
             self.index.made.push(paragraph.id);
             return;
         };
+        let containers = ContainerPath::of(part, node);
         let source = ParagraphSource {
             id: paragraph.id,
             node,
             segments: paragraph.source.segments(part),
-            story: StoryKey::Body,
+            story: containers.story(),
             address: self.addresses.remove(&paragraph.id),
-            containers: ContainerPath::of(part, node),
+            containers,
             runs: paragraph
                 .runs
                 .iter()

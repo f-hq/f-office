@@ -109,11 +109,6 @@ pub(crate) fn shared_tracking(doc: &LoroDoc, base: &BaseDefinitions) -> bool {
     }
 }
 
-/// Whether `doc` holds a definition or a setting that a copy wrote.
-pub(crate) fn defines(doc: &LoroDoc) -> bool {
-    !doc.get_map(DEFINITIONS).is_empty() || !doc.get_map(SETTINGS).is_empty()
-}
-
 /// What of the definitions to write into the shared document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Writing {

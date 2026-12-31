@@ -35,16 +35,19 @@ pub(crate) fn story_paragraphs(
 ) -> StoryParagraphs {
     let mut walk = Walk::referring((notes, endnotes));
     walk.blocks(blocks, None);
-    walk.parts(
-        &named_parts(sections, |section| &section.headers),
-        AddressStep::Header,
-    );
-    walk.parts(
-        &named_parts(sections, |section| &section.footers),
-        AddressStep::Footer,
-    );
-    walk.notes(notes, AddressStep::Footnote);
-    walk.notes(endnotes, AddressStep::Endnote);
+    walk.margins_and_notes(sections, (notes, endnotes));
+    (walk.addresses, walk.marks)
+}
+
+/// The address of each paragraph of the header and footer parts of `sections`, of the normal notes
+/// of `notes` and `endnotes`, and of the text boxes in them, as [`story_paragraphs`] gives them
+/// beside those of the body.
+pub(crate) fn margin_and_note_paragraphs(
+    sections: &Sections<SectionLayout>,
+    (notes, endnotes): (&Notes, &Notes),
+) -> StoryParagraphs {
+    let mut walk = Walk::referring((notes, endnotes));
+    walk.margins_and_notes(sections, (notes, endnotes));
     (walk.addresses, walk.marks)
 }
 
@@ -210,6 +213,25 @@ impl Walk {
             notes: NoteStories::of(notes),
             ..Self::default()
         }
+    }
+
+    /// Gives addresses to the paragraphs of the header and footer parts of `sections` and of the
+    /// normal notes of `notes` and `endnotes`.
+    fn margins_and_notes(
+        &mut self,
+        sections: &Sections<SectionLayout>,
+        (notes, endnotes): (&Notes, &Notes),
+    ) {
+        self.parts(
+            &named_parts(sections, |section| &section.headers),
+            AddressStep::Header,
+        );
+        self.parts(
+            &named_parts(sections, |section| &section.footers),
+            AddressStep::Footer,
+        );
+        self.notes(notes, AddressStep::Footnote);
+        self.notes(endnotes, AddressStep::Endnote);
     }
 
     /// Gives addresses to the paragraphs of `parts`, the part of each index the story that

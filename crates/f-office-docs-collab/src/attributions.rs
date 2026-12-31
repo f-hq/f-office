@@ -23,7 +23,7 @@ use crate::CollabError;
 use crate::bridge::Bridge;
 use crate::comments::{CommentContent, is_content_key};
 use crate::content::{PARAGRAPH_ID, PARAGRAPH_MARK};
-use crate::doc::BASE_ACTOR;
+use crate::doc::is_first_actor;
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, MarkedTexts,
     PARAGRAPH_REVISION, RUN_REVISION, holds, is_revision_key, marked_texts, revision_of,
@@ -359,7 +359,7 @@ impl Claims {
         for change in changes_since(doc, &self.known)? {
             let written = change.ops.iter().filter_map(Written::of);
             let names: Vec<_> = written.map(|written| written.name()).collect();
-            if change.id.peer == BASE_ACTOR {
+            if is_first_actor(change.id.peer) {
                 self.imported.extend(names.iter().cloned());
             }
             self.held.extend(names);

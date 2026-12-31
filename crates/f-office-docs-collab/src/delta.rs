@@ -8,8 +8,8 @@ use loro::{ContainerID, Index, TextDelta};
 use crate::comments::comment_of_key;
 use crate::definitions::key_of;
 use crate::store::{
-    BODY, BODY_PARAGRAPHS, COMMENTS, DEFINITIONS, META, SETTINGS, STORY_PARAGRAPHS, STORY_TEXT,
-    TABLES,
+    BODY, BODY_PARAGRAPHS, COMMENTS, DEFINITIONS, MARGINS, META, SETTINGS, STORIES,
+    STORY_PARAGRAPHS, STORY_TEXT, TABLES,
 };
 use crate::table::{CELLS, CellKey};
 
@@ -48,6 +48,14 @@ pub enum CollabDelta {
         /// The ID of the cell's first column.
         column: String,
     },
+    /// The story `id` besides the body, a header, a footer, a note or the text of a text box: its
+    /// text or the properties of its paragraphs.
+    Story {
+        /// The key of the story, which every copy knows it by.
+        id: String,
+    },
+    /// The headers or the footers that copies gave to sections.
+    Margins,
     /// The comment `id`: its text, the place that it marks, or whether its thread is resolved.
     Comment {
         /// The comment's ID in the shared document.
@@ -120,6 +128,15 @@ pub(crate) fn deltas_of(diff: &ContainerDiff<'_>, deltas: &mut Vec<CollabDelta>)
                 );
             }
         }
+        ([STORIES], Diff::Map(map)) => deltas.extend(
+            map.updated
+                .keys()
+                .map(|id| CollabDelta::Story { id: id.to_string() }),
+        ),
+        ([STORIES, id, ..], _) => deltas.push(CollabDelta::Story {
+            id: (*id).to_owned(),
+        }),
+        ([MARGINS, ..], _) => deltas.push(CollabDelta::Margins),
         ([SETTINGS, ..], _) => deltas.push(CollabDelta::Settings),
         ([TABLES], Diff::Map(map)) => deltas.extend(
             map.updated

@@ -19,12 +19,15 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use f_office_paint::ImageFormat;
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
-use super::super::markup::{check_unlocked, index_in_parent, is_marker, w_child};
-use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument};
+use super::super::markup::{check_unlocked, elements_within, index_in_parent, is_marker, w_child};
+use super::super::stories::{box_contents, story_of};
+use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument, StoryKey};
 use super::lists::{ABSTRACT_LIST_IDS, LIST_IDS, ListIds};
 use super::{REMOVED_STOPS, Work, check_range, first_key, is_empty};
 use crate::kinds;
-use crate::ns::{A, ASVG, PIC, R, REL_NUMBERING, REL_STYLES, W, W14, WP};
+use crate::ns::{
+    A, ASVG, MC, PIC, R, REL_ENDNOTES, REL_FOOTNOTES, REL_NUMBERING, REL_STYLES, W, W14, WP,
+};
 use crate::text::OBJECT_REPLACEMENT;
 use crate::text_source::Affinity;
 
@@ -93,7 +96,24 @@ struct ParsedFragment {
     external_rels: Vec<(String, String)>,
     /// Embedded picture media `(old_rid, extension, content_type, bytes)`.
     media: Vec<(String, String, String, Vec<u8>)>,
+    /// The texts of the copied notes, each a fragment of its own.
+    notes: Vec<CopiedNote>,
 }
+
+/// The text of a note that a copied reference names.
+struct CopiedNote {
+    /// The local name of the reference.
+    reference: String,
+    id: String,
+    /// The `<fo:clipboard>` envelope of the text after the note's mark.
+    ooxml: String,
+}
+
+/// The elements of a run that refer to a note, each with the relationship type of the notes.
+const NOTE_REFERENCES: [(&str, &str); 2] = [
+    ("footnoteReference", REL_FOOTNOTES),
+    ("endnoteReference", REL_ENDNOTES),
+];
 
 /// References collected from copied paragraphs so their definitions travel with the fragment.
 #[derive(Default)]
@@ -114,12 +134,7 @@ impl SourceDocument {
     /// Returns [`Refusal::NoSuchParagraph`], [`Refusal::OffText`], or [`Refusal::Backward`] when
     /// `range` does not name a valid forward span of the current version's text.
     pub fn copy(&self, range: EditRange) -> Result<Fragment, Refusal> {
-        let mut work = Work::new(
-            (self.main.clone(), self.parts.clone()),
-            (self.markup_mode, &self.definitions),
-            self.numbers.clone(),
-            false,
-        );
+        let mut work = self.reading_work(range.start.paragraph);
         let paragraphs = work.range_paragraphs(range)?;
         validate_endpoints(&work, range)?;
         if range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset {
@@ -129,12 +144,12 @@ impl SourceDocument {
         let (plain_text, fo_body) = work.extract_range_into_body(&paragraphs, range)?;
         let mut refs = CopiedRefs::default();
         collect_subtree_refs(&work.part, fo_body, &mut refs);
-        let html = render_body_html(&work.part, &self.parts, fo_body);
+        let html = render_body_html(&work.part, &work.parts, fo_body);
         let body_xml = element_xml(&work.part, fo_body)?;
         let styles_xml = extract_referenced_styles(&self.parts, &mut refs);
         let numbering_xml = extract_referenced_numbering(&self.parts, &refs.nums);
-        let rels_xml = serialize_external_rels(&self.parts, &refs.hyperlinks);
-        let media_xml = serialize_media_items(&self.parts, &refs.images);
+        let rels_xml = serialize_external_rels(&work.parts, &refs.hyperlinks);
+        let media_xml = serialize_media_items(&work.parts, &refs.images);
 
         let mut ooxml = format!(r#"<fo:clipboard xmlns:fo="{CLIPBOARD_NS}">"#);
         ooxml.push_str(&body_xml);
@@ -146,6 +161,7 @@ impl SourceDocument {
         }
         ooxml.push_str(&rels_xml);
         ooxml.push_str(&media_xml);
+        ooxml.push_str(&self.copied_notes(&work.part, fo_body)?);
         ooxml.push_str("</fo:clipboard>");
 
         Ok(Fragment {
@@ -153,6 +169,45 @@ impl SourceDocument {
             html,
             plain_text,
         })
+    }
+
+    /// The texts of the notes that the copied paragraphs in `copied` of `part` refer to, each in
+    /// a `<fo:note>`.
+    fn copied_notes(&self, part: &XmlPart, copied: NodeKey) -> Result<String, Refusal> {
+        let mut out = String::new();
+        for node in elements_within(part, copied) {
+            let Some((reference, kind)) = NOTE_REFERENCES
+                .iter()
+                .find(|(local, _)| part.is(node, W, local))
+            else {
+                continue;
+            };
+            let Some(id) = part.attribute(node, Some(W), "id") else {
+                continue;
+            };
+            let range = self
+                .note_with(kind, id)
+                .and_then(|note| self.story_range(note));
+            let Some(mut range) = range else {
+                continue;
+            };
+            // The mark of the note and the space after it come with the new note.
+            let map = self.text(range.start.paragraph)?;
+            let text = map.text();
+            if let Some(rest) = text.strip_prefix(OBJECT_REPLACEMENT) {
+                let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                range.start.offset = text.len() - rest.len();
+            }
+            let text = self.copy(range)?.ooxml;
+            if !text.is_empty() {
+                let _ = write!(
+                    out,
+                    r#"<fo:note reference="{reference}" id="{}">{text}</fo:note>"#,
+                    escaped(id)
+                );
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -313,6 +368,7 @@ impl Work<'_> {
         range: EditRange,
         parsed: &ParsedFragment,
     ) -> Result<EditRange, Refusal> {
+        let story = story_of(&self.part, range.start.paragraph).unwrap_or(StoryKey::Body);
         self.merge_styles(parsed.styles_xml.as_deref())?;
         let num_map = self.merge_numbering(parsed.numbering_xml.as_deref())?;
         let rel_map = self.merge_rels_and_media(&parsed.external_rels, &parsed.media)?;
@@ -325,7 +381,9 @@ impl Work<'_> {
             .replace_children(root, stage_idx..stage_idx, &parsed.body_xml)?;
         let staged = first_key(&keys)?;
 
+        self.fit_to_story(staged, story)?;
         self.rewrite_staged_subtree(staged, &num_map, &rel_map)?;
+        self.paste_notes(staged, &parsed.notes)?;
         let frag_paras: Vec<NodeKey> = self
             .part
             .children(staged)
@@ -339,6 +397,80 @@ impl Work<'_> {
         };
         self.remove(staged)?;
         Ok(EditRange::caret(caret))
+    }
+
+    /// Takes out of the staged paragraphs what the story `story` cannot hold: the mark of a note
+    /// everywhere, and outside the body the references to notes, the page breaks, the column
+    /// breaks and, in a note or a text box, the text boxes.
+    fn fit_to_story(&mut self, staged: NodeKey, story: StoryKey) -> Result<(), Refusal> {
+        let part = &self.part;
+        let in_body = story == StoryKey::Body;
+        let no_boxes = !matches!(
+            story,
+            StoryKey::Body | StoryKey::Header(_) | StoryKey::Footer(_)
+        );
+        let goes = |node: NodeKey| {
+            let is = |local| part.is(node, W, local);
+            let breaks = || {
+                let kind = part.attribute(node, Some(W), "type");
+                is("br") && matches!(kind, Some("page" | "column"))
+            };
+            is("footnoteRef")
+                || is("endnoteRef")
+                || (!in_body && (is("footnoteReference") || is("endnoteReference") || breaks()))
+                || (no_boxes
+                    && (is("drawing") || is("pict") || part.is(node, MC, "AlternateContent"))
+                    && !box_contents(part, node).is_empty())
+        };
+        let mut gone = Vec::new();
+        let mut stack = vec![staged];
+        while let Some(node) = stack.pop() {
+            if goes(node) {
+                gone.push(node);
+            } else {
+                stack.extend(part.children(node));
+            }
+        }
+        for node in gone {
+            let run = self.part.parent(node);
+            self.remove(node)?;
+            if let Some(run) = run.filter(|run| self.part.is(*run, W, "r"))
+                && (self.part.children(run)).all(|child| self.part.is(child, W, "rPr"))
+            {
+                self.remove(run)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes a note for each reference in the staged paragraphs, with its text of `notes`.
+    fn paste_notes(&mut self, staged: NodeKey, notes: &[CopiedNote]) -> Result<(), Refusal> {
+        let references: Vec<(NodeKey, Option<usize>)> = elements_within(&self.part, staged)
+            .filter_map(|node| {
+                let (local, _) = NOTE_REFERENCES
+                    .iter()
+                    .find(|(local, _)| self.part.is(node, W, local))?;
+                let id = self.part.attribute(node, Some(W), "id");
+                let of = |note: &CopiedNote| note.reference == *local && Some(&*note.id) == id;
+                Some((node, notes.iter().position(of)))
+            })
+            .collect();
+        for (reference, note) in references {
+            let Some(paragraph) = self.note_for(reference)? else {
+                continue;
+            };
+            let Some(note) = note.and_then(|index| notes.get(index)) else {
+                continue;
+            };
+            let fragment = Fragment::new(note.ooxml.clone(), String::new(), String::new());
+            let parsed = parse_fragment_input(&fragment, self.parts.limits())?;
+            self.focus(paragraph)?;
+            let end = self.text_map(paragraph)?.text().len();
+            let caret = EditRange::caret(EditPosition::new(paragraph, end, Affinity::Before));
+            self.paste_rich(caret, &parsed)?;
+            self.leave_focus()?;
+        }
+        Ok(())
     }
 
     /// Deletes a non-empty `range` before rich paste and returns the resulting insertion caret.
@@ -641,12 +773,16 @@ impl Work<'_> {
     ) -> Result<HashMap<String, String>, Refusal> {
         let mut rel_map = HashMap::new();
         for (old_rid, target_url) in external_rels {
-            let new_rid = self.parts.add_relationship("hyperlink", target_url, true)?;
+            let new_rid = self
+                .parts
+                .add_story_relationship("hyperlink", target_url, true)?;
             rel_map.insert(old_rid.clone(), new_rid);
         }
         for (old_rid, ext, content_type, bytes) in media {
             let part_name = self.add_media(bytes, ext, content_type)?;
-            let new_rid = self.parts.add_relationship("image", &part_name, false)?;
+            let new_rid = self
+                .parts
+                .add_story_relationship("image", &part_name, false)?;
             rel_map.insert(old_rid.clone(), new_rid);
         }
         Ok(rel_map)
@@ -967,7 +1103,7 @@ fn prune_root_children(part: &XmlPart, keep: impl Fn(&XmlPart, NodeKey) -> bool)
 fn serialize_external_rels(parts: &super::super::SourceParts, ids: &BTreeSet<String>) -> String {
     let mut items = String::new();
     for id in ids {
-        if let Some((_, target, true)) = parts.relationship(id) {
+        if let Some((_, target, true)) = parts.story_relationship(id) {
             let _ = write!(
                 items,
                 r#"<fo:rel id="{}" target="{}"/>"#,
@@ -987,7 +1123,7 @@ fn serialize_external_rels(parts: &super::super::SourceParts, ids: &BTreeSet<Str
 fn serialize_media_items(parts: &super::super::SourceParts, ids: &BTreeSet<String>) -> String {
     let mut items = String::new();
     for id in ids {
-        let Some((_, target, false)) = parts.relationship(id) else {
+        let Some((_, target, false)) = parts.story_relationship(id) else {
             continue;
         };
         let Some(bytes) = parts.bytes(&target) else {
@@ -1063,6 +1199,7 @@ fn parse_fragment_input(
             numbering_xml: None,
             external_rels: Vec::new(),
             media: Vec::new(),
+            notes: Vec::new(),
         });
     }
     let parsed_part =
@@ -1097,6 +1234,7 @@ fn parse_fragment_input(
             numbering_xml: None,
             external_rels: Vec::new(),
             media: Vec::new(),
+            notes: Vec::new(),
         });
     }
     // Standard `<w:document><w:body>...</w:body></w:document>` or single `<w:p>`.
@@ -1121,6 +1259,7 @@ fn extract_clipboard_envelope(part: &XmlPart, root: NodeKey) -> Result<ParsedFra
     let mut numbering_xml = None;
     let mut external_rels = Vec::new();
     let mut media = Vec::new();
+    let mut notes = Vec::new();
 
     for child in part.children(root) {
         if part.is(child, CLIPBOARD_NS, "body") {
@@ -1133,6 +1272,16 @@ fn extract_clipboard_envelope(part: &XmlPart, root: NodeKey) -> Result<ParsedFra
             read_external_rels(part, child, &mut external_rels);
         } else if part.is(child, CLIPBOARD_NS, "mediaList") {
             read_media_list(part, child, &mut media)?;
+        } else if part.is(child, CLIPBOARD_NS, "note")
+            && let Some(reference) = part.attribute(child, None, "reference")
+            && let Some(id) = part.attribute(child, None, "id")
+            && let Some(text) = part.children(child).next()
+        {
+            notes.push(CopiedNote {
+                reference: reference.to_owned(),
+                id: id.to_owned(),
+                ooxml: element_xml(part, text)?,
+            });
         }
     }
     Ok(ParsedFragment {
@@ -1141,6 +1290,7 @@ fn extract_clipboard_envelope(part: &XmlPart, root: NodeKey) -> Result<ParsedFra
         numbering_xml,
         external_rels,
         media,
+        notes,
     })
 }
 
@@ -1162,6 +1312,7 @@ fn extract_raw_wml(part: &XmlPart) -> Result<ParsedFragment, Refusal> {
             numbering_xml: None,
             external_rels: Vec::new(),
             media: Vec::new(),
+            notes: Vec::new(),
         });
     }
     let container = w_child(&clone, clone_root, "body").unwrap_or(clone_root);
@@ -1180,6 +1331,7 @@ fn extract_raw_wml(part: &XmlPart) -> Result<ParsedFragment, Refusal> {
         numbering_xml: None,
         external_rels: Vec::new(),
         media: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -1341,7 +1493,7 @@ fn render_paragraph_children_html(
         } else if part.is(child, W, "hyperlink") {
             let href = part
                 .attribute(child, Some(R), "id")
-                .and_then(|id| source_parts.relationship(id))
+                .and_then(|id| source_parts.story_relationship(id))
                 .and_then(|(_, target, external)| external.then_some(target));
             if let Some(href) = &href {
                 let _ = write!(out, r#"<a href="{}">"#, escaped(href));

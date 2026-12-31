@@ -80,11 +80,12 @@ impl<V: Clone> Table<V> {
         put(top, key, self.branches, value);
     }
 
-    /// Whether this map and `other` share their top node.
-    #[cfg(test)]
-    pub(super) fn shares_top_with(&self, other: &Self) -> bool {
+    /// Whether this map and `other` are one map that neither changed: they share their top node,
+    /// or both are empty.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
         match (&self.top, &other.top) {
             (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+            (None, None) => true,
             _ => false,
         }
     }

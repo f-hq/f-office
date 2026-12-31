@@ -28,15 +28,16 @@ use crate::content::{
     LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
 };
 use crate::delta::{keys_of, path_keys};
-use crate::doc::{BASE_ACTOR, is_raise};
+use crate::doc::{is_first_actor, is_raise};
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
     RUN_REVISION, Stamp, is_revision_key, revision_of,
 };
 use crate::store::{
-    BODY, BODY_PARAGRAPHS, COMMENTS, META, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES, map_at,
-    paragraph_ids, stories, string_of,
+    BODY, BODY_PARAGRAPHS, COMMENTS, META, STORIES, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES,
+    map_at, paragraph_ids, stories, string_of,
 };
+use crate::stories::named_story;
 use crate::table::CELLS;
 
 /// The elements that a character of a suggestion may stand for: a tab and a line break.
@@ -145,6 +146,8 @@ enum Place {
     Body,
     /// The cell of a key in the table of an ID.
     Cell(String, String),
+    /// A header, a footer, a note or the text of a text box, by its key.
+    Named(String),
 }
 
 impl Place {
@@ -156,6 +159,7 @@ impl Place {
                 let cells = map_at(&map_at(&doc.get_map(TABLES), table)?, CELLS)?;
                 Story::in_map(&map_at(&cells, cell)?)
             }
+            Self::Named(id) => named_story(doc, id),
         }
     }
 }
@@ -167,6 +171,7 @@ fn place_of(keys: &[&str]) -> Option<Place> {
         [TABLES, table, CELLS, cell, STORY_TEXT] => {
             Some(Place::Cell((*table).to_owned(), (*cell).to_owned()))
         }
+        [STORIES, id, STORY_TEXT] => Some(Place::Named((*id).to_owned())),
         _ => None,
     }
 }
@@ -202,6 +207,7 @@ impl Seen {
             [TABLES, table, CELLS, cell, rest @ ..] => {
                 (Place::Cell((*table).to_owned(), (*cell).to_owned()), rest)
             }
+            [STORIES, id, rest @ ..] => (Place::Named((*id).to_owned()), rest),
             [COMMENTS] => {
                 if let Diff::Map(map) = diff {
                     self.comments
@@ -458,6 +464,10 @@ impl Check<'_> {
             return Ok(false);
         };
         let before = place.story(self.before);
+        if before.is_none() && matches!(place, Place::Named(_)) {
+            // A commenter writes in the stories that the document has, and makes none.
+            return Ok(false);
+        }
         let mut paragraphs = touched.paragraphs.clone();
         let (mut old, mut new) = (0, 0);
         let mut unwritten = BTreeSet::new();
@@ -983,7 +993,7 @@ fn writes_own_marks(
 ) -> Result<bool, CollabError> {
     let mut read = HashSet::new();
     for change in changes_since(check.after, from)? {
-        if change.id.peer == BASE_ACTOR {
+        if is_first_actor(change.id.peer) {
             return Ok(false);
         }
         for op in &change.ops {

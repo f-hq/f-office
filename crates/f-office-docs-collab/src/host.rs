@@ -348,7 +348,7 @@ impl<H: SourceHost> CollabHost<H> {
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a place in a paragraph that the shared document
-    /// does not hold, such as in a header, and [`Self::failure`] once the source no longer
+    /// does not hold, such as in a comment, and [`Self::failure`] once the source no longer
     /// follows the shared document.
     pub fn encode_position(&self, position: EditPosition) -> Result<Vec<u8>, CollabError> {
         self.check_follows()?;
@@ -425,9 +425,9 @@ impl<H: SourceHost> CollabHost<H> {
         }
         let author = self.host.source().revision_author().map(str::to_owned);
         let shown = self.host.source().shown();
-        let (written, signed) = {
+        let written = {
             let (doc, mut pen) = self.doc.with_pen(author, self.attribution.clone());
-            let written = match &shown {
+            match &shown {
                 Some(source) => {
                     self.bridge
                         .write_shown_commit(doc, source, &commit.changes, &mut pen)
@@ -436,18 +436,26 @@ impl<H: SourceHost> CollabHost<H> {
                     self.bridge
                         .write_commit(doc, self.host.source(), &commit.changes, &mut pen)
                 }
-            };
-            (written, pen.signed())
+            }
         };
         self.doc.commit_engine();
+        if written.is_ok() && !self.bridge.born.is_empty() {
+            let author = self.host.source().revision_author().map(str::to_owned);
+            let source = shown.as_ref().unwrap_or_else(|| self.host.source());
+            let (doc, mut pen) = self.doc.with_pen(author, self.attribution.clone());
+            pen.learn(doc);
+            if self.bridge.write_born((doc, source), &mut pen)? {
+                self.doc.commit_apart();
+            }
+        }
         // The definitions go in a commit of their own that no undo takes back: a paragraph of
         // another copy may name a list or a style that this copy added, whatever it undoes.
         if matches!(written, Ok(true)) {
             self.bridge
                 .write_definitions(self.doc.loro(), self.host.source())?;
-            self.doc.commit_definitions();
+            self.doc.commit_apart();
         }
-        self.doc.raise_schema(signed)?;
+        self.doc.raise_schema()?;
         written.map(|_| ())
     }
 
@@ -519,6 +527,24 @@ impl<H: SourceHost> CollabHost<H> {
         self.doc.go_back_to(gate)?;
         (self.undo, self.marked) = history_of(&self.doc);
         Ok(false)
+    }
+
+    /// The commit `commit` of an edit of the person, with the changes of the source that follow
+    /// from what it wrote into the shared document ([`Bridge::sync_written`]).
+    fn with_following(&mut self, commit: Commit) -> Result<Commit, CollabError> {
+        if self.bridge.stale.is_empty() && !self.bridge.revived {
+            return Ok(commit);
+        }
+        let selection = commit.selection;
+        let taken = (self.bridge)
+            .sync_written(self.doc.loro(), &mut Engine::new(&mut self.host))
+            .map(joined);
+        let Some(following) = self.followed(taken)? else {
+            return Ok(commit);
+        };
+        let mut commit = commit.then(following);
+        commit.selection = selection;
+        Ok(commit)
     }
 
     /// Writes the commit `commit` of an edit of the person ([`Self::write`]), unless the person
@@ -595,7 +621,7 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
             if let Some(place) = place {
                 self.marked.note(self.doc.loro(), place);
             }
-            return Ok(commit);
+            return self.with_following(commit);
         };
         // The source takes the edit back. The shared document took nothing of a change that it
         // does not hold or that a commenter may not make, and after any other error it may hold

@@ -162,7 +162,7 @@ fn write_root(kind: usize, seeded: &mut Seeded, doc: &LoroDoc) {
             settings.insert("track_revisions", !on).unwrap();
         }
         _ => {
-            let form = [0, 4, 9][seeded.below(3)];
+            let form = [0, 3, 5, 9][seeded.below(4)];
             doc.get_map(META).insert("schema", form).unwrap();
         }
     }

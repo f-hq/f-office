@@ -41,10 +41,31 @@ use crate::{ArenaKind, Document, Error, Limits, NodeId};
 
 /// A node of an [`XmlPart`], the same in every version of the part. A node of the part as read
 /// has the key of its [`NodeId`] ([`XmlPart::key`]), and a new node a key that no other node of
-/// the part had in any version. A key is internal to the running program: the written part
-/// holds no trace of it.
+/// the part had in any version. The key holds the number of its part ([`NodeKey::part`]), so that
+/// the nodes of parts with numbers of their own ([`XmlPart::parse_numbered`]) have keys of their
+/// own too. A key is internal to the running program: the written part holds no trace of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeKey(u64);
+
+/// The bits of a [`NodeKey`] that tell the nodes of one part apart; the number of the part
+/// stands above them.
+const NODE_BITS: u32 = 40;
+
+impl NodeKey {
+    /// The number of the part of the node, which [`XmlPart::parse_numbered`] gave the part: 0 for
+    /// a part that [`XmlPart::parse`] read.
+    #[must_use]
+    pub const fn part(self) -> u32 {
+        (self.0 >> NODE_BITS) as u32
+    }
+
+    /// The key of the same node in a part of the number `number` that was read from the same
+    /// bytes.
+    #[must_use]
+    pub const fn in_part(self, number: u32) -> Self {
+        Self((self.0 & ((1 << NODE_BITS) - 1)) | ((number as u64) << NODE_BITS))
+    }
+}
 
 /// A name of an element or an attribute of an [`XmlPart`], with the URI of its namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -334,6 +355,27 @@ impl XmlPart {
         limits: &Limits,
         aliases: &[(&str, &str)],
     ) -> Result<Self, Error> {
+        Self::parse_numbered(bytes, limits, aliases, 0)
+    }
+
+    /// Reads a part for editing as [`XmlPart::parse`] does, with the number `number`, which the
+    /// keys of its nodes hold ([`NodeKey::part`]): one key then names one node among parts of
+    /// different numbers, of which there are at most 2^24.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`XmlPart::parse`], and [`Error::TooManyNodes`] for a number that a
+    /// key does not hold.
+    pub fn parse_numbered(
+        bytes: Arc<[u8]>,
+        limits: &Limits,
+        aliases: &[(&str, &str)],
+        number: u32,
+    ) -> Result<Self, Error> {
+        if number >= 1 << (u64::BITS - NODE_BITS) {
+            return Err(Error::TooManyNodes);
+        }
+        let base = u64::from(number) << NODE_BITS;
         let document = Document::parse_with_aliases(&bytes, limits, aliases)?;
         if let Some(encoding) = &document.encoding {
             return Err(Error::NotUtf8(encoding.clone()));
@@ -341,14 +383,14 @@ impl XmlPart {
         let count = u64::try_from(document.nodes.len()).map_err(|_| Error::TooManyNodes)?;
         let nodes = document.nodes.len();
         let shared = Arc::new(Shared {
-            original: Arc::new(Source::new(bytes, Arc::new(document), 0)),
+            original: Arc::new(Source::new(bytes, Arc::new(document), base)),
             parents: OnceLock::new(),
             aliases: aliases
                 .iter()
                 .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
                 .collect(),
             limits: *limits,
-            next_key: AtomicU64::new(count),
+            next_key: AtomicU64::new(base + count),
         });
         Ok(Self {
             root: XmlRoot {
@@ -366,6 +408,18 @@ impl XmlPart {
         &self.shared.original.document
     }
 
+    /// The number of the part ([`XmlPart::parse_numbered`]), which the keys of its nodes hold.
+    #[must_use]
+    pub fn number(&self) -> u32 {
+        NodeKey(self.shared.original.base).part()
+    }
+
+    /// Whether `other` is this version of this part: no edit came between the two.
+    #[must_use]
+    pub fn is_version(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared) && self.root.entries.is_same(&other.root.entries)
+    }
+
     /// The bytes of the part as read.
     #[must_use]
     pub fn original_bytes(&self) -> &[u8] {
@@ -381,7 +435,7 @@ impl XmlPart {
     /// The node of the part as read that has the key `key`, or `None` for a new node.
     #[must_use]
     pub fn original_node(&self, key: NodeKey) -> Option<NodeId> {
-        let id = u32::try_from(key.0).ok()?;
+        let id = u32::try_from(key.0.checked_sub(self.shared.original.base)?).ok()?;
         ((id as usize) < self.original().nodes.len()).then_some(NodeId(id))
     }
 
@@ -544,7 +598,9 @@ impl XmlPart {
             source: &self.shared.original,
             id,
             place: match parent {
-                Some(parent) if parent != u32::MAX => Place::Child(NodeKey(u64::from(parent))),
+                Some(parent) if parent != u32::MAX => {
+                    Place::Child(self.shared.original.key(NodeId(parent)))
+                }
                 _ => Place::Top,
             },
             edit: &NO_EDIT,

@@ -2,7 +2,7 @@
 //! that holds it (**Text source map**). One walk reads it for the edits of `foffice`, on the part
 //! as read, and for the editor, on a version of an editable part: the text of its `w:t`
 //! elements as the layout reads them, a tab or a break as one character, an object in its text
-//! line as one object replacement character, the elements without text between them, and the containers of runs whose edges a range of text may not cross. It is
+//! line or the mark of a note as one object replacement character, the elements without text between them, and the containers of runs whose edges a range of text may not cross. It is
 //! the text of the paragraph with its tracked changes accepted: deleted text and properties are
 //! no text of it.
 
@@ -21,13 +21,22 @@ mod tests;
 const ONE_CHARACTER: [(&str, char); 4] =
     [("tab", '\t'), ("ptab", '\t'), ("br", '\n'), ("cr", '\n')];
 
+/// The marks of notes, each one character of the text, as Word's caret, its Backspace key and
+/// its copies take them: the reference to a note in the text, and the note's own mark in the note.
+/// The character is that of an object in its text line, since the number that the mark shows
+/// belongs to the layout.
+pub(crate) const NOTE_MARKS: [&str; 4] = [
+    "footnoteReference",
+    "endnoteReference",
+    "footnoteRef",
+    "endnoteRef",
+];
+
 /// The elements that have no text in the paragraph, which a match may not cross.
-const NO_TEXT: [&str; 8] = [
+const NO_TEXT: [&str; 6] = [
     "instrText",
     "fldChar",
     "sym",
-    "footnoteReference",
-    "endnoteReference",
     "commentReference",
     "noBreakHyphen",
     "softHyphen",
@@ -311,6 +320,11 @@ impl<N: Copy + Eq + std::fmt::Debug> Walk<N> {
             self.text.push(*character);
             return true;
         }
+        if let Some(element) = NOTE_MARKS.iter().find(|name| tree.is(node, W, name)) {
+            self.stop(element, OBJECT_REPLACEMENT.len_utf8(), node);
+            self.text.push(OBJECT_REPLACEMENT);
+            return true;
+        }
         if let Some(element) = NO_TEXT.iter().find(|name| tree.is(node, W, name)) {
             self.stop(element, 0, node);
             return true;
@@ -421,7 +435,7 @@ fn ins_context<T: SourceTree>(tree: &T, node: T::Node) -> InsContext<T::Node> {
 
 /// The qualified name of a WordprocessingML element of the lists above, for a message.
 pub(crate) fn element_name(local: &str) -> &'static str {
-    const NAMES: [&str; 21] = [
+    const NAMES: [&str; 23] = [
         "w:tab",
         "w:ptab",
         "w:br",
@@ -431,6 +445,8 @@ pub(crate) fn element_name(local: &str) -> &'static str {
         "w:sym",
         "w:footnoteReference",
         "w:endnoteReference",
+        "w:footnoteRef",
+        "w:endnoteRef",
         "w:commentReference",
         "w:noBreakHyphen",
         "w:softHyphen",

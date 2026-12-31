@@ -88,7 +88,7 @@ fn the_styles_and_the_list_that_three_copies_add_at_once_reach_every_copy_and_th
             .iter()
             .any(|(key, _)| matches!(key, DefinitionKey::List(_)))
     );
-    assert!(all_of_form(&room, 3));
+    assert!(all_of_form(&room, 4));
     assert_eq!(texts(room.clients[2].source()), ["one", "two", "three"]);
 }
 
@@ -201,7 +201,7 @@ fn the_switch_that_one_copy_turns_on_tracks_the_edits_of_every_copy() {
     room.sync();
     room.check();
     assert!(!room.clients[0].source().tracks_revisions());
-    assert!(all_of_form(&room, 3));
+    assert!(all_of_form(&room, 4));
 }
 
 #[test]
@@ -274,11 +274,11 @@ fn a_shared_document_of_the_second_form_with_changes_and_comments_takes_definiti
     let mut room = Room {
         clients: vec![join(&snapshot, 3), join(&snapshot, 4)],
     };
-    assert!(all_of_form(&room, 2));
+    assert!(all_of_form(&room, 4));
     styled(room.client(0), 1, BuiltInStyle::Heading(6), "Heading6");
     room.sync();
     room.check();
-    assert!(all_of_form(&room, 3));
+    assert!(all_of_form(&room, 4));
     assert_eq!(room.clients[1].source().tracked_changes().len(), changes);
     assert_eq!(room.clients[1].source().comment_threads().len(), 1);
     let later = join(&room.clients[1].doc().export_snapshot().unwrap(), 5);
@@ -291,7 +291,7 @@ fn a_shared_document_of_the_first_form_takes_definitions() {
     styled(room.client(0), 0, BuiltInStyle::Heading(6), "Heading6");
     room.sync();
     room.check();
-    assert!(all_of_form(&room, 3));
+    assert!(all_of_form(&room, 4));
 }
 
 /// A room of the shared document of the first form whose file holds tracked changes, after its
@@ -323,7 +323,7 @@ fn the_file_of_the_first_form_takes_the_copies_definitions_and_keeps_its_tracked
         before.tracked_changes().len()
     );
     assert!(defines(&room.clients[0], &style("Heading4")));
-    assert!(all_of_form(&room, 3));
+    assert!(all_of_form(&room, 4));
 }
 
 #[test]

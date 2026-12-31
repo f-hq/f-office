@@ -23,6 +23,7 @@ use crate::content::{
 };
 use crate::diff::{Change, diff, differing_stretches};
 use crate::stamp::{DELETED, INSERTED, is_revision_key, revision_of};
+use crate::stories::{Reading, object_parts};
 
 /// The width in twips of the one column of a table that the bridge adds, before the table takes
 /// the grid of the shared document.
@@ -46,12 +47,12 @@ pub(crate) fn block_node(block: Block) -> Option<NodeKey> {
 }
 
 /// The blocks `blocks` of the source `source` with their content, each table with the ID that
-/// `table_id` gives its element, and without tracked changes when `plain`.
+/// `table_id` gives its element, as `reading` reads them.
 pub(crate) fn engine_blocks(
     source: &SourceDocument,
     blocks: &[Block],
     table_id: &dyn Fn(NodeKey) -> Option<String>,
-    plain: bool,
+    reading: &Reading<'_>,
 ) -> Result<Vec<EngineBlock>, CollabError> {
     blocks
         .iter()
@@ -61,7 +62,7 @@ pub(crate) fn engine_blocks(
                 Ok(EngineBlock {
                     node,
                     deleted: elements.spans.iter().any(|span| span.deleted.is_some()),
-                    content: BlockContent::Paragraph(paragraph_of(&elements, plain)),
+                    content: BlockContent::Paragraph(paragraph_of(&elements, reading)),
                 })
             }
             Block::Table(node) => Ok(EngineBlock {
@@ -556,7 +557,7 @@ fn insert(at: EditPosition, items: &[Item], edits: &mut Vec<Edit>) {
                 flush(&mut text, edits);
                 edits.push(Edit::InsertObject {
                     at,
-                    xml: markup.clone(),
+                    xml: object_parts(markup).1.to_owned(),
                 });
             }
             Item::End => {

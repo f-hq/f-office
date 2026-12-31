@@ -11,16 +11,16 @@ use std::collections::VecDeque;
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, BuiltInStyle, ChangeScope, Edit, EditPosition, EditRange, HistoryMode,
-    LevelDefinition, ListDefinition, NodeKey, ParagraphProperty, RunProperty, SourceDocument,
-    ThreadComment,
+    Affinity, Block, BuiltInStyle, ChangeScope, Edit, EditPosition, EditRange, HeaderPages,
+    HistoryMode, LevelDefinition, ListDefinition, NodeKey, ParagraphProperty, RunProperty,
+    SectionProperty, SourceDocument, StoryKey, ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
 use loro::{ExportMode, ID, LoroDoc};
 use proptest::prelude::*;
 
-use super::{Room, agent, document, tables};
+use super::{Room, agent, document, stories_in_order, tables};
 use crate::doc::open_source;
 use crate::{Attribution, BatchId, CollabDoc, CollabError};
 
@@ -74,9 +74,16 @@ pub(super) fn byte(text: &str, chars: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-/// A random place in a random paragraph of `source`, of the body or of a cell.
+/// A random place in a random paragraph of `source`: of the body or of a cell, or, half of the
+/// time in a document that has some, of a header, a footer, a note or a text box.
 pub(super) fn place(seeded: &mut Seeded, source: &SourceDocument) -> (NodeKey, String, usize) {
-    let paragraphs = source.paragraphs();
+    let stories = stories_in_order(source);
+    let story = if stories.len() > 1 && seeded.chance(50) {
+        stories[1 + seeded.below(stories.len() - 1)]
+    } else {
+        StoryKey::Body
+    };
+    let paragraphs = source.story_paragraphs(story);
     let paragraph = paragraphs[seeded.below(paragraphs.len())];
     let text = source.text(paragraph).unwrap().text().to_owned();
     let at = seeded.below(text.chars().count() + 1);
@@ -137,7 +144,8 @@ fn run_property(seeded: &mut Seeded) -> RunProperty {
 
 /// A random edit of `source`, if one fits it.
 pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
-    Some(match seeded.below(20) {
+    Some(match seeded.below(23) {
+        20..=22 => return story_edit(seeded, source),
         0..=6 => {
             let (paragraph, text, at) = place(seeded, source);
             Edit::ReplaceText {
@@ -227,6 +235,46 @@ pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
             style: None,
             tooltip: None,
         },
+    })
+}
+
+/// Whether `edit` makes a story, takes one away or changes a section, which is no suggestion that
+/// a commenter makes.
+pub(super) const fn is_no_suggestion(edit: &Edit) -> bool {
+    matches!(
+        edit,
+        Edit::InsertFootnote { .. }
+            | Edit::InsertEndnote { .. }
+            | Edit::InsertHeader { .. }
+            | Edit::InsertFooter { .. }
+            | Edit::RemoveHeader { .. }
+            | Edit::RemoveFooter { .. }
+            | Edit::SetSectionProperties { .. }
+    )
+}
+
+/// A random edit that makes a story or takes one away: a note, or a header or a footer of a
+/// section.
+fn story_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+    let paragraphs = source.paragraphs();
+    let paragraph = paragraphs[seeded.below(paragraphs.len())];
+    let text = source.text(paragraph).ok()?.text().to_owned();
+    let at = seeded.below(text.chars().count() + 1);
+    let at = EditPosition::typing(paragraph, byte(&text, at));
+    let pages = [HeaderPages::Default, HeaderPages::First][seeded.below(2)];
+    Some(match seeded.below(10) {
+        8..=9 => Edit::SetSectionProperties {
+            range: EditRange::caret(at),
+            properties: vec![SectionProperty::Columns {
+                count: 1 + u16::try_from(seeded.below(3)).unwrap(),
+                space: 360,
+            }],
+        },
+        0..=2 => Edit::InsertFootnote { at },
+        3 => Edit::InsertEndnote { at },
+        4..=5 => Edit::InsertHeader { at, pages },
+        6 => Edit::InsertFooter { at, pages },
+        _ => Edit::RemoveHeader { at, pages },
     })
 }
 
@@ -643,6 +691,19 @@ fn many_random_sessions_end_with_one_document_on_every_copy() {
 #[test]
 fn the_session_of_the_seed_418_ends_with_one_document() {
     run(418);
+}
+
+/// An endnote stood in the text twice, and the copy lost sight of the one that stayed.
+#[test]
+fn the_session_of_the_seed_557_ends_with_one_document() {
+    run(557);
+}
+
+/// A comment lost its place with a cell that an undo took away, and the copy that wrote the cell
+/// again did not show it until the next update.
+#[test]
+fn the_session_of_the_seed_502_ends_with_one_document() {
+    run(502);
 }
 
 proptest! {

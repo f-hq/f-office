@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::CollabError;
 use crate::content::{MARK_KEY, PARAGRAPH_KEY};
-use crate::store::{BODY, BODY_PARAGRAPHS, TABLES, map_at, paragraph_ids, stories, string_of};
+use crate::store::{
+    BODY, BODY_PARAGRAPHS, STORIES, TABLES, map_at, paragraph_ids, stories, string_of,
+};
 
 /// The key of the mark of a character that a tracked change inserted.
 pub(crate) const INSERTED: &str = "ins";
@@ -448,7 +450,7 @@ pub(crate) type TakeRevision<'a> = &'a mut dyn FnMut(&str, &str, BTreeSet<String
 /// Calls `take` with each tracked change that `doc` holds.
 pub(crate) fn each_revision(doc: &LoroDoc, take: TakeRevision<'_>) {
     text_revisions(&doc.get_text(BODY), take);
-    for root in [BODY_PARAGRAPHS, TABLES] {
+    for root in [BODY_PARAGRAPHS, TABLES, STORIES] {
         map_revisions(&doc.get_map(root), take);
     }
 }

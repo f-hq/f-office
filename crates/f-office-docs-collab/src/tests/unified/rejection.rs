@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use f_office::transaction::{Edit, HistoryMode, SourceDocument, ThreadComment};
 use loro::{Container, ExportMode, LoroDoc, LoroMap, TextDelta, ValueOrContainer};
 
-use super::super::{definitions_of, dump_blocks};
+use super::super::{definitions_of, dump_stories};
 use crate::doc::open_source;
 use crate::stamp::{Stamp, is_revision_key, revision_of, revision_value};
 use crate::store::{COMMENTS, Story, configure, stories, string_of, string_values};
@@ -147,8 +147,7 @@ pub(super) fn without(
         accept: false,
     };
     source.apply(&[reject], None, HistoryMode::New).ok()?;
-    let mut out = String::new();
-    dump_blocks(&source, &source.body_blocks(), 0, &mut out);
+    let mut out = dump_stories(&source);
     for line in comments_of_others(&source, &name) {
         out.push_str(&line);
         out.push('\n');

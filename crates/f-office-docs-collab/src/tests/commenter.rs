@@ -9,7 +9,7 @@ use f_office_docs::editor::EditRefusal;
 use loro::{ContainerTrait as _, LoroDoc, LoroValue};
 use proptest::prelude::*;
 
-use super::random::{Seeded, random_edit, review_edit};
+use super::random::{Seeded, is_no_suggestion, random_edit, review_edit};
 use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
 use crate::content::{MARK_KEY, PARAGRAPH_ID};
@@ -568,15 +568,24 @@ fn a_commenter_formats_text_whose_file_spaces_and_orders_its_properties_freely()
 }
 
 /// Whether a change of formatting by another person than `name` stands in `source`, which
-/// `name`, a commenter, may not change.
+/// `name`, a commenter, may not change. The list of the tracked changes leaves out the formatting
+/// of deleted text, so the text itself says it.
 fn holds_formatting_of_others(source: &SourceDocument, name: &str) -> bool {
-    source.tracked_changes().iter().any(|change| {
-        change.author != name
-            && matches!(
-                change.kind,
-                TrackedChangeKind::Formatting | TrackedChangeKind::ParagraphFormatting
-            )
-    })
+    let of_another = |element: &PropertyElement| {
+        let mark = element.revision.as_ref();
+        element.name.ends_with("PrChange") && mark.is_some_and(|mark| mark.author != name)
+    };
+    source
+        .stories()
+        .into_iter()
+        .flat_map(|story| source.story_paragraphs(story))
+        .any(|paragraph| {
+            let held = source.paragraph_elements(paragraph).unwrap();
+            let runs = held.spans.iter().flat_map(|span| &span.run);
+            (held.properties.iter().chain(&held.mark))
+                .chain(runs)
+                .any(of_another)
+        })
 }
 
 #[test]
@@ -1200,9 +1209,7 @@ fn without_bo(server: &CollabDoc) -> Option<String> {
             return None;
         }
     }
-    let mut out = String::new();
-    dump_blocks(&source, &source.body_blocks(), 0, &mut out);
-    Some(out)
+    Some(dump_stories(&source))
 }
 
 #[test]
@@ -1337,7 +1344,7 @@ fn joins_equals(source: &SourceDocument, edit: &Edit) -> bool {
         _ => return true,
     };
     let look = |node| {
-        let mut held = paragraph_of(&source.paragraph_elements(node).unwrap(), false).properties;
+        let mut held = paragraph_in(source, node).properties;
         held.retain(|key, _| !matches!(key.as_str(), MARK_INSERTED | MARK_DELETED));
         held
     };
@@ -1418,7 +1425,8 @@ impl Session {
         let others = holds_formatting_of_others(client.source(), "Bo");
         let refused = run(client, edit.as_ref(), kind == 0, tracked);
         // Every suggestion that the edit engine takes is one that the room takes.
-        let suggests = from == 1 && (2..=6).contains(&kind);
+        let makes_story = edit.as_ref().is_some_and(is_no_suggestion);
+        let suggests = from == 1 && (2..=6).contains(&kind) && !makes_story;
         assert!(
             !suggests || !joins || others || refused != Some(EditRefusal::NotAllowed),
             "refused {edit:?}"
@@ -1493,4 +1501,25 @@ proptest! {
         session.deliver();
         session.shared.room.check();
     }
+}
+
+/// The commenter clears the color that the editor suggested, on text that they themselves then
+/// deleted: the editor's suggestion stays, and the edit is refused before it reaches the room.
+#[test]
+fn formatting_of_others_on_deleted_text_stays() {
+    let mut shared = Shared::new(&["one two"]);
+    let color = |value: Option<&str>| vec![RunProperty::Color(value.map(str::to_owned))];
+    let theirs = styling(&shared.room.clients[0], (0, 3), color(Some("FF0000")));
+    suggest(shared.room.client(0), theirs);
+    shared.send(0);
+    let gone = replacing(&shared.room.clients[1], (0, 5), "");
+    shared.passes(gone);
+    assert!(holds_formatting_of_others(
+        shared.room.clients[1].source(),
+        "Bo"
+    ));
+    let clears = styling(&shared.room.clients[1], (0, 3), color(None));
+    let refused = run(shared.room.client(1), Some(&clears), false, true);
+    assert_eq!(refused, Some(EditRefusal::NotAllowed));
+    shared.room.check();
 }

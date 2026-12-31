@@ -398,13 +398,17 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     fn select_all(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let whole = self.source().whole().ok_or(EditRefusal::InvalidPosition)?;
+        let whole = self
+            .source()
+            .story_range(self.active_story())
+            .ok_or(EditRefusal::InvalidPosition)?;
         self.document.selection = Selection::of(whole);
         self.pending.clear();
         Ok(CommandOutcome::SelectionChanged)
     }
 
-    /// Takes `selection`, whose ends must be places of the text of the current version.
+    /// Takes `selection`, whose ends must be places of the text of one story of the current
+    /// version.
     fn set_selection(&mut self, selection: Selection) -> Result<CommandOutcome, EditRefusal> {
         for end in [selection.anchor, selection.focus] {
             let text = self.paragraph_text(end.paragraph)?;
@@ -412,6 +416,12 @@ impl<H: SourceHost> EditorSession<H> {
                 return Err(EditRefusal::InvalidPosition);
             }
         }
+        let source = self.source();
+        if source.story_of(selection.anchor.paragraph) != source.story_of(selection.focus.paragraph)
+        {
+            return Err(EditRefusal::AcrossStories);
+        }
+        self.remember_body();
         self.document.selection = selection;
         self.pending.clear();
         Ok(CommandOutcome::SelectionChanged)

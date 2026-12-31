@@ -387,7 +387,7 @@ impl SourceDocument {
         }
         let last = paragraphs.len().saturating_sub(1);
         let caret = !trailing_zero && last == 0 && range.start.offset == range.end.offset;
-        let part = self.main();
+        let part = self.part_of(range.start.paragraph);
         let mut texts = Vec::new();
         let mut shown = Vec::new();
         let mut link = None;
@@ -423,8 +423,8 @@ impl SourceDocument {
         if !self.is_paragraph(paragraph) {
             return Err(Refusal::NoSuchParagraph);
         }
-        let cascaded = context.paragraph(self.main(), paragraph);
-        let text = context.text(self.main(), &cascaded, Sample::Mark);
+        let cascaded = context.paragraph(self.part_of(paragraph), paragraph);
+        let text = context.text(self.part_of(paragraph), &cascaded, Sample::Mark);
         let shown =
             context.shown_paragraph(cascaded, self.definitions.default_paragraph.as_deref());
         Ok(selection_format(&[text], &[shown], None))
@@ -446,7 +446,7 @@ impl SourceDocument {
         if from > to || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
             return Err(Refusal::OffText);
         }
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let mut samples = if caret {
             vec![caret_sample(part, &map, from)]
         } else {
@@ -469,7 +469,7 @@ impl SourceDocument {
         if !self.is_paragraph(paragraph) {
             return Vec::new();
         }
-        tab_stops(&context.paragraph(self.main(), paragraph).props)
+        tab_stops(&context.paragraph(self.part_of(paragraph), paragraph).props)
     }
 
     /// The theme's fonts of headings and of the body, the Latin typefaces of its major and its
@@ -515,7 +515,7 @@ impl SourceDocument {
         let node = hyperlink_element(part, run)?;
         let url = part
             .attribute(node, Some(R), "id")
-            .and_then(|id| self.relationship_target(id))
+            .and_then(|id| self.relationship_target(node, id))
             .or_else(|| {
                 part.attribute(node, Some(W), "anchor")
                     .map(|anchor| format!("#{anchor}"))
@@ -532,7 +532,7 @@ impl SourceDocument {
         if !self.is_paragraph(at.paragraph) {
             return None;
         }
-        let part = self.main();
+        let part = self.part_of(at.paragraph);
         let map = self.text(at.paragraph).ok()?;
         let mut links: Vec<(usize, usize, NodeKey)> = text_runs(part, &map)
             .into_iter()
@@ -553,9 +553,17 @@ impl SourceDocument {
         ))
     }
 
-    /// The target of the main part's relationship `id`.
-    pub(in crate::transaction) fn relationship_target(&self, id: &str) -> Option<String> {
-        let part = self.parts.xml(&self.parts.relationships_name())?;
+    /// The target of the relationship `id` of the part that holds `node`.
+    pub(in crate::transaction) fn relationship_target(
+        &self,
+        node: NodeKey,
+        id: &str,
+    ) -> Option<String> {
+        let source = match node.part() {
+            0 => self.parts.main(),
+            number => self.parts.name_numbered(number)?,
+        };
+        let part = self.parts.xml(&f_office_opc::relationships_part(source))?;
         let root = part.root_element().ok()?;
         part.children(root)
             .filter(|&child| part.is(child, RELATIONSHIPS_NAMESPACE, "Relationship"))

@@ -9,6 +9,7 @@ mod comments;
 pub(super) mod definitions;
 mod elements;
 pub(crate) mod fields;
+mod focus;
 pub(super) mod format;
 pub(super) mod lists;
 pub(crate) mod numbers;
@@ -24,6 +25,7 @@ pub(crate) mod rewrite;
 pub(super) mod rich;
 pub(crate) mod settings;
 pub(super) mod shared_definitions;
+pub(super) mod stories;
 pub(super) mod table;
 pub(crate) mod tags;
 pub(crate) mod toc;
@@ -51,9 +53,18 @@ use crate::text_source::{Affinity, Changes, Piece, SourcePosition, Stop, TextSou
 use crate::transaction::Formats;
 use numbers::NextNumbers;
 
-/// A transaction at work on its copy of the version.
+/// A transaction at work on its copy of the version. Each edit works on the part whose story its
+/// places name, which [`Work::focus`] makes the part at work.
 pub(super) struct Work<'d> {
+    /// The part at work: the main part, or the part of another story.
     part: XmlPart,
+    /// The main part while another part is at work.
+    main: Option<XmlPart>,
+    /// The main part before the transaction.
+    before: XmlPart,
+    /// The number of the changes of the text and of the blocks that the copies of the text boxes
+    /// followed ([`Work::follow_text_boxes`]).
+    followed: (usize, usize),
     /// The other parts of the source in the transaction's version.
     parts: SourceParts,
     markup_mode: MarkupMode,
@@ -95,7 +106,7 @@ pub(super) struct Done {
 }
 
 /// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
-/// change: every edit but the definition of a style, the edit of a definition of the styles or
+/// change: every edit but the definition of a style, a new header or footer, the edit of a definition of the styles or
 /// the numbering part, the switch of tracked changes, the review of tracked changes and the
 /// edits of comments.
 const fn is_tracked(edit: &Edit) -> bool {
@@ -104,6 +115,10 @@ const fn is_tracked(edit: &Edit) -> bool {
         Edit::AddStyle { .. }
             | Edit::SetDefinition { .. }
             | Edit::SetTrackRevisions { .. }
+            | Edit::InsertHeader { .. }
+            | Edit::InsertFooter { .. }
+            | Edit::RemoveHeader { .. }
+            | Edit::RemoveFooter { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
             | Edit::ReviewAll { .. }
@@ -135,6 +150,8 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::SetList { .. }
             | Edit::ChangeListLevel { .. }
             | Edit::NewList { .. }
+            | Edit::InsertFootnote { .. }
+            | Edit::InsertEndnote { .. }
     )
 }
 
@@ -431,7 +448,10 @@ impl<'d> Work<'d> {
         tracking: bool,
     ) -> Self {
         Self {
+            before: part.clone(),
+            followed: (0, 0),
             part,
+            main: None,
             parts,
             markup_mode: markup,
             definitions,
@@ -472,7 +492,7 @@ impl<'d> Work<'d> {
     /// and whose places are then those of the shown text, whatever the source shows.
     pub(super) fn with_outside(self, outside: bool) -> Self {
         let display = outside
-            .then(|| Display::of(&self.part, self.markup_mode))
+            .then(|| Display::of((&self.part, &self.parts), self.markup_mode))
             .flatten();
         let markup_mode = if display.is_some() {
             showing_all(self.markup_mode)
@@ -526,13 +546,21 @@ impl<'d> Work<'d> {
         }
     }
 
-    pub(super) fn finish(mut self) -> (XmlPart, SourceParts, Done) {
+    /// Ends the transaction: the copies of the text boxes follow them, and each note without a
+    /// reference and each new header or footer without a section goes.
+    pub(super) fn finish(mut self) -> Result<(XmlPart, SourceParts, Done), Refusal> {
+        self.leave_focus()?;
+        self.follow_text_boxes()?;
+        let before = self.before.clone();
+        self.drop_unreferenced_notes(&before)?;
+        self.drop_unnamed_margins()?;
         self.changes.parts = self.parts.take_touched();
         if let Some(display) = self.display.take() {
-            self.positions = display.show(&self.part, &mut self.changes, &self.positions);
+            let parts = (&self.part, &self.parts);
+            self.positions = display.show(parts, &mut self.changes, &self.positions);
             self.selection = None;
         }
-        (
+        Ok((
             self.part,
             self.parts,
             Done {
@@ -542,13 +570,14 @@ impl<'d> Work<'d> {
                 numbers: self.numbers,
                 tracking: self.tracking,
             },
-        )
+        ))
     }
 
     /// Makes one edit, its places found where the earlier edits of the transaction moved them.
     /// An edit that moves no text, such as a style definition, a table's sizes and borders or
     /// the switch of tracked changes, leaves the selection where the edits before left it.
     pub(super) fn edit(&mut self, edit: &Edit) -> Result<(), Refusal> {
+        self.enter_story_of(edit)?;
         self.check_tracking(edit)?;
         if writes_comment(edit) || (self.tracks() && has_tracked_form(edit)) {
             self.name_author()?;
@@ -612,6 +641,12 @@ impl<'d> Work<'d> {
             | Edit::RemoveHyperlink { .. }
             | Edit::InsertPicture { .. }
             | Edit::SetSectionProperties { .. } => self.rich(edit).map(Some),
+            Edit::InsertHeader { .. }
+            | Edit::InsertFooter { .. }
+            | Edit::RemoveHeader { .. }
+            | Edit::RemoveFooter { .. }
+            | Edit::InsertFootnote { .. }
+            | Edit::InsertEndnote { .. } => self.make_story(edit).map(Some),
             // Clipboard
             Edit::Paste {
                 range,

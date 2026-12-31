@@ -513,7 +513,7 @@ fn copies_only_the_path_to_an_edited_text_node() {
         "the body keeps its source's children"
     );
     let copy = part.root().clone();
-    assert!(copy.entries.shares_top_with(&part.root().entries));
+    assert!(copy.entries.is_same(&part.root().entries));
     let p = part.child(body, 7_000).unwrap();
     part.replace_children(body, 7_000..7_000, "<w:p/>").unwrap();
     assert_eq!(part.child(body, 7_001), Some(p));

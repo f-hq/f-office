@@ -7,20 +7,25 @@ mod definitions;
 mod random;
 mod regressions;
 mod review;
+mod stories;
 mod unified;
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use f_office::transaction::{
     Affinity, Block, Commit, DefinitionKey, Edit, EditPosition, EditRange, HistoryMode, NewTable,
-    NodeKey, PropertyElement, Refusal, RunProperty, SourceDocument, ThreadComment,
+    NodeKey, PropertyElement, Refusal, RunProperty, SourceDocument, StoryKey, ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
 
-use crate::content::paragraph_of;
+use loro::LoroValue;
+
+use crate::content::{Paragraph, paragraph_of};
 use crate::doc::open_source;
+use crate::stories::Reading;
 use crate::{Attribution, CollabDoc, CollabError, CollabHost};
 
 /// A copy of the document in a room.
@@ -291,11 +296,11 @@ impl Room {
     /// opens again as that source.
     pub(super) fn check(&self) {
         let first = &self.clients[0];
-        let state = first.doc().loro().get_deep_value();
+        let state = shared_state(first.doc());
         let content = dump(first.source());
         let defined = definitions_of(first.source());
         for (index, client) in self.clients.iter().enumerate().skip(1) {
-            assert_eq!(client.doc().loro().get_deep_value(), state, "copy {index}");
+            assert_eq!(shared_state(client.doc()), state, "copy {index}");
             assert_eq!(dump(client.source()), content, "copy {index}");
             assert_eq!(definitions_of(client.source()), defined, "copy {index}");
         }
@@ -339,9 +344,65 @@ pub(super) fn agent() -> Attribution {
 pub(super) fn dump(source: &SourceDocument) -> String {
     let shown = source.shown();
     let source = shown.as_ref().unwrap_or(source);
-    let mut out = String::new();
-    dump_blocks(source, &source.body_blocks(), 0, &mut out);
+    let mut out = dump_stories(source);
     out.push_str(&dump_comments(source));
+    out
+}
+
+/// What the shared document `doc` holds, without its empty roots: a root shows once a copy only
+/// asked for it.
+pub(super) fn shared_state(doc: &CollabDoc) -> BTreeMap<String, LoroValue> {
+    let LoroValue::Map(roots) = doc.loro().get_deep_value() else {
+        panic!("the value of a document is a map");
+    };
+    let empty = |value: &LoroValue| match value {
+        LoroValue::Map(map) => map.is_empty(),
+        LoroValue::List(list) => list.is_empty(),
+        LoroValue::String(text) => text.is_empty(),
+        _ => false,
+    };
+    let held = roots.iter().filter(|(_, value)| !empty(value));
+    held.map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+/// What the stories of `source` hold, as [`dump`] writes them.
+pub(super) fn dump_stories(source: &SourceDocument) -> String {
+    let mut out = String::new();
+    let mut seen = HashSet::from([StoryKey::Body]);
+    dump_blocks(source, &source.body_blocks(), 0, (&mut out, &mut seen));
+    // The parts of two copies have names of their own, so a header is told by its section.
+    let ends: Vec<NodeKey> = source.paragraphs();
+    let mut margins: Vec<String> = source
+        .section_margins()
+        .into_iter()
+        .map(|margin| {
+            let section = margin
+                .end
+                .and_then(|end| ends.iter().position(|one| *one == end));
+            let kind = matches!(margin.story, StoryKey::Header(_));
+            let mut own = format!("margin {section:?} {:?} header {kind}\n", margin.pages);
+            let blocks = source.story_blocks(margin.story);
+            seen.insert(margin.story);
+            dump_blocks(source, &blocks, 1, (&mut own, &mut seen));
+            own
+        })
+        .collect();
+    margins.sort();
+    out.push_str(&margins.concat());
+    let section = crate::stories::last_section(source, &BTreeSet::new());
+    writeln!(out, "last section {section}").unwrap();
+    for story in source.stories() {
+        if matches!(story, StoryKey::TextBox(_)) && seen.insert(story) {
+            out.push_str("text box\n");
+            dump_blocks(
+                source,
+                &source.story_blocks(story),
+                1,
+                (&mut out, &mut seen),
+            );
+        }
+    }
     out
 }
 
@@ -374,17 +435,74 @@ pub(super) fn dump_comments(source: &SourceDocument) -> String {
     threads.concat()
 }
 
-/// Writes the blocks `blocks` of `source` into `out`, indented by `depth`.
-fn dump_blocks(source: &SourceDocument, blocks: &[Block], depth: usize, out: &mut String) {
+/// The content of the paragraph `node` of `source`, whose stories have one name.
+pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph {
+    let elements = source.paragraph_elements(node).unwrap();
+    let names = elements
+        .spans
+        .iter()
+        .flat_map(|span| &span.stories)
+        .filter_map(|story| Some((story.element()?, "story".to_owned())))
+        .collect();
+    let reading = Reading {
+        plain: false,
+        first: false,
+        stories: &names,
+        margins: &BTreeSet::new(),
+        unknown: RefCell::default(),
+    };
+    paragraph_of(&elements, &reading)
+}
+
+/// The stories of `source` in an order that every copy of one document gives: the body, the
+/// headers and the footers by their sections, the notes by their references, and the text boxes.
+pub(super) fn stories_in_order(source: &SourceDocument) -> Vec<StoryKey> {
+    let mut found = vec![StoryKey::Body];
+    for margin in source.section_margins() {
+        if !found.contains(&margin.story) {
+            found.push(margin.story);
+        }
+    }
+    let mut notes: Vec<(EditPosition, StoryKey)> = source
+        .stories()
+        .into_iter()
+        .filter_map(|story| Some((source.note_place(story)?, story)))
+        .collect();
+    notes.sort_by(|one, other| source.order(one.0, other.0));
+    found.extend(notes.into_iter().map(|(_, story)| story));
+    let boxes = source.stories().into_iter();
+    found.extend(boxes.filter(|story| matches!(story, StoryKey::TextBox(_))));
+    found
+}
+
+/// Writes the blocks `blocks` of `source` into `out`, indented by `depth`, each note and text box
+/// after the paragraph that names it, which goes to `seen`.
+fn dump_blocks(
+    source: &SourceDocument,
+    blocks: &[Block],
+    depth: usize,
+    (out, seen): (&mut String, &mut HashSet<StoryKey>),
+) {
     let indent = "  ".repeat(depth);
     for block in blocks {
         match *block {
             Block::Paragraph(node) => {
-                let paragraph = paragraph_of(&source.paragraph_elements(node).unwrap(), false);
+                let elements = source.paragraph_elements(node).unwrap();
+                let stories: Vec<StoryKey> = elements
+                    .spans
+                    .iter()
+                    .flat_map(|span| span.stories.iter().copied())
+                    .collect();
+                let paragraph = paragraph_in(source, node);
                 writeln!(out, "{indent}p {:?}", paragraph.properties).unwrap();
                 for run in &paragraph.runs {
                     let text: String = run.chars.iter().collect();
                     writeln!(out, "{indent}  {text:?} {:?}", run.marks).unwrap();
+                }
+                for story in stories {
+                    seen.insert(story);
+                    writeln!(out, "{indent}  story").unwrap();
+                    dump_blocks(source, &source.story_blocks(story), depth + 2, (out, seen));
                 }
             }
             Block::Table(node) => {
@@ -409,7 +527,7 @@ fn dump_blocks(source: &SourceDocument, blocks: &[Block], depth: usize, out: &mu
                         )
                         .unwrap();
                         let blocks = source.cell_blocks(cell.cell).unwrap();
-                        dump_blocks(source, &blocks, depth + 2, out);
+                        dump_blocks(source, &blocks, depth + 2, (out, seen));
                     }
                 }
             }

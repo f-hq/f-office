@@ -21,12 +21,16 @@ use crate::part_names::key;
 pub(crate) struct SourceParts {
     /// The name of the main part, whose relationships and folder the parts are found by.
     main: String,
+    /// The name of the part that holds the story at work, whose relationships its hyperlinks and
+    /// pictures name; none for a story of the main part.
+    story: Option<String>,
     /// The parts that the edits read, changed, added and removed.
     staged: StagedPackage,
-    /// The IDs of the main part's relationships that an edit stopped naming in one place, such
-    /// as the relationship of a removed hyperlink's address. The relationships part keeps them,
-    /// and the parts as written leave out each that no attribute of the main part names.
-    released: Arc<BTreeSet<String>>,
+    /// The IDs of the relationships that an edit stopped naming in one place, such as the
+    /// relationship of a removed hyperlink's address, each after the name of the part whose
+    /// relationship it is. The relationships part keeps them, and the parts as written leave out
+    /// each that no attribute of its part names.
+    released: Arc<BTreeSet<(String, String)>>,
 }
 
 /// A part of a document's source that its edits changed or added, with its new bytes
@@ -48,6 +52,7 @@ impl SourceParts {
     pub(crate) fn new(main: &str, limits: Limits) -> Self {
         Self {
             main: main.trim_start_matches('/').to_owned(),
+            story: None,
             staged: StagedPackage::new(limits),
             released: Arc::new(BTreeSet::new()),
         }
@@ -134,6 +139,41 @@ impl SourceParts {
         self.staged.xml_mut(name)
     }
 
+    /// The XML part of the number `number`; none for the number of the main part.
+    pub(crate) fn xml_numbered(&self, number: u32) -> Option<&XmlPart> {
+        self.staged.numbered(number).map(|(_, part)| part)
+    }
+
+    /// The name of the XML part of the number `number`.
+    pub(crate) fn name_numbered(&self, number: u32) -> Option<&str> {
+        self.staged.numbered(number).map(|(name, _)| name)
+    }
+
+    /// The names of the parts that the main part's relationships whose types end in `suffix`
+    /// name, each once.
+    pub(crate) fn parts_by_type(&self, suffix: &str) -> Vec<String> {
+        self.staged.parts_by_types(&self.main, &[suffix])
+    }
+
+    /// The headers and the footers that edits added, each as the ID of the main part's
+    /// relationship to it and its name.
+    pub(super) fn made_margins(&self) -> Vec<(String, String)> {
+        let mut made = self
+            .staged
+            .relationships_by_types(&self.main, &["/header", "/footer"]);
+        made.retain(|(_, name)| self.staged.is_added(name));
+        made
+    }
+
+    /// Removes the part `name` that an edit added and that the main part alone names.
+    ///
+    /// # Errors
+    ///
+    /// As [`StagedPackage::remove_added`].
+    pub(super) fn remove_added(&mut self, name: &str) -> Result<(), Refusal> {
+        self.staged.remove_added(&self.main, name)
+    }
+
     /// Adds the new XML part `name` with the markup `xml`, and gives it to change.
     ///
     /// # Errors
@@ -185,10 +225,26 @@ impl SourceParts {
         f_office_opc::relationships_part(&self.main)
     }
 
+    /// Makes the story at work one of the part `part`, or of the main part for none.
+    pub(super) fn set_story_part(&mut self, part: Option<String>) {
+        self.story = part;
+    }
+
+    /// The name of the part that holds the story at work.
+    pub(super) fn story_part(&self) -> &str {
+        self.story.as_deref().unwrap_or(&self.main)
+    }
+
     /// The relationship `id` of the main part: its type URI, its target (resolved relative to
     /// the main part when internal, or verbatim when external), and whether it is external.
     pub(crate) fn relationship(&self, id: &str) -> Option<(String, String, bool)> {
         self.staged.relationship(&self.main, id)
+    }
+
+    /// The relationship `id` of the part that holds the story at work, as
+    /// [`Self::relationship`] gives one of the main part.
+    pub(super) fn story_relationship(&self, id: &str) -> Option<(String, String, bool)> {
+        self.staged.relationship(self.story_part(), id)
     }
 
     /// The name of the numbering part, which the main part's first numbering relationship
@@ -201,19 +257,6 @@ impl SourceParts {
     /// `suffix` names, such as `/numbering`.
     pub(crate) fn part_by_type(&self, suffix: &str) -> Option<String> {
         self.staged.part_by_type(&self.main, suffix)
-    }
-
-    /// The names of the parts of the other stories, whose text tracked changes may hold: the
-    /// headers, the footers, the notes and the comments.
-    pub(crate) fn story_names(&self) -> Vec<String> {
-        const STORIES: [&str; 5] = [
-            "/header",
-            "/footer",
-            crate::ns::REL_FOOTNOTES,
-            crate::ns::REL_ENDNOTES,
-            crate::ns::REL_COMMENTS,
-        ];
-        self.staged.parts_by_types(&self.main, &STORIES)
     }
 
     /// Adds a relationship of the main part of the type `kind` (the last segment of its URI,
@@ -233,43 +276,65 @@ impl SourceParts {
             .add_relationship(&self.main, (kind, target), external)
     }
 
-    /// Records that an edit stopped naming the relationship `id` of the main part in one place.
-    /// The relationships part keeps it, so that no new relationship takes its ID, and the
-    /// parts as written leave it out when no attribute of the main part names it
-    /// ([`Self::written`]).
-    pub(crate) fn release_relationship(&mut self, id: &str) {
-        Arc::make_mut(&mut self.released).insert(id.to_owned());
+    /// Adds a relationship of the part that holds the story at work, as
+    /// [`Self::add_relationship`] adds one of the main part.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add_relationship`].
+    pub(super) fn add_story_relationship(
+        &mut self,
+        kind: &str,
+        target: &str,
+        external: bool,
+    ) -> Result<String, Refusal> {
+        let source = self.story_part().to_owned();
+        self.staged
+            .add_relationship(&source, (kind, target), external)
     }
 
-    /// The changes of the parts that the edits changed, added or removed, but the main part's
-    /// relationships part without each released relationship whose ID is not among `named`,
-    /// which gives the IDs that the attributes of the main part name and is called only when
-    /// an edit released one.
+    /// Records that an edit stopped naming the relationship `id` of the part that holds the
+    /// story at work in one place. The relationships part keeps it, so that no new relationship
+    /// takes its ID, and the parts as written leave it out when no attribute of its part names
+    /// it ([`Self::written`]).
+    pub(crate) fn release_relationship(&mut self, id: &str) {
+        let source = self.story_part().to_owned();
+        Arc::make_mut(&mut self.released).insert((source, id.to_owned()));
+    }
+
+    /// The changes of the parts that the edits changed, added or removed, but each
+    /// relationships part without the released relationships of its part whose IDs are not among
+    /// those that `named` gives: the IDs that the attributes of the part of a name hold. It is
+    /// called only for a part of which an edit released one.
     pub(crate) fn written(
         &self,
-        named: impl FnOnce() -> BTreeSet<String>,
+        named: impl Fn(&str) -> BTreeSet<String>,
     ) -> Vec<StagedPartChange> {
         let mut changes = self.staged.changes();
-        if self.released.is_empty() {
-            return changes;
-        }
-        let named = named();
-        let unused: BTreeSet<&str> = self
+        let sources: BTreeSet<&str> = self
             .released
             .iter()
-            .filter(|id| !named.contains(*id))
-            .map(String::as_str)
+            .map(|(source, _)| source.as_str())
             .collect();
-        let Some(relationships) = self
-            .staged
-            .without_relationships(&self.relationships_name(), &unused)
-        else {
-            return changes;
-        };
-        let written = key(relationships.name());
-        changes.retain(|change| key(change.name()) != written);
-        let at = changes.partition_point(|change| key(change.name()) < written);
-        changes.insert(at, relationships);
+        for source in sources {
+            let named = named(source);
+            let unused: BTreeSet<&str> = self
+                .released
+                .iter()
+                .filter(|(from, id)| from == source && !named.contains(id))
+                .map(|(_, id)| id.as_str())
+                .collect();
+            let Some(relationships) = self
+                .staged
+                .without_relationships(&f_office_opc::relationships_part(source), &unused)
+            else {
+                continue;
+            };
+            let written = key(relationships.name());
+            changes.retain(|change| key(change.name()) != written);
+            let at = changes.partition_point(|change| key(change.name()) < written);
+            changes.insert(at, relationships);
+        }
         changes
     }
 

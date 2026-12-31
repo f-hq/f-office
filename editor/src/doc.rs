@@ -28,7 +28,7 @@ use f_office_docs_collab::{Attribution, CollabDoc, CollabError};
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_docx::{
     ArtPictures, DirtyPage, EditableLayoutEngine, IncrementalEditUpdate, Options, ReflowReason,
-    ShownMap, StoryKey, StoryParagraph, TextLine, TextStory,
+    ShownMap, StoryParagraph, TextLine, TextStory,
 };
 use f_office_fonts::FontDb;
 use f_office_opc::{Limits, write_new_package};
@@ -1275,7 +1275,12 @@ impl DocSession {
             && after_top == before.1
             && !changes.is_empty()
             && changes.iter().all(|change| {
-                change.story != StoryKey::Body
+                let own = change.of_main_part();
+                let elsewhere = own.text.is_empty()
+                    && own.blocks.is_empty()
+                    && !(change.text.is_empty() && change.blocks.is_empty());
+                let change = &*own;
+                elsewhere
                     || (!change.text.is_empty()
                         && change
                             .blocks
@@ -1313,7 +1318,6 @@ impl DocSession {
         let edited = if fast_keeps_body_text {
             changes
                 .iter()
-                .filter(|change| change.story == StoryKey::Body)
                 .flat_map(|change| &change.text)
                 .filter_map(|text| self.body_text.places.get(&text.paragraph).copied())
                 .collect()
@@ -1340,10 +1344,8 @@ impl DocSession {
     fn edited_paragraphs(&self, changes: &[Arc<ChangeSet>]) -> Vec<usize> {
         let mut containers = Vec::new();
         let mut edited = Vec::new();
-        for change in changes
-            .iter()
-            .filter(|change| change.story == StoryKey::Body)
-        {
+        for change in changes {
+            let change = change.of_main_part();
             let nodes = change
                 .blocks
                 .iter()

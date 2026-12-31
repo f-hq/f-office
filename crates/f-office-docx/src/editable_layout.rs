@@ -351,7 +351,7 @@ impl EditableLayoutEngine {
         let rel_target_lens = read_rel_target_lens(&package, &parsed.main)?;
         let buffer_fills =
             compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &rel_target_lens);
-        let projection = Box::new(Projection::read(&package, &parsed)?);
+        let projection = Box::new(Projection::read(&package, &mut parsed)?);
         Ok(Self {
             opened: package.clone(),
             package,
@@ -1027,7 +1027,7 @@ impl EditableLayoutEngine {
         let rel_target_lens = read_rel_target_lens(&package, &parsed.main)?;
         let buffer_fills =
             compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &rel_target_lens);
-        *self.projection = Projection::read(&package, &parsed)?;
+        *self.projection = Projection::read(&package, &mut parsed)?;
         self.buffer_fills = buffer_fills;
         self.doc_flags = DocFeatureFlags::of(&parsed, &[&parsed.body.blocks]);
         self.parsed = parsed;
@@ -2779,6 +2779,7 @@ mod tests {
     use f_office_opc::write_new_package;
 
     mod projection;
+    mod stories;
     mod table_rows;
     mod tail;
     mod walk;

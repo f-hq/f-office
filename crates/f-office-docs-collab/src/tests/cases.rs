@@ -9,11 +9,11 @@ use f_office::transaction::{
 use f_office::{Alignment, Limits};
 use f_office_docs::editor::SourceHost;
 
+use super::paragraph_in;
 use super::{
     Client, Room, agent, body_paragraphs, chars_before, delete, document, dump, edit, enter,
     format, position_on, range, tables, texts, type_at, type_each,
 };
-use crate::content::paragraph_of;
 use crate::doc::open_source;
 
 /// The actors of copies A, B and C, in the two orders of A and B.
@@ -60,7 +60,7 @@ fn first_text(room: &Room) -> String {
 fn marks(client: &Client, paragraph: usize, key: &str) -> Vec<Option<String>> {
     let source = client.source();
     let node = body_paragraphs(source)[paragraph];
-    let content = paragraph_of(&source.paragraph_elements(node).unwrap(), false);
+    let content = paragraph_in(source, node);
     content
         .char_marks()
         .into_iter()
@@ -94,7 +94,7 @@ fn with_value(marks: &[Option<String>], value: &str) -> Vec<usize> {
 fn properties(client: &Client, paragraph: usize) -> Vec<String> {
     let source = client.source();
     let node = body_paragraphs(source)[paragraph];
-    paragraph_of(&source.paragraph_elements(node).unwrap(), false)
+    paragraph_in(source, node)
         .properties
         .into_iter()
         .map(|(key, value)| format!("{key}={value}"))

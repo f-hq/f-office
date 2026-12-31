@@ -16,6 +16,7 @@ use super::super::{EditPosition, EditRange, PositionMap, SourceDocument};
 use super::formatted::{FormatChange, format_changes};
 use crate::ns::{self, W, W14, W15};
 use crate::on_off::on_only_for_1_or_true;
+use crate::sources::StoryKey;
 use crate::text_source::{Affinity, TextSourceMap};
 
 /// The elements of a tracked insertion, deletion or move of text or of a paragraph's mark, with
@@ -340,16 +341,23 @@ impl SourceDocument {
     /// element.
     #[must_use]
     pub fn tracked_changes(&self) -> Vec<TrackedChange> {
-        let part = &self.main;
-        if !self
-            .body()
-            .is_some_and(|body| holds_element(part, &[body], is_change))
-        {
+        self.tracked_changes_in(StoryKey::Body)
+    }
+
+    /// The tracked changes of `story` in reading order, as [`Self::tracked_changes`] gives those
+    /// of the body; none for a story that the current version lacks.
+    #[must_use]
+    pub fn tracked_changes_in(&self, story: StoryKey) -> Vec<TrackedChange> {
+        let Some(holder) = self.holder(story) else {
+            return Vec::new();
+        };
+        let part = self.part_of(holder);
+        if !holds_element(part, &[holder], is_change) {
             return Vec::new();
         }
         let mode = showing_all(self.markup_mode);
         let places = self.shown_places();
-        let paragraphs = self.paragraphs_shown_in(mode);
+        let paragraphs = self.paragraphs_shown_in(holder, mode);
         let mut changes: Vec<TrackedChange> = Vec::new();
         // The last change of paragraphs, with the index of the last paragraph that it changes.
         let mut last_of_paragraphs: Option<(usize, usize)> = None;
@@ -451,7 +459,10 @@ impl SourceDocument {
     /// of a paragraph only when the paragraph holds a mark of a comment.
     fn comment_ranges(&self) -> HashMap<String, EditRange> {
         let mode = showing_all(self.markup_mode);
-        let paragraphs = self.paragraphs_shown_in(mode);
+        let Some(body) = self.body() else {
+            return HashMap::new();
+        };
+        let paragraphs = self.paragraphs_shown_in(body, mode);
         let mut marks = Marks::default();
         for paragraph in &paragraphs {
             if !holds_element(&self.main, &[*paragraph], MarkKind::is_name) {

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use f_office_xml::NodeKey;
+use f_office_xml::{NodeKey, XmlPart};
 
 use crate::source_span::ParagraphSpans;
 use crate::text::{OBJECT_REPLACEMENT, invisible_kind};
@@ -175,24 +175,35 @@ impl Stretch {
 
 impl SourceDocument {
     /// The element (`w:p`) of the current version that the paragraph of the layout's text of
-    /// the body with the head `head` lays out: the paragraph whose step its address is. None for
-    /// a paragraph of a header, a footer or a note, which the main part does not hold, and for
-    /// one that F-Office made itself.
+    /// a story with the head `head` lays out: the paragraph whose step its address is. None for
+    /// one that F-Office made itself, and for one of a header, a footer or a note of a layout
+    /// that the source's own engine did not make.
     #[must_use]
     pub fn source_paragraph(&self, head: &ParagraphHead) -> Option<NodeKey> {
-        main_spans(head)?.paragraph.key(self.main())
+        self.spans_of(head).map(|(_, paragraph, _)| paragraph)
     }
 
-    /// The map between `shown`, the text that the layout shows of the paragraph of the body
+    /// The spans of the paragraph with the head `head`, its element and the part that holds it.
+    fn spans_of<'h>(
+        &self,
+        head: &'h ParagraphHead,
+    ) -> Option<(&'h ParagraphSpans, NodeKey, &XmlPart)> {
+        let spans = head.source_spans.as_deref()?;
+        if let Some(key) = spans.paragraph.bound() {
+            return Some((spans, key, self.part_of(key)));
+        }
+        let main = main_spans(head)?;
+        Some((main, main.paragraph.key(self.main())?, self.main()))
+    }
+
+    /// The map between `shown`, the text that the layout shows of the paragraph of a story
     /// with the head `head` ([`crate::StoryParagraph::text`]), and the text of that paragraph in
     /// the current version ([`Self::text`]). None for a paragraph that
     /// [`Self::source_paragraph`] names no element of, for an element that is no paragraph of
     /// the text, and for a text that the head's run spans do not fit.
     #[must_use]
     pub fn shown_map(&self, head: &ParagraphHead, shown: &str) -> Option<ShownMap> {
-        let spans = main_spans(head)?;
-        let part = self.main();
-        let paragraph = spans.paragraph.key(part)?;
+        let (spans, paragraph, part) = self.spans_of(head)?;
         let source = SourceText::of(self, paragraph)?;
         let runs: Vec<Option<NodeKey>> = spans.runs.iter().map(|run| run.key(part)).collect();
         let len = u32::try_from(shown.len()).ok()?;
@@ -263,7 +274,7 @@ impl SourceText {
     /// The text of the paragraph `paragraph` of the current version of `source`; none for an
     /// element that is no paragraph of the text.
     fn of(source: &SourceDocument, paragraph: NodeKey) -> Option<Self> {
-        let part = source.main();
+        let part = source.part_of(paragraph);
         let map = source.text(paragraph).ok()?;
         let walk = map.walk();
         let texts: HashSet<NodeKey> = walk.pieces.iter().map(|piece| piece.node).collect();

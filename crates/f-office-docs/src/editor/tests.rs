@@ -15,6 +15,7 @@ mod insert;
 mod macro_package;
 mod review;
 mod selection_boundaries;
+mod stories;
 mod text;
 mod tracked_ranges;
 mod word_ranges;

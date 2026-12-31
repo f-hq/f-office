@@ -12,8 +12,9 @@ use std::ops::Range;
 use f_office_xml::{NodeKey, XmlPart};
 
 use super::lower::review::REVISION_LOCALS;
-use super::markup::w_child;
-use super::{EditRange, Refusal, SourceDocument};
+use super::markup::{body_of, w_child};
+use super::stories::object_shell;
+use super::{EditRange, Refusal, SourceDocument, StoryKey};
 use crate::LinkTarget;
 use crate::ns::{R, W};
 
@@ -113,6 +114,13 @@ pub struct TextSpan {
     /// The markup of the element that the span's one character stands for, other than a tab
     /// written as text.
     pub object: Option<String>,
+    /// The stories that the element holds or names: the texts of the text boxes of a drawing,
+    /// without those in the text of another, or the note of a reference.
+    pub stories: Vec<StoryKey>,
+    /// The markup of an element with such stories without what belongs to them: the text boxes
+    /// hold no text, and the reference names no note. [`super::Edit::InsertObject`] makes the
+    /// element with new stories of it.
+    pub shell: Option<String>,
     /// Whether a container of runs other than a hyperlink holds it: a content control, a smart
     /// tag, a simple field or custom XML.
     pub contained: bool,
@@ -242,6 +250,19 @@ pub enum PropertyOwner {
     RowExceptions(NodeKey),
     /// The properties of the table (`w:tblPr`) that is the node or holds it.
     Table(NodeKey),
+    /// The body, whose one property is the properties of the document's last section
+    /// (`w:sectPr`), as [`SourceDocument::last_section`] gives them.
+    Body,
+}
+
+impl SourceDocument {
+    /// The properties of the document's last section (`w:sectPr`), which stand at the end of the
+    /// body and not in a paragraph; none for a document without them.
+    #[must_use]
+    pub fn last_section(&self) -> Option<PropertyElement> {
+        let part = self.main();
+        property_element(part, w_child(part, body_of(part)?, "sectPr")?)
+    }
 }
 
 /// The children of the element `properties` of `part`, in their order, as property elements.
@@ -388,7 +409,7 @@ impl SourceDocument {
     ///
     /// Returns [`Refusal::NoSuchElement`] when `cell` is no table cell.
     pub fn cell_blocks(&self, cell: NodeKey) -> Result<Vec<Block>, Refusal> {
-        if !self.main().is(cell, W, "tc") {
+        if !self.part_of(cell).is(cell, W, "tc") {
             return Err(Refusal::NoSuchElement);
         }
         Ok(self.blocks_within(cell))
@@ -402,7 +423,7 @@ impl SourceDocument {
     /// Returns [`Refusal::NoSuchParagraph`] for an element that is no paragraph of the text.
     pub fn paragraph_elements(&self, paragraph: NodeKey) -> Result<ParagraphElements, Refusal> {
         let map = self.text(paragraph)?;
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let own = w_child(part, paragraph, "pPr");
         let mark = own.and_then(|own| w_child(part, own, "rPr"));
         let properties = property_elements_where(part, own, |child| Some(child) != mark);
@@ -428,6 +449,8 @@ impl SourceDocument {
                 run: Self::run_elements(part, piece.run),
                 link,
                 object: None,
+                stories: Vec::new(),
+                shell: None,
                 contained,
                 inserted: enclosing_revision(part, piece.node, INSERTED),
                 deleted: enclosing_revision(part, piece.node, DELETED),
@@ -444,11 +467,17 @@ impl SourceDocument {
                 .any(|local| enclosing(part, stop.node, local).is_some());
             let link =
                 enclosing(part, stop.node, "hyperlink").and_then(|link| self.span_link(part, link));
+            let stories = self.object_stories(stop.node);
+            let shell = (!stories.is_empty())
+                .then(|| object_shell(part, stop.node))
+                .flatten();
             spans.push(TextSpan {
                 range: stop.at..stop.at + stop.width,
                 run: Self::run_elements(part, run),
                 link,
                 object,
+                stories,
+                shell,
                 contained,
                 inserted: enclosing_revision(part, stop.node, INSERTED),
                 deleted: enclosing_revision(part, stop.node, DELETED),
@@ -474,7 +503,7 @@ impl SourceDocument {
         let anchor = part.attribute(link, Some(W), "anchor");
         let target = match part
             .attribute(link, Some(R), "id")
-            .and_then(|id| self.relationship_target(id))
+            .and_then(|id| self.relationship_target(link, id))
         {
             Some(address) => LinkTarget::External(match anchor {
                 Some(anchor) => format!("{address}#{anchor}"),
@@ -493,15 +522,9 @@ impl SourceDocument {
     ///
     /// Returns [`Refusal::NoSuchElement`] when `table` is no table.
     pub fn table_elements(&self, table: NodeKey) -> Result<TableElements, Refusal> {
-        if !self.main().is(table, W, "tbl") {
+        if !self.part_of(table).is(table, W, "tbl") {
             return Err(Refusal::NoSuchElement);
         }
-        let work = super::lower::Work::new(
-            (self.main.clone(), self.parts.clone()),
-            (self.markup_mode, &self.definitions),
-            self.numbers.clone(),
-            false,
-        );
-        Ok(work.table_elements(table))
+        Ok(self.reading_work(table).table_elements(table))
     }
 }

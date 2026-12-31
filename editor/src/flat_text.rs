@@ -11,7 +11,6 @@ use std::sync::Arc;
 use f_office::transaction::{
     Affinity, BlockChange, ChangeSet, EditPosition, NodeKey, SourceDocument, VersionId, WordCount,
 };
-use f_office_docx::StoryKey;
 
 use crate::work::{self, Counter};
 
@@ -184,10 +183,8 @@ impl FlatText {
         let listed: HashSet<NodeKey> = keys.iter().copied().collect();
         let mut stale = HashSet::new();
         let mut elements = HashSet::new();
-        for change in changes
-            .iter()
-            .filter(|change| change.story == StoryKey::Body)
-        {
+        for change in changes {
+            let change = change.of_main_part();
             let named = (change.text.iter().map(|text| (text.paragraph, false))).chain(
                 change.blocks.iter().map(|block| {
                     let removed = matches!(block, BlockChange::Removed { .. });
@@ -229,10 +226,8 @@ impl FlatText {
         changes: &[Arc<ChangeSet>],
     ) -> Option<Self> {
         let mut touched: Vec<(usize, NodeKey)> = Vec::new();
-        for change in changes
-            .iter()
-            .filter(|change| change.story == StoryKey::Body)
-        {
+        for change in changes {
+            let change = change.of_main_part();
             if change.text.is_empty() && !change.blocks.is_empty() {
                 return None;
             }

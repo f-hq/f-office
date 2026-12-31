@@ -15,7 +15,6 @@ use super::{EditPosition, EditRange, PageOrientation, SourceDocument};
 use crate::character_class::CharacterClass;
 use crate::ns::W;
 use crate::params::{COLUMN_SPACE, DEFAULT_HEADER_DISTANCE, DEFAULT_MARGIN, DEFAULT_PAGE_SIZE};
-use crate::sources::StoryKey;
 use crate::text::OBJECT_REPLACEMENT;
 use crate::text_source::{Affinity, is_other_story};
 
@@ -216,12 +215,6 @@ impl SourceDocument {
             .map_or_else(PageSetup::default, |section| read_page_setup(part, section));
         cache.last = Some((at.paragraph, setup));
         setup
-    }
-
-    /// The stories of the source: its body.
-    #[must_use]
-    pub fn stories(&self) -> Vec<StoryKey> {
-        vec![StoryKey::Body]
     }
 
     /// The text of each paragraph that `range` covers, in reading order, cut at its ends; of

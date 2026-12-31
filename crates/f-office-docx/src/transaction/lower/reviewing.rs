@@ -19,6 +19,7 @@ use crate::transaction::markup::{
     body_of, check_unlocked, index_in_parent, next_block, w_child, w_name,
 };
 use crate::transaction::shown::{markup_map, showing_all};
+use crate::transaction::stories::{holder, stories_of};
 use crate::transaction::{
     BlockChange, ChangeScope, EditPosition, EditRange, PositionMap, Refusal, SourceDocument,
     TextChange,
@@ -274,12 +275,7 @@ impl SourceDocument {
         range: EditRange,
         scope: Option<ChangeScope>,
     ) -> Result<BTreeSet<String>, Refusal> {
-        let mut work = Work::new(
-            (self.main.clone(), self.parts.clone()),
-            (self.markup_mode, &self.definitions),
-            self.numbers.clone(),
-            false,
-        );
+        let mut work = self.reading_work(range.start.paragraph);
         let (_, found, _) = work.showing_all(|work| work.meet_range(range, scope))?;
         Ok(found
             .into_iter()
@@ -322,16 +318,44 @@ impl Work<'_> {
     }
 
     /// Accepts (`accept`) or rejects every tracked change of the document, or every one of
-    /// `author`: those of each paragraph of the body on their own, the last paragraph first, so
-    /// that each place of the text stays at its text; then those of the tables, those that no
-    /// text of the body holds, such as in text boxes and in the last section, and those of the
-    /// other stories.
+    /// `author`: those of each story on their own ([`Self::review_story`]), then those that no
+    /// story of a part holds, such as in its last section, and those of the comments.
     pub(super) fn review_all(&mut self, author: Option<&str>, accept: bool) -> Result<(), Refusal> {
-        let body = body_of(&self.part).ok_or(Refusal::NoSuchElement)?;
+        let mut roots = vec![body_of(&self.part).ok_or(Refusal::NoSuchElement)?];
+        for name in self.parts.text_parts() {
+            if let Some(part) = self.parts.xml(&name) {
+                roots.push(part.root_element()?);
+            }
+        }
+        for root in roots {
+            self.focus(root)?;
+            if self.changes_of(root, author).is_empty() {
+                continue;
+            }
+            for story in stories_of(&self.part) {
+                if let Some(holder) = holder(&self.part, story) {
+                    self.review_story(holder, author, accept)?;
+                }
+            }
+            self.review_rest(root, author, accept)?;
+        }
+        self.leave_focus()?;
+        self.review_comments(author, accept)
+    }
+
+    /// Accepts (`accept`) or rejects the tracked changes of `author`, or of everyone, in the story
+    /// that the element `body` holds: those of each paragraph on their own, the last paragraph
+    /// first, so that each place of the text stays at its text, and then those of its tables.
+    fn review_story(
+        &mut self,
+        body: NodeKey,
+        author: Option<&str>,
+        accept: bool,
+    ) -> Result<(), Refusal> {
         let paragraphs: Vec<NodeKey> = self
             .paragraphs_within(body)
             .into_iter()
-            .filter(|paragraph| !self.is_in_other_story(*paragraph))
+            .filter(|paragraph| !self.is_in_other_story(*paragraph, body))
             .collect();
         for paragraph in paragraphs.into_iter().rev() {
             if is_gone(&self.part, paragraph) {
@@ -346,9 +370,7 @@ impl Work<'_> {
                 self.review_met((vec![paragraph], found, vec![paragraph]), accept)?;
             }
         }
-        self.review_tables(body, author, accept)?;
-        self.review_rest(body, author, accept)?;
-        self.review_other_stories(author, accept)
+        self.review_tables(body, author, accept)
     }
 
     /// The revision elements within `node` that a review of `author`, or of every author, takes.
@@ -356,10 +378,11 @@ impl Work<'_> {
         changes_by(&self.part, node, author)
     }
 
-    /// Whether another story or an object, such as a text box, holds `node`.
-    fn is_in_other_story(&self, node: NodeKey) -> bool {
+    /// Whether another story or an object within the story of the element `body`, such as a text
+    /// box, holds `node`.
+    fn is_in_other_story(&self, node: NodeKey, body: NodeKey) -> bool {
         let mut at = self.part.parent(node);
-        while let Some(parent) = at {
+        while let Some(parent) = at.filter(|parent| *parent != body) {
             if is_other_story(&self.part, parent) {
                 return true;
             }
@@ -378,7 +401,7 @@ impl Work<'_> {
     ) -> Result<(), Refusal> {
         let mut tables: Vec<(NodeKey, BTreeSet<NodeKey>)> = Vec::new();
         for node in self.changes_of(body, author) {
-            if self.is_in_other_story(node) || self.paragraph_of(node).is_some() {
+            if self.is_in_other_story(node, body) || self.paragraph_of(node).is_some() {
                 continue;
             }
             let Some(table) = self.outermost_table(node) else {
@@ -400,9 +423,9 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Reviews the changes that are left within `body`, which change none of its text: those of
-    /// the text boxes and of the last section. Each child of the body that holds one counts as
-    /// changed.
+    /// Reviews the changes that are left within `body`, the body or the root of a part, which
+    /// change no text of a story: those of the last section, and of a copy of a text box. Each
+    /// child of `body` that holds one counts as changed.
     fn review_rest(
         &mut self,
         body: NodeKey,
@@ -427,9 +450,9 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Reviews the changes of the headers, the footers, the notes and the comments.
-    fn review_other_stories(&mut self, author: Option<&str>, accept: bool) -> Result<(), Refusal> {
-        for name in self.parts.story_names() {
+    /// Reviews the changes of the comments.
+    fn review_comments(&mut self, author: Option<&str>, accept: bool) -> Result<(), Refusal> {
+        for name in self.parts.parts_by_type(crate::ns::REL_COMMENTS) {
             let Some(part) = self.parts.xml(&name) else {
                 continue;
             };

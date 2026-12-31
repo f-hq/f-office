@@ -149,6 +149,13 @@ impl PartTrees {
         self.trees.get(name)?.as_ref().ok()
     }
 
+    /// Keeps the tree `doc` of the part `name` for its reader.
+    pub(crate) fn keep(&mut self, name: &str, doc: Document) {
+        if let Ok(root) = doc.root() {
+            self.trees.insert(name.to_owned(), Ok((doc, root)));
+        }
+    }
+
     /// Takes the tree of the part `name`, or the error of its parse, when an earlier ask parsed
     /// it.
     pub(crate) fn take(

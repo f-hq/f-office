@@ -6,8 +6,9 @@
 //! text that the step changed, and so does a step that changes the people part, which names the
 //! document's authors in the order that their colors come from; a step that changes a picture that the engine read, changes or
 //! removes a style or a list, defines a style or a list that the text named before, or changes
-//! another part, such as the theme, the settings or a header, reads the whole document again
-//! and lays it out again.
+//! another part, such as the theme or the settings, reads the whole document again
+//! and lays it out again. A step that changes a header, a footer or a note reads those again
+//! ([`super::stories`]).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -95,6 +96,7 @@ impl EditableLayoutEngine {
         let changed = |part: &Option<String>| change.changed.iter().any(|name| named(part, name));
         let alone = change.changed.iter().all(|name| {
             self.reads_alone(&package, name)
+                || source.holds_story(name)
                 || named(&styles_part, name)
                 || named(&numbering_part, name)
                 || named(&people_part, name)
@@ -194,6 +196,11 @@ impl EditableLayoutEngine {
             .map_err(Error::Package)?;
         let ids = self.parsed.paragraph_ids.after();
         let mut parsed = ParsedDocx::parse_with_ids(&package, &self.options, &self.profile, ids)?;
+        let source = &self.projection.source;
+        parsed.sections =
+            parsed.sections_again(&package, &parsed.body.sections, source.story_trees())?;
+        let (notes, endnotes) = parsed.notes_again(&package, source.story_trees())?;
+        (parsed.notes, parsed.endnotes) = (Rc::new(notes), Rc::new(endnotes));
         let root = part.root_element().map_err(Error::Xml)?;
         let document = part.document_of(root).map_err(Error::Xml)?;
         parsed.body = parsed.read_body_again(&package, document)?.body;

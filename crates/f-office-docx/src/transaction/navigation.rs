@@ -58,14 +58,14 @@ impl<'a> ReadingOrder<'a> {
         Self {
             document,
             mode,
-            levels: vec![document.main().children(node)],
+            levels: vec![document.part_of(node).children(node)],
         }
     }
 
     /// The paragraphs after `paragraph` within `outer`; none when `outer` does not hold
     /// `paragraph`.
     fn after(document: &'a SourceDocument, outer: NodeKey, paragraph: NodeKey) -> Option<Self> {
-        let part = document.main();
+        let part = document.part_of(outer);
         let mut levels = Vec::new();
         let mut node = paragraph;
         while node != outer {
@@ -95,7 +95,10 @@ impl Iterator for ReadingOrder<'_> {
             };
             match self.document.reading_in(child, self.mode) {
                 Reading::Paragraph => return Some(child),
-                Reading::Holder => self.levels.push(self.document.main().children(child)),
+                Reading::Holder => {
+                    self.levels
+                        .push(self.document.part_of(child).children(child));
+                }
                 Reading::Neither => {}
             }
         }
@@ -115,22 +118,21 @@ impl SourceDocument {
 
     /// The paragraphs within `node` in reading order, as [`Self::paragraphs`] gives those of
     /// the body.
-    fn paragraphs_in(&self, node: NodeKey) -> Vec<NodeKey> {
+    pub(super) fn paragraphs_in(&self, node: NodeKey) -> Vec<NodeKey> {
         ReadingOrder::within(self, node, self.markup()).collect()
     }
 
-    /// The paragraphs of the body as [`Self::paragraphs`] gives them in the markup mode `mode`.
-    pub(super) fn paragraphs_shown_in(&self, mode: MarkupMode) -> Vec<NodeKey> {
-        self.body().map_or_else(Vec::new, |body| {
-            ReadingOrder::within(self, body, mode).collect()
-        })
+    /// The paragraphs within `holder`, the element of a story, as [`Self::paragraphs`] gives
+    /// those of the body, in the markup mode `mode`.
+    pub(super) fn paragraphs_shown_in(&self, holder: NodeKey, mode: MarkupMode) -> Vec<NodeKey> {
+        ReadingOrder::within(self, holder, mode).collect()
     }
 
     /// The blocks within `node`, the body or a table cell, in reading order: each paragraph of
     /// [`Self::paragraphs`] and each table among its children, and those within the elements
     /// among them that hold blocks, such as content controls, but not those within its tables.
     pub(super) fn blocks_within(&self, node: NodeKey) -> Vec<Block> {
-        let part = self.main();
+        let part = self.part_of(node);
         let mut found = Vec::new();
         let mut stack: Vec<ChildKeys<'_>> = vec![part.children(node)];
         while let Some(level) = stack.last_mut() {
@@ -157,15 +159,16 @@ impl SourceDocument {
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::NoSuchParagraph`] when an end names no paragraph of the body, and
+    /// Returns [`Refusal::NoSuchParagraph`] when the start names no paragraph of a story, or the
+    /// end none of that story, and
     /// [`Refusal::Backward`] when the range ends in a paragraph before the one where it starts.
     pub fn paragraphs_of(&self, range: EditRange) -> Result<Vec<NodeKey>, Refusal> {
         let (first, last) = (range.start.paragraph, range.end.paragraph);
-        let body = self.body().ok_or(Refusal::NoSuchParagraph)?;
+        let body = self.holder_of(first).ok_or(Refusal::NoSuchParagraph)?;
         if !self.is_paragraph_in(body, first) || !self.is_paragraph_in(body, last) {
             return Err(Refusal::NoSuchParagraph);
         }
-        let part = self.main();
+        let part = self.part_of(first);
         if path(part, first) > path(part, last) {
             return Err(Refusal::Backward);
         }
@@ -198,11 +201,11 @@ impl SourceDocument {
         Ok(found)
     }
 
-    /// Whether `node` is one of [`Self::paragraphs`], from `node` and the elements that hold it
+    /// Whether `node` is one of the paragraphs of a story ([`Self::story_paragraphs`]), from `node` and the elements that hold it
     /// alone.
     pub(super) fn is_paragraph(&self, node: NodeKey) -> bool {
-        self.body()
-            .is_some_and(|body| self.is_paragraph_in(body, node))
+        self.holder_of(node)
+            .is_some_and(|holder| self.is_paragraph_in(holder, node))
     }
 
     /// Whether `node` is a paragraph that the body `body` reads: a paragraph whose text reads,
@@ -211,7 +214,7 @@ impl SourceDocument {
         if self.reading(node) != Reading::Paragraph {
             return false;
         }
-        let part = self.main();
+        let part = self.part_of(node);
         let mut at = node;
         while let Some(parent) = part.parent(at) {
             if parent == body {
@@ -238,7 +241,7 @@ impl SourceDocument {
 
     /// [`Self::reading`] in the markup mode `mode`.
     fn reading_in(&self, node: NodeKey, mode: MarkupMode) -> Reading {
-        let part = self.main();
+        let part = self.part_of(node);
         if part.name(node).is_none() || is_other_story(part, node) {
             return Reading::Neither;
         }
@@ -260,7 +263,7 @@ impl SourceDocument {
             Reading::Neither => return None,
             Reading::Holder => {}
         }
-        let children: Vec<NodeKey> = self.main().children(node).collect();
+        let children: Vec<NodeKey> = self.part_of(node).children(node).collect();
         children
             .into_iter()
             .rev()
@@ -270,7 +273,7 @@ impl SourceDocument {
     /// The paragraph of [`Self::paragraphs`] right before `paragraph`, one of them, within
     /// `body`.
     fn previous_paragraph(&self, body: NodeKey, paragraph: NodeKey) -> Option<NodeKey> {
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let mut node = paragraph;
         while node != body {
             let parent = part.parent(node)?;
@@ -293,7 +296,7 @@ impl SourceDocument {
     /// The table cell (`w:tc`) that holds `paragraph` most closely, if any.
     #[must_use]
     pub fn cell_of(&self, paragraph: NodeKey) -> Option<NodeKey> {
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let mut node = part.parent(paragraph)?;
         loop {
             if is_other_story(part, node) || part.is(node, W, "body") {
@@ -309,7 +312,7 @@ impl SourceDocument {
     /// The table (`w:tbl`) whose row holds the cell `cell`, if `cell` is a cell of a row.
     #[must_use]
     pub fn table_of(&self, cell: NodeKey) -> Option<NodeKey> {
-        let part = self.main();
+        let part = self.part_of(cell);
         let row = part.parent(cell).filter(|row| part.is(*row, W, "tr"))?;
         part.parent(row).filter(|table| part.is(*table, W, "tbl"))
     }
@@ -319,7 +322,7 @@ impl SourceDocument {
     /// cell of a row of a table.
     #[must_use]
     pub fn cell_index(&self, cell: NodeKey) -> Option<(usize, usize)> {
-        let part = self.main();
+        let part = self.part_of(cell);
         let row = part.parent(cell).filter(|row| part.is(*row, W, "tr"))?;
         let table = part.parent(row).filter(|table| part.is(*table, W, "tbl"))?;
         let index = |parent: NodeKey, node: NodeKey, local: &str| {
@@ -330,14 +333,15 @@ impl SourceDocument {
         Some((index(table, row, "tr")?, index(row, cell, "tc")?))
     }
 
-    /// Whether the paragraph `paragraph` stands in the body itself and holds text, tabs and
+    /// Whether the paragraph `paragraph` stands in its story itself and holds text, tabs and
     /// line breaks alone, so that its text ([`Self::text`]) is all of its content: no field,
     /// hyperlink, note reference, comment, content control, symbol, equation, object or page
     /// break, no deleted content, and no end of a section.
     #[must_use]
     pub fn holds_plain_text(&self, paragraph: NodeKey) -> bool {
-        let part = self.main();
-        if self.body().is_none() || part.parent(paragraph) != self.body() {
+        let part = self.part_of(paragraph);
+        let holder = self.holder_of(paragraph);
+        if holder.is_none() || part.parent(paragraph) != holder {
             return false;
         }
         let mut stack: Vec<NodeKey> = part.children(paragraph).collect();
@@ -365,11 +369,16 @@ impl SourceDocument {
     }
 
     /// The order of the places `first` and `second` in the text: by the order of their
-    /// paragraphs in the part, and in one paragraph by their bytes and then their sides.
+    /// paragraphs in the part, and in one paragraph by their bytes and then their sides. Places
+    /// of two parts are in the order in which the source read the parts, the main part first.
     #[must_use]
     pub fn order(&self, first: EditPosition, second: EditPosition) -> Ordering {
         if first.paragraph != second.paragraph {
-            let part = self.main();
+            let parts = first.paragraph.part().cmp(&second.paragraph.part());
+            if parts.is_ne() {
+                return parts;
+            }
+            let part = self.part_of(first.paragraph);
             return path(part, first.paragraph).cmp(&path(part, second.paragraph));
         }
         let side = |affinity: Affinity| matches!(affinity, Affinity::After);
@@ -392,7 +401,13 @@ impl SourceDocument {
     /// The place at the start of the text of the body's first paragraph.
     #[must_use]
     pub fn start(&self) -> Option<EditPosition> {
-        let first = ReadingOrder::within(self, self.body()?, self.markup()).next()?;
+        self.start_within(self.body()?)
+    }
+
+    /// The place at the start of the text of the first paragraph within `holder`, the element
+    /// of a story.
+    pub(super) fn start_within(&self, holder: NodeKey) -> Option<EditPosition> {
+        let first = ReadingOrder::within(self, holder, self.markup()).next()?;
         Some(EditPosition::new(first, 0, Affinity::After))
     }
 
@@ -400,9 +415,18 @@ impl SourceDocument {
     /// end of its last.
     #[must_use]
     pub fn whole(&self) -> Option<EditRange> {
-        let body = self.body()?;
-        let first = ReadingOrder::within(self, body, self.markup()).next()?;
-        let last = self.last_paragraph_of(body)?;
+        self.whole_within(self.body()?)
+    }
+
+    /// The range of the whole text within `holder`, the element of a story.
+    pub(super) fn whole_within(&self, holder: NodeKey) -> Option<EditRange> {
+        let first = ReadingOrder::within(self, holder, self.markup()).next()?;
+        let part = self.part_of(holder);
+        let children: Vec<NodeKey> = part.children(holder).collect();
+        let last = children
+            .into_iter()
+            .rev()
+            .find_map(|child| self.last_paragraph_of(child))?;
         self.span_of(&[first, last])
     }
 
@@ -416,12 +440,12 @@ impl SourceDocument {
         ))
     }
 
-    /// The paragraph whose text the body reads right before that of `paragraph`, in the same
-    /// container: none for the first paragraph of the body or of a table cell, and for a
+    /// The paragraph whose text its story reads right before that of `paragraph`, in the same
+    /// container: none for the first paragraph of the story or of a table cell, and for a
     /// paragraph right after a table.
     #[must_use]
     pub fn paragraph_before(&self, paragraph: NodeKey) -> Option<NodeKey> {
-        let body = self.body()?;
+        let body = self.holder_of(paragraph)?;
         if !self.is_paragraph_in(body, paragraph) {
             return None;
         }
@@ -429,12 +453,12 @@ impl SourceDocument {
         self.adjacent(before, paragraph).then_some(before)
     }
 
-    /// The paragraph whose text the body reads right after that of `paragraph`, in the same
-    /// container: none for the last paragraph of the body or of a table cell, and for a
+    /// The paragraph whose text its story reads right after that of `paragraph`, in the same
+    /// container: none for the last paragraph of the story or of a table cell, and for a
     /// paragraph right before a table.
     #[must_use]
     pub fn paragraph_after(&self, paragraph: NodeKey) -> Option<NodeKey> {
-        let body = self.body()?;
+        let body = self.holder_of(paragraph)?;
         if !self.is_paragraph_in(body, paragraph) {
             return None;
         }
@@ -475,7 +499,7 @@ impl SourceDocument {
 
     /// The cells of the table of `cell`, row after row, without those of tables within them.
     fn cells_beside(&self, cell: NodeKey) -> Option<Vec<NodeKey>> {
-        let part = self.main();
+        let part = self.part_of(cell);
         let row = part.parent(cell)?;
         let table = part.parent(row)?;
         Some(
@@ -490,7 +514,7 @@ impl SourceDocument {
     /// when it has none or names the list `0`, which takes it out of a list.
     #[must_use]
     pub fn own_list(&self, paragraph: NodeKey) -> Option<ListPlace> {
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let reference =
             own_properties(part, paragraph).and_then(|pr| w_child(part, pr, "numPr"))?;
         let value = |local: &str| {
@@ -507,7 +531,7 @@ impl SourceDocument {
     /// (`w:pPr/w:ind`), each none when the paragraph does not set it.
     #[must_use]
     pub fn own_indents(&self, paragraph: NodeKey) -> (Option<i32>, Option<FirstLine>) {
-        let part = self.main();
+        let part = self.part_of(paragraph);
         let Some(indent) = own_properties(part, paragraph).and_then(|pr| w_child(part, pr, "ind"))
         else {
             return (None, None);

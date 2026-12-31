@@ -7,9 +7,10 @@
 use std::collections::BTreeMap;
 
 use f_office::LinkTarget;
-use f_office::transaction::{ParagraphElements, PropertyElement, TextSpan};
+use f_office::transaction::{ParagraphElements, PropertyElement, StoryKey, TextSpan};
 
 use crate::stamp::{DELETED, INSERTED, Stamp, revision_value};
+use crate::stories::{Reading, keyed_object, without_own_margins};
 
 /// The keys and values of the marks of one character, or of the properties of a paragraph.
 pub(crate) type Marks = BTreeMap<String, String>;
@@ -37,6 +38,22 @@ pub(crate) const PARAGRAPH_KEY: &str = "p:";
 
 /// The prefix of the key of a property of a paragraph's mark (`w:pPr/w:rPr`).
 pub(crate) const MARK_KEY: &str = "m:";
+
+/// The separator between the keys of the stories of an object and its markup in the value of its
+/// mark ([`crate::stories::keyed_object`]). No markup holds it.
+pub(crate) const NOTE_SEPARATOR: char = '\u{1f}';
+
+/// The local names of the marks of notes, which the first version of a shared document leaves
+/// out.
+const NOTE_MARKS: [&str; 4] = [
+    "footnoteReference",
+    "endnoteReference",
+    "footnoteRef",
+    "endnoteRef",
+];
+
+/// The end of the name of the property of a paragraph that ends a section.
+const SECTION: &str = ":sectPr";
 
 /// The separator of the parts of the value of a link mark.
 const LINK_SEPARATOR: char = '\u{1f}';
@@ -256,8 +273,41 @@ pub(crate) fn element_value(element: &PropertyElement, plain: bool) -> Option<St
     }
 }
 
-/// The marks of the characters of the text span `span`, without tracked changes when `plain`.
-fn span_marks(span: &TextSpan, chars: &[char], plain: bool) -> Marks {
+/// Whether the span `span` is the mark of a note.
+fn is_note_mark(span: &TextSpan) -> bool {
+    let name = span.object.as_deref().and_then(|markup| {
+        let name = markup.strip_prefix('<')?.split([' ', '/', '>']).next()?;
+        Some(name.rsplit(':').next().unwrap_or(name))
+    });
+    name.is_some_and(|name| NOTE_MARKS.contains(&name))
+}
+
+/// The value of the mark of the character that the span `span` holds for an object of the markup
+/// `markup`: its stories by their keys and the markup without them, or the whole markup while a
+/// story has no key, which `reading` then keeps.
+fn object_value(span: &TextSpan, markup: &str, reading: &Reading<'_>) -> String {
+    let Some(shell) = span.shell.as_deref().filter(|_| !reading.first) else {
+        return markup.to_owned();
+    };
+    let key = |story: &StoryKey| {
+        let known = story
+            .element()
+            .and_then(|node| reading.stories.get(&node).cloned());
+        if known.is_none() {
+            reading.unknown.borrow_mut().push(*story);
+        }
+        known
+    };
+    let keys: Vec<Option<String>> = span.stories.iter().map(key).collect();
+    match keys.into_iter().collect::<Option<Vec<String>>>() {
+        Some(keys) => keyed_object(&keys, shell),
+        None => markup.to_owned(),
+    }
+}
+
+/// The marks of the characters of the text span `span`, as `reading` reads them.
+fn span_marks(span: &TextSpan, chars: &[char], reading: &Reading<'_>) -> Marks {
+    let plain = reading.plain;
     let mut marks: Marks = span
         .run
         .iter()
@@ -277,22 +327,27 @@ fn span_marks(span: &TextSpan, chars: &[char], plain: bool) -> Marks {
     if let (Some(markup), [ch]) = (&span.object, chars)
         && !plain_object(markup, *ch)
     {
-        marks.insert(OBJECT.to_owned(), markup.clone());
+        marks.insert(OBJECT.to_owned(), object_value(span, markup, reading));
     }
     marks
 }
 
 /// The properties of a paragraph as keys: its own by [`PARAGRAPH_KEY`] and its mark's by
-/// [`MARK_KEY`], without tracked changes when `plain`.
-fn property_keys(own: &[PropertyElement], mark: &[PropertyElement], plain: bool) -> Marks {
+/// [`MARK_KEY`], as `reading` reads them.
+fn property_keys(
+    own: &[PropertyElement],
+    mark: &[PropertyElement],
+    reading: &Reading<'_>,
+) -> Marks {
     let keyed = |prefix: &str, elements: &[PropertyElement]| {
         elements
             .iter()
             .filter_map(|element| {
-                Some((
-                    format!("{prefix}{}", element.name),
-                    element_value(element, plain)?,
-                ))
+                let mut value = element_value(element, reading.plain)?;
+                if element.name.ends_with(SECTION) {
+                    value = without_own_margins(&value, reading.margins);
+                }
+                Some((format!("{prefix}{}", element.name), value))
             })
             .collect::<Vec<_>>()
     };
@@ -302,13 +357,12 @@ fn property_keys(own: &[PropertyElement], mark: &[PropertyElement], plain: bool)
         .collect()
 }
 
-/// The paragraph that the elements `elements` of the source give, without its tracked changes
-/// when `plain`.
-pub(crate) fn paragraph_of(elements: &ParagraphElements, plain: bool) -> Paragraph {
+/// The paragraph that the elements `elements` of the source give, as `reading` reads them.
+pub(crate) fn paragraph_of(elements: &ParagraphElements, reading: &Reading<'_>) -> Paragraph {
     let mut paragraph = Paragraph {
         id: None,
         runs: Vec::new(),
-        properties: property_keys(&elements.properties, &elements.mark, plain),
+        properties: property_keys(&elements.properties, &elements.mark, reading),
     };
     let text = elements.text.as_str();
     let mut at = 0;
@@ -318,10 +372,14 @@ pub(crate) fn paragraph_of(elements: &ParagraphElements, plain: bool) -> Paragra
         {
             paragraph.push(gap.chars(), Marks::new());
         }
+        if reading.first && is_note_mark(span) {
+            at = at.max(span.range.end);
+            continue;
+        }
         let start = span.range.start.max(at);
         if let Some(piece) = text.get(start..span.range.end) {
             let chars: Vec<char> = piece.chars().collect();
-            let marks = span_marks(span, &chars, plain);
+            let marks = span_marks(span, &chars, reading);
             paragraph.push(chars, marks);
         }
         at = at.max(span.range.end);

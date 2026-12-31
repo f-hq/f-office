@@ -11,6 +11,7 @@ mod find;
 mod format;
 mod insert;
 mod review;
+mod story;
 mod text;
 
 pub(super) use format::{font_family, font_size};
@@ -114,6 +115,9 @@ pub struct EditorSession<H = SourceDocument> {
     /// next typed text there joins in one step of the history.
     typing: Option<(EditPosition, VersionId)>,
     find: Find,
+    /// The caret's last place in the body, to which it goes back from a header, a footer or a
+    /// text box.
+    body_place: Option<EditPosition>,
     view_state: EditorViewState,
     last_refusal: Option<EditRefusal>,
     /// Whether the last command scrolls the view to the selection's focus
@@ -171,6 +175,7 @@ impl<H: SourceHost> EditorSession<H> {
             composing: None,
             typing: None,
             find: Find::default(),
+            body_place: None,
             view_state: EditorViewState::default(),
             last_refusal: None,
             focus_scroll: false,
@@ -519,16 +524,9 @@ impl<H: SourceHost> EditorSession<H> {
         if leaves_to_view(&cmd) {
             return Ok(self.dispatch_view(&cmd));
         }
-        if self.view_state.editing_mode == EditingMode::Viewing && !reads_only(&cmd) {
-            return Err(EditRefusal::NotAllowed);
-        }
+        self.check_allowed(&cmd)?;
         let typing = self.typing.take();
-        if !text::composes(&cmd)
-            && let Some(composing) = &self.composing
-        {
-            let text = composing.shown.text.clone();
-            self.end_composition(&text)?;
-        }
+        self.leave_composition(&cmd)?;
         match cmd {
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
@@ -539,8 +537,32 @@ impl<H: SourceHost> EditorSession<H> {
             cmd if text::handles(&cmd) => self.dispatch_text(cmd),
             cmd if format::handles(&cmd) => self.dispatch_format(cmd),
             cmd if review::handles(&cmd) => self.dispatch_review(cmd),
+            cmd if story::handles(&cmd) => self.dispatch_story(&cmd),
             cmd => self.dispatch_insert(cmd),
         }
+    }
+
+    /// Commits an open composition before `cmd`, unless `cmd` is one of the composition's own.
+    fn leave_composition(&mut self, cmd: &EditorCommand) -> Result<(), EditRefusal> {
+        if !text::composes(cmd)
+            && let Some(composing) = &self.composing
+        {
+            let text = composing.shown.text.clone();
+            self.end_composition(&text)?;
+        }
+        Ok(())
+    }
+
+    /// Refuses `cmd` where the viewing mode allows no change, and where Word turns it off in the
+    /// active story.
+    fn check_allowed(&self, cmd: &EditorCommand) -> Result<(), EditRefusal> {
+        if self.view_state.editing_mode == EditingMode::Viewing && !reads_only(cmd) {
+            return Err(EditRefusal::NotAllowed);
+        }
+        if self.is_turned_off(cmd) {
+            return Err(EditRefusal::NotInStory);
+        }
+        Ok(())
     }
 
     /// Asks the host to save, unless the document is open read-only.
@@ -613,12 +635,14 @@ impl<H: SourceHost> EditorSession<H> {
             commit.positions.map(self.document.selection.anchor),
             commit.positions.map(self.document.selection.focus),
         );
+        self.keep_in_text();
     }
 
     /// Moves the session's places through an undo or a redo of the document, and drops what
     /// the selection held.
     fn after_history(&mut self, commit: &Commit) {
         self.follow_places(commit);
+        self.keep_in_text();
         self.pending.clear();
     }
 
@@ -659,6 +683,9 @@ impl<H: SourceHost> EditorSession<H> {
     /// Moves the places that the session keeps besides those of the document through `commit`.
     fn follow_places(&mut self, commit: &Commit) {
         self.content_changed |= changes_content(&commit.changes);
+        if let Some(place) = &mut self.body_place {
+            *place = commit.positions.map(*place);
+        }
         if let Some(painter) = &mut self.painter {
             painter.from = commit.positions.map(painter.from);
         }
@@ -707,6 +734,7 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
         || text::handles(cmd)
         || format::handles(cmd)
         || review::handles(cmd)
+        || story::handles(cmd)
         || insert::handles(cmd))
 }
 
@@ -719,6 +747,8 @@ const fn reads_only(cmd: &EditorCommand) -> bool {
         EditorCommand::SaveNow
             | EditorCommand::SelectAll
             | EditorCommand::SetSelection(_)
+            | EditorCommand::EnterStory(_)
+            | EditorCommand::LeaveStory
             | EditorCommand::Copy
             | EditorCommand::CopyLink
             | EditorCommand::CopyFormatting

@@ -4,12 +4,14 @@
 
 use f_office_xml::NodeKey;
 
+use super::super::markup::w_child;
 use super::super::{Refusal, SourceDocument};
 use super::Work;
 use super::lists::{LevelDefinition, ListDefinition};
 use crate::blank::{
     LIST_HANGING, LIST_LEVELS, default_paragraph_font_content, format_style_element,
     heading_style_content, hyperlink_style_content, list_bullet_style_content,
+    margin_style_content, note_reference_style_content, note_text_style_content,
     subtitle_style_content, table_grid_style_content, table_normal_style_content,
     title_style_content,
 };
@@ -36,6 +38,18 @@ pub enum BuiltInStyle {
     Hyperlink,
     /// `TableGrid`, the table style of a table that Word inserts.
     TableGrid,
+    /// `Header`, the style of a new header's paragraph.
+    Header,
+    /// `Footer`, the style of a new footer's paragraph.
+    Footer,
+    /// `FootnoteText`, the style of a new footnote's paragraph.
+    FootnoteText,
+    /// `FootnoteReference`, the character style of the marks of footnotes.
+    FootnoteReference,
+    /// `EndnoteText`, the style of a new endnote's paragraph.
+    EndnoteText,
+    /// `EndnoteReference`, the character style of the marks of endnotes.
+    EndnoteReference,
 }
 
 /// The outline level and the font size in half points of each heading style, from `Heading1`.
@@ -88,6 +102,12 @@ impl BuiltInStyle {
             Self::ListBullet => "ListBullet".to_owned(),
             Self::Hyperlink => "Hyperlink".to_owned(),
             Self::TableGrid => "TableGrid".to_owned(),
+            Self::Header => "Header".to_owned(),
+            Self::Footer => "Footer".to_owned(),
+            Self::FootnoteText => "FootnoteText".to_owned(),
+            Self::FootnoteReference => "FootnoteReference".to_owned(),
+            Self::EndnoteText => "EndnoteText".to_owned(),
+            Self::EndnoteReference => "EndnoteReference".to_owned(),
         })
     }
 
@@ -132,6 +152,34 @@ impl BuiltInStyle {
                 hyperlink_style_content().to_owned(),
             ),
             Self::TableGrid => ("table", "Table Grid".to_owned(), table_grid_style_content()),
+            Self::Header => (
+                "paragraph",
+                "header".to_owned(),
+                margin_style_content().to_owned(),
+            ),
+            Self::Footer => (
+                "paragraph",
+                "footer".to_owned(),
+                margin_style_content().to_owned(),
+            ),
+            Self::FootnoteText | Self::EndnoteText => (
+                "paragraph",
+                if matches!(self, Self::FootnoteText) {
+                    "footnote text".to_owned()
+                } else {
+                    "endnote text".to_owned()
+                },
+                note_text_style_content().to_owned(),
+            ),
+            Self::FootnoteReference | Self::EndnoteReference => (
+                "character",
+                if matches!(self, Self::FootnoteReference) {
+                    "footnote reference".to_owned()
+                } else {
+                    "endnote reference".to_owned()
+                },
+                note_reference_style_content().to_owned(),
+            ),
         };
         Some(Definition {
             kind,
@@ -143,19 +191,26 @@ impl BuiltInStyle {
 
     /// The definition of the style that the style is based on, which an edit adds with it when
     /// the document lacks it: `Normal` for a paragraph style, the default character style for
-    /// `Hyperlink` and the default table style for `TableGrid`.
+    /// a character style and the default table style for `TableGrid`.
     fn base(self) -> Option<Definition> {
         match self {
             Self::Normal => None,
-            Self::Title | Self::Subtitle | Self::Heading(_) | Self::ListBullet => {
-                Self::Normal.definition()
+            Self::Title
+            | Self::Subtitle
+            | Self::Heading(_)
+            | Self::ListBullet
+            | Self::Header
+            | Self::Footer
+            | Self::FootnoteText
+            | Self::EndnoteText => Self::Normal.definition(),
+            Self::Hyperlink | Self::FootnoteReference | Self::EndnoteReference => {
+                Some(Definition {
+                    kind: "character",
+                    id: "DefaultParagraphFont".to_owned(),
+                    name: "Default Paragraph Font".to_owned(),
+                    content: default_paragraph_font_content().to_owned(),
+                })
             }
-            Self::Hyperlink => Some(Definition {
-                kind: "character",
-                id: "DefaultParagraphFont".to_owned(),
-                name: "Default Paragraph Font".to_owned(),
-                content: default_paragraph_font_content().to_owned(),
-            }),
             Self::TableGrid => Some(Definition {
                 kind: "table",
                 id: "TableNormal".to_owned(),
@@ -315,6 +370,36 @@ impl Work<'_> {
         let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         part.replace_children(root, end..end, &markup)?;
         Ok(())
+    }
+
+    /// The ID of the style that Word names as it names `style` in the styles part, whose ID may
+    /// be another in a document of another language, or else the ID of `style`, whose definition
+    /// the edit adds.
+    pub(super) fn style_id(&mut self, style: BuiltInStyle) -> Result<String, Refusal> {
+        let own = style.definition().ok_or(Refusal::InvalidValue)?;
+        let named = self
+            .parts
+            .part_by_type(REL_STYLES)
+            .and_then(|name| self.parts.xml(&name))
+            .and_then(|part| {
+                let root = part.root_element().ok()?;
+                let found = part.children(root).find(|child| {
+                    part.is(*child, W, "style")
+                        && part
+                            .attribute(*child, Some(W), "type")
+                            .unwrap_or("paragraph")
+                            == own.kind
+                        && w_child(part, *child, "name")
+                            .and_then(|name| part.attribute(name, Some(W), "val"))
+                            .is_some_and(|name| name.eq_ignore_ascii_case(&own.name))
+                })?;
+                part.attribute(found, Some(W), "styleId").map(str::to_owned)
+            });
+        if let Some(id) = named {
+            return Ok(id);
+        }
+        self.add_style(style)?;
+        Ok(own.id)
     }
 
     /// Adds an empty part of the kind `kind`, such as the styles or the settings part, beside

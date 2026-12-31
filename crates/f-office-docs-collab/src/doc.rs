@@ -39,6 +39,14 @@ const FIRST_SCHEMA: i64 = 1;
 /// part, or Word's switch of Track Changes, that a copy wrote. A shared document takes it with
 /// the first of them, so that a version that does not read them opens it no more.
 const DEFINED_SCHEMA: i64 = 3;
+/// The form of a shared document that holds the stories besides the body
+/// ([`crate::stories`]). Every copy of this version makes the stories of a shared document of an
+/// earlier form itself, with the same operations of one actor ([`STORIES_ACTOR`]), and the first
+/// change that it writes then raises the form, so that a version that does not read them opens
+/// it no more.
+const STORIES_SCHEMA: i64 = 4;
+/// The key that says that a shared document holds the stories besides the body.
+const STORIES_KEY: &str = "stories";
 /// The key that names a shared document that began in the first form.
 const RAISED_KEY: &str = "raised";
 /// The origin of the commit that raises the form, which no undo takes back.
@@ -57,6 +65,17 @@ const SCHEMA_KEY: &str = "schema";
 const BASE_KEY: &str = "base";
 /// The actor of the operations of a document's first version.
 pub(crate) const BASE_ACTOR: u64 = 0;
+/// The actor of the operations of the stories besides the body of a document's first version,
+/// which come after those of [`BASE_ACTOR`]: a number that no room gives a copy, such as the
+/// next of a count, since a shared document of an earlier form may hold operations of those.
+pub(crate) const STORIES_ACTOR: u64 = 0x464F_5354_4F52_4945;
+
+/// Whether `actor` is one of the actors of a document's first version, whose operations no copy
+/// makes of its own.
+pub(crate) const fn is_first_actor(actor: u64) -> bool {
+    matches!(actor, BASE_ACTOR | STORIES_ACTOR)
+}
+
 /// The origin of the commits of an agent's edits.
 const AGENT_ORIGIN: &str = "f-office/agent";
 
@@ -140,7 +159,9 @@ impl CollabDoc {
         let source = open_source(docx)?;
         let doc = LoroDoc::new();
         let actor = doc.peer_id();
-        write_base(&doc, &source, docx)?;
+        write_first(&doc, &source, docx, false)?;
+        doc.get_map(META).insert(SCHEMA_KEY, STORIES_SCHEMA)?;
+        doc.commit_with(CommitOptions::new().origin(FORM_ORIGIN));
         doc.set_peer_id(actor)?;
         Ok(Self::around(doc))
     }
@@ -166,8 +187,14 @@ impl CollabDoc {
         else {
             return Err(CollabError::Malformed);
         };
-        if !matches!(schema, FIRST_SCHEMA | SCHEMA | DEFINED_SCHEMA) {
+        if !matches!(
+            schema,
+            FIRST_SCHEMA | SCHEMA | DEFINED_SCHEMA | STORIES_SCHEMA
+        ) {
             return Err(CollabError::Schema(schema));
+        }
+        if doc.get_map(META).get(STORIES_KEY).is_none() {
+            add_stories(&doc)?;
         }
         Ok(Self::around(doc))
     }
@@ -340,7 +367,7 @@ impl CollabDoc {
             // The tracked changes of the first version, which the shared document does not
             // hold, stay in the file as they are.
             source = open_in(base, MarkupMode::NoMarkup)?;
-            bridge = base_bridge(&source, base)?.0;
+            bridge = base_bridge(&source, base, true)?.0;
             bridge.plain = true;
         }
         bridge.apply(doc, &[CollabDelta::Document], &mut source)?;
@@ -353,8 +380,9 @@ impl CollabDoc {
         source: &SourceDocument,
         base: &[u8],
     ) -> Result<Bridge, CollabError> {
-        let (mut bridge, revised) = base_bridge(source, base)?;
-        if self.schema() == Some(FIRST_SCHEMA) || self.is_raised() {
+        let began_first = began_first(&self.doc);
+        let (mut bridge, revised) = base_bridge(source, base, began_first)?;
+        if began_first {
             bridge.plain = revised;
             bridge.comments.leave_out(source);
         }
@@ -369,31 +397,15 @@ impl CollabDoc {
         }
     }
 
-    /// Whether the shared document began in the first form and took the next one.
-    fn is_raised(&self) -> bool {
-        self.doc.get_map(META).get(RAISED_KEY).is_some()
-    }
-
     /// Raises the shared document to the form that what it holds needs, so that a version that
-    /// does not read that form opens it no more: [`DEFINED_SCHEMA`] once it holds a definition
-    /// or a setting that a copy wrote, else [`SCHEMA`] when the write before `signed` a tracked
-    /// change or a comment. No undo takes the form back.
-    pub(crate) fn raise_schema(&self, signed: bool) -> Result<(), CollabError> {
-        let wanted = if definitions::defines(&self.doc) {
-            DEFINED_SCHEMA
-        } else if signed {
-            SCHEMA
-        } else {
+    /// does not read that form opens it no more: a change of this copy comes with the stories
+    /// besides the body, which every copy of this version holds. No undo takes the form back.
+    pub(crate) fn raise_schema(&self) -> Result<(), CollabError> {
+        let Some(form) = self.schema().filter(|form| *form < STORIES_SCHEMA) else {
             return Ok(());
         };
-        let Some(form) = self.schema() else {
-            return Ok(());
-        };
-        if form >= wanted {
-            return Ok(());
-        }
         let meta = self.doc.get_map(META);
-        meta.insert(SCHEMA_KEY, wanted)?;
+        meta.insert(SCHEMA_KEY, STORIES_SCHEMA)?;
         if form == FIRST_SCHEMA {
             meta.insert(RAISED_KEY, true)?;
         }
@@ -534,7 +546,7 @@ impl CollabDoc {
     /// Returns the CRDT's error for the actor of the first version and for an actor that it
     /// refuses.
     pub fn set_actor(&mut self, actor: u64) -> Result<(), CollabError> {
-        if actor == BASE_ACTOR {
+        if is_first_actor(actor) {
             return Err(CollabError::Crdt(
                 "the actor of the first version".to_owned(),
             ));
@@ -571,13 +583,15 @@ impl CollabDoc {
         if known.plain && (switched_on || is_revised(&source, docx)?) {
             return Err(CollabError::NotShared);
         }
-        let comments = if known.plain || !has_comments(&fork, &source) {
-            Comments::default()
+        let has_stories = !fork.get_map(crate::store::STORIES).is_empty();
+        let read = if has_stories || (!known.plain && has_comments(&fork, &source)) {
+            Some(self.current(&fork, &base)?)
         } else {
-            self.current(&fork, &base)?
-                .1
-                .comments
-                .kept_in(&fork, &source)
+            None
+        };
+        let comments = match &read {
+            Some((_, bridge)) if !known.plain => bridge.comments.kept_in(&fork, &source),
+            _ => Comments::default(),
         };
         // The definitions come first, in a commit of their own outside the batch, so that an
         // undo of the batch leaves the styles and the lists that other copies may name since.
@@ -587,24 +601,27 @@ impl CollabDoc {
         let mut next = 0;
         let mut pen = Pen::new(actor, &mut next, None, agent.clone());
         pen.learn(&fork);
-        Bridge::rewrite(&fork, &source, comments, &mut pen)?;
-        let signed = pen.signed();
+        let read = (comments, read.as_ref(), &known);
+        let mut bridge = Bridge::rewrite(&fork, &source, read, &mut pen)?;
+        fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
+        let written = fork.oplog_vv().get(&actor).copied().unwrap_or(0);
+        // The new stories come after the batch, so that its undo leaves them their text.
+        bridge.write_born((&fork, &source), &mut pen)?;
         fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
         let before = self.doc.oplog_vv();
         self.doc
             .import_with(&fork.export(ExportMode::updates(&before))?, AGENT_ORIGIN)
             .map_err(|_| CollabError::Malformed)?;
-        self.raise_schema(signed)?;
+        self.raise_schema()?;
         // The rise of the form is an operation of this copy, which the others need too.
         let update = self.doc.export(ExportMode::updates(&before))?;
-        let after = self.doc.oplog_vv();
-        let counter_of = |vv: &VersionVector| vv.get(&actor).copied().unwrap_or(0);
+        let from = before.get(&actor).copied().unwrap_or(0).max(defined);
         Ok(AgentBatch {
             change: CollabChange {
                 update,
                 deltas: self.take_deltas(),
             },
-            id: BatchId::new(actor, counter_of(&before).max(defined)..counter_of(&after)),
+            id: BatchId::new(actor, from..written.max(from)),
         })
     }
 
@@ -692,9 +709,9 @@ impl CollabDoc {
             .commit_with(CommitOptions::new().origin(ENGINE_ORIGIN));
     }
 
-    /// Commits the definitions and the switch of Track Changes that this copy wrote, which no
-    /// undo takes back.
-    pub(crate) fn commit_definitions(&self) {
+    /// Commits the definitions, the switch of Track Changes or the new stories that this copy
+    /// wrote, which no undo takes back.
+    pub(crate) fn commit_apart(&self) {
         self.doc
             .commit_with(CommitOptions::new().origin(DEFINITIONS_ORIGIN));
     }
@@ -721,8 +738,8 @@ fn open_in(docx: &[u8], mode: MarkupMode) -> Result<SourceDocument, CollabError>
 }
 
 /// Whether the own values of the document `after` differ from those of `before` as a rise of
-/// its form makes them differ, or not at all: to the second form from the first, or to the third
-/// from either when `after` holds a definition.
+/// its form makes them differ, or not at all: to the form of the stories besides the body from an
+/// earlier one.
 pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
     let [old, new] = [before, after].map(|doc| doc.get_map(META).get_deep_value());
     let (LoroValue::Map(old), LoroValue::Map(new)) = (old, new) else {
@@ -732,19 +749,39 @@ pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
         Some(LoroValue::I64(form)) => *form,
         _ => return *new == *old,
     };
-    let raised = |to: i64| {
-        let mut raised = (*old).clone();
-        if form < to {
-            raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(to));
-            if form == FIRST_SCHEMA {
-                raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
-            }
+    let mut raised = (*old).clone();
+    if form < STORIES_SCHEMA {
+        raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(STORIES_SCHEMA));
+        if form == FIRST_SCHEMA {
+            raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
         }
-        raised
+    }
+    *new == *old || *new == raised
+}
+
+/// Whether the shared document `doc` began in the first form, whether it took a later one or not.
+fn began_first(doc: &LoroDoc) -> bool {
+    let meta = doc.get_map(META);
+    let first = LoroValue::I64(FIRST_SCHEMA);
+    meta.get(RAISED_KEY).is_some()
+        || matches!(meta.get(SCHEMA_KEY), Some(ValueOrContainer::Value(form)) if form == first)
+}
+
+/// Makes the shared document `doc` of an earlier form hold the stories besides the body of its
+/// first version, with the operations that every copy makes of them: they come right after the
+/// first version, so that what copies wrote since stands beside them.
+fn add_stories(doc: &LoroDoc) -> Result<(), CollabError> {
+    let base = match doc.get_map(META).get(BASE_KEY) {
+        Some(ValueOrContainer::Value(LoroValue::Binary(bytes))) => bytes.to_vec(),
+        _ => return Err(CollabError::Malformed),
     };
-    *new == *old
-        || *new == raised(SCHEMA)
-        || (definitions::defines(after) && *new == raised(DEFINED_SCHEMA))
+    let first = LoroDoc::new();
+    write_first(&first, &open_source(&base)?, &base, began_first(doc))?;
+    let mut known = first.oplog_vv();
+    known.remove(&STORIES_ACTOR);
+    doc.import_with(&first.export(ExportMode::updates(&known))?, FORM_ORIGIN)
+        .map_err(|_| CollabError::Malformed)?;
+    Ok(())
 }
 
 /// Whether the shared document `doc` or the file of `source` holds comments.
@@ -754,13 +791,14 @@ fn has_comments(doc: &LoroDoc, source: &SourceDocument) -> bool {
 
 /// Whether the source `source` of the file `docx` holds tracked changes.
 fn is_revised(source: &SourceDocument, docx: &[u8]) -> Result<bool, CollabError> {
-    Ok(base_bridge(source, docx)?.1)
+    Ok(base_bridge(source, docx, false)?.1)
 }
 
 /// Writes the first version, `source` read from `docx`, into the empty document `doc` as the
 /// actor of the first version, and gives the bridge of the two and whether the first version
-/// holds tracked changes.
-fn write_base(
+/// holds tracked changes. The operations are those of every earlier form, which knows no story
+/// but the body.
+pub(crate) fn write_base(
     doc: &LoroDoc,
     source: &SourceDocument,
     docx: &[u8],
@@ -783,6 +821,31 @@ fn write_base(
 /// The bridge of the source `source` of the first version `docx` and of every shared document
 /// of it, found by writing the first version into a document of its own, and whether the first
 /// version holds tracked changes.
-fn base_bridge(source: &SourceDocument, docx: &[u8]) -> Result<(Bridge, bool), CollabError> {
-    write_base(&LoroDoc::new(), source, docx)
+fn base_bridge(
+    source: &SourceDocument,
+    docx: &[u8],
+    began_first: bool,
+) -> Result<(Bridge, bool), CollabError> {
+    write_first(&LoroDoc::new(), source, docx, began_first)
+}
+
+/// Writes the first version as [`write_base`] does, and then its stories besides the body as the
+/// actor [`STORIES_ACTOR`], for a shared document that began in the first form when
+/// `began_first`, which holds no tracked change of its first version.
+fn write_first(
+    doc: &LoroDoc,
+    source: &SourceDocument,
+    docx: &[u8],
+    began_first: bool,
+) -> Result<(Bridge, bool), CollabError> {
+    let (mut bridge, revised) = write_base(doc, source, docx)?;
+    doc.set_peer_id(STORIES_ACTOR)?;
+    let mut next = 0;
+    let mut pen = Pen::new(STORIES_ACTOR, &mut next, None, Attribution::unverified());
+    bridge.plain = began_first && revised;
+    bridge.write_first_stories(doc, source, &mut pen)?;
+    bridge.plain = false;
+    doc.get_map(META).insert(STORIES_KEY, true)?;
+    doc.commit_with(CommitOptions::new().origin(FORM_ORIGIN));
+    Ok((bridge, revised))
 }

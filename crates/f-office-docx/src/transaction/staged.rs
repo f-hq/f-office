@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use f_office_opc::{
     CONTENT_TYPES_NAMESPACE, CONTENT_TYPES_PART, Package, PartChange, RELATIONSHIPS_NAMESPACE,
@@ -146,6 +147,9 @@ pub(crate) struct StagedPackage {
     package: Arc<BTreeSet<String>>,
     /// The parts of the package as read that edits removed, by the keys of their names.
     removed: Arc<BTreeMap<String, String>>,
+    /// The number of the last XML part that a copy of the stage read, which the keys of the
+    /// part's nodes hold: every version counts on, so that no two parts share a number.
+    numbers: Arc<AtomicU32>,
     /// The names of the parts that edits changed, added or removed since the last
     /// [`StagedPackage::take_touched`].
     touched: Vec<String>,
@@ -191,6 +195,7 @@ impl StagedPackage {
             parts: Arc::new(BTreeMap::new()),
             package: Arc::new(BTreeSet::new()),
             removed: Arc::new(BTreeMap::new()),
+            numbers: Arc::default(),
             touched: Vec::new(),
             types: RELATIONSHIP_TYPES.to_owned(),
         }
@@ -227,12 +232,26 @@ impl StagedPackage {
             .map_or(namespace, |(strict, _)| strict)
     }
 
+    /// The XML part of the bytes `bytes`, with the next number.
+    fn parse(&self, bytes: Arc<[u8]>) -> Result<XmlPart, f_office_xml::Error> {
+        let number = self.numbers.fetch_add(1, Ordering::Relaxed) + 1;
+        XmlPart::parse_numbered(bytes, &self.limits, crate::ns::STRICT_ALIASES, number)
+    }
+
+    /// The XML part of the number `number` with its name, if the stage holds it.
+    pub(crate) fn numbered(&self, number: u32) -> Option<(&str, &XmlPart)> {
+        self.parts.values().find_map(|entry| match &entry.part {
+            Stored::Xml(part) if part.number() == number => Some((entry.name.as_str(), part)),
+            _ => None,
+        })
+    }
+
     /// Holds the part `name` of the package with its bytes `bytes`, clean: an XML part that
     /// does not read is kept as its bytes, which no edit changes.
     pub(crate) fn read(&mut self, name: &str, bytes: Arc<[u8]>) {
         let xml = is_xml(name)
-            .then(|| XmlPart::parse(Arc::clone(&bytes), &self.limits, crate::ns::STRICT_ALIASES))
-            .and_then(Result::ok);
+            .then(|| self.parse(Arc::clone(&bytes)).ok())
+            .flatten();
         let part = xml.map_or(Stored::Bytes(bytes), Stored::Xml);
         Arc::make_mut(&mut self.parts).insert(
             key(name),
@@ -314,7 +333,7 @@ impl StagedPackage {
     /// Returns the error of the XML reader for markup that does not read.
     pub(crate) fn add_xml(&mut self, name: &str, xml: &str) -> Result<&mut XmlPart, Refusal> {
         let bytes: Arc<[u8]> = Arc::from(xml.as_bytes());
-        let part = XmlPart::parse(bytes, &self.limits, crate::ns::STRICT_ALIASES)?;
+        let part = self.parse(bytes)?;
         self.add(name, Stored::Xml(part));
         self.xml_mut(name).ok_or(Refusal::NoSuchPart)
     }
@@ -394,6 +413,30 @@ impl StagedPackage {
             self.remove_override(name)?;
         }
         self.unstage(name);
+        if self.holds(&own) {
+            self.unstage(&own);
+        }
+        Ok(())
+    }
+
+    /// Whether an edit added the part `name`.
+    pub(crate) fn is_added(&self, name: &str) -> bool {
+        self.parts
+            .get(&key(name))
+            .is_some_and(|entry| entry.state == State::Added)
+    }
+
+    /// Removes the part `name` that an edit added and that the part `source` alone names, with
+    /// its own relationships part, the relationships of `source` to it and its `Override`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Xml`] when a part refuses the change.
+    pub(crate) fn remove_added(&mut self, source: &str, name: &str) -> Result<(), Refusal> {
+        self.remove_relationships_to(&f_office_opc::relationships_part(source), name)?;
+        self.remove_override(name)?;
+        self.unstage(name);
+        let own = f_office_opc::relationships_part(name);
         if self.holds(&own) {
             self.unstage(&own);
         }
@@ -596,6 +639,30 @@ impl StagedPackage {
             }
         }
         names
+    }
+
+    /// The internal relationships of the part `source` whose types end in one of `suffixes`, each
+    /// as its ID and the name of the part that it names.
+    pub(crate) fn relationships_by_types(
+        &self,
+        source: &str,
+        suffixes: &[&str],
+    ) -> Vec<(String, String)> {
+        let relationships = f_office_opc::relationships_part(source);
+        let Some(part) = self.xml(&relationships) else {
+            return Vec::new();
+        };
+        self.relationship_elements(&relationships)
+            .into_iter()
+            .filter(|(_, element)| {
+                part.attribute(*element, None, "Type")
+                    .is_some_and(|kind| suffixes.iter().any(|suffix| kind.ends_with(suffix)))
+            })
+            .filter_map(|(_, element)| {
+                let id = part.attribute(element, None, "Id")?.to_owned();
+                Some((id, self.internal_target(&relationships, source, element)?))
+            })
+            .collect()
     }
 
     /// Adds a relationship of the part `source` of the type `kind` (the last segment of its
@@ -874,10 +941,13 @@ impl StagedPackage {
     /// Reads as XML the part `name` that an edit put into the stage as its bytes, so that a
     /// later edit can change it; bytes that do not read stay as they are.
     pub(crate) fn read_added(&mut self, name: &str) {
-        let limits = self.limits;
-        if let Some(entry) = Arc::make_mut(&mut self.parts).get_mut(&key(name))
-            && let Stored::Bytes(bytes) = &entry.part
-            && let Ok(part) = XmlPart::parse(Arc::clone(bytes), &limits, crate::ns::STRICT_ALIASES)
+        let name = key(name);
+        if let Some(Entry {
+            part: Stored::Bytes(bytes),
+            ..
+        }) = self.parts.get(&name)
+            && let Ok(part) = self.parse(Arc::clone(bytes))
+            && let Some(entry) = Arc::make_mut(&mut self.parts).get_mut(&name)
         {
             entry.part = Stored::Xml(part);
         }

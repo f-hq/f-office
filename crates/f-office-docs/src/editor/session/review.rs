@@ -157,12 +157,24 @@ impl<H: SourceHost> EditorSession<H> {
         self.source().tracked_changes()
     }
 
+    /// The tracked changes of every story of the current version, in the order of the stories
+    /// ([`f_office::transaction::SourceDocument::stories`]).
+    #[must_use]
+    pub fn tracked_changes_of_stories(&self) -> Vec<TrackedChange> {
+        let source = self.source();
+        source
+            .stories()
+            .into_iter()
+            .flat_map(|story| source.tracked_changes_in(story))
+            .collect()
+    }
+
     /// Whether the current version has a comment thread that is not resolved or a tracked
-    /// change of its body.
+    /// change in one of its stories.
     #[must_use]
     pub fn has_open_review_items(&self) -> bool {
         self.comment_threads().iter().any(|thread| !thread.resolved)
-            || !self.tracked_changes().is_empty()
+            || !self.tracked_changes_of_stories().is_empty()
     }
 
     /// Runs the review edit `edit` as one new transaction, which keeps the selection where the
@@ -209,7 +221,10 @@ impl<H: SourceHost> EditorSession<H> {
             return Ok(false);
         }
         let source = self.source();
-        let mut met = self.tracked_changes();
+        let story = source
+            .story_of(range.start.paragraph)
+            .ok_or(EditRefusal::InvalidPosition)?;
+        let mut met = source.tracked_changes_in(story);
         met.retain(|change| {
             // A change of an empty paragraph takes no text, and is the listed change itself.
             let same = change.shown == range;
@@ -226,7 +241,7 @@ impl<H: SourceHost> EditorSession<H> {
         if author.is_none() || author != self.source().revision_author() {
             return false;
         }
-        let mut theirs = self.tracked_changes();
+        let mut theirs = self.tracked_changes_of_stories();
         theirs.retain(|change| Some(change.author.as_str()) == author);
         self.document.host.made_changes(&theirs)
     }

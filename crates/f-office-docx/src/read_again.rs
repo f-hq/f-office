@@ -140,7 +140,7 @@ impl ParsedDocx {
 
     /// The parts beside the main part that the edits of its source read and change: the
     /// content types part, the main part's relationships, and the parts of its styles, its
-    /// numbering, its settings, its other stories and its people, with the names of every part of the
+    /// numbering, its settings, its other stories with their relationships and its people, with the names of every part of the
     /// package and the conformance of its relationship types.
     fn source_parts(&self, package: &Package) -> SourceParts {
         /// The relationship types, after their last `/`, of the parts that the edits read.
@@ -186,6 +186,9 @@ impl ParsedDocx {
         }
         for name in names {
             parts.read_from(package, &name);
+        }
+        for name in parts.text_parts() {
+            parts.read_from(package, &f_office_opc::relationships_part(&name));
         }
         parts
     }
@@ -353,7 +356,8 @@ impl ParsedDocx {
     }
 
     /// The sections of the body whose parts are `parts`, read again, with their headers and
-    /// footers read again from their parts in the order of the sections.
+    /// footers read again from the trees `trees` of their parts in the order of the sections, and
+    /// from the parts of `package` that have no tree.
     ///
     /// # Errors
     ///
@@ -363,6 +367,7 @@ impl ParsedDocx {
         &self,
         package: &Package,
         parts: &Sections<SectionPart>,
+        trees: parts::PartTrees,
     ) -> Result<Sections<SectionLayout>, Error> {
         let mut warnings = Warnings::new();
         let relationships = parts::relationships(package, &self.main, &mut warnings)?;
@@ -380,8 +385,42 @@ impl ParsedDocx {
             &self.paragraph_ids,
         )
         .with_math_display(self.settings.math_display)
-        .with_authors(&self.authors);
-        build_sections(parts, &mut stories, &self.settings, &mut warnings)
+        .with_authors(&self.authors)
+        .with_trees(trees)
+        .with_metafiles(&self.metafile_inspections);
+        let mut sections = build_sections(parts, &mut stories, &self.settings, &mut warnings)?;
+        crate::story_lists::count_headers_and_footers(
+            &mut sections,
+            parts,
+            (&self.numbering, &self.styles),
+        );
+        Ok(sections)
+    }
+
+    /// The footnotes and the endnotes of the current version of `package`, read again from the
+    /// trees `trees` of their parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the relationships of the main part or of the notes do not read.
+    pub(crate) fn notes_again(
+        &self,
+        package: &Package,
+        trees: parts::PartTrees,
+    ) -> Result<(crate::body::Notes, crate::body::Notes), Error> {
+        let mut warnings = Warnings::new();
+        let mut reading = self.reading_again(&mut warnings);
+        reading.notes = None;
+        reading.trees = trees;
+        let relationships = parts::relationships(package, &self.main, reading.warnings)?;
+        let related = parts::related(relationships);
+        crate::read_footnotes_and_endnotes(
+            package,
+            &self.image_loader,
+            &related,
+            (&self.styles, &self.theme, &self.settings),
+            &mut reading,
+        )
     }
 
     /// Gives `blocks` of the body the pictures, charts and diagrams of the main part's

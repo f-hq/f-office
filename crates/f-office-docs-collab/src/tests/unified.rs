@@ -22,8 +22,9 @@ use f_office::{Limits, MarkupMode};
 use f_office_docs::editor::{EditRefusal, SourceHost};
 use loro::{ExportMode, ID, LoroDoc, LoroValue};
 
-use super::random::{Seeded, claims_of};
+use super::random::{Seeded, claims_of, is_no_suggestion};
 use super::review::{DATE, FIRST_FORM, reviewed, sign_in};
+use super::stories::with_stories;
 use super::{Client, Room, document, join};
 use crate::attributions::Claims;
 use crate::doc::open_source;
@@ -133,9 +134,9 @@ struct Session {
 fn first_file(kind: usize) -> Vec<u8> {
     match kind {
         0 => document(&["first aa", "", "third one", "the last"], Some((2, 2))),
-        1 => reviewed(),
+        1 => with_stories(&reviewed()),
         _ => {
-            let docx = reviewed();
+            let docx = with_stories(&reviewed());
             let mut source = open_source(&docx).unwrap();
             source.set_revision_author(Some("Ada".to_owned()));
             source.set_revision_date(Some(DATE.to_owned()));
@@ -396,6 +397,11 @@ impl Session {
     /// Checks that the room refuses `plan`, which the editor of copy `copy` refused, from an
     /// editor that does not, and that the change takes more than a suggestion does.
     fn check_refusal(&mut self, copy: usize, plan: Plan, refused: &[Edit]) {
+        if refused.iter().any(is_no_suggestion) {
+            // The rejection of a commenter's note would leave the text as it was, but a new
+            // story is not theirs to make.
+            return;
+        }
         let said = &format!("{refused:?}");
         let person = &PEOPLE[copy];
         let who = person.attribution();
