@@ -3009,8 +3009,8 @@ impl Layout<'_> {
     /// ([`decisions::tall_object_ascent`]). A tall DrawingML inline object standing alone has no
     /// text descent below it, so it uses [`WholeDots::Offset`] (the ascent part only, without the
     /// descent-part adjustment). A tall VML inline object (`picture.from_vml` or
-    /// `drawing.written_in == DrawingMarkup::Vml`) keeps [`WholeDots::Held`] even when standing
-    /// alone. `None` for another line.
+    /// `drawing.written_in == DrawingMarkup::Vml`) followed by space after (`spaced`) keeps
+    /// [`WholeDots::Held`] even when standing alone. `None` for another line.
     fn tall_object_dots(
         &self,
         line: &Line,
@@ -3028,7 +3028,7 @@ impl Layout<'_> {
         let tallest_is_vml = self
             .tallest_real_object(line, rule)
             .is_some_and(|(_, is_vml)| is_vml);
-        let held = Self::keeps_text_below_object(line) || tallest_is_vml;
+        let held = Self::keeps_text_below_object(line) || (spaced && tallest_is_vml);
         Some(match (held, dots) {
             (false, WholeDots::Held(ascent)) => WholeDots::Offset(ascent),
             (_, dots) => dots,

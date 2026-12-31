@@ -8924,9 +8924,9 @@ fn tall_object_alone_uses_held_dots_baseline() {
 #[test]
 fn tall_vml_object_alone_keeps_held_descent_part_while_drawingml_uses_offset() {
     use f_office_paint::Item;
-    let obj_baseline = |obj_xml: &str| {
+    let obj_baseline = |line_twips: i64, after_twips: i64, obj_xml: &str| {
         let body = format!(
-            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="200" w:line="276" w:lineRule="auto"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr>{obj_xml}</w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>"#
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after_twips}" w:line="{line_twips}" w:lineRule="auto"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr>{obj_xml}</w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>"#
         );
         let target = crate::layout::testing::target_at(600, |p| {
             p.with_variant(crate::quirks::UnderlinedObjectRoom::FontDescent)
@@ -8961,13 +8961,23 @@ fn tall_vml_object_alone_keeps_held_descent_part_while_drawingml_uses_offset() {
     // after=200, size.descent = 2.4 pt = 20 dots, extra+after = 11.8 pt = 98.333 dots (r=98),
     // H = 849.583 dots (r=850), so descent_part = 732 (+1 dot over ascent_part 731).
     // Underline offset for 12 pt test font is 10 dots: Offset=1041, Held=1042.
-    let vml_alone = obj_baseline(&vml_rect("87.75"));
-    let dml_alone = obj_baseline(&dml_rect(1_114_425));
-    let tallest_drawingml = obj_baseline(&format!("{}{}", vml_rect("20.00"), dml_rect(1_114_425)));
-    let tallest_legacy = obj_baseline(&format!("{}{}", dml_rect(20 * 12_700), vml_rect("87.75")));
+    let vml_alone = obj_baseline(276, 200, &vml_rect("87.75"));
+    let vml_unspaced = obj_baseline(276, 0, &vml_rect("87.75"));
+    let dml_alone = obj_baseline(276, 200, &dml_rect(1_114_425));
+    let tallest_drawingml = obj_baseline(
+        276,
+        200,
+        &format!("{}{}", vml_rect("20.00"), dml_rect(1_114_425)),
+    );
+    let tallest_legacy = obj_baseline(
+        276,
+        200,
+        &format!("{}{}", dml_rect(20 * 12_700), vml_rect("87.75")),
+    );
     let one_dot = Length::UNITS_PER_INCH / 600;
     assert_eq!(dml_alone, 1041 * one_dot);
     assert_eq!(vml_alone, 1042 * one_dot);
+    assert_eq!(vml_unspaced, 1041 * one_dot);
     assert_eq!(tallest_drawingml, dml_alone);
     assert_eq!(tallest_legacy, vml_alone);
 }
