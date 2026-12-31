@@ -848,8 +848,7 @@ impl EditorView {
                 | PageMenuItem::FixedColumnWidth
                 | PageMenuItem::Border(_)
         ) {
-            let edits = self.doc.session().view_state().editing_mode != EditingMode::Viewing;
-            return (edits, false);
+            return (self.edits(), false);
         }
         let Some((_, object)) = self.selected_object() else {
             return (false, false);

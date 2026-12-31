@@ -1317,7 +1317,7 @@ impl EditorView {
                 point(win.origin.x, win.bottom())
             },
         );
-        let groups = self.page_menu();
+        let groups = self.page_menu_rows();
         let weak = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             populate_page_menu_groups(menu, weak.clone(), groups.clone(), window, cx)
@@ -1834,29 +1834,95 @@ fn populate_page_menu(
         let opened = cx.entity();
         entity.update(cx, |view, cx| view.watch_page_menu(&opened, cx));
     }
-    let groups = entity.read(cx).page_menu();
+    let groups = entity.read(cx).page_menu_rows();
     populate_page_menu_groups(menu, view, groups, window, cx)
+}
+
+/// An item of a menu that an item of the editor page menu opens, as that menu shows it.
+#[derive(Clone, Debug)]
+struct SubmenuRow {
+    item: PageMenuItem,
+    /// Whether it can run now.
+    enabled: bool,
+    /// Whether it shows a check mark.
+    checked: bool,
+}
+
+/// An item of the editor page menu as the menu shows it, with whether it can run now and, for
+/// an item that opens a menu of its own, the rows of that menu. The menu library builds the
+/// menus of the items while it builds the page menu, also while the view is in an update, as
+/// for the menu of the keyboard; so the view gives every state when the menu opens.
+#[derive(Clone, Debug)]
+struct PageMenuRow {
+    item: PageMenuItem,
+    enabled: bool,
+    submenu: Option<Vec<Vec<SubmenuRow>>>,
+}
+
+impl EditorView {
+    /// The rows of the editor page menu now, in the groups of [`Self::page_menu`].
+    fn page_menu_rows(&self) -> Vec<Vec<PageMenuRow>> {
+        let mut rows = Vec::new();
+        for group in self.page_menu() {
+            let mut group_rows = Vec::new();
+            for (item, enabled) in group {
+                let submenu = item.submenu().map(|groups| {
+                    groups
+                        .into_iter()
+                        .map(|group| {
+                            group
+                                .into_iter()
+                                .map(|item| self.submenu_row(item))
+                                .collect()
+                        })
+                        .collect()
+                });
+                group_rows.push(PageMenuRow {
+                    item,
+                    enabled,
+                    submenu,
+                });
+            }
+            rows.push(group_rows);
+        }
+        rows
+    }
+
+    /// The row of `item` of a menu of its own.
+    fn submenu_row(&self, item: PageMenuItem) -> SubmenuRow {
+        let (enabled, checked) = self.page_submenu_item(&item);
+        SubmenuRow {
+            item,
+            enabled,
+            checked,
+        }
+    }
 }
 
 fn populate_page_menu_groups(
     mut menu: PopupMenu,
     view: WeakEntity<EditorView>,
-    groups: Vec<Vec<(PageMenuItem, bool)>>,
+    groups: Vec<Vec<PageMenuRow>>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let host = KeyHost::current(cx);
-    for (group, items) in groups.into_iter().enumerate() {
+    for (group, rows) in groups.into_iter().enumerate() {
         if group > 0 {
             menu = menu.separator();
         }
-        for (item, enabled) in items {
+        for PageMenuRow {
+            item,
+            enabled,
+            submenu,
+        } in rows
+        {
             let view = view.clone();
             let label = item.localized_label(cx);
-            if let Some(items) = item.submenu() {
+            if let Some(rows) = submenu {
                 menu = if enabled {
                     menu.submenu(label, window, cx, move |menu, _, cx| {
-                        populate_page_submenu(menu, &view, &items, cx)
+                        populate_page_submenu(menu, &view, &rows, cx)
                     })
                 } else {
                     menu.item(PopupMenuItem::new(label).disabled(true))
@@ -1898,26 +1964,23 @@ fn populate_page_menu_groups(
     menu.max_h(window.viewport_size().height - px(2.0 * PAGE_MENU_MARGIN))
 }
 
-/// Fills a menu of the editor page menu with the items `groups`, each with its check mark.
+/// Fills a menu of the editor page menu with the rows `groups`, each with its check mark.
 fn populate_page_submenu(
     mut menu: PopupMenu,
     view: &WeakEntity<EditorView>,
-    groups: &[Vec<PageMenuItem>],
+    groups: &[Vec<SubmenuRow>],
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    for (group, items) in groups.iter().enumerate() {
+    for (group, rows) in groups.iter().enumerate() {
         if group > 0 {
             menu = menu.separator();
         }
-        for item in items {
-            let (enabled, checked) = view
-                .read_with(cx, |view, _| view.page_submenu_item(item))
-                .unwrap_or_default();
-            let (view, chosen) = (view.clone(), item.clone());
-            let row = PopupMenuItem::new(item.localized_label(cx))
-                .checked(checked)
-                .disabled(!enabled);
-            menu = menu.item(row.on_click(move |_, window, cx| {
+        for row in rows {
+            let (view, chosen) = (view.clone(), row.item.clone());
+            let entry = PopupMenuItem::new(row.item.localized_label(cx))
+                .checked(row.checked)
+                .disabled(!row.enabled);
+            menu = menu.item(entry.on_click(move |_, window, cx| {
                 view.update(cx, |view, cx| {
                     view.run_page_menu_item(chosen.clone(), window, cx);
                 })

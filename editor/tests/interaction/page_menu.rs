@@ -327,6 +327,26 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     );
 }
 
+/// Shift+F10, Word's key of the menu on Windows, opens the same menu at the caret in a table
+/// cell, whose menus of their own, such as Insert, open with their items.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_keyboards_page_menu_in_a_table_cell_opens_its_insert_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &plain(&["After"]));
+    place_caret(&view, cx, 0);
+    dispatch(&view, cx, EditorCommand::InsertTable { rows: 2, cols: 2 });
+    cx.simulate_input("A1");
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.page_menu_open()));
+    choose_in(&view, cx, "Insert", "Insert row below");
+    assert_eq!(
+        text(&view, cx),
+        "A1\n\n\n\n\n\nAfter",
+        "a row below A1's row"
+    );
+}
+
 /// In a table cell the menu's Table properties opens the dialog of the cell size.
 #[gpui::test]
 fn the_page_menu_in_a_table_cell_opens_table_properties(cx: &mut TestAppContext) {
