@@ -155,6 +155,7 @@ fn text_line(
 ) -> Option<Text> {
     Some(Text {
         text,
+        glyph_indices: None,
         face: font.family.clone(),
         height: FontHeight::Em(units(em)?),
         logical_height: None,

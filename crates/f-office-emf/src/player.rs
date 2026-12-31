@@ -992,17 +992,23 @@ impl Player {
         if text.is_empty() {
             return Some(());
         }
-        let (text, advances) = match text {
-            TextUnits::Wide(text) => (text, advances),
+        let (text, glyph_indices, advances) = match text {
+            TextUnits::Wide(text) => (text, None, advances),
+            TextUnits::GlyphIndices(glyphs) => (String::new(), Some(glyphs), advances),
             TextUnits::Narrow(bytes) => {
                 // 8-bit text reads in the code page of the selected font's character set
                 // (MS-WMF 2.3.3.5); it draws nothing without a selected font.
                 let decoded = self.dc.font.as_ref()?.charset.decode(bytes);
                 let advances = advances.map(|list| decoded.advances(&list));
-                (decoded.text, advances)
+                (decoded.text, None, advances)
             }
         };
-        let text = Drawing::Text(self.placed_text(text, reference, (advances, mode), record)?);
+        let text = Drawing::Text(self.placed_text(
+            (text, glyph_indices),
+            reference,
+            (advances, mode),
+            record,
+        )?);
         match clip {
             TextClip::Whole => self.push(text),
             TextClip::Inside(rectangle) => self.push_in_rectangle(text, rectangle, record)?,
@@ -1017,15 +1023,15 @@ impl Player {
         &self,
         reference: Point,
         direction: (f64, f64),
-        text: &str,
+        count: usize,
         advances: Option<&[f64]>,
     ) -> Point {
         if self.strokes == (Strokes::Direct { pixel_lines: true })
             && self.dc.text_align.align.horizontal == Horizontal::Center
             && let Some(list) = advances
-            && list.len() >= text.chars().count()
+            && list.len() >= count
         {
-            let total: f64 = list.iter().take(text.chars().count()).sum();
+            let total: f64 = list.iter().take(count).sum();
             let correction = total / 2.0 - (total / 2.0).trunc();
             return Point {
                 x: reference.x + direction.0 * correction,
@@ -1042,7 +1048,7 @@ impl Player {
     /// leaves the current position where it is, warn.
     fn placed_text(
         &mut self,
-        text: String,
+        (text, glyph_indices): (String, Option<Vec<u16>>),
         reference: Point,
         (advances, mode): (Option<Vec<f64>>, GraphicsMode),
         record: RecordType,
@@ -1061,7 +1067,10 @@ impl Player {
             reference
         };
         let direction = baseline_direction(font.escapement);
-        let reference = self.centered_reference(reference, direction, &text, advances.as_deref());
+        let count = glyph_indices
+            .as_deref()
+            .map_or_else(|| text.chars().count(), <[u16]>::len);
+        let reference = self.centered_reference(reference, direction, count, advances.as_deref());
         let transform = self.transform();
         let Point { x, y } = transform.apply(reference);
         let ((em, scale), turn) = self.line_scales(direction, mode)?;
@@ -1097,6 +1106,7 @@ impl Player {
         );
         Some(Text {
             text,
+            glyph_indices,
             face: font.face,
             height: if font.height < 0 {
                 FontHeight::Em(height)

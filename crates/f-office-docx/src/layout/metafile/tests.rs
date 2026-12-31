@@ -41,3 +41,12 @@ fn places_a_line_in_thousandths_of_the_em_as_a_pdf_text_array_does() {
         [0, 1443, 2883, 4326]
     );
 }
+
+#[test]
+fn char_byte_span_tracks_utf8_boundaries() {
+    let chars: Vec<(usize, char)> = "a’b".char_indices().collect();
+    assert_eq!(super::char_byte_span(&chars, &(0..1)), Some((0, 1)));
+    assert_eq!(super::char_byte_span(&chars, &(1..2)), Some((1, 4)));
+    assert_eq!(super::char_byte_span(&chars, &(0..3)), Some((0, 5)));
+    assert_eq!(super::char_byte_span(&chars, &(0..0)), None);
+}

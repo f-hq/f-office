@@ -85,8 +85,11 @@ pub struct Clipped {
 /// A line of text that a metafile draws (`EMR_EXTTEXTOUTW`), in display list units.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Text {
-    /// The text.
+    /// The text, empty when [`Self::glyph_indices`] gives raw font glyph IDs.
     pub text: String,
+    /// Raw 16-bit font glyph indices (`ETO_GLYPH_INDEX` on `EMR_EXTTEXTOUTW`), bypassing
+    /// character-to-glyph lookup; `None` for normal character text.
+    pub glyph_indices: Option<Vec<u16>>,
     /// The face name of the font (`lfFaceName`).
     pub face: String,
     /// The size of the font, at the scale of the line before its turn.

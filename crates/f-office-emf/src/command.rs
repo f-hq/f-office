@@ -412,6 +412,8 @@ pub(crate) enum GraphicsMode {
 pub(crate) enum TextUnits<'a> {
     /// Text that the record gives in UTF-16, read already.
     Wide(String),
+    /// Raw 16-bit glyph indices of `EMR_EXTTEXTOUTW` with `ETO_GLYPH_INDEX`.
+    GlyphIndices(Vec<u16>),
     /// 8-bit text in the code page of the selected font's character set (MS-WMF 2.3.3.5),
     /// which the player reads.
     Narrow(&'a [u8]),
@@ -422,6 +424,7 @@ impl TextUnits<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         match self {
             Self::Wide(text) => text.is_empty(),
+            Self::GlyphIndices(glyphs) => glyphs.is_empty(),
             Self::Narrow(bytes) => bytes.is_empty(),
         }
     }

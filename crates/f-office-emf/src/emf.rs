@@ -821,8 +821,15 @@ fn alpha_blend<'a>(record: &Record<'a>) -> Option<Command<'a>> {
     })
 }
 
-/// Reads the UTF-16LE (`wide = true`) or 8-bit (`wide = false`) string of `EMR_EXTTEXTOUTW`/`A`.
-fn text_units<'a>(record: &Record<'a>, count: u32, wide: bool) -> Option<TextUnits<'a>> {
+/// Reads the UTF-16LE (`wide = true`), raw glyph indices (`wide = true` and `ETO_GLYPH_INDEX`),
+/// or 8-bit (`wide = false`) string of `EMR_EXTTEXTOUTW`/`A`. Narrow `EMR_EXTTEXTOUTA` ignores
+/// `ETO_GLYPH_INDEX` and reads byte values as text.
+fn text_units<'a>(
+    record: &Record<'a>,
+    count: u32,
+    wide: bool,
+    options: u32,
+) -> Option<TextUnits<'a>> {
     let offset = record.u32(48)?;
     if wide {
         let string = record.slice(offset, count.checked_mul(2)?)?;
@@ -832,25 +839,27 @@ fn text_units<'a>(record: &Record<'a>, count: u32, wide: bool) -> Option<TextUni
             .iter()
             .map(|pair| u16::from_le_bytes(*pair))
             .collect();
-        Some(TextUnits::Wide(String::from_utf16_lossy(&units16)))
+        if options & codes::ETO_GLYPH_INDEX != 0 {
+            Some(TextUnits::GlyphIndices(units16))
+        } else {
+            Some(TextUnits::Wide(String::from_utf16_lossy(&units16)))
+        }
     } else {
         Some(TextUnits::Narrow(record.slice(offset, count)?))
     }
 }
 
-/// `EMR_EXTTEXTOUTW` (`wide = true`) and `EMR_EXTTEXTOUTA` (`wide = false`). Text in glyph
-/// indices is left out. With `ETO_CLIPPED`, the text shows only inside the record's rectangle,
-/// and with `ETO_OPAQUE` the background color fills the rectangle first. Advances that move a
-/// character down or up, which the player does not draw, warn.
+/// `EMR_EXTTEXTOUTW` (`wide = true`) and `EMR_EXTTEXTOUTA` (`wide = false`). With
+/// `ETO_GLYPH_INDEX`, wide records carry raw 16-bit font glyph indices; narrow records ignore
+/// the flag. With `ETO_CLIPPED`, the text shows only inside the record's rectangle, and with
+/// `ETO_OPAQUE` the background color fills the rectangle first. Advances that move a character
+/// down or up, which the player does not draw, warn.
 fn text<'a>(record: &Record<'a>, warnings: &mut Warnings, wide: bool) -> Option<Command<'a>> {
     let options = record.u32(52)?;
-    if options & codes::ETO_GLYPH_INDEX != 0 {
-        return None;
-    }
     let rectangle = record.rect(56);
     let background = rectangle.and_then(|rectangle| text_background(options, rectangle));
     let count = record.u32(44)?;
-    let text = text_units(record, count, wide)?;
+    let text = text_units(record, count, wide, options)?;
     let advances = advances(record, count, options);
     if moves_down(record, count, options) {
         let (record, option) = (record.record_type, codes::ETO_PDY);

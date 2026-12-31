@@ -202,6 +202,7 @@ fn gives_the_text_of_a_text_record_with_its_font() {
         drawings,
         [Drawing::Text(Text {
             text: "Hi".to_owned(),
+            glyph_indices: None,
             face: "Arial".to_owned(),
             height: FontHeight::Em(units(24)),
             logical_height: Some(12),
@@ -1639,4 +1640,98 @@ fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotat
         (rot[0].0 - 2.88).abs() < 0.01 && (rot[1].1 - 5.76).abs() < 0.01,
         "{rot:?}"
     );
+}
+
+#[test]
+fn exttextoutw_with_eto_glyph_index_keeps_raw_ids_and_advances() {
+    let mut fields = le(&[0, 0, 0, 0, 2, 0, 0, 10, 20, 2, 76, 0x10, 0, 0, -1, -1, 80]);
+    fields.extend([37u16, 182].into_iter().flat_map(u16::to_le_bytes));
+    fields.extend(le(&[24, 10]));
+    let records = [
+        record(82, &font("Arial", -12, 400)),
+        record(37, &le(&[2])),
+        record(22, &le(&[0x18])),
+        record(84, &fields),
+    ];
+    let warned = crate::play(&file(&records), frame()).unwrap();
+    assert!(warned.warnings.is_empty(), "{:?}", warned.warnings);
+    let [Drawing::Text(text)] = warned.value.as_slice() else {
+        panic!("{:?}", warned.value);
+    };
+    assert_eq!(text.text, "");
+    assert_eq!(text.glyph_indices.as_deref(), Some(&[37, 182][..]));
+    assert_eq!(
+        text.spacing,
+        Spacing::Given(vec![pt(48).units(), pt(20).units()])
+    );
+}
+
+#[test]
+fn exttextoutw_glyph_index_updates_cp_and_truncates_ta_center() {
+    let mut first = le(&[0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 76, 0x10, 0, 0, -1, -1, 80]);
+    first.extend(182u16.to_le_bytes());
+    first.extend(0u16.to_le_bytes());
+    first.extend(le(&[9]));
+    let mut second = le(&[0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 76, 0, 0, 0, -1, -1, 80]);
+    second.push(b's');
+    second.extend([0, 0, 0]);
+    second.extend(le(&[16]));
+    let cp_records = [
+        record(82, &font("Arial", -12, 400)),
+        record(37, &le(&[2])),
+        record(22, &le(&[0x19])),
+        record(27, &le(&[10, 20])),
+        record(84, &first),
+        record(83, &second),
+    ];
+    let cp = crate::play(&file(&cp_records), frame()).unwrap().value;
+    let [Drawing::Text(a), Drawing::Text(b)] = cp.as_slice() else {
+        panic!("{cp:?}");
+    };
+    assert_eq!((a.x, b.x), (pt(20).units(), pt(29).units()));
+
+    let mut center = le(&[0, 0, 0, 0, 2, 0, 0, 50, 20, 1, 76, 0x10, 0, 0, -1, -1, 80]);
+    center.extend(182u16.to_le_bytes());
+    center.extend(0u16.to_le_bytes());
+    center.extend(le(&[9]));
+    let center_records = [
+        record(82, &font("Arial", -12, 400)),
+        record(37, &le(&[2])),
+        record(22, &le(&[0x1E])),
+        record(84, &center),
+    ];
+    let played = crate::play_with_span(
+        &file(&center_records),
+        frame(),
+        crate::FrameSpan::WholePixels,
+    )
+    .unwrap()
+    .value;
+    let [Drawing::Text(t)] = played.as_slice() else {
+        panic!("{played:?}");
+    };
+    assert_eq!(t.glyph_indices.as_deref(), Some(&[182][..]));
+    assert!(
+        t.x > pt(60).units(),
+        "expected truncated half-advance shift: {}",
+        t.x
+    );
+}
+
+#[test]
+fn exttextouta_ignores_eto_glyph_index() {
+    let mut fields = le(&[0, 0, 0, 0, 2, 0, 0, 10, 20, 4, 76, 0x10, 0, 0, -1, -1, 0]);
+    fields.extend([37u8, 68, 81, 78]);
+    let records = [
+        record(82, &font("Arial", -12, 400)),
+        record(37, &le(&[2])),
+        record(22, &le(&[0x18])),
+        record(83, &fields),
+    ];
+    let drawn = play(&file(&records), frame()).unwrap();
+    let [Drawing::Text(text)] = drawn.as_slice() else {
+        panic!("expected text");
+    };
+    assert_eq!(text.text, "%DQN");
+    assert_eq!(text.glyph_indices, None);
 }

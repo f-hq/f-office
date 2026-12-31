@@ -566,19 +566,61 @@ impl Layout<'_> {
         (em, per_em): (i64, i64),
     ) -> (i64, i64, Option<Vec<PaintGlyph>>) {
         let chars: Vec<(usize, char)> = text.text.char_indices().collect();
-        let ids: Vec<u32> = chars
-            .iter()
-            .map(|(_, ch)| self.shaper.glyph(face, *ch).map_or(0, |g| g.id))
-            .collect();
-        let own = |id: u32, at: i64| {
-            self.shaper.font_advance(font, id).map_or(0, |advance| {
+        let ids: Vec<u32> = match &text.glyph_indices {
+            Some(gids) => gids.iter().map(|&id| u32::from(id)).collect(),
+            None => chars
+                .iter()
+                .map(|(_, ch)| self.shaper.glyph(face, *ch).map_or(0, |g| g.id))
+                .collect(),
+        };
+        let clusters = self.metafile_clusters(&text.spacing, font, &ids, (em, per_em));
+        let total: i64 = clusters.iter().map(|(_, _, advance)| advance).sum();
+        let start = match text.align.horizontal {
+            Horizontal::Left => text.x,
+            Horizontal::Center => text.x - total / 2,
+            Horizontal::Right => text.x - total,
+        };
+        let mut x = start;
+        let mut placed = Vec::with_capacity(clusters.len());
+        for (id, range, advance) in &clusters {
+            let (text_start, text_end) = if text.glyph_indices.is_some() {
+                (0, 0)
+            } else {
+                let Some(span) = char_byte_span(&chars, range) else {
+                    return (start, total, None);
+                };
+                span
+            };
+            let (x_turned, y_turned) = turned(text.turn, (text.x, text.y), (x, baseline));
+            placed.push(PaintGlyph {
+                id: *id,
+                x: Length::from_units(x_turned),
+                y: Length::from_units(y_turned),
+                text_start,
+                text_end,
+            });
+            x += advance;
+        }
+        (start, total, Some(placed))
+    }
+
+    /// Computes glyph `(id, range, advance)` clusters for a metafile text run.
+    fn metafile_clusters(
+        &mut self,
+        spacing: &Spacing,
+        font: f_office_fonts::FontId,
+        ids: &[u32],
+        (em, per_em): (i64, i64),
+    ) -> Vec<(u32, std::ops::Range<usize>, i64)> {
+        let own = |shaper: &mut crate::text::Shaper<'_>, id: u32, at: i64| {
+            shaper.font_advance(font, id).map_or(0, |advance| {
                 f_office_units::div_round(i64::from(advance) * at, per_em)
             })
         };
-        let clusters: Vec<(u32, std::ops::Range<usize>, i64)> = match &text.spacing {
+        match spacing {
             Spacing::Shaped { step_em } => {
                 let fonts = self.shaper.fonts();
-                let shaped = shaped_clusters(&ids, &fonts.ligatures(font, &ids));
+                let shaped = shaped_clusters(ids, &fonts.ligatures(font, ids));
                 let mut out = Vec::with_capacity(shaped.len());
                 for (k, (id, range)) in shaped.iter().enumerate() {
                     let pair = shaped.get(k + 1).map_or(0, |(next, _)| {
@@ -595,7 +637,10 @@ impl Layout<'_> {
                 .iter()
                 .enumerate()
                 .map(|(index, &id)| {
-                    let advance = list.get(index).copied().unwrap_or_else(|| own(id, em));
+                    let advance = list
+                        .get(index)
+                        .copied()
+                        .unwrap_or_else(|| own(&mut self.shaper, id, em));
                     (id, index..index + 1, advance)
                 })
                 .collect(),
@@ -614,38 +659,9 @@ impl Layout<'_> {
             _ => ids
                 .iter()
                 .enumerate()
-                .map(|(index, &id)| (id, index..index + 1, own(id, em)))
+                .map(|(index, &id)| (id, index..index + 1, own(&mut self.shaper, id, em)))
                 .collect(),
-        };
-        let total: i64 = clusters.iter().map(|(_, _, advance)| advance).sum();
-        let start = match text.align.horizontal {
-            Horizontal::Left => text.x,
-            Horizontal::Center => text.x - total / 2,
-            Horizontal::Right => text.x - total,
-        };
-        let mut x = start;
-        let mut placed = Vec::with_capacity(clusters.len());
-        for (id, range, advance) in &clusters {
-            let first = chars.get(range.start).map(|(index, _)| *index);
-            let last = chars
-                .get(range.end - 1)
-                .map(|(index, ch)| index + ch.len_utf8());
-            let (x_turned, y_turned) = turned(text.turn, (text.x, text.y), (x, baseline));
-            let (Some(Ok(text_start)), Some(Ok(text_end))) =
-                (first.map(u32::try_from), last.map(u32::try_from))
-            else {
-                return (start, total, None);
-            };
-            placed.push(PaintGlyph {
-                id: *id,
-                x: Length::from_units(x_turned),
-                y: Length::from_units(y_turned),
-                text_start,
-                text_end,
-            });
-            x += advance;
         }
-        (start, total, Some(placed))
     }
 
     /// The pixel ascent of the face `face` at the size of a line's font in whole logical units,
@@ -662,6 +678,14 @@ impl Layout<'_> {
             i64::from(pels.max(1)),
         ))
     }
+}
+
+fn char_byte_span(chars: &[(usize, char)], range: &std::ops::Range<usize>) -> Option<(u32, u32)> {
+    let first = chars.get(range.start).map(|(index, _)| *index)?;
+    let last = chars
+        .get(range.end.checked_sub(1)?)
+        .map(|(index, ch)| index + ch.len_utf8())?;
+    Some((u32::try_from(first).ok()?, u32::try_from(last).ok()?))
 }
 
 /// The run properties with which a line of metafile text takes its face from `fonts`: the
