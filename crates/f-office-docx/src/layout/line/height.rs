@@ -745,8 +745,8 @@ impl Layout<'_> {
                 Piece::CheckBox { face, .. }
                 | Piece::Rule { face, .. }
                 | Piece::Strut(face)
-                | Piece::MathStrut(face) => return face_height(face),
-                Piece::Tab(Some(face))
+                | Piece::MathStrut(face)
+                | Piece::Tab(Some(face))
                 | Piece::LabelTab(Some(face))
                 | Piece::PositionTab(Some(face), _)
                 | Piece::LineBreak(Some(face)) => return face_height(face),

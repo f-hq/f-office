@@ -7504,11 +7504,7 @@ fn docgrid_wrap_through_steps_by_centered_first_item_across_modes_and_spacings()
         grid_24,
         12,
     );
-    assert!(
-        m15 < pt(204),
-        "expected < 204 pt, got {}",
-        m15 as f64 / pt(1) as f64
-    );
+    assert!(m15 < pt(204), "expected < 204 pt, got {m15}");
     assert_eq!(m15, m14);
     assert_eq!(m15, m12);
     // Multiple 1.5x (grown = 36 pt) and atLeast 30 pt (6 pt above 24 pt grid) share the same
