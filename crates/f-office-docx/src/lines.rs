@@ -5086,10 +5086,11 @@ impl Breaker<'_> {
         let has_auto =
             |p: &Placed| matches!(p.piece, Piece::Glyph(g) if compressible_auto_space(&g, marks));
         let letter_gaps = LetterGaps::of(self.frame.kinsoku);
-        // The moves that set a guide over its base are no text beside a gap.
+        // The moves that set a guide over its base, and the markers of the items of an
+        // overstrike, are no text beside a gap.
         let text: Vec<&Placed> = placed
             .iter()
-            .filter(|p| !matches!(p.piece, Piece::Shift(_)))
+            .filter(|p| !only_inside_whole_span(&p.piece))
             .collect();
         let cjk_gaps = i64::try_from(
             text.windows(2)
@@ -6856,6 +6857,16 @@ fn visible_rounding(word: &[Piece]) -> i64 {
         _ => 0,
     };
     full_rounding(word.get(..word.len() - trailing).unwrap_or(&[])) + hyphen
+}
+
+/// Whether `piece` stands only inside a whole span, such as a phonetic guide or an overstrike
+/// (`EQ \o`), and is no text beside a gap: a shift back, or the marker of an item of an
+/// overstrike, which comes beside the box's glyphs and has no width.
+pub(crate) const fn only_inside_whole_span(piece: &Piece) -> bool {
+    matches!(
+        piece,
+        Piece::Shift(_) | Piece::ScriptPart(ScriptPart::FirstItem(_) | ScriptPart::NextItem(_))
+    )
 }
 
 pub(crate) const fn advance(piece: &Piece) -> Length {
@@ -11023,7 +11034,17 @@ mod tests {
                 }
                 pieces
             };
-        let whole = |guide: bool, width: i64| {
+        // The line takes its last cell up to the same overrun with the guide as without it.
+        let plain = last_cell_kept(&line(false));
+        assert!(plain.is_some_and(|over| over > 0));
+        assert_eq!(last_cell_kept(&line(true)), plain);
+    }
+
+    /// The largest overrun, in tens of units up to 1,300, by which a justified Japanese line of
+    /// the pieces `line` in a frame 24,000 units wide still keeps them all on one line, as its
+    /// punctuation shrinks.
+    fn last_cell_kept(line: &[Piece]) -> Option<i64> {
+        let whole = |width: i64| {
             let frame = Frame {
                 kinsoku: Some(crate::kinsoku::Kinsoku::of(
                     crate::props::EastAsianScript::Japanese,
@@ -11039,16 +11060,54 @@ mod tests {
                     }),
                 ..frame(width)
             };
-            break_lines(&line(guide), &frame).len() == 1
+            break_lines(line, &frame).len() == 1
         };
-        // The line takes its last cell up to the same overrun with the guide as without it.
-        let last_kept = |guide: bool| {
-            (0..=130)
-                .rev()
-                .find(|over| whole(guide, 24_000 - over * 10))
+        (0..=130).rev().find(|over| whole(24_000 - over * 10))
+    }
+
+    #[test]
+    fn the_markers_of_the_items_of_an_overstrike_take_no_gap_in_the_shrink_of_a_justified_line() {
+        use super::{OverstrikeItem, ScriptPart};
+        use crate::text::PhoneticGuide;
+        let item = OverstrikeItem {
+            width: Length::from_units(1_200),
+            widest: Length::from_units(1_200),
+            lead: Length::ZERO,
+            align: crate::body::OverstrikeAlign::Center,
+            spread: false,
         };
-        assert!(last_kept(false).is_some_and(|over| over > 0));
-        assert_eq!(last_kept(true), last_kept(false));
+        let cell = |ch: char, part: PhoneticGuide| {
+            Piece::Glyph(crate::text::Glyph {
+                phonetic_guide: part,
+                advance: Length::from_units(1_200),
+                ..Glyph::plain(FaceIndex::nth(0), ch)
+            })
+        };
+        // Twenty cells of 1200 with two commas, and an overstrike of two items as the third.
+        let line = |boxed: bool| -> Vec<Piece> {
+            let mut pieces = Vec::new();
+            for (index, ch) in "永永永永永永、永永永永永、永永永永永永永"
+                .chars()
+                .enumerate()
+            {
+                if boxed && index == 2 {
+                    pieces.extend([
+                        cell('永', PhoneticGuide::OverstrikeStart),
+                        Piece::ScriptPart(ScriptPart::FirstItem(item)),
+                        Piece::ScriptPart(ScriptPart::NextItem(item)),
+                        Piece::Shift(Length::from_units(-1_200)),
+                        cell('口', PhoneticGuide::Guide),
+                    ]);
+                } else {
+                    pieces.push(cell(ch, PhoneticGuide::Outside));
+                }
+            }
+            pieces
+        };
+        // The line takes its last cell up to the same overrun with the box as with a plain cell.
+        let plain = last_cell_kept(&line(false));
+        assert!(plain.is_some_and(|over| over > 0));
+        assert_eq!(last_cell_kept(&line(true)), plain);
     }
 
     #[test]

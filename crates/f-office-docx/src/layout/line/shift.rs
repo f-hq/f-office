@@ -1508,12 +1508,17 @@ pub(in crate::layout) enum GapSpreadMode {
 
 /// Whether the adjacent pieces `left` and `right` belong to the same unbreakable inline span
 /// (`w:fitText`, an upright horizontal run, a phonetic guide `w:ruby`, or an `EQ \o` overstrike
-/// box), which takes no justification gap between its internal pieces.
+/// box), which takes no justification gap between its internal pieces: its shifts back and the
+/// markers of the items of an overstrike stand inside it
+/// ([`crate::lines::only_inside_whole_span`]).
 fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
     let prev = line.placed.get(left).map(|p| p.piece);
     let curr = line.placed.get(right).map(|p| p.piece);
-    matches!(prev, Some(Piece::Shift(_)))
-        || matches!(curr, Some(Piece::Shift(_)))
+    prev.as_ref()
+        .is_some_and(crate::lines::only_inside_whole_span)
+        || curr
+            .as_ref()
+            .is_some_and(crate::lines::only_inside_whole_span)
         || matches!(
             (prev, curr),
             (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
@@ -1531,8 +1536,9 @@ fn in_whole_span(line: &Line, index: usize) -> bool {
         Some(Piece::Glyph(glyph)) => {
             glyph.fit_text.is_some() || glyph.phonetic_guide != crate::text::PhoneticGuide::Outside
         }
-        Some(Piece::Shift(_)) => true,
-        _ => false,
+        piece => piece
+            .as_ref()
+            .is_some_and(crate::lines::only_inside_whole_span),
     }
 }
 
@@ -2543,6 +2549,54 @@ mod tests {
                 "ch={ch:?} side={side:?} ea_lang={ea_lang:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_markers_of_the_items_of_an_overstrike_open_no_gap_inside_the_box() {
+        use crate::body::OverstrikeAlign;
+        use crate::lines::{Line, OverstrikeItem, Piece, Placed, ScriptPart};
+        use crate::text::{FaceIndex, FontSide, Glyph, PhoneticGuide};
+
+        let glyph = |ch, part| {
+            let mut glyph = Glyph::plain(FaceIndex::nth(0), ch);
+            glyph.side = FontSide::EastAsian;
+            glyph.phonetic_guide = part;
+            glyph
+        };
+        let item = OverstrikeItem {
+            width: Length::from_units(10),
+            widest: Length::from_units(10),
+            lead: Length::ZERO,
+            align: OverstrikeAlign::Center,
+            spread: false,
+        };
+        let placed = [
+            Piece::Glyph(glyph('\u{4E2D}', PhoneticGuide::Outside)),
+            Piece::Glyph(glyph('\u{25CB}', PhoneticGuide::OverstrikeStart)),
+            Piece::ScriptPart(ScriptPart::FirstItem(item)),
+            Piece::ScriptPart(ScriptPart::NextItem(item)),
+            Piece::Shift(Length::from_units(-10)),
+            Piece::Glyph(glyph('\u{53E3}', PhoneticGuide::Guide)),
+            Piece::Glyph(glyph('\u{4E2D}', PhoneticGuide::Outside)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, piece)| Placed {
+            x: Length::from_units(i64::try_from(i).unwrap_or(0) * 10),
+            advance: Length::from_units(10),
+            piece,
+            leader: None,
+            tab: None,
+        })
+        .collect();
+        let line = Line {
+            placed,
+            ..Line::default()
+        };
+        let gaps: Vec<bool> = (1..7)
+            .map(|at| super::spread_gap(&line, at, false))
+            .collect();
+        assert_eq!(gaps, [true, false, false, false, false, true]);
     }
 
     #[test]
