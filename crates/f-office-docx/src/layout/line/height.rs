@@ -667,7 +667,7 @@ impl Layout<'_> {
                 ),
             )
             .holding_marks_room(em_changed);
-        line_box.wrap_step = self.wrap_step(line, mark.0, rule, ascent + descent);
+        line_box.wrap_step = self.wrap_step(line, mark, rule, ascent + descent);
         line_box
     }
 
@@ -675,8 +675,9 @@ impl Layout<'_> {
     /// polygon (`BlockedLines::LineSteps`).
     ///
     /// When a polygon leaves zero horizontal room, Word sizes the stepping line from the first
-    /// item at the start of the line (its face's single-line height, or an inline object's own
-    /// height), falling back to the paragraph mark on an empty line:
+    /// non-blank item at the start of the line (its face's single-line height, or an inline
+    /// object's own height), falling back to the line break or paragraph mark on a blanks-only
+    /// or empty line:
     /// - Exact spacing always steps by its exact height.
     /// - Off a document line grid, automatic spacing below single scales that single line,
     ///   automatic spacing at or above single steps by that single line, and at-least spacing
@@ -688,7 +689,7 @@ impl Layout<'_> {
     fn wrap_step(
         &self,
         line: &Line,
-        mark: Option<FaceIndex>,
+        mark: (Option<FaceIndex>, bool),
         rule: LineSpacing,
         fallback_single: Length,
     ) -> Length {
@@ -720,16 +721,27 @@ impl Layout<'_> {
         box_height - (grown - single).max(Length::ZERO).div_toward_zero(2)
     }
 
-    /// Single-line height of the first item on `line` (or `mark` when empty) for
-    /// [`Self::wrap_step`].
-    fn first_wrap_item_single(&self, line: &Line, mark: Option<FaceIndex>) -> Option<Length> {
+    /// Single-line height of the first non-blank item on `line` (or the blank-line end face /
+    /// paragraph mark when the line holds only blanks or is empty) for [`Self::wrap_step`].
+    fn first_wrap_item_single(
+        &self,
+        line: &Line,
+        (mark, last): (Option<FaceIndex>, bool),
+    ) -> Option<Length> {
         let face_height = |idx: FaceIndex| {
             self.shaper
                 .faces()
                 .get(idx)
                 .map(|f| f.raised_ascent() + f.raised_descent())
         };
+        let only_blanks = line.placed.iter().all(is_blank);
+        if only_blanks && let Some(face) = blank_line_end_face(line.end, mark, last) {
+            return face_height(face);
+        }
         for placed in &line.placed {
+            if !only_blanks && is_blank(placed) {
+                continue;
+            }
             match placed.piece {
                 Piece::Glyph(glyph) => return face_height(glyph.face),
                 Piece::Object {

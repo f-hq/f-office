@@ -7592,6 +7592,23 @@ fn wrap_through_step_uses_first_item_and_low_multiple_height() {
         15,
     );
     assert!(tall_obj > pt(218) && tall_obj < pt(226));
+    // A leading blank in a smaller font does not override the first non-blank item's step.
+    let leading_blank = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        concat!(
+            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>T</w:t></w:r>"#,
+        ),
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    let no_blank = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>T</w:t></w:r>"#,
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    assert_eq!(leading_blank, no_blank);
 }
 
 #[test]
