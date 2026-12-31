@@ -3247,6 +3247,92 @@ fn fit_text_counts_the_saved_spacing_of_a_balanced_space_twice() {
     assert_eq!(fitted(920), [0, 266, 412, 678, 920]);
 }
 
+/// Fake proportional East Asian face (`units_per_em = 1000`): corner brackets (`「`/`」`) take
+/// `500`, kana/iteration marks (`U+3000..=U+33FF` other than corner brackets) take `800` (so
+/// `takes_half_cell` is true), ideographs and full-width forms take `1000`, and Latin takes `500`.
+struct ProportionalEastAsian;
+impl crate::Fonts for ProportionalEastAsian {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut chosen = crate::layout::testing::Fake.face(family, bold, italic)?;
+        chosen.metrics.east_asian = true;
+        Some(chosen)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(match glyph {
+            0x300C | 0x300D => 500,
+            0x3000..=0x33FF => 800,
+            0x0100.. => 1000,
+            _ => 500,
+        })
+    }
+}
+
+#[test]
+fn fit_text_weights_proportional_kana_as_half_cell_under_balance() {
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    let run_with = |balance: crate::styles::FullWidthSpacing, body: &str| {
+        let (device, quirks) = crate::layout::testing::on_base();
+        let mut shaper = crate::text::ShaperSettings::base();
+        shaper.full_width_spacing = balance;
+        shaper.space_balance = crate::styles::SpaceBalance::HalfEm;
+        let list = crate::layout::testing::pass_on(
+            body,
+            (&styles, None),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&ProportionalEastAsian as &dyn crate::Fonts, shaper),
+        )
+        .list;
+        glyph_xs_by_line(&list)
+            .into_iter()
+            .map(|line| {
+                line.iter()
+                    .map(|x| (x - line[0]) / Length::UNITS_PER_TWIP)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // `漢あ「い漢` at 12 pt (240 twips/em): advances 240, 192, 120, 192, 240 = 984 twips natural.
+    // Target 1584 twips -> deficit 600 twips.
+    // Under balance=Twice, weights are 漢(2), あ(1), 「(2), い(1) = 6 half-cells -> 100 twips/half-cell
+    // (200 twips on 漢/「, 100 twips on あ/い; on_base's 300-dpi dot grid shifts 440/1052 by 1 twip):
+    // Under balance=Once, all 4 gaps take equal weight (150 twips each):
+    //   step(漢)=390, step(あ)=342, step(「)=270, step(い)=342, 漢=240.
+    let expand_body = r#"<w:p><w:r><w:rPr><w:fitText w:val="1584" w:id="1"/></w:rPr><w:t>漢あ「い漢</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#;
+    let balanced = run_with(crate::styles::FullWidthSpacing::Twice, expand_body);
+    assert_eq!(balanced[0], [0, 439, 732, 1051, 1344, 1584]);
+    let unbalanced = run_with(crate::styles::FullWidthSpacing::Once, expand_body);
+    assert_eq!(unbalanced[0], [0, 390, 732, 1002, 1344, 1584]);
+
+    // Compressed span with post-compression residual > 0.50 pt (10 twips):
+    // `漢あ漢あ漢あ漢あ漢` natural = 5*240 + 4*192 = 1968 twips.
+    // Target 1298 twips -> pct = floor(1298*100/1968) = 65%, scaled sum ≈ 1279 twips,
+    // deficit ≈ 19 twips (> 10 twips), step = floor(19 / 8) = 2 twips:
+    // `漢` takes 2 * 2 = +4 twips while proportional `あ` takes 1 * 2 = +2 twips.
+    let compress_body = r#"<w:p><w:r><w:rPr><w:fitText w:val="1298" w:id="2"/></w:rPr><w:t>漢あ漢あ漢あ漢あ漢</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#;
+    let comp = run_with(crate::styles::FullWidthSpacing::Twice, compress_body);
+    let step_kanji = comp[0][1] - comp[0][0];
+    let step_kana = comp[0][2] - comp[0][1];
+    assert!(
+        step_kanji - (240 * 65 / 100) > step_kana - (192 * 65 / 100),
+        "expected kanji residual to exceed kana residual: {comp:?}"
+    );
+}
+
 #[test]
 fn fit_text_rounds_doubled_cell_spacing_per_half_cell_and_respects_residual_floor() {
     let styles = format!(

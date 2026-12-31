@@ -246,7 +246,10 @@ fn fit_span(
         .iter()
         .map(|&idx| {
             let full = match pieces.get(idx) {
-                Some(Piece::Glyph(g)) => is_balanced_space(idx) || shaper.is_full_width_cell(g),
+                Some(Piece::Glyph(g)) => {
+                    is_balanced_space(idx)
+                        || (shaper.is_full_width_cell(g) && !shaper.takes_half_cell(g))
+                }
                 _ => false,
             };
             (idx, full)
@@ -353,7 +356,7 @@ fn restore_original_fit(
         if !glyph.part
             && let Some(sp) = entry.original_spacing
         {
-            let cells = saved_spacing_cells(shaper, glyph, full);
+            let cells = saved_spacing_cells(shaper, full);
             let own_adv = glyph.advance - auto_part;
             let extra = (sp * cells).max(-own_adv);
             let rounded = (extra == sp * cells).then_some((sp, cells));
@@ -421,7 +424,7 @@ fn span_natural_width(
         let spacing = if has_pos_spacing {
             match entry.and_then(|e| e.original_spacing) {
                 Some(sp) => {
-                    let cells = saved_spacing_cells(shaper, g, full);
+                    let cells = saved_spacing_cells(shaper, full);
                     (sp * cells).max(-scaled)
                 }
                 None => Length::ZERO,
@@ -650,11 +653,9 @@ fn apply_fit_spacing(
     }
 }
 
-/// How many times `glyph` takes the `w:spacing` that its run had before the fit.
-fn saved_spacing_cells(shaper: &Shaper<'_>, glyph: &crate::text::Glyph, full_width: bool) -> i64 {
-    let twice = shaper.settings().full_width_spacing == FullWidthSpacing::Twice
-        && full_width
-        && !shaper.takes_half_cell(glyph);
+/// How many times a glyph with double-cell flag `full_width` takes `w:spacing` before the fit.
+fn saved_spacing_cells(shaper: &Shaper<'_>, full_width: bool) -> i64 {
+    let twice = shaper.settings().full_width_spacing == FullWidthSpacing::Twice && full_width;
     if twice { 2 } else { 1 }
 }
 
