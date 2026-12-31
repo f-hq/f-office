@@ -6,16 +6,24 @@
 //! go away keeps its place and grows or shrinks, and a vertical merge stays whole: a new row
 //! inside it continues it, and a merge whose first row goes starts in its first row that stays.
 //! The table's grid (`w:tblGrid`) and the widths of its cells and of the table follow. The
-//! sizes of columns and rows and the borders of cells change in their own modules.
+//! sizes of columns and rows, the borders of cells, the blocks of cells that a selection takes,
+//! the merge of cells, the widths of the whole table and its floating place change in their own
+//! modules.
 
+mod block;
 mod borders;
+mod fit;
+mod merge;
+mod place;
 mod resize;
 
 use std::fmt::Write as _;
 
 use f_office_xml::{NodeKey, escaped};
 
+pub use block::{CellBlock, TablePart};
 pub use borders::CellBorderSides;
+pub use fit::TableFit;
 
 use super::super::elements::{property_elements, property_elements_without};
 use super::super::markup::{check_removable, check_unlocked, index_in_parent, w_child, w_name};
@@ -125,6 +133,17 @@ struct GridCell {
     merge: Merge,
 }
 
+impl Merge {
+    /// The merge as the public **Cell elements** give it.
+    const fn public(self) -> VerticalMerge {
+        match self {
+            Self::None => VerticalMerge::None,
+            Self::Restart => VerticalMerge::Restart,
+            Self::Continue => VerticalMerge::Continue,
+        }
+    }
+}
+
 impl GridCell {
     const fn end(&self) -> usize {
         self.start + self.span
@@ -178,7 +197,7 @@ fn find_cell(grid: &[GridRow], cell: NodeKey) -> Option<(usize, GridCell)> {
 /// A block of cells of a table: the rows from one cell's row to another's, and the columns of
 /// the grid from those of the one cell to those of the other.
 #[derive(Clone, Debug)]
-struct CellBlock {
+struct GridBlock {
     /// The `w:tbl` element.
     table: NodeKey,
     /// The table's grid.
@@ -250,6 +269,7 @@ impl Work<'_> {
             Edit::SetCellProperties { cells, properties } => {
                 return self.set_cell_properties(cells, properties);
             }
+            Edit::MergeCells { first, last } => self.merge_cells(*first, *last)?,
             _ => return Err(Refusal::NoSuchElement),
         };
         Ok(EditRange::caret(EditPosition::new(
@@ -276,6 +296,10 @@ impl Work<'_> {
                 sides,
                 line,
             } => self.set_cell_borders((*first, *last), *sides, line.as_ref()),
+            Edit::DistributeColumns { first, last } => self.distribute_columns(*first, *last),
+            Edit::FitTable { table, fit } => self.fit_table(*table, *fit),
+            Edit::ResizeTable { table, width } => self.resize_table(*table, *width),
+            Edit::MoveTable { table, x, y } => self.move_table(*table, (*x, *y)),
             _ => Err(Refusal::NoSuchElement),
         }
     }
@@ -321,59 +345,68 @@ impl Work<'_> {
     /// The grid of the table `table`: its rows, each with its cells and the columns that it
     /// leaves out.
     fn grid(&self, table: NodeKey) -> Vec<GridRow> {
-        self.wrapped(table, "tr")
-            .into_iter()
-            .map(|(row, _)| {
-                let properties = w_child(&self.part, row, "trPr");
-                let leaves = |local| {
-                    properties
-                        .and_then(|properties| self.child_number(properties, local, "val"))
-                        .and_then(|value| usize::try_from(value).ok())
-                        .unwrap_or(0)
-                };
-                let before = leaves("gridBefore");
-                let mut start = before;
-                let cells = self
-                    .wrapped(row, "tc")
-                    .into_iter()
-                    .map(|(cell, slot)| {
-                        let properties = w_child(&self.part, cell, "tcPr");
-                        let span = properties
-                            .and_then(|properties| self.child_number(properties, "gridSpan", "val"))
-                            .and_then(|value| usize::try_from(value).ok())
-                            .unwrap_or(1)
-                            .max(1);
-                        let merge = match properties
-                            .and_then(|properties| w_child(&self.part, properties, "vMerge"))
-                        {
-                            None => Merge::None,
-                            Some(merge) => {
-                                if self.part.attribute(merge, Some(W), "val") == Some("restart") {
-                                    Merge::Restart
-                                } else {
-                                    Merge::Continue
-                                }
-                            }
-                        };
-                        let grid_cell = GridCell {
-                            node: cell,
-                            slot,
-                            start,
-                            span,
-                            merge,
-                        };
-                        start += span;
-                        grid_cell
-                    })
-                    .collect();
-                GridRow {
-                    node: row,
-                    before,
-                    cells,
-                    after: leaves("gridAfter"),
-                }
-            })
+        (self.wrapped(table, "tr").into_iter())
+            .map(|(row, _)| self.grid_row(row))
             .collect()
+    }
+
+    /// The row `row` of its table's grid: its cells, each with the columns that it spans and
+    /// its part in a vertical merge, and the columns that it leaves out.
+    fn grid_row(&self, row: NodeKey) -> GridRow {
+        let properties = w_child(&self.part, row, "trPr");
+        let leaves = |local| {
+            properties
+                .and_then(|properties| self.child_number(properties, local, "val"))
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(0)
+        };
+        let before = leaves("gridBefore");
+        let mut start = before;
+        let cells = self
+            .wrapped(row, "tc")
+            .into_iter()
+            .map(|(cell, slot)| {
+                let properties = w_child(&self.part, cell, "tcPr");
+                let span = properties
+                    .and_then(|properties| self.child_number(properties, "gridSpan", "val"))
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let merge = self.merge_of(properties);
+                let grid_cell = GridCell {
+                    node: cell,
+                    slot,
+                    start,
+                    span,
+                    merge,
+                };
+                start += span;
+                grid_cell
+            })
+            .collect();
+        GridRow {
+            node: row,
+            before,
+            cells,
+            after: leaves("gridAfter"),
+        }
+    }
+
+    /// How the cell whose properties are `properties` (`w:tcPr`) takes part in a vertical
+    /// merge (`w:vMerge`).
+    fn merge_of(&self, properties: Option<NodeKey>) -> Merge {
+        match properties.and_then(|properties| w_child(&self.part, properties, "vMerge")) {
+            None => Merge::None,
+            Some(merge) if self.part.attribute(merge, Some(W), "val") == Some("restart") => {
+                Merge::Restart
+            }
+            Some(_) => Merge::Continue,
+        }
+    }
+
+    /// How the table cell `cell` (`w:tc`) takes part in a vertical merge.
+    pub(in crate::transaction) fn vertical_merge(&self, cell: NodeKey) -> VerticalMerge {
+        self.merge_of(w_child(&self.part, cell, "tcPr")).public()
     }
 
     /// The widths in twips of the columns of the grid of `table` (`w:gridCol`), with the
@@ -419,11 +452,7 @@ impl Work<'_> {
                         cell: cell.node,
                         start: cell.start,
                         span: cell.span,
-                        merge: match cell.merge {
-                            Merge::None => VerticalMerge::None,
-                            Merge::Restart => VerticalMerge::Restart,
-                            Merge::Continue => VerticalMerge::Continue,
-                        },
+                        merge: cell.merge.public(),
                         properties: grid_free(cell.node, "tcPr", &CELL_GRID),
                     })
                     .collect(),
@@ -664,9 +693,37 @@ impl Work<'_> {
         let markup = self.table_markup(parent, table)?;
         let keys = self.part.replace_children(parent, index..index, &markup)?;
         let new = first_key(&keys)?;
+        if self.tracks() {
+            let rows: Vec<NodeKey> = self.grid(new).iter().map(|row| row.node).collect();
+            self.mark_inserted_rows(&rows)?;
+        }
         self.changes.record(BlockChange::Inserted { node: new });
         self.first_paragraph_within(new)
             .ok_or(Refusal::NoSuchElement)
+    }
+
+    /// Marks each new row of `rows` inserted by the revision author (`w:trPr/w:ins`), and the
+    /// marks of the paragraphs of its cells, as Word marks a table or rows that it inserts while
+    /// it tracks changes: Word shows such cells shaded and the lines marked changed.
+    fn mark_inserted_rows(&mut self, rows: &[NodeKey]) -> Result<(), Refusal> {
+        let author = self.revision_author()?;
+        for row in rows {
+            let id = self
+                .numbers
+                .take_annotation()
+                .ok_or(Refusal::NoFreeNumber)?
+                .to_string();
+            let mut attributes = vec![("id", id.as_str()), ("author", author)];
+            if let Some(date) = self.date {
+                attributes.push(("date", date));
+            }
+            let properties = self.row_properties(*row)?;
+            self.set_child(properties, ROW_PROPERTIES, "ins", &attributes)?;
+            for paragraph in self.paragraphs_within(*row) {
+                self.mark_inserted(paragraph)?;
+            }
+        }
+        Ok(())
     }
 
     /// The markup of the new table `table` among the children of `parent`: a table of the
@@ -794,6 +851,7 @@ impl Work<'_> {
         let at = index_in_parent(&self.part, row.node).ok_or(Refusal::NoSuchElement)?
             + usize::from(below);
         let mut first = None;
+        let mut rows = Vec::with_capacity(count);
         for offset in 0..count {
             let new = self.new_row(row.node, parent, at + offset)?;
             for (cell, merged) in &plan {
@@ -801,6 +859,10 @@ impl Work<'_> {
                 let paragraph = self.new_cell(*cell, place, *merged, None)?;
                 first.get_or_insert(paragraph);
             }
+            rows.push(new);
+        }
+        if self.tracks() {
+            self.mark_inserted_rows(&rows)?;
         }
         self.changes.record(BlockChange::Changed { node: table });
         first.ok_or(Refusal::NoSuchElement)
@@ -1086,7 +1148,7 @@ impl Work<'_> {
 
     /// The block of cells from the cell of `first` to the cell of `last`, of one table, whose
     /// grid it reads once.
-    fn cell_block(&self, first: NodeKey, last: NodeKey) -> Result<CellBlock, Refusal> {
+    fn grid_block(&self, first: NodeKey, last: NodeKey) -> Result<GridBlock, Refusal> {
         let Located {
             table,
             grid,
@@ -1095,7 +1157,7 @@ impl Work<'_> {
         } = self.locate(first)?;
         let other = self.ancestor(last, "tc").ok_or(Refusal::NoSuchElement)?;
         let (other_row, other) = find_cell(&grid, other).ok_or(Refusal::AcrossContainers)?;
-        Ok(CellBlock {
+        Ok(GridBlock {
             table,
             grid,
             first_row: row,
@@ -1108,13 +1170,13 @@ impl Work<'_> {
     /// of `last`, or the table when no cell stays, and gives the paragraph of the first cell
     /// that stays, in the row of `first` when one stays there.
     fn delete_columns(&mut self, first: NodeKey, last: NodeKey) -> Result<NodeKey, Refusal> {
-        let CellBlock {
+        let GridBlock {
             table,
             grid,
             first_row: row_index,
             columns: gone,
             ..
-        } = self.cell_block(first, last)?;
+        } = self.grid_block(first, last)?;
         let stays = |cell: &&GridCell| overlap((cell.start, cell.end()), gone) < cell.span;
         let kept = grid
             .get(row_index)

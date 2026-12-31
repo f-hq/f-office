@@ -12,7 +12,7 @@ use super::super::super::{BlockChange, Refusal};
 use super::super::Work;
 use super::super::format::border_attributes;
 use super::super::order::{CELL, CELL_BORDERS};
-use super::{CellBlock, GridCell, GridRow, overlap};
+use super::{GridBlock, GridCell, GridRow, overlap};
 use crate::BorderLine;
 
 /// The sides of a block of table cells whose borders an edit sets (**Cell border sides**), as
@@ -98,7 +98,7 @@ impl Side {
     }
 }
 
-impl CellBlock {
+impl GridBlock {
     /// Whether the cell `cell` takes part in the block: its columns and the block's overlap.
     fn holds(&self, cell: &GridCell) -> bool {
         overlap((cell.start, cell.end()), self.columns) > 0
@@ -146,7 +146,7 @@ fn beside(grid: &[GridRow], row: usize, cell: &GridCell, side: Side) -> Vec<Node
 /// on the block's edge.
 fn cell_sides(
     grid: &[GridRow],
-    (block, sides): (&CellBlock, CellBorderSides),
+    (block, sides): (&GridBlock, CellBorderSides),
     (row, cell): (usize, &GridCell),
 ) -> Vec<(NodeKey, Side)> {
     let mut found = Vec::new();
@@ -169,7 +169,7 @@ fn cell_sides(
 }
 
 /// The sides of the cells of the table of `block` that the choice `sides` changes, each once.
-fn changed_sides(block: &CellBlock, sides: CellBorderSides) -> Vec<(NodeKey, Side)> {
+fn changed_sides(block: &GridBlock, sides: CellBorderSides) -> Vec<(NodeKey, Side)> {
     let grid = &block.grid;
     let rows = grid
         .iter()
@@ -214,7 +214,7 @@ impl Work<'_> {
         if let Some(line) = line {
             check_line(line)?;
         }
-        let block = self.cell_block(first, last)?;
+        let block = self.grid_block(first, last)?;
         check_unlocked(&self.part, block.table)?;
         for (cell, side) in changed_sides(&block, sides) {
             self.set_cell_border(cell, side, line)?;

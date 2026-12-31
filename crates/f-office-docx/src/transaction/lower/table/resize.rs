@@ -7,12 +7,12 @@ use super::super::super::markup::{check_unlocked, w_child};
 use super::super::super::{BlockChange, Refusal};
 use super::super::Work;
 use super::super::order::{CELL, ROW_PROPERTIES};
-use super::{CellBlock, GridCell, GridRow, Located, overlap, width_sum};
+use super::{GridBlock, GridCell, GridRow, Located, overlap, width_sum};
 use crate::ns::W;
 use crate::params::{MAX_EDIT_TABLE_LENGTH, MIN_EDIT_TABLE_COLUMN_WIDTH};
 
 /// Checks that `width` twips is a width of a column of the grid that an edit sets, and gives it.
-fn check_column(width: i64) -> Result<i64, Refusal> {
+pub(super) fn check_column(width: i64) -> Result<i64, Refusal> {
     if (MIN_EDIT_TABLE_COLUMN_WIDTH..=MAX_EDIT_TABLE_LENGTH).contains(&width) {
         Ok(width)
     } else {
@@ -62,7 +62,7 @@ impl Work<'_> {
         if height.is_none() && width.is_none() {
             return Err(Refusal::InvalidValue);
         }
-        let block = self.cell_block(first, last)?;
+        let block = self.grid_block(first, last)?;
         check_unlocked(&self.part, block.table)?;
         if let Some(height) = height {
             let rows = block
@@ -84,7 +84,7 @@ impl Work<'_> {
 
     /// Gives each cell of the first row of `block` the width `width` twips: the change goes to
     /// its last column of the grid, and the table's width changes by the changes' sum.
-    fn set_block_width(&mut self, block: &CellBlock, width: i64) -> Result<(), Refusal> {
+    fn set_block_width(&mut self, block: &GridBlock, width: i64) -> Result<(), Refusal> {
         let columns = self.grid_columns(block.table);
         let mut widths: Vec<i64> = columns.iter().map(|(_, width)| *width).collect();
         let top = block.grid.get(block.rows.0).ok_or(Refusal::NoSuchElement)?;
@@ -99,18 +99,29 @@ impl Work<'_> {
             change += cell_change;
         }
         self.change_table_width(block.table, change)?;
+        self.write_changed_widths(&block.grid, &columns, &widths)
+    }
+
+    /// Writes the widths `widths` as [`Work::write_widths`] does, and gives each cell of
+    /// `grid` that spans a column whose width changes the width of the columns that it spans.
+    pub(super) fn write_changed_widths(
+        &mut self,
+        grid: &[GridRow],
+        columns: &[(NodeKey, i64)],
+        widths: &[i64],
+    ) -> Result<(), Refusal> {
         let changed = |known: &GridCell| {
             (known.start..known.end()).any(|index| {
                 columns.get(index).map(|(_, width)| *width) != widths.get(index).copied()
             })
         };
-        self.write_widths(&block.grid, &columns, &widths, changed)
+        self.write_widths(grid, columns, widths, changed)
     }
 
     /// Writes the widths `widths` of the grid's columns into those of its `w:gridCol` elements
     /// `columns` whose width changes, and gives each cell of `grid` for which `takes` holds the
     /// width of the columns that it spans.
-    fn write_widths(
+    pub(super) fn write_widths(
         &mut self,
         grid: &[GridRow],
         columns: &[(NodeKey, i64)],
@@ -135,7 +146,7 @@ impl Work<'_> {
     }
 
     /// Sets the width of the cell `cell` to `width` twips (`w:tcW`).
-    fn set_cell_width(&mut self, cell: NodeKey, width: i64) -> Result<(), Refusal> {
+    pub(super) fn set_cell_width(&mut self, cell: NodeKey, width: i64) -> Result<(), Refusal> {
         check_unlocked(&self.part, cell)?;
         let properties = self.cell_properties(cell)?;
         let width = width.to_string();

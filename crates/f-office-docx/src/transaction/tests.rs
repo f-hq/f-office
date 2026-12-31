@@ -22,6 +22,7 @@ mod shared_definitions;
 mod shown;
 mod staged;
 mod stories;
+mod table_controls;
 mod tables;
 mod tracked_format;
 mod tracking;

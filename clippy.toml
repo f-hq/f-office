@@ -1,5 +1,5 @@
 cognitive-complexity-threshold = 8
-doc-valid-idents = ["ClearType", "DrawingML", "HarfRust", "LibreOffice", "OneDrive", "OpenType", "TrueType", "PresentationML", "SmartArt", "SpreadsheetML", "WordprocessingML", ".."]
+doc-valid-idents = ["ClearType", "DrawingML", "HarfRust", "LibreOffice", "AutoFit", "OneDrive", "OpenType", "TrueType", "PresentationML", "SmartArt", "SpreadsheetML", "WordprocessingML", ".."]
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true

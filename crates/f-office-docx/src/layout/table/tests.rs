@@ -42,6 +42,7 @@ mod keeps;
 mod left_line_room;
 mod line_dots;
 mod line_fills;
+mod moved_tables;
 mod nested_fill;
 mod nested_foot;
 mod nested_top;

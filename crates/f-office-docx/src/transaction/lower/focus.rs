@@ -97,9 +97,15 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::ResizeTableRow { cell, .. } => one(*cell),
         Edit::DeleteRows { first, last }
         | Edit::DeleteColumns { first, last }
+        | Edit::MergeCells { first, last }
+        | Edit::DistributeColumns { first, last }
         | Edit::SetCellSize { first, last, .. }
         | Edit::SetCellBorders { first, last, .. } => two(*first, *last),
-        Edit::DeleteTable { table } | Edit::SetGridColumns { table, .. } => one(*table),
+        Edit::DeleteTable { table }
+        | Edit::SetGridColumns { table, .. }
+        | Edit::FitTable { table, .. }
+        | Edit::ResizeTable { table, .. }
+        | Edit::MoveTable { table, .. } => one(*table),
         Edit::SetRowGrid { row, .. } => one(*row),
         // A drawing moves within its part, which its place belongs to.
         Edit::ResizeObject { object, .. }

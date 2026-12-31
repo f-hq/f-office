@@ -344,14 +344,17 @@ impl Work<'_> {
     }
 
     /// Accepts (`accept`) or rejects the tracked changes of `author`, or of everyone, in the story
-    /// that the element `body` holds: those of each paragraph on their own, the last paragraph
-    /// first, so that each place of the text stays at its text, and then those of its tables.
+    /// that the element `body` holds: those of its tables first, so that a paragraph whose
+    /// inserted mark a rejected table followed joins the paragraph after the table, then those
+    /// of each paragraph on their own, the last paragraph first, so that each place of the text
+    /// stays at its text.
     fn review_story(
         &mut self,
         body: NodeKey,
         author: Option<&str>,
         accept: bool,
     ) -> Result<(), Refusal> {
+        self.review_tables(body, author, accept)?;
         let paragraphs: Vec<NodeKey> = self
             .paragraphs_within(body)
             .into_iter()
@@ -370,7 +373,7 @@ impl Work<'_> {
                 self.review_met((vec![paragraph], found, vec![paragraph]), accept)?;
             }
         }
-        self.review_tables(body, author, accept)
+        Ok(())
     }
 
     /// The revision elements within `node` that a review of `author`, or of every author, takes.

@@ -8,7 +8,10 @@ use f_office_xml::{ChildKeys, NodeKey, XmlPart};
 
 use super::lower::joins_next_in;
 use super::markup::{body_of, mark_deleted, w_child};
-use super::{Block, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument};
+use super::{
+    Block, CellBlock, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument,
+    TablePart, VerticalMerge,
+};
 use crate::ns::W;
 use crate::revisions::MarkupMode;
 use crate::text_source::{Affinity, is_other_story};
@@ -331,6 +334,38 @@ impl SourceDocument {
                 .position(|child| child == node)
         };
         Some((index(table, row, "tr")?, index(row, cell, "tc")?))
+    }
+
+    /// How the table cell `cell` (`w:tc`) takes part in a vertical merge (`w:vMerge` of its
+    /// properties): it starts one, goes on with the one of the cell above, or is in none. None
+    /// when `cell` is no table cell.
+    #[must_use]
+    pub fn vertical_merge(&self, cell: NodeKey) -> Option<VerticalMerge> {
+        (self.part_of(cell).is(cell, W, "tc")).then(|| self.reading_work(cell).vertical_merge(cell))
+    }
+
+    /// The block of the cells of one table from the cell that holds `first` to the cell that
+    /// holds `last` that `part` takes (**Cell block**): for [`TablePart::Cells`] the cells
+    /// between the two, grown until every cell that they touch lies among them whole, across
+    /// the columns of the grid that it spans and down the rows of its vertical merge; for
+    /// [`TablePart::Rows`] the whole rows of the two, for [`TablePart::Columns`] their whole
+    /// columns, and for [`TablePart::Table`] the whole table. When one of them lies in a table
+    /// within a cell of the other's table, the cell of that table that holds it counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::NoSuchElement`] when `first` or `last` lies in no table cell, and
+    /// [`Refusal::AcrossContainers`] when no table holds both, as when they lie in two stories.
+    pub fn cell_block(
+        &self,
+        first: NodeKey,
+        last: NodeKey,
+        part: TablePart,
+    ) -> Result<CellBlock, Refusal> {
+        if first.part() != last.part() {
+            return Err(Refusal::AcrossContainers);
+        }
+        self.reading_work(first).cell_block(first, last, part)
     }
 
     /// Whether the paragraph `paragraph` stands in its story itself and holds text, tabs and

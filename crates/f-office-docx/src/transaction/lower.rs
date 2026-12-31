@@ -172,6 +172,8 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::MoveObject { .. }
             | Edit::DeleteObject { .. }
             | Edit::Paste { .. }
+            | Edit::InsertTable { .. }
+            | Edit::InsertRows { .. }
     )
 }
 
@@ -639,11 +641,16 @@ impl<'d> Work<'d> {
             | Edit::DeleteRows { .. }
             | Edit::DeleteColumns { .. }
             | Edit::DeleteTable { .. }
-            | Edit::SetCellProperties { .. } => self.table(edit).map(Some),
+            | Edit::SetCellProperties { .. }
+            | Edit::MergeCells { .. } => self.table(edit).map(Some),
             Edit::ResizeTableColumn { .. }
             | Edit::ResizeTableRow { .. }
             | Edit::SetCellSize { .. }
-            | Edit::SetCellBorders { .. } => self.table_look(edit).map(|()| None),
+            | Edit::SetCellBorders { .. }
+            | Edit::DistributeColumns { .. }
+            | Edit::FitTable { .. }
+            | Edit::ResizeTable { .. }
+            | Edit::MoveTable { .. } => self.table_look(edit).map(|()| None),
             Edit::InsertBreak { .. }
             | Edit::SetHyperlink { .. }
             | Edit::RemoveHyperlink { .. }
@@ -684,6 +691,25 @@ impl<'d> Work<'d> {
             | Edit::RemoveFloating { .. }
             | Edit::SetPictureFiles { .. }
             | Edit::SetObjectPart { .. } => self.shared_object(edit).map(|()| None),
+            Edit::SetTrackRevisions { .. }
+            | Edit::AcceptRevisions { .. }
+            | Edit::RejectRevisions { .. }
+            | Edit::ReviewAll { .. }
+            | Edit::SetRevisions { .. } => self.revise(edit),
+            Edit::CommentOnRevision { .. }
+            | Edit::AddComment { .. }
+            | Edit::ReplyToComment { .. }
+            | Edit::ResolveComment { .. }
+            | Edit::MoveComment { .. }
+            | Edit::DeleteComment { .. } => self.comment(edit).map(|()| None),
+        }
+    }
+
+    /// Makes one edit of the tracked changes: tracking on or off, a review of a range or of the
+    /// whole document, and the tracked changes that hold a range. Gives the range over the same
+    /// text after the review of a range, and no selection after the others.
+    fn revise(&mut self, edit: &Edit) -> Result<Option<EditRange>, Refusal> {
+        match edit {
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
             Edit::AcceptRevisions { range, scope } | Edit::RejectRevisions { range, scope } => {
                 let accept = matches!(edit, Edit::AcceptRevisions { .. });
@@ -693,12 +719,6 @@ impl<'d> Work<'d> {
             Edit::ReviewAll { author, accept } => {
                 self.review_all(author.as_deref(), *accept).map(|()| None)
             }
-            Edit::CommentOnRevision { .. }
-            | Edit::AddComment { .. }
-            | Edit::ReplyToComment { .. }
-            | Edit::ResolveComment { .. }
-            | Edit::MoveComment { .. }
-            | Edit::DeleteComment { .. } => self.comment(edit).map(|()| None),
             Edit::SetRevisions {
                 range,
                 inserted,
@@ -708,6 +728,7 @@ impl<'d> Work<'d> {
                 self.set_revisions(range, inserted.as_ref(), deleted.as_ref())
                     .map(|()| None)
             }
+            _ => Err(Refusal::NoSuchElement),
         }
     }
 

@@ -175,8 +175,9 @@ impl Work<'_> {
             .is_some_and(|ins| self.part.attribute(ins, Some(W), "author") == Some(author))
     }
 
-    /// Marks the mark of `paragraph`, which a paste made, inserted by the revision author, in
-    /// place of the tracked changes that it has.
+    /// Marks the mark of `paragraph`, which a paste or a new table made, inserted by the
+    /// revision author (`w:pPr/w:rPr/w:ins`), in place of the tracked changes that it has, as
+    /// Word marks the marks of the paragraphs of a table that it inserts while it tracks changes.
     pub(in crate::transaction::lower) fn mark_inserted(
         &mut self,
         paragraph: NodeKey,

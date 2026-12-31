@@ -58,7 +58,9 @@ pub use lower::people::{PersonEntry, WordAccount};
 pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
 pub use lower::shared_definitions::DefinitionKey;
-pub use lower::table::{CellAlignment, CellBorderSides, CellProperty, NewTable};
+pub use lower::table::{
+    CellAlignment, CellBlock, CellBorderSides, CellProperty, NewTable, TableFit, TablePart,
+};
 pub use object_files::PictureFile;
 pub use object_markup::{ObjectMarkup, ObjectPart};
 pub use objects::{
@@ -412,6 +414,75 @@ pub enum Edit {
         sides: CellBorderSides,
         /// The line of those sides.
         line: Option<BorderLine>,
+    },
+    /// Merges the block of cells from the cell `first` to the cell `last`, grown until every
+    /// cell that it touches lies in it whole ([`TablePart::Cells`]), into one cell, as Word's
+    /// Merge Cells does. The first cell of the block's first row spans the block's columns of
+    /// the grid and takes, after its own content, the content of each other cell of the block
+    /// that holds more than one empty paragraph, in the order of the text, so that their texts
+    /// stand on lines of their own; its empty paragraph goes when another cell's content takes
+    /// its place. With more rows, it starts a vertical merge (`w:vMerge`) that the block's first
+    /// cell of each other row continues, with the same span and one empty paragraph. The
+    /// block's other cells go, and each merged cell takes the width of the block's columns
+    /// (`w:tcW` in twips). A block of one cell, a block with a cell within a content control,
+    /// and one whose row leaves out a column of the block (`w:gridBefore` or `w:gridAfter`), are
+    /// refused. The caret goes to the start of the merged cell.
+    MergeCells {
+        /// A cell of a corner of the block, or an element within it.
+        first: NodeKey,
+        /// The cell of the opposite corner, or an element within it.
+        last: NodeKey,
+    },
+    /// Gives each column of the grid of the block of cells from the cell `first` to the cell
+    /// `last`, grown until every cell that it touches lies in it whole, one width, as Word's
+    /// Distribute Columns does: the block's columns share their width equally, the twips that
+    /// the share leaves going one each to its first columns, so that the table keeps its width.
+    /// Each cell over a changed column takes the width of its columns (`w:tcW` in twips). A
+    /// share narrower than the least width of a column is refused. The selection stays.
+    DistributeColumns {
+        /// A cell of a corner of the block, or an element within it.
+        first: NodeKey,
+        /// The cell of the opposite corner, or an element within it.
+        last: NodeKey,
+    },
+    /// Sets the widths of the table that holds `table` as Word's AutoFit choice `fit` sets them
+    /// (**Table fit**). The selection stays.
+    FitTable {
+        /// The table, or an element within it.
+        table: NodeKey,
+        /// The choice.
+        fit: TableFit,
+    },
+    /// Makes the table that holds `table` `width` twips wide, as a drag of Word's resize handle
+    /// does across: each column of its grid keeps its share of the width, the twips that the
+    /// rounding leaves going to the columns with the largest remainders, each cell takes the
+    /// width of its columns (`w:tcW` in twips), and the table's width (`w:tblW`) becomes `width`
+    /// twips when it is in twips or a percentage. A width that leaves a column narrower than its
+    /// least width or wider than its most width, and a grid without widths, are refused. The
+    /// heights of the rows change with [`Edit::ResizeTableRow`]. The selection stays.
+    ResizeTable {
+        /// The table, or an element within it.
+        table: NodeKey,
+        /// Its new width, in twips.
+        width: u32,
+    },
+    /// Moves the table that holds `table` by `x` twips to the right and `y` twips down, as a
+    /// drag of Word's move handle does (`w:tblpPr`, ECMA-376 Part 1, 17.4.57). A table on its
+    /// line becomes a floating table: its place across is measured from its column and its
+    /// place down from the paragraph after it (`w:horzAnchor` and `w:vertAnchor` of `text`),
+    /// `x` twips right of where it stands and `y` twips below its top, and text keeps an eighth
+    /// of an inch from its left and right sides and none from its top and bottom, as Word's
+    /// Table Positioning dialog gives. A floating table's offsets (`w:tblpX` and `w:tblpY`)
+    /// grow by the move. A floating table placed by an alignment (`w:tblpXSpec` or
+    /// `w:tblpYSpec`) is refused, and so is an offset beyond the most length. The selection
+    /// stays.
+    MoveTable {
+        /// The table, or an element within it.
+        table: NodeKey,
+        /// The move to the right, in twips; a negative move goes to the left.
+        x: i32,
+        /// The move down, in twips; a negative move goes up.
+        y: i32,
     },
     /// Inserts a break of the kind `kind` at `at`: a line break in the run of the place, and
     /// a page or a column break in a run of its own with the properties of the run of the

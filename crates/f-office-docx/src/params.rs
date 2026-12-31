@@ -5992,6 +5992,16 @@ pub const MIN_EDIT_TABLE_COLUMN_WIDTH: i64 = 144;
 /// - status: limit
 pub const MAX_EDIT_TABLE_LENGTH: i64 = 31_680;
 
+/// The space that text keeps on the left and on the right of a table to which an edit gives
+/// a floating place (`w:leftFromText` and `w:rightFromText` of `w:tblpPr`): an eighth of an
+/// inch, the value that Word's Table Positioning dialog shows, rounded to 0.13", for a table
+/// without a floating place. Above and below such a table, text keeps no space, as the dialog
+/// shows 0".
+///
+/// - unit: twips
+/// - status: derived
+pub const FLOATING_TABLE_SIDE_DISTANCE: i64 = 180;
+
 // The comparison of a redline. Each value is a choice of F-Office's comparison, not a measure
 // of Word.
 
