@@ -848,11 +848,125 @@ fn iso_projection_rejects_unprojectable_items() {
     assert!(proj.project_items(&fonts, &[grad]).is_none());
 }
 
+/// A circle bevel of 6 pt.
+fn circle_bevel() -> ShapeBevel {
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{}"><a:sp3d><a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d></a:spPr>"#,
+        crate::ns::A
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    ShapeBevel::read(&doc, doc.root().unwrap(), &mut Warnings::new()).unwrap()
+}
+
+/// The beveled picture of a rectangle `width` by `height` pixels of 1/200 inch at 36 pt from the
+/// page's edges, with its pixels.
+fn beveled(width: i64, height: i64) -> (ImageItem, f_office_effects::Rgba) {
+    let side = |pixels: i64| Length::from_units(pixels * Length::UNITS_PER_INCH / 200);
+    let rect = Item::Rect(Rect {
+        x: hundredths(3_600),
+        y: hundredths(3_600),
+        width: side(width),
+        height: side(height),
+        color: Rgb::from_hex("4472C4").unwrap(),
+    });
+    let Some(Item::Image(image)) = bevel_item_for(&rect, circle_bevel()) else {
+        panic!("no picture");
+    };
+    let bytes = image.image.load_bytes().unwrap();
+    let drawn = f_office_effects::draw(&bytes, u64::MAX).unwrap();
+    (image, drawn)
+}
+
+/// The alpha at the middle of the left, the top, the right and the bottom edge of `picture`.
+fn edge_alphas(picture: &f_office_effects::Rgba) -> [u8; 4] {
+    let (width, height) = (picture.width, picture.height);
+    let alpha = |x: u32, y: u32| {
+        let at = usize::try_from(y * width + x).unwrap();
+        picture.pixels[at * 4 + 3]
+    };
+    [
+        alpha(0, height / 2),
+        alpha(width / 2, 0),
+        alpha(width - 1, height / 2),
+        alpha(width / 2, height - 1),
+    ]
+}
+
+#[test]
+fn covers_the_edges_of_a_beveled_shape_by_its_two_sides() {
+    for (sides, pixels, alphas) in [
+        ((48, 139), (50, 141), [96; 4]),
+        ((139, 48), (141, 50), [96; 4]),
+        ((47, 139), (48, 140), [96; 4]),
+        ((139, 47), (140, 48), [96; 4]),
+        ((47, 138), (48, 139), [0, 0, 255, 255]),
+        ((14, 14), (15, 15), [0, 0, 255, 255]),
+    ] {
+        let (_, drawn) = beveled(sides.0, sides.1);
+        assert_eq!((drawn.width, drawn.height), pixels, "{sides:?}");
+        assert_eq!(edge_alphas(&drawn), alphas, "{sides:?}");
+    }
+}
+
+#[test]
+fn draws_a_bevel_past_its_shape_out_to_the_dots() {
+    // The first edges lie 0.225 pt before 36 pt, on the dot at 35.76 pt. The last ones lie as far
+    // past the shape, on the dot after it, less half a pixel of 200 or of 600 to the inch.
+    for (sides, right, bottom) in [
+        ((48, 139), 5_334, 8_610),
+        ((47, 139), 5_310, 8_622),
+        ((47, 138), 5_310, 8_586),
+    ] {
+        let (image, _) = beveled(sides.0, sides.1);
+        assert_eq!(
+            [
+                image.x,
+                image.y,
+                image.x + image.width,
+                image.y + image.height
+            ],
+            [
+                hundredths(3_576),
+                hundredths(3_576),
+                hundredths(right),
+                hundredths(bottom)
+            ],
+            "{sides:?}"
+        );
+    }
+}
+
+#[test]
+fn joins_only_beveled_rectangles_of_one_color() {
+    let rect = |x: i64, color: &str| {
+        Item::Rect(Rect {
+            x: hundredths(x),
+            y: hundredths(3_600),
+            width: hundredths(1_800),
+            height: hundredths(3_600),
+            color: Rgb::from_hex(color).unwrap(),
+        })
+    };
+    let (first, second) = (rect(3_600, "4472C4"), rect(7_200, "4472C4"));
+    let Some(Item::Image(joined)) = beveled_rects(&[&first, &second], circle_bevel()) else {
+        panic!("no picture");
+    };
+    let bytes = joined.image.load_bytes().unwrap();
+    let drawn = f_office_effects::draw(&bytes, u64::MAX).unwrap();
+    // 54 pt across and 36 pt down, and two pixels more, with a gap in the middle.
+    assert_eq!((drawn.width, drawn.height), (152, 102));
+    assert_eq!(edge_alphas(&drawn), [96, 0, 96, 0]);
+    let other = rect(7_200, "ED7D31");
+    assert!(beveled_rects(&[&first, &other], circle_bevel()).is_none());
+    assert!(beveled_rects(&[], circle_bevel()).is_none());
+}
+
 #[test]
 fn soft_masked_group_is_refused_by_iso_projection_and_bevel() {
     use f_office_paint::{Group, MaskKind, SoftMask};
-    use f_office_warnings::Warnings;
-    use f_office_xml::{Document, Limits};
 
     let (proj, frame) = sample_iso_projection();
     let fonts = crate::layout::testing::Fake;
@@ -890,13 +1004,7 @@ fn soft_masked_group_is_refused_by_iso_projection_and_bevel() {
             .is_none()
     );
 
-    let xml = format!(
-        r#"<a:spPr xmlns:a="{}"><a:sp3d><a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d></a:spPr>"#,
-        crate::ns::A
-    );
-    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
-    let mut warnings = Warnings::new();
-    let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    let bevel = circle_bevel();
     assert!(bevel_item_for(&unmasked, bevel).is_some());
     assert!(bevel_item_for(&masked, bevel).is_none());
 }

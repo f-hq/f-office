@@ -1718,6 +1718,43 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
 }
 
 #[test]
+fn lights_the_border_of_a_bevel_from_the_side_of_the_shape() {
+    // The shape ends 5/8 of a pixel inside the picture, so that the middle of each border pixel
+    // lies outside it.
+    let at = |eighths: i64| PixelLength::ratio(eighths, 8).unwrap();
+    let place = |x: i64, y: i64| Place { x: at(x), y: at(y) };
+    let (first, last) = (5, 60 * 8 - 5);
+    let pic = Picture {
+        width: 60,
+        height: 60,
+        scene: Scene::Bevel(Bevel::new(
+            Outline {
+                segments: vec![
+                    Segment::MoveTo(place(first, first)),
+                    Segment::LineTo(place(last, first)),
+                    Segment::LineTo(place(last, last)),
+                    Segment::LineTo(place(first, last)),
+                    Segment::Close,
+                ],
+                rule: FillRule::NonZero,
+                stroke: PixelLength::ZERO,
+            },
+            BevelFill::Solid([0x44, 0x72, 0xC4, 0xFF]),
+            (at(80), at(80)),
+            BevelPreset::Circle,
+            LightRig::ThreePt,
+            Angle::from_sixty_thousandths(0),
+        )),
+    };
+    let drawn = draw(&pic.encode(), u64::MAX).unwrap();
+    let pixel = |x: usize, y: usize| <[u8; 4]>::try_from(&drawn.pixels[(y * 60 + x) * 4..][..4]);
+    let (left, right) = (pixel(0, 30).unwrap(), pixel(59, 30).unwrap());
+    assert_eq!((left[3], right[3]), (96, 96));
+    // The light comes from the upper left: the left side is lit and the right one dark.
+    assert!(left[0] > 2 * right[0], "{left:?} {right:?}");
+}
+
+#[test]
 fn iso3d_round_trips_and_draws_solid_top_and_walls() {
     let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
     let outline = Outline {

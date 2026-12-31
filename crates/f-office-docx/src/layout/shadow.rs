@@ -28,8 +28,10 @@ use f_office_units::scale::DRAWING_WHOLE;
 use f_office_units::{Edges, Length, div_round, div_round_i128};
 
 use crate::params::{
-    CHART_SHADOW_CLIP_ROOM, CHART_SHADOW_TRIM, GRADIENT_MAX_SIDE, SHADOW_BLUR_PIXELS,
-    SHADOW_BLUR_SPREAD, SHADOW_BOX_ROOM, SHADOW_BOX_STEP, SHADOW_PIXELS_PER_INCH,
+    BEVEL_EDGE_ROOM, BEVEL_FINE_PIXELS_PER_INCH, BEVEL_FULL_SIDE, BEVEL_ROOM_PARTS,
+    BEVEL_SOFT_SIDE, CHART_SHADOW_CLIP_ROOM, CHART_SHADOW_TRIM, GRADIENT_MAX_SIDE,
+    SHADOW_BLUR_PIXELS, SHADOW_BLUR_SPREAD, SHADOW_BOX_ROOM, SHADOW_BOX_STEP,
+    SHADOW_PIXELS_PER_INCH,
 };
 
 /// One filled outline of a shape: its commands and its rule.
@@ -587,16 +589,139 @@ fn map_light_rig(rig: DrawingMlLightRig) -> EffectLightRig {
     }
 }
 
-/// Renders a 2-D beveled shape (`Scene::Bevel`) at [`SHADOW_PIXELS_PER_INCH`] over the tight
-/// bounding box of `commands`.
+/// How the picture of a beveled shape covers the pixels at the shape's edges, which the sides of
+/// the shape decide ([`BevelEdges::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BevelEdges {
+    /// Two pixels more than the shape, which ends [`BEVEL_EDGE_ROOM`] inside the picture on every
+    /// side.
+    Full,
+    /// The same room in a picture of one pixel more.
+    Soft,
+    /// One pixel more, which stays empty at the left and at the top: no pixel is covered in part.
+    Hard,
+}
+
+impl BevelEdges {
+    /// The edges of a shape whose sides are `width` and `height` whole pixels long: full from
+    /// [`BEVEL_FULL_SIDE`] pixels on both sides, soft for a narrower shape of [`BEVEL_SOFT_SIDE`]
+    /// pixels or more along its longer side, and hard for a smaller one.
+    fn of((width, height): (u32, u32)) -> Self {
+        if width.min(height) >= BEVEL_FULL_SIDE {
+            Self::Full
+        } else if width.max(height) >= BEVEL_SOFT_SIDE {
+            Self::Soft
+        } else {
+            Self::Hard
+        }
+    }
+
+    /// The pixels that a side of the picture has more than the shape.
+    const fn more(self) -> u32 {
+        match self {
+            Self::Full => 2,
+            Self::Soft | Self::Hard => 1,
+        }
+    }
+
+    /// The pixels per inch at which the shape is drawn first.
+    const fn pixels_per_inch(self) -> i64 {
+        match self {
+            Self::Full => SHADOW_PIXELS_PER_INCH,
+            Self::Soft | Self::Hard => BEVEL_FINE_PIXELS_PER_INCH,
+        }
+    }
+
+    /// The parts of a pixel ([`BEVEL_ROOM_PARTS`]) between the picture's first edge and the shape,
+    /// and between the shape and the picture's last edge.
+    const fn rooms(self) -> (i64, i64) {
+        match self {
+            Self::Full | Self::Soft => (BEVEL_EDGE_ROOM, BEVEL_EDGE_ROOM),
+            Self::Hard => (BEVEL_ROOM_PARTS, 0),
+        }
+    }
+}
+
+/// Where the picture of a beveled shape lies and how its pixels cover the shape.
+struct BevelPicture {
+    /// The box of the page over which the picture is drawn.
+    drawn: Edges<Length>,
+    /// The box that the picture's pixels cover at the scale at which they hold the shape.
+    frame: Edges<Length>,
+    /// The pixels across and down.
+    pixels: (u32, u32),
+}
+
+impl BevelPicture {
+    /// The picture of a shape with the box `shape`. It is drawn [`BEVEL_EDGE_ROOM`] past the
+    /// shape on every side, out to the next [`SHADOW_BOX_STEP`], but for [`CHART_SHADOW_TRIM`] of a
+    /// pixel at the right and at the bottom, as every effect picture after a document's first.
+    fn of(shape: Edges<Length>) -> Option<Self> {
+        let (across, down) = gradient_picture_size(shape)?;
+        let edges = BevelEdges::of((across, down));
+        let (left, right, width) = Self::side((shape.left, shape.right), across, edges)?;
+        let (top, bottom, height) = Self::side((shape.top, shape.bottom), down, edges)?;
+        let step = SHADOW_BOX_STEP.units();
+        let room = div_round(
+            BEVEL_EDGE_ROOM * Length::UNITS_PER_INCH,
+            BEVEL_ROOM_PARTS * SHADOW_PIXELS_PER_INCH,
+        );
+        let before =
+            |edge: Length| Length::from_units((edge.units() - room).div_euclid(step) * step);
+        let (part, whole) = CHART_SHADOW_TRIM;
+        let trim = div_round(
+            part * Length::UNITS_PER_INCH,
+            whole * edges.pixels_per_inch(),
+        );
+        let after = |edge: Length| {
+            Length::from_units(-(-edge.units() - room).div_euclid(step) * step - trim)
+        };
+        Some(Self {
+            drawn: Edges {
+                left: before(shape.left),
+                top: before(shape.top),
+                right: after(shape.right),
+                bottom: after(shape.bottom),
+            },
+            frame: Edges {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            pixels: (width, height),
+        })
+    }
+
+    /// The box and the pixels of one side of a picture, for the shape's edges `from` and `to` and
+    /// the `pixels` that lie between them.
+    fn side(
+        (from, to): (Length, Length),
+        pixels: u32,
+        edges: BevelEdges,
+    ) -> Option<(Length, Length, u32)> {
+        let count = pixels.checked_add(edges.more())?;
+        let (before, after) = edges.rooms();
+        let held = i64::from(count) * BEVEL_ROOM_PARTS - before - after;
+        let part = |parts: i64| Some((to - from).checked_mul(parts)?.div_round(held));
+        Some((from - part(before)?, to + part(after)?, count))
+    }
+}
+
+/// Renders a 2-D beveled shape (`Scene::Bevel`) at [`SHADOW_PIXELS_PER_INCH`] over the bounding
+/// box of `commands` and the room around it ([`BevelPicture`]).
 pub(super) fn bevel_item(
     bevel: ShapeBevel,
     fill: BevelSourceFill<'_>,
     commands: &[PathCommand],
     fill_rule: FillRule,
 ) -> Option<Item> {
-    let frame = bounds(&[(commands.to_vec(), fill_rule)])?;
-    let (width, height) = gradient_picture_size(frame)?;
+    let shape = bounds(&[(commands.to_vec(), fill_rule)])?;
+    let BevelPicture {
+        drawn,
+        frame,
+        pixels: (width, height),
+    } = BevelPicture::of(shape)?;
     let place = frame_placer(frame, (width, height));
     let outline = Outline {
         segments: segments(commands, &place)?,
@@ -644,10 +769,10 @@ pub(super) fn bevel_item(
         )),
     };
     Some(Item::Image(ImageItem {
-        x: frame.left,
-        y: frame.top,
-        width: frame.width(),
-        height: frame.height(),
+        x: drawn.left,
+        y: drawn.top,
+        width: drawn.width(),
+        height: drawn.height(),
         clip: None,
         turn: None,
         image: Image {
@@ -658,6 +783,25 @@ pub(super) fn bevel_item(
             inks: InkConversion::EmbeddedProfile,
         },
     }))
+}
+
+/// The one picture of the beveled bars `items` when each is a rectangle in the same color, or
+/// `None`.
+pub(super) fn beveled_rects(items: &[&Item], bevel: ShapeBevel) -> Option<Item> {
+    let mut color = None;
+    let mut commands = Vec::new();
+    for item in items {
+        let Item::Rect(rect) = item else {
+            return None;
+        };
+        if *color.get_or_insert(rect.color) != rect.color {
+            return None;
+        }
+        commands.extend(rect_outline(rect)?);
+    }
+    let color = color?;
+    let fill = BevelSourceFill::Solid([color.r, color.g, color.b, u8::MAX]);
+    bevel_item(bevel, fill, &commands, FillRule::NonZero)
 }
 
 /// Maps a DrawingML camera preset to its effect-picture counterpart.
@@ -953,6 +1097,12 @@ pub(super) fn iso3d_item(
     }))
 }
 
+/// The closed outline of `rect`, or `None` when it has no area.
+fn rect_outline(rect: &f_office_paint::Rect) -> Option<Vec<PathCommand>> {
+    (rect.width > Length::ZERO && rect.height > Length::ZERO)
+        .then(|| super::pattern_fills::rect_path((rect.x, rect.y, rect.width, rect.height)))
+}
+
 /// Replaces a vector filled shape `item` (`Path`, `Rect`, `Gradient`, or a single-item opacity
 /// `Group`) with its 2-D beveled `EffectPicture` ([`bevel_item`]).
 pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
@@ -964,28 +1114,7 @@ pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
             path.fill_rule,
         ),
         Item::Rect(rect) => {
-            if rect.width <= Length::ZERO || rect.height <= Length::ZERO {
-                return None;
-            }
-            let commands = [
-                PathCommand::MoveTo(Point {
-                    x: rect.x,
-                    y: rect.y,
-                }),
-                PathCommand::LineTo(Point {
-                    x: rect.x + rect.width,
-                    y: rect.y,
-                }),
-                PathCommand::LineTo(Point {
-                    x: rect.x + rect.width,
-                    y: rect.y + rect.height,
-                }),
-                PathCommand::LineTo(Point {
-                    x: rect.x,
-                    y: rect.y + rect.height,
-                }),
-                PathCommand::Close,
-            ];
+            let commands = rect_outline(rect)?;
             bevel_item(
                 bevel,
                 BevelSourceFill::Solid([rect.color.r, rect.color.g, rect.color.b, u8::MAX]),

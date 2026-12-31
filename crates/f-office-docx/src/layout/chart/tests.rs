@@ -15872,6 +15872,115 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
     assert_eq!(count_effect_picture_kinds(&painted_cols.unwrap().0), (2, 6));
 }
 
+/// The items of a chart of two series of columns whose second series writes its bevel, as `change`
+/// sets it up, in a frame of 431 points.
+fn beveled_columns(
+    change: impl FnOnce(&mut Columns, f_office_drawingml::effect::ShapeBevel),
+) -> Vec<Item> {
+    beveled_columns_in(431, change)
+}
+
+/// [`beveled_columns`] in a frame of `width` points.
+fn beveled_columns_in(
+    width: i64,
+    change: impl FnOnce(&mut Columns, f_office_drawingml::effect::ShapeBevel),
+) -> Vec<Item> {
+    use crate::chart::{PointEffect, SeriesBevels};
+    use crate::layout::testing::Fake;
+    use crate::quirks::ChartShadows;
+
+    let theme = o07_bevel_test_theme();
+    let bevel = theme.shapes.effect_style_bevel(3).unwrap();
+    let mut chart = drawn_text_columns();
+    chart.legend = None;
+    chart.series_bevels = vec![
+        SeriesBevels::default(),
+        SeriesBevels {
+            series: PointEffect::Own(Some(bevel)),
+            points: Vec::new(),
+        },
+    ];
+    change(&mut chart, bevel);
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(width),
+        bottom: points(251),
+    };
+    let mut painted = None;
+    crate::layout::testing::with_layout_theme(
+        &Fake,
+        &theme,
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartShadows::Picture)
+        },
+        |layout| {
+            painted = layout.columns(&chart, frame);
+        },
+    );
+    painted.unwrap().0
+}
+
+/// Points that vary without colors of their own.
+fn varied_points() -> crate::chart::VaryPoints {
+    crate::chart::VaryPoints {
+        colors: Vec::new(),
+        vary_line: false,
+        legend_names: Vec::new(),
+    }
+}
+
+#[test]
+fn draws_the_beveled_bars_of_a_series_in_one_picture() {
+    use crate::chart::PointEffect;
+
+    let bars = drawn_text_columns().series[1].values.len();
+    assert!(bars > 1);
+    let joined = beveled_columns(|_, _| {});
+    assert_eq!(count_effect_picture_kinds(&joined), (0, 1));
+    // Points that vary, or that write a bevel of their own, have a picture each.
+    let varied = beveled_columns(|chart, _| chart.vary_points = Some(varied_points()));
+    assert_eq!(count_effect_picture_kinds(&varied), (0, bars));
+    let own = beveled_columns(|chart, bevel| {
+        chart.series_bevels[1].points = vec![(0, PointEffect::Own(Some(bevel)))];
+    });
+    assert_eq!(count_effect_picture_kinds(&own), (0, bars));
+    // The one picture takes the place of all the bars.
+    assert_eq!(joined.len() + bars, varied.len() + 1);
+}
+
+#[test]
+fn places_beveled_bars_as_bars_with_a_gradient() {
+    use crate::chart::SeriesAutoFills;
+
+    let boxes = |items: &[Item]| -> Vec<_> {
+        let images = items.iter().filter_map(|item| match item {
+            Item::Image(image) => Some((image.x, image.y, image.width, image.height)),
+            _ => None,
+        });
+        images.collect()
+    };
+    for width in 420..450 {
+        let solid = beveled_columns_in(width, |chart, _| chart.vary_points = Some(varied_points()));
+        let gradient = beveled_columns_in(width, |chart, _| {
+            chart.style_fill_index = Some(3);
+            chart.series_auto_fills = vec![
+                SeriesAutoFills {
+                    series: false,
+                    overridden: Vec::new(),
+                },
+                SeriesAutoFills {
+                    series: true,
+                    overridden: Vec::new(),
+                },
+            ];
+        });
+        assert_eq!(boxes(&solid).len(), 2);
+        assert_eq!(boxes(&solid), boxes(&gradient), "{width}");
+    }
+}
+
 fn test_3d_group(horizontal: bool, depth_series: bool, perspective: Option<i64>) -> ChartGroup {
     use crate::chart::{BarShape, ColumnView, WallLook};
 

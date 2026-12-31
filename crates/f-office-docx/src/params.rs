@@ -846,6 +846,42 @@ pub const CHART_COLUMN_3D_LEAST_LINE: Length = points(1);
 /// - status: measured
 pub const SHADOW_PIXELS_PER_INCH: i64 = 200;
 
+/// The whole pixels of [`SHADOW_PIXELS_PER_INCH`] from which both sides of a beveled shape give
+/// its picture two pixels more than the shape and pixels covered in part along every side.
+///
+/// - unit: pixels
+/// - status: measured
+pub const BEVEL_FULL_SIDE: u32 = 48;
+
+/// The whole pixels of [`SHADOW_PIXELS_PER_INCH`] along the longer side of a beveled shape
+/// narrower than [`BEVEL_FULL_SIDE`] from which its picture covers the pixels at the edges in
+/// part. A shorter one has no such pixels.
+///
+/// - unit: pixels
+/// - status: measured
+pub const BEVEL_SOFT_SIDE: u32 = 139;
+
+/// The pixels per inch of the picture of a beveled shape smaller than [`BEVEL_FULL_SIDE`] before
+/// Word brings it to [`SHADOW_PIXELS_PER_INCH`], read from the half pixel by which its right and
+/// bottom edges lie inside its box ([`CHART_SHADOW_TRIM`]).
+///
+/// - unit: pixels per inch
+/// - status: measured
+pub const BEVEL_FINE_PIXELS_PER_INCH: i64 = 600;
+
+/// The room between the edge of a beveled shape and the edge of its picture, in eighths of a
+/// pixel of [`SHADOW_PIXELS_PER_INCH`]: 3 of the 8 samples of a pixel lie inside the shape.
+///
+/// - unit: eighths of a pixel
+/// - status: measured
+pub const BEVEL_EDGE_ROOM: i64 = 5;
+
+/// The parts of a pixel in which [`BEVEL_EDGE_ROOM`] is given: Word takes 8 samples in a pixel.
+///
+/// - unit: count
+/// - status: measured
+pub const BEVEL_ROOM_PARTS: i64 = 8;
+
 /// The widest pixel side of a shape's gradient effect picture, keeping full-page gradients bounded.
 ///
 /// - unit: pixels

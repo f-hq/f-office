@@ -224,8 +224,9 @@ pub(crate) fn draw((width, height): (u32, u32), bevel: &Bevel) -> Result<Vec<u8>
             }
             let px = pixel_center(col);
             let base = eval_fill(&bevel.fill, (px, py), &raw_edges);
+            // A pixel covered by less than half has its middle past the edge.
             let (diff, spec) = shade_pixel(
-                (px, py),
+                ((px, py), cover < 0.5),
                 &bounded,
                 (w_px, h_px, bevel.preset),
                 &rig,
@@ -238,8 +239,10 @@ pub(crate) fn draw((width, height): (u32, u32), bevel: &Bevel) -> Result<Vec<u8>
 }
 
 /// Evaluates diffuse and specular lighting at `(px, py)` given boundary edges and bevel geometry.
+/// A point `outside` the shape takes the light of the bevel at the edge nearest to it, whose
+/// surface faces the point.
 fn shade_pixel(
-    (px, py): (f64, f64),
+    ((px, py), outside): ((f64, f64), bool),
     bounded: &[BoundedEdge],
     (w_px, h_px, preset): (f64, f64, BevelPreset),
     rig: &RigLights,
@@ -256,7 +259,8 @@ fn shade_pixel(
     if slope.abs() <= FLAT_SLOPE_EPSILON {
         return flat_shade;
     }
-    let (ox, oy) = (cx - px, -(cy - py));
+    let way = if outside { -1.0 } else { 1.0 };
+    let (ox, oy) = (way * (cx - px), way * (py - cy));
     let olen = (ox * ox + oy * oy).sqrt();
     if olen <= EDGE_NORMAL_EPSILON {
         return flat_shade;

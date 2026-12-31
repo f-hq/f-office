@@ -1224,6 +1224,44 @@ fn bar_paint_styled<'a>(
     Some(BarPaint::Color(decisions::translucent_paint(quirks, color)))
 }
 
+/// Draws the beveled bars of each series in one picture where the series writes its bevel and one
+/// color for all its bars. The picture takes the first bar's place in `items`. Gives those series,
+/// and the places of their other bars, which the picture holds too.
+fn join_beveled_bars(
+    chart: &Columns,
+    bevels: &[(usize, usize, usize)],
+    items: &mut [Item],
+) -> (Vec<usize>, Vec<usize>) {
+    let (mut joined, mut spare) = (Vec::new(), Vec::new());
+    if chart.vary_points.is_some() {
+        return (joined, spare);
+    }
+    for (slot, effects) in chart.series_bevels.iter().enumerate() {
+        let crate::chart::PointEffect::Own(Some(bevel)) = &effects.series else {
+            continue;
+        };
+        if !effects.points.is_empty() {
+            continue;
+        }
+        let places: Vec<usize> = bevels
+            .iter()
+            .filter(|&&(_, of, _)| of == slot)
+            .map(|&(item, ..)| item)
+            .collect();
+        let bars: Vec<&Item> = places.iter().filter_map(|&at| items.get(at)).collect();
+        let Some(picture) = shadow::beveled_rects(&bars, *bevel) else {
+            continue;
+        };
+        let mut places = places.into_iter();
+        if let Some(first) = places.next().and_then(|at| items.get_mut(at)) {
+            *first = picture;
+        }
+        spare.extend(places);
+        joined.push(slot);
+    }
+    (joined, spare)
+}
+
 /// Collects series-level explicit shadows or per-bar theme `effectStyleLst` shadows for `slot`.
 fn collect_bar_shadow_casts<'a>(
     chart: &'a Columns,
@@ -4535,8 +4573,8 @@ impl Layout<'_> {
     /// ([`BarDirection`]) and lie along its run as [`Clusters`] places them. A clustered bar runs
     /// from the axis' crossing, there on the layout device ([`Self::place`]), to its value; a stacked or 100%-stacked bar runs
     /// between its cumulative endpoints ([`bars::stacked_segments`]). A bar in a color has its
-    /// value endpoints and its edges along the run on the layout device; a bar of a gradient has
-    /// them at their exact places, with the gradient over its own box. When any bar series carries
+    /// value endpoints and its edges along the run on the layout device; a bar of a gradient or
+    /// with a bevel has them at their exact places, a gradient over its own box. When any bar series carries
     /// an explicit `<c:ser><c:spPr><a:ln>` outline, each series paints its filled bars and then
     /// its centered bar outlines, clipped to [`Self::lines_clip`]. On a target that draws the
     /// shadows of a chart's shapes ([`decisions::chart_shadows`]), the outer shadow of each series
@@ -4709,7 +4747,7 @@ impl Layout<'_> {
         casts: &[(&OuterShadow, std::ops::Range<usize>)],
         bevels: &[(usize, usize, usize)],
         theme_bevel: Option<f_office_drawingml::effect::ShapeBevel>,
-        (items, drawn): (&mut [Item], &mut Vec<Item>),
+        (items, drawn): (&mut Vec<Item>, &mut Vec<Item>),
     ) {
         if !decisions::chart_shadows(&self.context.quirks) {
             return;
@@ -4731,7 +4769,11 @@ impl Layout<'_> {
                 mask: None,
             }));
         }
+        let (joined, spare) = join_beveled_bars(chart, bevels, items);
         for &(item_idx, slot, cat_idx) in bevels {
+            if joined.contains(&slot) {
+                continue;
+            }
             if let Some(&bevel) = crate::chart::SeriesEffects::resolve_point(
                 &chart.series_bevels,
                 slot,
@@ -4743,6 +4785,8 @@ impl Layout<'_> {
                 *item = beveled;
             }
         }
+        let mut at = 0..;
+        items.retain(|_| at.next().is_none_or(|at| !spare.contains(&at)));
     }
 
     /// Appends one bar series' filled bars and optional centered outlines to `items`; returns
@@ -4763,6 +4807,7 @@ impl Layout<'_> {
     ) -> bool {
         let mut series_outlines = Vec::new();
         let slot = usize::try_from(index).ok();
+        let theme_bevel = chart.style_effects(theme).bevel;
         for (category, value) in (0_i64..).zip(&one.values) {
             let Some(value) = *value else {
                 continue;
@@ -4782,7 +4827,20 @@ impl Layout<'_> {
             if paint.is_none() && outline.is_none() {
                 continue;
             }
-            let exact = inversion.is_some() || matches!(paint, Some(BarPaint::Gradient(_)));
+            let beveled = decisions::chart_shadows(&self.context.quirks)
+                && slot
+                    .zip(usize::try_from(category).ok())
+                    .and_then(|(slot, point)| {
+                        crate::chart::SeriesEffects::resolve_point(
+                            &chart.series_bevels,
+                            slot,
+                            point,
+                            theme_bevel.as_ref(),
+                        )
+                    })
+                    .is_some();
+            let exact =
+                inversion.is_some() || beveled || matches!(paint, Some(BarPaint::Gradient(_)));
             let Some((run, values)) = self.bar_bounds(
                 (clusters, spans),
                 (axis, direction, plot),
