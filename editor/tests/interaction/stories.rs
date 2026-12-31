@@ -2,14 +2,18 @@
 //! page's top or bottom margin opens its header or its footer, made where the page shows none,
 //! and a double click in the body or Escape closes it; a double click on a note's reference goes
 //! into the note and Go to footnote comes back; a click goes into a text box and Escape out of
-//! it; the commands that Word turns off outside the body show off; and the review panel lists
-//! and decides the tracked changes of every story.
+//! it; the commands that Word turns off outside the body show off; the review panel lists and
+//! decides the tracked changes of every story; and another person's caret in a note of a live
+//! room shows on the note.
 
 use f_office::TextStory;
+use f_office_docs_collab::CollabDoc;
 use f_office_editor::contract::{
-    EditingMode, EditorCommand, HeaderPages, Rect, StoryKey, StoryOffset, TextPlace, TextRange,
-    TrackedChange,
+    Affinity, EditPosition, EditingMode, EditorCommand, HeaderPages, Rect, StoryKey, StoryOffset,
+    TextPlace, TextRange, TrackedChange, ZoomLevel,
 };
+use f_office_editor::doc::{DocSession, load_test_fonts};
+use f_office_editor::presence::{ActorKind, Presence, Role, SharedPosition, SharedSelection};
 use f_office_editor::view::EditorView;
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
@@ -17,7 +21,10 @@ use gpui::{
 };
 
 use crate::documents::text_box;
-use crate::support::{built, dispatch, open, open_shell, shown_point, typed, with_body};
+use crate::window::open_session;
+use crate::support::{
+    NamedHost, built, dispatch, open, open_shell, open_shell_of, shown_point, typed, with_body,
+};
 
 /// The body's text of the test documents.
 const BODY: &str = "The body of the page.";
@@ -145,6 +152,8 @@ fn a_double_click_in_the_top_margin_opens_the_header_and_escape_closes_it(
 fn a_double_click_in_an_empty_bottom_margin_makes_a_footer(cx: &mut TestAppContext) {
     let (rig, cx) = open_shell(cx, &built(&[typed(BODY)]));
     let view = &rig.view;
+    // The whole page shows at half its size, its bottom margin with it.
+    dispatch(view, cx, EditorCommand::SetZoom(ZoomLevel::Percent(50)));
     let footers = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| {
             let source = view.session().source();
@@ -175,39 +184,55 @@ fn the_options_of_an_open_header_switch_and_remove_it(cx: &mut TestAppContext) {
     assert!(matches!(active(view, cx), StoryKey::Header(_)));
     let own_first_page = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| {
-            let session = view.session();
-            let source = session.source();
+            let source = view.session().source();
             source
-                .section_at(session.selection().focus)
+                .start()
+                .and_then(|start| source.section_at(start))
                 .is_some_and(|section| section.own_first_page)
         })
     };
     assert!(!own_first_page(cx));
 
-    let switch = cx.debug_bounds("margin-first-page").expect("the switch");
-    cx.simulate_click(switch.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert!(own_first_page(cx), "the first page has its own header");
-    let switch = cx.debug_bounds("margin-first-page").expect("the switch");
-    cx.simulate_click(switch.center(), Modifiers::none());
-    cx.run_until_parked();
-    assert!(!own_first_page(cx), "and again not");
-
-    let headers = |cx: &mut VisualTestContext| {
+    // The section's headers of the pages `pages`.
+    let headers = |cx: &mut VisualTestContext, pages: HeaderPages| {
         view.read_with(cx, |view, _| {
             let source = view.session().source();
             source
                 .section_margins()
                 .iter()
                 .filter(|margin| matches!(margin.story, StoryKey::Header(_)))
-                .count()
+                .filter(|margin| margin.pages == pages)
+                .map(|margin| margin.story)
+                .collect::<Vec<_>>()
         })
     };
-    assert_eq!(headers(cx), 1);
+    let [default] = headers(cx, HeaderPages::Default)[..] else {
+        panic!("the section has its header");
+    };
+    assert_eq!(active(view, cx), default);
+
+    let switch = cx.debug_bounds("margin-first-page").expect("the switch");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(own_first_page(cx), "the first page has its own header");
+    let [first] = headers(cx, HeaderPages::First)[..] else {
+        panic!("the first page has a new header");
+    };
+    assert_eq!(active(view, cx), first, "the caret goes into it");
+
+    let switch = cx.debug_bounds("margin-first-page").expect("the switch");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!own_first_page(cx), "and again not");
+    assert_eq!(active(view, cx), default, "the caret is back in the header");
+
     let remove = cx.debug_bounds("margin-remove").expect("Remove header");
     cx.simulate_click(remove.center(), Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(headers(cx), 0, "the header is gone");
+    assert!(
+        headers(cx, HeaderPages::Default).is_empty(),
+        "the header is gone"
+    );
 
     double_click_on_first_page(view, cx, (200.0, 40.0));
     assert!(matches!(active(view, cx), StoryKey::Header(_)));
@@ -224,7 +249,25 @@ fn a_double_click_on_a_reference_goes_into_its_note_and_back(cx: &mut TestAppCon
     let (view, cx) = open(cx, &with_footnote());
     let reference = shown_point(&view, cx, 0, "1", 0);
     double_click(cx, reference);
-    assert!(matches!(active(&view, cx), StoryKey::Footnote(_)));
+    let note = active(&view, cx);
+    assert!(matches!(note, StoryKey::Footnote(_)), "{note:?}");
+    let after_reference = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let session = view.session();
+            let focus = session.selection().focus;
+            let before = EditPosition::new(focus.paragraph, focus.offset, Affinity::Before);
+            session.source().note_at(before)
+        })
+    };
+
+    // The note's own number, the first character of the footnotes' text, leads back.
+    let number = story_char_point(&view, cx, TextStory::Footnotes, 0);
+    double_click(cx, number);
+    assert_eq!(active(&view, cx), StoryKey::Body);
+    assert_eq!(after_reference(cx), Some(note), "after the reference");
+
+    double_click(cx, reference);
+    assert_eq!(active(&view, cx), note);
 
     let items: Vec<_> = view
         .read_with(cx, |view, _| view.page_menu())
@@ -235,8 +278,7 @@ fn a_double_click_on_a_reference_goes_into_its_note_and_back(cx: &mut TestAppCon
     assert!(items.contains(&"Go to footnote"), "the menu: {items:?}");
     dispatch(&view, cx, EditorCommand::LeaveStory);
     assert_eq!(active(&view, cx), StoryKey::Body);
-    let focus = view.read_with(cx, |view, _| view.session().selection().focus);
-    assert_eq!(focus.offset, BODY.len() + 1, "after the reference");
+    assert_eq!(after_reference(cx), Some(note), "after the reference");
 }
 
 /// A note, a comment and a page break need the body: in a header, the session refuses them, and
@@ -269,7 +311,7 @@ fn the_commands_that_need_the_body_are_off_in_a_header(cx: &mut TestAppContext) 
 fn a_click_in_a_text_box_goes_into_it_and_escape_out(cx: &mut TestAppContext) {
     let paragraph = format!("<w:p><w:r>{}</w:r></w:p>", text_box("Boxed words"));
     let (view, cx) = open(cx, &with_body(&paragraph));
-    let inside = shown_text_box_point(&view, cx);
+    let inside = story_char_point(&view, cx, TextStory::TextBox { page: 0, number: 0 }, 0);
     cx.simulate_click(inside, Modifiers::none());
     cx.run_until_parked();
     assert!(matches!(active(&view, cx), StoryKey::TextBox(_)));
@@ -282,7 +324,7 @@ fn a_click_in_a_text_box_goes_into_it_and_escape_out(cx: &mut TestAppContext) {
 /// caret into the note, and Accept keeps the text as an edit.
 #[gpui::test]
 fn the_review_panel_decides_a_change_in_a_footnote(cx: &mut TestAppContext) {
-    let (rig, cx) = open_shell(cx, &with_footnote());
+    let (rig, cx) = open_shell_of(cx, &with_footnote(), NamedHost::default());
     let view = &rig.view;
     let reference = shown_point(view, cx, 0, "1", 0);
     double_click(cx, reference);
@@ -313,10 +355,89 @@ fn the_review_panel_decides_a_change_in_a_footnote(cx: &mut TestAppContext) {
     assert!(changes(view, cx).is_empty(), "the change is decided");
 }
 
-/// The window point in the middle of the first character of the text box on the first page.
-fn shown_text_box_point(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+/// Another person of a live room puts the caret at the end of a footnote: the reader's view shows
+/// that person's flag over the note's line at the page's foot, below the body's line.
+#[gpui::test]
+fn another_persons_caret_in_a_note_shows_on_the_note(cx: &mut TestAppContext) {
+    let state = CollabDoc::from_docx(&with_footnote())
+        .and_then(|shared| shared.export_snapshot())
+        .expect("the room writes its document");
+    let join = || {
+        let (fonts, face_count) = load_test_fonts();
+        DocSession::open_room(fonts, face_count, &state, None).expect("a copy joins the room")
+    };
+
+    // The other person goes into the note, whose end the caret takes.
+    let mut other = join();
+    let note = other
+        .source()
+        .stories()
+        .into_iter()
+        .find(|story| story.is_note())
+        .expect("the document has its note");
+    other
+        .dispatch(EditorCommand::EnterStory(note))
+        .expect("the other person goes into the note");
+    let focus = other.session().selection().focus;
+    let shared = SharedPosition::new(other.encode_position(focus).expect("a place of the room"));
+    let presence = Presence {
+        session_id: "s1".to_owned(),
+        actor_id: "b".to_owned(),
+        display_name: "Person b".to_owned(),
+        email: None,
+        avatar_url: None,
+        on_behalf_of: None,
+        color_rgb: 0x1a73e8,
+        role: Role::Editor,
+        kind: ActorKind::Person,
+        selection: Some(SharedSelection {
+            anchor_cursor: Some(shared.clone()),
+            focus_cursor: Some(shared),
+            ..SharedSelection::caret(0)
+        }),
+        view_top: None,
+        view_top_cursor: None,
+        replying_comment_id: None,
+        inactive_ms: 0.0,
+    };
+
+    let (view, cx) = open_session(cx, join());
+    // The whole page shows at half its size, its foot with it.
+    dispatch(&view, cx, EditorCommand::SetZoom(ZoomLevel::Percent(50)));
+    view.update(cx, |view, cx| {
+        view.set_remote_presences(vec![presence], true, cx);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+
+    let flag = cx
+        .debug_bounds("remote-flag-s1")
+        .expect("the other person's flag shows");
+    let foot = story_char_point(&view, cx, TextStory::Footnotes, 0);
+    let body = shown_point(&view, cx, 0, "body", 0);
+    let flag_foot = flag.bottom();
+    assert!(
+        flag_foot > body.y,
+        "the flag stands below the body's line: {flag_foot:?} against {:?}",
+        body.y
+    );
+    assert!(
+        (flag_foot - foot.y).abs() < px(20.0),
+        "the flag stands over the note's line: {flag_foot:?} against {:?}",
+        foot.y
+    );
+}
+
+/// The window point in the middle of the one-byte character `offset` bytes into the first
+/// paragraph of the pages' text `story`.
+fn story_char_point(
+    view: &Entity<EditorView>,
+    cx: &mut VisualTestContext,
+    story: TextStory,
+    offset: u32,
+) -> Point<Pixels> {
     view.read_with(cx, |view, _| {
-        let story = TextStory::TextBox { page: 0, number: 0 };
         let place = |offset: u32| TextPlace {
             story,
             at: StoryOffset {
@@ -325,12 +446,12 @@ fn shown_text_box_point(view: &Entity<EditorView>, cx: &mut VisualTestContext) -
             },
             line_end: false,
         };
-        let range = TextRange::between(place(0), place(1)).expect("one story");
+        let range = TextRange::between(place(offset), place(offset + 1)).expect("one story");
         let found = *view
             .viewport()
             .range_boxes(range)
             .first()
-            .expect("the text box shows on the first page");
+            .expect("the character shows near the viewport");
         let origin = view.canvas_bounds().origin;
         point(
             origin.x + px((found.left + found.width / 2.0) as f32),

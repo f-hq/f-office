@@ -51,17 +51,33 @@ impl EditorView {
         header: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let shown = if header {
-            margins.header
-        } else {
-            margins.footer
-        };
         let active = self.doc.session().active_story();
-        if shown.is_some_and(|shown| shown == active) {
+        if margins.shown(header).is_some_and(|shown| shown == active) {
             return false;
         }
-        self.doc.set_story_page(point.page);
-        let opened = match shown {
+        if self.open_margin(point.page, margins, header, cx) {
+            let story = if header {
+                TextStory::Header { page: point.page }
+            } else {
+                TextStory::Footer { page: point.page }
+            };
+            self.caret_to(at, story);
+        }
+        true
+    }
+
+    /// Opens the header (`header`) or the footer that the page `page`, whose margins are
+    /// `margins`, shows, with the caret at its start, or gives the page's section one where it
+    /// shows none. Returns whether it did.
+    fn open_margin(
+        &mut self,
+        page: usize,
+        margins: &PageMargins,
+        header: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.doc.set_story_page(page);
+        let opened = match margins.shown(header) {
             Some(story) => self.dispatch(EditorCommand::EnterStory(story), cx),
             None => {
                 // The page's section takes the new one: the caret goes to the page's body first
@@ -79,15 +95,29 @@ impl EditorView {
                 self.dispatch(command, cx)
             }
         };
-        if opened.is_ok() {
-            let story = if header {
-                TextStory::Header { page: point.page }
-            } else {
-                TextStory::Footer { page: point.page }
-            };
-            self.caret_to(at, story);
+        opened.is_ok()
+    }
+
+    /// Runs `switch`, a switch of the pages that own their headers and footers, from the
+    /// options of the open header (`header`) or footer on the page `page`, and then opens the
+    /// header or the footer that the page shows after it, as Word puts the caret into the empty
+    /// First Page Header that Different First Page shows.
+    pub(crate) fn switch_margins(
+        &mut self,
+        switch: EditorCommand,
+        (page, header): (usize, bool),
+        cx: &mut Context<Self>,
+    ) {
+        if self.dispatch(switch, cx).is_err() {
+            return;
         }
-        true
+        let Some(margins) = self.doc.page_margins(page) else {
+            return;
+        };
+        let active = self.doc.session().active_story();
+        if margins.shown(header) != Some(active) {
+            self.open_margin(page, &margins, header, cx);
+        }
     }
 
     /// Closes the header and the footer of the caret, with the caret at `at` in the body.
@@ -104,7 +134,9 @@ impl EditorView {
         let Some(place) = self.viewport.text_place_at(at) else {
             return false;
         };
-        let Some(position) = self.doc.edit_position_of(place) else {
+        // The source's place before what the pages show after the place, so that a mark whose
+        // object the source holds before it stays after the position.
+        let Some(position) = self.doc.edit_position_on_side(place, Affinity::Before) else {
             return false;
         };
         // The character under the press: the one before the place when the press lies left of

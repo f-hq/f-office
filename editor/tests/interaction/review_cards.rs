@@ -6,16 +6,15 @@ use std::time::Duration;
 
 use f_office_docs_collab::CollabDoc;
 use f_office_editor::chrome::command::Command;
-use f_office_editor::contract::{
-    DocHost, EditingMode, EditorCommand, HostAction, HostCapabilities, NullHost, Selection,
-    SyncStatus,
-};
+use f_office_editor::contract::{EditingMode, EditorCommand, Selection};
 use f_office_editor::doc::{DocSession, load_test_fonts};
-use f_office_editor::host::{AppHost, Replacement};
+use f_office_editor::host::Replacement;
 use f_office_editor::presence::{ActorKind, Presence, Role};
-use gpui::{App, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
-use crate::support::{ShellRig, dispatch, open_shell_of, place_caret, plain, select, text};
+use crate::support::{
+    NamedHost, ShellRig, dispatch, open_shell_of, place_caret, plain, select, text,
+};
 
 /// The paragraphs of the document.
 const PARAGRAPHS: [&str; 3] = ["one two three", "four five six", "seven eight nine"];
@@ -34,42 +33,6 @@ fn join(state: &[u8]) -> DocSession {
         DocSession::open_room(fonts, face_count, state, None).expect("the copy joins the room");
     doc.set_revision_author(Some("Ada".to_owned()));
     doc
-}
-
-/// The host of the person Ada.
-#[derive(Default)]
-struct NamedHost(NullHost);
-
-impl DocHost for NamedHost {
-    fn capabilities(&self) -> HostCapabilities {
-        self.0.capabilities()
-    }
-
-    fn document_title(&self) -> &str {
-        self.0.document_title()
-    }
-
-    fn sync_status(&self) -> SyncStatus {
-        self.0.sync_status()
-    }
-
-    fn connected_agent_count(&self) -> usize {
-        self.0.connected_agent_count()
-    }
-
-    fn send_action(&mut self, action: HostAction) {
-        self.0.send_action(action);
-    }
-
-    fn save_docx(&mut self, docx: &[u8]) -> Result<(), String> {
-        self.0.save_docx(docx)
-    }
-}
-
-impl AppHost for NamedHost {
-    fn revision_author(&self, _: &App) -> Option<String> {
-        Some("Ada".to_owned())
-    }
 }
 
 /// The editor of Ada on the room's document `doc`.

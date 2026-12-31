@@ -13,9 +13,9 @@ use f_office_editor::chrome::command::first_line_twips;
 use f_office_editor::chrome::{EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Affinity, Alignment, EditPosition, EditRange, EditorCommand, EditorSession, Fragment,
-    MeasurementUnit, NodeKey, NullHost, Selection, SourceDocument, StoryOffset, TextPlace,
-    TextRange, ThemeMode, TriState, ZoomLevel,
+    Affinity, Alignment, DocHost, EditPosition, EditRange, EditorCommand, EditorSession,
+    Fragment, HostAction, HostCapabilities, MeasurementUnit, NodeKey, NullHost, Selection,
+    SourceDocument, StoryOffset, SyncStatus, TextPlace, TextRange, ThemeMode, TriState, ZoomLevel,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
@@ -25,8 +25,8 @@ use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use f_office_opc::{Limits, write_new_package};
 use gpui::{
-    Entity, Focusable as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
-    size,
+    App, Entity, Focusable as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px, size,
 };
 
 /// Resolves `secondary-` in a keystroke string to `cmd-` when `is_mac` is true and `ctrl-`
@@ -67,6 +67,42 @@ pub fn open<'a>(
     docx: &[u8],
 ) -> (Entity<EditorView>, &'a mut VisualTestContext) {
     crate::window::open(cx, docx, load_test_fonts())
+}
+
+/// The host of the person Ada, whose suggestions and comments carry her name.
+#[derive(Default)]
+pub struct NamedHost(NullHost);
+
+impl DocHost for NamedHost {
+    fn capabilities(&self) -> HostCapabilities {
+        self.0.capabilities()
+    }
+
+    fn document_title(&self) -> &str {
+        self.0.document_title()
+    }
+
+    fn sync_status(&self) -> SyncStatus {
+        self.0.sync_status()
+    }
+
+    fn connected_agent_count(&self) -> usize {
+        self.0.connected_agent_count()
+    }
+
+    fn send_action(&mut self, action: HostAction) {
+        self.0.send_action(action);
+    }
+
+    fn save_docx(&mut self, docx: &[u8]) -> Result<(), String> {
+        self.0.save_docx(docx)
+    }
+}
+
+impl AppHost for NamedHost {
+    fn revision_author(&self, _: &App) -> Option<String> {
+        Some("Ada".to_owned())
+    }
 }
 
 /// A real full-stack editor (`EditorShell` -> `HostedView<NullHost>` -> `EditorView`) mounted in a

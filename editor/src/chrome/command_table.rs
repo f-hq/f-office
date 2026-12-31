@@ -1278,7 +1278,9 @@ pub fn key_bindings(
             && available(&row.command)
             && (!host.browser || !matches!(row.command, Command::Paste(_)))
     }) {
-        for key in row.keys.iter().filter(|key| host.editor_takes(key)) {
+        // A key of one system alone is bound on that system, without the name of the system.
+        let keys = row.keys.iter().filter_map(|key| host.system_key(key));
+        for key in keys.filter(|key| host.editor_takes(key)) {
             if row.command == Command::Quit {
                 bindings.push(bind(key, Quit.boxed_clone(), None)?);
             } else {

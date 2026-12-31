@@ -871,6 +871,24 @@ impl DocSession {
     /// its page, on which [`Self::text_place_of`] then shows that story's positions.
     #[must_use]
     pub fn edit_position_of(&self, place: TextPlace) -> Option<EditPosition> {
+        let affinity = if place.line_end {
+            Affinity::Before
+        } else {
+            Affinity::After
+        };
+        self.edit_position_on_side(place, affinity)
+    }
+
+    /// The position of the document's source that `place` of the pages' text shows, on the side
+    /// `affinity` of the place where the source holds more than the pages show there, such as
+    /// the object of a note's reference before its mark: `Before` keeps the position before
+    /// the object, `After` goes past it.
+    #[must_use]
+    pub fn edit_position_on_side(
+        &self,
+        place: TextPlace,
+        affinity: Affinity,
+    ) -> Option<EditPosition> {
         let map = if place.story == TextStory::Body {
             self.paragraph_map(place.at.paragraph)?
         } else {
@@ -879,11 +897,6 @@ impl DocSession {
                 self.story_page.set(Some(page));
             }
             map
-        };
-        let affinity = if place.line_end {
-            Affinity::Before
-        } else {
-            Affinity::After
         };
         Some(map.edit_position(place.at.offset, affinity))
     }

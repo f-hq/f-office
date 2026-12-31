@@ -76,6 +76,8 @@ struct MarginRow {
 /// The state of the options of the open header or footer.
 #[derive(Clone, Copy, Debug)]
 struct MarginOptions {
+    /// The page whose header or footer they are.
+    page: usize,
     /// Whether the options are a header's, and else a footer's.
     header: bool,
     /// The pages of its section that the header or the footer shows on.
@@ -170,12 +172,7 @@ impl EditorView {
                 } else {
                     line + 1.0 - TAG_HEIGHT
                 };
-                let story = if header {
-                    margins.header
-                } else {
-                    margins.footer
-                };
-                let here = caret_page == Some(page) && story == Some(active);
+                let here = caret_page == Some(page) && margins.shown(header) == Some(active);
                 chrome.rows.push(MarginRow {
                     place: Rect {
                         left: place.left,
@@ -189,7 +186,7 @@ impl EditorView {
                     } else {
                         margins.footer_from_before
                     },
-                    options: here.then(|| options_of(&margins, header)),
+                    options: here.then(|| options_of(&margins, page, header)),
                 });
             }
         }
@@ -243,6 +240,7 @@ impl EditorView {
     /// them stays theirs, and puts no caret into the page under them.
     fn options_element(&self, options: MarginOptions, cx: &mut Context<Self>) -> AnyElement {
         let MarginOptions {
+            page,
             header,
             pages,
             own_first_page,
@@ -265,13 +263,26 @@ impl EditorView {
             })
         };
         let switch = |id: &'static str, label: MessageKey, on: bool, command: EditorCommand| {
-            Checkbox::new(id)
-                .xsmall()
-                .label(t(cx, label))
-                .checked(on)
-                .on_click(cx.listener(move |view: &mut Self, _: &bool, _, cx| {
-                    let _ = view.dispatch(command.clone(), cx);
-                }))
+            named(
+                id,
+                Checkbox::new(id)
+                    .xsmall()
+                    .label(t(cx, label))
+                    .checked(on)
+                    .on_click(cx.listener(move |view: &mut Self, _: &bool, _, cx| {
+                        view.switch_margins(command.clone(), (page, header), cx);
+                    })),
+            )
+        };
+        let button = |id: &'static str, label: MessageKey, command: EditorCommand| {
+            named(
+                id,
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .label(t(cx, label))
+                    .on_click(run(command)),
+            )
         };
         div()
             .id("margin-options")
@@ -302,27 +313,25 @@ impl EditorView {
                 even_pages,
                 EditorCommand::SetEvenAndOddHeaders(!even_pages),
             ))
-            .child(
-                Button::new("margin-remove")
-                    .ghost()
-                    .xsmall()
-                    .label(t(cx, remove.0))
-                    .on_click(run(remove.1)),
-            )
-            .child(
-                Button::new("margin-close")
-                    .ghost()
-                    .xsmall()
-                    .label(t(cx, MessageKey::EditorStoryClose))
-                    .on_click(run(EditorCommand::LeaveStory)),
-            )
+            .child(button("margin-remove", remove.0, remove.1))
+            .child(button(
+                "margin-close",
+                MessageKey::EditorStoryClose,
+                EditorCommand::LeaveStory,
+            ))
             .into_any_element()
     }
 }
 
-/// The options of the header (`header`) or of the footer that `margins` show.
-fn options_of(margins: &PageMargins, header: bool) -> MarginOptions {
+/// `control` in a box that its `id` names for the tests' lookups of its place.
+fn named(id: &'static str, control: impl gpui::IntoElement) -> gpui::Div {
+    div().debug_selector(move || id.to_owned()).child(control)
+}
+
+/// The options of the header (`header`) or of the footer that `margins` of the page `page` show.
+fn options_of(margins: &PageMargins, page: usize, header: bool) -> MarginOptions {
     MarginOptions {
+        page,
         header,
         pages: margins.pages,
         own_first_page: margins

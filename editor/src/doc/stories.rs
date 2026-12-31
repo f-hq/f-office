@@ -62,6 +62,12 @@ impl PageMargins {
         }
     }
 
+    /// The header (`header`) or the footer that the page shows, none where it shows none.
+    #[must_use]
+    pub const fn shown(&self, header: bool) -> Option<StoryKey> {
+        if header { self.header } else { self.footer }
+    }
+
     /// The label of the header (`header`) or of the footer as Word hangs it on its line: the
     /// pages that it shows on where the section or the document tells them apart, and the
     /// section in a document of more than one, such as `First Page Header -Section 2-`.
