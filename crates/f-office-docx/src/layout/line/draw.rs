@@ -69,7 +69,7 @@ impl VisualOrder<'_> {
             levels: &[],
             written: line.written(),
             logical: &[],
-            stretched_bounds: (line.first_stretched(), line.last_visible()),
+            stretched_bounds: (line.first_stretched(), line.last_stretched()),
             end_spaces: 0,
         }
     }
@@ -126,7 +126,7 @@ impl Layout<'_> {
         line: &Line,
         origin: &Origin,
     ) -> (DrawnSteps, Option<Length>) {
-        let stretched_bounds = (line.first_stretched(), line.last_visible());
+        let stretched_bounds = (line.first_stretched(), line.last_stretched());
         let visual = crate::layout::bidi::visual(line, origin.right_to_left.is_some());
         let order = VisualOrder {
             rtl: &visual.right_to_left,

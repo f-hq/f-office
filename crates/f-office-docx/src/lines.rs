@@ -330,6 +330,19 @@ pub enum LineEnd {
     ColumnBreak,
 }
 
+/// Whether the final kept trailing space (`Line::last_visible`) participates in justification
+/// stretch or sits unstretched at the visual end of the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EndSpaceStretch {
+    /// Normal behavior (including bidi-reordered kept opposite-direction spaces): every space up
+    /// to `last_visible` may stretch or shrink.
+    #[default]
+    Stretches,
+    /// East Asian `w:wordWrap w:val="0"` visual-end trailing spaces: earlier interior spaces
+    /// (`< last_visible`) stretch, while the final trailing space at `last_visible` does not.
+    VisualEnd,
+}
+
 /// A line of a paragraph.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
@@ -367,6 +380,9 @@ pub struct Line {
     /// followed on the next wrapped line by a European digit (`EN`) in a `w:rtl` run, so UAX #9
     /// rule W4 keeps the separator attached to the preceding number.
     pub wraps_into_rtl_en: bool,
+    /// Whether the final kept trailing space (`last_visible`) sits unstretched at the visual end
+    /// under East Asian `w:wordWrap w:val="0"` or stretches with the rest of the line.
+    pub(crate) end_space_stretch: EndSpaceStretch,
     /// Whether the line, a later line of a display equation, stands at the wrap indent.
     pub wrap_indent: WrapIndent,
     /// Per-line display alignment override for an equation standing alone on a `w:br`-delimited
@@ -766,6 +782,19 @@ impl Line {
             .rposition(|p| !is_trailing_space(&p.piece) && !is_operator_space(&p.piece))?;
         let spaces = self.placed.len() - 1 - last;
         Some(last + self.written_end_spaces.min(spaces))
+    }
+
+    /// The inclusive logical upper bound of spaces that a justified line may stretch or shrink:
+    /// [`Self::last_visible`], or one before it when the final visible piece is a kept visual-end
+    /// trailing space under East Asian `w:wordWrap w:val="0"` ([`EndSpaceStretch::VisualEnd`]).
+    #[must_use]
+    pub(crate) fn last_stretched(&self) -> Option<usize> {
+        let last = self.last_visible()?;
+        if self.end_space_stretch == EndSpaceStretch::VisualEnd {
+            last.checked_sub(1)
+        } else {
+            Some(last)
+        }
     }
 
     /// The index of the first piece whose spaces a justified line may stretch: the first piece
@@ -3921,7 +3950,7 @@ impl Breaker<'_> {
         let place = WordPlace::of(ends_paragraph, self.frame.overflow_punct);
         let punct_over = self.punctuation_over(word, place);
         let fit = self.fit_ending(visible, rounding, punct_over, ends);
-        if self.wraps_end_space(word, ends_paragraph, place)
+        if self.wraps_end_space(word, place)
             && let Some(restart) = self.wrap_point(pieces, i, word, fit, ends_paragraph)
         {
             return restart;
@@ -4141,11 +4170,12 @@ impl Breaker<'_> {
     }
 
     /// The end of the word of `pieces` that starts at `start` and runs to `end` with the spaces
-    /// after it. Where the spaces that end the paragraph may go to a line of their own
-    /// ([`EndSpacesAfterOverrun::NewLine`]), the line tests each of them as a word of its own:
-    /// the word before them ends before them, and each of them ends after itself. Where the
-    /// spaces of a line that holds only spaces are apart ([`LoneSpaces::Apart`]), each space
-    /// that comes to such a line ends after itself too.
+    /// after it. Where trailing spaces that run past the line's width wrap to the next line
+    /// ([`EndSpacesAfterOverrun::NewLine`]), the line tests each trailing space as a word of its
+    /// own: the word before them ends before them, and each trailing space ends after itself,
+    /// while interior joined spaces stay attached to their word. Where the spaces of a line that
+    /// holds only spaces are apart ([`LoneSpaces::Apart`]), each space that comes to such a line
+    /// ends after itself too.
     fn end_spaces_apart(&self, pieces: &[Piece], start: usize, end: usize) -> usize {
         let lone = self.frame.breaking.lone_spaces == LoneSpaces::Apart
             && self.line.holds_only_spaces()
@@ -4154,23 +4184,25 @@ impl Breaker<'_> {
             start + 1
         } else if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
             end
-        } else if start < self.non_space_end && self.non_space_end < end {
-            self.non_space_end
-        } else if self.non_space_end <= start && start + 1 < end {
-            start + 1
+        } else if pieces.get(start).is_some_and(is_trailing_space) {
+            (start + 1).min(end)
+        } else if let Some(last_non_space) = pieces
+            .get(start..end)
+            .and_then(|word| word.iter().rposition(|p| !is_trailing_space(p)))
+            && start + last_non_space + 1 < end
+        {
+            start + last_non_space + 1
         } else {
             end
         }
     }
 
-    /// Whether `word`, one of the spaces that end the paragraph (`ends_paragraph`, at `place`),
-    /// goes to a line of its own with the spaces after it ([`EndSpacesAfterOverrun::NewLine`]):
-    /// because the line before it already runs past its width without any shrink of its
-    /// punctuation, or because the line with it, counted as written text, does not fit even
-    /// with that shrink.
-    fn wraps_end_space(&self, word: &[Piece], ends_paragraph: bool, place: WordPlace) -> bool {
+    /// Whether `word`, a trailing space (at `place`), wraps to the start of the next line
+    /// ([`EndSpacesAfterOverrun::NewLine`]): because the line before it already runs past its
+    /// width without any shrink of its punctuation, or because the line with it, counted as
+    /// written text, does not fit even with that shrink.
+    fn wraps_end_space(&self, word: &[Piece], place: WordPlace) -> bool {
         if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine
-            || !ends_paragraph
             || word.is_empty()
             || !word.iter().all(is_trailing_space)
             || self.line.holds_only_spaces()
@@ -11250,11 +11282,11 @@ mod tests {
     }
 
     #[test]
-    fn end_spaces_that_fit_or_come_before_text_stay_on_the_line() {
+    fn end_spaces_that_fit_stay_and_overrunning_mid_paragraph_spaces_wrap_under_new_line() {
         use super::EndSpacesAfterOverrun::{NewLine, Stay};
-        // Spaces that fit stay under both rules, and under `NewLine` the first that runs past
-        // the width goes to a new line with the space after it. Spaces before more text are no
-        // end spaces, so they hang after the comma under both rules.
+        // Spaces that fit stay under both rules. Under `NewLine`, any space that runs past the
+        // width (both at paragraph end and mid-paragraph before more text) wraps to the start
+        // of the next line; under `Stay`, spaces hang after the comma.
         for (text, rule, want) in [
             ("漢漢漢漢漢漢漢漢  ", NewLine, &["漢漢漢漢漢漢漢漢  "][..]),
             ("漢漢漢漢漢漢漢漢  ", Stay, &["漢漢漢漢漢漢漢漢  "][..]),
@@ -11266,7 +11298,7 @@ mod tests {
             (
                 "漢漢漢漢漢漢漢漢漢漢、  後",
                 NewLine,
-                &["漢漢漢漢漢漢漢漢漢漢、  ", "後"][..],
+                &["漢漢漢漢漢漢漢漢漢漢、", "  後"][..],
             ),
             (
                 "漢漢漢漢漢漢漢漢漢漢、  後",
@@ -11276,6 +11308,60 @@ mod tests {
         ] {
             assert_eq!(end_space_lines(text, rule), want, "{text} {rule:?}");
         }
+    }
+
+    #[test]
+    fn mid_paragraph_trailing_spaces_split_at_exact_room_while_joined_spaces_stay_attached() {
+        let mut f = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            ..frame(35)
+        };
+        f.breaking.end_spaces_after_overrun = super::EndSpacesAfterOverrun::NewLine;
+        // Two 10-unit glyphs (20) + three 10-unit spaces (30) + "後" on a 35-unit line:
+        // space 1 fits (30 <= 35), space 2 overflows (40 > 35) and wraps with space 3 onto line 2.
+        assert_eq!(
+            texts(&break_lines(&glyphs("一二   後"), &f)),
+            ["一二 ", "  後"]
+        );
+        // A space joined inside a word by a kinsoku no-start mark ("三  ，", 40 units) stays
+        // attached to its word when wrapping onto a 45-unit line.
+        let mut wide = f;
+        wide.width = Length::from_units(45);
+        assert_eq!(
+            texts(&break_lines(&glyphs("一二三  ，後"), &wide)),
+            ["一二", "三  ，", "後"]
+        );
+    }
+
+    #[test]
+    fn last_written_end_space_is_not_stretched_in_justification() {
+        let mut line = break_lines(&glyphs("a b  "), &frame(200))
+            .into_iter()
+            .next()
+            .unwrap();
+        line.written_end_spaces = 2;
+        line.end_space_stretch = super::EndSpaceStretch::VisualEnd;
+        let bounds = (line.first_stretched(), line.last_stretched());
+        // Placed: ['a'(0), ' '(1), 'b'(2), ' '(3), ' '(4)], last_visible = Some(4),
+        // last_stretched = Some(3). Interior spaces (1 and 3) stretch; index 4 does not.
+        let stretched: Vec<bool> = line
+            .placed
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| Line::is_stretched_space(&p.piece, idx, bounds))
+            .collect();
+        assert_eq!(stretched, [false, true, false, true, false]);
+
+        // Under `EndSpaceStretch::Stretches` (bidi-reordered kept end space), index 4 stretches.
+        line.end_space_stretch = super::EndSpaceStretch::Stretches;
+        let bidi_bounds = (line.first_stretched(), line.last_stretched());
+        assert!(Line::is_stretched_space(
+            &line.placed[4].piece,
+            4,
+            bidi_bounds
+        ));
     }
 
     #[test]

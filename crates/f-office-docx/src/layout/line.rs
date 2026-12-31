@@ -888,7 +888,7 @@ impl Layout<'_> {
     /// and the face uses `BalanceWidth::HalfEm`, or when the face itself is East Asian; otherwise
     /// `OS/2 xAvgCharWidth`).
     fn pre_mode15_space_spread_cap(&self, line: &Line) -> Length {
-        let bounds = (line.first_stretched(), line.last_visible());
+        let bounds = (line.first_stretched(), line.last_stretched());
         let balanced = self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice;
         line.placed
             .iter()
@@ -921,7 +921,7 @@ impl Layout<'_> {
     /// to a quarter of its face size on every alignment; from mode 15, each space shrinks by
     /// `JUSTIFIED_SPACE_SHRINK` on justified lines only.
     fn overfull_space_cap(&self, line: &Line, every_line: bool, justified: bool) -> Length {
-        let bounds = (line.first_stretched(), line.last_visible());
+        let bounds = (line.first_stretched(), line.last_stretched());
         let is_shrinkable =
             |piece: &Piece, index: usize| Line::is_adjusted_space(piece, index, bounds, true);
         if every_line {
@@ -1526,10 +1526,8 @@ impl Layout<'_> {
     }
 
     /// `line` with the spaces at its end that count as its written text in a paragraph of the
-    /// properties `props` and East Asian script `run_script`: all trailing spaces under
-    /// non-Korean East Asian `w:wordWrap w:val="0"` on a hard-ended line, or on a line that
-    /// wraps before the spaces that end the paragraph where they went to a line of their own
-    /// ([`decisions::end_spaces_after_overrun`]), so that `next` holds only them;
+    /// properties `props` and East Asian script `run_script`: all kept trailing spaces under
+    /// non-Korean East Asian `w:wordWrap w:val="0"` on both wrapped and hard-ended lines;
     /// opposite-direction trailing spaces that the target keeps at their runs' level
     /// ([`decisions::kept_end_spaces`]), and
     /// below `RTL_WRAP_SPACE_DROP_MODE` wrapped trailing spaces between right-to-left letters
@@ -1543,18 +1541,7 @@ impl Layout<'_> {
         run_script: Option<crate::props::EastAsianScript>,
     ) -> Cow<'l, Line> {
         let bidi = props.flags().bidi;
-        let word_wrap_off = self.east_asian_word_wrap_off(props, run_script);
-        let before_end_spaces = decisions::end_spaces_after_overrun(word_wrap_off)
-            == crate::lines::EndSpacesAfterOverrun::NewLine
-            && next.is_some_and(|next| {
-                next.wrapped.is_none()
-                    && !next.placed.is_empty()
-                    && next
-                        .placed
-                        .iter()
-                        .all(|p| crate::lines::is_trailing_space(&p.piece))
-            });
-        let word_wrap_kept = if word_wrap_off && (line.wrapped.is_none() || before_end_spaces) {
+        let word_wrap_kept = if self.east_asian_word_wrap_off(props, run_script) {
             line.placed
                 .iter()
                 .rev()
@@ -1590,6 +1577,12 @@ impl Layout<'_> {
             && super::bidi::ends_with_rtl_en_separator(line)
             && next.is_some_and(super::bidi::starts_with_rtl_en);
         let kept = word_wrap_kept.max(bidi_kept).max(wrapped_rtl_kept);
+        let end_space_stretch =
+            if word_wrap_kept > 0 && word_wrap_kept > bidi_kept.max(wrapped_rtl_kept) {
+                crate::lines::EndSpaceStretch::VisualEnd
+            } else {
+                crate::lines::EndSpaceStretch::Stretches
+            };
         if kept == 0 && !wraps_into_rtl_letter && !wraps_into_rtl_en {
             Cow::Borrowed(line)
         } else {
@@ -1597,6 +1590,7 @@ impl Layout<'_> {
                 written_end_spaces: kept,
                 wraps_into_rtl_letter,
                 wraps_into_rtl_en,
+                end_space_stretch,
                 ..line.clone()
             })
         }

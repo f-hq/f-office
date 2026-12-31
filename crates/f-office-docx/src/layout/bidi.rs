@@ -836,6 +836,7 @@ fn apply_visual_order(
         written_end_spaces,
         wraps_into_rtl_letter: false,
         wraps_into_rtl_en: false,
+        end_space_stretch: line.end_space_stretch,
         ..line.clone()
     };
     (reordered, order)

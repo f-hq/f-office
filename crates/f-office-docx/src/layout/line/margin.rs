@@ -212,6 +212,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         written_end_spaces: 0,
         wraps_into_rtl_letter: false,
         wraps_into_rtl_en: false,
+        end_space_stretch: crate::lines::EndSpaceStretch::Stretches,
         wrap_indent: crate::lines::WrapIndent::Kept,
         display_align: None,
         lead: Length::ZERO,

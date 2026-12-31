@@ -1640,7 +1640,7 @@ fn is_arabic_piece(line: &Line, index: usize) -> bool {
 /// Whether the piece at `index` of `line` is a widened non-East-Asian-isolated balanced space
 /// (`SpaceKind::BalancedWord`) inside the line's inner justified span.
 fn is_balanced_word_space(line: &Line, index: usize) -> bool {
-    let bounds = (line.first_stretched(), line.last_visible());
+    let bounds = (line.first_stretched(), line.last_stretched());
     index >= bounds.0
         && bounds.1.is_some_and(|v| index <= v)
         && matches!(
@@ -1871,7 +1871,7 @@ fn gap_spread(
         return (AutoSpaceSpread::default(), empty, None);
     }
     let auto_total = total_auto_space(line);
-    let bounds = (line.first_stretched(), line.last_visible());
+    let bounds = (line.first_stretched(), line.last_stretched());
     let rooms = line.stretched_space_rooms(
         true,
         |piece, index| Line::is_stretched_space(piece, index, bounds),
