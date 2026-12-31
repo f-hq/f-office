@@ -163,3 +163,49 @@ fn a_resize_a_move_and_an_autofit_of_a_table_keep_the_selection_and_are_one_step
     }
     assert_eq!(main_xml(&session), before, "each command is one step");
 }
+
+/// Selects the part `part` of the table at the middle cell of `session`'s table.
+fn select_part(session: &mut EditorSession, part: TablePart) {
+    select(session, 4, 0, 0);
+    let selection = session.table_part_selection(part).unwrap();
+    run(session, EditorCommand::SetSelection(selection));
+}
+
+#[test]
+fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_tables() {
+    let mut session = three_by_three();
+    for index in 0..9 {
+        select(&mut session, index, 0, 0);
+        type_text(&mut session, "ab");
+    }
+    let filled = |session: &EditorSession| text(session).matches("ab").count();
+    let rows = |session: &EditorSession| main_xml(session).matches("</w:tr>").count();
+    let cells = |session: &EditorSession| main_xml(session).matches("<w:tc>").count();
+    select_part(&mut session, TablePart::Rows);
+    run(&mut session, EditorCommand::DeleteForward);
+    assert_eq!((filled(&session), rows(&session)), (6, 3), "the row's cells are empty");
+    assert_eq!(session.selection().cells, Some(TablePart::Rows), "and stay selected");
+    run(&mut session, EditorCommand::DeleteBackward);
+    assert_eq!(rows(&session), 2, "Backspace deletes the selected row");
+    run(&mut session, EditorCommand::Undo);
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(filled(&session), 9, "each is one step");
+    select_part(&mut session, TablePart::Columns);
+    run(&mut session, EditorCommand::DeleteBackward);
+    assert_eq!(cells(&session), 6, "Backspace deletes the selected column");
+    run(&mut session, EditorCommand::Undo);
+    select_part(&mut session, TablePart::Table);
+    run(&mut session, EditorCommand::DeleteBackward);
+    assert!(!main_xml(&session).contains("<w:tbl>"), "and the selected table");
+    run(&mut session, EditorCommand::Undo);
+    let two = Selection::new(place(&session, 3, 0), place(&session, 4, 0));
+    run(&mut session, EditorCommand::SetSelection(two));
+    let block = session.table_part_selection(TablePart::Cells).unwrap();
+    run(&mut session, EditorCommand::SetSelection(block));
+    run(&mut session, EditorCommand::DeleteBackward);
+    assert_eq!(
+        (filled(&session), cells(&session)),
+        (7, 9),
+        "Backspace on other cells deletes their text"
+    );
+}

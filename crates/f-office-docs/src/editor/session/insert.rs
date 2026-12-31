@@ -254,7 +254,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// Distribute Rows and Distribute Columns take the whole table at a caret. The caret goes
     /// where an edit of the content leaves it; a change of the sizes or the place leaves the
     /// selection where it was.
-    fn edit_table(&mut self, edit: TableEdit) -> Result<CommandOutcome, EditRefusal> {
+    pub(super) fn edit_table(&mut self, edit: TableEdit) -> Result<CommandOutcome, EditRefusal> {
         let selection = self.selection();
         let whole = selection.cells.is_none()
             && selection.is_collapsed()
@@ -346,7 +346,10 @@ impl<H: SourceHost> EditorSession<H> {
 
     /// The block of table cells of the selection: of the part `part` of its table, or else of
     /// the part that a selection of whole cells takes, or else its cells.
-    fn selected_block(&self, part: Option<TablePart>) -> Result<CellBlock, EditRefusal> {
+    pub(super) fn selected_block(
+        &self,
+        part: Option<TablePart>,
+    ) -> Result<CellBlock, EditRefusal> {
         let (first, last) = self.selected_cells()?;
         let part = part.or(self.selection().cells).unwrap_or_default();
         Ok(self.source().cell_block(first, last, part)?)

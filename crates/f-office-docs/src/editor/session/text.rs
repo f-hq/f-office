@@ -3,11 +3,11 @@
 
 use f_office::transaction::{
     Affinity, BreakKind, Edit, EditPosition, EditRange, FirstLine, HistoryMode, NodeKey,
-    ParagraphProperty, StoryKey, VersionId,
+    ParagraphProperty, StoryKey, TablePart, VersionId,
 };
 
 use super::{Composing, EditorSession, inserted, is_empty};
-use crate::editor::commands::{CommandOutcome, EditorCommand, ImeComposition};
+use crate::editor::commands::{CommandOutcome, EditorCommand, ImeComposition, TableEdit};
 use crate::editor::{EditRefusal, Selection, SourceHost, words};
 
 /// How far `Tab` moves the first line of a paragraph, and how far a list paragraph's text
@@ -164,8 +164,11 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     /// Deletes the text of each selected range in one step of the history, and leaves the caret
-    /// where the selection was.
+    /// where the selection was; on selected table cells, the text of the cells.
     pub(super) fn delete_selection(&mut self) -> Result<CommandOutcome, EditRefusal> {
+        if self.selection().cells.is_some() {
+            return self.clear_cells();
+        }
         if !self.has_selected_text() {
             return Ok(CommandOutcome::NoOp);
         }
@@ -182,9 +185,41 @@ impl<H: SourceHost> EditorSession<H> {
         Ok(outcome)
     }
 
+    /// Deletes the text of each cell of a selection of whole table cells, as Word's `Delete`
+    /// does there: each cell keeps one empty paragraph, and the cells stay selected. A tracked
+    /// document tracks each deletion.
+    fn clear_cells(&mut self) -> Result<CommandOutcome, EditRefusal> {
+        let block = self.selected_block(None)?;
+        let source = self.source();
+        let edits: Vec<Edit> = (block.cells.iter())
+            .filter_map(|cell| source.cell_contents(*cell))
+            .filter(|range| !is_empty(*range))
+            .map(|range| Edit::ReplaceText {
+                range,
+                text: String::new(),
+            })
+            .collect();
+        if edits.is_empty() {
+            return Ok(CommandOutcome::NoOp);
+        }
+        self.commit_here(&edits)
+    }
+
     /// Deletes the selection, or the character before the caret, or at the start of a
-    /// paragraph what Word's `Backspace` takes there first.
+    /// paragraph what Word's `Backspace` takes there first. On selected whole rows, columns or a
+    /// whole table it deletes them, as Word's `Backspace` does, and on other selected cells it
+    /// deletes their text.
     fn delete_backward(&mut self) -> Result<CommandOutcome, EditRefusal> {
+        let removal = match self.selection().cells {
+            Some(TablePart::Rows) => Some(TableEdit::DeleteRow),
+            Some(TablePart::Columns) => Some(TableEdit::DeleteColumn),
+            Some(TablePart::Table) => Some(TableEdit::DeleteTable),
+            Some(_) => return self.clear_cells(),
+            None => None,
+        };
+        if let Some(removal) = removal {
+            return self.edit_table(removal);
+        }
         if self.has_selected_text() {
             return self.delete_selection();
         }
@@ -242,7 +277,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// Deletes the selection, or the character after the caret, or at the end of a paragraph
     /// joins the next paragraph of its container to it.
     fn delete_forward(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        if self.has_selected_text() {
+        if self.selection().cells.is_some() || self.has_selected_text() {
             return self.delete_selection();
         }
         let range = self.selection_range();
@@ -571,9 +606,13 @@ impl<H: SourceHost> EditorSession<H> {
         Ok(self.changed())
     }
 
-    /// Runs `edits` as one new transaction, with the selection mapped through it.
+    /// Runs `edits` as one new transaction, with the selection mapped through it. A selection
+    /// of whole table cells stays one, as the cells stay selected in Word after a change of
+    /// their sizes, their borders or their text.
     pub(super) fn commit_here(&mut self, edits: &[Edit]) -> Result<CommandOutcome, EditRefusal> {
+        let cells = self.document.selection.cells;
         self.commit(edits, HistoryMode::New)?;
+        self.document.selection.cells = cells;
         Ok(self.changed())
     }
 }
