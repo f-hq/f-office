@@ -3015,3 +3015,32 @@ fn apply_merges_east_asian_layout_and_fit_text_fields_individually() {
     assert_eq!(reverse.horizontal(), Some(true));
     assert!(reverse.fit_text().is_some_and(|ft| ft.id == 9));
 }
+
+#[test]
+fn reads_signed_and_wrapping_combine_ids() {
+    let read_id = |xml: &str| {
+        let doc = parse(xml);
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+            .combine()
+            .and_then(super::CombineState::on)
+            .and_then(|c| c.id)
+    };
+    for (attr, want) in [
+        (r#"w:id="100""#, Some(100)),
+        (r#"w:id="+42""#, Some(42)),
+        (r#"w:id="0""#, Some(0)),
+        (r#"w:id="-0""#, Some(0)),
+        (r#"w:id="-1""#, Some(-1)),
+        (r#"w:id="-952820992""#, Some(-952_820_992)),
+        (r#"w:id="-2147483648""#, Some(i32::MIN)),
+        (r#"w:id="2147483647""#, Some(i32::MAX)),
+        (r#"w:id="3000000000""#, Some(-1_294_967_296)),
+        (r#"w:id="4294967295""#, Some(-1)),
+        (r#"w:id="2147483648""#, Some(i32::MIN)),
+        (r#"w:id="-2147483649""#, Some(i32::MAX)),
+        ("", None),
+    ] {
+        let xml = format!(r#"<w:eastAsianLayout {attr} w:combine="1"/>"#);
+        assert_eq!(read_id(&xml), want, "attr={attr}");
+    }
+}

@@ -579,4 +579,39 @@ mod tests {
         assert_eq!(top[0].1, bot[0].1, "stacked rows share left x");
         assert!(top[0].2 < bot[0].2, "top row sits above bottom row");
     }
+
+    #[test]
+    fn negative_and_wrapping_combine_ids_group_consecutive_runs() {
+        for (id1, id2, should_group) in [
+            (Some("-952820992"), Some("-952820992"), true),
+            (Some("-1294967296"), Some("3000000000"), true),
+            (Some("-100"), Some("-200"), false),
+            (Some("0"), None, false),
+            (None, None, false),
+        ] {
+            let attr =
+                |id: Option<&str>| id.map_or_else(String::new, |v| format!(r#"w:id="{v}" "#));
+            let body = format!(
+                concat!(
+                    r#"<w:p>"#,
+                    r#"<w:r><w:rPr><w:eastAsianLayout {a1}w:combine="1"/></w:rPr><w:t>甲</w:t></w:r>"#,
+                    r#"<w:r><w:rPr><w:u w:val="single"/><w:eastAsianLayout {a2}w:combine="1"/></w:rPr><w:t>乙</w:t></w:r>"#,
+                    r#"</w:p>"#,
+                ),
+                a1 = attr(id1),
+                a2 = attr(id2),
+            );
+            let list = lay_out_as(&body, None, 15, CombineLayout::Stacked);
+            let first = find_all(&list, '甲');
+            let second = find_all(&list, '乙');
+            assert_eq!((first.len(), second.len()), (1, 1));
+            let stacked = first[0].1 == second[0].1 && first[0].2 < second[0].2;
+            let side_by_side = first[0].1 < second[0].1 && first[0].2 == second[0].2;
+            assert_eq!(
+                (stacked, side_by_side),
+                (should_group, !should_group),
+                "runs ({id1:?}, {id2:?}) expected grouped={should_group}, got {first:?} vs {second:?}"
+            );
+        }
+    }
 }

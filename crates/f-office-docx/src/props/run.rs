@@ -131,8 +131,9 @@ impl CombineBrackets {
 /// Resolved properties of two-in-one combined text (`w:eastAsianLayout w:combine="1"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Combine {
-    /// Grouping identifier (`w:id`): consecutive runs with the same `id` combine into one block.
-    pub(crate) id: Option<u32>,
+    /// Grouping identifier (`w:id`): consecutive runs with the same 32-bit signed `id`
+    /// (`ST_DecimalNumber`, wrapped modulo `2^32`) combine into one block.
+    pub(crate) id: Option<i32>,
     /// Enclosing bracket style (`w:combineBrackets`).
     pub(crate) brackets: CombineBrackets,
 }
@@ -2258,7 +2259,7 @@ impl RunProps {
             Some(true) => {
                 let id = doc
                     .attribute(node, Some(W), "id")
-                    .and_then(|v| v.trim().parse::<u32>().ok());
+                    .and_then(parse_combine_id);
                 let brackets = match doc.attribute(node, Some(W), "combineBrackets") {
                     Some("round") => CombineBrackets::Round,
                     Some("square") => CombineBrackets::Square,
@@ -3060,6 +3061,15 @@ impl RunBorderSpec {
         self.border
             .map_or(Length::ZERO, |border| border.total_width() + border.space)
     }
+}
+
+/// Parses `w:eastAsianLayout/@w:id` (`ST_DecimalNumber`) as a 32-bit two's-complement grouping
+/// identifier, wrapping values outside `i32` modulo `2^32` as Word for Windows does.
+fn parse_combine_id(raw: &str) -> Option<i32> {
+    let value = raw.trim().parse::<i64>().ok()?;
+    let modulus = i64::from(u32::MAX) + 1;
+    let wrapped = u32::try_from(value.rem_euclid(modulus)).ok()?;
+    Some(i32::from_le_bytes(wrapped.to_le_bytes()))
 }
 
 /// Reads a `w:rPr/w:fitText` element (`w:val` twips measure and optional `w:id`).
