@@ -1093,7 +1093,8 @@ fn record_single_column_cell(
     spec.min = spec.min.max(cell_min + sp_col);
     spec.max = spec.max.max(cell_max + sp_col);
     let asked = match span.cell.width {
-        Some(PreferredWidth::Length(w)) if w > Length::ZERO => Some(AskedCell::Twips(w + sp_col)),
+        // A width of 0 twips is a width too, which the column's least width then raises.
+        Some(PreferredWidth::Length(w)) if w >= Length::ZERO => Some(AskedCell::Twips(w + sp_col)),
         None => Some(AskedCell::Nothing(cell_max + sp_col)),
         Some(_) => None,
     };
