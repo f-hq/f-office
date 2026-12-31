@@ -3,10 +3,13 @@
 //! the document has one writer. The source document is its own owner in the session's tests; in
 //! an editor, the layout engine is, so that each transaction is laid out as it commits.
 
-use f_office::MarkupMode;
+use std::collections::BTreeSet;
+
 use f_office::transaction::{
-    Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument, ThreadComment, TrackedChange,
+    Commit, Edit, EditRange, HistoryMode, NodeKey, Refusal, SourceDocument, ThreadComment,
+    TrackedChange,
 };
+use f_office::{HeadingSection, MarkupMode};
 
 use super::EditRefusal;
 
@@ -104,6 +107,31 @@ pub trait SourceHost {
     /// Returns the host's failure when it cannot show the document in `mode`, and then keeps
     /// the mode before.
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, Self::Failure>;
+
+    /// The headings of the body in order, with whether the pages show what is below each; none
+    /// from a host without pages.
+    fn heading_sections(&self) -> Vec<HeadingSection> {
+        Vec::new()
+    }
+
+    /// The collapsed headings whose sections hold the paragraph `paragraph`, the outermost
+    /// first; none for a paragraph that the pages can show.
+    fn headings_over(&self, _paragraph: NodeKey) -> Vec<NodeKey> {
+        Vec::new()
+    }
+
+    /// Hides the blocks below the headings `headings`, and below no other, on the pages. The
+    /// document stays as it is; a host without pages has nothing to do.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host's failure when it cannot lay out the pages again, which then stay.
+    fn set_collapsed_headings(
+        &mut self,
+        _headings: BTreeSet<NodeKey>,
+    ) -> Result<(), Self::Failure> {
+        Ok(())
+    }
 
     /// Whether the writer made each of the tracked changes `changes` of the source: those that
     /// carry their name, unless the host knows who made a change.

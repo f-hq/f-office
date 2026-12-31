@@ -144,21 +144,33 @@ pub enum Unit {
     Word,
     /// A sentence and the spaces after it, as a click with the command key selects.
     Sentence,
+    /// A line of a page, as a click in the selection bar selects.
+    Line,
     /// A paragraph, as a triple click selects.
     Paragraph,
+    /// A whole story, as a triple click in the selection bar selects.
+    Story,
 }
 
 impl Unit {
-    /// The unit of a press that is the `clicks`th of quick clicks in one place, with the
-    /// command key held or not: one click selects a sentence with the command key, and a
-    /// grapheme cluster without it.
+    /// The unit of a press that is the `clicks`th of quick clicks in one place.
     #[must_use]
-    pub const fn of_press(clicks: u32, command: bool) -> Self {
+    pub const fn of_press(clicks: u32) -> Self {
         match clicks {
-            0 | 1 if command => Self::Sentence,
             0 | 1 => Self::Grapheme,
             2 => Self::Word,
             _ => Self::Paragraph,
+        }
+    }
+
+    /// The unit of a press in the selection bar that is the `clicks`th of quick clicks in one
+    /// place, as Word counts them there: a line, a paragraph, and the whole story.
+    #[must_use]
+    pub const fn of_bar_press(clicks: u32) -> Self {
+        match clicks {
+            0 | 1 => Self::Line,
+            2 => Self::Paragraph,
+            _ => Self::Story,
         }
     }
 }
@@ -247,7 +259,18 @@ impl Texts {
                 };
                 (paragraph(start), end)
             }
+            Unit::Line => match self.line_of(place) {
+                Some((start, end)) if (end as usize) < text.len() => {
+                    (paragraph(start as usize), paragraph(end as usize))
+                }
+                Some((start, _)) => (paragraph(start as usize), end_of_paragraph),
+                None => (paragraph(0), end_of_paragraph),
+            },
             Unit::Paragraph => (paragraph(0), end_of_paragraph),
+            Unit::Story => {
+                let whole = self.story_range(place.story);
+                (whole.start, whole.end)
+            }
         }
     }
 }

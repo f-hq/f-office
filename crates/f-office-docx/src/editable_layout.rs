@@ -38,8 +38,8 @@ mod projection;
 mod table_edit;
 mod tail;
 
-pub use projection::EditFailure;
 use projection::Projection;
+pub use projection::{EditFailure, HeadingSection};
 use tail::{PageStamp, PassOutcome, PendingMultiPage, TailReflow};
 
 /// The blocks that an edit changed, for the reflow after it.

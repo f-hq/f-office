@@ -11,7 +11,7 @@
 
 mod stories;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -24,7 +24,9 @@ use f_office::transaction::{
     Affinity, BlockChange, ChangeSet, CommentThread, Commit, EditPosition, EditRange, Fragment,
     NodeKey, StoryKey, TrackedChange, VersionId,
 };
-use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
+use f_office::{
+    Address, Document, HeadingSection, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind,
+};
 use f_office_docs::editor::{LayoutHost, Selection};
 use f_office_docs_collab::{Attribution, CollabDoc, CollabError, CollabHost, MediaFile, MediaName};
 use f_office_docx::blank::{BlankDocument, PageSize};
@@ -263,6 +265,8 @@ pub struct DocSession {
     outline_waits: bool,
     /// Whether the laid-out document contains footnotes or endnotes.
     has_notes: bool,
+    /// The headings of the body as the layouts left them, read when first asked for.
+    heading_sections: OnceCell<Vec<HeadingSection>>,
     /// Why the engine could not lay out the last transaction of a command, which the session
     /// then refused, until a later transaction is laid out.
     layout_error: Option<String>,
@@ -446,6 +450,7 @@ impl DocSession {
             page_margins: RefCell::new(HashMap::new()),
             flat,
             story_flat: None,
+            heading_sections: OnceCell::new(),
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
             font_face_count,
             last_serialize_ms: Cell::new(None),
@@ -848,6 +853,12 @@ impl DocSession {
     pub fn comment_fill(&self, author: &str) -> u32 {
         let [red, green, blue] = self.session.host().engine().comment_fill(author);
         u32::from_be_bytes([0, red, green, blue])
+    }
+
+    /// The headings of the body, in order, with whether each is collapsed.
+    pub(crate) fn heading_sections(&self) -> &[HeadingSection] {
+        self.heading_sections
+            .get_or_init(|| self.session.heading_sections())
     }
 
     /// The index in the body's story text of the last layout of the paragraph that shows the
@@ -1499,6 +1510,9 @@ impl DocSession {
             let engine = self.session.host().engine();
             self.has_notes = engine.text_map().has_story(TextStory::Footnotes)
                 || engine.text_map().has_story(TextStory::Endnotes);
+        }
+        if tail_pages.is_none() {
+            self.heading_sections.take();
         }
         let kept = fast_path && before.0 == self.body_text.paragraphs;
         self.refresh_outline(&laid_out, kept);

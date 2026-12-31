@@ -6,16 +6,21 @@
 //! layout engine lays out as they commit, so that only the paragraphs that they change are
 //! laid out again, and an undo takes back only the person's own edits.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use f_office::transaction::{
-    ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument, ThreadComment, TrackedChange,
+    ChangeSet, Commit, Edit, EditRange, HistoryMode, NodeKey, SourceDocument, ThreadComment,
+    TrackedChange,
 };
 use f_office::{
-    ArtPictures, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate, MarkupMode,
+    ArtPictures, EditableLayoutEngine, FontDatabase, HeadingSection, IncrementalEditUpdate,
+    MarkupMode,
 };
 use f_office_docs::editor::{EditRefusal, LayoutHost, SourceHost};
 use f_office_docs_collab::{CollabDoc, CollabError, CollabHost};
+
+use crate::dates::utc_now_text;
 
 /// The source host of the editor's document: the layout host, alone or in a live room.
 #[derive(Debug)]
@@ -108,6 +113,13 @@ impl SessionHost {
     }
 }
 
+/// `host` with the time now for the tracked changes of its next edit, as a live room's host has
+/// it from its clock.
+fn dated(host: &mut LayoutHost) -> &mut LayoutHost {
+    host.set_revision_date(utc_now_text());
+    host
+}
+
 impl SourceHost for SessionHost {
     type Failure = EditRefusal;
 
@@ -126,7 +138,9 @@ impl SourceHost for SessionHost {
         mode: HistoryMode,
     ) -> Result<Commit, EditRefusal> {
         match self {
-            Self::Solo(host) => host.apply(edits, selection, mode).map_err(Into::into),
+            Self::Solo(host) => dated(host)
+                .apply(edits, selection, mode)
+                .map_err(Into::into),
             Self::Room(room) => room.apply(edits, selection, mode).map_err(Into::into),
         }
     }
@@ -147,14 +161,14 @@ impl SourceHost for SessionHost {
 
     fn compose(&mut self, edits: &[Edit]) -> Result<Commit, EditRefusal> {
         match self {
-            Self::Solo(host) => host.compose(edits).map_err(Into::into),
+            Self::Solo(host) => dated(host).compose(edits).map_err(Into::into),
             Self::Room(room) => room.compose(edits).map_err(Into::into),
         }
     }
 
     fn end_composition(&mut self) -> Result<Option<Commit>, EditRefusal> {
         match self {
-            Self::Solo(host) => host.end_composition().map_err(Into::into),
+            Self::Solo(host) => dated(host).end_composition().map_err(Into::into),
             Self::Room(room) => room.end_composition().map_err(Into::into),
         }
     }
@@ -206,6 +220,18 @@ impl SourceHost for SessionHost {
             Self::Solo(host) => host.set_own_tracking(on),
             Self::Room(room) => room.set_own_tracking(on),
         }
+    }
+
+    fn heading_sections(&self) -> Vec<HeadingSection> {
+        self.layout().heading_sections()
+    }
+
+    fn headings_over(&self, paragraph: NodeKey) -> Vec<NodeKey> {
+        self.layout().headings_over(paragraph)
+    }
+
+    fn set_collapsed_headings(&mut self, headings: BTreeSet<NodeKey>) -> Result<(), EditRefusal> {
+        (self.layout_mut().set_collapsed_headings(headings)).map_err(Into::into)
     }
 
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditRefusal> {

@@ -301,7 +301,7 @@ impl PaintFormat {
     /// Whether it paints the next selection.
     #[must_use]
     pub const fn is_active(self) -> bool {
-        !matches!(self, Self::Off)
+        matches!(self, Self::Once | Self::Locked)
     }
 }
 
@@ -593,6 +593,14 @@ pub enum EditorCommand {
     SelectAll,
     /// Update the active caret or selection.
     SetSelection(Selection),
+    /// Selects the text of several places of one story (**Selected ranges**), as a column of
+    /// text or a drag with the command key does.
+    SetSelections {
+        /// The selection that the caret keys move.
+        main: Selection,
+        /// What is selected besides it. No two ranges share text.
+        others: Vec<EditRange>,
+    },
     /// Puts the caret into a story, such as the header of a double click: at its start, in a note
     /// after its mark.
     EnterStory(StoryKey),
@@ -854,6 +862,16 @@ pub enum EditorCommand {
     /// Show the document's tracked changes as the display says, for this person alone; the
     /// document keeps them.
     SetMarkupDisplay(MarkupDisplay),
+    /// Hide or show the blocks below a heading, up to the next heading of its level or of a
+    /// higher one, for this person alone; the document keeps them.
+    SetHeadingCollapsed {
+        /// The heading's paragraph.
+        heading: NodeKey,
+        /// Whether the blocks below it take no room on the pages.
+        collapsed: bool,
+    },
+    /// Hide or show the blocks below every heading.
+    SetAllHeadingsCollapsed(bool),
     /// Accept the tracked changes of the scope that the range of the text with every change shown
     /// meets, those of one listed change (`TrackedChange::shown`, `TrackedChangeKind::scope`).
     AcceptChange(EditRange, ChangeScope),
@@ -1008,7 +1026,7 @@ command_kinds! {
     InsertPageBreak, InsertColumnBreak, InsertHorizontalLine, InsertTable, InsertImage, EditTable,
     ResizeTableColumn, ResizeTableRow, SetCellSize, SetCellBorders, ApplyBorderPen, InsertTab,
     OutdentTab, InsertTabCharacter,
-    SelectAll, SetSelection, EnterStory, LeaveStory, InsertHeader, InsertFooter, RemoveHeader,
+    SelectAll, SetSelection, SetSelections, EnterStory, LeaveStory, InsertHeader, InsertFooter, RemoveHeader,
     RemoveFooter, SetOwnFirstPage, SetEvenAndOddHeaders, InsertFootnote, InsertEndnote,
     ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
     PasteMerged, SetPasteFormat, TogglePasteOptions, MoveSelection, EditObject, CopyObject, ChangeSelectedObject,
@@ -1023,7 +1041,8 @@ command_kinds! {
     TogglePagination, ToggleBulletedList, ToggleNumberedList, ApplyBullets, ApplyNumbering,
     AddTabStop, MoveTabStop, RemoveTabStop, InsertOrEditLink, ApplyLink, RemoveLink, CopyLink,
     SetPageSetup, SetMargins, SetColumns, SetFindQuery, FindNext, FindPrevious, ReplaceCurrent,
-    ReplaceAll, CloseFind, SetEditingMode, SetMarkupDisplay, AcceptChange, RejectChange,
+    ReplaceAll, CloseFind, SetEditingMode, SetMarkupDisplay,
+    SetHeadingCollapsed, SetAllHeadingsCollapsed, AcceptChange, RejectChange,
     AcceptAllChanges, RejectAllChanges, ReplyToChange, AddComment,
     ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
     ToggleWordCountPill, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,

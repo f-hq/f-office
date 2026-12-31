@@ -34,6 +34,9 @@ pub enum PointerKind {
 pub enum HitKind {
     /// A drawn page.
     Page,
+    /// The selection bar of a drawn page ([`Viewer::over_selection_bar`]), when the shell has
+    /// one: a press there selects whole lines.
+    SelectionBar,
     /// The space of the scroll area around and between the pages.
     Gap,
     /// A scroll bar.
@@ -46,6 +49,10 @@ pub enum HitKind {
 
 /// A press of a pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each modifier key is held or not, on its own"
+)]
 pub struct Down {
     /// The point of the viewport in CSS pixels.
     pub at: (f64, f64),
@@ -57,6 +64,8 @@ pub struct Down {
     pub shift: bool,
     /// Whether the command key was held: Ctrl, or Cmd on a Mac.
     pub command: bool,
+    /// Whether Alt was held, or Option on a Mac.
+    pub alt: bool,
     /// The time in milliseconds, on the shell's clock.
     pub time: f64,
     /// Where it landed.
@@ -99,6 +108,18 @@ pub struct Handled {
     pub ended: bool,
 }
 
+/// What a pending press selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gesture {
+    /// The text from the press to the pointer.
+    Text,
+    /// With the command key: the sentence under it as a click, and as a drag the text from the
+    /// press to the pointer besides what was selected.
+    Command,
+    /// With Alt: the column of text between the press and the pointer.
+    Column,
+}
+
 /// The input state of the pointer (**Input state**).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Input {
@@ -113,6 +134,8 @@ pub(crate) enum Input {
     Pending {
         /// Where it began.
         at: (f64, f64),
+        /// What it selects.
+        gesture: Gesture,
     },
     /// A touch on a page that has not moved by [`TOUCH_STILL`]: held for [`LONG_PRESS`], it
     /// selects the word under it, and released sooner it is a tap, which clears the selection.
@@ -154,15 +177,17 @@ pub(crate) struct Click {
 
 impl Viewer {
     /// Takes a raw event of the pointer. A press of the main button of a mouse or a pen on a
-    /// page is the viewer's: a double or a triple click, a click with the command key, which
-    /// selects a sentence, or a press with Shift on a selection, selects at once; another press selects only once it moves by more than [`DRAG_START`],
-    /// and its release without that move clears the selection. A touch on a page selects the
+    /// page is the viewer's: a double or a triple click, a press in the selection bar or a
+    /// press with Shift on a selection selects at once; another press selects only once it
+    /// moves by more than [`DRAG_START`]. Its release without that move clears the selection,
+    /// or with the command key selects the sentence under it. A drag with the command key adds
+    /// to the selection, and one with Alt selects a column of text. A touch on a page selects the
     /// word under it when held still for [`LONG_PRESS`], and clears the selection as a tap; a
     /// touch that moves is the browser's. A press on a handle of the selection, with any
     /// pointer, moves that end. Any other press is the browser's and changes nothing. A cancel
     /// and a blur end any press and keep the selection.
     pub fn pointer(&mut self, event: PointerEvent) -> Handled {
-        let before = (self.selection, self.scroll);
+        let before = (self.selection, self.others.clone(), self.scroll);
         let ended = match event {
             PointerEvent::Down(down) => self.press(down),
             PointerEvent::Move { at, time } => {
@@ -176,7 +201,7 @@ impl Viewer {
             PointerEvent::Cancel | PointerEvent::Blur => self.end_press(),
         };
         Handled {
-            changed: (self.selection, self.scroll) != before,
+            changed: (self.selection, self.others.clone(), self.scroll) != before,
             ended,
         }
     }
@@ -193,11 +218,14 @@ impl Viewer {
         self.input = match down.hit {
             _ if !down.primary => Input::Browser,
             HitKind::StartHandle | HitKind::EndHandle => self.grab_end(down),
-            HitKind::Page if down.pointer == PointerKind::Touch => Input::Touching {
-                at: down.at,
-                time: down.time,
-            },
+            HitKind::Page | HitKind::SelectionBar if down.pointer == PointerKind::Touch => {
+                Input::Touching {
+                    at: down.at,
+                    time: down.time,
+                }
+            }
             HitKind::Page => self.click(down),
+            HitKind::SelectionBar => self.click_bar(down),
             HitKind::Gap | HitKind::ScrollBar => Input::Browser,
         };
         ended
@@ -210,15 +238,52 @@ impl Viewer {
     fn click(&mut self, down: Down) -> Input {
         let clicks = self.count_clicks(down.at, down.time);
         let extend = down.shift && self.selection.is_some();
-        let unit = Unit::of_press(clicks, down.command);
+        let unit = Unit::of_press(clicks);
         if extend || unit != Unit::Grapheme {
+            // The first click of a double click with the command key selected a sentence: the
+            // word goes with what was selected before it.
+            self.others = if down.command && unit == Unit::Word {
+                std::mem::take(&mut self.kept)
+            } else {
+                Vec::new()
+            };
             self.pointer_down(down.at, unit, extend);
             return Input::selecting(down.time);
         }
+        if down.command {
+            self.kept = self.selected_ranges();
+            return Input::Pending {
+                at: down.at,
+                gesture: Gesture::Command,
+            };
+        }
         if self.caret_mode {
+            self.others.clear();
             self.pointer_down(down.at, unit, false);
         }
-        Input::Pending { at: down.at }
+        Input::Pending {
+            at: down.at,
+            gesture: if down.alt {
+                Gesture::Column
+            } else {
+                Gesture::Text
+            },
+        }
+    }
+
+    /// The state of a press in the selection bar: it selects the line beside it, as a double
+    /// click the paragraph and as a triple click the story, and a drag goes on by the same
+    /// unit. The command key keeps what was selected.
+    fn click_bar(&mut self, down: Down) -> Input {
+        let clicks = self.count_clicks(down.at, down.time);
+        self.others = if down.command {
+            self.selected_ranges()
+        } else {
+            Vec::new()
+        };
+        let extend = down.shift && self.selection.is_some();
+        self.pointer_down(down.at, Unit::of_bar_press(clicks), extend);
+        Input::selecting(down.time)
     }
 
     /// The state of a press on a handle: the selection's other end becomes the anchor, and the
@@ -263,10 +328,8 @@ impl Viewer {
     /// event.
     fn moved(&mut self, at: (f64, f64), time: f64) {
         match self.input {
-            Input::Pending { at: start } if distance(at, start) > DRAG_START => {
-                if self.press.is_none() {
-                    self.pointer_down(start, Unit::Grapheme, false);
-                }
+            Input::Pending { at: start, gesture } if distance(at, start) > DRAG_START => {
+                self.start_drag(start, gesture);
                 self.input = Input::selecting(time);
             }
             Input::Touching { at: start, .. } if distance(at, start) > TOUCH_STILL => {
@@ -288,6 +351,22 @@ impl Viewer {
         }
     }
 
+    /// Starts to select from `start`, where a press for `gesture` began: with the command key
+    /// beside the ranges selected before, and else in their place.
+    fn start_drag(&mut self, start: (f64, f64), gesture: Gesture) {
+        self.others = if gesture == Gesture::Command {
+            std::mem::take(&mut self.kept)
+        } else {
+            Vec::new()
+        };
+        if self.press.is_none() {
+            self.pointer_down(start, Unit::Grapheme, false);
+        }
+        if gesture == Gesture::Column {
+            self.start_column(start);
+        }
+    }
+
     /// Ends a press at its release, and returns whether it was the viewer's. A pending press
     /// is a click and a touch a tap: it clears the selection and makes the story under it the
     /// one of Ctrl+A. In caret mode, a click keeps the caret that its press put, even when the
@@ -295,7 +374,17 @@ impl Viewer {
     fn released(&mut self) -> bool {
         match std::mem::take(&mut self.input) {
             Input::Pending { .. } if self.press.take().is_some() => true,
-            Input::Pending { at } | Input::Touching { at, .. } => {
+            Input::Pending {
+                at,
+                gesture: Gesture::Command,
+            } => {
+                self.others.clear();
+                self.pointer_down(at, Unit::Sentence, false);
+                self.pointer_up();
+                true
+            }
+            Input::Pending { at, .. } | Input::Touching { at, .. } => {
+                self.others.clear();
                 if let Some(place) = self.text_place(at, Reach::Part) {
                     self.pressed_story = place.story;
                     if self.caret_mode {

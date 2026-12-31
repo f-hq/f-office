@@ -3,11 +3,15 @@
 //! commits, and the host keeps the engine's updates of the pages and the change sets of the
 //! commits until the editor takes them to draw the pages again.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use f_office::transaction::{ChangeSet, Commit, Edit, EditRange, HistoryMode, SourceDocument};
+use f_office::transaction::{
+    ChangeSet, Commit, Edit, EditRange, HistoryMode, NodeKey, SourceDocument,
+};
 use f_office::{
-    ArtPictures, EditFailure, EditableLayoutEngine, FontDatabase, IncrementalEditUpdate, MarkupMode,
+    ArtPictures, EditFailure, EditableLayoutEngine, FontDatabase, HeadingSection,
+    IncrementalEditUpdate, MarkupMode,
 };
 
 use super::SourceHost;
@@ -165,6 +169,22 @@ impl SourceHost for LayoutHost {
 
     fn set_first_list_id(&mut self, first: Option<u32>) {
         self.engine.set_first_list_id(first);
+    }
+
+    fn heading_sections(&self) -> Vec<HeadingSection> {
+        self.engine.heading_sections()
+    }
+
+    fn headings_over(&self, paragraph: NodeKey) -> Vec<NodeKey> {
+        self.engine.headings_over(paragraph)
+    }
+
+    fn set_collapsed_headings(&mut self, headings: BTreeSet<NodeKey>) -> Result<(), EditFailure> {
+        let update = self
+            .engine
+            .set_collapsed_headings(headings, (&self.fonts, &self.art))?;
+        self.updates.push(update);
+        Ok(())
     }
 
     fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditFailure> {

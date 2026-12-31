@@ -66,6 +66,9 @@ pub const CARD_WIDTH: f32 = 282.0;
 /// The space around the cards and between two of them.
 const GAP: f32 = 8.0;
 
+/// The key of the row of the card on the page.
+const ON_PAGE: &str = "on-page";
+
 /// The round corners of a card.
 const CARD_RADIUS: f32 = size::RADIUS;
 
@@ -1171,37 +1174,13 @@ impl EditorShell {
         let shown = whole_change(change, with);
         let scope = change.kind.scope();
         let open = self.review_panel.open == Some(OpenCard::Change(shown, scope));
-        let mut row = author_row(
-            writer,
-            &format!("change-{index}"),
-            shown_date(change.date.as_deref()),
+        let row = Self::change_row(
+            (&format!("change-{index}"), index),
+            (change, shown, writer),
+            allowed,
             colors,
             cx,
         );
-        if allowed.accepts() {
-            let button = icon_action(
-                ("review-accept", index),
-                Icon::Check,
-                t(cx, MessageKey::EditorReviewAccept),
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-                shell.run_editor(EditorCommand::AcceptChange(shown, scope), window, cx);
-            }));
-            row = row.child(named(format!("review-accept-{index}"), button));
-        }
-        if allowed.withdraws(writer) {
-            let button = icon_action(
-                ("review-reject", index),
-                Icon::Close,
-                t(cx, MessageKey::EditorReviewReject),
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
-                shell.run_editor(EditorCommand::RejectChange(shown, scope), window, cx);
-            }));
-            row = row.child(named(format!("review-reject-{index}"), button));
-        }
         let mut body = card(cx)
             .id(("review-change", index))
             .debug_selector(move || format!("review-change-{index}"))
@@ -1227,6 +1206,100 @@ impl EditorShell {
             shell.open_change(((shown, scope), range), window, cx);
         }))
         .into_any_element()
+    }
+
+    /// The row of a card of the change `change` of the text `shown`: its author and date, and
+    /// Accept and Reject as the person may. `key` names the row and `index` its buttons.
+    fn change_row(
+        (key, index): (&str, usize),
+        (change, shown, writer): (&TrackedChange, EditRange, Writer<'_>),
+        allowed: Allowed<'_>,
+        colors: &Colors<'_>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let scope = change.kind.scope();
+        let on_page = key == ON_PAGE;
+        let date = shown_date(change.date.as_deref());
+        let mut row = author_row(writer, key, date, colors, cx);
+        let name = |of: &str| {
+            if on_page {
+                format!("change-card-{of}")
+            } else {
+                format!("review-{of}-{index}")
+            }
+        };
+        if allowed.accepts() {
+            let name = name("accept");
+            let button = icon_action(
+                SharedString::from(name.clone()),
+                Icon::Check,
+                t(cx, MessageKey::EditorReviewAccept),
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                shell.run_editor(EditorCommand::AcceptChange(shown, scope), window, cx);
+            }));
+            row = row.child(named(name, button));
+        }
+        if allowed.withdraws(writer) {
+            let name = name("reject");
+            let button = icon_action(
+                SharedString::from(name.clone()),
+                Icon::Close,
+                t(cx, MessageKey::EditorReviewReject),
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                shell.run_editor(EditorCommand::RejectChange(shown, scope), window, cx);
+            }));
+            row = row.child(named(name, button));
+        }
+        row
+    }
+
+    /// The card on the page of the change that a click chose, the change `change` of the review
+    /// items (**Change card**).
+    pub(super) fn render_change_card(
+        &self,
+        change: usize,
+        state: &ChromeState,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let review = &state.review;
+        // The card of the panel that shows the change, which an insertion shares with the
+        // deletion whose text it replaces.
+        let (first, with) = review.entries.iter().find_map(|entry| match entry {
+            ReviewEntry::Change {
+                change: first,
+                with,
+                ..
+            } if *first == change || *with == Some(change) => Some((*first, *with)),
+            _ => None,
+        })?;
+        let found = review.changes.get(first)?;
+        let writer = Writer::of_change(review, first)?;
+        let with = with.and_then(|with| review.changes.get(with));
+        let palette = ChromeTheme::palette(cx);
+        let colors = Colors::of(state, window);
+        let row = Self::change_row(
+            (ON_PAGE, first),
+            (found, whole_change(found, with), writer),
+            Allowed::of(state),
+            &colors,
+            cx,
+        );
+        let words = div()
+            .text_size(px(size::TEXT))
+            .text_color(palette.ink.hsla())
+            .child(change_words(found, with, cx));
+        let body = card(cx)
+            .id("change-card")
+            .debug_selector(|| "change-card".to_owned())
+            .border_color(palette.line.hsla())
+            .child(row)
+            .child(words);
+        Some(body.into_any_element())
     }
 
     /// The start of the group `group` of `count` threads: a line with their number, which opens

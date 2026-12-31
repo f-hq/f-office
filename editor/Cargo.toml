@@ -184,6 +184,7 @@ web-sys = { version = "0.3", features = [
     "Clipboard",
     "ClipboardEvent",
     "ClipboardItem",
+    "CssStyleDeclaration",
     "DataTransfer",
     "Document",
     "DragEvent",

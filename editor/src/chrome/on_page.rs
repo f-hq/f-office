@@ -1,10 +1,11 @@
 //! The controls that the chrome shows on the pages, as Word does: the mini toolbar over a
 //! selection that the pointer made and over the page menu, the Layout Options beside the
-//! selected picture, and the Paste Options below a paste.
+//! selected picture, the Paste Options below a paste, and the card of the tracked change that a
+//! click chose.
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     anchored, deferred, div, point, px,
 };
 use gpui_component::{
@@ -27,6 +28,9 @@ const MINI_GAP: f32 = 8.0;
 
 /// The height of the mini toolbar of text, in CSS pixels.
 const MINI_HEIGHT: f32 = 76.0;
+
+/// The space between the line of a tracked change and its card, in CSS pixels.
+const CARD_GAP: f32 = 6.0;
 
 /// The space between the selected object and the Layout Options button, in CSS pixels, as in
 /// Word.
@@ -125,6 +129,7 @@ impl EditorShell {
     pub(super) fn render_page_controls(
         &mut self,
         state: &ChromeState,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let controls = &state.controls;
@@ -143,6 +148,15 @@ impl EditorShell {
         }
         if let Some(paste) = controls.paste {
             parts.push(self.render_paste_options(paste, cx));
+        }
+        if let Some(change) = controls.change
+            && let Some(card) = self.render_change_card(change.change, state, window, cx)
+        {
+            let at = point(
+                change.anchor.origin.x,
+                change.anchor.bottom() + px(CARD_GAP),
+            );
+            parts.push(placed(at, Anchor::TopLeft, card));
         }
         if let Some(mini) = controls.mini {
             let body = match object {

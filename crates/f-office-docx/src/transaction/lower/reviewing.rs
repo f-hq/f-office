@@ -257,7 +257,7 @@ struct Before {
 
 /// What the review of a range meets: the paragraphs that it reads, the revision elements that
 /// it takes and the paragraphs that it touches.
-type Met = (Vec<NodeKey>, BTreeSet<NodeKey>, Vec<NodeKey>);
+pub(super) type Met = (Vec<NodeKey>, BTreeSet<NodeKey>, Vec<NodeKey>);
 
 impl SourceDocument {
     /// The authors of the tracked changes that the review of `range` within `scope` takes
@@ -303,7 +303,7 @@ impl Work<'_> {
 
     /// Accepts (`accept`) or rejects the tracked changes that `range` of the text with every
     /// change shown meets, those of `scope` or of every one, and gives the range over the same
-    /// text after the review.
+    /// text after the review. A review of a whole half of a move takes its other half too.
     pub(super) fn review_range(
         &mut self,
         range: EditRange,
@@ -313,9 +313,11 @@ impl Work<'_> {
         let met = self.showing_all(|work| work.meet_range(range, scope))?;
         let mode = self.markup_mode;
         let range = markup_map(&self.part, showing_all(mode), mode).map_range(range);
-        Ok(self
+        let halves = self.other_halves(&met.1);
+        let range = self
             .review_met(met, accept)?
-            .map_or(range, |step| step.map_range(range)))
+            .map_or(range, |step| step.map_range(range));
+        self.review_other_halves(halves, range, accept)
     }
 
     /// Accepts (`accept`) or rejects every tracked change of the document, or every one of
@@ -477,7 +479,7 @@ impl Work<'_> {
 
     /// Accepts (`accept`) or rejects what a review met, and gives the map of the places of the
     /// text through it; none when it met no change.
-    fn review_met(
+    pub(super) fn review_met(
         &mut self,
         (paragraphs, mut found, touched): Met,
         accept: bool,
@@ -844,7 +846,7 @@ impl Work<'_> {
     }
 
     /// The paragraph that holds `node`, when a paragraph holds it.
-    fn paragraph_of(&self, node: NodeKey) -> Option<NodeKey> {
+    pub(super) fn paragraph_of(&self, node: NodeKey) -> Option<NodeKey> {
         let mut at = self.part.parent(node);
         while let Some(parent) = at {
             if self.part.is(parent, W, "p") {

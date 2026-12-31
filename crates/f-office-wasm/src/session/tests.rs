@@ -582,6 +582,7 @@ fn names_the_kinds_of_a_press() {
         pointer: PointerKind::Touch,
         shift: true,
         command: true,
+        alt: false,
         time: 3.0,
         hit: HitKind::ScrollBar,
     };

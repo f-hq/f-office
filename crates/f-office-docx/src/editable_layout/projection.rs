@@ -9,6 +9,7 @@
 //! the content of a table's cells lays out the table again from the rows that it changed.
 
 mod body_index;
+mod collapsed;
 mod parts;
 mod states;
 mod stories;
@@ -16,6 +17,8 @@ mod table_cell;
 mod tree;
 
 use body_index::BodyIndex;
+use collapsed::Collapsed;
+pub use collapsed::HeadingSection;
 pub(crate) use parts::PartsChange;
 use states::{ReadingStates, ScannedChildren};
 use table_cell::TableCellRead;
@@ -92,6 +95,8 @@ pub(super) struct Projection {
     /// Where the blocks of the body come from among its children, while the engine can read a
     /// window of the children alone.
     windows: Option<Windows>,
+    /// The headings whose sections take no room on the pages.
+    collapsed: Collapsed,
 }
 
 /// Where the blocks of a body come from among its children, which the engine keeps while it
@@ -177,6 +182,7 @@ impl Projection {
             source,
             body,
             windows: None,
+            collapsed: Collapsed::default(),
         };
         projection.windows = projection.windows_of(parsed);
         Ok(projection)
@@ -496,7 +502,8 @@ impl EditableLayoutEngine {
         if let Some((ended, _)) = ended {
             commit = ended.then(commit);
         }
-        Ok((commit, self.put_reparsed(whole, (fonts, art))))
+        let update = self.put_reparsed(whole, (fonts, art));
+        Ok((commit, self.with_hidden_sections(update, (fonts, art))))
     }
 
     /// The authors of the document's tracked changes and comments, each with the color in which
@@ -636,7 +643,8 @@ impl EditableLayoutEngine {
             parts: &parts,
             changed: &names,
         };
-        self.project((changes, &change), step, fonts)
+        let update = self.project((changes, &change), step, fonts)?;
+        Ok(self.with_hidden_sections(update, fonts))
     }
 
     /// Lays out again what `changes` changed in the current version of the source, which the
@@ -708,7 +716,11 @@ impl EditableLayoutEngine {
             Reach::Window(window) => window,
             Reach::Whole => return Ok(Read::Whole(Box::new(self.read_whole()?))),
         };
-        if let Some(cell) = self.read_table_cell_paragraph(changes, &window)? {
+        // A cell that a collapsed heading hides is read with its table, which hides it whole.
+        let hidden = |child: &NodeKey| self.projection.collapsed.hides(*child);
+        if !window.children.iter().any(hidden)
+            && let Some(cell) = self.read_table_cell_paragraph(changes, &window)?
+        {
             return Ok(Read::TableCell(window, cell));
         }
         let windows = self.projection.windows.as_ref();
@@ -852,6 +864,9 @@ impl EditableLayoutEngine {
         let blocks = &self.parsed.body.blocks;
         let old = blocks.get(window.blocks.clone()).unwrap_or_default();
         keep_identities(projection.source.main(), old, &mut read.blocks);
+        projection
+            .collapsed
+            .hide(projection.source.main(), &mut read.blocks);
         if let Some(windows) = &mut projection.windows {
             if let (Some(states), Some(scanned)) = (&mut windows.states, scanned) {
                 states.splice(windows.children.keys(window.places.clone()), scanned);
@@ -933,6 +948,7 @@ impl EditableLayoutEngine {
             .flatten();
         let mut again = self.parsed.read_body_again(&self.package, document)?;
         keep_identities(part, &self.parsed.body.blocks, &mut again.body.blocks);
+        projection.collapsed.hide(part, &mut again.body.blocks);
         let _ = super::compute_buffer_fills(
             &mut again.body.blocks,
             self.parsed.reader,

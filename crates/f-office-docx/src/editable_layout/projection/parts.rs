@@ -218,6 +218,9 @@ impl EditableLayoutEngine {
         parsed.body = parsed.read_body_again(&package, document)?.body;
         // A paragraph that both readings hold is the same paragraph for the pages that stay.
         keep_identities(part, &self.parsed.body.blocks, &mut parsed.body.blocks);
+        self.projection
+            .collapsed
+            .hide(part, &mut parsed.body.blocks);
         let lens = read_rel_target_lens(&package, &parsed.main)?;
         let fills = compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &lens);
         let windows = self.projection.windows_of(&parsed);

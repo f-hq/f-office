@@ -923,6 +923,7 @@ impl EditorShell {
                     };
                     shell.run(Command::Editor(command), window, cx);
                 }))
+                .debug_selector(|| "paint-format".to_owned())
                 .selected(state.view.paint_format.is_active())
                 .child(Icon::PaintFormat.element(
                     size::ICON,

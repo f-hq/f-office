@@ -23,11 +23,15 @@ const MARK_CHANGES: [&str; 4] = ["moveTo", "moveFrom", "del", "ins"];
 
 /// A tracked change of a paragraph's mark that an edit writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MarkChange {
+pub(in crate::transaction::lower) enum MarkChange {
     /// The mark is new (`w:ins`).
     Inserted,
     /// The mark goes (`w:del`).
     Deleted,
+    /// The mark moved away with its text (`w:moveFrom`).
+    MovedAway,
+    /// The mark moved here with its text (`w:moveTo`).
+    MovedHere,
 }
 
 impl MarkChange {
@@ -36,6 +40,8 @@ impl MarkChange {
         match self {
             Self::Inserted => "ins",
             Self::Deleted => "del",
+            Self::MovedAway => "moveFrom",
+            Self::MovedHere => "moveTo",
         }
     }
 }
@@ -182,9 +188,19 @@ impl Work<'_> {
         &mut self,
         paragraph: NodeKey,
     ) -> Result<(), Refusal> {
+        self.track_mark(paragraph, MarkChange::Inserted)
+    }
+
+    /// Gives the mark of `paragraph` the tracked change `change` of the revision author, in
+    /// place of the tracked changes that it has.
+    pub(in crate::transaction::lower) fn track_mark(
+        &mut self,
+        paragraph: NodeKey,
+        change: MarkChange,
+    ) -> Result<(), Refusal> {
         let author = self.revision_author()?;
         self.take_mark_changes(paragraph)?;
-        let record = self.new_mark_change(paragraph, MarkChange::Inserted, author)?;
+        let record = self.new_mark_change(paragraph, change, author)?;
         self.put_mark_change(paragraph, &record)
     }
 

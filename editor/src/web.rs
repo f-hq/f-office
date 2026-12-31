@@ -85,7 +85,10 @@ thread_local! {
     /// The listeners that stamp the browser's events for the input ledger, removed on
     /// [`destroy_editor`].
     static EVENT_STAMPS: RefCell<Option<EventStamps>> = const { RefCell::new(None) };
-    /// The canvas element mounted into the host's container, removed on [`destroy_editor`].
+    /// Whether the canvas shows the flipped arrow ([`flip_pointer`]).
+    static POINTER_FLIPPED: Cell<bool> = const { Cell::new(false) };
+    /// The editor's canvas, in the host's container or in the page's body, removed on
+    /// [`destroy_editor`].
     static MOUNTED_CANVAS: RefCell<Option<Element>> = const { RefCell::new(None) };
     /// Guards against concurrent overlapping [`start_editor`] calls while fonts/window initialize.
     static START_IN_FLIGHT: Cell<bool> = const { Cell::new(false) };
@@ -436,18 +439,20 @@ fn guard_browser_keys(is_mac: bool, before: Vec<Element>) -> Result<KeyGuard, St
     Ok(KeyGuard { target, closure })
 }
 
-/// Moves the canvas that GPUI added to the page's body, the one that `before` does not hold,
-/// into `container`. The canvas fills the container, GPUI sizes the window to the canvas, and
-/// the pointer's places are the canvas's own, so a page's header above the container moves
-/// nothing.
-fn mount_canvas(container: &HtmlElement, before: &[Element]) -> Result<Element, String> {
+/// The canvas that GPUI added to the page's body, the one that `before` does not hold, in
+/// `container` when the page gives one. The canvas fills the container, GPUI sizes the window to
+/// the canvas, and the pointer's places are the canvas's own, so a page's header above the
+/// container moves nothing.
+fn mount_canvas(container: Option<&HtmlElement>, before: &[Element]) -> Result<Element, String> {
     let canvas = body_children("canvas")
         .into_iter()
         .find(|canvas| !before.contains(canvas))
         .ok_or("the editor's canvas is not in the page")?;
-    container.append_child(&canvas).map(drop).map_err(|error| {
-        format!("cannot move the editor's canvas into the container: {error:?}")
-    })?;
+    if let Some(container) = container {
+        container.append_child(&canvas).map_err(|error| {
+            format!("cannot move the editor's canvas into the container: {error:?}")
+        })?;
+    }
     Ok(canvas)
 }
 
@@ -478,11 +483,36 @@ pub fn destroy_editor() {
             canvas.remove();
         }
     });
+    POINTER_FLIPPED.set(false);
     PAGE_FONTS.with(|slot| {
         let _ = slot.borrow_mut().take();
     });
     APPLICATION.with(|slot| {
         let _ = slot.borrow_mut().take();
+    });
+}
+
+/// Word's pointer in the selection bar: the arrow flipped to the right, with its point there.
+const FLIPPED_ARROW: &str = "url(\"data:image/svg+xml,\
+    %3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='22'%3E\
+    %3Cpath d='M15.5 1.5v16l-3.9-3.7-2.6 6-2.7-1.2 2.6-5.8H3.5z' fill='%23fff' stroke='%23000'/%3E\
+    %3C/svg%3E\") 15 1, default";
+
+/// Shows the flipped arrow over the editor's canvas, or for `false` the pointer that GPUI sets
+/// on the page, which has no such arrow.
+pub(crate) fn flip_pointer(flipped: bool) {
+    if POINTER_FLIPPED.replace(flipped) == flipped {
+        return;
+    }
+    MOUNTED_CANVAS.with(|slot| {
+        let canvas = slot.borrow();
+        let Some(canvas) = canvas.as_ref().and_then(|it| it.dyn_ref::<HtmlElement>()) else {
+            return;
+        };
+        // A pointer that the page refuses leaves GPUI's, which points at the same place.
+        let _ = canvas
+            .style()
+            .set_property("cursor", if flipped { FLIPPED_ARROW } else { "" });
     });
 }
 
@@ -627,15 +657,13 @@ pub async fn start_editor(
                 return;
             };
             // GPUI made its canvas in the page's body before it called this function.
-            if let Some(container) = &container {
-                match mount_canvas(container, &before) {
-                    Ok(canvas) => {
-                        MOUNTED_CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
-                    }
-                    Err(error) => {
-                        fail(error);
-                        return;
-                    }
+            match mount_canvas(container.as_ref(), &before) {
+                Ok(canvas) => {
+                    MOUNTED_CANVAS.with(|slot| *slot.borrow_mut() = Some(canvas));
+                }
+                Err(error) => {
+                    fail(error);
+                    return;
                 }
             }
             // GPUI makes its text field with the window, after this guard.

@@ -39,15 +39,8 @@ impl Work<'_> {
         if bytes.is_empty() {
             return Ok(());
         }
-        self.split_runs_at(paragraph, bytes.end, Affinity::Before)?;
-        self.split_runs_at(paragraph, bytes.start, Affinity::After)?;
-        let runs = self.runs_of_range(paragraph, &bytes)?;
-        if let (Some(first), Some(last)) = (runs.first(), runs.last()) {
-            self.isolate(*first, *last)?;
-        }
+        let runs = self.free_runs(paragraph, &bytes)?;
         for run in &runs {
-            check_unlocked(&self.part, *run)?;
-            self.free_run(*run)?;
             self.name_texts(*run, deleted.is_some())?;
         }
         for stretch in self.stretches_of(&runs) {
@@ -58,8 +51,28 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// The runs of `paragraph` that hold the bytes `bytes` of its text, split at the ends of
+    /// the bytes and out of the tracked changes that held them.
+    pub(super) fn free_runs(
+        &mut self,
+        paragraph: NodeKey,
+        bytes: &std::ops::Range<usize>,
+    ) -> Result<Vec<NodeKey>, Refusal> {
+        self.split_runs_at(paragraph, bytes.end, Affinity::Before)?;
+        self.split_runs_at(paragraph, bytes.start, Affinity::After)?;
+        let runs = self.runs_of_range(paragraph, bytes)?;
+        if let (Some(first), Some(last)) = (runs.first(), runs.last()) {
+            self.isolate(*first, *last)?;
+        }
+        for run in &runs {
+            check_unlocked(&self.part, *run)?;
+            self.free_run(*run)?;
+        }
+        Ok(runs)
+    }
+
     /// `runs` in stretches of runs that stand next to each other in one element.
-    fn stretches_of(&self, runs: &[NodeKey]) -> Vec<Vec<NodeKey>> {
+    pub(super) fn stretches_of(&self, runs: &[NodeKey]) -> Vec<Vec<NodeKey>> {
         runs.chunk_by(|run, next| self.is_next(*run, *next))
             .map(<[NodeKey]>::to_vec)
             .collect()
@@ -88,7 +101,7 @@ impl Work<'_> {
 
     /// Splits the run that holds the byte `offset` of the text of `paragraph` there, when text
     /// of it stands on both sides.
-    fn split_runs_at(
+    pub(super) fn split_runs_at(
         &mut self,
         paragraph: NodeKey,
         offset: usize,
@@ -120,7 +133,7 @@ impl Work<'_> {
     /// The runs of `paragraph` that hold the bytes `bytes` of its text, in order, with the runs
     /// without text between them, and those beside them that the same tracked change holds, such
     /// as the marks of a deleted field.
-    fn runs_of_range(
+    pub(super) fn runs_of_range(
         &self,
         paragraph: NodeKey,
         bytes: &std::ops::Range<usize>,
@@ -176,7 +189,7 @@ impl Work<'_> {
     }
 
     /// The outermost tracked change that holds `run` within its paragraph.
-    fn holder(&self, run: NodeKey) -> Option<NodeKey> {
+    pub(super) fn holder(&self, run: NodeKey) -> Option<NodeKey> {
         let mut found = None;
         let mut at = self.part.parent(run);
         while let Some(node) = at.filter(|node| !self.part.is(*node, W, "p")) {
@@ -190,7 +203,7 @@ impl Work<'_> {
 
     /// Splits the tracked changes that hold `last` after it and those that hold `first` before
     /// it, so that each lies on one side.
-    fn isolate(&mut self, first: NodeKey, last: NodeKey) -> Result<(), Refusal> {
+    pub(super) fn isolate(&mut self, first: NodeKey, last: NodeKey) -> Result<(), Refusal> {
         for (run, after) in [(last, true), (first, false)] {
             let Some(host) = self.holder(run).and_then(|holder| self.part.parent(holder)) else {
                 continue;
@@ -203,7 +216,7 @@ impl Work<'_> {
     }
 
     /// Takes away each tracked change that holds `run`, whose content goes where it stood.
-    fn free_run(&mut self, run: NodeKey) -> Result<(), Refusal> {
+    pub(super) fn free_run(&mut self, run: NodeKey) -> Result<(), Refusal> {
         while let Some(holder) = self.holder(run) {
             let parent = self.part.parent(holder).ok_or(Refusal::NotEditable)?;
             let at = index_in_parent(&self.part, holder).ok_or(Refusal::NotEditable)?;
@@ -228,7 +241,7 @@ impl Work<'_> {
     }
 
     /// Names the text elements of `run` as those of deleted text (`deleted`) or of shown text.
-    fn name_texts(&mut self, run: NodeKey, deleted: bool) -> Result<(), Refusal> {
+    pub(super) fn name_texts(&mut self, run: NodeKey, deleted: bool) -> Result<(), Refusal> {
         for (shown, gone) in TEXTS {
             let (from, to) = if deleted {
                 (shown, gone)
@@ -253,7 +266,7 @@ impl Work<'_> {
 
     /// Wraps `nodes`, which stand next to each other, in a tracked change `local` by the author
     /// and on the date of `mark`, and gives it.
-    fn wrap(
+    pub(super) fn wrap(
         &mut self,
         nodes: &[NodeKey],
         local: &str,

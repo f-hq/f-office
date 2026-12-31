@@ -1,6 +1,9 @@
 //! Tests of the input state: sequences of raw pointer events, each with its time.
 
-use super::{over, with_text};
+use f_office::{LineTextEnd, TextStory};
+
+use super::{over, viewer, with_text};
+use crate::text::tests::{chars, line, paragraph};
 use crate::{
     Down, Handled, HitKind, LONG_PRESS, PIXELS_PER_POINT, PointerEvent, PointerKind, Viewer,
 };
@@ -13,6 +16,7 @@ fn down(at: (f64, f64), time: f64) -> PointerEvent {
         pointer: PointerKind::Mouse,
         shift: false,
         command: false,
+        alt: false,
         time,
         hit: HitKind::Page,
     })
@@ -153,32 +157,171 @@ fn press(at: (f64, f64)) -> Down {
     }
 }
 
-#[test]
-fn selects_a_sentence_at_once_for_a_click_with_the_command_key_and_drags_by_sentences() {
-    let mut viewer = with_text(2, "One two. Three four. Five.");
-    let origin = over(&mut viewer, 0, (0.0, 105.0));
-    // Each character is 5 points wide from 72 points: the middle of character `index`.
-    let character = |index: f64| (origin.0 + (74.5 + 5.0 * index) * PIXELS_PER_POINT, origin.1);
-    let command = |at, time| {
-        PointerEvent::Down(Down {
-            command: true,
-            time,
-            ..press(at)
-        })
+/// A viewer of a page whose body has the paragraph "One two. Three four." in two lines, each
+/// 12 points tall and with characters 5 points wide from 72 points, and the paragraph "Five
+/// six." in a third, with the viewport's point at a point of the page.
+fn three_lines() -> (Viewer, impl Fn(f64, f64) -> (f64, f64)) {
+    let mut viewer = viewer(1);
+    let first = "One two. Three four.";
+    let body = |paragraph| (TextStory::Body, paragraph);
+    let lines = [
+        line(body(0), &chars(first, 0, 9), (72, 100), LineTextEnd::Wrap),
+        line(
+            body(0),
+            &chars(first, 9, 20),
+            (72, 120),
+            LineTextEnd::Paragraph,
+        ),
+        line(
+            body(1),
+            &chars("Five six.", 0, 9),
+            (72, 140),
+            LineTextEnd::Paragraph,
+        ),
+    ];
+    viewer.set_page_text(0, &lines);
+    let text = vec![paragraph(first), paragraph("Five six.")];
+    viewer.set_story_text(TextStory::Body, text);
+    let origin = over(&mut viewer, 0, (0.0, 0.0));
+    let at = move |x: f64, y: f64| {
+        (
+            origin.0 + x * PIXELS_PER_POINT,
+            origin.1 + y * PIXELS_PER_POINT,
+        )
     };
-    viewer.pointer(command(character(11.0), 0.0));
-    assert_eq!(viewer.selected_text(), "Three four. ");
-    viewer.pointer(up(character(11.0), 50.0));
-    assert_eq!(viewer.selected_text(), "Three four. ");
+    (viewer, at)
+}
+
+/// Presses with `change` made to the press at `from`, drags to `to` and releases, at `time`.
+fn drag(
+    viewer: &mut Viewer,
+    (from, to): ((f64, f64), (f64, f64)),
+    time: f64,
+    change: impl Fn(Down) -> Down,
+) {
+    let pressed = change(Down {
+        time,
+        ..press(from)
+    });
+    viewer.pointer(PointerEvent::Down(pressed));
+    viewer.pointer(moved(to, time + 16.0));
+    viewer.pointer(up(to, time + 32.0));
+}
+
+const fn command(down: Down) -> Down {
+    Down {
+        command: true,
+        ..down
+    }
+}
+
+const fn bar(down: Down) -> Down {
+    Down {
+        hit: HitKind::SelectionBar,
+        ..down
+    }
+}
+
+#[test]
+fn a_click_with_the_command_key_selects_a_sentence_over_its_lines() {
+    let (mut viewer, at) = three_lines();
+    let click = |viewer: &mut Viewer, point, time| drag(viewer, (point, point), time, command);
+    click(&mut viewer, at(76.0, 105.0), 0.0);
+    assert_eq!(viewer.selected_text(), "One two. ");
     // The last sentence of a paragraph takes the paragraph's end.
-    viewer.pointer(command(character(22.0), 1000.0));
-    viewer.pointer(up(character(22.0), 1050.0));
-    assert_eq!(viewer.selected_text(), "Five.\n");
-    // A drag from a sentence to the one before it selects both.
-    viewer.pointer(command(character(11.0), 2000.0));
-    viewer.pointer(moved(character(1.0), 2016.0));
-    viewer.pointer(up(character(1.0), 2032.0));
-    assert_eq!(viewer.selected_text(), "One two. Three four. ");
+    click(&mut viewer, at(76.0, 125.0), 2000.0);
+    assert_eq!(viewer.selected_text(), "Three four.\n");
+}
+
+#[test]
+fn a_drag_with_the_command_key_adds_to_the_selection() {
+    let (mut viewer, at) = three_lines();
+    let word = (at(72.0, 105.0), at(87.0, 105.0));
+    drag(&mut viewer, word, 0.0, command);
+    assert_eq!(viewer.selected_text(), "One");
+    let other = (at(72.0, 145.0), at(92.0, 145.0));
+    drag(&mut viewer, other, 2000.0, command);
+    assert_eq!(viewer.selected_text(), "One\nFive");
+    assert_eq!(viewer.other_ranges().len(), 1);
+    assert_eq!(viewer.frame().selection.len(), 2);
+    // A drag over a part that is selected already selects it once.
+    drag(
+        &mut viewer,
+        (at(77.0, 105.0), at(107.0, 105.0)),
+        4000.0,
+        command,
+    );
+    assert_eq!(viewer.selected_text(), "O\nne two\nFive");
+}
+
+#[test]
+fn a_double_click_with_the_command_key_adds_its_word() {
+    let (mut viewer, at) = three_lines();
+    let word = (at(72.0, 105.0), at(87.0, 105.0));
+    drag(&mut viewer, word, 0.0, command);
+    for time in [6000.0, 6200.0] {
+        drag(
+            &mut viewer,
+            (at(100.0, 125.0), at(100.0, 125.0)),
+            time,
+            command,
+        );
+    }
+    assert_eq!(viewer.selected_text(), "One\nfour");
+    // A plain press selects anew.
+    drag(&mut viewer, word, 9000.0, |down| down);
+    assert_eq!(viewer.selected_text(), "One");
+}
+
+#[test]
+fn a_drag_with_alt_selects_a_column_of_text() {
+    let (mut viewer, at) = three_lines();
+    let alt = |down| Down { alt: true, ..down };
+    drag(&mut viewer, (at(72.0, 105.0), at(87.0, 145.0)), 0.0, alt);
+    assert_eq!(viewer.selected_text(), "One\nThr\nFiv");
+    // A line that ends before the column gives nothing.
+    drag(
+        &mut viewer,
+        (at(117.0, 145.0), at(127.0, 105.0)),
+        2000.0,
+        alt,
+    );
+    assert_eq!(viewer.selected_text(), "r.");
+}
+
+#[test]
+fn the_selection_bar_selects_lines_paragraphs_and_the_story() {
+    let (mut viewer, at) = three_lines();
+    assert!(viewer.over_selection_bar(at(40.0, 125.0)));
+    assert!(!viewer.over_selection_bar(at(80.0, 125.0)));
+    assert!(!viewer.over_selection_bar(at(40.0, 300.0)));
+    let click = |viewer: &mut Viewer, time| {
+        drag(viewer, (at(40.0, 125.0), at(40.0, 125.0)), time, bar);
+        viewer.selected_text()
+    };
+    assert_eq!(click(&mut viewer, 0.0), "Three four.\n");
+    assert_eq!(click(&mut viewer, 200.0), "One two. Three four.\n");
+    assert_eq!(click(&mut viewer, 400.0), "One two. Three four.\nFive six.");
+}
+
+#[test]
+fn a_drag_in_the_selection_bar_and_shift_extend_by_whole_lines() {
+    let (mut viewer, at) = three_lines();
+    drag(&mut viewer, (at(40.0, 105.0), at(40.0, 125.0)), 3000.0, bar);
+    assert_eq!(viewer.selected_text(), "One two. Three four.\n");
+    drag(&mut viewer, (at(40.0, 105.0), at(40.0, 105.0)), 6000.0, bar);
+    assert_eq!(viewer.selected_text(), "One two. ");
+    // Shift extends by whole lines.
+    drag(
+        &mut viewer,
+        (at(40.0, 125.0), at(40.0, 125.0)),
+        9000.0,
+        |down| Down {
+            shift: true,
+            ..bar(down)
+        },
+    );
+    assert_eq!(viewer.selected_text(), "One two. Three four.\n");
 }
 
 #[test]

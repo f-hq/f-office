@@ -492,16 +492,17 @@ fn selects_a_sentence_with_the_spaces_after_it_and_the_last_with_the_paragraph_e
 }
 
 #[test]
-fn selects_by_the_unit_of_the_number_of_clicks_and_the_command_key() {
-    let units: Vec<Unit> = (1..=4)
-        .map(|clicks| Unit::of_press(clicks, false))
-        .collect();
+fn selects_by_the_unit_of_the_number_of_clicks_in_the_text_and_in_the_selection_bar() {
+    let units: Vec<Unit> = (1..=4).map(Unit::of_press).collect();
     assert_eq!(
         units,
         [Unit::Grapheme, Unit::Word, Unit::Paragraph, Unit::Paragraph]
     );
-    let units: Vec<Unit> = (1..=3).map(|clicks| Unit::of_press(clicks, true)).collect();
-    assert_eq!(units, [Unit::Sentence, Unit::Word, Unit::Paragraph]);
+    let units: Vec<Unit> = (1..=4).map(Unit::of_bar_press).collect();
+    assert_eq!(
+        units,
+        [Unit::Line, Unit::Paragraph, Unit::Story, Unit::Story]
+    );
 }
 
 #[test]

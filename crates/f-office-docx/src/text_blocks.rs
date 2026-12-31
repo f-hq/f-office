@@ -748,7 +748,7 @@ fn push_table_block(
 
 /// The outline level of `paragraph`, as [`TextBlock::outline_level`] says: none for the level
 /// of body text.
-pub(super) fn outline_level(paragraph: &Paragraph, styles: &Styles) -> Option<u8> {
+pub(crate) fn outline_level(paragraph: &Paragraph, styles: &Styles) -> Option<u8> {
     let props = styles.paragraph_properties_without_list_level(&paragraph.props, None);
     props
         .outline_level

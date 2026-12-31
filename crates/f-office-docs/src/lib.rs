@@ -159,6 +159,11 @@ pub struct Viewer {
     texts: Texts,
     /// The selection's anchor and focus, both in one story.
     selection: Option<(TextPlace, TextPlace)>,
+    /// What is selected besides [`Self::selection`], in the order of its text (**Selected
+    /// ranges**).
+    others: Vec<TextRange>,
+    /// What was selected before the last press with the command key, which its drag adds to.
+    kept: Vec<TextRange>,
     /// Whether single clicks place a collapsed caret instead of clearing selection.
     caret_mode: bool,
     /// Horizontal page-point target preserved across consecutive vertical caret moves.
@@ -199,6 +204,8 @@ struct Press {
     unit: Unit,
     anchor: (TextPlace, TextPlace),
     pointer: (f64, f64),
+    /// For a press that selects a column of text, the page and the point where it began.
+    column: Option<PagePoint>,
 }
 
 /// The stories that a hit of the pointer may land in.
@@ -242,6 +249,8 @@ impl Viewer {
             zoom: Zoom::default(),
             scroll: (0.0, 0.0),
             selection: None,
+            others: Vec::new(),
+            kept: Vec::new(),
             caret_mode: false,
             goal_x: None,
             press: None,
@@ -648,6 +657,21 @@ impl Viewer {
             .is_some_and(|point| self.texts.over_line(point.page, (point.x, point.y)))
     }
 
+    /// Whether the point `at` of the viewport lies in the selection bar, the space left of the
+    /// text where Word's pointer selects whole lines ([`HitKind::SelectionBar`]).
+    #[must_use]
+    pub fn over_selection_bar(&self, at: (f64, f64)) -> bool {
+        let part = in_headers_and_footers(self.pressed_story);
+        self.page_point(at).is_some_and(|point| {
+            let size = self.sizes.get(point.page);
+            point.x >= 0.0
+                && size.is_some_and(|size| point.x <= size.0)
+                && (self.texts).over_selection_bar(point.page, (point.x, point.y), |story| {
+                    in_headers_and_footers(story) == part
+                })
+        })
+    }
+
     /// The innermost hyperlink of the text under the point `at` of the viewport, whose tooltip
     /// the shell shows and which it follows on Ctrl+click (Cmd+click on a Mac). None away from
     /// the text, and over text that no link holds.
@@ -775,7 +799,7 @@ impl Viewer {
         // main document or the headers and footers, and a double click goes to the other.
         let reach = match (kept, unit) {
             (Some((anchor, _)), _) => Reach::Story(anchor.story),
-            (None, Unit::Grapheme | Unit::Sentence) => Reach::Part,
+            (None, Unit::Grapheme | Unit::Sentence | Unit::Line | Unit::Story) => Reach::Part,
             (None, Unit::Word | Unit::Paragraph) => Reach::Any,
         };
         let place = self.text_place((x, y), reach);
@@ -787,7 +811,10 @@ impl Viewer {
             return;
         };
         let (unit, anchor) = if let Some((anchor, _)) = kept {
-            (Unit::Grapheme, (anchor, anchor))
+            // A press with Shift in the selection bar extends by whole lines.
+            let by_line = unit == Unit::Line;
+            let unit = if by_line { unit } else { Unit::Grapheme };
+            (unit, (anchor, anchor))
         } else {
             (unit, self.unit_places(place, unit))
         };
@@ -796,6 +823,7 @@ impl Viewer {
             unit,
             anchor,
             pointer: (x, y),
+            column: None,
         });
         self.select_to(anchor, place, unit);
     }
@@ -809,9 +837,44 @@ impl Viewer {
         };
         press.pointer = (x, y);
         let press = *press;
+        if let Some(from) = press.column {
+            self.select_column(from, press.anchor.0, (x, y));
+            return;
+        }
         if let Some(place) = self.text_place((x, y), Reach::Story(press.anchor.0.story)) {
             self.select_to(press.anchor, place, press.unit);
         }
+    }
+
+    /// Makes the press that began at the point `at` of the viewport select a column of text.
+    pub(crate) fn start_column(&mut self, at: (f64, f64)) {
+        let from = self.page_point(at);
+        if let Some(press) = self.press.as_mut() {
+            press.column = from;
+        }
+    }
+
+    /// Selects the text of each line between the point `from`, where the press began at the
+    /// place `anchor`, and the point `to` of the viewport: the line nearest to the pointer has
+    /// the selection's anchor and focus, and the others stand besides it. A column that holds
+    /// no text leaves the caret where the press began.
+    fn select_column(&mut self, from: PagePoint, anchor: TextPlace, to: (f64, f64)) {
+        let Some(to) = self.page_point(to) else {
+            return;
+        };
+        let down = (from.page, from.y) <= (to.page, to.y);
+        let mut ranges = self.texts.column_ranges(
+            anchor.story,
+            (from.page, (from.x, from.y)),
+            (to.page, (to.x, to.y)),
+        );
+        let main = if down || ranges.is_empty() {
+            ranges.pop()
+        } else {
+            Some(ranges.remove(0))
+        };
+        self.selection = Some(main.map_or((anchor, anchor), TextRange::places));
+        self.others = ranges;
     }
 
     /// Ends the selection that a press started.
@@ -839,12 +902,14 @@ impl Viewer {
 
     /// Selects the whole story of the last press, which is the body before any press.
     pub fn select_all(&mut self) {
+        self.others.clear();
         self.selection = Some(self.texts.story_range(self.pressed_story).places());
     }
 
     /// Clears the selection.
     pub fn clear_selection(&mut self) {
         self.selection = None;
+        self.others.clear();
         self.press = None;
         self.goal_x = None;
     }
@@ -866,6 +931,7 @@ impl Viewer {
     pub fn set_selection(&mut self, range: Option<TextRange>) {
         self.press = None;
         self.goal_x = None;
+        self.others.clear();
         self.selection = range.map(|r| {
             self.pressed_story = r.story;
             let anchor = TextPlace {
@@ -889,7 +955,39 @@ impl Viewer {
         if let Some((anchor, _)) = places {
             self.pressed_story = anchor.story;
         }
+        self.others.clear();
         self.selection = places;
+    }
+
+    /// Selects `ranges` besides the selection, as a drag with the command key does. It keeps
+    /// what lies in the selection's story and outside the selection.
+    pub fn set_other_ranges(&mut self, ranges: Vec<TextRange>) {
+        self.others = ranges;
+        self.others = self.other_ranges();
+    }
+
+    /// What is selected besides the selection's anchor and focus, in the order of the text:
+    /// the other lines of a column, or what the command key kept.
+    #[must_use]
+    pub fn other_ranges(&self) -> Vec<TextRange> {
+        let Some((anchor, focus)) = self.selection else {
+            return Vec::new();
+        };
+        let main = TextRange::between(anchor, focus);
+        let mut ranges: Vec<TextRange> = (self.others.iter())
+            .filter(|range| range.story == anchor.story && !range.is_empty())
+            .flat_map(|range| main.map_or_else(Vec::new, |main| range.outside(main)))
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        ranges
+    }
+
+    /// All that is selected, in the order of the text.
+    pub(crate) fn selected_ranges(&self) -> Vec<TextRange> {
+        let mut ranges = self.other_ranges();
+        ranges.extend(self.selected());
+        ranges.sort_by_key(|range| range.start);
+        ranges
     }
 
     /// The place that a single press at `point` (in typographic points relative to `page`'s
@@ -920,6 +1018,7 @@ impl Viewer {
         let Some((anchor, focus)) = self.selection else {
             return false;
         };
+        self.others.clear();
         if !extend
             && anchor.at != focus.at
             && matches!(motion, CaretMove::GraphemeLeft | CaretMove::GraphemeRight)
@@ -981,11 +1080,14 @@ impl Viewer {
 
     /// The selected text, as a copy gives it ([`Viewer::set_story_text`]): paragraphs end with
     /// a line break, the cells of a table row are separated by a tab, and a soft wrap adds
-    /// nothing. Empty without a selection.
+    /// nothing. Several selected ranges have a line break between them. Empty without a
+    /// selection.
     #[must_use]
     pub fn selected_text(&self) -> String {
-        self.selected()
-            .map_or_else(String::new, |range| self.texts.text(range))
+        let texts: Vec<String> = (self.selected_ranges().into_iter())
+            .map(|range| self.texts.text(range))
+            .collect();
+        texts.join("\n")
     }
 
     /// The places of the range of `unit` that holds `place`.
@@ -998,7 +1100,7 @@ impl Viewer {
         };
         match unit {
             Unit::Grapheme => (place, place),
-            Unit::Word | Unit::Sentence | Unit::Paragraph => (at(start), at(end)),
+            _ => (at(start), at(end)),
         }
     }
 
@@ -1079,7 +1181,7 @@ impl Viewer {
             pages,
             draw,
             drop,
-            selection: self.selected().map_or_else(Vec::new, boxes),
+            selection: self.selected_ranges().into_iter().flat_map(boxes).collect(),
             selection_ends: self.selection_ends(&places, zoom, &near),
             caret: self.collapsed_caret(&places, zoom, &near),
             matches: self

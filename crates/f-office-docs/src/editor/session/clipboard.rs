@@ -47,16 +47,12 @@ impl<H: SourceHost> EditorSession<H> {
 
     /// Copies the selection, and deletes it for `cut` in one step of the history.
     fn copy(&mut self, cut: bool) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        if is_empty(range) {
+        if !self.has_selected_text() {
             return Ok(CommandOutcome::NoOp);
         }
-        let payload = self.source().copy(range)?;
+        let payload = self.source().copy_ranges(&self.selection_ranges())?;
         if cut {
-            self.commit_to_caret(&[Edit::ReplaceText {
-                range,
-                text: String::new(),
-            }])?;
+            self.delete_selection()?;
         }
         Ok(CommandOutcome::Clipboard {
             payload,

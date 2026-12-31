@@ -168,6 +168,14 @@ impl Texts {
         vline.line.place(target)
     }
 
+    /// The start and the end of the line that holds `place`, in bytes of its paragraph; none for a
+    /// place on no page whose text map the viewer has.
+    pub(super) fn line_of(&self, place: TextPlace) -> Option<(u32, u32)> {
+        let lines = self.story_visual_lines(place.story);
+        let line = lines.get(find_visual_line_index(&lines, place)?)?.line;
+        Some((line.start, line.end))
+    }
+
     fn fallback_para_edge(&self, place: TextPlace, end: bool) -> TextPlace {
         let len = self.paragraph_text(place.story, place.at.paragraph).len();
         plain_place(place.story, place.at.paragraph, if end { len } else { 0 })

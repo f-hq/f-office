@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use f_office_docs::TextRange;
 use f_office_docs_collab::{MediaFile, MediaName};
 use f_office_docx::transaction::VersionId;
 use f_office_docx::{MarkupMode, TextStory};
@@ -46,8 +45,8 @@ use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
-    EditorCommand, EditorSession, HostAction, MarkupDisplay, Rect, Selection, SelectionFormat,
-    ZoomLevel,
+    EditorCommand, EditorSession, HitKind, HostAction, MarkupDisplay, NodeKey, Rect, Selection,
+    SelectionFormat, TextPlace, TextRange, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
@@ -162,6 +161,10 @@ pub struct EditorView {
     keyboard_page_menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
     /// The pointer's shape that the last frame set.
     pointer_shape: PointerShape,
+    /// Whether the last frame's pointer points into the text from the selection bar.
+    points_from_bar: bool,
+    /// The heading under the pointer, whose triangle shows.
+    pub(crate) hovered_heading: Option<NodeKey>,
     /// Whether the task of the idle slices of the layout that waits runs.
     tail_slices_run: bool,
     /// The raster worker that draws the viewport's pages.
@@ -268,6 +271,8 @@ impl EditorView {
             page_menu: None,
             keyboard_page_menu: None,
             pointer_shape: PointerShape::over_view(CursorStyle::Arrow),
+            points_from_bar: false,
+            hovered_heading: None,
             tail_slices_run: false,
             raster,
             ledger,
@@ -552,7 +557,30 @@ impl EditorView {
     /// the session's selection back, so that the caret that the core draws always stands where
     /// the next edit goes.
     pub(crate) fn selection_from_core(&mut self) {
+        let others = self.viewport.other_ranges();
+        let others: Vec<EditRange> = (others.into_iter())
+            .filter_map(|range| {
+                let place = |at| {
+                    self.doc.edit_position_of(TextPlace {
+                        story: range.story,
+                        at,
+                        line_end: false,
+                    })
+                };
+                let (start, end) = (place(range.start)?, place(range.end)?);
+                Some(EditRange::new(
+                    EditPosition::new(start.paragraph, start.offset, Affinity::After),
+                    EditPosition::new(end.paragraph, end.offset, Affinity::Before),
+                ))
+            })
+            .collect();
         match self.core_selection_range() {
+            Some(main) if !others.is_empty() => {
+                let command = EditorCommand::SetSelections { main, others };
+                if let Err(refusal) = self.doc.dispatch(command) {
+                    self.refusal = Some(refusal);
+                }
+            }
             Some(range) => self.set_session_selection(range),
             None => self.selection_to_core(),
         }
@@ -580,7 +608,13 @@ impl EditorView {
                     .zip(self.doc.text_place_of(selection.focus))
             }
         };
-        self.viewport.set_selection(places);
+        let others = (session.other_ranges().iter())
+            .filter_map(|range| {
+                let start = self.doc.text_place_of(range.start)?;
+                TextRange::between(start, self.doc.text_place_of(range.end)?)
+            })
+            .collect();
+        self.viewport.set_selections(places, others);
     }
 
     /// The comment threads and the tracked changes of the session's current version, with the
@@ -648,7 +682,7 @@ impl EditorView {
     }
 
     /// The body's paragraphs on the pages near the viewport, as a range of its story text.
-    fn near_paragraphs(&self) -> Option<Range<usize>> {
+    pub(crate) fn near_paragraphs(&self) -> Option<Range<usize>> {
         let near: Vec<usize> = self
             .viewport
             .frame()
@@ -1148,7 +1182,7 @@ impl EditorView {
     /// without Shift, which a click then follows; the I-beam elsewhere over the text of a line;
     /// and the arrow over the desk, a page's margins and the blank space of a page.
     fn pointer_shape_now(&self, window: &Window, cx: &App) -> PointerShape {
-        let held = if self.page_menu_open() {
+        let held = if self.page_menu_open() || self.viewport.selecting_lines() {
             Some(CursorStyle::Arrow)
         } else if self.viewport.selecting() {
             Some(CursorStyle::IBeam)
@@ -1179,6 +1213,8 @@ impl EditorView {
             resize_shape(line.kind)
         } else if let Some((style, _)) = object {
             style
+        } else if self.over_heading_toggle(at) {
+            CursorStyle::PointingHand
         } else if !bounds.contains(&position) || !self.viewport.over_text(at) {
             CursorStyle::Arrow
         } else if modifiers.secondary(cx)
@@ -1194,10 +1230,33 @@ impl EditorView {
         PointerShape::over_view(style)
     }
 
+    /// Whether the pointer selects whole lines from the selection bar at its point now, or did
+    /// so since the press that lasts: its arrow then points into the text, flipped to the right.
+    /// The web shows that arrow; GPUI has none for a desktop window, which keeps the plain one.
+    fn points_from_bar_now(&self, window: &Window) -> bool {
+        if self.viewport.selecting() || self.page_menu_open() {
+            return self.viewport.selecting_lines();
+        }
+        let (bounds, position) = (self.canvas_bounds(), window.mouse_position());
+        let at = viewport_point(bounds.origin, position);
+        bounds.contains(&position)
+            && self.viewport.hit_kind(at) == HitKind::SelectionBar
+            && self.pointer_shape.style == CursorStyle::Arrow
+    }
+
+    /// Whether the last frame's pointer is the arrow that points into the text from the
+    /// selection bar.
+    #[must_use]
+    pub const fn points_from_selection_bar(&self) -> bool {
+        self.points_from_bar
+    }
+
     /// Paints again when an event of the pointer or of the modifier keys changed the pointer's
     /// shape.
     fn refresh_pointer_shape(&self, window: &Window, cx: &mut Context<Self>) {
-        if self.pointer_shape_now(window, cx) != self.pointer_shape {
+        if self.pointer_shape_now(window, cx) != self.pointer_shape
+            || self.points_from_bar_now(window) != self.points_from_bar
+        {
             cx.notify();
         }
     }
@@ -1564,6 +1623,7 @@ impl Render for EditorView {
         }
         let margin_chrome = self.margin_chrome(cx);
         let margin_elements = self.margin_elements(&margin_chrome, cx);
+        let headings = self.heading_toggles(cx);
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
         let page_colors = PageColors::of(ChromeTheme::palette(cx));
@@ -1576,6 +1636,9 @@ impl Render for EditorView {
         let canvas_bounds = self.canvas_bounds.clone();
         self.pointer_shape = self.pointer_shape_now(window, cx);
         let pointer_shape = self.pointer_shape;
+        self.points_from_bar = self.points_from_bar_now(window);
+        #[cfg(target_family = "wasm")]
+        crate::web::flip_pointer(self.points_from_bar);
 
         div()
             .id("f-office-editor-root")
@@ -1674,6 +1737,7 @@ impl Render for EditorView {
                     )
                     .children(margin_elements)
                     .children(remote.flags)
+                    .children(headings)
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.
                     .context_menu(move |menu, window, cx| {

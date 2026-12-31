@@ -11,9 +11,11 @@ use super::*;
 
 mod clipboard_and_find;
 mod format;
+mod headings;
 mod insert;
 mod macro_package;
 mod objects;
+mod ranges;
 mod review;
 mod selection_boundaries;
 mod stories;
@@ -59,7 +61,7 @@ fn session_of(body: &str) -> EditorSession {
 }
 
 /// Runs `command` and asserts that the session took it.
-fn run(session: &mut EditorSession, command: EditorCommand) -> CommandOutcome {
+fn run<H: SourceHost>(session: &mut EditorSession<H>, command: EditorCommand) -> CommandOutcome {
     let shown = format!("{command:?}");
     session
         .dispatch(command)
@@ -67,7 +69,7 @@ fn run(session: &mut EditorSession, command: EditorCommand) -> CommandOutcome {
 }
 
 /// Types `text` at the selection.
-fn type_text(session: &mut EditorSession, text: &str) {
+fn type_text<H: SourceHost>(session: &mut EditorSession<H>, text: &str) {
     run(session, EditorCommand::InsertText(text.to_owned()));
 }
 
@@ -77,12 +79,12 @@ fn text(session: &EditorSession) -> String {
 }
 
 /// The body's paragraph `index`, in reading order.
-fn paragraph(session: &EditorSession, index: usize) -> NodeKey {
+fn paragraph<H: SourceHost>(session: &EditorSession<H>, index: usize) -> NodeKey {
     session.source().paragraphs()[index]
 }
 
 /// The place `offset` of the body's paragraph `index`, on the side that typed text there joins.
-fn place(session: &EditorSession, index: usize, offset: usize) -> EditPosition {
+fn place<H: SourceHost>(session: &EditorSession<H>, index: usize, offset: usize) -> EditPosition {
     let affinity = if offset == 0 {
         Affinity::After
     } else {
@@ -93,7 +95,7 @@ fn place(session: &EditorSession, index: usize, offset: usize) -> EditPosition {
 
 /// Selects `from..to` of the body's paragraph `index`, or puts the caret there when they are
 /// one place.
-fn select(session: &mut EditorSession, index: usize, from: usize, to: usize) {
+fn select<H: SourceHost>(session: &mut EditorSession<H>, index: usize, from: usize, to: usize) {
     let selection = if from == to {
         Selection::caret(place(session, index, from))
     } else {
@@ -106,7 +108,7 @@ fn select(session: &mut EditorSession, index: usize, from: usize, to: usize) {
 }
 
 /// The markup of the main part of the current version.
-fn main_xml(session: &EditorSession) -> String {
+fn main_xml<H: SourceHost>(session: &EditorSession<H>) -> String {
     String::from_utf8(session.source().main().to_bytes()).unwrap()
 }
 

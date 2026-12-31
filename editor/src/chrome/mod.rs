@@ -1795,7 +1795,7 @@ impl Render for EditorShell {
             Some(_) => {}
         }
         if dialog.is_none() && !config.paper_only {
-            canvas = canvas.children(self.render_page_controls(&state, cx));
+            canvas = canvas.children(self.render_page_controls(&state, window, cx));
         }
         canvas = canvas.children(self.render_toast(cx));
         canvas = canvas.children(self.render_undo_toast(&state, cx));

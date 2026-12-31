@@ -74,6 +74,7 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::CommentOnRevision { range, .. }
         | Edit::MoveComment { range, .. }
         | Edit::SetRevisions { range, .. } => ends(range),
+        Edit::FinishMove { from, .. } => ends(from),
         Edit::SplitParagraph { at }
         | Edit::InsertTable { at, .. }
         | Edit::InsertBreak { at, .. }

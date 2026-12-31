@@ -688,6 +688,16 @@ pub enum Edit {
         /// The formatting that the pasted text takes.
         format: PasteFormat,
     },
+    /// Takes the text of `from` away, which the edits before copied to `to`, as the end of a
+    /// move. While the edits are tracked the text stays marked as moved away and its copy as
+    /// moved here, as Word tracks a move; text that holds tracked changes already is deleted.
+    FinishMove {
+        /// The text that moved.
+        from: EditRange,
+        /// Where the edits before copied it: a caret there before them, whose two sides hold
+        /// what they inserted.
+        to: EditRange,
+    },
     /// Turns Word's Track Changes on or off for the document, as the switch of its settings
     /// part (`w:trackRevisions`): while it is on, an edit of the content is written as a
     /// tracked change of the source's revision author

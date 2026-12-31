@@ -3,7 +3,7 @@
 use f_office::{CellPlace, StoryLink, TextLine, TextStory};
 
 use super::units::graphemes;
-use super::{Cluster, Line, TextPlace, Texts};
+use super::{Cluster, Line, TextPlace, TextRange, Texts};
 
 impl Line {
     /// How far the page's point `point` lies along the line before or after its clusters, or
@@ -205,6 +205,61 @@ impl Texts {
         self.lines(page).iter().any(|line| {
             !line.clusters.is_empty() && line.down(point) <= 0.0 && line.across(point) <= 0.0
         })
+    }
+
+    /// Whether the point `point` in points of page `page` lies in the selection bar: the space
+    /// left of the column of the line that it goes to, among the lines of the stories that
+    /// `keep` holds, and between the top of the first of them and the bottom of the last. A
+    /// line of a table and a turned line have none.
+    pub(crate) fn over_selection_bar(
+        &self,
+        page: usize,
+        point: (f64, f64),
+        keep: impl Fn(TextStory) -> bool,
+    ) -> bool {
+        let lines: Vec<&Line> = (self.lines(page).iter())
+            .filter(|line| keep(line.story))
+            .collect();
+        let beside = lines.iter().any(|line| point.1 >= line.top)
+            && lines.iter().any(|line| point.1 <= line.bottom);
+        beside
+            && nearest_line(&lines, point).is_some_and(|line| {
+                line.turn.is_none() && line.cell.is_none() && point.0 < line.column.0
+            })
+    }
+
+    /// The text of each line of `story` in the column between two points of pages, each with its
+    /// page, as Word's Alt+drag selects it: from the grapheme boundary nearest to the left edge
+    /// to that nearest to the right edge, in the order of the lines. A line that ends before
+    /// the column gives nothing, and a turned line lies in no column.
+    pub(crate) fn column_ranges(
+        &self,
+        story: TextStory,
+        from: (usize, (f64, f64)),
+        to: (usize, (f64, f64)),
+    ) -> Vec<TextRange> {
+        let (first, last) = if (from.0, from.1.1) <= (to.0, to.1.1) {
+            (from, to)
+        } else {
+            (to, from)
+        };
+        let (left, right) = (from.1.0.min(to.1.0), from.1.0.max(to.1.0));
+        let mut ranges = Vec::new();
+        for page in first.0..=last.0 {
+            for line in self.lines(page) {
+                let meets = (page > first.0 || line.bottom > first.1.1)
+                    && (page < last.0 || line.top <= last.1.1);
+                if line.story != story || line.turn.is_some() || !meets {
+                    continue;
+                }
+                let ends = (
+                    self.place_in_line(line, left),
+                    self.place_in_line(line, right),
+                );
+                ranges.extend(TextRange::between(ends.0, ends.1).filter(|range| !range.is_empty()));
+            }
+        }
+        ranges
     }
 
     /// The innermost hyperlink of the text under the point `point` in points of page `page`:

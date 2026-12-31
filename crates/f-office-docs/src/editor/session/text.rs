@@ -3,7 +3,7 @@
 
 use f_office::transaction::{
     Affinity, BreakKind, Edit, EditPosition, EditRange, FirstLine, HistoryMode, NodeKey,
-    ParagraphProperty, VersionId,
+    ParagraphProperty, StoryKey, VersionId,
 };
 
 use super::{Composing, EditorSession, inserted, is_empty};
@@ -33,6 +33,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::InsertTabCharacter
             | EditorCommand::SelectAll
             | EditorCommand::SetSelection(_)
+            | EditorCommand::SetSelections { .. }
             | EditorCommand::ImePreedit { .. }
             | EditorCommand::ImeCommit(_)
             | EditorCommand::ImeCancel
@@ -78,6 +79,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::InsertTabCharacter => self.type_text("\t", None),
             EditorCommand::SelectAll => self.select_all(),
             EditorCommand::SetSelection(selection) => self.set_selection(selection),
+            EditorCommand::SetSelections { main, others } => self.set_selections(main, others),
             EditorCommand::ImePreedit { text, cursor_utf8 } => self.compose(text, cursor_utf8),
             EditorCommand::ImeCommit(text) => self.end_composition(&text),
             EditorCommand::ImeCancel => self.cancel_composition(),
@@ -156,24 +158,37 @@ impl<H: SourceHost> EditorSession<H> {
         (at, edits)
     }
 
-    fn delete_selection(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        if is_empty(range) {
+    /// Whether some text is selected.
+    pub(super) fn has_selected_text(&self) -> bool {
+        !self.others.is_empty() || !is_empty(self.selection_range())
+    }
+
+    /// Deletes the text of each selected range in one step of the history, and leaves the caret
+    /// where the selection was.
+    pub(super) fn delete_selection(&mut self) -> Result<CommandOutcome, EditRefusal> {
+        if !self.has_selected_text() {
             return Ok(CommandOutcome::NoOp);
         }
-        self.commit_to_caret(&[Edit::ReplaceText {
+        let delete = |range| Edit::ReplaceText {
             range,
             text: String::new(),
-        }])
+        };
+        // The caret goes where the last edit ends, so the selection's own comes last.
+        let main = self.selection_range();
+        let mut edits: Vec<Edit> = self.others.iter().copied().map(delete).collect();
+        edits.push(delete(main));
+        let outcome = self.commit_to_caret(&edits)?;
+        self.others.clear();
+        Ok(outcome)
     }
 
     /// Deletes the selection, or the character before the caret, or at the start of a
     /// paragraph what Word's `Backspace` takes there first.
     fn delete_backward(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        if !is_empty(range) {
+        if self.has_selected_text() {
             return self.delete_selection();
         }
+        let range = self.selection_range();
         let at = range.start;
         if at.offset == 0 {
             return self.backspace_at_start(at.paragraph);
@@ -227,10 +242,10 @@ impl<H: SourceHost> EditorSession<H> {
     /// Deletes the selection, or the character after the caret, or at the end of a paragraph
     /// joins the next paragraph of its container to it.
     fn delete_forward(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        if !is_empty(range) {
+        if self.has_selected_text() {
             return self.delete_selection();
         }
+        let range = self.selection_range();
         let at = range.end;
         let text = self.paragraph_text(at.paragraph)?;
         if let Some(to) = words::next_boundary(&text, at.offset) {
@@ -248,10 +263,10 @@ impl<H: SourceHost> EditorSession<H> {
     /// Deletes to the start of the word before the caret (`Ctrl+Backspace`) or of the word
     /// after it (`Ctrl+Delete`), or the selection.
     fn delete_word(&mut self, backward: bool) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        if !is_empty(range) {
+        if self.has_selected_text() {
             return self.delete_selection();
         }
+        let range = self.selection_range();
         let at = range.start;
         let text = self.paragraph_text(at.paragraph)?;
         let to = if backward {
@@ -410,20 +425,67 @@ impl<H: SourceHost> EditorSession<H> {
     /// Takes `selection`, whose ends must be places of the text of one story of the current
     /// version.
     fn set_selection(&mut self, selection: Selection) -> Result<CommandOutcome, EditRefusal> {
-        for end in [selection.anchor, selection.focus] {
-            let text = self.paragraph_text(end.paragraph)?;
-            if !text.is_char_boundary(end.offset) {
-                return Err(EditRefusal::InvalidPosition);
-            }
-        }
-        let source = self.source();
-        if source.story_of(selection.anchor.paragraph) != source.story_of(selection.focus.paragraph)
-        {
-            return Err(EditRefusal::AcrossStories);
-        }
+        self.story_of_ends(selection.anchor, selection.focus)?;
+        self.choose(selection);
+        Ok(CommandOutcome::SelectionChanged)
+    }
+
+    /// Makes `selection`, whose ends stand in the text of one story, the selection.
+    fn choose(&mut self, selection: Selection) {
         self.remember_body();
         self.document.selection = selection;
         self.pending.clear();
+    }
+
+    /// The story of the text from `start` to `end`, or why a selection cannot have these ends.
+    fn story_of_ends(
+        &self,
+        start: EditPosition,
+        end: EditPosition,
+    ) -> Result<Option<StoryKey>, EditRefusal> {
+        let source = self.source();
+        let text = source.text(start.paragraph)?;
+        let story = source.story_of(start.paragraph);
+        let end_stands = if start.paragraph == end.paragraph {
+            text.text().is_char_boundary(end.offset)
+        } else {
+            (source.text(end.paragraph)?.text()).is_char_boundary(end.offset)
+        };
+        if !(end_stands && text.text().is_char_boundary(start.offset)) {
+            return Err(EditRefusal::InvalidPosition);
+        }
+        if start.paragraph != end.paragraph && source.story_of(end.paragraph) != story {
+            return Err(EditRefusal::AcrossStories);
+        }
+        Ok(story)
+    }
+
+    /// Takes `main` as [`Self::set_selection`] does, and `others` besides it: ranges of the same
+    /// story, no two of which, nor one and `main`, share text.
+    fn set_selections(
+        &mut self,
+        main: Selection,
+        others: Vec<EditRange>,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let story = self.story_of_ends(main.anchor, main.focus)?;
+        for range in &others {
+            if self.story_of_ends(range.start, range.end)? != story {
+                return Err(EditRefusal::AcrossStories);
+            }
+        }
+        let (kept, selection) = (std::mem::take(&mut self.others), self.selection());
+        self.choose(main);
+        self.others = others;
+        let ranges = self.selection_ranges();
+        let apart = ranges
+            .iter()
+            .zip(ranges.iter().skip(1))
+            .all(|(one, next)| self.source().range_between(one.end, next.start).start == one.end);
+        if !apart {
+            self.others = kept;
+            self.document.selection = selection;
+            return Err(EditRefusal::InvalidPosition);
+        }
         Ok(CommandOutcome::SelectionChanged)
     }
 

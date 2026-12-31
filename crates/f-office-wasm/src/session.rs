@@ -1228,6 +1228,7 @@ pub fn down(
         pointer,
         shift,
         command,
+        alt: false,
         time,
         hit,
     }))

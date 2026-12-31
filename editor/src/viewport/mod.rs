@@ -151,6 +151,8 @@ pub struct Viewport {
     /// Whether a press of the main button that began on a page lasts, which selects the text
     /// that it drags over.
     selecting: bool,
+    /// Whether that press began in the selection bar.
+    selecting_lines: bool,
     /// The boxes of the glyph outlines that the redraw plans met.
     glyph_boxes: GlyphBoxes,
     /// The timings of the last drawings, the newest last.
@@ -246,6 +248,7 @@ impl Viewport {
             size: (0.0, 0.0, 1.0),
             gesture_events: 0,
             selecting: false,
+            selecting_lines: false,
             glyph_boxes: GlyphBoxes::default(),
             draw_timings: VecDeque::new(),
             scroll_events: 0,
@@ -689,11 +692,14 @@ impl Viewport {
     pub fn pointer(&mut self, event: PointerEvent) -> Handled {
         match &event {
             PointerEvent::Down(down) => {
-                self.selecting = down.primary && down.hit == HitKind::Page;
+                self.selecting =
+                    down.primary && matches!(down.hit, HitKind::Page | HitKind::SelectionBar);
+                self.selecting_lines = self.selecting && down.hit == HitKind::SelectionBar;
             }
             PointerEvent::Move { .. } => {}
             PointerEvent::Up { .. } | PointerEvent::Cancel | PointerEvent::Blur => {
                 self.selecting = false;
+                self.selecting_lines = false;
             }
         }
         let event = if self.paper_only {
@@ -728,8 +734,14 @@ impl Viewport {
         self.selecting
     }
 
-    /// Where a press at the viewport point `at` lands: on a page near the viewport, or in the
-    /// gap around the pages.
+    /// Whether a press that began in the selection bar lasts.
+    #[must_use]
+    pub const fn selecting_lines(&self) -> bool {
+        self.selecting_lines
+    }
+
+    /// Where a press at the viewport point `at` lands: on a page near the viewport, in its
+    /// selection bar, or in the gap around the pages.
     #[must_use]
     pub fn hit_kind(&self, at: (f64, f64)) -> HitKind {
         let on_page = self.frame.as_ref().is_some_and(|frame| {
@@ -739,7 +751,13 @@ impl Viewport {
                     && (place.top..=place.bottom()).contains(&at.1)
             })
         });
-        if on_page { HitKind::Page } else { HitKind::Gap }
+        if !on_page {
+            HitKind::Gap
+        } else if self.viewer.over_selection_bar(at) {
+            HitKind::SelectionBar
+        } else {
+            HitKind::Page
+        }
     }
 
     /// The place in the text under the viewport point `at`, on the page under it.
@@ -768,6 +786,23 @@ impl Viewport {
     pub fn set_selection(&mut self, places: Option<(TextPlace, TextPlace)>) {
         self.viewer.set_selection_places(places);
         self.update();
+    }
+
+    /// Sets the selection as [`Self::set_selection`] does, and `others` selected besides it.
+    pub fn set_selections(
+        &mut self,
+        places: Option<(TextPlace, TextPlace)>,
+        others: Vec<TextRange>,
+    ) {
+        self.viewer.set_selection_places(places);
+        self.viewer.set_other_ranges(others);
+        self.update();
+    }
+
+    /// What is selected besides the selection's anchor and focus, in the order of the text.
+    #[must_use]
+    pub fn other_ranges(&self) -> Vec<TextRange> {
+        self.viewer.other_ranges()
     }
 
     /// Moves the caret by `motion`, or with `extend` the focus of the selection, and scrolls the

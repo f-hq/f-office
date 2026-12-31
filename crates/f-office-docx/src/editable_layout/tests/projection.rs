@@ -1,6 +1,7 @@
 //! The change projection: the edits of the document's source, laid out again from the blocks
 //! that they change, against a layout of the edited source from scratch.
 
+mod collapsed;
 mod fast_path;
 mod objects;
 

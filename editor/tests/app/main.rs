@@ -15,6 +15,7 @@ mod documents;
 mod headless;
 mod on_page;
 mod sheet;
+mod word_gestures;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -1702,7 +1703,11 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
     let mut cx = app();
     let mut tiles = Vec::new();
     let mut header_brightness = Vec::new();
-    for app_state in states().into_iter().chain(on_page::states()) {
+    for app_state in states()
+        .into_iter()
+        .chain(on_page::states())
+        .chain(word_gestures::states())
+    {
         let open = open_app(&mut cx, &fonts, &docx, &app_state);
         let checked = (app_state.act)(&mut cx, &open);
         settle(&mut cx, open.handle);

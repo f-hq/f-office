@@ -6,6 +6,8 @@
 
 mod marks;
 
+pub(super) use marks::MarkChange;
+
 use std::ops::Range;
 
 use f_office_xml::{Error as XmlError, NodeKey};

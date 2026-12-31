@@ -10,6 +10,7 @@ mod definitions;
 mod elements;
 mod format;
 mod lists;
+mod moves;
 mod navigation;
 mod objects;
 mod package;

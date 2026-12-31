@@ -109,7 +109,7 @@ use f_office_units::Length;
 use f_office_xml::Document;
 
 pub use crate::editable_layout::{
-    DirtyPage, EditFailure, EditableLayoutEngine, IncrementalEditUpdate,
+    DirtyPage, EditFailure, EditableLayoutEngine, HeadingSection, IncrementalEditUpdate,
 };
 pub use crate::font_choice::{compatifont_word_families, is_compatifont_stand_in};
 use crate::image_loader::PackageImageLoader;

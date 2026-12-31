@@ -7,7 +7,7 @@ use f_office::transaction::{
     Affinity, Edit, EditPosition, EditRange, Fragment, HistoryMode, NodeKey, PasteFormat, VersionId,
 };
 
-use super::{EditorSession, is_empty};
+use super::{EditorSession, inserted, is_empty};
 use crate::editor::commands::{CommandOutcome, EditorCommand, ObjectChange};
 use crate::editor::{EditRefusal, Selection, SourceHost};
 
@@ -200,9 +200,9 @@ impl<H: SourceHost> EditorSession<H> {
         });
         edits.extend(space(spaces.after));
         if !copy {
-            edits.push(Edit::ReplaceText {
-                range: spaces.removed,
-                text: String::new(),
+            edits.push(Edit::FinishMove {
+                from: spaces.removed,
+                to: inserted(EditRange::caret(to)),
             });
         }
         let commit = self.commit(&edits, HistoryMode::New)?;

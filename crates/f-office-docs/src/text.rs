@@ -83,6 +83,25 @@ impl TextRange {
         self.start == self.end
     }
 
+    /// What of the range lies outside `other`: itself, one side of it, both or nothing.
+    pub(crate) fn outside(self, other: Self) -> Vec<Self> {
+        if self.story != other.story || self.end <= other.start || other.end <= self.start {
+            return vec![self];
+        }
+        let before = Self {
+            end: other.start,
+            ..self
+        };
+        let after = Self {
+            start: other.end,
+            ..self
+        };
+        [before, after]
+            .into_iter()
+            .filter(|side| side.start < side.end)
+            .collect()
+    }
+
     /// The places where it starts and where it ends, each at the start of a line at a wrap.
     #[must_use]
     pub(crate) const fn places(self) -> (TextPlace, TextPlace) {

@@ -150,15 +150,41 @@ impl SourceDocument {
     /// Returns [`Refusal::NoSuchParagraph`], [`Refusal::OffText`], or [`Refusal::Backward`] when
     /// `range` does not name a valid forward span of the current version's text.
     pub fn copy(&self, range: EditRange) -> Result<Fragment, Refusal> {
-        let mut work = self.reading_work(range.start.paragraph);
-        let paragraphs = work.range_paragraphs(range)?;
-        validate_endpoints(&work, range)?;
-        if range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset {
+        self.copy_ranges(&[range])
+    }
+
+    /// Copies the text of `ranges`, ranges of one story in the order of its text, into one
+    /// [`Fragment`], as [`Self::copy`] copies one: the text of each range in paragraphs of its
+    /// own.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusals of [`Self::copy`] for each range.
+    pub fn copy_ranges(&self, ranges: &[EditRange]) -> Result<Fragment, Refusal> {
+        let Some(first) = ranges.first() else {
+            return Ok(Fragment::default());
+        };
+        let mut work = self.reading_work(first.start.paragraph);
+        let mut taken = Vec::with_capacity(ranges.len());
+        for &range in ranges {
+            let paragraphs = work.range_paragraphs(range)?;
+            validate_endpoints(&work, range)?;
+            if range.start.paragraph != range.end.paragraph
+                || range.start.offset != range.end.offset
+            {
+                taken.push((range, paragraphs));
+            }
+        }
+        if taken.is_empty() {
             return Ok(Fragment::default());
         }
-
-        let (plain_text, body) = work.extract_range_into_body(&paragraphs, range)?;
-        self.fragment_of(&work, body, plain_text)
+        let root = work.part.root_element()?;
+        let body = append_fo_body(&mut work.part, root)?;
+        let mut texts = Vec::with_capacity(taken.len());
+        for (range, paragraphs) in taken {
+            texts.push(work.extract_range_into(body, &paragraphs, range)?);
+        }
+        self.fragment_of(&work, body, texts.join("\n"))
     }
 
     /// Copies the drawing `object` (`w:drawing`) into a self-contained [`Fragment`], as the
@@ -266,15 +292,13 @@ fn validate_endpoints(work: &Work<'_>, range: EditRange) -> Result<(), Refusal> 
 
 impl Work<'_> {
     /// Slices `paragraphs` to `range` on this throwaway work copy, copies the selected paragraphs
-    /// and runs into a temporary `<fo:body>` element on the root, and returns `(plain_text,
-    /// fo_body)`.
-    fn extract_range_into_body(
+    /// and runs into the element `fo_body`, and returns their plain text.
+    fn extract_range_into(
         &mut self,
+        fo_body: NodeKey,
         paragraphs: &[NodeKey],
         range: EditRange,
-    ) -> Result<(String, NodeKey), Refusal> {
-        let root = self.part.root_element()?;
-        let fo_body = append_fo_body(&mut self.part, root)?;
+    ) -> Result<String, Refusal> {
         let last_idx = paragraphs.len().saturating_sub(1);
         let mut plain_lines = Vec::with_capacity(paragraphs.len());
 
@@ -299,7 +323,7 @@ impl Work<'_> {
             };
             self.copy_paragraph_into(paragraph, &selected, fo_body, keep_ppr)?;
         }
-        Ok((plain_lines.join("\n"), fo_body))
+        Ok(plain_lines.join("\n"))
     }
 
     /// Splits runs/containers at `offset` inside `paragraph` on a throwaway copy; falls back to

@@ -15,8 +15,8 @@ use f_office_docs::{Rect, TextPlace};
 use gpui::{Bounds, Context, Modifiers, MouseDownEvent, Pixels, Point, Window, size};
 
 use crate::contract::{
-    CommandOutcome, Down, EditingMode, EditorCommand, PasteFormat, PointerEvent, PointerKind,
-    Selection,
+    CommandOutcome, Down, EditingMode, EditorCommand, MarkupDisplay, PasteFormat, PointerEvent,
+    PointerKind, Selection,
 };
 use crate::objects::{DRAG_START, ObjectOnPage};
 use crate::view::EditorView;
@@ -56,6 +56,8 @@ struct MiniToolbar {
 pub(crate) struct OnPage {
     drag: Option<TextDrag>,
     mini: Option<MiniToolbar>,
+    /// The selection of the click that chose a tracked change, whose card shows while it stays.
+    change: Option<Selection>,
     /// Whether the paste options are open.
     paste_open: bool,
     /// Whether Ctrl is held and nothing else happened since it went down.
@@ -70,6 +72,15 @@ pub struct MiniToolbarPlace {
     pub anchor: Bounds<Pixels>,
     /// Whether the page menu came with it, below the anchor.
     pub over_menu: bool,
+}
+
+/// The card of a tracked change (**Change card**) as the chrome shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChangeCardPlace {
+    /// The box in the window of the caret in the change.
+    pub anchor: Bounds<Pixels>,
+    /// The index of the change among those of the view's review items.
+    pub change: usize,
 }
 
 /// The paste options as the chrome shows them.
@@ -94,6 +105,8 @@ pub struct PageControls {
     pub object: Option<(Bounds<Pixels>, ObjectOnPage)>,
     /// The paste options.
     pub paste: Option<PasteOptionsPlace>,
+    /// The card of the tracked change that a click chose.
+    pub change: Option<ChangeCardPlace>,
 }
 
 impl EditorView {
@@ -112,6 +125,7 @@ impl EditorView {
                 .object_on_page()
                 .map(|object| (window_bounds(origin, object.place), object)),
             paste: self.paste_options_place(),
+            change: self.change_card_place(),
         }
     }
 
@@ -140,6 +154,29 @@ impl EditorView {
             anchor: window_bounds(self.canvas_bounds().origin, first),
             over_menu: false,
         })
+    }
+
+    fn change_card_place(&self) -> Option<ChangeCardPlace> {
+        let chosen = self.on_page.change?;
+        if self.doc.session().selection() != chosen || self.dragging_on_page() {
+            return None;
+        }
+        let change = self.tracked_change_at(chosen.range(self.doc.source()))?;
+        let caret = self.viewport.focus_box()?;
+        let shown = f64::from(f32::from(self.canvas_bounds().size.height));
+        (caret.bottom() > 0.0 && caret.top < shown).then(|| ChangeCardPlace {
+            anchor: window_bounds(self.canvas_bounds().origin, caret),
+            change,
+        })
+    }
+
+    /// Shows the card of the tracked change at the caret that a click put into the text, while
+    /// the pages show the changes; none elsewhere.
+    pub(crate) fn show_change_card(&mut self) {
+        let session = self.doc.session();
+        let selection = session.selection();
+        let shown = session.view_state().markup_display != MarkupDisplay::None;
+        self.on_page.change = (shown && selection.is_collapsed()).then_some(selection);
     }
 
     fn paste_options_place(&self) -> Option<PasteOptionsPlace> {
@@ -174,13 +211,14 @@ impl EditorView {
         });
     }
 
-    /// Takes the mini toolbar and the open paste options away, as a key, a scroll and a press
+    /// Takes the mini toolbar, the card of a change and the open paste options away, as a key, a scroll and a press
     /// do. Whether one showed.
     pub(crate) fn hide_page_controls(&mut self) -> bool {
-        let mini = self.mini_toolbar_place().is_some();
+        let shown = self.mini_toolbar_place().is_some() || self.change_card_place().is_some();
         self.on_page.mini = None;
+        self.on_page.change = None;
         self.on_page.control_alone = false;
-        std::mem::take(&mut self.on_page.paste_open) || mini
+        std::mem::take(&mut self.on_page.paste_open) || shown
     }
 
     /// Ends what Escape ends of the controls on the pages: the drag of the text, else the paste
@@ -254,6 +292,7 @@ impl EditorView {
                 pointer: PointerKind::Mouse,
                 shift: false,
                 command: event.modifiers.secondary(cx),
+                alt: event.modifiers.alt,
                 time: self.now_ms(cx),
                 hit: self.viewport.hit_kind(at),
             },
@@ -338,6 +377,7 @@ impl EditorView {
             let time = self.now_ms(cx);
             self.viewport.pointer(PointerEvent::Up { at, time });
             self.selection_from_core();
+            self.show_change_card();
             self.caret_visible = true;
             window.notify_text_selection_changed(&self.focus_handle);
         }

@@ -77,6 +77,40 @@ fn a_drag_with_ctrl_copies_and_a_drop_on_the_selection_changes_nothing() {
     assert!(!session.can_undo());
 }
 
+#[test]
+fn a_drag_in_suggesting_mode_is_a_tracked_move() {
+    let mut session = words("First bullet item");
+    session.set_revision_author(Some("Alice".to_owned()));
+    let date = Some("2026-12-31T10:11:12Z".to_owned());
+    session.host_mut().set_revision_date(date);
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    let (after, chosen) = dragged(&mut session, (0, 6, 12), (1, 3), false);
+    assert_eq!(after, "First item\nend bullet", "without what moved away");
+    assert_eq!(chosen, "bullet");
+    let xml = main_xml(&session);
+    assert!(xml.contains("<w:moveFrom ") && xml.contains("<w:moveTo "));
+    assert!(!xml.contains("<w:del ") && !xml.contains("<w:ins "));
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(text(&session), "First bullet item\nend");
+}
+
+#[test]
+fn a_redone_drag_leaves_the_selection_in_the_text() {
+    let mut session = words("one two three");
+    let (after, _) = dragged(&mut session, (0, 0, 4), (0, 8), false);
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(text(&session), "one two three\nend");
+    run(&mut session, EditorCommand::Redo);
+    assert_eq!(text(&session), after);
+    let focus = session.selection().focus;
+    let length = session.source().text(focus.paragraph).unwrap().text().len();
+    assert_eq!(focus.offset, "two one ".len());
+    assert!(focus.offset <= length);
+}
+
 /// A bold and red word on the clipboard.
 fn red_word() -> Fragment {
     let mut session = session_of(

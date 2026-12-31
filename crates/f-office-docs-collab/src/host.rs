@@ -4,11 +4,13 @@
 //! copy's own edits through the shared document, so that an undo never takes back what another
 //! person wrote.
 
-use f_office::MarkupMode;
+use std::collections::BTreeSet;
+
 use f_office::transaction::{
-    Commit, Edit, EditPosition, EditRange, HistoryMode, SourceDocument, ThreadComment,
+    Commit, Edit, EditPosition, EditRange, HistoryMode, NodeKey, SourceDocument, ThreadComment,
     TrackedChange,
 };
+use f_office::{HeadingSection, MarkupMode};
 use f_office_docs::editor::{EditRefusal, SourceHost};
 use loro::{LoroDoc, UndoManager};
 
@@ -754,6 +756,21 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     /// actor when it joined.
     fn set_first_list_id(&mut self, first: Option<u32>) {
         self.host.set_first_list_id(first);
+    }
+
+    fn heading_sections(&self) -> Vec<HeadingSection> {
+        self.host.heading_sections()
+    }
+
+    fn headings_over(&self, paragraph: NodeKey) -> Vec<NodeKey> {
+        self.host.headings_over(paragraph)
+    }
+
+    /// Collapses the headings for this copy alone: the shared document holds none.
+    fn set_collapsed_headings(&mut self, headings: BTreeSet<NodeKey>) -> Result<(), CollabError> {
+        self.host
+            .set_collapsed_headings(headings)
+            .map_err(|failure| CollabError::Engine(failure.into()))
     }
 
     /// Shows the document in the markup mode `mode` for this copy alone: the shared document

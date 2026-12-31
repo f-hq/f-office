@@ -118,6 +118,10 @@ pub enum Icon {
     ChevronRight,
     /// A chevron that points left: a submenu that opens to the left.
     ChevronLeft,
+    /// A filled triangle that points right: a collapsed heading.
+    CaretRight,
+    /// A filled triangle in the lower right corner: a heading whose section shows.
+    CaretDownRight,
     /// Window maximize: a single square frame.
     WindowMaximize,
     /// Window restore: two overlapping square frames.
@@ -203,7 +207,7 @@ const ASKED_SIDE: f32 = 16.0;
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 67] = [
+    pub const ALL: [Icon; 69] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -253,6 +257,8 @@ impl Icon {
         Icon::Check,
         Icon::ChevronRight,
         Icon::ChevronLeft,
+        Icon::CaretRight,
+        Icon::CaretDownRight,
         Icon::WindowMaximize,
         Icon::WindowRestore,
         Icon::Person,

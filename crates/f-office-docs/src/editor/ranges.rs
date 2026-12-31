@@ -210,7 +210,8 @@ const fn replaced(edit: &Edit) -> Option<EditRange> {
     match edit {
         Edit::ReplaceText { range, .. }
         | Edit::ReplaceParagraphs { range, .. }
-        | Edit::Paste { range, .. } => Some(*range),
+        | Edit::Paste { range, .. }
+        | Edit::FinishMove { from: range, .. } => Some(*range),
         _ => None,
     }
 }

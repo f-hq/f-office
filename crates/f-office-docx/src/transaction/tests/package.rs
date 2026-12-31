@@ -315,8 +315,18 @@ pub(super) fn apply_checked_by(
     author: Option<&str>,
     edits: impl FnOnce(&SourceDocument) -> Vec<Edit>,
 ) -> Applied {
+    apply_checked_at(original, (author, None), edits)
+}
+
+/// Makes edits as [`apply_checked_by`] does, with tracked changes on the revision date `date`.
+pub(super) fn apply_checked_at(
+    original: &[u8],
+    (author, date): (Option<&str>, Option<&str>),
+    edits: impl FnOnce(&SourceDocument) -> Vec<Edit>,
+) -> Applied {
     let mut source = open(original);
     source.set_revision_author(author.map(str::to_owned));
+    source.set_revision_date(date.map(str::to_owned));
     let before = source.main().to_bytes();
     let edits = edits(&source);
     let commit = source.apply(&edits, None, HistoryMode::New).unwrap();

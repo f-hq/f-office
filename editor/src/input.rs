@@ -33,7 +33,7 @@ use crate::chrome::command::Command;
 use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
 use crate::contract::{
-    EditingMode, EditorCommand, Fragment, HitKind, HostAction, ObjectAction, ObjectKind,
+    EditRange, EditingMode, EditorCommand, Fragment, HitKind, HostAction, ObjectAction, ObjectKind,
     ObjectOrder, ObjectProperties, ObjectWrap, StoryKey, TableEdit, TrackedChange,
     TrackedChangeKind,
 };
@@ -126,6 +126,12 @@ pub enum PageMenuItem {
     GoToFootnote,
     /// Puts the caret back after the reference of the endnote that holds it.
     GoToEndnote,
+    /// The items that expand and collapse headings, in a menu of their own.
+    HeadingMenu,
+    /// Collapses the heading at the selection, or for `false` expands it.
+    CollapseHeading(bool),
+    /// Collapses every heading, or for `false` expands them.
+    CollapseAllHeadings(bool),
 }
 
 impl PageMenuItem {
@@ -180,6 +186,11 @@ impl PageMenuItem {
             Self::Crop => MessageKey::EditorObjectCrop,
             Self::GoToFootnote => MessageKey::EditorStoryGoToFootnote,
             Self::GoToEndnote => MessageKey::EditorStoryGoToEndnote,
+            Self::HeadingMenu => MessageKey::EditorHeadingExpandCollapse,
+            Self::CollapseHeading(true) => MessageKey::EditorHeadingCollapse,
+            Self::CollapseHeading(false) => MessageKey::EditorHeadingExpand,
+            Self::CollapseAllHeadings(true) => MessageKey::EditorHeadingCollapseAll,
+            Self::CollapseAllHeadings(false) => MessageKey::EditorHeadingExpandAll,
         }
     }
 
@@ -222,6 +233,12 @@ impl PageMenuItem {
                 ],
                 vec![Self::MoveWithText(true), Self::MoveWithText(false)],
             ],
+            Self::HeadingMenu => vec![vec![
+                Self::CollapseHeading(false),
+                Self::CollapseHeading(true),
+                Self::CollapseAllHeadings(false),
+                Self::CollapseAllHeadings(true),
+            ]],
             _ => return None,
         })
     }
@@ -648,6 +665,7 @@ impl EditorView {
             pointer: PointerKind::Mouse,
             shift: event.modifiers.shift,
             command: event.modifiers.secondary(cx),
+            alt: event.modifiers.alt,
             time: self.now_ms(cx),
             hit: self.viewport.hit_kind(at),
         };
@@ -710,13 +728,19 @@ impl EditorView {
 
     /// The tracked change of the text that holds the selection; none in Viewing.
     fn tracked_change_here(&self) -> Option<TrackedChange> {
-        let selection = self.doc.session().selection_range();
+        let index = self.tracked_change_at(self.doc.session().selection_range())?;
+        self.review_items().changes.get(index).cloned()
+    }
+
+    /// The index among the review items of the tracked change of the text that holds
+    /// `selection`.
+    pub(crate) fn tracked_change_at(&self, selection: EditRange) -> Option<usize> {
         let source = self.doc.source();
-        let holds = |change: &&TrackedChange| {
+        let holds = |change: &TrackedChange| {
             source.order(change.range.start, selection.start).is_le()
                 && source.order(selection.end, change.range.end).is_le()
         };
-        self.review_items().changes.iter().find(holds).cloned()
+        self.review_items().changes.iter().position(holds)
     }
 
     /// The items of the editor page menu for the selected picture or shape: the clipboard's,
@@ -749,6 +773,17 @@ impl EditorView {
 
     /// Whether `item` of a menu of its own can run now, and whether it shows a check mark.
     pub(crate) fn page_submenu_item(&self, item: &PageMenuItem) -> (bool, bool) {
+        match item {
+            PageMenuItem::CollapseHeading(collapse) => {
+                let section = self.heading_here();
+                return (
+                    section.is_some_and(|section| section.collapsed != *collapse),
+                    false,
+                );
+            }
+            PageMenuItem::CollapseAllHeadings(_) => return (true, false),
+            _ => {}
+        }
         let Some((_, object)) = self.selected_object() else {
             return (false, false);
         };
@@ -811,6 +846,9 @@ impl EditorView {
         let mut link = link;
         link.push((PageMenuItem::NewComment, edits));
         groups.push(link);
+        if self.heading_here().is_some() {
+            groups.push(vec![(PageMenuItem::HeadingMenu, true)]);
+        }
         if in_table {
             groups.push(vec![
                 (PageMenuItem::InsertRowAbove, true),
@@ -881,7 +919,22 @@ impl EditorView {
             PageMenuItem::Crop => EditorCommand::ChangeSelectedObject(ObjectAction::Crop),
             PageMenuItem::EditAltText => EditorCommand::OpenAltText,
             // These open menus of their own.
-            PageMenuItem::BringMenu | PageMenuItem::SendMenu | PageMenuItem::WrapMenu => return,
+            PageMenuItem::BringMenu
+            | PageMenuItem::SendMenu
+            | PageMenuItem::WrapMenu
+            | PageMenuItem::HeadingMenu => return,
+            PageMenuItem::CollapseHeading(collapsed) => {
+                let Some(section) = self.heading_here() else {
+                    return;
+                };
+                EditorCommand::SetHeadingCollapsed {
+                    heading: section.paragraph,
+                    collapsed,
+                }
+            }
+            PageMenuItem::CollapseAllHeadings(collapsed) => {
+                EditorCommand::SetAllHeadingsCollapsed(collapsed)
+            }
             PageMenuItem::InsertLink | PageMenuItem::EditLink => EditorCommand::OpenLinkPopover,
             PageMenuItem::OpenLink(url) => {
                 cx.emit(HostAction::OpenUrl { url });
@@ -928,6 +981,7 @@ impl EditorView {
         }
         let Some((press, _)) = self.press else {
             let at = viewport_point(self.canvas_bounds().origin, event.position);
+            self.hover_headings(at, cx);
             self.hover_remote_carets(at, cx);
             return;
         };
@@ -974,8 +1028,9 @@ impl EditorView {
             && self.run_command(EditorCommand::PasteFormatting, cx).is_ok()
         {
             window.notify_text_input_changed(&self.focus_handle);
-        } else if self.viewport.hit_kind(at) == HitKind::Page || self.viewport.selecting() {
+        } else if self.viewport.hit_kind(at) != HitKind::Gap || self.viewport.selecting() {
             self.show_mini_toolbar(None);
+            self.show_change_card();
         }
         cx.notify();
     }

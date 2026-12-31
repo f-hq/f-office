@@ -13,7 +13,7 @@ use gpui::{
 use super::{AppState, OpenApp, ThemeMode, offset, run, select, settle, state, suggest};
 
 /// A scene of the pages at 1280 pixels.
-const fn scene(
+pub(super) const fn scene(
     name: &'static str,
     shows: &'static str,
     act: fn(&mut HeadlessAppContext, &OpenApp) -> String,
@@ -223,7 +223,7 @@ fn first_bytes(paragraph: f_office_editor::contract::NodeKey, length: usize) -> 
     )
 }
 
-fn dispatch(cx: &mut HeadlessAppContext, app: &OpenApp, event: PlatformInput) {
+pub(super) fn dispatch(cx: &mut HeadlessAppContext, app: &OpenApp, event: PlatformInput) {
     cx.update_window(app.handle, |_, window, cx| {
         window.dispatch_event(event, cx);
     })
@@ -235,12 +235,12 @@ fn down(
     cx: &mut HeadlessAppContext,
     app: &OpenApp,
     position: Point<gpui::Pixels>,
-    button: MouseButton,
+    (button, modifiers): (MouseButton, Modifiers),
 ) {
     let event = MouseDownEvent {
         button,
         position,
-        modifiers: Modifiers::none(),
+        modifiers,
         click_count: 1,
         first_mouse: false,
     };
@@ -251,21 +251,26 @@ fn up(
     cx: &mut HeadlessAppContext,
     app: &OpenApp,
     position: Point<gpui::Pixels>,
-    button: MouseButton,
+    (button, modifiers): (MouseButton, Modifiers),
 ) {
     let event = MouseUpEvent {
         button,
         position,
-        modifiers: Modifiers::none(),
+        modifiers,
         click_count: 1,
     };
     dispatch(cx, app, PlatformInput::MouseUp(event));
 }
 
 /// A press and a release of `button` at `at`.
-fn press(cx: &mut HeadlessAppContext, app: &OpenApp, at: Point<gpui::Pixels>, button: MouseButton) {
-    down(cx, app, at, button);
-    up(cx, app, at, button);
+pub(super) fn press(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    at: Point<gpui::Pixels>,
+    button: MouseButton,
+) {
+    down(cx, app, at, (button, Modifiers::none()));
+    up(cx, app, at, (button, Modifiers::none()));
 }
 
 /// A press at `from` and the way to `to`, without the release.
@@ -275,7 +280,17 @@ fn start_drag(
     from: Point<gpui::Pixels>,
     to: Point<gpui::Pixels>,
 ) {
-    down(cx, app, from, MouseButton::Left);
+    start_drag_with(cx, app, (from, to), Modifiers::none());
+}
+
+/// [`start_drag`] with `modifiers` held.
+fn start_drag_with(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    (from, to): (Point<gpui::Pixels>, Point<gpui::Pixels>),
+    modifiers: Modifiers,
+) {
+    down(cx, app, from, (MouseButton::Left, modifiers));
     for part in [0.3, 0.7, 1.0] {
         let position = point(
             from.x + (to.x - from.x) * part,
@@ -284,30 +299,48 @@ fn start_drag(
         let event = MouseMoveEvent {
             position,
             pressed_button: Some(MouseButton::Left),
-            modifiers: Modifiers::none(),
+            modifiers,
         };
         dispatch(cx, app, PlatformInput::MouseMove(event));
     }
 }
 
-fn drag(
+pub(super) fn drag(
     cx: &mut HeadlessAppContext,
     app: &OpenApp,
     from: Point<gpui::Pixels>,
     to: Point<gpui::Pixels>,
 ) {
-    start_drag(cx, app, from, to);
-    up(cx, app, to, MouseButton::Left);
+    drag_with(cx, app, (from, to), Modifiers::none());
+}
+
+/// A drag of the main button between two points with `modifiers` held.
+pub(super) fn drag_with(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    ends: (Point<gpui::Pixels>, Point<gpui::Pixels>),
+    modifiers: Modifiers,
+) {
+    start_drag_with(cx, app, ends, modifiers);
+    up(cx, app, ends.1, (MouseButton::Left, modifiers));
 }
 
 /// The point of the window at the place `at` of the pages' view.
-fn in_window(cx: &mut HeadlessAppContext, app: &OpenApp, at: (f64, f64)) -> Point<gpui::Pixels> {
+pub(super) fn in_window(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    at: (f64, f64),
+) -> Point<gpui::Pixels> {
     let origin = cx.read_entity(&app.view, |view, _| view.canvas_bounds().origin);
     point(origin.x + px(at.0 as f32), origin.y + px(at.1 as f32))
 }
 
 /// The point just right of the caret at `at` of the body's text. It moves the caret there.
-fn text_point(cx: &mut HeadlessAppContext, app: &OpenApp, at: usize) -> Point<gpui::Pixels> {
+pub(super) fn text_point(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    at: usize,
+) -> Point<gpui::Pixels> {
     select(cx, app, at, at);
     let caret = cx
         .read_entity(&app.view, |view, _| view.viewport().caret_box())

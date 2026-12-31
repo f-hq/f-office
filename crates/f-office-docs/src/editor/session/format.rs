@@ -149,6 +149,11 @@ pub(super) fn overlay(shown: &mut SelectionFormat, pending: &[RunProperty]) {
     }
 }
 
+/// Whether `targets` are the caret alone, which the next typed text stands for.
+fn is_caret(targets: &[EditRange]) -> bool {
+    targets.iter().all(|target| is_empty(*target))
+}
+
 /// Whether `first` and `second` set the same property of a run.
 fn same_property(first: &RunProperty, second: &RunProperty) -> bool {
     match (first, second) {
@@ -212,7 +217,7 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::ToggleSuperscript => self.toggle_place(VerticalAlign::Superscript),
             EditorCommand::ToggleSubscript => self.toggle_place(VerticalAlign::Subscript),
-            EditorCommand::SetFontFamily(family) => self.set_font_family(family),
+            EditorCommand::SetFontFamily(family) => self.set_font_family(&family),
             EditorCommand::SetFontSize(size) if !FONT_SIZE_RANGE.contains(&size) => {
                 Err(EditRefusal::InvalidArgument(
                     "The font size must be between 1 and 1638 points.".to_owned(),
@@ -240,8 +245,8 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::ResetCharacterFormatting => self.reset_characters(),
             EditorCommand::ResetParagraphFormatting => {
-                let range = self.selection_range();
-                self.commit_here(&[Edit::ClearParagraphProperties { range }])
+                let edits = self.on_each_range(|range| Edit::ClearParagraphProperties { range });
+                self.commit_here(&edits)
             }
             EditorCommand::ClearFormatting => self.clear_formatting(),
             EditorCommand::CopyFormatting => {
@@ -337,8 +342,35 @@ impl<H: SourceHost> EditorSession<H> {
         if properties.is_empty() {
             return Ok(CommandOutcome::NoOp);
         }
-        let range = self.selection_range();
-        self.commit_here(&[Edit::SetParagraphProperties { range, properties }])
+        self.format_paragraphs(&properties)
+    }
+
+    /// The edit that `edit` gives for each selected range.
+    fn on_each_range(&self, edit: impl Fn(EditRange) -> Edit) -> Vec<Edit> {
+        self.selection_ranges().into_iter().map(edit).collect()
+    }
+
+    /// Sets `properties` on the paragraphs of the selection.
+    fn format_paragraphs(
+        &mut self,
+        properties: &[ParagraphProperty],
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let edits = self.on_each_range(|range| Edit::SetParagraphProperties {
+            range,
+            properties: properties.to_vec(),
+        });
+        self.commit_here(&edits)
+    }
+
+    /// The paragraphs of the selection, each once, in the order of the text.
+    fn selected_paragraphs(&self) -> Vec<NodeKey> {
+        let mut paragraphs = Vec::new();
+        for range in self.selection_ranges() {
+            let of_range = self.source().formatted_paragraphs_of(range);
+            paragraphs.extend(of_range.unwrap_or_default());
+        }
+        paragraphs.dedup();
+        paragraphs
     }
 
     fn dispatch_lists_and_tabs(
@@ -349,24 +381,24 @@ impl<H: SourceHost> EditorSession<H> {
         match *cmd {
             EditorCommand::ToggleBulletedList => {
                 let on = format.list_kind != Some(ListKind::Bulleted);
-                self.set_list(on.then(ListDefinition::bullets))
+                self.set_list(on.then(ListDefinition::bullets).as_ref())
             }
             EditorCommand::ToggleNumberedList => {
                 let on = format.list_kind != Some(ListKind::Numbered);
-                self.set_list(on.then(ListDefinition::numbers))
+                self.set_list(on.then(ListDefinition::numbers).as_ref())
             }
-            EditorCommand::ApplyBullets(choice) => {
-                self.set_list((choice == BulletChoice::Disc).then(ListDefinition::bullets))
-            }
-            EditorCommand::ApplyNumbering(choice) => {
-                self.set_list((choice == NumberingChoice::Decimal).then(ListDefinition::numbers))
-            }
+            EditorCommand::ApplyBullets(choice) => self.set_list(
+                (choice == BulletChoice::Disc)
+                    .then(ListDefinition::bullets)
+                    .as_ref(),
+            ),
+            EditorCommand::ApplyNumbering(choice) => self.set_list(
+                (choice == NumberingChoice::Decimal)
+                    .then(ListDefinition::numbers)
+                    .as_ref(),
+            ),
             EditorCommand::AddTabStop(kind, position) => {
-                let range = self.selection_range();
-                self.commit_here(&[Edit::SetParagraphProperties {
-                    range,
-                    properties: vec![ParagraphProperty::Tab(position, Some(kind))],
-                }])
+                self.format_paragraphs(&[ParagraphProperty::Tab(position, Some(kind))])
             }
             EditorCommand::RemoveTabStop(position) => self.move_tab_stop(position, None),
             EditorCommand::MoveTabStop {
@@ -383,28 +415,31 @@ impl<H: SourceHost> EditorSession<H> {
         &mut self,
         properties: Vec<RunProperty>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let target = self.character_target(true);
-        if is_empty(target) {
+        let targets = self.character_targets(true);
+        if is_caret(&targets) {
             for property in properties {
                 self.pending.retain(|held| !same_property(held, &property));
                 self.pending.push(property);
             }
             return Ok(CommandOutcome::ViewUpdated);
         }
-        self.commit_here(&[Edit::SetRunProperties {
-            range: target,
-            properties,
-        }])
+        let edits: Vec<Edit> = (targets.into_iter())
+            .map(|range| Edit::SetRunProperties {
+                range,
+                properties: properties.clone(),
+            })
+            .collect();
+        self.commit_here(&edits)
     }
 
     /// Sets the font `family` on the characters, as [`Self::format_characters`] does, in the
     /// Latin slots and, for an East Asian font, the East Asian slot too, as Word gives it; a
     /// font that the host has no face for yet waits for one ([`WaitingFont`]).
-    fn set_font_family(&mut self, family: String) -> Result<CommandOutcome, EditRefusal> {
-        let east_asian = self.document.host.east_asian_family(&family);
-        let target = self.character_target(true);
-        let outcome = self.format_characters(font_family(&family, east_asian == Some(true)))?;
-        if east_asian.is_none() {
+    fn set_font_family(&mut self, family: &str) -> Result<CommandOutcome, EditRefusal> {
+        let east_asian = self.document.host.east_asian_family(family);
+        let targets = self.character_targets(true);
+        let outcome = self.format_characters(font_family(family, east_asian == Some(true)))?;
+        for target in targets.into_iter().filter(|_| east_asian.is_none()) {
             // The text that took the font keeps its ends; at a caret, the place takes the text
             // typed there.
             let (start, end) = if is_empty(target) {
@@ -421,7 +456,7 @@ impl<H: SourceHost> EditorSession<H> {
                 self.waiting_fonts.remove(0);
             }
             self.waiting_fonts.push(WaitingFont {
-                family,
+                family: family.to_owned(),
                 range,
                 revision: self.document.revision,
             });
@@ -504,6 +539,16 @@ impl<H: SourceHost> EditorSession<H> {
         )
     }
 
+    /// The texts that a formatting of characters changes: each selected range when several are,
+    /// else [`Self::character_target`].
+    fn character_targets(&self, inside: bool) -> Vec<EditRange> {
+        if self.others.is_empty() {
+            vec![self.character_target(inside)]
+        } else {
+            self.selection_ranges()
+        }
+    }
+
     /// Turns superscript or subscript, `place`, on or off.
     fn toggle_place(&mut self, place: VerticalAlign) -> Result<CommandOutcome, EditRefusal> {
         let on = self.selection_format().vertical_align != Some(place);
@@ -525,33 +570,37 @@ impl<H: SourceHost> EditorSession<H> {
     /// Removes the direct formatting of the characters (`Ctrl+Space`), or at a caret the
     /// formatting that the next typed text would take.
     fn reset_characters(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let target = self.character_target(true);
+        let targets = self.character_targets(true);
         self.pending.clear();
-        if is_empty(target) {
+        if is_caret(&targets) {
             return Ok(CommandOutcome::ViewUpdated);
         }
-        self.commit_here(&[Edit::ClearRunProperties { range: target }])
+        let edits: Vec<Edit> = (targets.into_iter())
+            .map(|range| Edit::ClearRunProperties { range })
+            .collect();
+        self.commit_here(&edits)
     }
 
     /// Clear All Formatting: the characters lose their direct formatting and their character
     /// style, and the paragraphs their direct formatting and their style.
     fn clear_formatting(&mut self) -> Result<CommandOutcome, EditRefusal> {
-        let target = self.character_target(true);
-        let range = self.selection_range();
+        let targets = self.character_targets(true);
         self.pending.clear();
-        let mut edits = Vec::with_capacity(4);
-        if !is_empty(target) {
-            edits.push(Edit::ClearRunProperties { range: target });
+        let mut edits = Vec::new();
+        for range in targets.into_iter().filter(|target| !is_empty(*target)) {
+            edits.push(Edit::ClearRunProperties { range });
             edits.push(Edit::SetRunProperties {
-                range: target,
+                range,
                 properties: vec![RunProperty::Style(None)],
             });
         }
-        edits.push(Edit::ClearParagraphProperties { range });
-        edits.push(Edit::SetParagraphProperties {
-            range,
-            properties: vec![ParagraphProperty::Style(None)],
-        });
+        for range in self.selection_ranges() {
+            edits.push(Edit::ClearParagraphProperties { range });
+            edits.push(Edit::SetParagraphProperties {
+                range,
+                properties: vec![ParagraphProperty::Style(None)],
+            });
+        }
         self.commit_here(&edits)
     }
 
@@ -579,23 +628,27 @@ impl<H: SourceHost> EditorSession<H> {
             self.view_state.paint_format = PaintFormat::Off;
             return Ok(CommandOutcome::NoOp);
         };
-        let target = self.character_target(false);
-        let mut edits = vec![Edit::CopyFormatting {
-            from: painter.from,
-            to: target,
-            paragraphs: true,
-        }];
-        if !painter.pending.is_empty() && !is_empty(target) {
-            edits.push(Edit::SetRunProperties {
-                range: target,
-                properties: painter.pending.clone(),
+        let targets = self.character_targets(false);
+        let at_caret = is_caret(&targets);
+        let mut edits = Vec::new();
+        for target in targets {
+            edits.push(Edit::CopyFormatting {
+                from: painter.from,
+                to: target,
+                paragraphs: true,
             });
+            if !painter.pending.is_empty() && !is_empty(target) {
+                edits.push(Edit::SetRunProperties {
+                    range: target,
+                    properties: painter.pending.clone(),
+                });
+            }
         }
         let outcome = self.commit_here(&edits)?;
         if self.view_state.paint_format == PaintFormat::Once {
             self.view_state.paint_format = PaintFormat::Off;
         }
-        if is_empty(target) {
+        if at_caret {
             self.pending = painter.pending;
         }
         Ok(outcome)
@@ -610,51 +663,65 @@ impl<H: SourceHost> EditorSession<H> {
                 EditRefusal::InvalidArgument("Word has no such built-in style.".to_owned())
             })?),
         };
-        let range = self.selection_range();
-        let mut edits = vec![
-            Edit::AddStyle { style },
-            Edit::SetParagraphProperties {
-                range,
-                properties: vec![ParagraphProperty::Style(id)],
-            },
-        ];
+        let mut edits = vec![Edit::AddStyle { style }];
+        edits.extend(self.on_each_range(|range| Edit::SetParagraphProperties {
+            range,
+            properties: vec![ParagraphProperty::Style(id.clone())],
+        }));
         if style == BuiltInStyle::ListBullet {
-            edits.push(self.list_edit(range, Some(ListDefinition::bullets())));
+            return self.commit_lists(edits, Some(&ListDefinition::bullets()));
         }
         self.commit_here(&edits)
     }
 
     /// Puts the paragraphs of the selection in a list like `list`, the document's own when it
     /// has one, or takes them out of their list for `None`.
-    fn set_list(&mut self, list: Option<ListDefinition>) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        let edit = self.list_edit(range, list);
-        self.commit_here(&[edit])
+    fn set_list(&mut self, list: Option<&ListDefinition>) -> Result<CommandOutcome, EditRefusal> {
+        self.commit_lists(Vec::new(), list)
     }
 
-    fn list_edit(&self, range: EditRange, list: Option<ListDefinition>) -> Edit {
-        match list {
-            None => Edit::SetList { range, list: None },
-            Some(list) => match self.source().list_like(&list) {
-                Some(id) => Edit::SetList {
+    /// Runs `edits` and then puts the paragraphs of each selected range in a list like `list`,
+    /// or out of their list for `None`, in one step of the history. A new list starts at the
+    /// first range, and the others join it.
+    fn commit_lists(
+        &mut self,
+        mut edits: Vec<Edit>,
+        list: Option<&ListDefinition>,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let ranges = self.selection_ranges();
+        let known = list.and_then(|list| self.source().list_like(list));
+        let place = |id| Some(ListPlace::new(id, 0));
+        if let (Some(list), None, Some(&first)) = (list, known, ranges.first()) {
+            edits.push(Edit::NewList {
+                range: first,
+                list: list.clone(),
+            });
+            let outcome = self.commit_here(&edits)?;
+            let made = self.source().list_like(list);
+            let rest: Vec<Edit> = (self.selection_ranges().into_iter().skip(1))
+                .map(|range| Edit::SetList {
                     range,
-                    list: Some(ListPlace::new(id, 0)),
-                },
-                None => Edit::NewList { range, list },
-            },
+                    list: made.and_then(place),
+                })
+                .collect();
+            if rest.is_empty() {
+                return Ok(outcome);
+            }
+            self.commit(&rest, HistoryMode::Join)?;
+            return Ok(self.changed());
         }
+        edits.extend(ranges.into_iter().map(|range| Edit::SetList {
+            range,
+            list: known.and_then(place),
+        }));
+        self.commit_here(&edits)
     }
 
     /// Increase Indent (`steps` 1) and Decrease Indent (`steps` -1): a paragraph of a list
     /// changes its level, another paragraph its start indent by half an inch, not below 0.
     fn indent(&mut self, steps: i8) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
         let mut edits = Vec::new();
-        for paragraph in self
-            .source()
-            .formatted_paragraphs_of(range)
-            .unwrap_or_default()
-        {
+        for paragraph in self.selected_paragraphs() {
             let here = EditRange::caret(EditPosition::typing(paragraph, 0));
             if let Some(place) = self.source().own_list(paragraph) {
                 if steps < 0 && place.level == 0 {
@@ -705,15 +772,9 @@ impl<H: SourceHost> EditorSession<H> {
         if let Some(to) = to {
             properties.push(ParagraphProperty::Tab(to, Some(kind)));
         }
-        self.commit(
-            &[Edit::SetParagraphProperties { range, properties }],
-            HistoryMode::New,
-        )?;
-        let range = self.selection_range();
+        self.format_paragraphs(&properties)?;
         let shown: Vec<NodeKey> = self
-            .source()
-            .formatted_paragraphs_of(range)
-            .unwrap_or_default()
+            .selected_paragraphs()
             .into_iter()
             .filter(|&paragraph| {
                 to != Some(from)

@@ -495,14 +495,14 @@ fn a_locked_format_painter_paints_until_it_ends() {
     for word in [2, 8] {
         select(&mut session, 1, word, word);
         run(&mut session, EditorCommand::PasteFormatting);
-        assert!(session.selection_format().bold == TriState::On);
+        assert_eq!(session.selection_format().bold, TriState::On);
         assert!(session.is_paint_format_active());
     }
     run(&mut session, EditorCommand::Undo);
     select(&mut session, 1, 8, 8);
-    assert!(!session.selection_format().bold == TriState::On);
+    assert_ne!(session.selection_format().bold, TriState::On);
     select(&mut session, 1, 2, 2);
-    assert!(session.selection_format().bold == TriState::On);
+    assert_eq!(session.selection_format().bold, TriState::On);
     run(&mut session, EditorCommand::TogglePaintFormat);
     assert!(!session.is_paint_format_active());
 }

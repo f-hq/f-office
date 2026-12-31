@@ -379,33 +379,46 @@ impl SourceDocument {
     /// end lies outside its paragraph's text or inside a character, and [`Refusal::NoSuchPart`]
     /// for a source made without its reader, which knows no styles of its target.
     pub fn selection_format(&self, range: EditRange) -> Result<SelectionFormat, Refusal> {
+        self.format_of_ranges(&[range])
+    }
+
+    /// The formatting of the text of `ranges` together, as [`Self::selection_format`] gives that
+    /// of one: a value that differs between two of them is mixed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusals of [`Self::selection_format`] for each range.
+    pub fn format_of_ranges(&self, ranges: &[EditRange]) -> Result<SelectionFormat, Refusal> {
         let context = self.formats.0.as_deref().ok_or(Refusal::NoSuchPart)?;
-        let trailing_zero = range.ends_at_paragraph_start();
-        let paragraphs = self.formatted_paragraphs_of(range)?;
-        if trailing_zero {
-            let _ = self.text(range.end.paragraph)?;
-        }
-        let last = paragraphs.len().saturating_sub(1);
-        let caret = !trailing_zero && last == 0 && range.start.offset == range.end.offset;
-        let part = self.part_of(range.start.paragraph);
         let mut texts = Vec::new();
         let mut shown = Vec::new();
         let mut link = None;
-        for (at, &paragraph) in paragraphs.iter().enumerate() {
-            let from = if at == 0 { range.start.offset } else { 0 };
-            let to = (at == last && !trailing_zero).then_some(range.end.offset);
-            let samples =
-                self.paragraph_samples(paragraph, from, to, caret, at < last || trailing_zero)?;
-            let cascaded = context.paragraph(part, paragraph);
-            for sample in samples {
-                if let (None, Sample::Run(Some(run))) = (&link, sample) {
-                    link = self.hyperlink_of(part, run);
-                }
-                texts.push(context.text(part, &cascaded, sample));
+        for &range in ranges {
+            let trailing_zero = range.ends_at_paragraph_start();
+            let paragraphs = self.formatted_paragraphs_of(range)?;
+            if trailing_zero {
+                let _ = self.text(range.end.paragraph)?;
             }
-            shown.push(
-                context.shown_paragraph(cascaded, self.definitions.default_paragraph.as_deref()),
-            );
+            let last = paragraphs.len().saturating_sub(1);
+            let caret = !trailing_zero && last == 0 && range.start.offset == range.end.offset;
+            let part = self.part_of(range.start.paragraph);
+            for (at, &paragraph) in paragraphs.iter().enumerate() {
+                let from = if at == 0 { range.start.offset } else { 0 };
+                let to = (at == last && !trailing_zero).then_some(range.end.offset);
+                let samples =
+                    self.paragraph_samples(paragraph, from, to, caret, at < last || trailing_zero)?;
+                let cascaded = context.paragraph(part, paragraph);
+                for sample in samples {
+                    if let (None, Sample::Run(Some(run))) = (&link, sample) {
+                        link = self.hyperlink_of(part, run);
+                    }
+                    texts.push(context.text(part, &cascaded, sample));
+                }
+                shown.push(
+                    context
+                        .shown_paragraph(cascaded, self.definitions.default_paragraph.as_deref()),
+                );
+            }
         }
         Ok(selection_format(&texts, &shown, link))
     }

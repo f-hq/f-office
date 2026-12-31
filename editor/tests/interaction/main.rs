@@ -34,5 +34,6 @@ mod tail_reflow;
 mod typing;
 #[path = "../common/window.rs"]
 mod window;
+mod word_gestures;
 mod word_tables;
 mod zoom;

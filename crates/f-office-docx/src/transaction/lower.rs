@@ -13,6 +13,7 @@ mod focus;
 pub(super) mod format;
 pub(super) mod lists;
 mod merge_look;
+mod moves;
 pub(crate) mod numbers;
 mod object_parts;
 mod objects;
@@ -174,6 +175,7 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::Paste { .. }
             | Edit::InsertTable { .. }
             | Edit::InsertRows { .. }
+            | Edit::FinishMove { .. }
     )
 }
 
@@ -682,6 +684,7 @@ impl<'d> Work<'d> {
                 let range = self.positions.map_range(*range);
                 self.paste(range, fragment, *format).map(Some)
             }
+            Edit::FinishMove { from, to } => self.finish_move(*from, *to).map(Some),
             Edit::SetPropertyElement { .. }
             | Edit::SetPropertyRevision { .. }
             | Edit::SetGridColumns { .. }

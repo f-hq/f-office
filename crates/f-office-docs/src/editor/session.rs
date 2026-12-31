@@ -9,6 +9,7 @@
 mod clipboard;
 mod find;
 mod format;
+mod headings;
 mod insert;
 mod objects;
 mod review;
@@ -107,6 +108,9 @@ struct Composing {
 pub struct EditorSession<H = SourceDocument> {
     /// The document without its view: the source, the selection and the tracked ranges.
     document: DocumentEditor<H>,
+    /// What is selected besides the document's selection, in the order of the text (**Selected
+    /// ranges**).
+    others: Vec<EditRange>,
     /// The formatting that the next text typed at the caret takes on top of the formatting
     /// there: what the formatting commands set while the selection was a caret.
     pending: Vec<RunProperty>,
@@ -173,6 +177,7 @@ impl<H: SourceHost> EditorSession<H> {
     fn of(document: DocumentEditor<H>) -> Self {
         Self {
             document,
+            others: Vec::new(),
             pending: Vec::new(),
             painter: None,
             composing: None,
@@ -267,6 +272,30 @@ impl<H: SourceHost> EditorSession<H> {
     #[must_use]
     pub fn selection_range(&self) -> EditRange {
         self.document.selection.range(self.source())
+    }
+
+    /// What is selected besides [`Self::selection`], in the order of the text.
+    #[must_use]
+    pub fn other_ranges(&self) -> &[EditRange] {
+        &self.others
+    }
+
+    /// All that is selected, in the order of the text: the range of [`Self::selection`] and
+    /// those of [`Self::other_ranges`].
+    #[must_use]
+    pub fn selection_ranges(&self) -> Vec<EditRange> {
+        let main = self.selection_range();
+        if self.others.is_empty() {
+            return vec![main];
+        }
+        let mut ranges = self.others.clone();
+        if !is_empty(main) {
+            let after = ranges.iter().position(|range| {
+                self.source().range_between(main.start, range.start).start == main.start
+            });
+            ranges.insert(after.unwrap_or(ranges.len()), main);
+        }
+        ranges
     }
 
     /// The composition of the input method, while one is open.
@@ -406,7 +435,7 @@ impl<H: SourceHost> EditorSession<H> {
     pub fn selection_format(&self) -> SelectionFormat {
         let mut shown = self
             .source()
-            .selection_format(self.selection_range())
+            .format_of_ranges(&self.selection_ranges())
             .unwrap_or_default();
         format::overlay(&mut shown, &self.pending);
         shown
@@ -416,7 +445,17 @@ impl<H: SourceHost> EditorSession<H> {
     /// which reads the text of every paragraph of the body.
     #[must_use]
     pub fn word_count(&self) -> WordCount {
-        self.source().word_count(Some(self.selection_range()))
+        let mut counts = WordCount::default();
+        for range in self.selection_ranges() {
+            let more = self.source().word_count(Some(range));
+            counts.pages = more.pages;
+            counts.words += more.words;
+            counts.chars_no_spaces += more.chars_no_spaces;
+            counts.chars_with_spaces += more.chars_with_spaces;
+            counts.paragraphs += more.paragraphs;
+            counts.lines += more.lines;
+        }
+        counts
     }
 
     /// The text that the Insert Link popover shows first: the selected text, or the word at
@@ -508,6 +547,11 @@ impl<H: SourceHost> EditorSession<H> {
         let select_all = matches!(cmd, EditorCommand::SelectAll);
         self.content_changed = false;
         let result = self.dispatch_inner(cmd);
+        let result = if result.is_ok() && !select_all {
+            self.show_selection().and(result)
+        } else {
+            result
+        };
         self.focus_scroll = result.is_ok()
             && (self.content_changed || (self.document.selection != before && !select_all));
         if let Err(refusal) = &result
@@ -531,12 +575,16 @@ impl<H: SourceHost> EditorSession<H> {
         self.check_allowed(&cmd)?;
         let typing = self.typing.take();
         self.leave_composition(&cmd)?;
+        if !(format::handles(&cmd) || takes_every_range(&cmd)) {
+            self.others.clear();
+        }
         match cmd {
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
             EditorCommand::SaveNow => self.request_save(),
             EditorCommand::InsertText(text) => self.type_text(&text, typing),
             cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
+            cmd if headings::handles(&cmd) => self.dispatch_headings(&cmd),
             cmd => self.dispatch_kind(cmd),
         }
     }
@@ -708,6 +756,9 @@ impl<H: SourceHost> EditorSession<H> {
         for found in &mut self.find.matches {
             *found = commit.positions.map_range(*found);
         }
+        for range in &mut self.others {
+            *range = commit.positions.map_range(*range);
+        }
         for waiting in &mut self.waiting_fonts {
             waiting.range = commit.positions.map_range(waiting.range);
         }
@@ -751,19 +802,39 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
         || text::handles(cmd)
         || format::handles(cmd)
         || review::handles(cmd)
+        || headings::handles(cmd)
         || story::handles(cmd)
         || insert::handles(cmd))
 }
 
+/// Whether `cmd`, besides the commands of formatting, acts on each of the selected ranges. Any
+/// other command acts on the selection alone, and the others leave.
+const fn takes_every_range(cmd: &EditorCommand) -> bool {
+    matches!(
+        cmd,
+        EditorCommand::Copy
+            | EditorCommand::Cut
+            | EditorCommand::DeleteBackward
+            | EditorCommand::DeleteForward
+            | EditorCommand::DeleteWordBackward
+            | EditorCommand::DeleteWordForward
+            | EditorCommand::DeleteSelection
+            | EditorCommand::SetSelections { .. }
+            | EditorCommand::SaveNow
+    )
+}
+
 /// Whether `cmd` changes no document, so that it runs in Viewing too: a save, a change of the
 /// selection, a copy, a step of Find, the end of Format Painter, the end of a composition that
-/// leaves its text out, and the switches of the editing mode and of the markup display.
+/// leaves its text out, the switches of the editing mode and of the markup display, and the
+/// collapse of headings.
 const fn reads_only(cmd: &EditorCommand) -> bool {
     matches!(
         cmd,
         EditorCommand::SaveNow
             | EditorCommand::SelectAll
             | EditorCommand::SetSelection(_)
+            | EditorCommand::SetSelections { .. }
             | EditorCommand::EnterStory(_)
             | EditorCommand::LeaveStory
             | EditorCommand::Copy
@@ -778,5 +849,7 @@ const fn reads_only(cmd: &EditorCommand) -> bool {
             | EditorCommand::ImeCancel
             | EditorCommand::SetEditingMode(_)
             | EditorCommand::SetMarkupDisplay(_)
+            | EditorCommand::SetHeadingCollapsed { .. }
+            | EditorCommand::SetAllHeadingsCollapsed(_)
     )
 }
