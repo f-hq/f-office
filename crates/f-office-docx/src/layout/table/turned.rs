@@ -223,8 +223,7 @@ impl Layout<'_> {
             .filter(|p| !p.drops_after_before(next_style))
             .map_or(Length::ZERO, |p| p.after);
         let used = (self.y - frame_top + after).max(align_floor);
-        let room = across + self.turned_far_margin_extra(slot, turn);
-        let down = align(slot.align(), room - used);
+        let down = self.turned_align(slot, turn, across, used);
         // The frame's top side lies at the cell's text start for text that reads up, and at
         // its text end for text that reads down; its start lies at the cell's bottom or top.
         let origin = if turn == UP {
@@ -356,24 +355,22 @@ impl Layout<'_> {
         }
     }
 
-    /// Extra room across a turned cell on its far side (the right side for `btLr`, the left side
-    /// for `tbRl`) in compatibility modes before `TURNED_FAR_MARGIN_MODE`, where Word omits the
-    /// far-side cell margin beyond half the far-side border width (or the full far-side margin in
-    /// spaced tables).
-    fn turned_far_margin_extra(&self, slot: &Slot, turn: Turn) -> Length {
+    /// Cross-cell alignment shift for a turned table cell across `across` with `used` content
+    /// extent. From `TURNED_FAR_MARGIN_MODE` onward, both side margins bound the alignment room
+    /// and negative free room clamps at zero (`align`); earlier modes omit the far-side cell
+    /// margin beyond half the far-side border width (or the full far-side margin in spaced tables)
+    /// and keep signed negative shifts so overflowing content stays centered or aligned to the
+    /// cell's far side instead of pinning at the leading edge.
+    fn turned_align(&self, slot: &Slot, turn: Turn, across: Length, used: Length) -> Length {
+        let alignment = slot.align();
         if self.context.settings.mode_rules.keeps_turned_far_margin() {
-            return Length::ZERO;
+            return align(alignment, across - used);
         }
-        let (margin, border) = if turn == UP {
-            (slot.margins.right, slot.borders.right)
-        } else {
-            (slot.margins.left, slot.borders.left)
-        };
-        if slot.gaps.is_some() {
-            margin
-        } else {
-            let half_line = super::width(border).div_toward_zero(2);
-            (margin - half_line).max(Length::ZERO)
+        let free = across + turned_far_margin_extra(slot, turn) - used;
+        match alignment {
+            Some(VerticalAlign::Center) => free.div_toward_zero(2),
+            Some(VerticalAlign::Bottom) => free,
+            Some(VerticalAlign::Top) | None => Length::ZERO,
         }
     }
 
@@ -416,6 +413,24 @@ impl Layout<'_> {
         } else {
             row_top
         }
+    }
+}
+
+/// Extra room across a turned cell on its far side (the right side for `btLr`, the left side
+/// for `tbRl`) in compatibility modes before `TURNED_FAR_MARGIN_MODE`, where Word omits the
+/// far-side cell margin beyond half the far-side border width (or the full far-side margin in
+/// spaced tables).
+fn turned_far_margin_extra(slot: &Slot, turn: Turn) -> Length {
+    let (margin, border) = if turn == UP {
+        (slot.margins.right, slot.borders.right)
+    } else {
+        (slot.margins.left, slot.borders.left)
+    };
+    if slot.gaps.is_some() {
+        margin
+    } else {
+        let half_line = super::width(border).div_toward_zero(2);
+        (margin - half_line).max(Length::ZERO)
     }
 }
 

@@ -590,6 +590,102 @@ fn drops_far_side_margin_beyond_half_border_in_pre_mode_15_turned_cells() {
     }
 }
 
+fn overflowing_cell_body(direction: Option<&str>, align: &str, width: i64, row_h: i64) -> String {
+    let props = concat!(
+        r#"<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>"#,
+        r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
+    );
+    let dir = direction.map_or_else(String::new, |d| {
+        format!(r#"<w:textDirection w:val="{d}"/>"#)
+    });
+    let cell = format!(
+        r#"<w:tcPr>{dir}<w:vAlign w:val="{align}"/></w:tcPr><w:p><w:pPr><w:spacing w:after="0" w:line="720" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#
+    );
+    let row = format!(r#"<w:trHeight w:val="{row_h}" w:hRule="exact"/>"#);
+    table(props, &[width], &[(&row, &[&cell])])
+}
+
+#[test]
+fn keeps_signed_alignment_shift_in_pre_mode_15_overflowing_turned_cells() {
+    let point = Length::UNITS_PER_POINT;
+    let on = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (on.device(), on.quirks());
+    let run_x = |direction: &str, align: &str, mode: Option<u32>| {
+        let body = overflowing_cell_body(Some(direction), align, 400, 1200);
+        let list = pass_with(&body, (NORMAL, mode), None, Numbering::default(), target).list;
+        find(&list, 'a').1
+    };
+
+    // Room is 20 pt (400 dxa) and used is 36 pt (720 dxa exact), so free = -16 pt.
+    for (mode, direction, sign) in [
+        (None, "btLr", 1_i64),
+        (None, "tbRl", -1),
+        (None, "tbRlV", -1),
+        (Some(12), "btLr", 1),
+        (Some(12), "tbRl", -1),
+        (Some(12), "tbRlV", -1),
+        (Some(14), "btLr", 1),
+        (Some(14), "tbRl", -1),
+        (Some(14), "tbRlV", -1),
+    ] {
+        let x_top = run_x(direction, "top", mode);
+        let x_center = run_x(direction, "center", mode);
+        let x_bottom = run_x(direction, "bottom", mode);
+        assert!(
+            ((x_center - x_top) - sign * -8 * point).abs() <= DOT,
+            "mode={mode:?} {direction} center: dx={}",
+            x_center - x_top
+        );
+        assert!(
+            ((x_bottom - x_top) - sign * -16 * point).abs() <= DOT,
+            "mode={mode:?} {direction} bottom: dx={}",
+            x_bottom - x_top
+        );
+    }
+}
+
+#[test]
+fn clamps_overflowing_alignment_in_mode_15_turned_and_upright_cells() {
+    let on = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (on.device(), on.quirks());
+    let run_pos = |body: &str, mode: Option<u32>| {
+        let list = pass_with(body, (NORMAL, mode), None, Numbering::default(), target).list;
+        let (_, x, y) = find(&list, 'a');
+        (x, y)
+    };
+
+    // Mode 15 clamps negative free room at zero across all turned directions.
+    for direction in ["btLr", "tbRl", "tbRlV"] {
+        let x_top = run_pos(
+            &overflowing_cell_body(Some(direction), "top", 400, 1200),
+            Some(15),
+        )
+        .0;
+        let x_center = run_pos(
+            &overflowing_cell_body(Some(direction), "center", 400, 1200),
+            Some(15),
+        )
+        .0;
+        let x_bottom = run_pos(
+            &overflowing_cell_body(Some(direction), "bottom", 400, 1200),
+            Some(15),
+        )
+        .0;
+        assert!(
+            (x_center - x_top).abs() <= DOT && (x_bottom - x_top).abs() <= DOT,
+            "mode=15 {direction}: center={} bottom={}",
+            x_center - x_top,
+            x_bottom - x_top
+        );
+    }
+
+    // Upright overflowing cells clamp negative free room at zero even before mode 15.
+    let y_top = run_pos(&overflowing_cell_body(None, "top", 1600, 400), Some(14)).1;
+    let y_center = run_pos(&overflowing_cell_body(None, "center", 1600, 400), Some(14)).1;
+    let y_bottom = run_pos(&overflowing_cell_body(None, "bottom", 1600, 400), Some(14)).1;
+    assert_eq!((y_center, y_bottom), (y_top, y_top));
+}
+
 fn ea_vertical_table(direction: &str) -> String {
     let start = format!(
         r#"<w:tcPr><w:vMerge w:val="restart"/><w:textDirection w:val="{direction}"/></w:tcPr>{}"#,
