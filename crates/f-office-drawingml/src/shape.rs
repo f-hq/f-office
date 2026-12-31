@@ -3,7 +3,7 @@
 
 use f_office_paint::stroke::{self, StrokeCap};
 use f_office_paint::{
-    FillRule, GradientItem, GradientStop, Item, Opacity, PathCommand, PathItem, Point, Rgb,
+    FillRule, GradientItem, GradientStop, Group, Item, Opacity, PathCommand, PathItem, Point, Rgb,
 };
 use f_office_units::scale::{DRAWING_WHOLE, FULL_TURN, QUARTER_TURN};
 use f_office_units::{Edges, Length, div_round_i128, fixed};
@@ -12,7 +12,7 @@ use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::color::{DrawColor, SchemeColors};
-use crate::custom::{self, CustomGeometry, OutOfRange, Place};
+use crate::custom::{self, CustomGeometry, OutOfRange, PathFillMode, Place};
 use crate::dash::{
     DashStyle, LineDash, MAX_DASHES, ReadDash, parse_vml_cap, parse_vml_dash, read_cap, read_dash,
 };
@@ -1745,7 +1745,8 @@ impl ShapeLook {
         } else {
             fill
         };
-        let (mut fill_item, mut stroke_items) = if let Geometry::Custom(geometry) = &self.geometry {
+        let (mut fill_parts, mut stroke_items) = if let Geometry::Custom(geometry) = &self.geometry
+        {
             let place = Place {
                 frame,
                 flip: self.flip,
@@ -1762,12 +1763,15 @@ impl ShapeLook {
             let (filled, stroked) =
                 custom::fill_and_stroke(geometry, &place, fill_color, line, style)?;
             (
-                filled.map(Item::Path),
+                filled
+                    .into_iter()
+                    .map(|f| (Item::Path(f.item), f.mode))
+                    .collect::<Vec<_>>(),
                 stroked.map(Item::Path).into_iter().collect(),
             )
         } else if self.geometry == Geometry::Line {
             (
-                None,
+                Vec::new(),
                 self.line_items(
                     self.line_ends(frame, quarters, center),
                     line,
@@ -1777,26 +1781,26 @@ impl ShapeLook {
             )
         } else {
             let filled = fill_color
-                .map(|color| path(self.outline(shown, Length::ZERO), color, FillRule::NonZero));
+                .map(|color| {
+                    (
+                        path(self.outline(shown, Length::ZERO), color, FillRule::NonZero),
+                        PathFillMode::Norm,
+                    )
+                })
+                .into_iter()
+                .collect();
             let stroked = line.map_or_else(Vec::new, |(color, width)| {
                 self.stroke_closed(shown, color, half_width(width), parts, dash)
             });
             (filled, stroked)
         };
         if exact_quarters.is_none() {
-            rotate_items(fill_item.as_mut_slice(), frame, self.rotation)?;
+            for (item, _) in &mut fill_parts {
+                rotate_items(std::slice::from_mut(item), frame, self.rotation)?;
+            }
             rotate_items(&mut stroke_items, frame, self.rotation)?;
         }
-        if let (Some(ResolvedGradient { axis, stops }), Some(Item::Path(path_item))) =
-            (gradient, &mut fill_item)
-        {
-            fill_item = Some(Item::Gradient(GradientItem::new(
-                std::mem::take(&mut path_item.commands),
-                path_item.fill_rule,
-                axis,
-                stops,
-            )));
-        }
+        let fill_item = pack_fill_items(fill_parts, gradient.as_ref());
         if let Some((_, width)) = line {
             self.apply_line_gradient(theme, frame, width, &mut stroke_items)?;
         }
@@ -2434,6 +2438,45 @@ fn rotated_frame_bounds(frame: Edges<Length>, rotation: i64) -> Result<(Point, P
     Ok((point(min_x, min_y), point(max_x, max_y)))
 }
 
+/// Applies `gradient` (shading stops per subpath [`PathFillMode`]) and packs zero, one, or
+/// multiple fill items into the single `Option<Item>` field of [`ShapeItems`].
+fn pack_fill_items(
+    fill_parts: Vec<(Item, PathFillMode)>,
+    gradient: Option<&ResolvedGradient>,
+) -> Option<Item> {
+    let mut items: Vec<Item> = fill_parts
+        .into_iter()
+        .map(|(item, mode)| match (gradient, item) {
+            (Some(ResolvedGradient { axis, stops }), Item::Path(path_item)) => {
+                Item::Gradient(GradientItem::new(
+                    path_item.commands,
+                    path_item.fill_rule,
+                    *axis,
+                    shade_stops(stops, mode),
+                ))
+            }
+            (_, item) => item,
+        })
+        .collect();
+    match items.len() {
+        0 => None,
+        1 => items.pop(),
+        _ => Some(Item::Group(Group::new(items))),
+    }
+}
+
+/// Shades each stop of a linear gradient according to its subpath's [`PathFillMode`].
+fn shade_stops(stops: &[GradientStop], mode: PathFillMode) -> Vec<GradientStop> {
+    stops
+        .iter()
+        .map(|stop| {
+            let mut shaded = *stop;
+            shaded.color = mode.apply(stop.color);
+            shaded
+        })
+        .collect()
+}
+
 /// Rotates every path point of `items` clockwise about the exact center of `frame` by `rotation`
 /// (in 60,000ths of a degree), using doubled coordinates so odd box dimensions keep exact centers.
 fn rotate_items(items: &mut [Item], frame: Edges<Length>, rotation: i64) -> Result<(), OutOfRange> {
@@ -2742,8 +2785,11 @@ pub fn picture_clip_path(
                 custom::StrokeStyle::default(),
             )
             .ok()?;
-            let filled = filled?;
-            Some((filled.commands, filled.fill_rule))
+            let mut commands = Vec::new();
+            for part in filled {
+                commands.extend(part.item.commands);
+            }
+            (!commands.is_empty()).then_some((commands, FillRule::EvenOdd))
         }
         Geometry::Rect | Geometry::Line | Geometry::Other => None,
     }

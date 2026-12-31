@@ -205,11 +205,11 @@ fn path(rest: &str, warnings: &mut Warnings<Warning>) -> Option<PathDefinition> 
     let [width, height, fill, stroke] = words.as_slice() else {
         return None;
     };
-    let filled = case_of(fill, (&Name::new("path"), "fill"), (FILL, warnings))?;
+    let fill = case_of(fill, (&Name::new("path"), "fill"), (FILL, warnings))?;
     Some(PathDefinition {
         size: [width.parse().ok()?, height.parse().ok()?],
         steps: Vec::new(),
-        filled,
+        fill,
         stroked: stroked(Some(stroke)),
     })
 }

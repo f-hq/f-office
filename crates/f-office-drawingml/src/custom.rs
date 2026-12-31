@@ -6,7 +6,7 @@ use f_office_paint::stroke::{self, StrokeCap};
 use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rgb};
 use f_office_units::{Edges, Length};
 use f_office_warnings::{Name, Warnings};
-use f_office_xml::enumeration::{Values, another, own};
+use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::dash::{DashStyle, MAX_DASHES};
@@ -21,16 +21,66 @@ use f_office_units::fixed::{
     self, FULL_TURN, HALF_TURN, ONE, QUARTER_TURN, UNIT, product, rounded,
 };
 
-/// `ST_PathFillMode`, whether a path is filled: F-Office fills the lighter and darker modes
-/// with the shape's fill as it is.
-pub(crate) const FILL: &Values<bool> = &Values::new(&[
-    own("none", false),
-    own("norm", true),
-    another("lighten", true),
-    another("lightenLess", true),
-    another("darken", true),
-    another("darkenLess", true),
+/// `ST_PathFillMode` (ECMA-376 Part 1, 20.1.10.37): how an `a:path` is filled relative to the
+/// shape's fill color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PathFillMode {
+    /// Path is not filled (`fill="none"`).
+    None,
+    /// Path uses the shape's fill color unchanged (`fill="norm"`, the default).
+    #[default]
+    Norm,
+    /// Lightened toward white by 102/255 (40%).
+    Lighten,
+    /// Lightened toward white by 50/255 (~19.6%).
+    LightenLess,
+    /// Darkened toward black by 50/255 (~19.6%, keeping 205/255).
+    DarkenLess,
+    /// Darkened toward black by 102/255 (40%, keeping 153/255).
+    Darken,
+}
+
+impl PathFillMode {
+    /// Applies Word for Windows' 8-bit sRGB linear channel mix for this fill mode.
+    pub(crate) fn apply(self, color: Rgb) -> Rgb {
+        match self {
+            Self::None | Self::Norm => color,
+            Self::Lighten => mix_rgb(color, 153, 102),
+            Self::LightenLess => mix_rgb(color, 205, 50),
+            Self::DarkenLess => mix_rgb(color, 205, 0),
+            Self::Darken => mix_rgb(color, 153, 0),
+        }
+    }
+}
+
+fn mix_channel(channel: u8, keep: u16, add: u16) -> u8 {
+    u8::try_from(add + (u16::from(channel) * keep + 127) / 255).unwrap_or(u8::MAX)
+}
+
+fn mix_rgb(color: Rgb, keep: u16, add: u16) -> Rgb {
+    Rgb {
+        r: mix_channel(color.r, keep, add),
+        g: mix_channel(color.g, keep, add),
+        b: mix_channel(color.b, keep, add),
+    }
+}
+
+/// `ST_PathFillMode`: all six ECMA-376 path fill modes.
+pub(crate) const FILL: &Values<PathFillMode> = &Values::new(&[
+    own("none", PathFillMode::None),
+    own("norm", PathFillMode::Norm),
+    own("lighten", PathFillMode::Lighten),
+    own("lightenLess", PathFillMode::LightenLess),
+    own("darken", PathFillMode::Darken),
+    own("darkenLess", PathFillMode::DarkenLess),
 ]);
+
+/// One filled subpath emitted by [`fill_and_stroke`], tagged with its [`PathFillMode`] so
+/// gradient fills can shade each subpath's stops independently.
+pub(crate) struct FilledPath {
+    pub(crate) item: PathItem,
+    pub(crate) mode: PathFillMode,
+}
 
 /// A geometry before the size of its shape gives the values of its guides: the formulas of the
 /// guides and the paths of an `a:custGeom` or of the definition of a preset shape.
@@ -348,7 +398,11 @@ impl CustomGeometry {
             defs.push(PathDefinition {
                 size: [w, h],
                 steps: builder.out,
-                filled: path.filled,
+                fill: if path.filled {
+                    PathFillMode::Norm
+                } else {
+                    PathFillMode::None
+                },
                 stroked: path.stroked,
             });
         }
@@ -366,8 +420,8 @@ pub(crate) struct PathDefinition {
     /// the shape's own width or height in EMUs, as the definitions of the presets have it.
     pub(crate) size: [i64; 2],
     pub(crate) steps: Vec<Step>,
-    /// Whether the path is filled (`fill` other than `none`).
-    pub(crate) filled: bool,
+    /// How the path is filled (`a:path/@fill`, defaulting to `norm`).
+    pub(crate) fill: PathFillMode,
     /// Whether the path is stroked (`stroke` other than false).
     pub(crate) stroked: bool,
 }
@@ -391,7 +445,7 @@ pub(crate) struct CustomPath {
     /// The width and the height of the path's coordinates, which fill the shape's box.
     size: [i64; 2],
     segments: Vec<Segment>,
-    filled: bool,
+    fill: PathFillMode,
     stroked: bool,
 }
 
@@ -513,7 +567,7 @@ fn read_path(
     Some(PathDefinition {
         size,
         steps,
-        filled: enumeration(doc, node, "fill", (FILL, warnings)).unwrap_or(true),
+        fill: enumeration(doc, node, "fill", (FILL, warnings)).unwrap_or_default(),
         stroked: stroked(doc.attribute(node, None, "stroke")),
     })
 }
@@ -820,7 +874,7 @@ impl PathDefinition {
         Ok(CustomPath {
             size: [axes[0].extent, axes[1].extent],
             segments,
-            filled: self.filled,
+            fill: self.fill,
             stroked: self.stroked,
         })
     }
@@ -1045,33 +1099,29 @@ pub(crate) fn items_styled(
         ends,
     };
     let (filled, stroked) = fill_and_stroke(geometry, place, fill, line, style)?;
-    Ok(filled.into_iter().chain(stroked).map(Item::Path).collect())
+    Ok(filled
+        .into_iter()
+        .map(|f| Item::Path(f.item))
+        .chain(stroked.map(Item::Path))
+        .collect())
 }
 
-/// Like [`items_styled`], returning the filled path and stroked path separately so a caller can
-/// replace the filled path with a gradient without confusing it with a stroke-only geometry.
+/// Like [`items_styled`], returning the filled path items (in paint order with their fill modes)
+/// and stroked path separately so a caller can replace each filled path with a gradient without
+/// confusing it with a stroke-only geometry.
 pub(crate) fn fill_and_stroke(
     geometry: &CustomGeometry,
     place: &Place,
     fill: Option<Rgb>,
     line: Option<(Rgb, Length)>,
     style: StrokeStyle<'_>,
-) -> Result<(Option<PathItem>, Option<PathItem>), OutOfRange> {
+) -> Result<(Vec<FilledPath>, Option<PathItem>), OutOfRange> {
     let paths = geometry.paths(place.frame, |path| {
-        (path.filled && fill.is_some()) || (path.stroked && line.is_some())
+        (path.fill != PathFillMode::None && fill.is_some()) || (path.stroked && line.is_some())
     })?;
-    let filled = if let Some(color) = fill {
-        let mut commands = Vec::new();
-        for path in paths.iter().filter(|p| p.filled) {
-            commands.extend(outline(path, place)?);
-        }
-        (!commands.is_empty()).then_some(PathItem {
-            commands,
-            color,
-            fill_rule: FillRule::EvenOdd,
-        })
-    } else {
-        None
+    let filled = match fill {
+        Some(color) => build_filled_paths(&paths, place, color)?,
+        None => Vec::new(),
     };
     let flipped_handedness = place.flip[0] ^ place.flip[1];
     let stroked = if let Some((color, half)) = line {
@@ -1108,6 +1158,56 @@ pub(crate) fn fill_and_stroke(
         None
     };
     Ok((filled, stroked))
+}
+
+/// Builds the filled subpath items of `paths` in paint order. When every filled subpath uses
+/// [`PathFillMode::Norm`], their commands merge into one `PathItem` (keeping unshaded compound
+/// presets single-item); when any subpath shades the fill, each filled subpath keeps its own
+/// [`PathItem`] and [`FillRule::EvenOdd`] in document order.
+fn build_filled_paths(
+    paths: &[CustomPath],
+    place: &Place,
+    color: Rgb,
+) -> Result<Vec<FilledPath>, OutOfRange> {
+    let filled_paths: Vec<&CustomPath> = paths
+        .iter()
+        .filter(|p| p.fill != PathFillMode::None)
+        .collect();
+    if filled_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    if filled_paths.iter().all(|p| p.fill == PathFillMode::Norm) {
+        let mut commands = Vec::new();
+        for path in filled_paths {
+            commands.extend(outline(path, place)?);
+        }
+        return Ok((!commands.is_empty())
+            .then_some(FilledPath {
+                item: PathItem {
+                    commands,
+                    color,
+                    fill_rule: FillRule::EvenOdd,
+                },
+                mode: PathFillMode::Norm,
+            })
+            .into_iter()
+            .collect());
+    }
+    let mut out = Vec::with_capacity(filled_paths.len());
+    for path in filled_paths {
+        let commands = outline(path, place)?;
+        if !commands.is_empty() {
+            out.push(FilledPath {
+                item: PathItem {
+                    commands,
+                    color: path.fill.apply(color),
+                    fill_rule: FillRule::EvenOdd,
+                },
+                mode: path.fill,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Strokes one flattened subpath solid or dashed, trimming open subpaths and appending arrowheads

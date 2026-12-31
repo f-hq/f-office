@@ -42,19 +42,121 @@ fn geometry_warned(
 }
 
 #[test]
-fn fills_a_lighter_or_darker_path_as_it_is_with_a_warning() {
-    let filled = |fill: &str| {
+fn reads_and_shades_all_path_fill_modes() {
+    use super::PathFillMode;
+    let mode_of = |fill: &str| {
         let path = TRIANGLE.replacen(r#"h="100""#, &format!(r#"h="100" fill="{fill}""#), 1);
         let (found, warnings) = paths_warned(&path);
-        (found.unwrap().paths[0].filled, warnings)
+        (found.unwrap().paths[0].fill, warnings)
     };
-    assert_eq!(filled("none"), (false, vec![]));
-    assert_eq!(filled("norm"), (true, vec![]));
+    let parsed: Vec<_> = [
+        "none",
+        "norm",
+        "lighten",
+        "lightenLess",
+        "darkenLess",
+        "darken",
+        "dark",
+    ]
+    .into_iter()
+    .map(mode_of)
+    .collect();
     assert_eq!(
-        filled("darken"),
-        (true, vec![("drawingml-value-not-supported", 1)])
+        parsed,
+        [
+            (PathFillMode::None, vec![]),
+            (PathFillMode::Norm, vec![]),
+            (PathFillMode::Lighten, vec![]),
+            (PathFillMode::LightenLess, vec![]),
+            (PathFillMode::DarkenLess, vec![]),
+            (PathFillMode::Darken, vec![]),
+            (PathFillMode::Norm, vec![("drawingml-invalid-value", 1)]),
+        ]
     );
-    assert_eq!(filled("dark"), (true, vec![("drawingml-invalid-value", 1)]));
+
+    // Exact Word for Windows 8-bit linear channel mixes.
+    let blue = Rgb {
+        r: 0x44,
+        g: 0x72,
+        b: 0xC4,
+    };
+    let shaded = [
+        PathFillMode::Lighten.apply(blue),
+        PathFillMode::LightenLess.apply(blue),
+        PathFillMode::DarkenLess.apply(blue),
+        PathFillMode::Darken.apply(blue),
+        PathFillMode::DarkenLess.apply(Rgb::WHITE),
+        PathFillMode::LightenLess.apply(Rgb::BLACK),
+    ];
+    assert_eq!(
+        shaded,
+        [
+            Rgb {
+                r: 143,
+                g: 170,
+                b: 220
+            },
+            Rgb {
+                r: 105,
+                g: 142,
+                b: 208
+            },
+            Rgb {
+                r: 55,
+                g: 92,
+                b: 158
+            },
+            Rgb {
+                r: 41,
+                g: 68,
+                b: 118
+            },
+            Rgb {
+                r: 205,
+                g: 205,
+                b: 205
+            },
+            Rgb {
+                r: 50,
+                g: 50,
+                b: 50
+            },
+        ]
+    );
+}
+
+#[test]
+fn emits_shaded_subpaths_in_paint_order_with_shaded_colors() {
+    let dark = TRIANGLE.replacen(r#"h="100""#, r#"h="100" fill="darkenLess""#, 1);
+    let geom = paths(&format!("{TRIANGLE}{dark}")).unwrap();
+    let place = Place {
+        frame: frame([0, 0, 200, 200]),
+        flip: [false, false],
+        quarters: 0,
+    };
+    let items = items(&geom, &place, Some(Rgb::WHITE), None).unwrap();
+    assert_eq!(items.len(), 2);
+    let colors: Vec<_> = items
+        .iter()
+        .map(|it| match it {
+            Item::Path(p) => (p.color, p.fill_rule),
+            other => panic!("expected Path, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        colors,
+        [
+            (Rgb::WHITE, FillRule::EvenOdd),
+            (
+                Rgb {
+                    r: 205,
+                    g: 205,
+                    b: 205
+                },
+                FillRule::EvenOdd
+            ),
+        ]
+    );
 }
 
 const TRIANGLE: &str = r#"<a:path w="100" h="100"><a:moveTo><a:pt x="0" y="100"/></a:moveTo><a:lnTo><a:pt x="50" y="0"/></a:lnTo><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path>"#;

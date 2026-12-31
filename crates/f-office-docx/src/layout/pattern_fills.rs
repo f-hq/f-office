@@ -196,6 +196,17 @@ pub(crate) fn picture(pattern: &PatternFill, colors: &SchemeColors) -> Option<Im
 pub(crate) fn patterned(drawn: ShapeItems, [area, line]: [Option<Image>; 2]) -> Vec<Item> {
     let fill = |item: Item, picture: Option<&Image>| match (item, picture) {
         (Item::Path(path), Some(image)) => tiling(path.commands, path.fill_rule, image.clone()),
+        (Item::Group(mut group), Some(image)) => {
+            group.items = group
+                .items
+                .into_iter()
+                .map(|child| match child {
+                    Item::Path(path) => tiling(path.commands, path.fill_rule, image.clone()),
+                    other => other,
+                })
+                .collect();
+            Item::Group(group)
+        }
         (item, _) => item,
     };
     let mut items = Vec::with_capacity(usize::from(drawn.fill.is_some()) + drawn.line.len());

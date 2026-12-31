@@ -1816,15 +1816,30 @@ pub(super) fn picture_reflection_item(mut spec: PictureReflectionPlacement<'_>) 
     }))
 }
 
-/// Converts a solid-colored shape item (`Path` or `Rect`) into its outline and RGB color.
-fn colored_filled(item: &Item) -> Option<(Filled, Rgb)> {
+/// Collects solid-colored shape items (`Path` or `Rect`, flattening plain `GroupPlaces::Page`
+/// groups such as multi-mode shaded preset fills) into their outlines and RGB colors.
+fn collect_colored_filled(item: &Item, out: &mut Vec<(Filled, Rgb)>) -> Option<()> {
     match item {
-        Item::Path(path) => Some(((path.commands.clone(), path.fill_rule), path.color)),
-        Item::Rect(rect) => Some((filled(item)?, rect.color)),
+        Item::Path(path) => out.push(((path.commands.clone(), path.fill_rule), path.color)),
+        Item::Rect(rect) => out.push((filled(item)?, rect.color)),
+        Item::Group(group) if group.clip.is_none() && group.places == GroupPlaces::Page => {
+            for child in &group.items {
+                collect_colored_filled(child, out)?;
+            }
+        }
         Item::Gradient(_) | Item::Tiling(_) | Item::Glyphs(_) | Item::Image(_) | Item::Group(_) => {
-            None
+            return None;
         }
     }
+    Some(())
+}
+
+fn colored_filled_items(items: &[Item]) -> Option<Vec<(Filled, Rgb)>> {
+    let mut colored = Vec::new();
+    for item in items {
+        collect_colored_filled(item, &mut colored)?;
+    }
+    Some(colored)
 }
 
 /// One effect picture ([`Scene::SurfaceReflection`]) for a solid-colored shape with
@@ -1836,10 +1851,7 @@ pub(super) fn shape_reflection_item(
     if items.is_empty() {
         return None;
     }
-    let colored: Vec<(Filled, Rgb)> = items
-        .iter()
-        .map(colored_filled)
-        .collect::<Option<Vec<_>>>()?;
+    let colored = colored_filled_items(items)?;
     let outlines: Vec<Filled> = colored.iter().map(|(f, _)| f.clone()).collect();
     let outer = bounds(&outlines)?;
     let frame = surface_reflection_frame(outer, reflection)?;

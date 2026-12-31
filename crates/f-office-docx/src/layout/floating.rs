@@ -2573,7 +2573,12 @@ impl Layout<'_> {
                     (super::pattern_fills::patterned(drawn, pictures), fill_items)
                 },
             );
-        let has_fill = fill.is_some() || matches!(items.first(), Some(Item::Gradient(_)));
+        let has_fill = fill.is_some()
+            || matches!(items.first(), Some(Item::Gradient(_)))
+            || matches!(
+                items.first(),
+                Some(Item::Group(group)) if group.items.iter().any(|it| matches!(it, Item::Gradient(_)))
+            );
         let mut drawn = Vec::new();
         let glow_radius = look.glow().map_or(Length::ZERO, |glow| glow.radius);
         self.cast_shape_shadow(drawing, look, (&items, &mut drawn), glow_radius);
@@ -2614,22 +2619,14 @@ impl Layout<'_> {
         fill_gradient: Option<&f_office_drawingml::gradient::ResolvedEffectGradient>,
         line_gradient: Option<&f_office_drawingml::gradient::ResolvedEffectGradient>,
     ) {
-        if let (Some(gradient), Some(first)) = (fill_gradient, items.first_mut())
-            && let Item::Path(fill_path) = first
-            && let Some(picture) = super::shadow::effect_gradient_item(gradient, fill_path)
-        {
-            *first = picture;
+        if let (Some(gradient), Some(first)) = (fill_gradient, items.first_mut()) {
+            apply_effect_gradient_to_item(first, gradient);
         }
         if let Some(gradient) = line_gradient
             && let Some(line_slice) = items.get_mut(fill_items..)
         {
             for item in line_slice {
-                if let Item::Path(stroke_path) = item
-                    && let Some(picture) =
-                        super::shadow::effect_gradient_item(gradient, stroke_path)
-                {
-                    *item = picture;
-                }
+                apply_effect_gradient_to_item(item, gradient);
             }
         }
     }
@@ -4022,9 +4019,20 @@ fn layered_solids(
         .into_iter()
         .enumerate()
         .map(
-            |(index, item)| match (shape_paint(index, fill_items, paints), &item) {
-                (Some(paint), Item::Path(_) | Item::Rect(_)) => paint.layered_item(item),
-                _ => item,
+            |(index, item)| match (shape_paint(index, fill_items, paints), item) {
+                (Some(paint), item @ (Item::Path(_) | Item::Rect(_))) => paint.layered_item(item),
+                (Some(paint), Item::Group(mut group)) => {
+                    group.items = group
+                        .items
+                        .into_iter()
+                        .map(|child| match child {
+                            Item::Path(_) | Item::Rect(_) => paint.layered_item(child),
+                            other => other,
+                        })
+                        .collect();
+                    Item::Group(group)
+                }
+                (_, item) => item,
             },
         )
         .collect()
@@ -4043,17 +4051,53 @@ fn shown_over_white(
         let Some(paint) = shape_paint(index, fill_items, paints) else {
             continue;
         };
-        match item {
-            Item::Path(path) => path.color = paint.over_white(),
-            Item::Rect(rect) => rect.color = paint.over_white(),
-            Item::Glyphs(_)
-            | Item::Gradient(_)
-            | Item::Tiling(_)
-            | Item::Image(_)
-            | Item::Group(_) => {}
-        }
+        blend_item_over_white(item, paint.opacity);
     }
     shown
+}
+
+fn apply_effect_gradient_to_item(
+    item: &mut Item,
+    gradient: &f_office_drawingml::gradient::ResolvedEffectGradient,
+) {
+    match item {
+        Item::Path(path) => {
+            if let Some(picture) = super::shadow::effect_gradient_item(gradient, path) {
+                *item = picture;
+            }
+        }
+        Item::Group(group) => {
+            for child in &mut group.items {
+                apply_effect_gradient_to_item(child, gradient);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn blend_item_over_white(item: &mut Item, opacity: Opacity) {
+    match item {
+        Item::Path(path) => {
+            path.color = SolidPaint {
+                color: path.color,
+                opacity,
+            }
+            .over_white();
+        }
+        Item::Rect(rect) => {
+            rect.color = SolidPaint {
+                color: rect.color,
+                opacity,
+            }
+            .over_white();
+        }
+        Item::Group(group) => {
+            for child in &mut group.items {
+                blend_item_over_white(child, opacity);
+            }
+        }
+        Item::Glyphs(_) | Item::Gradient(_) | Item::Tiling(_) | Item::Image(_) => {}
+    }
 }
 
 /// Whether `item` is cut by a text box's clip rectangle: glyph runs, filled rectangles, the
