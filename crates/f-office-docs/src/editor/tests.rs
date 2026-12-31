@@ -17,6 +17,7 @@ mod objects;
 mod review;
 mod selection_boundaries;
 mod stories;
+mod table_controls;
 mod text;
 mod tracked_ranges;
 mod word_ranges;

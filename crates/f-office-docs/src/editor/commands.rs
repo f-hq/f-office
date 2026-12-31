@@ -1060,6 +1060,40 @@ pub enum TableEdit {
     DeleteColumn,
     /// Delete the table.
     DeleteTable,
+    /// Merge the cells of the selection's block into one cell, as Word's Merge Cells does: the
+    /// first cell holds the texts of the others on lines of their own. Refused for a block of
+    /// one cell.
+    MergeCells,
+    /// Give the columns of the selection's block, or of the whole table at a caret, equal
+    /// shares of their width, as Word's Distribute Columns does.
+    DistributeColumns,
+    /// Give each row of the selection's block, or of the whole table at a caret, the height
+    /// `height_twips` by its height rule, as Word's Distribute Rows does with the mean of the
+    /// rows' heights, which the viewer gives ([`crate::Viewer::row_heights`]).
+    DistributeRows {
+        /// The height of each row, in twips.
+        height_twips: u32,
+    },
+    /// Fit the table's columns to their contents, as Word's AutoFit Contents does.
+    AutoFitContents,
+    /// Fit the table to the width of the text, as Word's AutoFit Window does.
+    AutoFitWindow,
+    /// Fix the widths of the table's columns, as Word's Fixed Column Width does.
+    FixedColumnWidth,
+    /// Make the table `width_twips` wide, each column keeping its share of the width, as the
+    /// resize handle of a table does across.
+    ResizeTable {
+        /// The width of the table, in twips.
+        width_twips: u32,
+    },
+    /// Move the table by `x_twips` to the right and `y_twips` down, as the move handle of a
+    /// table does: a table on its line becomes a floating table on the text.
+    MoveTable {
+        /// The move to the right, in twips.
+        x_twips: i32,
+        /// The move down, in twips.
+        y_twips: i32,
+    },
 }
 
 /// What to do with the picture or the shape that is selected on the page

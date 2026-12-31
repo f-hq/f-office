@@ -1,0 +1,195 @@
+//! Tables in a room: a table inserted in a cell of another table, which every copy holds and
+//! types in; the edits of Word's table controls of one copy (merged cells, distributed and
+//! fitted columns, a resized and a moved table) while another types in a cell; and a table and
+//! rows that a person suggests, which every copy shows marked and which an acceptance keeps and
+//! a rejection takes away.
+
+use f_office::transaction::TableFit;
+
+use super::review::{room as review_room, suggest};
+use super::*;
+
+/// The first paragraph of the cell at `row` and `column` of the table `table` of `source`.
+fn cell_paragraph(
+    source: &SourceDocument,
+    table: NodeKey,
+    (row, column): (usize, usize),
+) -> NodeKey {
+    let cell = source.table_elements(table).unwrap().rows[row].cells[column].cell;
+    cell_paragraphs(source, cell)[0]
+}
+
+/// The first paragraph of the cell at `row` and `column` of the first table of `client`.
+fn first_table_cell(client: &Client, place: (usize, usize)) -> NodeKey {
+    let source = client.source();
+    cell_paragraph(source, tables(source)[0], place)
+}
+
+/// The first table within the cell at `row` and `column` of the first table of `source`.
+fn inner_table(source: &SourceDocument, (row, column): (usize, usize)) -> NodeKey {
+    let outer = tables(source)[0];
+    let cell = source.table_elements(outer).unwrap().rows[row].cells[column].cell;
+    let blocks = source.cell_blocks(cell).unwrap();
+    let found = blocks.into_iter().find_map(|block| match block {
+        Block::Table(node) => Some(node),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+/// The edit that types `text` at the start of `paragraph` of `client`.
+fn typed(client: &Client, paragraph: NodeKey, text: &str) -> Edit {
+    Edit::ReplaceText {
+        range: EditRange::caret(typing(client.source(), paragraph, 0)),
+        text: text.to_owned(),
+    }
+}
+
+#[test]
+fn a_table_inserted_in_a_cell_reaches_every_copy_and_takes_their_edits() {
+    let mut room = Room::new(&document(&["one"], Some((2, 2))), &[1, 2]);
+    let paragraph = first_table_cell(&room.clients[0], (0, 1));
+    let at = EditPosition::new(paragraph, 0, Affinity::After);
+    let table = NewTable::new(2, 2, 3000);
+    edit(room.client(0), Edit::InsertTable { at, table });
+    room.sync();
+    room.check();
+    let source = room.clients[1].source();
+    let deep = cell_paragraph(source, inner_table(source, (0, 1)), (1, 1));
+    let change = typed(&room.clients[1], deep, "deep");
+    edit(room.client(1), change);
+    room.sync();
+    room.check();
+    assert!(dump(room.clients[0].source()).contains("\"deep\""));
+    let source = room.clients[0].source();
+    let cell = source.cell_of(cell_paragraph(source, inner_table(source, (0, 1)), (0, 0)));
+    let (first, last) = (cell.unwrap(), cell.unwrap());
+    edit(room.client(0), Edit::DeleteRows { first, last });
+    room.sync();
+    room.check();
+    let source = room.clients[1].source();
+    let rows = source
+        .table_elements(inner_table(source, (0, 1)))
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
+fn the_table_controls_of_one_copy_reach_every_copy_while_another_types() {
+    let mut room = Room::new(&document(&["one"], Some((2, 3))), &[1, 2]);
+    let before = texts(room.clients[0].source());
+    let steps: [fn(&Client) -> Edit; 6] = [
+        |client| Edit::MergeCells {
+            first: first_table_cell(client, (0, 0)),
+            last: first_table_cell(client, (0, 1)),
+        },
+        |client| Edit::DistributeColumns {
+            first: first_table_cell(client, (1, 0)),
+            last: first_table_cell(client, (1, 2)),
+        },
+        |client| Edit::FitTable {
+            table: first_table_cell(client, (1, 0)),
+            fit: TableFit::Window,
+        },
+        |client| Edit::ResizeTable {
+            table: first_table_cell(client, (1, 0)),
+            width: 6000,
+        },
+        |client| Edit::MoveTable {
+            table: first_table_cell(client, (1, 0)),
+            x: 720,
+            y: 240,
+        },
+        |client| Edit::FitTable {
+            table: first_table_cell(client, (1, 0)),
+            fit: TableFit::FixedWidths,
+        },
+    ];
+    for (index, step) in steps.iter().enumerate() {
+        let change = step(&room.clients[0]);
+        edit(room.client(0), change);
+        let cell = first_table_cell(&room.clients[1], (1, 1));
+        let change = typed(&room.clients[1], cell, "x");
+        edit(room.client(1), change);
+        room.sync();
+        room.check();
+        assert_eq!(
+            texts(room.clients[0].source()),
+            before,
+            "step {index} keeps the body's paragraphs"
+        );
+    }
+    let dumped = dump(room.clients[1].source());
+    // The merged cell spans two columns (`cell 0 2`), and the table floats.
+    assert!(
+        dumped.contains("tblpPr") && dumped.contains("cell 0 2"),
+        "{dumped}"
+    );
+}
+
+#[test]
+fn a_suggested_table_reaches_every_copy_marked_and_a_rejection_takes_it_away() {
+    let mut room = review_room(&["one two"]);
+    let before = texts(room.clients[0].source());
+    let paragraph = body_paragraphs(room.clients[0].source())[0];
+    let at = EditPosition::new(paragraph, 3, Affinity::Before);
+    let table = NewTable::new(2, 2, 4000);
+    suggest(room.client(0), Edit::InsertTable { at, table });
+    room.sync();
+    room.check();
+    let source = room.clients[1].source();
+    assert_eq!(tables(source).len(), 2);
+    let rows = source.table_elements(tables(source)[0]).unwrap().rows;
+    let marked = |row: &f_office::transaction::RowElements| {
+        row.properties
+            .iter()
+            .any(|property| property.name == "w:ins")
+    };
+    assert!(rows.len() == 2 && rows.iter().all(marked));
+    edit(
+        room.client(1),
+        Edit::ReviewAll {
+            author: None,
+            accept: false,
+        },
+    );
+    room.sync();
+    room.check();
+    assert_eq!(texts(room.clients[0].source()), before);
+    assert_eq!(tables(room.clients[0].source()).len(), 1);
+}
+
+#[test]
+fn suggested_rows_reach_every_copy_and_an_acceptance_keeps_them() {
+    let mut room = review_room(&["one"]);
+    let cell = room.clients[0]
+        .source()
+        .cell_of(first_table_cell(&room.clients[0], (0, 1)));
+    suggest(
+        room.client(0),
+        Edit::InsertRows {
+            cell: cell.unwrap(),
+            below: true,
+            count: 2,
+        },
+    );
+    room.sync();
+    room.check();
+    assert_ne!(room.clients[1].source().tracked_changes(), []);
+    edit(
+        room.client(1),
+        Edit::ReviewAll {
+            author: None,
+            accept: true,
+        },
+    );
+    room.sync();
+    room.check();
+    let source = room.clients[0].source();
+    assert_eq!(
+        source.table_elements(tables(source)[0]).unwrap().rows.len(),
+        3
+    );
+    assert_eq!(source.tracked_changes(), []);
+}

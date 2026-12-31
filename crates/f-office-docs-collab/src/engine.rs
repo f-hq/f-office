@@ -193,8 +193,11 @@ impl<'a> Stretch<'a> {
 /// form that the engine holds, each story's paragraphs with their ends and with a paragraph
 /// after each table. A new table comes as a table of one cell, which takes its grid after. The
 /// tracked changes of a paragraph with deleted text go first when its text changes, since no
-/// edit writes text next to deleted text, and the formatting edits set them again. A new drawing
-/// brings its pictures from `media`.
+/// edit writes text next to deleted text, and the formatting edits set them again. The edits
+/// of the changes go from the last change to the first, except the edits of a change whose
+/// items go to the start of the paragraph after the tables at the start of the story: the text
+/// of a later change may start there too, so they go before the edits of every later change.
+/// A new drawing brings its pictures from `media`.
 pub(crate) fn text_edits(
     old: &[EngineBlock],
     new: &[BlockContent],
@@ -205,9 +208,19 @@ pub(crate) fn text_edits(
     let stretch = Stretch::new(old);
     let changes = changes(&old_items, &new_items);
     let mut edits = freeing_edits(&stretch, &changes)?;
+    let freeing = edits.len();
     for change in changes.into_iter().rev() {
         let inserted = new_items.get(change.insert.clone()).unwrap_or_default();
-        change_edits(&stretch, (change.old, change.delete), inserted, &mut edits)?;
+        let from = edits.len();
+        if change_edits(&stretch, (change.old, change.delete), inserted, &mut edits)? {
+            // A transaction moves a place past the text that an earlier edit wrote there, so
+            // that the change's items come before the later change's text only when they go
+            // in first.
+            let own = edits.split_off(from);
+            let later = edits.split_off(freeing);
+            edits.extend(own);
+            edits.extend(later);
+        }
     }
     for edit in &mut edits {
         if let Edit::InsertObject { xml, files, .. } = edit {
@@ -224,10 +237,15 @@ fn freeing_edits(stretch: &Stretch<'_>, changes: &[Change]) -> Result<Vec<Edit>,
     let mut next = 0;
     for change in changes {
         let first = stretch.locate(change.old)?.0.saturating_sub(1);
-        let last = match stretch.locate(change.old + change.delete) {
+        let mut last = match stretch.locate(change.old + change.delete) {
             Ok((last, _)) => last,
             Err(_) => stretch.blocks.len().saturating_sub(1),
         };
+        // A change at tables with no paragraph before them puts its text at the start of the
+        // paragraph after them.
+        while stretch.kind(last) == Some(BlockKind::Table) && last + 1 < stretch.blocks.len() {
+            last += 1;
+        }
         for index in first.max(next)..=last {
             // A drawing takes no place in a range: it comes again with the floating ones.
             let floating = stretch.block(index)?.deleted_floating.iter();
@@ -327,13 +345,14 @@ fn changes(old: &[Item], new: &[Item]) -> Vec<Change> {
 }
 
 /// The edits of one change: `delete` items from the item `at` give way to the items
-/// `inserted`.
+/// `inserted`. Gives whether the items went to the start of the paragraph after the tables at
+/// the start of the story.
 fn change_edits(
     stretch: &Stretch<'_>,
     (at, delete): (usize, usize),
     inserted: &[Item],
     edits: &mut Vec<Edit>,
-) -> Result<(), CollabError> {
+) -> Result<bool, CollabError> {
     let (first, from) = stretch.locate(at)?;
     if delete == 0 {
         return match stretch.kind(first) {
@@ -343,7 +362,7 @@ fn change_edits(
                     inserted,
                     edits,
                 );
-                Ok(())
+                Ok(false)
             }
             _ => insert_before_table(stretch, first, first.checked_sub(1), inserted, edits),
         };
@@ -374,7 +393,7 @@ fn change_edits(
         }
         _ => match remove_run(stretch, first, last, edits)? {
             Removed::Gone => {
-                insert_before_table(stretch, last, first.checked_sub(1), inserted, edits)?;
+                return insert_before_table(stretch, last, first.checked_sub(1), inserted, edits);
             }
             Removed::Kept { own, through } => {
                 for table in first..own {
@@ -394,7 +413,7 @@ fn change_edits(
             }
         },
     }
-    Ok(())
+    Ok(false)
 }
 
 /// What the removal of a run of whole blocks before a table did.
@@ -500,17 +519,17 @@ fn remove_run(
 /// Inserts `inserted`, whole blocks, before the table `table`, after the block `before` that
 /// stays: at the end of that paragraph, after a new paragraph end, or, when no paragraph comes
 /// before the table, at the start of the first paragraph after the tables there, which the
-/// tables are made again in front of.
+/// tables are made again in front of. Gives whether the items went to that paragraph.
 fn insert_before_table(
     stretch: &Stretch<'_>,
     table: usize,
     before: Option<usize>,
     inserted: &[Item],
     edits: &mut Vec<Edit>,
-) -> Result<(), CollabError> {
+) -> Result<bool, CollabError> {
     let Some((Item::End, body)) = inserted.split_last() else {
         return if inserted.is_empty() {
-            Ok(())
+            Ok(false)
         } else {
             Err(CollabError::Diverged)
         };
@@ -521,7 +540,7 @@ fn insert_before_table(
         items.push(Item::End);
         items.extend(body.iter().cloned());
         insert(stretch.end_of(before)?, &items, edits);
-        return Ok(());
+        return Ok(false);
     }
     let mut next = table;
     let mut items = inserted.to_vec();
@@ -531,7 +550,7 @@ fn insert_before_table(
         next += 1;
     }
     insert(stretch.place(next, 0, Affinity::After)?, &items, edits);
-    Ok(())
+    Ok(true)
 }
 
 /// Removes the paragraph `kept` and the tables from there up to the first paragraph after the

@@ -9,6 +9,7 @@ mod random;
 mod regressions;
 mod review;
 mod stories;
+mod table_controls;
 mod unified;
 
 use std::cell::RefCell;
@@ -177,6 +178,25 @@ pub(super) fn range(
     EditRange::new(
         position_on(source, paragraphs[first], from, Affinity::After),
         position_on(source, paragraphs[last], to, Affinity::Before),
+    )
+}
+
+/// Whether `edit` changes a table's rows, columns, cells, size or place, or adds a table:
+/// what the room refuses a commenter, also as a suggestion.
+pub(super) const fn changes_a_table(edit: &Edit) -> bool {
+    matches!(
+        edit,
+        Edit::InsertTable { .. }
+            | Edit::InsertRows { .. }
+            | Edit::InsertColumns { .. }
+            | Edit::DeleteRows { .. }
+            | Edit::DeleteColumns { .. }
+            | Edit::DeleteTable { .. }
+            | Edit::MergeCells { .. }
+            | Edit::DistributeColumns { .. }
+            | Edit::FitTable { .. }
+            | Edit::ResizeTable { .. }
+            | Edit::MoveTable { .. }
     )
 }
 

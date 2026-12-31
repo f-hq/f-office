@@ -244,7 +244,8 @@ struct Before {
     /// go and those that take their content, each with the outermost table and the cell that
     /// hold it.
     touched: Vec<(NodeKey, Option<(NodeKey, NodeKey)>)>,
-    /// The outermost tables whose properties or rows the review changes.
+    /// The tables whose properties or rows the review changes, with the tables and the cells
+    /// that hold them.
     tables: Vec<NodeKey>,
     /// The paragraphs within the rows that the review removes, outside the group, each with
     /// the bytes of its text.
@@ -876,6 +877,20 @@ impl Work<'_> {
         found
     }
 
+    /// The tables and the cells that hold `node` within its story, the nearest first: a change
+    /// of a table within a cell changes that cell and the tables and cells around it.
+    fn tables_and_cells_around(&self, node: NodeKey) -> Vec<NodeKey> {
+        let mut found = Vec::new();
+        let mut at = self.part.parent(node);
+        while let Some(parent) = at.filter(|parent| !self.is_story_edge(*parent)) {
+            if self.part.is(parent, W, "tbl") || self.part.is(parent, W, "tc") {
+                found.push(parent);
+            }
+            at = self.part.parent(parent);
+        }
+        found
+    }
+
     /// The rows that the review of `found` removes: those whose properties hold a mark that
     /// removes what it marks under the review (`accept`).
     fn removed_rows(&self, found: &BTreeSet<NodeKey>, accept: bool) -> Vec<NodeKey> {
@@ -895,7 +910,7 @@ impl Work<'_> {
             .iter()
             .filter(|node| self.paragraph_of(**node).is_none())
             .chain(rows)
-            .filter_map(|node| self.outermost_table(*node))
+            .flat_map(|node| self.tables_and_cells_around(*node))
             .collect();
         let mut seen = BTreeSet::new();
         tables.retain(|table| seen.insert(*table));

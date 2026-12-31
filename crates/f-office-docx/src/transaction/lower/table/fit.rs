@@ -2,6 +2,7 @@
 //! columns of a block one width, its AutoFit choices (**Table fit**), and the resize of the
 //! whole table that its resize handle makes, which keeps the shares of the columns.
 
+use f_office_units::scale::{FIFTIETHS_PER_PERCENT, PERCENT};
 use f_office_xml::NodeKey;
 
 use super::super::super::markup::{check_unlocked, w_child};
@@ -15,7 +16,7 @@ use crate::ns::W;
 
 /// The width of a table or a cell that fills its whole room, in fiftieths of a percent
 /// (`w:type="pct"`, ECMA-376 Part 1, 17.18.90): 100%.
-const WHOLE_ROOM: i64 = 5000;
+const WHOLE_ROOM: i64 = FIFTIETHS_PER_PERCENT * PERCENT;
 
 /// How the columns of a table take their widths after Word's AutoFit (**Table fit**).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

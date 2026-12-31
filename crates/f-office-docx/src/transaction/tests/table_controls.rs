@@ -536,3 +536,77 @@ fn rows_inserted_while_tracking_are_marked_and_a_rejection_takes_them_away() {
         .unwrap();
     assert_eq!(body(&rejected), table(&[3000, 3000], "", &rows) + AFTER);
 }
+
+#[test]
+fn a_deletion_of_the_rows_that_go_on_with_a_merge_ends_it() {
+    let rows = [row(&["A", "B"]), row(&["C", "D"]), row(&["E", "F"])];
+    let original = package(&table(&[3000, 3000], "", &rows));
+    let merged = apply_checked(&original, |source| {
+        let (a, c) = (paragraph_of(source, "A"), paragraph_of(source, "C"));
+        vec![Edit::MergeCells { first: a, last: c }]
+    });
+    let applied = apply_checked(&merged.bytes, |source| {
+        let d = paragraph_of(source, "D");
+        vec![Edit::DeleteRows { first: d, last: d }]
+    });
+    let top = "<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>\
+        <w:p><w:r><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc>";
+    let expected = [format!("{top}{}", cell("B", 3000, "")), row(&["E", "F"])];
+    assert_eq!(
+        body(&applied.source),
+        table(&[3000, 3000], "", &expected) + AFTER
+    );
+}
+
+#[test]
+fn an_acceptance_of_rows_of_a_table_within_a_cell_names_that_table_and_its_cell() {
+    let rows = [row(&["A", "B"])];
+    let original = tracking(&format!("{}{AFTER}", table(&[3000, 3000], "", &rows)));
+    let applied = apply_checked_by(&original, Some(AUTHOR), |source| {
+        vec![Edit::InsertTable {
+            at: EditPosition::new(paragraph_of(source, "B"), 0, Affinity::After),
+            table: NewTable::new(1, 1, 2000),
+        }]
+    });
+    let mut accepted = open(&applied.bytes);
+    accepted.set_revision_author(Some(AUTHOR.to_owned()));
+    let commit = accepted
+        .apply(
+            &[Edit::ReviewAll {
+                author: None,
+                accept: true,
+            }],
+            None,
+            HistoryMode::New,
+        )
+        .unwrap();
+    let part = accepted.main();
+    let named: Vec<&str> = (commit.changes.blocks.iter())
+        .filter_map(|change| part.name(change.node()).map(|name| name.local))
+        .collect();
+    assert!(
+        named.iter().filter(|name| **name == "tbl").count() >= 2,
+        "{named:?}"
+    );
+    assert!(named.contains(&"tc"), "{named:?}");
+}
+
+#[test]
+fn a_new_row_keeps_the_columns_that_the_cells_of_its_row_span() {
+    let rows = [cell("A", 6000, r#"<w:gridSpan w:val="2"/>"#) + &cell("B", 3000, "")];
+    let original = package(&table(&[3000, 3000, 3000], "", &rows));
+    let applied = apply_checked(&original, |source| {
+        let a = paragraph_of(source, "A");
+        vec![Edit::InsertRows {
+            cell: a,
+            below: true,
+            count: 1,
+        }]
+    });
+    let new = cell("", 6000, r#"<w:gridSpan w:val="2"/>"#) + &cell("", 3000, "");
+    let expected = [rows[0].clone(), new];
+    assert_eq!(
+        body(&applied.source),
+        table(&[3000, 3000, 3000], "", &expected) + AFTER
+    );
+}

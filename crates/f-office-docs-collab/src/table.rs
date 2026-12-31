@@ -622,7 +622,8 @@ pub(crate) struct TableIds {
 }
 
 /// The IDs of the rows and the columns of the engine's table `table`: each row and column by
-/// the key that the copy knows in `known` for a cell there, and else, when the copy knows no
+/// the key that the copy knows in `known` for a cell there, a column without such a cell by the
+/// copy's columns around it ([`keep_known_between`]), and else, when the copy knows no
 /// cell and the shared table `shared` has as many as the engine's table, by their place in it;
 /// any other row or column takes a new ID from `new_id`.
 pub(crate) fn table_ids(
@@ -660,6 +661,7 @@ pub(crate) fn table_ids(
             *slot = Some(key.column.clone());
         }
     }
+    keep_known_between(&mut columns, &known.columns);
     if columns.iter().all(Option::is_none)
         && let Some(ids) = by_place(
             table.columns.len(),
@@ -697,6 +699,47 @@ pub(crate) fn table_ids(
         rows,
         columns,
         cells,
+    }
+}
+
+/// Gives each run of `columns` without an ID the IDs that the copy's columns `known` hold
+/// between the IDs around the run, when they hold as many there: a column in which no cell
+/// starts, as one that a merged cell covers in every row, keeps its ID while the columns around
+/// it keep theirs.
+fn keep_known_between(columns: &mut [Option<String>], known: &[String]) {
+    let count = columns.len();
+    let place = |at: Option<&Option<String>>| {
+        let id = at.and_then(Option::as_ref)?;
+        known.iter().position(|other| other == id)
+    };
+    let mut start = 0;
+    while let Some(gap) = columns
+        .get(start..)
+        .and_then(|rest| rest.iter().position(Option::is_none))
+    {
+        let first = start + gap;
+        let end = columns
+            .get(first..)
+            .and_then(|rest| rest.iter().position(Option::is_some))
+            .map_or(count, |run| first + run);
+        let from = match first.checked_sub(1) {
+            Some(before) => place(columns.get(before)).map(|at| at + 1),
+            None => Some(0),
+        };
+        let to = if end == count {
+            Some(known.len())
+        } else {
+            place(columns.get(end))
+        };
+        if let (Some(from), Some(to)) = (from, to)
+            && to.checked_sub(from) == Some(end - first)
+            && let (Some(ids), Some(slots)) = (known.get(from..to), columns.get_mut(first..end))
+        {
+            for (slot, id) in slots.iter_mut().zip(ids) {
+                *slot = Some(id.clone());
+            }
+        }
+        start = end;
     }
 }
 
@@ -951,13 +994,43 @@ fn area_of(shared: &SharedTable, key: &CellKey) -> Option<Area> {
     })
 }
 
+/// The maps that the map `map` holds.
+#[cfg(test)]
+fn child_maps(map: &LoroMap) -> Vec<LoroMap> {
+    let mut found = Vec::new();
+    map.for_each(|_, value| {
+        if let ValueOrContainer::Container(Container::Map(child)) = value {
+            found.push(child);
+        }
+    });
+    found
+}
+
+/// The maps of the properties of each table of `doc`, of its rows, of its rows' exceptions and
+/// of its cells, which hold the tracked changes of the tables, the rows and the cells.
+#[cfg(test)]
+pub(crate) fn property_maps(doc: &loro::LoroDoc) -> Vec<LoroMap> {
+    let mut found = Vec::new();
+    for table in child_maps(&doc.get_map(crate::store::TABLES)) {
+        found.extend(map_at(&table, PROPERTIES));
+        for row in map_at(&table, ROW_DATA).iter().flat_map(child_maps) {
+            found.extend(map_at(&row, PROPERTIES));
+            found.extend(map_at(&row, EXCEPTIONS));
+        }
+        for cell in map_at(&table, CELLS).iter().flat_map(child_maps) {
+            found.extend(map_at(&cell, PROPERTIES));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
     use loro::LoroDoc;
 
-    use super::{CellKey, GONE, Sequence, keys, strings, write_sequence};
+    use super::{CellKey, GONE, Sequence, keep_known_between, keys, strings, write_sequence};
 
     fn ids(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -992,6 +1065,42 @@ mod tests {
         let gone: HashSet<String> = all.iter().cloned().collect();
         assert_eq!(Sequence::new(&all, &gone).live, ids(&["a"]));
         assert_eq!(Sequence::new(&[], &gone).live, ids(&[]));
+    }
+
+    #[test]
+    fn a_column_in_which_no_cell_starts_keeps_its_id_between_known_columns() {
+        let known = ids(&["a", "b", "c", "d"]);
+        let found = |columns: &[Option<&str>]| {
+            let mut columns: Vec<Option<String>> =
+                columns.iter().map(|id| id.map(str::to_owned)).collect();
+            keep_known_between(&mut columns, &known);
+            columns
+        };
+        let some = |names: &[&str]| -> Vec<Option<String>> {
+            names.iter().map(|name| Some((*name).to_owned())).collect()
+        };
+        assert_eq!(
+            found(&[Some("a"), None, None, Some("d")]),
+            some(&["a", "b", "c", "d"])
+        );
+        assert_eq!(
+            found(&[Some("a"), None, None, None]),
+            some(&["a", "b", "c", "d"])
+        );
+        assert_eq!(
+            found(&[None, Some("b"), Some("c"), None]),
+            some(&["a", "b", "c", "d"])
+        );
+        // A run with as many columns as the known IDs around it keeps them; one with another
+        // count is left to new IDs.
+        assert_eq!(
+            found(&[Some("a"), None, Some("d")]),
+            vec![Some("a".to_owned()), None, Some("d".to_owned())]
+        );
+        assert_eq!(
+            found(&[Some("b"), None, None, None]),
+            vec![Some("b".to_owned()), None, None, None]
+        );
     }
 
     #[test]

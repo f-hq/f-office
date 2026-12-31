@@ -1,5 +1,6 @@
 //! Random sessions of several copies: people who type, delete, format, split and join
-//! paragraphs, change tables, add styles and lists, turn Word's switch of Track Changes on and
+//! paragraphs, change tables, put tables in cells, merge cells, distribute, fit, resize and move
+//! tables, add styles and lists, turn Word's switch of Track Changes on and
 //! off, suggest changes, accept and reject them, comment, reply, resolve
 //! and undo and redo, an agent whose edits of a file the room's copy
 //! merges, and updates that arrive late, twice, out of order or never, and copies that go
@@ -12,8 +13,8 @@ use std::collections::VecDeque;
 use f_office::LinkTarget;
 use f_office::transaction::{
     Affinity, Block, BuiltInStyle, ChangeScope, Edit, EditPosition, EditRange, HeaderPages,
-    HistoryMode, LevelDefinition, ListDefinition, NodeKey, ParagraphProperty, RunProperty,
-    SectionProperty, SourceDocument, StoryKey, ThreadComment,
+    HistoryMode, LevelDefinition, ListDefinition, NewTable, NodeKey, ParagraphProperty,
+    RunProperty, SectionProperty, SourceDocument, StoryKey, TableFit, ThreadComment,
 };
 use f_office::{Alignment, Limits, MarkupMode};
 use f_office_docs::editor::SourceHost;
@@ -145,8 +146,8 @@ fn run_property(seeded: &mut Seeded) -> RunProperty {
 
 /// A random edit of `source`, if one fits it.
 pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
-    Some(match seeded.below(23) {
-        20..=22 => return story_edit(seeded, source),
+    Some(match seeded.below(26) {
+        23..=25 => return story_edit(seeded, source),
         0..=6 => {
             let (paragraph, text, at) = place(seeded, source);
             Edit::ReplaceText {
@@ -204,6 +205,20 @@ pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
                 properties: vec![property],
             }
         }
+        case @ 16..=21 => return table_edit(seeded, source, case),
+        _ => Edit::SetHyperlink {
+            range: span(seeded, source),
+            target: LinkTarget::External("https://example.com/".to_owned()),
+            style: None,
+            tooltip: None,
+        },
+    })
+}
+
+/// The random edit of a table of `source` that the case `case` of [`random_edit`], from 16 to
+/// 21, names, if one fits it.
+fn table_edit(seeded: &mut Seeded, source: &SourceDocument, case: usize) -> Option<Edit> {
+    Some(match case {
         16 => {
             let (cell, _) = table_cell(seeded, source)?;
             Edit::InsertRows {
@@ -230,12 +245,21 @@ pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
                 count: 1,
             }
         }
-        _ => Edit::SetHyperlink {
-            range: span(seeded, source),
-            target: LinkTarget::External("https://example.com/".to_owned()),
-            style: None,
-            tooltip: None,
-        },
+        19 => {
+            let (cell, _) = table_cell(seeded, source)?;
+            let paragraph = source.cell_contents(cell)?.start.paragraph;
+            let size = (1 + seeded.below(2), 1 + seeded.below(2));
+            Edit::InsertTable {
+                at: EditPosition::new(paragraph, 0, Affinity::After),
+                table: NewTable::new(size.0, size.1, 2400),
+            }
+        }
+        20 => {
+            let (first, _) = table_cell(seeded, source)?;
+            let (last, _) = table_cell(seeded, source)?;
+            Edit::MergeCells { first, last }
+        }
+        _ => table_control(seeded, source)?,
     })
 }
 
@@ -311,6 +335,30 @@ fn story_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
         4..=5 => Edit::InsertHeader { at, pages },
         6 => Edit::InsertFooter { at, pages },
         _ => Edit::RemoveHeader { at, pages },
+    })
+}
+
+/// A random edit of the first table of `source` by Word's table controls: its columns
+/// distributed, the table fitted, resized or moved, if it has a table.
+fn table_control(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+    let (first, _) = table_cell(seeded, source)?;
+    let (last, _) = table_cell(seeded, source)?;
+    let step = |count: usize| i32::try_from(count).unwrap() - 2;
+    Some(match seeded.below(4) {
+        0 => Edit::DistributeColumns { first, last },
+        1 => Edit::FitTable {
+            table: first,
+            fit: [TableFit::Contents, TableFit::Window, TableFit::FixedWidths][seeded.below(3)],
+        },
+        2 => Edit::ResizeTable {
+            table: first,
+            width: 4000 + 500 * u32::try_from(seeded.below(8)).unwrap(),
+        },
+        _ => Edit::MoveTable {
+            table: first,
+            x: step(seeded.below(5)) * 360,
+            y: step(seeded.below(5)) * 120,
+        },
     })
 }
 

@@ -4,8 +4,9 @@
 
 use f_office::edit::{EditLimits, Inline, image_file};
 use f_office::transaction::{
-    Affinity, BuiltInStyle, CellBorderSides, Edit, EditPosition, EditRange, HistoryMode, NewTable,
-    NodeKey, PageSetup, ParagraphProperty, SectionProperty,
+    Affinity, BuiltInStyle, CellBlock, CellBorderSides, Edit, EditPosition, EditRange, HistoryMode,
+    NewTable, NodeKey, PageSetup, ParagraphProperty, SectionProperty, TableFit, TablePart,
+    VerticalMerge,
 };
 use f_office::{BorderLine, BorderSide, BorderStyle, Length, LineStyle, LinkTarget};
 
@@ -248,60 +249,142 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     /// Inserts rows or columns beside the cells of the selection, as many as it spans, or
-    /// deletes its rows, its columns or its table. The caret goes where the edit leaves it.
+    /// deletes its rows, its columns or its table; merges its cells; or changes the sizes or the
+    /// place of the table, as the commands of Word's Layout tab and the handles of a table do.
+    /// Distribute Rows and Distribute Columns take the whole table at a caret. The caret goes
+    /// where an edit of the content leaves it; a change of the sizes or the place leaves the
+    /// selection where it was.
     fn edit_table(&mut self, edit: TableEdit) -> Result<CommandOutcome, EditRefusal> {
-        let (first, last) = self.selected_cells()?;
-        let source = self.source();
-        let (first_row, first_column) = source
-            .cell_index(first)
-            .ok_or(EditRefusal::InvalidPosition)?;
-        let (last_row, last_column) = source
-            .cell_index(last)
-            .ok_or(EditRefusal::InvalidPosition)?;
-        let (top, bottom) = if first_row <= last_row {
-            (first, last)
-        } else {
-            (last, first)
-        };
-        let (left, right) = if first_column <= last_column {
-            (first, last)
-        } else {
-            (last, first)
-        };
-        let rows = first_row.abs_diff(last_row) + 1;
-        let columns = first_column.abs_diff(last_column) + 1;
+        let selection = self.selection();
+        let whole = selection.cells.is_none()
+            && selection.is_collapsed()
+            && matches!(
+                edit,
+                TableEdit::DistributeColumns | TableEdit::DistributeRows { .. }
+            );
+        let (first, last, rows, columns) = self.block_size(whole.then_some(TablePart::Table))?;
+        let fit = |fit: TableFit| Edit::FitTable { table: first, fit };
         let edit = match edit {
             TableEdit::InsertRowAbove => Edit::InsertRows {
-                cell: top,
+                cell: first,
                 below: false,
                 count: rows,
             },
             TableEdit::InsertRowBelow => Edit::InsertRows {
-                cell: bottom,
+                cell: last,
                 below: true,
                 count: rows,
             },
             TableEdit::InsertColumnLeft => Edit::InsertColumns {
-                cell: left,
+                cell: first,
                 right: false,
                 count: columns,
             },
             TableEdit::InsertColumnRight => Edit::InsertColumns {
-                cell: right,
+                cell: last,
                 right: true,
                 count: columns,
             },
-            TableEdit::DeleteRow => Edit::DeleteRows {
-                first: top,
-                last: bottom,
-            },
-            TableEdit::DeleteColumn => Edit::DeleteColumns {
-                first: left,
-                last: right,
-            },
+            TableEdit::DeleteRow => Edit::DeleteRows { first, last },
+            TableEdit::DeleteColumn => Edit::DeleteColumns { first, last },
             TableEdit::DeleteTable => Edit::DeleteTable { table: first },
+            TableEdit::MergeCells => Edit::MergeCells { first, last },
+            TableEdit::DistributeColumns => {
+                return self.commit_here(&[Edit::DistributeColumns { first, last }]);
+            }
+            TableEdit::DistributeRows { height_twips } => {
+                return self.commit_here(&[Edit::SetCellSize {
+                    first,
+                    last,
+                    height: Some(height_twips),
+                    width: None,
+                }]);
+            }
+            TableEdit::AutoFitContents => return self.commit_here(&[fit(TableFit::Contents)]),
+            TableEdit::AutoFitWindow => return self.commit_here(&[fit(TableFit::Window)]),
+            TableEdit::FixedColumnWidth => {
+                return self.commit_here(&[fit(TableFit::FixedWidths)]);
+            }
+            TableEdit::ResizeTable { width_twips } => {
+                return self.commit_here(&[Edit::ResizeTable {
+                    table: first,
+                    width: width_twips,
+                }]);
+            }
+            TableEdit::MoveTable { x_twips, y_twips } => {
+                return self.commit_here(&[Edit::MoveTable {
+                    table: first,
+                    x: x_twips,
+                    y: y_twips,
+                }]);
+            }
         };
         self.commit_to_caret(&[edit])
+    }
+
+    /// The block of table cells that the selection takes (**Cell block**): the cells from the
+    /// cell of its start to the cell of its end, grown over the merged cells that they touch, or
+    /// the part of their table that a selection of whole cells takes ([`Selection::cells`]), or
+    /// the part `part` of the table. None away from the tables.
+    #[must_use]
+    pub fn selected_cell_block(&self) -> Option<CellBlock> {
+        self.selected_block(None).ok()
+    }
+
+    /// The selection of the part `part` of the table at the selection, from the start of the
+    /// first cell of its block to the end of the last, as Word's Select Cell, Select Row,
+    /// Select Column and Select Table make it, which [`EditorCommand::SetSelection`] takes.
+    /// None away from the tables.
+    #[must_use]
+    pub fn table_part_selection(&self, part: TablePart) -> Option<Selection> {
+        let block = self.selected_block(Some(part)).ok()?;
+        let source = self.source();
+        let start = source.cell_contents(*block.cells.first()?)?.start;
+        let end = source.cell_contents(*block.cells.last()?)?.end;
+        Some(Selection::of_cells(start, end, part))
+    }
+
+    /// The block of table cells of the selection: of the part `part` of its table, or else of
+    /// the part that a selection of whole cells takes, or else its cells.
+    fn selected_block(&self, part: Option<TablePart>) -> Result<CellBlock, EditRefusal> {
+        let (first, last) = self.selected_cells()?;
+        let part = part.or(self.selection().cells).unwrap_or_default();
+        Ok(self.source().cell_block(first, last, part)?)
+    }
+
+    /// The first and the last cell of the selection's block of table cells, of the part `part`
+    /// of its table when given, with the number of its rows and of its cells in its first row.
+    /// The block of a caret or of a selection within one cell that no vertical merge takes is
+    /// that cell alone, which needs no read of the table's grid.
+    fn block_size(
+        &self,
+        part: Option<TablePart>,
+    ) -> Result<(NodeKey, NodeKey, usize, usize), EditRefusal> {
+        let (first, last) = self.selected_cells()?;
+        let source = self.source();
+        let part = part.or(self.selection().cells).unwrap_or_default();
+        if part == TablePart::Cells
+            && first == last
+            && source.vertical_merge(first) == Some(VerticalMerge::None)
+        {
+            return Ok((first, last, 1, 1));
+        }
+        let block = source.cell_block(first, last, part)?;
+        let (Some(one), Some(other)) = (block.cells.first().copied(), block.cells.last().copied())
+        else {
+            return Err(EditRefusal::InvalidPosition);
+        };
+        let rows = block.rows.1 - block.rows.0 + 1;
+        // Every cell of a block of one row is in its first row.
+        let columns = if rows == 1 {
+            block.cells.len()
+        } else {
+            let in_first_row = |cell: &&NodeKey| {
+                source.cell_index(**cell).map(|(row, _)| row) == Some(block.rows.0)
+            };
+            block.cells.iter().filter(in_first_row).count()
+        };
+        Ok((one, other, rows, columns))
     }
 
     /// The cells of the corners of the selection's block of table cells: the cell of its start,
@@ -327,7 +410,7 @@ impl<H: SourceHost> EditorSession<H> {
         height: Option<u32>,
         width: Option<u32>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let (first, last) = self.selected_cells()?;
+        let (first, last, ..) = self.block_size(None)?;
         self.commit_here(&[Edit::SetCellSize {
             first,
             last,
@@ -343,7 +426,7 @@ impl<H: SourceHost> EditorSession<H> {
         sides: CellBorderSides,
         line: Option<BorderLine>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let (first, last) = self.selected_cells()?;
+        let (first, last, ..) = self.block_size(None)?;
         self.commit_here(&[Edit::SetCellBorders {
             first,
             last,

@@ -4,7 +4,7 @@
 //! the room would refuse.
 
 use f_office::Alignment;
-use f_office::transaction::{ParagraphProperty, TrackedChangeKind};
+use f_office::transaction::{ParagraphProperty, TableFit, TrackedChangeKind};
 use f_office_docs::editor::EditRefusal;
 use loro::{ContainerTrait as _, LoroDoc, LoroValue};
 use proptest::prelude::*;
@@ -1479,6 +1479,112 @@ fn run(client: &mut Client, edit: Option<&Edit>, back: bool, tracked: bool) -> O
     }
 }
 
+/// The first paragraph of the first cell of the first table of `client`, and that cell.
+fn first_cell(client: &Client) -> (NodeKey, NodeKey) {
+    let source = client.source();
+    let table = source.table_elements(tables(source)[0]).unwrap();
+    let cell = table.rows[0].cells[0].cell;
+    (cell_paragraphs(source, cell)[0], cell)
+}
+
+#[test]
+fn a_commenter_suggests_a_format_in_a_table_cell() {
+    let mut shared = Shared::new(&["one"]);
+    let (paragraph, _) = first_cell(&shared.room.clients[1]);
+    let at = typing(shared.room.clients[1].source(), paragraph, 0);
+    let text = shared.room.clients[1].source().text(paragraph).unwrap();
+    let end = EditPosition::new(paragraph, text.text().len(), Affinity::Before);
+    shared.passes(Edit::SetRunProperties {
+        range: EditRange::new(at, end),
+        properties: vec![RunProperty::Bold(Some(true))],
+    });
+    shared.room.check();
+}
+
+#[test]
+fn a_commenter_suggests_no_table_rows_or_table_within_a_cell() {
+    let mut shared = Shared::new(&["one"]);
+    shared.refused(|client| Edit::InsertRows {
+        cell: first_cell(client).1,
+        below: true,
+        count: 1,
+    });
+    shared.refused(|client| Edit::InsertTable {
+        at: EditPosition::new(first_cell(client).0, 0, Affinity::After),
+        table: NewTable::new(1, 2, 2000),
+    });
+    shared.refused(|client| Edit::InsertTable {
+        at: typing(client.source(), body_paragraphs(client.source())[0], 1),
+        table: NewTable::new(2, 1, 2000),
+    });
+    shared.room.check();
+}
+
+#[test]
+fn a_change_of_a_table_by_its_controls_does_not_pass() {
+    let mut shared = Shared::new(&["one"]);
+    // Ada makes the columns unequal, so that Distribute Columns changes them.
+    let cell = first_cell(&shared.room.clients[0]).1;
+    let change = 600;
+    edit(
+        shared.room.client(0),
+        Edit::ResizeTableColumn { cell, change },
+    );
+    assert!(shared.send(0).is_some(), "Ada's change reaches the room");
+    let client = &shared.room.clients[1];
+    let (paragraph, cell) = first_cell(client);
+    let source = client.source();
+    let other = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[1].cell;
+    let structural = [
+        Edit::MergeCells {
+            first: cell,
+            last: other,
+        },
+        Edit::DistributeColumns {
+            first: cell,
+            last: other,
+        },
+        Edit::FitTable {
+            table: cell,
+            fit: TableFit::Contents,
+        },
+        Edit::ResizeTable {
+            table: cell,
+            width: 5000,
+        },
+        Edit::MoveTable {
+            table: cell,
+            x: 720,
+            y: 0,
+        },
+        Edit::DeleteRows {
+            first: cell,
+            last: cell,
+        },
+        Edit::DeleteColumns {
+            first: cell,
+            last: cell,
+        },
+        Edit::DeleteTable { table: cell },
+        Edit::InsertTable {
+            at: EditPosition::new(paragraph, 0, Affinity::After),
+            table: NewTable::new(1, 1, 2000),
+        },
+    ];
+    for change in structural {
+        let snapshot = shared.server.export_snapshot().unwrap();
+        let mut other = join(&snapshot, 9);
+        sign_in(&mut other, "Bo", Some(BO));
+        edit(&mut other, change.clone());
+        let update = other.take_update().unwrap().unwrap();
+        assert_eq!(shared.verdict(&update), Some(false), "{change:?}");
+        let client = shared.room.client(1);
+        let done = SourceHost::apply(client, &[change], None, HistoryMode::New);
+        assert_eq!(done.unwrap_err(), refusal());
+    }
+    shared.room.check();
+}
+
 /// The random edit of the kind `kind` of `source`, one of the text or of the review; none for an
 /// undo and a redo, and when `source` has no place for it.
 fn edit_of(kind: usize, seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
@@ -1530,13 +1636,19 @@ impl Session {
             .as_ref()
             .is_none_or(|edit| joins_equals(client.source(), edit));
         let others = holds_formatting_of_others(client.source(), "Bo");
+        let structural = edit.as_ref().is_some_and(changes_a_table);
         let refused = run(client, edit.as_ref(), kind == 0, tracked);
-        // Every suggestion that the edit engine takes is one that the room takes.
+        // Every suggestion that the edit engine takes is one that the room takes, but for a
+        // change of a table's structure, which the room refuses a commenter.
         let makes_story = edit.as_ref().is_some_and(is_no_suggestion);
         let suggests = from == 1 && (2..=6).contains(&kind) && !makes_story;
         assert!(
-            !suggests || !joins || others || refused != Some(EditRefusal::NotAllowed),
+            !suggests || !joins || others || structural || refused != Some(EditRefusal::NotAllowed),
             "refused {edit:?}"
+        );
+        assert!(
+            !suggests || !structural || refused.is_some(),
+            "took {edit:?}"
         );
         if let Some(update) = self.shared.room.take(from).pop() {
             self.send(from, update, seeded.chance(70), edit.as_ref());

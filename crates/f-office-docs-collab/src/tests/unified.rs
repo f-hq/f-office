@@ -26,7 +26,7 @@ use super::objects::with_pictures;
 use super::random::{Seeded, claims_of, is_no_suggestion};
 use super::review::{DATE, FIRST_FORM, reviewed, sign_in};
 use super::stories::with_stories;
-use super::{Client, Room, document, join};
+use super::{Client, Room, changes_a_table, document, join};
 use crate::attributions::Claims;
 use crate::doc::open_source;
 use crate::stamp::{INSERTED, Stamp, revision_value};
@@ -435,7 +435,8 @@ impl Session {
     }
 
     /// Checks that the room refuses `plan`, which the editor of copy `copy` refused, from an
-    /// editor that does not, and that the change takes more than a suggestion does.
+    /// editor that does not, and that the change takes more than a suggestion does, but for a
+    /// change of a table's structure, which the room refuses a commenter also as a suggestion.
     fn check_refusal(&mut self, copy: usize, plan: Plan, refused: &[Edit]) {
         if refused.iter().any(is_no_suggestion) {
             // The rejection of a commenter's note would leave the text as it was, but a new
@@ -448,6 +449,7 @@ impl Session {
         let mut other = joined(&self.server.export_snapshot().unwrap(), 99, person);
         SourceHost::set_commenting(&mut other, false);
         let edits = plan.edits(other.source(), person.name);
+        let edits = naming_the_same_comments(edits, refused, (&self.room.clients[copy], &other));
         let named = plan.kind == Kind::Object;
         if !named {
             assert_eq!(unnamed(&edits), unnamed(refused), "the copies are the same");
@@ -474,7 +476,11 @@ impl Session {
         let old = self.without(&who);
         let new = without(&after(&self.server, &update), &who, &self.imported);
         if let (Some(old), Some(new)) = (old, new) {
-            assert!(old != new, "refused a suggestion of {who:?}: {said}");
+            let structural = refused.iter().any(changes_a_table);
+            assert!(
+                structural || old != new,
+                "refused a suggestion of {who:?}: {said}"
+            );
             self.count("rightly refused");
         }
     }
@@ -867,6 +873,50 @@ fn unnamed(edits: &[Edit]) -> String {
         }
         None => out,
     }
+}
+
+/// The comment or the reply that `edit` names, by its ID in the source.
+fn comment_of(edit: &mut Edit) -> Option<&mut String> {
+    match edit {
+        Edit::ReplyToComment { comment, .. }
+        | Edit::ResolveComment { comment, .. }
+        | Edit::DeleteComment { comment }
+        | Edit::MoveComment { comment, .. } => Some(comment),
+        _ => None,
+    }
+}
+
+/// The edits `edits` of the copy `to` that a plan made, which the edits `refused` of the copy
+/// `from` made of the same plan, with each comment named by the one that `refused` names: the
+/// copies list the same comments in other orders, so that a plan picks another one in each.
+fn naming_the_same_comments(
+    mut edits: Vec<Edit>,
+    refused: &[Edit],
+    (from, to): (&Client, &Client),
+) -> Vec<Edit> {
+    let ids: Vec<String> = to
+        .source()
+        .comment_threads()
+        .iter()
+        .flat_map(|thread| std::iter::once(&thread.comment).chain(&thread.replies))
+        .map(|comment| comment.id.clone())
+        .collect();
+    for (edit, mine) in edits.iter_mut().zip(refused) {
+        let mut mine = mine.clone();
+        let (Some(slot), Some(mine)) = (comment_of(edit), comment_of(&mut mine)) else {
+            continue;
+        };
+        let Some(shared) = from.shared_comment_id(mine) else {
+            continue;
+        };
+        if let Some(found) = ids
+            .iter()
+            .find(|id| to.shared_comment_id(id).as_ref() == Some(&shared))
+        {
+            slot.clone_from(found);
+        }
+    }
+    edits
 }
 
 /// Whether `client` shows the text that the room holds.

@@ -78,6 +78,9 @@ impl Work<'_> {
             }
             self.set_slot(kept.node, &GridSlot::new(Some(kept.node), span, merge))?;
             self.set_cell_width(kept.node, width)?;
+            // The cell that stays takes content or loses it: its story changes.
+            self.changes
+                .record(BlockChange::Changed { node: kept.node });
         }
         self.changes
             .record(BlockChange::Changed { node: block.table });

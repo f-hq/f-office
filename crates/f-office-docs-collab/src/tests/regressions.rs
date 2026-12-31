@@ -1,11 +1,47 @@
-//! The faults that the unified sessions found, each as the few steps that show it.
+//! The faults that the unified and the random sessions found, each as the few steps that show
+//! it.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
+
+use loro::cursor::Side;
 
 use super::commenter::{Shared, bo, first_id, refusal, stamp};
 use super::review::{ADA, BO, FIRST_FORM, commenting, replacing, sign_in, suggest};
 use super::*;
-use crate::content::{PARAGRAPH_ID, PARAGRAPH_MARK};
+use crate::content::{BlockContent, Marks, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, Run};
+use crate::engine::{engine_blocks, text_edits};
+use crate::media::{FirstPictures, Media};
 use crate::store::{BODY, STORY_TEXT, TABLES, map_at, text_at};
+use crate::stories::Reading;
 use crate::table::CELLS;
+
+/// The stories, margins, floating drawings and pictures of a copy that knows none of them.
+type Nothing = (
+    HashMap<NodeKey, String>,
+    BTreeSet<String>,
+    HashMap<NodeKey, String>,
+    FirstPictures,
+    Media,
+);
+
+/// The reading of a copy that knows no story but the body and no picture, and keeps tracked
+/// changes.
+fn reading() -> Reading<'static> {
+    static NONE: LazyLock<Nothing> = LazyLock::new(Default::default);
+    Reading {
+        plain: false,
+        first: false,
+        stories: &NONE.0,
+        margins: &NONE.1,
+        unknown: RefCell::default(),
+        floating: &NONE.2,
+        unnamed: RefCell::default(),
+        pictures: Some(&NONE.3),
+        media: &NONE.4,
+    }
+}
 
 /// The paragraphs of the first cell of the first table of `client`.
 fn first_cell(client: &Client) -> Vec<NodeKey> {
@@ -268,4 +304,190 @@ fn a_commenter_writes_in_a_story_that_lost_its_last_mark() {
     shared.passes(theirs);
     shared.room.check();
     assert_eq!(shared.commenter, Attribution::user(BO));
+}
+
+/// A table whose entry in the shared document goes while a story keeps its place, as when one
+/// copy undoes an agent's batch that made it while another copy writes the cell around it, is
+/// the table of one empty cell on every copy, as a new read of the shared document gives it.
+#[test]
+fn a_table_whose_shared_entry_goes_becomes_one_empty_cell_on_every_copy() {
+    let mut room = Room::new(&document(&["one"], Some((2, 2))), &[1, 2]);
+    let shared_tables = |room: &Room| -> BTreeSet<String> {
+        let map = room.clients[0].doc().loro().get_map(TABLES);
+        map.keys().map(|key| key.to_string()).collect()
+    };
+    let before = shared_tables(&room);
+    let source = room.clients[0].source();
+    let cell = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[1].cell;
+    let at = EditPosition::new(cell_paragraphs(source, cell)[0], 0, Affinity::After);
+    let table = NewTable::new(2, 2, 3000);
+    edit(room.client(0), Edit::InsertTable { at, table });
+    room.sync();
+    let inner: Vec<String> = shared_tables(&room).difference(&before).cloned().collect();
+    assert_eq!(inner.len(), 1);
+    let other = room.clients[0].doc().loro().fork();
+    let known = other.oplog_vv();
+    other.get_map(TABLES).delete(&inner[0]).unwrap();
+    other.commit();
+    let update = other.export(loro::ExportMode::updates(&known)).unwrap();
+    for copy in 0..2 {
+        room.deliver(copy, std::slice::from_ref(&update));
+    }
+    room.check();
+    for client in &room.clients {
+        let source = client.source();
+        let cell = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[1].cell;
+        let Some(Block::Table(inner)) = source.cell_blocks(cell).unwrap().first().copied() else {
+            panic!("the cell starts with its table");
+        };
+        let rows = source.table_elements(inner).unwrap().rows;
+        assert!(rows.len() == 1 && rows[0].cells.len() == 1);
+    }
+}
+
+/// A source whose second cell starts with a table, with the cell's paragraph after it, and that
+/// cell.
+fn table_at_the_start_of_a_cell() -> (SourceDocument, NodeKey) {
+    let mut source = open_source(&document(&["one"], Some((2, 2)))).unwrap();
+    let cell = source.table_elements(tables(&source)[0]).unwrap().rows[0].cells[1].cell;
+    let at = EditPosition::new(cell_paragraphs(&source, cell)[0], 0, Affinity::After);
+    let table = NewTable::new(1, 1, 2400);
+    let inserted = source.apply(&[Edit::InsertTable { at, table }], None, HistoryMode::New);
+    inserted.unwrap();
+    let blocks = source.cell_blocks(cell).unwrap();
+    assert!(matches!(
+        blocks.as_slice(),
+        [Block::Table(_), Block::Paragraph(_)]
+    ));
+    (source, cell)
+}
+
+/// A paragraph of the text `text` with no marks.
+fn plain_paragraph(text: &str) -> Paragraph {
+    Paragraph {
+        id: None,
+        runs: vec![Run {
+            chars: text.chars().collect(),
+            marks: Marks::default(),
+        }],
+        properties: Marks::default(),
+    }
+}
+
+/// The texts of the blocks of the cell `cell` of `source`, with `table` for a table.
+fn cell_texts(source: &SourceDocument, cell: NodeKey) -> Vec<String> {
+    let blocks = source.cell_blocks(cell).unwrap();
+    let text = |block: &Block| match block {
+        Block::Paragraph(paragraph) => source.text(*paragraph).unwrap().text().to_owned(),
+        _ => "table".to_owned(),
+    };
+    blocks.iter().map(text).collect()
+}
+
+/// A paragraph that another copy wrote before a table at the start of a cell goes in when the
+/// paragraph after the table starts with deleted text, which no text goes next to.
+#[test]
+fn a_paragraph_before_a_table_at_the_start_of_a_cell_goes_in_before_deleted_text() {
+    let (mut source, cell) = table_at_the_start_of_a_cell();
+    let after = *cell_paragraphs(&source, cell).last().unwrap();
+    let length = source.text(after).unwrap().text().len();
+    source.set_revision_author(Some("Bo".to_owned()));
+    source.set_own_tracking(true);
+    let deletion = Edit::ReplaceText {
+        range: EditRange::new(
+            EditPosition::new(after, 0, Affinity::After),
+            EditPosition::new(after, length, Affinity::Before),
+        ),
+        text: String::new(),
+    };
+    source.apply(&[deletion], None, HistoryMode::New).unwrap();
+    source.set_own_tracking(false);
+    let blocks = source.cell_blocks(cell).unwrap();
+    let old = engine_blocks(&source, &blocks, &|_| Some("inner".to_owned()), &reading()).unwrap();
+    let wanted = [
+        BlockContent::Paragraph(plain_paragraph("new")),
+        old[0].content.clone(),
+        old[1].content.clone(),
+    ];
+    let edits = text_edits(&old, &wanted, &Media::default()).unwrap();
+    source.apply(&edits, None, HistoryMode::Outside).unwrap();
+    let blocks = source.cell_blocks(cell).unwrap();
+    assert!(matches!(
+        blocks.as_slice(),
+        [Block::Paragraph(_), Block::Table(_), Block::Paragraph(_)]
+    ));
+}
+
+/// Text that another copy wrote before a table at the start of a cell stays before the text
+/// that it wrote at the start of the paragraph after the table, although both go in at that
+/// paragraph's start.
+#[test]
+fn text_before_a_table_at_the_start_of_a_cell_stays_before_the_text_after_it() {
+    let (mut source, cell) = table_at_the_start_of_a_cell();
+    let blocks = source.cell_blocks(cell).unwrap();
+    let old = engine_blocks(&source, &blocks, &|_| Some("inner".to_owned()), &reading()).unwrap();
+    let BlockContent::Paragraph(after) = &old[1].content else {
+        panic!("a paragraph comes after the table");
+    };
+    let text: String = after.chars().collect();
+    let mut typed = after.clone();
+    typed.runs.insert(0, plain_paragraph("x").runs.remove(0));
+    let wanted = [
+        BlockContent::Paragraph(plain_paragraph("new")),
+        old[0].content.clone(),
+        BlockContent::Paragraph(typed),
+    ];
+    let edits = text_edits(&old, &wanted, &Media::default()).unwrap();
+    source.apply(&edits, None, HistoryMode::Outside).unwrap();
+    let expected = ["new".to_owned(), "table".to_owned(), format!("x{text}")];
+    assert_eq!(cell_texts(&source, cell), expected);
+}
+
+/// The first paragraph of the cell of the only row of the commenter's table of `shared` once
+/// Ada merges its two cells, so that it covers both columns.
+fn merged_cell(shared: &mut Shared) -> NodeKey {
+    let source = shared.room.clients[0].source();
+    let row = &source.table_elements(tables(source)[0]).unwrap().rows[0];
+    let (first, last) = (row.cells[0].cell, row.cells[1].cell);
+    edit(shared.room.client(0), Edit::MergeCells { first, last });
+    assert!(shared.send(0).is_some(), "Ada's merge reaches the room");
+    let source = shared.room.clients[1].source();
+    let cell = source.table_elements(tables(source)[0]).unwrap().rows[0].cells[0].cell;
+    cell_paragraphs(source, cell)[0]
+}
+
+#[test]
+fn a_commenter_takes_back_what_they_suggested_in_a_cell_that_covers_every_column() {
+    let mut shared = Shared::new(&["one"]);
+    let paragraph = merged_cell(&mut shared);
+    let at = typing(shared.room.clients[1].source(), paragraph, 1);
+    shared.passes(Edit::SplitParagraph { at });
+    let source = shared.room.clients[1].source();
+    let at = typing(source, paragraph, 0);
+    shared.passes(Edit::ReplaceText {
+        range: EditRange::caret(at),
+        text: "new ".to_owned(),
+    });
+    shared.passes(Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    });
+    shared.room.check();
+    let source = shared.room.clients[0].source();
+    let table = source.table_elements(tables(source)[0]).unwrap();
+    assert_eq!(table.rows[0].cells.len(), 1);
+}
+
+#[test]
+fn a_shared_position_at_the_end_of_the_text_names_the_end_of_the_last_paragraph() {
+    // Where a copy took a mark away and wrote it again, a position on the mark that went stands
+    // at the end of the text, past the mark of the last paragraph.
+    let room = Room::new(&document(&["one", "two"], None), &[1]);
+    let client = &room.clients[0];
+    let text = client.doc().loro().get_text(BODY);
+    let cursor = text.get_cursor(text.len_unicode(), Side::Left).unwrap();
+    let found = client.resolve_position(&cursor.encode()).unwrap().unwrap();
+    let last = *body_paragraphs(client.source()).last().unwrap();
+    let end = client.source().text(last).unwrap().text().len();
+    assert_eq!((found.paragraph, found.offset), (last, end));
 }

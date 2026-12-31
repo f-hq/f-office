@@ -50,10 +50,10 @@ pub struct TableLine {
 
 /// A cell of a page's tables with its frame, and the first of its lines on the page.
 #[derive(Clone, Copy)]
-struct FramedCell<'a> {
-    line: &'a Line,
-    place: CellPlace,
-    frame: Frame,
+pub(super) struct FramedCell<'a> {
+    pub(super) line: &'a Line,
+    pub(super) place: CellPlace,
+    pub(super) frame: Frame,
 }
 
 impl FramedCell<'_> {
@@ -63,7 +63,7 @@ impl FramedCell<'_> {
     }
 
     /// The place at the start of its first line.
-    fn start(&self) -> TextPlace {
+    pub(super) fn start(&self) -> TextPlace {
         self.line.place(self.line.start)
     }
 }
@@ -95,26 +95,56 @@ impl Texts {
     /// none for a cell of a merged region over more rows. None away from the body's tables, on
     /// the pages whose text map the viewer lacks, and in a row that splits between pages.
     pub(crate) fn cell_size(&self, place: TextPlace) -> Option<(f64, Option<f64>)> {
-        if place.story != TextStory::Body {
-            return None;
-        }
-        let at = place.at;
-        let holds = |line: &&Line| {
-            line.story == TextStory::Body
-                && line.paragraph == at.paragraph
-                && line.start <= at.offset
-                && at.offset <= line.text_end()
-        };
-        let frame = (self.given_pages())
-            .flat_map(|(_, lines)| lines.iter().filter(holds))
-            .find_map(|line| line.frame)?;
+        let frame = self.lines_holding(place).find_map(|line| line.frame)?;
         let height = (frame.rows == 1).then_some(frame.bottom - frame.top - frame.outside_rule);
         Some((frame.right - frame.left, height))
     }
 
+    /// The height by its height rule (`w:trHeight`) of each row of the body's table that holds
+    /// `place`, in points, by the row's index from 0, from the frames of the cells of one row on
+    /// the pages whose text map the viewer has: none for a row without such a frame there, such
+    /// as a row that splits between pages. None away from the body's tables.
+    pub(crate) fn row_heights(&self, place: TextPlace) -> Option<Vec<Option<f64>>> {
+        let table = self.lines_holding(place).find_map(|line| line.cell)?.table;
+        let mut heights: Vec<Option<f64>> = Vec::new();
+        let lines = (self.given_pages()).flat_map(|(_, lines)| lines.iter());
+        for line in lines.filter(|line| line.story == TextStory::Body) {
+            let (Some(cell), Some(frame)) = (line.cell, line.frame) else {
+                continue;
+            };
+            let Some(index) = cell.row.checked_sub(1) else {
+                continue;
+            };
+            if cell.table != table || frame.rows != 1 {
+                continue;
+            }
+            if heights.len() <= index {
+                heights.resize(index + 1, None);
+            }
+            if let Some(height) = heights.get_mut(index) {
+                *height = Some(frame.bottom - frame.top - frame.outside_rule);
+            }
+        }
+        Some(heights)
+    }
+
+    /// The lines of the body that hold `place`, on the pages whose text map the viewer has; none
+    /// for a place of another story.
+    fn lines_holding(&self, place: TextPlace) -> impl Iterator<Item = &Line> {
+        let at = place.at;
+        let holds = move |line: &&Line| {
+            place.story == TextStory::Body
+                && line.story == TextStory::Body
+                && line.paragraph == at.paragraph
+                && line.start <= at.offset
+                && at.offset <= line.text_end()
+        };
+        (self.given_pages()).flat_map(move |(_, lines)| lines.iter().filter(holds))
+    }
+
     /// The cells of the body's tables on page `page` whose lines carry a frame, each with its
     /// first line there.
-    fn framed_cells(&self, page: usize) -> Vec<FramedCell<'_>> {
+    pub(super) fn framed_cells(&self, page: usize) -> Vec<FramedCell<'_>> {
         let mut seen: HashSet<CellPlace> = HashSet::new();
         let mut cells = Vec::new();
         for line in self.lines(page) {

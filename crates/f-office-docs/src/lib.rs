@@ -32,8 +32,8 @@ pub use crate::input::{
 };
 pub use crate::places::{GAP, PIXELS_PER_POINT, Rect};
 pub use crate::text::{
-    CaretMove, DictionaryError, PageBox, PageLink, ReadingParagraph, StoryOffset, TableLine,
-    TableLineKind, TextPlace, TextRange, Unit, Words,
+    CaretMove, DictionaryError, HandleBox, PageBox, PageLink, ReadingParagraph, StoryOffset,
+    TableHandles, TableInserter, TableLine, TableLineKind, TextPlace, TextRange, Unit, Words,
 };
 pub use crate::zoom::{SMALLEST, STEPS, Zoom};
 
@@ -674,6 +674,27 @@ impl Viewer {
     #[must_use]
     pub fn cell_size(&self, place: TextPlace) -> Option<(f64, Option<f64>)> {
         self.texts.cell_size(place)
+    }
+
+    /// The height by its height rule (`w:trHeight`) of each row of the body's table that holds
+    /// `place`, in points, by the row's index from 0: the heights that Word's Distribute Rows
+    /// and the resize handle of a table start from. None for a row that splits between pages and
+    /// for a row on a page whose text map the shell has not given, and none at all away from the
+    /// body's tables.
+    #[must_use]
+    pub fn row_heights(&self, place: TextPlace) -> Option<Vec<Option<f64>>> {
+        self.texts.row_heights(place)
+    }
+
+    /// The handles of the tables of the body on page `page` ([`TableHandles`]), in points of
+    /// the page, as Word draws them while the pointer is over a table: the move handle and the
+    /// resize handle on its corners, and the inserters of rows and columns on its lines, each
+    /// handle `side` pixels of the viewport across at the zoom. Empty for a page whose text map
+    /// the shell has not given.
+    #[must_use]
+    pub fn table_handles(&self, page: usize, side: f64) -> Vec<TableHandles> {
+        let scale = self.zoom_factor() * PIXELS_PER_POINT;
+        self.texts.table_handles(page, side / scale)
     }
 
     /// The hyperlinks of `page` ([`PageLink`]) in the reading order of its text map, with their

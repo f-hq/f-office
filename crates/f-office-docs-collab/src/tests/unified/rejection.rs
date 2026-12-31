@@ -14,6 +14,7 @@ use super::super::{definitions_of, dump_stories};
 use crate::doc::open_source;
 use crate::stamp::{Stamp, is_revision_key, revision_of, revision_value};
 use crate::store::{COMMENTS, Story, configure, stories, string_of, string_values};
+use crate::table::property_maps;
 use crate::{Attribution, CollabDoc};
 
 /// The tracked changes and the comments that came with a file, by key and value.
@@ -66,11 +67,16 @@ fn relabel_story(story: &Story, imported: &Imported) {
         }
     });
     for held in paragraphs {
-        for (key, value) in string_values(&held) {
-            if is_revision_key(&key) {
-                let named = relabeled(&key, &value, imported);
-                held.insert(&key, named).unwrap();
-            }
+        relabel_values(&held, imported);
+    }
+}
+
+/// Gives each tracked change among the values of `held` the name of its account alone.
+fn relabel_values(held: &LoroMap, imported: &Imported) {
+    for (key, value) in string_values(held) {
+        if is_revision_key(&key) {
+            let named = relabeled(&key, &value, imported);
+            held.insert(&key, named).unwrap();
         }
     }
 }
@@ -101,6 +107,9 @@ fn told_apart(server: &CollabDoc, imported: &Imported) -> CollabDoc {
     doc.import(&server.export_snapshot().unwrap()).unwrap();
     for story in stories(&doc) {
         relabel_story(&story, imported);
+    }
+    for held in property_maps(&doc) {
+        relabel_values(&held, imported);
     }
     relabel_comments(&doc.get_map(COMMENTS), imported);
     doc.commit();

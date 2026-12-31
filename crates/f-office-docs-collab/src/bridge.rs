@@ -890,6 +890,12 @@ impl Bridge {
     /// Knows the engine's table `node` as the shared table `id` with the IDs `table`, and
     /// forgets the cells of the IDs `before` that it no longer holds.
     fn remember(&mut self, node: NodeKey, id: &str, before: &TableIds, table: &TableIds) {
+        // The table was known by another ID: that ID and its cells no longer name it.
+        if let Some(other) = self.table_of.get(&node).filter(|other| *other != id).cloned()
+            && self.tables.get(&other).is_some_and(|known| known.node == node)
+        {
+            self.forget_table(&other);
+        }
         for cell in before.cells.keys() {
             if !table.cells.contains_key(cell) {
                 self.cells.remove(cell);
@@ -924,13 +930,48 @@ impl Bridge {
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
-            if let Some(known) = self.tables.remove(&id) {
-                self.table_of.remove(&known.node);
-                for cell in known.ids.cells.keys() {
-                    self.cells.remove(cell);
-                }
+            self.forget_table(&id);
+        }
+    }
+
+    /// Forgets the table `id` and its cells.
+    fn forget_table(&mut self, id: &str) {
+        if let Some(known) = self.tables.remove(id) {
+            self.table_of.remove(&known.node);
+            for cell in known.ids.cells.keys() {
+                self.cells.remove(cell);
             }
         }
+    }
+
+    /// Makes the engine's table `node`, which held the content of the shared table `id` whose
+    /// entry is gone, the table of one cell that a new read of the shared document gives: the
+    /// table is forgotten, and the story that holds it, a cell, another story or the body, takes
+    /// it again.
+    fn replace_gone_table(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        (id, node): (&str, NodeKey),
+        done: (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        done.1.insert(id.to_owned());
+        let holder = self.holding(host.source(), node);
+        self.forget_table(id);
+        match holder {
+            Some(Holding::Cell(table, key, cell)) => {
+                return self.sync_cell(doc, host, (&table, &key, cell), done);
+            }
+            Some(Holding::Story(story, _)) => return self.sync_named(doc, host, &story, done),
+            None => {}
+        }
+        let index = self
+            .body
+            .iter()
+            .position(|entry| entry.node == node)
+            .ok_or(CollabError::Diverged)?;
+        let region = self.grown_to_paragraphs(index, index + 1);
+        self.sync_body_between(doc, host, region, done)
     }
 
     /// Makes the engine's document hold the definitions and the switch of Track Changes of the
@@ -1001,6 +1042,12 @@ impl Bridge {
                 continue;
             };
             if synced.contains(id) || !attached(host.source(), known.node) {
+                continue;
+            }
+            // The table's shared entry went while this copy held its content: the table takes
+            // the one cell that a new read of the shared document gives it.
+            if live_table(doc, id).is_none() && !known.ids.cells.is_empty() {
+                self.replace_gone_table(doc, host, (id, known.node), (commits, synced))?;
                 continue;
             }
             let cells: BTreeSet<CellKey> = work
@@ -1075,12 +1122,29 @@ impl Bridge {
         work: &Work,
         done: (&mut Vec<Commit>, &mut HashSet<String>),
     ) -> Result<(), CollabError> {
-        let story = Story::body(doc);
-        let before = lengths(Some(&self.body));
-        let shift = signed(story.len()) - signed(before);
-        let Some((first, last)) = self.body_region(work, shift) else {
+        let Some(region) = self.body_region(work, self.body_shift(doc)) else {
             return Ok(());
         };
+        self.sync_body_between(doc, host, region, done)
+    }
+
+    /// How far the shared document moved the end of the body's text since the engine's body
+    /// took it.
+    fn body_shift(&self, doc: &LoroDoc) -> isize {
+        signed(Story::body(doc).len()) - signed(lengths(Some(&self.body)))
+    }
+
+    /// Makes the blocks of the engine's body from `first` to the end of `last` hold the blocks
+    /// of the shared document there.
+    fn sync_body_between(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        (first, last): (usize, usize),
+        done: (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        let story = Story::body(doc);
+        let shift = self.body_shift(doc);
         let start = lengths(self.body.get(..first));
         let length = lengths(self.body.get(first..last));
         let end = (start + length)
@@ -1312,9 +1376,7 @@ impl Bridge {
             .get(id)
             .filter(|known| known.node == node)
             .map_or_default(|known| known.ids.clone());
-        let shared = shared_table(&doc.get_map(TABLES), id)
-            .filter(|shared| !shared.rows.is_empty() && !shared.columns.is_empty());
-        let Some(shared) = shared else {
+        let Some(shared) = live_table(doc, id) else {
             self.remember(node, id, &known, &known);
             return Ok(());
         };
@@ -1457,8 +1519,10 @@ impl Bridge {
     }
 
     /// The place of the source at the character `index` of the text `container`, on the side
-    /// `affinity`: in the paragraph that holds it, or at the start of the paragraph after a
-    /// table's character.
+    /// `affinity`: in the paragraph that holds it, at the start of the paragraph after a
+    /// table's character, or at the end of the last paragraph for the end of the text, past
+    /// its mark, where the character of a mark that another copy took away and wrote again
+    /// stands.
     pub(crate) fn source_place(
         &self,
         doc: &LoroDoc,
@@ -1483,7 +1547,12 @@ impl Bridge {
             }
             start += entry.len;
         }
-        None
+        let last = entries
+            .last()
+            .filter(|entry| matches!(entry.kind, BlockKind::Paragraph))?;
+        (index == start)
+            .then(|| paragraph_place(source, last.node, last.text_len(), affinity))
+            .flatten()
     }
 
     /// The entries of the story whose text is `container`: the body's, a cell's, or those of a
@@ -1556,6 +1625,13 @@ enum Holding {
     Cell(String, CellKey, NodeKey),
     /// A story besides the body, with its key.
     Story(String, StoryKey),
+}
+
+/// The shared table `id` of `doc` when it holds a row and a column. A table without them, or
+/// whose entry is gone, is the table of one cell that the bridge adds for it.
+fn live_table(doc: &LoroDoc, id: &str) -> Option<SharedTable> {
+    shared_table(&doc.get_map(TABLES), id)
+        .filter(|shared| !shared.rows.is_empty() && !shared.columns.is_empty())
 }
 
 /// The place of `source` after the character `offset` of the paragraph `paragraph`, on the
