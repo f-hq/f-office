@@ -3718,7 +3718,11 @@ impl Breaker<'_> {
         }
         let end = self.start() + self.width();
         let stop = self.stop_of(piece, absolute, at_implicit, end);
-        let (advance, room) = self.tab_advance(stop, absolute, end, after);
+        let (advance, mut room) = self.tab_advance(stop, absolute, end, after);
+        // The line does not run on after a label's tab: its text breaks at the line's end.
+        if matches!(piece, Piece::LabelTab(_)) {
+            room = room.min(self.room.max(absolute + advance - end));
+        }
         self.push_tab(
             piece,
             source,
@@ -3896,6 +3900,9 @@ impl Breaker<'_> {
         if self.split_word.as_ref().is_some_and(|c| i >= c.end) {
             self.split_word = None;
         }
+        if let Some(end) = self.place_label(pieces, i) {
+            return end;
+        }
         let (base_end, had_joined_space) = word_end_with_joined(pieces, i, self.frame, false);
         let base_end = self.end_spaces_apart(pieces, i, base_end);
         let end = self.line_cap_ea_symbol_end(pieces, i, base_end);
@@ -3966,6 +3973,38 @@ impl Breaker<'_> {
             wider,
         );
         end
+    }
+
+    /// Places the list label that starts at `i` whole where the line has no room for it, or where the
+    /// text follows it without a gap, and gives the place after it: a label breaks at no place, not at
+    /// its spaces and hyphens either, runs past the line's end, and is no part of the word after it.
+    fn place_label(&mut self, pieces: &[Piece], i: usize) -> Option<usize> {
+        let starts = |at: usize| pieces.get(at).is_some_and(is_label_piece);
+        if !starts(i) || i.checked_sub(1).is_some_and(starts) {
+            return None;
+        }
+        let rest = pieces.get(i..)?;
+        let end = rest
+            .iter()
+            .take_while(|piece| is_label_piece(piece))
+            .count();
+        let label = rest.get(..end)?;
+        let (_, visible) = widths(label);
+        let rounding = visible_rounding(label);
+        let joins = matches!(
+            (label.last(), rest.get(end)),
+            (Some(Piece::Glyph(_)), Some(Piece::Glyph(_)))
+        );
+        if !joins && self.fit(visible, rounding).fits() {
+            return None;
+        }
+        self.place_whole_word(
+            (label, rest.get(end)),
+            (i, i + end),
+            (visible, rounding),
+            false,
+        );
+        Some(i + end)
     }
 
     fn record_punct_fit(&mut self, spaces: bool, compressed: bool) {
@@ -5160,13 +5199,15 @@ impl Breaker<'_> {
     }
 
     /// Whether the line holds only a single tab ([`Self::own_placed`]) and the first piece of
-    /// `word` still fits after it, or ends with a list label's [`Piece::LabelTab`], so an
-    /// overflowing word splits in place after the tab instead of wrapping to the next line.
+    /// `word` still fits after it, or ends with a list label or its [`Piece::LabelTab`], so an
+    /// overflowing word splits in place after it instead of wrapping to the next line.
     fn should_split_after_tab(&self, word: &[Piece]) -> bool {
-        if matches!(
-            self.line.placed.last().map(|p| &p.piece),
-            Some(Piece::LabelTab(_))
-        ) {
+        if self
+            .line
+            .placed
+            .last()
+            .is_some_and(|p| matches!(p.piece, Piece::LabelTab(_)) || is_label_piece(&p.piece))
+        {
             return true;
         }
         let mut own = self.own_placed();
@@ -13182,6 +13223,33 @@ mod tests {
             Piece::Glyph(g) => g,
             other => panic!("expected glyph at {index}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_label_without_room_stays_whole_and_the_word_after_it_splits_beside_it() {
+        let label = |text: &str| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(glyph) => Piece::Glyph(Glyph {
+                        label: true,
+                        ..glyph
+                    }),
+                    other => other,
+                })
+                .collect()
+        };
+        let lines = |label_text: &str, text: &str, width: i64| {
+            let mut pieces = label(label_text);
+            pieces.extend(glyphs(text));
+            texts(&break_lines(&pieces, &frame(width)))
+        };
+        assert_eq!(lines("1.", "", 15), ["1."]);
+        assert_eq!(lines("1-1 (a)", "", 25), ["1-1 (a)"]);
+        assert_eq!(lines("1.", "ab-c", 15), ["1.a", "b", "-", "c"]);
+        assert_eq!(lines("1.", "ab-c", -5), ["1.a", "b", "-", "c"]);
+        assert_eq!(lines("1.", "abc-de", 40), ["1.ab", "c-de"]);
+        assert_eq!(lines("1.", "ab-cd", 50), ["1.ab-", "cd"]);
     }
 
     #[test]
