@@ -1594,25 +1594,39 @@ fn draws_text(content: &Content) -> bool {
     }
 }
 
-/// Gives an automatic or missing text color the color of the story's text, `story`, such as
-/// the font color of a shape's style around a text box, when it has one. Else turns it white
-/// where the shading behind the text is dark: the run's own shading, white too, since the
-/// run's fill covers what lies under it, or else the paragraph's or the cell's, `behind`. A
-/// highlight does not count. The shading is dark when its luma, with the weights of ITU-R
-/// BT.601, is below [`AUTO_TEXT_DARK_LUMA`]. Story font color takes precedence over dark shading.
-fn automatic_color(props: &mut RunProps, (behind, story): (Option<[u8; 3]>, Option<[u8; 3]>)) {
+#[derive(Clone, Copy)]
+struct AutoColorBackdrop {
+    behind: Option<[u8; 3]>,
+    story: Option<[u8; 3]>,
+    page: Option<[u8; 3]>,
+}
+
+/// Resolves an automatic or missing text color. An RGB shading behind the text (the run's own
+/// shading, or else the paragraph's or cell's, `behind`) comes first, even inside a shape whose
+/// style names a font color (`story`): dark shading (luma below [`AUTO_TEXT_DARK_LUMA`] with the
+/// weights of ITU-R BT.601) turns the color white, and light shading leaves it automatic (black).
+/// Without RGB shading, `story` applies. Without `story`, a dark `page` color turns the color
+/// white. A highlight does not count.
+fn automatic_color(props: &mut RunProps, backdrop: AutoColorBackdrop) {
     if !matches!(props.color, None | Some(Color::Auto)) {
         return;
     }
-    if let Some(rgb) = story {
+    let is_dark = |rgb| luma(rgb) < AUTO_TEXT_DARK_LUMA;
+    let shading = match props.shading {
+        Some(Color::Rgb(rgb)) => Some(rgb),
+        _ => backdrop.behind,
+    };
+    if let Some(rgb) = shading {
+        if is_dark(rgb) {
+            props.color = Some(Color::Rgb(WHITE));
+        }
+        return;
+    }
+    if let Some(rgb) = backdrop.story {
         props.color = Some(Color::Rgb(rgb));
         return;
     }
-    let shading = match props.shading {
-        Some(Color::Rgb(rgb)) => Some(rgb),
-        _ => behind,
-    };
-    if shading.is_some_and(|rgb| luma(rgb) < AUTO_TEXT_DARK_LUMA) {
+    if backdrop.page.is_some_and(is_dark) {
         props.color = Some(Color::Rgb(WHITE));
     }
 }
@@ -2038,14 +2052,23 @@ impl<'a> Layout<'a> {
     /// The shading that the text of a paragraph stands on: the paragraph's own, or else the
     /// fill of the table cell that holds it, or else the page color. A white fill covers the
     /// page color as any other fill does.
+    fn auto_color(&self, props: &mut RunProps, behind: Option<[u8; 3]>) {
+        automatic_color(
+            props,
+            AutoColorBackdrop {
+                behind,
+                story: self.story_text_color(),
+                page: self.settings.page_color,
+            },
+        );
+    }
+
     fn text_background(&self, props: &ParaProps) -> Option<[u8; 3]> {
         let fill = |color: Option<Color>| match color {
             Some(Color::Rgb(rgb)) => Some(rgb),
             _ => None,
         };
-        fill(props.shading)
-            .or_else(|| fill(self.column.cell.as_deref()?.shading))
-            .or(self.settings.page_color)
+        fill(props.shading).or_else(|| fill(self.column.cell.as_deref()?.shading))
     }
 
     /// Measures a paragraph and breaks it into lines, and returns them with the face of its
@@ -3513,7 +3536,7 @@ impl<'a> Layout<'a> {
     ) {
         let label_from = pieces.len();
         let mut props = self.list_label_props(label, mark, right_to_left);
-        automatic_color(&mut props, (behind, self.story_text_color()));
+        self.auto_color(&mut props, behind);
         self.drawn_effects(&mut props);
         features.add(&props, || !label.picture && !label.text.is_empty());
         // A picture bullet shows a picture instead of the level's text, scaled from the label's
@@ -5296,7 +5319,7 @@ impl<'a> Layout<'a> {
         features: &mut RunFeatures,
     ) -> RunProps {
         let mut props = self.run_props(run, base);
-        automatic_color(&mut props, (behind, self.story_text_color()));
+        self.auto_color(&mut props, behind);
         self.drawn_effects(&mut props);
         self.note_horizontal(&mut props);
         features.add(&props, || run.content.iter().any(draws_text));
@@ -6182,24 +6205,54 @@ mod tests {
     }
 
     #[test]
-    fn automatic_text_takes_the_story_color_before_the_white_of_dark_shading() {
+    fn automatic_text_resolves_shading_before_story_color_and_page_color() {
         use crate::props::Color;
-        let colored = |color, (behind, story)| {
+        let dark = Some([0, 0, 0x80]);
+        let white = Some([255; 3]);
+        let orange = Some([0xED, 0x7D, 0x31]);
+        let blue = Some(Color::Rgb([0, 0, 255]));
+        let rgb = |color: Option<[u8; 3]>| color.map(Color::Rgb);
+        let cases = [
+            // No shading: shape fontRef color applies, even on a light page background.
+            (None, None, None, orange, None, rgb(orange)),
+            (None, None, None, orange, white, rgb(orange)),
+            // Shading takes precedence over shape fontRef color: dark -> white, light -> black.
+            (Some(Color::Auto), None, dark, orange, None, rgb(white)),
+            (None, None, white, white, None, None),
+            (
+                Some(Color::Auto),
+                None,
+                white,
+                orange,
+                None,
+                Some(Color::Auto),
+            ),
+            // Run RGB shading overrides paragraph/cell shading; run Auto falls through to it.
+            (None, rgb(white), dark, white, None, None),
+            (None, Some(Color::Auto), white, orange, None, None),
+            // Without shape fontRef, dark shading or dark page background turns text white.
+            (None, None, dark, None, None, rgb(white)),
+            (None, None, None, None, dark, rgb(white)),
+            (None, None, None, None, None, None),
+            // Explicit run color stays unchanged.
+            (blue, None, dark, orange, None, blue),
+        ];
+        for (color, shading, behind, story, page, expected) in cases {
             let mut props = RunProps {
                 color,
+                shading,
                 ..RunProps::default()
             };
-            super::automatic_color(&mut props, (behind, story));
-            props.color
-        };
-        let (dark, orange) = (Some([0, 0, 0x80]), Some([0xED, 0x7D, 0x31]));
-        let rgb = |rgb: Option<[u8; 3]>| rgb.map(Color::Rgb);
-        assert_eq!(colored(None, (None, orange)), rgb(orange));
-        assert_eq!(colored(Some(Color::Auto), (dark, orange)), rgb(orange));
-        assert_eq!(colored(None, (dark, None)), rgb(Some([255; 3])));
-        assert_eq!(colored(None, (None, None)), None);
-        let blue = rgb(Some([0, 0, 255]));
-        assert_eq!(colored(blue, (dark, orange)), blue);
+            super::automatic_color(
+                &mut props,
+                super::AutoColorBackdrop {
+                    behind,
+                    story,
+                    page,
+                },
+            );
+            assert_eq!(props.color, expected);
+        }
     }
     use crate::body::{Block, Content, Run, Section, Sections, read_story};
     use crate::layout::testing::{Fake, base_context};
