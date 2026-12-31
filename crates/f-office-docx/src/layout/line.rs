@@ -1224,10 +1224,31 @@ impl Layout<'_> {
         let fitted = self.fitted_notes(self.notes_height() + room) + notice;
         let needed = if room > Length::ZERO && fitted == Length::ZERO {
             size.height
+        } else if self.keeps_after_beside_wrap(y, size, after) {
+            size.height + after
         } else {
             needed_room(size, after, fitted)
         };
         y + needed > self.page_bottom() - notes
+    }
+
+    /// In compatibility modes below 15, a line whose vertical span meets a floating table or
+    /// square-wrapped shape in the column keeps its trailing `space_after` when checking whether
+    /// it fits above the page bottom.
+    fn keeps_after_beside_wrap(&self, y: Length, size: &height::LineBox, after: Length) -> bool {
+        if self.uses_modern_floating_layout() || after <= Length::ZERO || self.squares.is_empty() {
+            return false;
+        }
+        let col_left = self.column.left;
+        let col_right = col_left + self.column.width;
+        let line_bottom = y + size.height;
+        self.squares.iter().any(|s| {
+            !s.band_only
+                && s.left < col_right
+                && s.right > col_left
+                && y < s.bottom
+                && line_bottom > s.top
+        })
     }
 
     /// Finds the page of a line with the box `size` and the space `after`, which may start a

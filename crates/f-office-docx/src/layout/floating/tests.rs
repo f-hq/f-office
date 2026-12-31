@@ -5042,3 +5042,90 @@ fn advances_drawings_after_column_breaks_and_mixed_breaks() {
     assert_eq!((rp, bp, gp), (0, 1, 1));
     assert!(near(rx, col1_x) && near(bx, col1_x) && near(gx, col2_x));
 }
+
+fn last_on_page_two(mode: i64, blocker: &str, last_after: u32) -> bool {
+    let empties =
+        "<w:p><w:pPr><w:spacing w:after=\"240\" w:line=\"240\" w:lineRule=\"exact\"/></w:pPr></w:p>"
+            .repeat(26);
+    let last = format!(
+        "<w:p><w:pPr><w:spacing w:after=\"{last_after}\" w:line=\"240\" w:lineRule=\"exact\"/></w:pPr><w:r><w:t>LAST</w:t></w:r></w:p>"
+    );
+    let anchor = if blocker == "shape" {
+        format!(
+            "<w:r>{}</w:r>",
+            exact_box_drawing(
+                ("paragraph", 0),
+                (100, 642),
+                "<wp:wrapSquare wrapText=\"bothSides\"/>",
+                "S",
+            )
+        )
+    } else {
+        String::new()
+    };
+    let first = format!(
+        "<w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"exact\"/></w:pPr>{anchor}</w:p>"
+    );
+    let table = if blocker == "table" {
+        concat!(
+            "<w:tbl><w:tblPr>",
+            "<w:tblpPr w:leftFromText=\"180\" w:rightFromText=\"180\" w:vertAnchor=\"text\" w:tblpXSpec=\"left\" w:tblpY=\"1\"/>",
+            "<w:tblOverlap w:val=\"never\"/><w:tblW w:w=\"2000\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/>",
+            "</w:tblPr><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>",
+            "<w:tr><w:trPr><w:trHeight w:val=\"12600\"/></w:trPr>",
+            "<w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/></w:tcPr>",
+            "<w:p><w:r><w:t>TBL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+        )
+    } else {
+        ""
+    };
+    let body_xml = format!(
+        r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">{first}{table}{empties}{last}<w:p><w:r><w:t>END</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body>"#
+    );
+    let doc = crate::layout::testing::parse(&body_xml);
+    let mode_rules = crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(Some(mode)));
+    let mut reader = crate::reader::PartReader::new(&doc);
+    let body = crate::body::Body::read(
+        &mut reader,
+        doc.root().unwrap(),
+        (crate::reader::settings::ReaderSettings::base(), mode_rules),
+    );
+    let styles_doc = crate::layout::testing::parse(&format!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+    ));
+    let styles = Styles::read(
+        &mut crate::reader::PartReader::new(&styles_doc),
+        styles_doc.root().unwrap(),
+    );
+    let settings = Settings {
+        mode_rules,
+        ..Settings::default()
+    };
+    let theme = Theme::default();
+    let table_fonts = FontTable::default();
+    let sections = crate::layout::testing::sections_of(&body, &crate::layout::Stories::default());
+    let context = base_context(&styles, &settings);
+    let stories = context.for_stories();
+    let laid_out = Layout::new(
+        (&context, &stories),
+        &sections,
+        Shaper::new(&Fake, &theme, &table_fonts, &ShaperSettings::base()),
+    )
+    .run_with_wraps(&body)
+    .list;
+    laid_out.pages().get(1).is_some_and(|p| {
+        p.items()
+            .iter()
+            .any(|item| matches!(item, f_office_paint::Item::Glyphs(g) if g.text.contains("LAST")))
+    })
+}
+
+#[test]
+fn mode14_keeps_space_after_at_page_bottom_beside_wrap_square_and_table() {
+    assert!(last_on_page_two(14, "table", 260));
+    assert!(!last_on_page_two(14, "table", 0));
+    assert!(!last_on_page_two(15, "table", 260));
+    assert!(last_on_page_two(14, "shape", 260));
+    assert!(!last_on_page_two(15, "shape", 260));
+    assert!(!last_on_page_two(14, "none", 260));
+}
