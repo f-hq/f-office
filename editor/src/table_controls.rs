@@ -105,6 +105,17 @@ enum Press {
     },
 }
 
+/// The window's boxes of the controls of a table that a frame drew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableControlBounds {
+    /// The move handle at the table's top left corner.
+    pub move_handle: Bounds<Pixels>,
+    /// The resize handle at the table's bottom right corner.
+    pub resize_handle: Bounds<Pixels>,
+    /// The circle of the inserter under the pointer, if any.
+    pub inserter: Option<Bounds<Pixels>>,
+}
+
 /// What the view keeps of the controls of the tables.
 #[derive(Default)]
 pub(crate) struct TableControls {
@@ -634,22 +645,19 @@ impl EditorView {
         Some(boxes.into_iter().map(|(place, _)| place).collect())
     }
 
-    /// The window's boxes of the controls of a table that the last frame drew: the move
-    /// handle, the resize handle, and the circle of the inserter under the pointer; none away
-    /// from the tables.
+    /// The window's boxes of the controls of a table that the last frame drew; none away from
+    /// the tables.
     #[must_use]
-    pub fn table_control_bounds(
-        &self,
-    ) -> Option<(Bounds<Pixels>, Bounds<Pixels>, Option<Bounds<Pixels>>)> {
+    pub fn table_control_bounds(&self) -> Option<TableControlBounds> {
         let shown = self.table_controls.shown?;
         let origin = self.canvas_bounds().origin;
-        Some((
-            window_bounds(origin, shown.move_handle),
-            window_bounds(origin, shown.resize_handle),
-            shown
+        Some(TableControlBounds {
+            move_handle: window_bounds(origin, shown.move_handle),
+            resize_handle: window_bounds(origin, shown.resize_handle),
+            inserter: shown
                 .inserter
                 .map(|inserter| window_bounds(origin, inserter.circle)),
-        ))
+        })
     }
 
     /// The window's boxes of the cells of tracked table rows that the pages mark, each with

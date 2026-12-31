@@ -9,7 +9,7 @@
 
 use f_office_docs::{TableHandles, TableLineKind};
 use f_office_editor::contract::{EditingMode, EditorCommand, MarkupDisplay, TablePart};
-use f_office_editor::view::{EditorView, PageMenuItem};
+use f_office_editor::view::{EditorView, PageMenuItem, TableControlBounds};
 use gpui::{
     Bounds, CursorStyle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
@@ -30,11 +30,13 @@ fn handles(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> TableHandle
 }
 
 /// The window's boxes of the controls that the last frame drew.
-fn controls(
-    view: &Entity<EditorView>,
-    cx: &mut VisualTestContext,
-) -> Option<(Bounds<Pixels>, Bounds<Pixels>, Option<Bounds<Pixels>>)> {
+fn controls(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Option<TableControlBounds> {
     view.read_with(cx, |view, _| view.table_control_bounds())
+}
+
+/// The window's boxes of the controls that the last frame drew, which must show.
+fn shown_controls(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> TableControlBounds {
+    controls(view, cx).expect("the handles show")
 }
 
 /// The middle of `bounds`.
@@ -60,12 +62,12 @@ fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     release(cx, at);
 }
 
-/// The part of the table that the session's selection selects, with its first and last row
-/// and column and its count of cells.
-fn selected_part(
-    view: &Entity<EditorView>,
-    cx: &mut VisualTestContext,
-) -> Option<(TablePart, (usize, usize), (usize, usize), usize)> {
+/// A selected part of a table: its **Table part**, its first and last row, its first grid
+/// column and the one after its last, and its count of cells.
+type SelectedPart = (TablePart, (usize, usize), (usize, usize), usize);
+
+/// The part of the table that the session's selection selects.
+fn selected_part(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Option<SelectedPart> {
     view.read_with(cx, |view, _| {
         let session = view.session();
         let part = session.selection().cells?;
@@ -156,8 +158,11 @@ fn the_pointer_over_a_table_shows_its_handles_and_the_resize_shape_over_the_resi
         "no handles before the pointer comes"
     );
     hover_table(&view, cx);
-    let (move_handle, resize_handle, inserter) =
-        controls(&view, cx).expect("the handles show while the pointer is over the table");
+    let TableControlBounds {
+        move_handle,
+        resize_handle,
+        inserter,
+    } = controls(&view, cx).expect("the handles show while the pointer is over the table");
     assert_eq!(inserter, None, "no inserter away from the table's lines");
     let page_scale = scale(&view, cx);
     let side = f64::from(f32::from(move_handle.size.width));
@@ -209,8 +214,7 @@ fn a_press_on_the_move_handle_selects_the_table_and_its_drag_moves_the_table_in_
     let before = handles(&view, cx).table;
     let typed = text(&view, cx);
     hover_table(&view, cx);
-    let (move_handle, _, _) = controls(&view, cx).expect("the handles show");
-    let grip = middle(move_handle);
+    let grip = middle(shown_controls(&view, cx).move_handle);
     click(cx, grip);
     assert_eq!(
         selected_part(&view, cx),
@@ -254,13 +258,11 @@ fn a_drag_of_the_resize_handle_moves_the_tables_right_side_in_one_undo_step(
     let (view, cx) = table_view(cx);
     let before = handles(&view, cx).table;
     hover_table(&view, cx);
-    let (_, resize_handle, _) = controls(&view, cx).expect("the handles show");
-    let grip = middle(resize_handle);
+    let grip = middle(shown_controls(&view, cx).resize_handle);
     let to = point(grip.x - px(DRAG), grip.y);
     press_and_move(cx, grip, to);
-    assert_eq!(
+    assert!(
         shape(&view, cx).whole_window,
-        true,
         "the resize shape holds over the whole window during the drag"
     );
     release(cx, to);
@@ -299,7 +301,7 @@ fn an_inserter_adds_a_row_or_a_column_at_its_line_and_selects_it(cx: &mut TestAp
     let (left, _, right, _) = between_rows.circle;
     let at = window_point(&view, cx, (f64::midpoint(left, right), between_rows.at));
     hover(cx, at);
-    let (_, _, inserter) = controls(&view, cx).expect("the handles show");
+    let inserter = shown_controls(&view, cx).inserter;
     assert!(
         inserter.is_some(),
         "the inserter shows at the line near the pointer"
@@ -488,8 +490,8 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
     dispatch(&view, cx, EditorCommand::Undo);
 
     hover_table(&view, cx);
-    let (move_handle, _, _) = controls(&view, cx).expect("the handles show");
-    click(cx, middle(move_handle));
+    let grip = middle(shown_controls(&view, cx).move_handle);
+    click(cx, grip);
     assert_eq!(
         table_menu(&view, cx),
         [

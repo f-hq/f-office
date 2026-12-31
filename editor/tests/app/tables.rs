@@ -47,7 +47,7 @@ pub(super) fn states() -> Vec<AppState> {
                 insert_table(cx, app);
                 hover_middle_cell(cx, app);
                 let shown = cx.read_entity(&app.view, |view, _| view.table_control_bounds());
-                let (_, _, inserter) = shown.expect("the handles show");
+                let inserter = shown.expect("the handles show").inserter;
                 assert!(inserter.is_none(), "no inserter away from the lines");
                 "both handles show at the table's corners".to_owned()
             },
@@ -74,7 +74,7 @@ pub(super) fn states() -> Vec<AppState> {
                 let at = row_inserter_point(cx, app);
                 hover(cx, app, at);
                 let shown = cx.read_entity(&app.view, |view, _| view.table_control_bounds());
-                let (_, _, inserter) = shown.expect("the handles show");
+                let inserter = shown.expect("the handles show").inserter;
                 assert!(inserter.is_some(), "the inserter shows at the line");
                 "a click there adds a row below the first".to_owned()
             },
