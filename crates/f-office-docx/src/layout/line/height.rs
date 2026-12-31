@@ -2432,27 +2432,48 @@ impl Layout<'_> {
     /// The height (including raising) of the tallest real inline object (`picture` or `drawing`,
     /// excluding zero-height legacy list spacers) on `line`, or `None` when `line` holds none.
     fn tallest_real_object_room(&self, line: &Line, rule: LineSpacing) -> Option<Length> {
+        self.tallest_real_object(line, rule).map(|(room, _)| room)
+    }
+
+    /// The height (including raising) of the tallest real inline object (`picture` or `drawing`,
+    /// excluding zero-height legacy list spacers) on `line`, and whether any object tied for that
+    /// height comes from VML (`picture.from_vml` or `drawing.written_in == DrawingMarkup::Vml`).
+    /// Returns `None` when `line` holds no real inline object.
+    fn tallest_real_object(&self, line: &Line, rule: LineSpacing) -> Option<(Length, bool)> {
         let anchored = self.anchor_line(rule);
-        line.placed
-            .iter()
-            .filter_map(|p| match p.piece {
-                Piece::Object {
-                    height,
-                    raised,
-                    picture,
-                    drawing,
-                    ..
-                } if picture.is_some() || drawing.is_some() => {
-                    let room = drawing
-                        .filter(|_| anchored)
-                        .and_then(|index| self.anchor_room(index))
-                        .map_or(height, |room| room.above + room.below);
-                    // A raised or lowered object reaches its raising above its height.
-                    Some(room + raised)
-                }
-                _ => None,
-            })
-            .max()
+        let mut best: Option<(Length, bool)> = None;
+        for p in &line.placed {
+            let Piece::Object {
+                height,
+                raised,
+                picture,
+                drawing,
+                ..
+            } = p.piece
+            else {
+                continue;
+            };
+            if picture.is_none() && drawing.is_none() {
+                continue;
+            }
+            let room = drawing
+                .filter(|_| anchored)
+                .and_then(|index| self.anchor_room(index))
+                .map_or(height, |room| room.above + room.below)
+                + raised;
+            let is_vml = picture
+                .and_then(|index| self.output.pictures.get(index))
+                .is_some_and(|pic| pic.from_vml)
+                || drawing
+                    .and_then(|index| self.output.drawing(index))
+                    .is_some_and(|d| d.shape.written_in == crate::floating::DrawingMarkup::Vml);
+            best = Some(match best {
+                Some((best_room, best_vml)) if room == best_room => (best_room, best_vml || is_vml),
+                Some((best_room, best_vml)) if room < best_room => (best_room, best_vml),
+                _ => (room, is_vml),
+            });
+        }
+        best
     }
 
     /// Whether `line` holds any inline VML drawing (`drawing.extent.is_none()`, including
@@ -2985,9 +3006,11 @@ impl Layout<'_> {
     /// spacing, whether beside text or standing alone, without a line grid or an object of a
     /// lowered run (`depth`), outside SmartArt: from the line's exact `baseline` below its top,
     /// the object's height, as the target's `TallObjectAscent` says
-    /// ([`decisions::tall_object_ascent`]). A tall inline object standing alone has no text
-    /// descent below it, so it uses [`WholeDots::Offset`] (the ascent part only, without the
-    /// descent-part adjustment). `None` for another line.
+    /// ([`decisions::tall_object_ascent`]). A tall DrawingML inline object standing alone has no
+    /// text descent below it, so it uses [`WholeDots::Offset`] (the ascent part only, without the
+    /// descent-part adjustment). A tall VML inline object (`picture.from_vml` or
+    /// `drawing.written_in == DrawingMarkup::Vml`) keeps [`WholeDots::Held`] even when standing
+    /// alone. `None` for another line.
     fn tall_object_dots(
         &self,
         line: &Line,
@@ -3002,7 +3025,11 @@ impl Layout<'_> {
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
         })?;
-        Some(match (Self::keeps_text_below_object(line), dots) {
+        let tallest_is_vml = self
+            .tallest_real_object(line, rule)
+            .is_some_and(|(_, is_vml)| is_vml);
+        let held = Self::keeps_text_below_object(line) || tallest_is_vml;
+        Some(match (held, dots) {
             (false, WholeDots::Held(ascent)) => WholeDots::Offset(ascent),
             (_, dots) => dots,
         })

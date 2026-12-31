@@ -8920,3 +8920,54 @@ fn tall_object_alone_uses_held_dots_baseline() {
     // (WholeDots::Held with descent_part would add +1 dot to 2184).
     assert_eq!(alone_480_1134, 2183 * one_dot);
 }
+
+#[test]
+fn tall_vml_object_alone_keeps_held_descent_part_while_drawingml_uses_offset() {
+    use f_office_paint::Item;
+    let obj_baseline = |obj_xml: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="200" w:line="276" w:lineRule="auto"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr>{obj_xml}</w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>"#
+        );
+        let target = crate::layout::testing::target_at(600, |p| {
+            p.with_variant(crate::quirks::UnderlinedObjectRoom::FontDescent)
+                .with_variant(crate::quirks::TopHalves::FixedPoint)
+                .with_variant(crate::quirks::MultipleBaseline::DescentAboveExtraOneDot)
+        });
+        let pass = testing::pass_with(&body, ("", Some(14)), None, Numbering::default(), target);
+        pass.list.pages()[0]
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Rect(rect) if rect.height < Length::from_points(5).unwrap() => {
+                    Some(rect.y.units())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let vml_rect = |h_pt: &str| {
+        format!(
+            r##"<w:r><w:rPr><w:sz w:val="24"/><w:u w:val="single"/></w:rPr><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" style="width:72pt;height:{h_pt}pt" fillcolor="#0000FF" stroked="f"/></w:pict></w:r>"##
+        )
+    };
+    let dml_rect = |cy_emu: i64| {
+        inline_rect_emu(72 * 12_700, cy_emu).replace(
+            "<w:r>",
+            r#"<w:r><w:rPr><w:sz w:val="24"/><w:u w:val="single"/></w:rPr>"#,
+        )
+    };
+    // 87.75 pt = 117 exact px = 1755 exact twips = 1_114_425 EMU = 731.250 dots (nearest 731);
+    // top = 720 twips = 300 exact dots. Test font (12 pt, ascent=800, descent=200): at line=276,
+    // after=200, size.descent = 2.4 pt = 20 dots, extra+after = 11.8 pt = 98.333 dots (r=98),
+    // H = 849.583 dots (r=850), so descent_part = 732 (+1 dot over ascent_part 731).
+    // Underline offset for 12 pt test font is 10 dots: Offset=1041, Held=1042.
+    let vml_alone = obj_baseline(&vml_rect("87.75"));
+    let dml_alone = obj_baseline(&dml_rect(1_114_425));
+    let tallest_drawingml = obj_baseline(&format!("{}{}", vml_rect("20.00"), dml_rect(1_114_425)));
+    let tallest_legacy = obj_baseline(&format!("{}{}", dml_rect(20 * 12_700), vml_rect("87.75")));
+    let one_dot = Length::UNITS_PER_INCH / 600;
+    assert_eq!(dml_alone, 1041 * one_dot);
+    assert_eq!(vml_alone, 1042 * one_dot);
+    assert_eq!(tallest_drawingml, dml_alone);
+    assert_eq!(tallest_legacy, vml_alone);
+}
