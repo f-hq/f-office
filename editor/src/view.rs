@@ -45,8 +45,8 @@ use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
-    EditorCommand, EditorSession, HitKind, HostAction, MarkupDisplay, NodeKey, Rect, Selection,
-    SelectionFormat, TablePart, TextPlace, TextRange, ZoomLevel,
+    EditingMode, EditorCommand, EditorSession, HitKind, HostAction, MarkupDisplay, NodeKey, Rect,
+    Selection, SelectionFormat, TablePart, TextPlace, TextRange, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
@@ -812,6 +812,11 @@ impl EditorView {
     /// Underlying pure-Rust [`EditorSession`] backing this view.
     pub fn session(&self) -> &EditorSession<SessionHost> {
         self.doc.session()
+    }
+
+    /// Whether the reader may change the document now: the session edits or suggests.
+    pub(crate) fn edits(&self) -> bool {
+        self.doc.session().view_state().editing_mode != EditingMode::Viewing
     }
 
     /// Takes the update `update` of another copy of the live room into the document

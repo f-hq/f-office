@@ -7,7 +7,10 @@
 use std::sync::Arc;
 
 use f_office_docs::Rect;
-use gpui::{Bounds, Corners, Hsla, Pixels, Point, RenderImage, Window, fill, point, px, rgb, size};
+use gpui::{
+    Bounds, Corners, Hsla, PathBuilder, Pixels, Point, RenderImage, Window, fill, point, px, rgb,
+    size,
+};
 
 use super::strips::{Strip, Strips};
 use crate::theme::Palette;
@@ -166,6 +169,54 @@ pub fn viewport_point(origin: Point<Pixels>, at: Point<Pixels>) -> (f64, f64) {
 /// window lie far inside the range of `f32`.
 fn css(length: f64) -> Pixels {
     px(length as f32)
+}
+
+/// Paints lines and areas over the pages of a viewport whose top left corner is `origin`, at
+/// places in its CSS pixels.
+pub(crate) struct Brush {
+    /// The window point of the viewport's top left corner.
+    pub(crate) origin: Point<Pixels>,
+}
+
+impl Brush {
+    /// The window point of the viewport place `(x, y)`.
+    pub(crate) fn at(&self, (x, y): (f64, f64)) -> Point<Pixels> {
+        point(self.origin.x + css(x), self.origin.y + css(y))
+    }
+
+    /// The line through `places` of the width and the color `pen`.
+    pub(crate) fn line(
+        &self,
+        window: &mut Window,
+        places: &[(f64, f64)],
+        (width, color): (f64, Hsla),
+    ) {
+        let mut builder = PathBuilder::stroke(css(width));
+        self.trace(&mut builder, places);
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, color);
+        }
+    }
+
+    /// The area inside `places`.
+    pub(crate) fn area(&self, window: &mut Window, places: &[(f64, f64)], color: Hsla) {
+        let mut builder = PathBuilder::fill();
+        self.trace(&mut builder, places);
+        builder.close();
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, color);
+        }
+    }
+
+    fn trace(&self, builder: &mut PathBuilder, places: &[(f64, f64)]) {
+        for (index, place) in places.iter().enumerate() {
+            if index == 0 {
+                builder.move_to(self.at(*place));
+            } else {
+                builder.line_to(self.at(*place));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

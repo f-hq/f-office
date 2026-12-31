@@ -4,13 +4,11 @@
 //! during a drag of a handle the dashed outline of the table's new box.
 
 use f_office_docs::Rect;
-use gpui::{
-    BorderStyle, Corners, Edges, Hsla, PathBuilder, Pixels, Point, Window, point, px, quad,
-};
+use gpui::{BorderStyle, Corners, Edges, Hsla, Pixels, Point, Window, px, quad};
 
 use super::Control;
 use crate::theme::{Palette, size};
-use crate::viewport::paint::window_bounds;
+use crate::viewport::paint::{Brush, window_bounds};
 
 /// The width of the lines of the handles and of their icons, in CSS pixels.
 const LINE: f64 = 1.0;
@@ -103,8 +101,8 @@ impl TableControlsDrawing {
                 BorderStyle::Solid,
             ));
             let (x, y) = middle(inserter.circle);
-            brush.line(window, &[(x - PLUS, y), (x + PLUS, y)], accent);
-            brush.line(window, &[(x, y - PLUS), (x, y + PLUS)], accent);
+            brush.line(window, &[(x - PLUS, y), (x + PLUS, y)], (LINE, accent));
+            brush.line(window, &[(x, y - PLUS), (x, y + PLUS)], (LINE, accent));
         }
     }
 }
@@ -117,53 +115,14 @@ fn middle(place: Rect) -> (f64, f64) {
     )
 }
 
-/// Paints paths in the viewport whose top left corner is `origin`.
-struct Brush {
-    origin: Point<Pixels>,
-}
-
+/// The marks of a table's controls.
 impl Brush {
-    fn at(&self, (x, y): (f64, f64)) -> Point<Pixels> {
-        point(self.origin.x + px(x as f32), self.origin.y + px(y as f32))
-    }
-
-    /// The line through `places`, [`LINE`] wide.
-    fn line(&self, window: &mut Window, places: &[(f64, f64)], color: Hsla) {
-        let mut builder = PathBuilder::stroke(px(LINE as f32));
-        for (index, place) in places.iter().enumerate() {
-            if index == 0 {
-                builder.move_to(self.at(*place));
-            } else {
-                builder.line_to(self.at(*place));
-            }
-        }
-        if let Ok(path) = builder.build() {
-            window.paint_path(path, color);
-        }
-    }
-
-    /// The area inside `places`.
-    fn area(&self, window: &mut Window, places: &[(f64, f64)], color: Hsla) {
-        let mut builder = PathBuilder::fill();
-        for (index, place) in places.iter().enumerate() {
-            if index == 0 {
-                builder.move_to(self.at(*place));
-            } else {
-                builder.line_to(self.at(*place));
-            }
-        }
-        builder.close();
-        if let Ok(path) = builder.build() {
-            window.paint_path(path, color);
-        }
-    }
-
     /// The four-headed arrow of the move handle around `(x, y)`: two crossed lines, each end
     /// with a head.
     fn four_arrows(&self, window: &mut Window, (x, y): (f64, f64), color: Hsla) {
         let (length, half) = HEAD;
-        self.line(window, &[(x - ARM, y), (x + ARM, y)], color);
-        self.line(window, &[(x, y - ARM), (x, y + ARM)], color);
+        self.line(window, &[(x - ARM, y), (x + ARM, y)], (LINE, color));
+        self.line(window, &[(x, y - ARM), (x, y + ARM)], (LINE, color));
         for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
             let tip = (x + dx * (ARM + 0.5), y + dy * (ARM + 0.5));
             let base = (tip.0 - dx * length, tip.1 - dy * length);
@@ -195,7 +154,7 @@ impl Brush {
                     (line.left + side, line.top + line.height),
                 ]
             };
-            self.line(window, &ends, color);
+            self.line(window, &ends, (LINE, color));
         }
     }
 }

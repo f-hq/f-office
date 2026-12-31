@@ -18,8 +18,8 @@ use f_office_units::{Edges, Length};
 use gpui::{Context, CursorStyle, Modifiers, Pixels, Point, RenderImage, Window};
 
 use crate::contract::{
-    Affinity, EditPosition, EditRefusal, EditingMode, EditorCommand, NodeKey, ObjectAction,
-    ObjectChange, ObjectKind, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject, Selection,
+    Affinity, EditPosition, EditRefusal, EditorCommand, NodeKey, ObjectAction, ObjectChange,
+    ObjectKind, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject, Selection,
 };
 use crate::view::EditorView;
 use crate::viewport::paint::viewport_point;
@@ -264,11 +264,6 @@ impl EditorView {
     fn frame_in_viewport(&self, page: usize, frame: Frame) -> Option<Frame> {
         let upright = self.viewport.page_rect_in_viewport(page, frame.upright())?;
         Some(Frame::of(upright, frame.turn))
-    }
-
-    /// Whether the reader may change the document now.
-    fn edits(&self) -> bool {
-        self.doc.session().view_state().editing_mode != EditingMode::Viewing
     }
 
     /// Selects `object` of page `page`: the session selects the character of one in line, and

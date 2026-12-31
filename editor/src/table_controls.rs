@@ -22,8 +22,7 @@ use f_office_docs::{HandleBox, Rect, TableHandles, TableInserter, TableLineKind,
 use gpui::{Bounds, Context, CursorStyle, Pixels, Point, Window};
 
 use crate::contract::{
-    EditingMode, EditorCommand, MarkupDisplay, NodeKey, Selection, SourceDocument, TableEdit,
-    TablePart,
+    EditorCommand, MarkupDisplay, NodeKey, Selection, SourceDocument, TableEdit, TablePart,
 };
 use crate::objects::DRAG_START;
 use crate::overlays::MarkKind;
@@ -265,18 +264,13 @@ impl HandleDrag {
 }
 
 impl EditorView {
-    /// Whether the session edits now, as the handles and the inserters need.
-    fn edits_tables(&self) -> bool {
-        self.doc.session().view_state().editing_mode != EditingMode::Viewing
-    }
-
     /// The table of the body under the viewport point `at` or beside it, with its handles, and
     /// the control there: a selection in every mode, a handle or an inserter only while the
     /// session edits.
     fn table_at(&self, at: (f64, f64)) -> Option<(TableHandles, Option<Control>)> {
         let point = self.viewport.page_point_at(at)?;
         let scale = self.viewport.pixels_per_point()?;
-        let edits = self.edits_tables();
+        let edits = self.edits();
         let on_page = (point.x, point.y);
         let handles = self
             .viewport
@@ -543,7 +537,7 @@ impl EditorView {
     /// pixels: its handles, the inserter under the pointer, and during a drag the outline of
     /// the table's new box. None while the session does not edit and away from the tables.
     pub(crate) fn table_controls_drawing(&self, at: (f64, f64)) -> Option<TableControlsDrawing> {
-        if !self.edits_tables() {
+        if !self.edits() {
             return None;
         }
         let (handles, control, outline) = match &self.table_controls.press {

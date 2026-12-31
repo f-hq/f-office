@@ -10,14 +10,14 @@ use f_office_docs::Rect;
 use f_office_fonts::FontDb;
 use f_office_paint::Page;
 use gpui::{
-    Bounds, ContentMask, Corners, Hsla, PathBuilder, Pixels, Point, RenderImage, Window, black,
-    fill, point, px, rgb, white,
+    Bounds, ContentMask, Corners, Hsla, Pixels, Point, RenderImage, Window, black, fill, px, rgb,
+    white,
 };
 
 use super::TURN_STEM;
 use super::geometry::{Frame, Handle, Place};
 use crate::viewport::image_of_page;
-use crate::viewport::paint::{PageImage, PagePaint, paint_page_image, window_bounds};
+use crate::viewport::paint::{Brush, PageImage, PagePaint, paint_page_image, window_bounds};
 
 /// The gray of the frame, of the ring of a handle and of the turn handle.
 const FRAME_GRAY: u32 = 0x0066_6666;
@@ -330,45 +330,8 @@ fn crop_handle(frame: &Frame, handle: Handle) -> Vec<Rect> {
     }
 }
 
-/// Paints lines and areas of the viewport whose top left corner is `origin`.
-struct Brush {
-    origin: Point<Pixels>,
-}
-
+/// The marks of a selected picture or shape.
 impl Brush {
-    fn at(&self, (x, y): Place) -> Point<Pixels> {
-        point(self.origin.x + px(x as f32), self.origin.y + px(y as f32))
-    }
-
-    /// The line through `places` of the width and the color `pen`.
-    fn line(&self, window: &mut Window, places: &[Place], (width, color): (f64, Hsla)) {
-        let mut builder = PathBuilder::stroke(px(width as f32));
-        self.trace(&mut builder, places);
-        if let Ok(path) = builder.build() {
-            window.paint_path(path, color);
-        }
-    }
-
-    /// The area inside `places`.
-    fn area(&self, window: &mut Window, places: &[Place], color: Hsla) {
-        let mut builder = PathBuilder::fill();
-        self.trace(&mut builder, places);
-        builder.close();
-        if let Ok(path) = builder.build() {
-            window.paint_path(path, color);
-        }
-    }
-
-    fn trace(&self, builder: &mut PathBuilder, places: &[Place]) {
-        for (index, place) in places.iter().enumerate() {
-            if index == 0 {
-                builder.move_to(self.at(*place));
-            } else {
-                builder.line_to(self.at(*place));
-            }
-        }
-    }
-
     /// The outline of `frame`, one pixel wide.
     fn outline(&self, window: &mut Window, frame: &Frame, color: Hsla) {
         if frame.turn == 0.0 {
