@@ -23,7 +23,9 @@ use loro::{Container, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use crate::CollabError;
 use crate::content::{Marks, element_value};
 use crate::stamp::Pen;
-use crate::store::{Story, map_at, shown_values, string_values, write_values};
+use crate::store::{
+    STORY_PARAGRAPHS, STORY_TEXT, Story, map_at, shown_values, string_values, write_values,
+};
 
 /// The key of the properties of a table, a row or a cell.
 const PROPERTIES: &str = "p";
@@ -598,6 +600,34 @@ fn row_of(
 pub(crate) fn cell_story(tables: &LoroMap, id: &str, key: &CellKey) -> Option<Story> {
     let cells = map_at(&map_at(tables, id)?, CELLS)?;
     Story::in_map(&map_at(&cells, &key.key())?)
+}
+
+/// Whether a change from `before` to `after`, the maps of the tables of a shared document, gives
+/// the cell `key` of the table `id` its first entry where the grid of `before` has a free slot:
+/// an empty cell that every copy shows and whose entry no copy wrote yet, as when one copy adds
+/// a row while another adds a column. The new entry holds the cell's story and no properties or
+/// merge of its own, so that it is the same empty cell with what was written in it.
+pub(crate) fn fills_free_slot(before: &LoroMap, after: &LoroMap, (id, key): (&str, &str)) -> bool {
+    let Some(cell) = CellKey::parse(key) else {
+        return false;
+    };
+    let entry = |tables: &LoroMap| map_at(&map_at(&map_at(tables, id)?, CELLS)?, key);
+    let free = entry(before).is_none()
+        && shared_table(before, id).is_some_and(|shared| {
+            shared
+                .rows
+                .iter()
+                .filter(|row| row.id == cell.row)
+                .flat_map(|row| &row.slots)
+                .any(|slot| slot.key == cell && slot.span == 1 && slot.merge == VerticalMerge::None)
+        });
+    free && entry(after).is_some_and(|found| {
+        let story = [STORY_TEXT, STORY_PARAGRAPHS, PROPERTIES];
+        keys(Some(&found))
+            .iter()
+            .all(|name| story.contains(&name.as_str()))
+            && marks_at(Some(&found), PROPERTIES).is_empty()
+    })
 }
 
 /// The story of that cell, made when it has none.

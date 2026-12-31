@@ -6,7 +6,7 @@
 use f_office::Alignment;
 use f_office::transaction::{ParagraphProperty, TableFit, TrackedChangeKind};
 use f_office_docs::editor::EditRefusal;
-use loro::{ContainerTrait as _, LoroDoc, LoroValue};
+use loro::{ContainerTrait as _, LoroDoc, LoroMap, LoroValue};
 use proptest::prelude::*;
 
 use super::random::{Seeded, is_no_suggestion, random_edit, review_edit};
@@ -18,7 +18,8 @@ use crate::doc::{BASE_ACTOR, DRAWINGS_ACTOR, STORIES_ACTOR};
 use crate::stamp::{
     INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, each_revision, revision_of, revision_value,
 };
-use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, TABLES, configure};
+use crate::store::{BODY, BODY_PARAGRAPHS, COMMENTS, META, Story, TABLES, configure, map_at};
+use crate::table::{CELLS, CellKey, shared_table};
 
 /// A room of the editor Ada (0) and the commenter Bo (1), with the room's own copy.
 pub(super) struct Shared {
@@ -1581,6 +1582,123 @@ fn a_change_of_a_table_by_its_controls_does_not_pass() {
         let client = shared.room.client(1);
         let done = SourceHost::apply(client, &[change], None, HistoryMode::New);
         assert_eq!(done.unwrap_err(), refusal());
+    }
+    shared.room.check();
+}
+
+/// A room in which every copy shows an empty cell whose entry no copy wrote yet, a free slot:
+/// Ada adds a row while another editor adds a column, so that the new row has no cell of the
+/// new column.
+fn with_free_slot() -> Shared {
+    let mut shared = Shared::new(&["one"]);
+    let mut other = join(&shared.server.export_snapshot().unwrap(), 9);
+    let cell = first_cell(&other).1;
+    let column = Edit::InsertColumns {
+        cell,
+        right: true,
+        count: 1,
+    };
+    edit(&mut other, column);
+    let column = other.take_update().unwrap().unwrap();
+    let cell = first_cell(&shared.room.clients[0]).1;
+    let row = Edit::InsertRows {
+        cell,
+        below: true,
+        count: 1,
+    };
+    edit(shared.room.client(0), row);
+    shared.send(0);
+    shared.server.apply_update(&column).unwrap();
+    for copy in 0..2 {
+        shared.room.deliver(copy, std::slice::from_ref(&column));
+    }
+    shared.room.check();
+    shared
+}
+
+/// The ID of the table of the shared document `doc` and the key of its free slot.
+fn free_slot(doc: &LoroDoc) -> (String, String) {
+    let tables = doc.get_map(TABLES);
+    let mut ids = Vec::new();
+    tables.for_each(|id, _| ids.push(id.to_owned()));
+    let [id] = ids.as_slice() else {
+        panic!("one table: {ids:?}");
+    };
+    let cells = map_at(&map_at(&tables, id).unwrap(), CELLS).unwrap();
+    let shared = shared_table(&tables, id).unwrap();
+    let free: Vec<String> = shared
+        .rows
+        .iter()
+        .flat_map(|row| &row.slots)
+        .map(|slot| slot.key.key())
+        .filter(|key| map_at(&cells, key).is_none())
+        .collect();
+    let [key] = free.as_slice() else {
+        panic!("one free slot: {free:?}");
+    };
+    (id.clone(), key.clone())
+}
+
+#[test]
+fn a_commenter_suggests_text_in_a_cell_whose_entry_no_copy_wrote_yet() {
+    let mut shared = with_free_slot();
+    let (table, key) = free_slot(shared.server.loro());
+    let source = shared.room.clients[1].source();
+    let rows = source.table_elements(tables(source)[0]).unwrap().rows;
+    let shown: Vec<usize> = rows.iter().map(|row| row.cells.len()).collect();
+    assert_eq!(shown, [3, 3], "every copy shows the free slot as a cell");
+    let paragraph = cell_paragraphs(source, rows[1].cells[1].cell)[0];
+    let at = typing(source, paragraph, 0);
+    shared.passes(Edit::ReplaceText {
+        range: EditRange::caret(at),
+        text: "new".to_owned(),
+    });
+    let tables_map = shared.server.loro().get_map(TABLES);
+    let cells = map_at(&map_at(&tables_map, &table).unwrap(), CELLS).unwrap();
+    assert!(
+        map_at(&cells, &key).is_some(),
+        "the suggestion is the slot's"
+    );
+    shared.room.check();
+    assert!(dump(shared.room.clients[0].source()).contains("\"new\""));
+}
+
+#[test]
+fn a_free_slot_takes_no_other_entry_from_a_commenter() {
+    let mut shared = with_free_slot();
+    let (table, key) = free_slot(shared.server.loro());
+    let column = CellKey::parse(&key).unwrap().column;
+    let stray = CellKey {
+        row: "no-such-row".to_owned(),
+        column,
+    }
+    .key();
+    let shading = "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FF0000\"/>";
+    // The slot with properties or a merge of its own, the slot with text that no one tracked,
+    // and a cell of a row that the table lacks.
+    let forged: [(&str, Option<&str>, &str); 4] = [
+        (&key, Some("p"), "\u{2029}"),
+        (&key, Some("merge"), "\u{2029}"),
+        (&key, None, "evil\u{2029}"),
+        (&stray, None, "\u{2029}"),
+    ];
+    for (cell, extra, text) in forged {
+        let verdict = shared.forged(|doc| {
+            let tables = doc.get_map(TABLES);
+            let cells = map_at(&map_at(&tables, &table).unwrap(), CELLS).unwrap();
+            let entry = cells.insert_container(cell, LoroMap::new()).unwrap();
+            let story = Story::ensure_in(&entry).unwrap();
+            story.text.insert(0, text).unwrap();
+            match extra {
+                Some("p") => {
+                    let properties = entry.insert_container("p", LoroMap::new()).unwrap();
+                    properties.insert("w:shd", shading).unwrap();
+                }
+                Some(name) => entry.insert(name, "x").unwrap(),
+                None => {}
+            }
+        });
+        assert_eq!(verdict, Some(false), "{cell:?} {extra:?} {text:?}");
     }
     shared.room.check();
 }

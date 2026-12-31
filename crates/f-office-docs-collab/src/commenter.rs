@@ -41,7 +41,7 @@ use crate::store::{
     map_at, paragraph_ids, stories, string_of,
 };
 use crate::stories::{named_story, object_parts};
-use crate::table::CELLS;
+use crate::table::{CELLS, fills_free_slot};
 
 /// The elements that a character of a suggestion may stand for: a tab and a line break.
 const PLAIN_OBJECTS: [(char, &str); 2] = [('\t', "<w:tab/>"), ('\n', "<w:br/>")];
@@ -230,6 +230,9 @@ struct Seen {
     meta: bool,
     /// Whether it changed something else, such as a table.
     other: bool,
+    /// The cells, by the ID of their table and their key, whose own entries it made or changed,
+    /// which only a free slot's first entry may be.
+    cells: BTreeSet<(String, String)>,
     /// The texts and the maps that it changed.
     containers: HashSet<ContainerID>,
 }
@@ -241,6 +244,23 @@ impl Seen {
             [BODY] => (Place::Body, &[STORY_TEXT][..]),
             [BODY_PARAGRAPHS, rest @ ..] if rest.len() < 2 => {
                 return self.take_paragraphs(Place::Body, rest, diff);
+            }
+            [TABLES, table, CELLS] => {
+                if let Diff::Map(map) = diff {
+                    let table = (*table).to_owned();
+                    self.cells.extend(
+                        map.updated
+                            .keys()
+                            .map(|cell| (table.clone(), cell.to_string())),
+                    );
+                    return;
+                }
+                self.other = true;
+                return;
+            }
+            [TABLES, table, CELLS, cell] => {
+                self.cells.insert(((*table).to_owned(), (*cell).to_owned()));
+                return;
             }
             [TABLES, table, CELLS, cell, rest @ ..] => {
                 (Place::Cell((*table).to_owned(), (*cell).to_owned()), rest)
@@ -407,6 +427,19 @@ fn properties(story: Option<&Story>, id: &str) -> Option<Marks> {
     }
 }
 
+/// The place in the story `story` and the paragraph ID of the paragraph mark that ends it, if one
+/// with an ID ends it.
+fn ending_mark(story: &Story) -> Result<Option<(usize, String)>, CollabError> {
+    let Some(last) = story.len().checked_sub(1) else {
+        return Ok(None);
+    };
+    let found = chars_of(&story.text, last..story.len())?;
+    Ok(found.into_iter().next().and_then(|(ch, marks)| {
+        let id = string_of(marks.get(PARAGRAPH_ID)).filter(|id| !id.is_empty());
+        id.filter(|_| ch == PARAGRAPH_MARK).map(|id| (last, id))
+    }))
+}
+
 /// The reader of one update of the commenter `actor`: the room's document before it and after
 /// it.
 struct Check<'a> {
@@ -517,7 +550,16 @@ impl Check<'_> {
             // A commenter writes in the stories that the document has, and makes none.
             return Ok(false);
         }
+        // The one story of a cell that an update may make is a free slot's first entry
+        // ([`fills_free_slot`]), which holds the slot's empty paragraph: the mark that ends
+        // the story, which no one inserted.
+        let slot = if before.is_none() {
+            ending_mark(&after)?
+        } else {
+            None
+        };
         let mut paragraphs = touched.paragraphs.clone();
+        paragraphs.extend(slot.iter().map(|(_, id)| id.clone()));
         let (mut old, mut new) = (0, 0);
         let mut unwritten = BTreeSet::new();
         for item in &touched.text {
@@ -532,8 +574,12 @@ impl Check<'_> {
                 TextDelta::Insert { insert, .. } => {
                     let from = new;
                     new += insert.chars().count();
-                    unwritten.extend(self.unwritten(&after, from..new)?);
-                    self.inserts(&after, from..new, &mut paragraphs)?
+                    let end = slot
+                        .as_ref()
+                        .filter(|(at, _)| (from..new).contains(at))
+                        .map_or(new, |(at, _)| *at);
+                    unwritten.extend(self.unwritten(&after, from..end)?);
+                    self.inserts(&after, from..end, &mut paragraphs)?
                 }
                 TextDelta::Delete { delete } => {
                     let from = old;
@@ -560,9 +606,10 @@ impl Check<'_> {
         if paragraphs.is_empty() {
             return Ok(true);
         }
-        let held = before
+        let mut held = before
             .as_ref()
             .map_or_default(|story| paragraph_ids(&story.text));
+        held.extend(slot.map(|(_, id)| id));
         let left = paragraph_ids(&after.text);
         Ok(paragraphs.iter().all(|id| {
             self.paragraph(
@@ -1199,8 +1246,12 @@ pub(crate) fn is_commenter_update(
         imported,
         looks: Looks::default(),
     };
+    let tables = (before.get_map(TABLES), copy.get_map(TABLES));
+    let fills =
+        |(table, cell): &(String, String)| fills_free_slot(&tables.0, &tables.1, (table, cell));
     if seen.other
         || (seen.meta && !is_raise(before, copy))
+        || !seen.cells.iter().all(fills)
         || !writes_own_marks(&check, &from, &seen)?
     {
         return Ok(Some(false));
