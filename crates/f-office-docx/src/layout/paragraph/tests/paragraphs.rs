@@ -2546,8 +2546,8 @@ fn the_fill_of_a_paragraph_in_a_cell_lies_above_a_drawing_behind_the_text_that_i
 
 #[test]
 fn a_level_that_reads_as_none_by_its_octet_shows_no_number_at_the_margin() {
-    // The list defines level 0 only, with a left indent of 720 twips. Read as written, 9 falls
-    // to level 0; read by its octet, 9 has no number and no indent, and 265 reads as 9 does.
+    // The list defines level 0 only, with a left indent of 720 twips, and is no list of one level. So 9
+    // has no number and no indent, read as written or by its octet, and 265 reads as 9 does by it.
     let x = |value: &str, reading| {
         let body = format!(
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{value}"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>X</w:t></w:r></w:p>"#
@@ -2556,7 +2556,7 @@ fn a_level_that_reads_as_none_by_its_octet_shows_no_number_at_the_margin() {
         (find_all(&list, '1').len(), find(&list, 'X').1)
     };
     let twips = |n: i64| (1440 + n) * Length::UNITS_PER_TWIP;
-    assert_eq!(x("9", ListLevelReading::AsWritten), (1, twips(720)));
+    assert_eq!(x("9", ListLevelReading::AsWritten), (0, twips(0)));
     for value in ["9", "265", "-245"] {
         assert_eq!(
             x(value, ListLevelReading::ByOctet),
