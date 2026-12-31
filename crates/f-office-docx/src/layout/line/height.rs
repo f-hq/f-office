@@ -2601,17 +2601,10 @@ impl Layout<'_> {
             LineSpacing::Auto(n) if n >= LINE && excess <= Length::ZERO => drop,
             _ => Length::ZERO,
         };
-        // A line of at-least spacing in the steps of a grid ends its text as a single line does.
-        let foot_rule = match rule {
-            LineSpacing::AtLeast(_) if grid_centered && excess <= Length::ZERO => {
-                LineSpacing::Auto(LINE)
-            }
-            _ => rule,
-        };
         let text_bottom = reaching_below(
             text_end(
                 (ascent, descent, self.low_multiple_box(rule, height)),
-                foot_rule,
+                foot_rule(rule, grid_centered && excess <= Length::ZERO),
                 excess,
                 baseline,
                 self.object_alone_no_descent(line, rule),
@@ -3089,6 +3082,15 @@ impl Layout<'_> {
     fn object_alone_no_descent(&self, line: &Line, rule: LineSpacing) -> bool {
         let underlined = self.tallest_object_underlined(line, rule);
         !Self::keeps_text_below_object(line) && !underlined
+    }
+}
+
+/// The spacing that says where the text of a line of the spacing `rule` ends: single spacing for
+/// at-least spacing where the line's text lies in the middle of the steps of a grid (`in_steps`).
+fn foot_rule(rule: LineSpacing, in_steps: bool) -> LineSpacing {
+    match rule {
+        LineSpacing::AtLeast(_) if in_steps => LineSpacing::Auto(LINE),
+        _ => rule,
     }
 }
 
