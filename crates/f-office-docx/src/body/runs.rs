@@ -1333,8 +1333,8 @@ pub(crate) fn mark_change(props: &mut RunProps, mark: ChangeMark) {
     }
 }
 
-/// Reads a run. A symbol (`w:sym`) becomes a run of its own with the symbol's font, between
-/// the parts of the run before and after it.
+/// Reads a run. A symbol (`w:sym` or `w16se:symEx`) becomes a run of its own with the
+/// symbol's font, between the parts of the run before and after it.
 fn read_run(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
     reader.with_xml_space(node, |reader| read_run_inner(reader, node))
 }
@@ -1370,7 +1370,7 @@ fn read_run_inner(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
     }
     run.buffer_only.characters = buffered(doc, node).unwrap_or(0);
     for child in doc.child_elements(node) {
-        read_run_content(reader, child, &mut runs, &mut run);
+        read_run_child(reader, child, &mut runs, &mut run);
     }
     if !run.content.is_empty() || runs.is_empty() {
         runs.push(run);
@@ -1378,16 +1378,9 @@ fn read_run_inner(reader: &mut PartReader, node: NodeId) -> Vec<Run> {
     runs
 }
 
-/// Reads the run child `child` into `run`, or, for a symbol character (`w:sym`), into a run of
-/// its own after the runs of `run`'s content so far, which go to `runs`.
-fn read_run_content(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, run: &mut Run) {
-    if !reader.doc.is(child, W, "sym") {
-        read_run_child(reader, child, runs, run);
-        return;
-    }
-    let Some(mut symbol) = read_symbol(reader, child, run) else {
-        return;
-    };
+/// Flushes `run`'s content so far to `runs` and pushes a standalone symbol run (`w:sym` or
+/// `w16se:symEx`), keeping `run` ready for any content that follows it with the same properties.
+fn push_symbol_run(runs: &mut Vec<Run>, run: &mut Run, mut symbol: Run) {
     let rest = run.part(run.props.clone(), Vec::new());
     let before = std::mem::replace(run, rest);
     if before.content.is_empty() {
@@ -1412,12 +1405,23 @@ pub(crate) fn read_symbol_char(
     Some((ch, font))
 }
 
-/// A run of one symbol character (`w:sym`): the character `w:char`, in hexadecimal, in the
-/// font `w:font`, with the other properties of the run that holds it. Naming `w:font` overrides
-/// any East Asian font hint (`w:hint="eastAsia"`) on the run or its style so the symbol keeps
-/// its named font and non-East-Asian side.
-fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> {
-    let (ch, font) = read_symbol_char(reader, node)?;
+/// Reads the character and optional font family of a `w16se:symEx` element
+/// (`[MS-DOCX] 2.5.4.1 CT_SymEx`). Unlike `w:sym`, `w16se:char` is `ST_LongHexNumber`, so it
+/// holds full Unicode scalar values including supplementary-plane emoji and symbols.
+fn read_symbol_ext_char(reader: &mut PartReader, node: NodeId) -> Option<(char, Option<String>)> {
+    let doc = reader.doc;
+    let ch = reader
+        .hex_in(node, (Some(W16SE), "char"), numbers::LONG_HEX)
+        .and_then(char::from_u32)?;
+    let font = doc.attribute(node, Some(W16SE), "font").map(str::to_owned);
+    Some((ch, font))
+}
+
+/// Builds a run of one symbol character (`w:sym` or `w16se:symEx`) in its named font, with the
+/// other properties of the run that holds it. Naming a font overrides any East Asian font hint
+/// (`w:hint="eastAsia"`) on the run or its style so the symbol keeps its named font and
+/// non-East-Asian side.
+fn build_symbol_run(run: &Run, ch: char, font: Option<String>) -> Run {
     let mut props = run.props.clone();
     let own_symbol_fonts = match (&run.props.font_ascii, &run.props.font_hansi) {
         (Some(FontRef::Name(ascii)), Some(FontRef::Name(hansi))) => {
@@ -1442,7 +1446,17 @@ fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> 
             props.font_cs = Some(Box::new(font));
         }
     }
-    Some(run.part(props, vec![Content::Text(ch.to_string())]))
+    run.part(props, vec![Content::Text(ch.to_string())])
+}
+
+fn read_symbol(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> {
+    let (ch, font) = read_symbol_char(reader, node)?;
+    Some(build_symbol_run(run, ch, font))
+}
+
+fn read_symbol_ext(reader: &mut PartReader, node: NodeId, run: &Run) -> Option<Run> {
+    let (ch, font) = read_symbol_ext_char(reader, node)?;
+    Some(build_symbol_run(run, ch, font))
 }
 
 /// Merges a `w:rPr` element onto `run` in document order, flushing any earlier content of the
@@ -1468,7 +1482,31 @@ fn read_run_props(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, r
     }
 }
 
+/// If `child` is a symbol element (`w:sym` or `w16se:symEx`), pushes it as a standalone run
+/// and returns `true`.
+fn read_run_symbol_child(
+    reader: &mut PartReader,
+    child: NodeId,
+    runs: &mut Vec<Run>,
+    run: &mut Run,
+) -> bool {
+    let symbol = if reader.doc.is(child, W, "sym") {
+        read_symbol(reader, child, run)
+    } else if reader.doc.is(child, W16SE, "symEx") {
+        read_symbol_ext(reader, child, run)
+    } else {
+        return false;
+    };
+    if let Some(symbol) = symbol {
+        push_symbol_run(runs, run, symbol);
+    }
+    true
+}
+
 fn read_run_child(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, run: &mut Run) {
+    if read_run_symbol_child(reader, child, runs, run) {
+        return;
+    }
     let doc = reader.doc;
     {
         let Some(element) = doc.element(child) else {
@@ -1509,11 +1547,6 @@ fn read_run_child(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, r
             // Ink is left out with a warning.
             "contentPart" if doc.is(child, W14, "contentPart") => {
                 reader.drawing_skipped(Drawing::Shape, Reason::Unsupported);
-            }
-            // A character of the symbol extension, in a choice of alternate content that
-            // F-Office takes, is left out with a warning.
-            "symEx" if doc.is(child, W16SE, "symEx") => {
-                reader.feature_not_supported(Feature::SymbolExtension);
             }
             "drawing" => {
                 run.content.extend(read_inline(reader, child));
@@ -1941,7 +1974,7 @@ fn read_text(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, run: &
                     TextChild::Text => piece.raw.push_str(&doc.text_content(node)),
                     TextChild::RunContent => {
                         piece.push(run, false);
-                        read_run_content(reader, node, runs, run);
+                        read_run_child(reader, node, runs, run);
                     }
                     TextChild::Paragraph => {
                         piece.push(run, false);

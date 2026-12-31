@@ -653,7 +653,7 @@ fn deleted_characters(doc: &Document, node: NodeId) -> usize {
 
 /// The children of a run that the body reader reads as one mark of content each, such as a
 /// tab, a break, a field's mark, a note's reference or own mark, a separator or a drawing.
-const RUN_MARKS: [&str; 18] = [
+const RUN_MARKS: [&str; 19] = [
     "tab",
     "ptab",
     "cr",
@@ -661,6 +661,7 @@ const RUN_MARKS: [&str; 18] = [
     "noBreakHyphen",
     "softHyphen",
     "sym",
+    "symEx",
     "fldChar",
     "footnoteReference",
     "footnoteRef",

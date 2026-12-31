@@ -9,7 +9,7 @@
 use f_office_xml::{NodeKey, XmlPart};
 
 use crate::body::{ElementText, alternate_branch, read_text_element};
-use crate::ns::{M, MC, W, WP, XML};
+use crate::ns::{M, MC, W, W16SE, WP, XML};
 use crate::revisions::MarkupMode;
 use crate::source_tree::{SourceTree, text_nodes};
 use crate::text::OBJECT_REPLACEMENT;
@@ -329,6 +329,10 @@ impl<N: Copy + Eq + std::fmt::Debug> Walk<N> {
             self.stop(element, 0, node);
             return true;
         }
+        if tree.is(node, W16SE, "symEx") {
+            self.stop("symEx", 0, node);
+            return true;
+        }
         if changes != Changes::Accepted && tree.is(node, W, "delInstrText") {
             self.stop("instrText", 0, node);
             return true;
@@ -435,7 +439,7 @@ fn ins_context<T: SourceTree>(tree: &T, node: T::Node) -> InsContext<T::Node> {
 
 /// The qualified name of a WordprocessingML element of the lists above, for a message.
 pub(crate) fn element_name(local: &str) -> &'static str {
-    const NAMES: [&str; 23] = [
+    const NAMES: [&str; 24] = [
         "w:tab",
         "w:ptab",
         "w:br",
@@ -443,6 +447,7 @@ pub(crate) fn element_name(local: &str) -> &'static str {
         "w:instrText",
         "w:fldChar",
         "w:sym",
+        "w16se:symEx",
         "w:footnoteReference",
         "w:endnoteReference",
         "w:footnoteRef",
@@ -463,7 +468,7 @@ pub(crate) fn element_name(local: &str) -> &'static str {
     let local = local.trim_start_matches("w:");
     NAMES
         .iter()
-        .find(|name| name.get(2..) == Some(local))
+        .find(|name| name.split_once(':').map(|(_, tail)| tail) == Some(local))
         .copied()
         .unwrap_or("w:drawing")
 }

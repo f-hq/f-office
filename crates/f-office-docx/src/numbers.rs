@@ -10,6 +10,7 @@ use std::ops::RangeInclusive;
 use f_office_units::scale::FIFTIETHS_PER_PERCENT;
 use f_office_xml::NodeId;
 
+use crate::ns::W;
 use crate::params::{HEX_RADIX, MAX_CHARACTER_SCALE};
 use crate::reader::PartReader;
 
@@ -56,7 +57,18 @@ impl PartReader<'_> {
         name: &str,
         range: RangeInclusive<i64>,
     ) -> Option<T> {
-        self.or_missing(node, name, |value| within(hex(value)?, &range))
+        self.hex_in(node, (Some(W), name), range)
+    }
+
+    /// The hex number of the attribute `name` of `node` in `namespace`, as [`hex`] reads it,
+    /// when it lies in `range` and fits in `T`.
+    pub(crate) fn hex_in<T: TryFrom<i64>>(
+        &mut self,
+        node: NodeId,
+        (namespace, name): (Option<&str>, &str),
+        range: RangeInclusive<i64>,
+    ) -> Option<T> {
+        self.or_missing_in(node, (namespace, name), |value| within(hex(value)?, &range))
     }
 
     /// The text scale of the attribute `name` of `node` (`w:w` of a run), in percent, as

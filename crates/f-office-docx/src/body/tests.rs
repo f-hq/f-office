@@ -2830,12 +2830,11 @@ fn takes_the_first_choice_whose_namespaces_f_office_takes_else_the_fallback() {
     }
 }
 
-#[test]
-fn takes_the_choice_of_the_symbol_extension_and_warns_of_its_character() {
+fn read_symex_paragraph(body_inner: &str) -> (Vec<super::Run>, usize) {
     use crate::ns::{MC, W16SE};
     let doc = Document::parse(
         format!(
-            r#"<w:body xmlns:w="{W}" xmlns:mc="{MC}" xmlns:w16se="{W16SE}"><w:p><w:r><w:t>a</w:t><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="F" w16se:char="263A"/></mc:Choice><mc:Fallback><w:t>x</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body>"#
+            r#"<w:body xmlns:w="{W}" xmlns:mc="{MC}" xmlns:w16se="{W16SE}">{body_inner}</w:body>"#
         )
         .as_bytes(),
         &Limits::default(),
@@ -2855,15 +2854,65 @@ fn takes_the_choice_of_the_symbol_extension_and_warns_of_its_character() {
     let Block::Paragraph(paragraph) = &body.blocks[0] else {
         panic!("not a paragraph");
     };
-    let content: Vec<_> = paragraph.runs.iter().flat_map(|r| &r.content).collect();
-    assert_eq!(content, [&Content::Text("a".into())], "no fallback text");
     let mut warnings = crate::Warnings::default();
     reader.finish(&mut warnings);
-    let kinds: Vec<_> = warnings
+    (paragraph.runs.clone(), warnings.iter().count())
+}
+
+#[test]
+fn takes_the_choice_of_the_symbol_extension_and_reads_its_character() {
+    let (runs, warnings) = read_symex_paragraph(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Yu Mincho" w:hint="eastAsia"/></w:rPr><w:t>a</w:t><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="F" w16se:char="263A"/></mc:Choice><mc:Fallback><w:t>x</w:t></mc:Fallback></mc:AlternateContent><w:t>b</w:t></w:r></w:p>"#,
+    );
+    let texts: Vec<_> = runs.iter().map(|r| r.content.as_slice()).collect();
+    assert_eq!(
+        texts,
+        [
+            &[Content::Text("a".into())][..],
+            &[Content::Text("\u{263A}".into())],
+            &[Content::Text("b".into())],
+        ]
+    );
+    let hints: Vec<_> = runs.iter().map(|r| r.props.east_asian_hint).collect();
+    assert_eq!(hints, [Some(true), Some(false), Some(true)]);
+    assert_eq!(
+        runs[1].props.font_ascii,
+        Some(crate::props::FontRef::Name("F".into()))
+    );
+    assert_eq!(
+        runs[1].props.font_east_asia.as_deref(),
+        Some(&crate::props::FontRef::Name("F".into()))
+    );
+    assert_eq!(
+        runs[1].props.from_symbol,
+        Some(crate::props::SymbolOrigin::Element)
+    );
+    assert_eq!(warnings, 0);
+}
+
+#[test]
+fn reads_supplementary_and_bare_symbol_extension_characters() {
+    let (runs, warnings) = read_symex_paragraph(
+        r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="0001F600"/></mc:Choice><mc:Fallback/></mc:AlternateContent><w16se:symEx w16se:font="Segoe UI Symbol" w16se:char="2665"/></w:r></w:p>"#,
+    );
+    let summary: Vec<_> = runs
         .iter()
-        .map(|(warning, count)| (warning.kind().to_string(), count))
+        .map(|r| (r.content.as_slice(), r.props.font_ascii.as_ref()))
         .collect();
-    assert_eq!(kinds, [("symbol-extension-not-supported".to_string(), 1)]);
+    assert_eq!(
+        summary,
+        [
+            (
+                &[Content::Text("\u{1F600}".into())][..],
+                Some(&crate::props::FontRef::Name("Segoe UI Emoji".into())),
+            ),
+            (
+                &[Content::Text("\u{2665}".into())][..],
+                Some(&crate::props::FontRef::Name("Segoe UI Symbol".into())),
+            ),
+        ]
+    );
+    assert_eq!(warnings, 0);
 }
 
 #[test]
@@ -2903,15 +2952,8 @@ fn passes_over_every_choice_before_the_first_taken_one_wherever_the_fallback_sta
 }
 
 #[test]
-fn takes_the_choices_of_namespaces_that_f_office_does_not_read() {
-    // The symbol extension's entry goes when F-Office draws the symbol extension.
-    use super::TakenBecause::{FallbackRejected, Read};
-    let not_read: Vec<_> = super::TAKEN_CHOICES
-        .iter()
-        .filter(|(_, because)| *because != Read)
-        .copied()
-        .collect();
-    assert_eq!(not_read, vec![(crate::ns::W16SE, FallbackRejected)]);
+fn taken_choices_includes_symbol_extension() {
+    assert!(super::TAKEN_CHOICES.contains(&crate::ns::W16SE));
 }
 
 #[test]
