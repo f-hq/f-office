@@ -1181,11 +1181,12 @@ impl PictureColorEffect {
     }
 }
 
-/// Reads the supported color effects of a picture's image (`a:blip`) in written element order
-/// (`a:grayscl`, `a:lum`, `a:biLevel`, `a:duotone`, `a:clrChange`), and warns once in `warnings`
-/// of [`Feature::PictureEffect`] when `blip` holds any other DrawingML color effect (or a
-/// malformed supported one). Transparency (`a:alphaModFix`), extensions (`a:extLst`), and a zero
-/// `a:lum` neither push a color effect nor warn.
+/// Reads the supported color effects of a picture's image (`a:blip`) in execution order
+/// (`a:biLevel` and `a:clrChange` first in element order, then `a:grayscl`, `a:lum`, and
+/// `a:duotone` in element order), and warns once in `warnings` of [`Feature::PictureEffect`] when
+/// `blip` holds any other DrawingML color effect (or a malformed supported one). Transparency
+/// (`a:alphaModFix`), extensions (`a:extLst`), and a zero `a:lum` neither push a color effect nor
+/// warn.
 pub fn picture_effects(
     doc: &Document,
     blip: NodeId,
@@ -1212,6 +1213,12 @@ pub fn picture_effects(
             feature: Feature::PictureEffect,
         });
     }
+    effects.sort_by_key(|effect| match effect {
+        PictureColorEffect::BiLevel { .. } | PictureColorEffect::ColorChange { .. } => 0_u8,
+        PictureColorEffect::Grayscale
+        | PictureColorEffect::Luminance { .. }
+        | PictureColorEffect::Duotone { .. } => 1_u8,
+    });
     effects
 }
 

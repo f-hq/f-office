@@ -171,6 +171,42 @@ fn reads_supported_picture_color_effects_and_warns_only_of_unsupported_ones() {
     }
 }
 
+#[test]
+fn orders_picture_color_effects_into_two_stable_stages() {
+    use super::PictureColorEffect;
+    let parse_kinds = |xml: &str| {
+        let doc = Document::parse(
+            format!(r#"<a:blip xmlns:a="{A}">{xml}</a:blip>"#).as_bytes(),
+            &Limits::default(),
+        )
+        .unwrap();
+        let mut warnings = Warnings::new();
+        picture_effects(&doc, doc.root().unwrap(), &mut warnings)
+            .into_iter()
+            .map(|effect| match effect {
+                PictureColorEffect::Grayscale => 'G',
+                PictureColorEffect::Luminance { .. } => 'L',
+                PictureColorEffect::BiLevel { .. } => 'B',
+                PictureColorEffect::Duotone { .. } => 'D',
+                PictureColorEffect::ColorChange { .. } => 'C',
+            })
+            .collect::<String>()
+    };
+    let lum = r#"<a:lum bright="-15000" contrast="-30000"/>"#;
+    let gray = "<a:grayscl/>";
+    let bi = r#"<a:biLevel thresh="45000"/>"#;
+    let duo = r#"<a:duotone><a:srgbClr val="301060"/><a:srgbClr val="E0F080"/></a:duotone>"#;
+    let cc = r#"<a:clrChange><a:clrFrom><a:srgbClr val="D22878"/></a:clrFrom><a:clrTo><a:srgbClr val="10E040"/></a:clrTo></a:clrChange>"#;
+
+    assert_eq!(parse_kinds(&format!("{lum}{bi}")), "BL");
+    assert_eq!(parse_kinds(&format!("{lum}{gray}{cc}")), "CLG");
+    assert_eq!(parse_kinds(&format!("{duo}{gray}{bi}")), "BDG");
+    assert_eq!(parse_kinds(&format!("{lum}{bi}{cc}")), "BCL");
+    assert_eq!(parse_kinds(&format!("{lum}{cc}{bi}")), "CBL");
+    assert_eq!(parse_kinds(&format!("{gray}{lum}{duo}")), "GLD");
+    assert_eq!(parse_kinds(&format!("{duo}{lum}{gray}")), "DLG");
+}
+
 /// The outer shadow that the effects of the properties `props` give, and the features that
 /// they warn of.
 fn shadow_of(props: &str) -> (Option<super::OuterShadow>, Vec<Feature>) {
