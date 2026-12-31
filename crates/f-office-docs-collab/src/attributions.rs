@@ -350,16 +350,18 @@ impl Claims {
             imported: HashSet::new(),
             past: None,
         };
-        claims.learn(doc)?;
+        claims.learn(doc, true)?;
         Ok(claims)
     }
 
-    /// Learns the values that the operations of `doc` wrote since the version that it knows.
-    fn learn(&mut self, doc: &LoroDoc) -> Result<(), CollabError> {
+    /// Learns the values that the operations of `doc` wrote since the version that it knows. Only
+    /// the first reading (`whole`) takes values as the first version's: the document held all of
+    /// those when it loaded, whatever actor a later operation names.
+    fn learn(&mut self, doc: &LoroDoc, whole: bool) -> Result<(), CollabError> {
         for change in changes_since(doc, &self.known)? {
             let written = change.ops.iter().filter_map(Written::of);
             let names: Vec<_> = written.map(|written| written.name()).collect();
-            if is_first_actor(change.id.peer) {
+            if whole && is_first_actor(change.id.peer) {
                 self.imported.extend(names.iter().cloned());
             }
             self.held.extend(names);
@@ -373,7 +375,7 @@ impl Claims {
     pub(crate) fn follow(&mut self, doc: &LoroDoc) -> Result<(), CollabError> {
         let held = doc.oplog_vv();
         if held != self.known {
-            self.learn(doc)?;
+            self.learn(doc, false)?;
         }
         let own = self.copy.oplog_vv();
         if !held.includes_vv(&own) {

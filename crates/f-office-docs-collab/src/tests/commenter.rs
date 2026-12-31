@@ -12,7 +12,9 @@ use proptest::prelude::*;
 use super::random::{Seeded, is_no_suggestion, random_edit, review_edit};
 use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
+use crate::attributions::Claims;
 use crate::content::{MARK_KEY, PARAGRAPH_ID};
+use crate::doc::{BASE_ACTOR, STORIES_ACTOR};
 use crate::stamp::{
     INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, each_revision, revision_of, revision_value,
 };
@@ -933,19 +935,108 @@ fn an_update_names_the_actor_that_its_operations_are_forged_under() {
     let typed = replacing(&shared.room.clients[0], (0, 0), "x");
     edit(shared.room.client(0), typed);
     shared.send(0);
-    // The first version's actor, Ada's, which the room knows, and the greatest that there is.
-    for actor in [crate::doc::BASE_ACTOR, 1, u64::MAX - 1] {
-        let doc = LoroDoc::new();
-        configure(&doc);
-        doc.import(&shared.server.export_snapshot().unwrap())
-            .unwrap();
-        let from = doc.oplog_vv();
-        doc.set_peer_id(actor).unwrap();
-        doc.get_text(BODY).insert(0, "y").unwrap();
-        doc.commit();
-        let update = doc.export(loro::ExportMode::updates(&from)).unwrap();
-        assert_eq!(shared.server.update_actors(&update), Ok(Some(vec![actor])));
+    // The first version's two actors, which count as one, Ada's, which the room knows, and the
+    // greatest that there is.
+    for (actors, named) in [
+        (&[BASE_ACTOR][..], BASE_ACTOR),
+        (&[STORIES_ACTOR], BASE_ACTOR),
+        (&[STORIES_ACTOR, BASE_ACTOR], BASE_ACTOR),
+        (&[1], 1),
+        (&[u64::MAX - 1], u64::MAX - 1),
+    ] {
+        let update = forged_under(&shared.server, actors);
+        assert_eq!(shared.server.update_actors(&update), Ok(Some(vec![named])));
     }
+}
+
+/// An update of `server` with a tracked insertion under each of `actors`, signed as a file's
+/// tracked changes are: by a name without an account.
+fn forged_under(server: &CollabDoc, actors: &[u64]) -> Vec<u8> {
+    let doc = LoroDoc::new();
+    configure(&doc);
+    doc.import(&server.export_snapshot().unwrap()).unwrap();
+    let from = doc.oplog_vv();
+    let stamp = Stamp {
+        author_name: "Forged Author".to_owned(),
+        date: "2026-12-30T10:00:00Z".to_owned(),
+        ..Stamp::default()
+    };
+    for actor in actors {
+        doc.set_peer_id(*actor).unwrap();
+        let text = doc.get_text(BODY);
+        text.insert(0, "y").unwrap();
+        text.mark(0..1, INSERTED, revision_value(&stamp, None))
+            .unwrap();
+        doc.commit();
+    }
+    doc.export(loro::ExportMode::updates(&from)).unwrap()
+}
+
+/// Operations that a sender forges under an actor of the first version would count as the
+/// file's own tracked changes: no copy takes them, before or after it read what an update
+/// claims, and nothing of them counts as imported.
+#[test]
+fn no_copy_takes_operations_forged_under_an_actor_of_the_first_version() {
+    for actor in [BASE_ACTOR, STORIES_ACTOR] {
+        refuses_forged(&mut Shared::of(&reviewed()).server, actor);
+        let mut server = Shared::of(&reviewed()).server;
+        let update = forged_under(&server, &[actor]);
+        let verdict = server.check_commenter_update(&update, &Attribution::unverified());
+        assert_eq!(verdict, Ok(Some(false)));
+        server.update_attributions(&update).unwrap().unwrap();
+        refuses_forged(&mut server, actor);
+    }
+}
+
+/// Checks that `server` refuses an update that is forged under `actor`, stays as it was and
+/// counts nothing of it as imported.
+fn refuses_forged(server: &mut CollabDoc, actor: u64) {
+    let update = forged_under(server, &[actor]);
+    let (version, file) = (server.export_version(), server.export_docx().unwrap());
+    assert_eq!(server.apply_update(&update), Err(CollabError::Malformed));
+    assert_eq!(server.export_version(), version);
+    assert!(server.export_docx().unwrap() == file);
+    let claims = Claims::of(server.loro()).unwrap();
+    let is_forged = |(_, value): &(String, String)| value.contains("Forged Author");
+    assert!(!claims.imported().iter().any(is_forged));
+}
+
+/// A reader of claims that knows a document takes nothing as the first version's that came
+/// later, even where the document holds it.
+#[test]
+fn claims_take_nothing_later_as_imported() {
+    let server = Shared::of(&reviewed()).server;
+    let doc = LoroDoc::new();
+    configure(&doc);
+    doc.import(&server.export_snapshot().unwrap()).unwrap();
+    let mut claims = Claims::of(&doc).unwrap();
+    let before = claims.imported().clone();
+    assert!(!before.is_empty());
+    for actor in [BASE_ACTOR, STORIES_ACTOR] {
+        doc.import(&forged_under(&server, &[actor])).unwrap();
+        claims.follow(&doc).unwrap();
+        assert_eq!(*claims.imported(), before);
+    }
+}
+
+/// A copy takes no snapshot as an update: only the operations of an update say whose they are.
+#[test]
+fn a_snapshot_is_no_update() {
+    let mut shared = Shared::new(&["one"]);
+    let typed = replacing(&shared.room.clients[0], (0, 0), "x");
+    edit(shared.room.client(0), typed);
+    let ahead = shared.room.clients[0].doc();
+    let (snapshot, update) = (
+        ahead.export_snapshot().unwrap(),
+        ahead
+            .export_updates_since(&CollabDoc::empty_state_vector())
+            .unwrap(),
+    );
+    assert_eq!(
+        shared.server.apply_update(&snapshot),
+        Err(CollabError::Malformed)
+    );
+    assert!(shared.server.apply_update(&update).is_ok());
 }
 
 #[test]

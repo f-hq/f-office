@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use f_office::transaction::{PersonEntry, SourceDocument};
 use f_office::{Limits, MarkupMode, Options, PreparedDocument};
 use loro::{
-    CommitOptions, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue, Subscription,
-    ValueOrContainer, VersionVector,
+    CommitOptions, EncodedBlobMode, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue,
+    Subscription, ValueOrContainer, VersionVector,
 };
 
 use crate::CollabError;
@@ -74,6 +74,24 @@ pub(crate) const STORIES_ACTOR: u64 = 0x464F_5354_4F52_4945;
 /// makes of its own.
 pub(crate) const fn is_first_actor(actor: u64) -> bool {
     matches!(actor, BASE_ACTOR | STORIES_ACTOR)
+}
+
+/// Checks that the update `update` adds no operation of an actor of the first version to a copy
+/// that holds the operations `held`.
+fn check_no_first_operations(update: &[u8], held: &VersionVector) -> Result<(), CollabError> {
+    let update =
+        LoroDoc::decode_import_blob_meta(update, true).map_err(|_| CollabError::Malformed)?;
+    // The versions of an update are read from its operations; those of a snapshot, which no copy
+    // sends as an update, are what its writer says.
+    let is_update = update.mode == EncodedBlobMode::Updates;
+    let forged = update.partial_end_vv.iter().any(|(actor, end)| {
+        is_first_actor(*actor) && held.get(actor).is_none_or(|known| known < end)
+    });
+    if is_update && !forged {
+        Ok(())
+    } else {
+        Err(CollabError::Malformed)
+    }
 }
 
 /// The origin of the commits of an agent's edits.
@@ -298,9 +316,12 @@ impl CollabDoc {
     ///
     /// # Errors
     ///
-    /// Returns [`CollabError::Malformed`] for bytes that are no update.
+    /// Returns [`CollabError::Malformed`] for bytes that are no update, and for one that adds
+    /// operations of an actor of the first version: this copy holds all of those since it
+    /// loaded, so that they are forged.
     pub fn apply_update(&mut self, update: &[u8]) -> Result<Vec<CollabDelta>, CollabError> {
         let before = self.doc.oplog_vv();
+        check_no_first_operations(update, &before)?;
         let status = self
             .doc
             .import(update)
@@ -491,9 +512,12 @@ impl CollabDoc {
     /// each once and in order, so that a room takes no operations under the actor of another
     /// person's copy, which would take the place of that copy's next ones. One update may name
     /// several: a copy that merges an agent's edits sends them under an actor of their own
-    /// ([`Self::merge_agent_docx`]). An update that this document holds already has none. The actor 0
-    /// is that of the first version, whose operations no copy makes. This document stays as it
-    /// is. `None` when the update needs operations that this document lacks.
+    /// ([`Self::merge_agent_docx`]). An update that this document holds already has none. The
+    /// actor 0 stands for every actor of the first version, whose operations no copy makes: that
+    /// of its body, which is 0, and that of its other stories. So a room that refuses the actor 0
+    /// refuses an update that is forged under any of them, and [`Self::apply_update`] refuses it
+    /// too. This document stays as it is. `None` when the update needs operations that this
+    /// document lacks.
     ///
     /// # Errors
     ///
@@ -510,9 +534,16 @@ impl CollabDoc {
             .oplog_vv()
             .iter()
             .filter(|(actor, end)| held.get(actor).is_none_or(|known| known < end))
-            .map(|(actor, _)| *actor)
+            .map(|(actor, _)| {
+                if is_first_actor(*actor) {
+                    BASE_ACTOR
+                } else {
+                    *actor
+                }
+            })
             .collect();
         actors.sort_unstable();
+        actors.dedup();
         self.claims = Some(claims);
         Ok(Some(actors))
     }

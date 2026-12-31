@@ -148,7 +148,8 @@ impl JsSharedDocument {
 
     /// The actors of the operations of the update `update` that this copy does not hold yet
     /// ([`CollabDoc::update_actors`]): a JSON array of decimal strings, in the order of the
-    /// numbers, since a JavaScript number does not hold every actor. It is `[]` for an update
+    /// numbers, since a JavaScript number does not hold every actor. `"0"` stands for every actor
+    /// of the first version, whose operations no copy makes. It is `[]` for an update
     /// that this copy holds already, and `undefined` when the update needs operations that
     /// this copy lacks. This copy stays as it is.
     ///
