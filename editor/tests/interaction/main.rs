@@ -29,6 +29,7 @@ mod shell_sync;
 mod stateful_fuzzer;
 mod stories;
 mod support;
+mod table_controls;
 mod table_lines;
 mod tail_reflow;
 mod typing;

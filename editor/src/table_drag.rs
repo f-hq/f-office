@@ -23,7 +23,7 @@ pub(crate) const TABLE_LINE_REACH: f64 = 3.0;
 
 /// The least width of a column and the least height of a row that a drag leaves, in points: a
 /// tenth of an inch, the least width of a column that the session's edit takes.
-const LEAST_SIZE: f64 = 7.2;
+pub(crate) const LEAST_SIZE: f64 = 7.2;
 
 /// Twips in a point.
 const TWIPS_PER_POINT: f64 = 20.0;
@@ -155,7 +155,7 @@ pub(crate) fn resize_shape(kind: TableLineKind) -> CursorStyle {
     clippy::cast_possible_truncation,
     reason = "the value is rounded and held to the range of i32 first"
 )]
-fn twips(points: f64) -> i32 {
+pub(crate) fn twips(points: f64) -> i32 {
     (points * TWIPS_PER_POINT)
         .round()
         .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32

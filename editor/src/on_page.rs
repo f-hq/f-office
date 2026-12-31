@@ -145,7 +145,7 @@ impl EditorView {
         }
         // Above the first line of the selection that the pages show.
         let shown = f64::from(f32::from(self.canvas_bounds().size.height));
-        let boxes = self.viewport.selection_boxes();
+        let boxes = self.shown_selection_boxes();
         let first = boxes
             .into_iter()
             .filter(|line| line.bottom() > 0.0 && line.top < shown)
@@ -278,7 +278,8 @@ impl EditorView {
             && event.click_count <= 1
             && session.view_state().editing_mode != EditingMode::Viewing
             && !session.view_state().paint_format.is_active()
-            && !session.selection().is_collapsed();
+            && !session.selection().is_collapsed()
+            && session.selection().cells.is_none();
         let inside = |line: &Rect| {
             (line.left..=line.right()).contains(&at.0) && (line.top..=line.bottom()).contains(&at.1)
         };
@@ -396,11 +397,13 @@ impl EditorView {
         self.viewport.caret_box_at(drag.drop?)
     }
 
-    /// Whether the viewport point `at` lies in the selected text, which a press there drags.
+    /// Whether the viewport point `at` lies in the selected text, which a press there drags; a
+    /// selection of whole table cells is no text to drag.
     pub(crate) fn over_selected_text(&self, at: (f64, f64)) -> bool {
         let session = self.doc.session();
         session.view_state().editing_mode != EditingMode::Viewing
             && !session.view_state().paint_format.is_active()
+            && session.selection().cells.is_none()
             && self.viewport.selection_boxes().iter().any(|line| {
                 (line.left..=line.right()).contains(&at.0)
                     && (line.top..=line.bottom()).contains(&at.1)

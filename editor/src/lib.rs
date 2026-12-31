@@ -57,6 +57,7 @@ pub mod pictures;
 pub mod presence;
 pub mod raster_worker;
 pub mod roster;
+mod table_controls;
 mod table_drag;
 pub mod theme;
 pub mod view;

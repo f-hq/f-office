@@ -20,7 +20,7 @@ const DRAG: f32 = 30.0;
 
 /// An editor of "Before", a table of two rows and two columns whose cells hold "A", "B", "C" and
 /// "D", which the editor inserts, and "After".
-fn table_view(cx: &mut TestAppContext) -> (Entity<EditorView>, &mut VisualTestContext) {
+pub(crate) fn table_view(cx: &mut TestAppContext) -> (Entity<EditorView>, &mut VisualTestContext) {
     let (view, cx) = open(cx, &plain(&["Before", "After"]));
     place_caret(&view, cx, "Before".len());
     dispatch(&view, cx, EditorCommand::InsertTable { rows: 2, cols: 2 });
@@ -64,7 +64,7 @@ fn frames(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> [CellFrame; 
 }
 
 /// The window's pixels in a point of the first page.
-fn scale(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> f64 {
+pub(crate) fn scale(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> f64 {
     view.read_with(cx, |view, _| {
         let page = view
             .page_window_bounds(0)
@@ -74,7 +74,7 @@ fn scale(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> f64 {
 }
 
 /// The window point of `(x, y)`, in points from the first page's top left corner.
-fn window_point(
+pub(crate) fn window_point(
     view: &Entity<EditorView>,
     cx: &mut VisualTestContext,
     (x, y): (f64, f64),
@@ -91,18 +91,18 @@ fn window_point(
 }
 
 /// The shape that the view's last frame set.
-fn shape(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> PointerShape {
+pub(crate) fn shape(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> PointerShape {
     view.read_with(cx, |view, _| view.pointer_shape())
 }
 
 /// Moves the pointer to `at` with no button held.
-fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn hover(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.run_until_parked();
 }
 
 /// Presses the main button at `from` and moves the pointer to `to` while it lasts.
-fn press_and_move(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+pub(crate) fn press_and_move(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
@@ -110,7 +110,7 @@ fn press_and_move(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pix
 }
 
 /// Releases the main button at `at`.
-fn release(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn release(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }

@@ -487,7 +487,13 @@ pub fn border_item_label(item: Option<CellBorderSides>) -> &'static str {
 /// The localized name of an item of the Borders list in the menu.
 #[must_use]
 pub fn border_item_label_for(item: Option<CellBorderSides>, cx: &App) -> SharedString {
-    let key = match item {
+    t(cx, border_item_message(item))
+}
+
+/// The message of the name of an item of the Borders list in the menu.
+#[must_use]
+pub const fn border_item_message(item: Option<CellBorderSides>) -> MessageKey {
+    match item {
         None => MessageKey::EditorBorderNone,
         Some(CellBorderSides::All) => MessageKey::EditorBorderAll,
         Some(CellBorderSides::Outside) => MessageKey::EditorBorderOutside,
@@ -499,8 +505,7 @@ pub fn border_item_label_for(item: Option<CellBorderSides>, cx: &App) -> SharedS
         Some(CellBorderSides::InsideHorizontal) => MessageKey::EditorBorderInsideHorizontal,
         Some(CellBorderSides::InsideVertical) => MessageKey::EditorBorderInsideVertical,
         Some(_) => MessageKey::EditorMenuBorders,
-    };
-    t(cx, key)
+    }
 }
 
 /// The styles of the border pen, in the order of Word's Line style list: no line first.

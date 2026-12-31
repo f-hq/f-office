@@ -1376,7 +1376,7 @@ fn turned_off(session: &EditorSession<SessionHost>) -> Vec<EditorCommand> {
 fn selection_bounds(view: &EditorView) -> Option<Bounds<Pixels>> {
     let origin = view.canvas_bounds().origin;
     let viewport = view.viewport();
-    let boxes = viewport.selection_boxes();
+    let boxes = view.shown_selection_boxes();
     let rect = boxes
         .into_iter()
         .reduce(|all, rect| {

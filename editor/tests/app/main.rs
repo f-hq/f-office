@@ -3,9 +3,10 @@
 //! the states that a person meets first: light and dark at 1600 pixels, 1280 pixels, the
 //! toolbar's overflow at 768 pixels, the find bar with its count, a dialog, a menu, the link
 //! popover, and the review: a comment beside a suggestion, after the last comment is resolved,
-//! with the resolved comments open again, and with the panel closed over open items, and the controls on the
-//! pages. Each picture goes to `app/` in Cargo's temporary folder of the tests, and the contact
-//! sheet of them all to `app-contact-sheet.png` there (`editor/target/tmp/`).
+//! with the resolved comments open again, and with the panel closed over open items, the
+//! controls on the pages, and the controls of a table. Each picture goes to `app/` in Cargo's
+//! temporary folder of the tests, and the contact sheet of them all to `app-contact-sheet.png`
+//! there (`editor/target/tmp/`).
 
 #![cfg(not(target_family = "wasm"))]
 
@@ -15,6 +16,7 @@ mod documents;
 mod headless;
 mod on_page;
 mod sheet;
+mod tables;
 mod word_gestures;
 
 use std::cell::RefCell;
@@ -1707,6 +1709,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
         .into_iter()
         .chain(on_page::states())
         .chain(word_gestures::states())
+        .chain(tables::states())
     {
         let open = open_app(&mut cx, &fonts, &docx, &app_state);
         let checked = (app_state.act)(&mut cx, &open);

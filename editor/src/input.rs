@@ -29,13 +29,13 @@ use gpui::{
 };
 
 use crate::chrome::browser_keys::KeyHost;
-use crate::chrome::command::Command;
+use crate::chrome::command::{BORDER_ITEMS, Command, border_command, border_item_message};
 use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
 use crate::contract::{
-    EditRange, EditingMode, EditorCommand, Fragment, HitKind, HostAction, ObjectAction, ObjectKind,
-    ObjectOrder, ObjectProperties, ObjectWrap, StoryKey, TableEdit, TrackedChange,
-    TrackedChangeKind,
+    CellBorderSides, EditRange, EditingMode, EditorCommand, Fragment, HitKind, HostAction,
+    ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, StoryKey, TableEdit,
+    TablePart, TrackedChange, TrackedChangeKind,
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
@@ -77,6 +77,8 @@ pub enum PageMenuItem {
     EditLink,
     /// Takes the link at the caret away and keeps its text.
     RemoveLink,
+    /// The inserts of rows and columns of the table, in a menu of their own, as Word's Insert.
+    InsertMenu,
     /// Inserts rows above the selection's rows of the table.
     InsertRowAbove,
     /// Inserts rows below the selection's rows of the table.
@@ -91,6 +93,25 @@ pub enum PageMenuItem {
     DeleteColumn,
     /// Deletes the table.
     DeleteTable,
+    /// Merges the selected cells of the table into one.
+    MergeCells,
+    /// Gives the selected rows of the table, or all its rows, one height between them.
+    DistributeRows,
+    /// Gives the selected columns of the table, or all its columns, one width between them.
+    DistributeColumns,
+    /// The AutoFit choices of the table, in a menu of their own.
+    AutoFitMenu,
+    /// Fits the table's columns to their contents.
+    AutoFitContents,
+    /// Makes the table as wide as the space between the margins.
+    AutoFitWindow,
+    /// Keeps the widths of the table's columns.
+    FixedColumnWidth,
+    /// The borders of the selected cells, in a menu of their own.
+    BordersMenu,
+    /// Sets the borders of the selected cells: the sides of the item of the Borders menu, or
+    /// for none the Borders and Shading dialog.
+    Border(Option<CellBorderSides>),
     /// Opens the Table properties dialog of the selection's cells.
     TableProperties,
     /// Clears the character formatting of the selection.
@@ -149,6 +170,7 @@ impl PageMenuItem {
             Self::CopyLink => MessageKey::CommonCopyLink,
             Self::EditLink => MessageKey::EditorLinkEdit,
             Self::RemoveLink => MessageKey::EditorLinkRemove,
+            Self::InsertMenu => MessageKey::CommonInsert,
             Self::InsertRowAbove => MessageKey::EditorCmdInsertRowAbove,
             Self::InsertRowBelow => MessageKey::EditorCmdInsertRowBelow,
             Self::InsertColumnLeft => MessageKey::EditorCmdInsertColumnLeft,
@@ -156,6 +178,15 @@ impl PageMenuItem {
             Self::DeleteRow => MessageKey::EditorCmdDeleteRow,
             Self::DeleteColumn => MessageKey::EditorCmdDeleteColumn,
             Self::DeleteTable => MessageKey::EditorCmdDeleteTable,
+            Self::MergeCells => MessageKey::EditorCmdMergeCells,
+            Self::DistributeRows => MessageKey::EditorCmdDistributeRows,
+            Self::DistributeColumns => MessageKey::EditorCmdDistributeColumns,
+            Self::AutoFitMenu => MessageKey::EditorCmdAutoFit,
+            Self::AutoFitContents => MessageKey::EditorCmdAutoFitContents,
+            Self::AutoFitWindow => MessageKey::EditorCmdAutoFitWindow,
+            Self::FixedColumnWidth => MessageKey::EditorCmdFixedColumnWidth,
+            Self::BordersMenu => MessageKey::EditorMenuBorders,
+            Self::Border(item) => border_item_message(*item),
             Self::TableProperties => MessageKey::EditorCmdTableProperties,
             Self::ClearFormatting => MessageKey::EditorCmdClearFormatting,
             Self::NewComment => MessageKey::EditorCmdNewComment,
@@ -239,6 +270,21 @@ impl PageMenuItem {
                 Self::CollapseAllHeadings(false),
                 Self::CollapseAllHeadings(true),
             ]],
+            Self::InsertMenu => vec![vec![
+                Self::InsertColumnLeft,
+                Self::InsertColumnRight,
+                Self::InsertRowAbove,
+                Self::InsertRowBelow,
+            ]],
+            Self::AutoFitMenu => vec![vec![
+                Self::AutoFitContents,
+                Self::AutoFitWindow,
+                Self::FixedColumnWidth,
+            ]],
+            Self::BordersMenu => BORDER_ITEMS
+                .iter()
+                .map(|group| group.iter().map(|item| Self::Border(*item)).collect())
+                .collect(),
             _ => return None,
         })
     }
@@ -651,7 +697,14 @@ impl EditorView {
             cx.emit(HostAction::OpenUrl { url });
             return;
         }
-        if self.take_table_line(at, cx) || self.take_object(at, window, cx) {
+        if self.take_table_line(at, cx) {
+            return;
+        }
+        if !event.modifiers.shift && self.take_table_control(at, window, cx) {
+            self.drop_object_choice();
+            return;
+        }
+        if self.take_object(at, window, cx) {
             return;
         }
         self.drop_object_choice();
@@ -704,7 +757,7 @@ impl EditorView {
             return;
         }
         self.drop_object_choice();
-        let in_selection = self.viewport.selection_boxes().iter().any(|found| {
+        let in_selection = self.shown_selection_boxes().iter().any(|found| {
             (found.left..=found.right()).contains(&at.0)
                 && (found.top..=found.bottom()).contains(&at.1)
         });
@@ -784,6 +837,20 @@ impl EditorView {
             PageMenuItem::CollapseAllHeadings(_) => return (true, false),
             _ => {}
         }
+        if matches!(
+            item,
+            PageMenuItem::InsertColumnLeft
+                | PageMenuItem::InsertColumnRight
+                | PageMenuItem::InsertRowAbove
+                | PageMenuItem::InsertRowBelow
+                | PageMenuItem::AutoFitContents
+                | PageMenuItem::AutoFitWindow
+                | PageMenuItem::FixedColumnWidth
+                | PageMenuItem::Border(_)
+        ) {
+            let edits = self.doc.session().view_state().editing_mode != EditingMode::Viewing;
+            return (edits, false);
+        }
         let Some((_, object)) = self.selected_object() else {
             return (false, false);
         };
@@ -833,7 +900,9 @@ impl EditorView {
             (PageMenuItem::MergeFormatting, true),
             (PageMenuItem::PasteWithoutFormatting, true),
         ];
-        if selected {
+        // Word's menus of selected cells, rows, columns or a table have their own deletes, and
+        // no Delete of the selected text.
+        if selected && session.selection().cells.is_none() {
             clipboard_group.push((PageMenuItem::Delete, true));
         }
         let mut groups = vec![clipboard_group];
@@ -850,18 +919,7 @@ impl EditorView {
             groups.push(vec![(PageMenuItem::HeadingMenu, true)]);
         }
         if in_table {
-            groups.push(vec![
-                (PageMenuItem::InsertRowAbove, true),
-                (PageMenuItem::InsertRowBelow, true),
-                (PageMenuItem::InsertColumnLeft, true),
-                (PageMenuItem::InsertColumnRight, true),
-            ]);
-            groups.push(vec![
-                (PageMenuItem::DeleteRow, true),
-                (PageMenuItem::DeleteColumn, true),
-                (PageMenuItem::DeleteTable, true),
-            ]);
-            groups.push(vec![(PageMenuItem::TableProperties, true)]);
+            groups.extend(self.table_menu(edits));
         }
         match session.active_story() {
             StoryKey::Footnote(_) => groups.push(vec![(PageMenuItem::GoToFootnote, true)]),
@@ -870,6 +928,65 @@ impl EditorView {
         }
         groups.push(vec![(PageMenuItem::ClearFormatting, true)]);
         groups
+    }
+
+    /// The table's groups of the editor page menu at the selection in a table, by the part of
+    /// the table that it selects, as Word's menus of a cell, of rows, of columns and of the
+    /// whole table give them: the Insert menu of rows and columns; the deletes of the caret's
+    /// cell, or of the selected rows, columns or table; Merge cells for more than one selected
+    /// cell; the Distribute items for selected cells, rows, columns or the table; the Borders
+    /// menu, and for the whole table the AutoFit menu; and Table properties. `edits` enables
+    /// the items that change the document.
+    fn table_menu(&self, edits: bool) -> Vec<Vec<(PageMenuItem, bool)>> {
+        let session = self.doc.session();
+        let part = session.selection().cells;
+        let many = session
+            .selected_cell_block()
+            .is_some_and(|block| block.cells.len() > 1);
+        let mut groups = vec![vec![(PageMenuItem::InsertMenu, edits)]];
+        let deletes = match part {
+            Some(TablePart::Rows) => vec![PageMenuItem::DeleteRow],
+            Some(TablePart::Columns) => vec![PageMenuItem::DeleteColumn],
+            Some(TablePart::Table) => vec![PageMenuItem::DeleteTable],
+            _ => vec![
+                PageMenuItem::DeleteRow,
+                PageMenuItem::DeleteColumn,
+                PageMenuItem::DeleteTable,
+            ],
+        };
+        groups.push(deletes.into_iter().map(|item| (item, true)).collect());
+        if many && part != Some(TablePart::Table) {
+            groups.push(vec![(PageMenuItem::MergeCells, edits)]);
+        }
+        if part.is_some() && (many || part == Some(TablePart::Table)) {
+            let rows = self.distribute_rows_edit().is_some();
+            groups.push(vec![
+                (PageMenuItem::DistributeRows, edits && rows),
+                (PageMenuItem::DistributeColumns, edits),
+            ]);
+        }
+        let mut borders = vec![(PageMenuItem::BordersMenu, edits)];
+        if part == Some(TablePart::Table) {
+            borders.push((PageMenuItem::AutoFitMenu, edits));
+        }
+        groups.push(borders);
+        groups.push(vec![(PageMenuItem::TableProperties, true)]);
+        groups
+    }
+
+    /// Word's Distribute Rows at the selection: for the selected rows of a table, or for all
+    /// the rows of the caret's table; none when one of them has no height on the pages that the
+    /// view holds.
+    fn distribute_rows_edit(&self) -> Option<TableEdit> {
+        let session = self.doc.session();
+        let place = self.doc.text_place_of(session.selection().focus)?;
+        let rows = session
+            .selection()
+            .cells
+            .filter(|part| *part != TablePart::Table)
+            .and_then(|_| session.selected_cell_block())
+            .map(|block| block.rows);
+        self.viewport.distribute_rows(place, rows)
     }
 
     /// Runs `item` of the editor page menu at the session's selection.
@@ -922,7 +1039,10 @@ impl EditorView {
             PageMenuItem::BringMenu
             | PageMenuItem::SendMenu
             | PageMenuItem::WrapMenu
-            | PageMenuItem::HeadingMenu => return,
+            | PageMenuItem::HeadingMenu
+            | PageMenuItem::InsertMenu
+            | PageMenuItem::AutoFitMenu
+            | PageMenuItem::BordersMenu => return,
             PageMenuItem::CollapseHeading(collapsed) => {
                 let Some(section) = self.heading_here() else {
                     return;
@@ -952,6 +1072,20 @@ impl EditorView {
             PageMenuItem::DeleteRow => EditorCommand::EditTable(TableEdit::DeleteRow),
             PageMenuItem::DeleteColumn => EditorCommand::EditTable(TableEdit::DeleteColumn),
             PageMenuItem::DeleteTable => EditorCommand::EditTable(TableEdit::DeleteTable),
+            PageMenuItem::MergeCells => EditorCommand::EditTable(TableEdit::MergeCells),
+            PageMenuItem::DistributeRows => {
+                let Some(edit) = self.distribute_rows_edit() else {
+                    return;
+                };
+                EditorCommand::EditTable(edit)
+            }
+            PageMenuItem::DistributeColumns => {
+                EditorCommand::EditTable(TableEdit::DistributeColumns)
+            }
+            PageMenuItem::AutoFitContents => EditorCommand::EditTable(TableEdit::AutoFitContents),
+            PageMenuItem::AutoFitWindow => EditorCommand::EditTable(TableEdit::AutoFitWindow),
+            PageMenuItem::FixedColumnWidth => EditorCommand::EditTable(TableEdit::FixedColumnWidth),
+            PageMenuItem::Border(item) => border_command(item),
             PageMenuItem::TableProperties => EditorCommand::OpenTableProperties,
             PageMenuItem::GoToFootnote | PageMenuItem::GoToEndnote => EditorCommand::LeaveStory,
         };
@@ -972,6 +1106,9 @@ impl EditorView {
             self.drag_table_line(event.position, cx);
             return;
         }
+        if self.drag_table_control(event.position, window, cx) {
+            return;
+        }
         if self.drags_object() {
             self.drag_object(event.position, event.modifiers, cx);
             return;
@@ -982,6 +1119,7 @@ impl EditorView {
         let Some((press, _)) = self.press else {
             let at = viewport_point(self.canvas_bounds().origin, event.position);
             self.hover_headings(at, cx);
+            self.hover_tables(at, cx);
             self.hover_remote_carets(at, cx);
             return;
         };
@@ -1011,7 +1149,9 @@ impl EditorView {
             return;
         }
         if event.button == MouseButton::Left
-            && (self.release_object(window, cx) || self.release_text(event.position, window, cx))
+            && (self.release_table_control(window, cx)
+                || self.release_object(window, cx)
+                || self.release_text(event.position, window, cx))
         {
             return;
         }
@@ -1190,11 +1330,16 @@ impl EditorView {
         .detach();
     }
 
-    /// Ends what Escape ends: a table line drag, which leaves its line where it was, or else the
-    /// paint format, or else the header, the footer or the text box of the caret, which puts the
-    /// caret back into the body. Whether it ended one.
+    /// Ends what Escape ends: a table line drag, which leaves its line where it was, or a drag
+    /// of a table's handle, which leaves the table where it was, or else the paint format, or
+    /// else the header, the footer or the text box of the caret, which puts the caret back into
+    /// the body. Whether it ended one.
     fn cancel_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.cancel_table_drag(cx) || self.stop_following(cx) || self.cancel_text_or_object(cx) {
+        if self.cancel_table_drag(cx)
+            || self.cancel_table_control(cx)
+            || self.stop_following(cx)
+            || self.cancel_text_or_object(cx)
+        {
             return true;
         }
         if !self.doc.session().view_state().paint_format.is_active() {

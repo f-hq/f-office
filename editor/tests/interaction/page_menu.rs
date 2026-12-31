@@ -41,6 +41,44 @@ fn choose(view: &Entity<EditorView>, cx: &mut VisualTestContext, label: &str) {
     cx.run_until_parked();
 }
 
+/// Chooses the item named `label` of the menu named `menu` of the open menu with its keys: Down
+/// to the menu as [`choose`] does, Right into it, which takes its first item, Down to the item
+/// and Enter.
+fn choose_in(view: &Entity<EditorView>, cx: &mut VisualTestContext, menu: &str, label: &str) {
+    let (downs, items) = view.read_with(cx, |view, _| {
+        let enabled: Vec<PageMenuItem> = view
+            .page_menu()
+            .into_iter()
+            .flatten()
+            .filter(|(_, enabled)| *enabled)
+            .map(|(item, _)| item)
+            .collect();
+        let index = enabled
+            .iter()
+            .position(|item| item.label() == menu)
+            .unwrap_or_else(|| panic!("{menu} is enabled"));
+        let items: Vec<&'static str> = enabled[index]
+            .submenu()
+            .expect("the item opens a menu")
+            .into_iter()
+            .flatten()
+            .map(|item| item.label())
+            .collect();
+        (index + 1, items)
+    });
+    let within = items
+        .iter()
+        .position(|&item| item == label)
+        .unwrap_or_else(|| panic!("{label} is in {items:?}"));
+    cx.simulate_keystrokes(&vec!["down"; downs].join(" "));
+    cx.simulate_keystrokes("right");
+    if within > 0 {
+        cx.simulate_keystrokes(&vec!["down"; within].join(" "));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+}
+
 /// The labels of the menu's items, a group to a line, with the disabled ones in brackets.
 fn labels(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |view, _| {
@@ -208,7 +246,7 @@ fn the_page_menu_over_a_link_opens_copies_and_removes_it(cx: &mut TestAppContext
 }
 
 /// In a table cell the menu adds the table's inserts and deletes, which change the rows, the
-/// columns and the table at the caret's cell, each in one undo step.
+/// columns and the table at the caret's cell, each in one undo step, and its borders.
 #[gpui::test]
 fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     cx: &mut TestAppContext,
@@ -224,13 +262,14 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
         [
             "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
             "Insert link, New comment",
-            "Insert row above, Insert row below, Insert column left, Insert column right",
+            "Insert",
             "Delete row, Delete column, Delete table",
+            "Borders",
             "Table properties",
             "Clear formatting"
         ]
     );
-    choose(&view, cx, "Insert row below");
+    choose_in(&view, cx, "Insert", "Insert row below");
     assert_eq!(
         (text(&view, cx), selection(&view, cx)),
         ("A1\n\n\n\n\n\nAfter".to_owned(), 4..4),
@@ -238,7 +277,7 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     );
     let on_a1 = character_point(&view, cx, 0);
     right_click(cx, on_a1);
-    choose(&view, cx, "Insert column right");
+    choose_in(&view, cx, "Insert", "Insert column right");
     assert_eq!(
         (text(&view, cx), selection(&view, cx)),
         ("A1\n\n\n\n\n\n\n\n\nAfter".to_owned(), 3..3),

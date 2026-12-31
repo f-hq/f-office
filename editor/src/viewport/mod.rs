@@ -43,9 +43,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use f_office::{LinkTarget, Page, StoryParagraph, TextLine, TextStory};
+use f_office_docs::editor::TableEdit;
 use f_office_docs::{
     CaretMove, DrawRequest, Frame, Handled, HitKind, PIXELS_PER_POINT, PagePoint, PointerEvent,
-    Rect, ScrollBlock, TableLine, TextPlace, TextRange, Viewer, Zoom,
+    Rect, ScrollBlock, TableHandles, TableLine, TextPlace, TextRange, Viewer, Zoom,
 };
 use f_office_fonts::FontDb;
 use f_office_raster::{RasterRequest, RasterResponse, RasterWorkerEngine};
@@ -1069,6 +1070,32 @@ impl Viewport {
     #[must_use]
     pub fn cell_size(&self, place: TextPlace) -> Option<(f64, Option<f64>)> {
         self.viewer.cell_size(place)
+    }
+
+    /// The handles of the tables of the body on page `page`, in points of the page, each handle
+    /// `side` CSS pixels across at the zoom; empty for a page whose text the core lacks.
+    #[must_use]
+    pub fn table_handles(&self, page: usize, side: f64) -> Vec<TableHandles> {
+        self.viewer.table_handles(page, side)
+    }
+
+    /// Word's Distribute Rows for the rows `rows` of the body's table that holds `place`, or
+    /// for all its rows without `rows`; none when one of them has no height on the pages that
+    /// the core holds, and away from the body's tables.
+    #[must_use]
+    pub fn distribute_rows(
+        &self,
+        place: TextPlace,
+        rows: Option<(usize, usize)>,
+    ) -> Option<TableEdit> {
+        self.viewer.distribute_rows(place, rows)
+    }
+
+    /// How many CSS pixels a point of the pages takes at the zoom of the last frame; none
+    /// before the first frame.
+    #[must_use]
+    pub fn pixels_per_point(&self) -> Option<f64> {
+        Some(self.frame.as_ref()?.zoom * PIXELS_PER_POINT)
     }
 
     /// The point of the viewport point `at` in points from the top left corner of page `page`,

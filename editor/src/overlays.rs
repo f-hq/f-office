@@ -24,6 +24,7 @@ use f_office_docs::{Rect, TextRange};
 use gpui::{Corners, Hsla, Pixels, Point, RenderImage, Window, fill, px, rgb};
 
 use crate::presence::{SELECTION_TINT, SQUARE_CORNER, square_of};
+use crate::theme::{LIGHT, Palette};
 use crate::viewport::Viewport;
 use crate::viewport::paint::window_bounds;
 
@@ -43,6 +44,10 @@ const GUIDE_DOT: f64 = 1.0;
 /// The most dots of the table guide, more than a line across any window has.
 const GUIDE_DOTS: usize = 8192;
 
+/// The opacity of the palette's color over the cells of a tracked row, so that the page and its
+/// text show through.
+const TRACKED_CELLS_TINT: f32 = 0.16;
+
 /// The colors of the overlays.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayColors {
@@ -54,17 +59,31 @@ pub struct OverlayColors {
     pub current_found: Hsla,
     /// The caret and the underline of the composition.
     pub caret: Hsla,
+    /// The fill of the cells of a row that a tracked change inserted.
+    pub inserted_cells: Hsla,
+    /// The fill of the cells of a row that a tracked change deleted.
+    pub deleted_cells: Hsla,
 }
 
 impl OverlayColors {
-    /// The light colors of the Tier 1 viewer's marks, with a black caret.
+    /// The light colors of the Tier 1 viewer's marks, with a black caret, and the fills of
+    /// tracked rows of the light palette.
     #[must_use]
     pub fn light() -> Self {
+        Self::of(&LIGHT)
+    }
+
+    /// The colors of the Tier 1 viewer's marks, with a black caret, and the fills of tracked
+    /// rows in the success and the error colors of `palette`, tinted over the page.
+    #[must_use]
+    pub fn of(palette: &Palette) -> Self {
         Self {
             selection: rgb(0x00a8_c7fa).into(),
             found: rgb(0x00fd_e293).into(),
             current_found: rgb(0x00f9_ab00).into(),
             caret: rgb(0x0000_0000).into(),
+            inserted_cells: palette.positive.hsla().opacity(TRACKED_CELLS_TINT),
+            deleted_cells: palette.negative.hsla().opacity(TRACKED_CELLS_TINT),
         }
     }
 }
@@ -72,6 +91,10 @@ impl OverlayColors {
 /// What a mark marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkKind {
+    /// A cell of a table row that a tracked change inserted (`w:trPr/w:ins`).
+    InsertedCell,
+    /// A cell of a table row that a tracked change deleted (`w:trPr/w:del`).
+    DeletedCell,
     /// The text of an open comment, in its author's fill as `0xRRGGBB`.
     Comment {
         /// The fill.
@@ -139,11 +162,24 @@ pub struct Mark {
     ink: Option<(Rect, Arc<RenderImage>)>,
 }
 
+/// What the marks of a frame mark besides the selected text.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MarksOf<'a> {
+    /// Boxes of the viewport that the marks fill, such as the cells of tracked rows, each with
+    /// its kind.
+    pub fills: &'a [(Rect, MarkKind)],
+    /// The text ranges that the marks mark, each with its kind.
+    pub ranges: &'a [(TextRange, MarkKind)],
+    /// The boxes in the viewport of the selected table cells, which the marks of the selection
+    /// fill in place of the selected text, when whole cells are selected.
+    pub selected_cells: Option<&'a [Rect]>,
+}
+
 /// The overlays of one frame, in the viewport's CSS pixels.
 #[derive(Clone, Default)]
 pub struct Overlays {
-    /// The marks, in the order of their paint: the comments, the matches, the other people's selections, then
-    /// the selection.
+    /// The marks, in the order of their paint: the cells of tracked rows, the comments, the
+    /// matches, the other people's selections, then the selection.
     pub marks: Vec<Mark>,
     /// The underlines of the composition.
     pub composition: Vec<Rect>,
@@ -157,14 +193,15 @@ pub struct Overlays {
 }
 
 impl Overlays {
-    /// The overlays of the pages near the viewport: the marks of the text ranges of `ranges`,
-    /// each with its kind, in their order (the comments, the matches, then the other people's selections), and
-    /// of the selection, the underline of `composition`, the composed text in the display
-    /// document, and the caret when `caret_shown`. The page ink that no mark of the frame uses
-    /// goes.
+    /// The overlays of the pages near the viewport: the marks of the boxes of `fills`, the
+    /// cells of tracked rows, then of the text ranges of `ranges`, each with its kind, in their
+    /// order (the comments, the matches, then the other people's selections), and of the
+    /// selection, or of the boxes of `selected_cells` when whole table cells are selected, the
+    /// underline of `composition`, the composed text in the display document, and the caret
+    /// when `caret_shown`. The page ink that no mark of the frame uses goes.
     pub fn collect(
         viewport: &mut Viewport,
-        ranges: &[(TextRange, MarkKind)],
+        marks_of: MarksOf<'_>,
         composition: Option<TextRange>,
         caret_shown: bool,
     ) -> Self {
@@ -173,17 +210,24 @@ impl Overlays {
             .map(|frame| frame.pages.iter().map(|shown| shown.index).collect())
             .unwrap_or_default();
         let mut marks: Vec<(usize, Rect, MarkKind)> = Vec::new();
-        for &(range, kind) in ranges {
+        let mut mark = |viewport: &Viewport, place: Rect, kind: MarkKind| {
+            if let Some(page) = page_under(viewport, &near, place) {
+                marks.push((page, place, kind));
+            }
+        };
+        for &(place, kind) in marks_of.fills {
+            mark(viewport, place, kind);
+        }
+        for &(range, kind) in marks_of.ranges {
             for place in viewport.range_boxes(range) {
-                if let Some(page) = page_under(viewport, &near, place) {
-                    marks.push((page, place, kind));
-                }
+                mark(viewport, place, kind);
             }
         }
-        for place in viewport.selection_boxes() {
-            if let Some(page) = page_under(viewport, &near, place) {
-                marks.push((page, place, MarkKind::Selection));
-            }
+        let selection = marks_of
+            .selected_cells
+            .map_or_else(|| viewport.selection_boxes(), <[Rect]>::to_vec);
+        for place in selection {
+            mark(viewport, place, MarkKind::Selection);
         }
         let marks = marks
             .into_iter()
@@ -227,6 +271,8 @@ impl Overlays {
     pub fn paint(&self, window: &mut Window, origin: Point<Pixels>, colors: OverlayColors) {
         for mark in &self.marks {
             let color = match mark.kind {
+                MarkKind::InsertedCell => colors.inserted_cells,
+                MarkKind::DeletedCell => colors.deleted_cells,
                 MarkKind::Comment { color_rgb } => rgb(color_rgb).into(),
                 MarkKind::Found => colors.found,
                 MarkKind::CurrentFound => colors.current_found,

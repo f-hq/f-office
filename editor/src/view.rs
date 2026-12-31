@@ -46,20 +46,21 @@ use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
     EditorCommand, EditorSession, HitKind, HostAction, MarkupDisplay, NodeKey, Rect, Selection,
-    SelectionFormat, TextPlace, TextRange, ZoomLevel,
+    SelectionFormat, TablePart, TextPlace, TextRange, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
 use crate::objects::Objects;
 use crate::on_page::OnPage;
-use crate::overlays::{MarkKind, OverlayColors, Overlays};
+use crate::overlays::{MarkKind, MarksOf, OverlayColors, Overlays};
 use crate::perf::{PerfStats, RasterStart};
 use crate::presence::Presences;
 use crate::raster_worker::RasterWorker;
 #[cfg(target_family = "wasm")]
 use crate::raster_worker::Reply;
 use crate::roster::Roster;
+use crate::table_controls::TableControls;
 use crate::table_drag::{TABLE_LINE_REACH, TableDrag, resize_shape};
 use crate::theme::ChromeTheme;
 use crate::viewport::paint::{PageColors, PagePaint, paint_pages, viewport_point, window_bounds};
@@ -70,6 +71,9 @@ pub use crate::input::{INPUT_SHORTCUTS, InputShortcut, KeyAction, PageMenuItem, 
 
 /// How long the caret shows and then hides while it blinks.
 const CARET_BLINK: Duration = Duration::from_millis(530);
+
+/// The least space between the editor page menu and the window's sides, in logical pixels.
+const PAGE_MENU_MARGIN: f32 = 8.0;
 
 /// Snapshot of editor state for tests and web smoke-test diagnostics.
 #[derive(Clone, Debug)]
@@ -138,6 +142,9 @@ pub struct EditorView {
     pub(crate) presses: u64,
     /// The drag of a table line that a press took, while the press lasts.
     pub(crate) table_drag: Option<TableDrag>,
+    /// The controls of the tables: the table under the pointer and a press on a handle, an
+    /// inserter or a place that selects a part of a table.
+    pub(crate) table_controls: TableControls,
     /// The picture or the shape that the reader selected, with its drag and its crop mode.
     pub(crate) objects: Objects,
     /// The controls on the pages and the drag of the selected text.
@@ -259,6 +266,7 @@ impl EditorView {
             press: None,
             presses: 0,
             table_drag: None,
+            table_controls: TableControls::default(),
             objects: Objects::default(),
             on_page: OnPage::default(),
             caret_visible: true,
@@ -555,7 +563,8 @@ impl EditorView {
     /// Gives the session the viewer core's selection, after the pointer or a caret key moved
     /// it. When the source does not hold it, such as a place in a note, the core takes
     /// the session's selection back, so that the caret that the core draws always stands where
-    /// the next edit goes.
+    /// the next edit goes. A selection from one cell of a table into another cell of it selects
+    /// the whole cells between them, as in Word.
     pub(crate) fn selection_from_core(&mut self) {
         let others = self.viewport.other_ranges();
         let others: Vec<EditRange> = (others.into_iter())
@@ -581,9 +590,28 @@ impl EditorView {
                     self.refusal = Some(refusal);
                 }
             }
-            Some(range) => self.set_session_selection(range),
+            Some(range) => {
+                self.set_session_selection(range);
+                if self.crosses_cells(range)
+                    && let Some(cells) = self.doc.session().table_part_selection(TablePart::Cells)
+                {
+                    self.set_session_selection(cells);
+                }
+            }
             None => self.selection_to_core(),
         }
+    }
+
+    /// Whether `range` runs from one cell of a table into another cell of the same table.
+    fn crosses_cells(&self, range: Selection) -> bool {
+        let source = self.doc.source();
+        let (anchor, focus) = (
+            source.cell_of(range.anchor.paragraph),
+            source.cell_of(range.focus.paragraph),
+        );
+        anchor.zip(focus).is_some_and(|(anchor, focus)| {
+            anchor != focus && source.table_of(anchor) == source.table_of(focus)
+        })
     }
 
     /// Gives the viewer core the session's selection, after a command or a relayout, or while
@@ -759,7 +787,7 @@ impl EditorView {
 
     /// Sets the session's selection, which a session refuses only for a place outside the
     /// source's body; the core then keeps its own.
-    fn set_session_selection(&mut self, selection: Selection) {
+    pub(crate) fn set_session_selection(&mut self, selection: Selection) {
         if let Err(refusal) = self.doc.dispatch(EditorCommand::SetSelection(selection)) {
             self.refusal = Some(refusal);
         }
@@ -1187,7 +1215,8 @@ impl EditorView {
         } else if self.viewport.selecting() {
             Some(CursorStyle::IBeam)
         } else {
-            self.table_drag.map(|drag| resize_shape(drag.kind()))
+            (self.table_drag.map(|drag| resize_shape(drag.kind())))
+                .or_else(|| self.table_press_shape())
         };
         let bounds = self.canvas_bounds();
         let position = window.mouse_position();
@@ -1209,8 +1238,13 @@ impl EditorView {
             .contains(&position)
             .then(|| self.viewport.table_line_at(at, TABLE_LINE_REACH))
             .flatten();
+        let control = (bounds.contains(&position))
+            .then(|| self.table_control_shape(at))
+            .flatten();
         let style = if let Some(line) = line {
             resize_shape(line.kind)
+        } else if let Some(style) = control {
+            style
         } else if let Some((style, _)) = object {
             style
         } else if self.over_heading_toggle(at) {
@@ -1472,6 +1506,7 @@ impl EditorView {
                 return;
             }
             view.cancel_table_drag(cx);
+            view.cancel_table_control(cx);
             view.cancel_object_drag(cx);
             view.cancel_text_drag();
             if view.press.take().is_some() {
@@ -1602,14 +1637,27 @@ impl Render for EditorView {
         ranges.extend(self.found_ranges());
         let remote = self.remote_drawing(window, cx);
         ranges.extend(remote.marks);
+        let fills = self.tracked_row_fills();
+        let selected_cells = self.selected_cell_boxes();
         let mut overlays = Overlays::collect(
             &mut self.viewport,
-            &ranges,
+            MarksOf {
+                fills: &fills,
+                ranges: &ranges,
+                selected_cells: selected_cells.as_deref(),
+            },
             self.doc.ime_text_range(),
             caret_shown,
         );
+        if selected_cells.is_some() {
+            // Selected cells show as whole cells, without a caret, as in Word.
+            overlays.caret = None;
+        }
         overlays.remote_carets = remote.carets;
         overlays.table_guide = self.table_guide();
+        let pointer_at = viewport_point(self.canvas_bounds().origin, window.mouse_position());
+        let table_controls = self.table_controls_drawing(pointer_at);
+        self.table_controls.shown = table_controls;
         let object = self.object_drawing();
         if object.is_some() {
             // The frame shows the choice of an object, and not the mark and the caret of text.
@@ -1626,7 +1674,9 @@ impl Render for EditorView {
         let headings = self.heading_toggles(cx);
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
-        let page_colors = PageColors::of(ChromeTheme::palette(cx));
+        let palette = ChromeTheme::palette(cx);
+        let page_colors = PageColors::of(palette);
+        let overlay_colors = OverlayColors::of(palette);
         let paper_only = self.viewport.paper_only();
         let entity = cx.entity();
         let moves = cx.entity();
@@ -1722,10 +1772,12 @@ impl Render for EditorView {
                                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                     paint_pages(window, bounds, &pages, page_colors, paper_only);
                                     margin_chrome.paint(window, bounds.origin);
-                                    let colors = OverlayColors::light();
-                                    overlays.paint(window, bounds.origin, colors);
+                                    overlays.paint(window, bounds.origin, overlay_colors);
+                                    if let Some(controls) = &table_controls {
+                                        controls.paint(window, bounds.origin, palette);
+                                    }
                                     if let Some(object) = &object {
-                                        object.paint(window, bounds.origin, colors.caret);
+                                        object.paint(window, bounds.origin, overlay_colors.caret);
                                     }
                                 });
                                 if let Some(frame) = canvas_frame {
@@ -1748,7 +1800,7 @@ impl Render for EditorView {
                 deferred(
                     anchored()
                         .position(*at)
-                        .snap_to_window_with_margin(px(8.0))
+                        .snap_to_window_with_margin(px(PAGE_MENU_MARGIN))
                         .child(
                             div()
                                 .debug_selector(|| "keyboard-page-menu".to_owned())
@@ -1834,7 +1886,10 @@ fn populate_page_menu_groups(
             }));
         }
     }
-    menu
+    // Word shows the whole menu of a selected row or table, which is longer than the menu
+    // library's height for a long menu: a long page menu may take the window's height, and its
+    // place moves up until it fits.
+    menu.max_h(window.viewport_size().height - px(2.0 * PAGE_MENU_MARGIN))
 }
 
 /// Fills a menu of the editor page menu with the items `groups`, each with its check mark.
