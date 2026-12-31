@@ -166,7 +166,7 @@ fn build_placed(
             guide_align(align, letters),
         );
         let item = rubies::spaced(slice, gap);
-        let told = told_item(&item, (align, item_width, total_width), lead);
+        let told = told_item(&item, (align, letters), (item_width, total_width), lead);
         if placed.is_empty() {
             rubies::lay(&item, (lead, Length::ZERO), (&mut placed, &mut pen));
             if marked {
@@ -191,18 +191,20 @@ fn build_placed(
     placed
 }
 
-/// What the device learns of the item `item` of an overstrike box `widest` wide under `align`,
-/// whose letters alone are `width` wide and which stands after `lead`. A narrower item under `\ad`
-/// spreads over the whole box, its letters with the room between them or a lone letter with the
-/// room after it, and counts as wide as the box.
+/// What the device learns of the item `item` of `letters` letters of an overstrike box `widest`
+/// wide under `align`, whose letters alone are `width` wide and which stands after `lead`. A
+/// narrower item under `\ad` spreads over the whole box: an item of more letters with the room
+/// between them, which then counts as wide as the box, and a lone letter with the room after it,
+/// which counts as wide as the letter.
 fn told_item(
     item: &[Piece],
-    (align, width, widest): (OverstrikeAlign, Length, Length),
+    (align, letters): (OverstrikeAlign, i64),
+    (width, widest): (Length, Length),
     lead: Length,
 ) -> OverstrikeItem {
     let spread = matches!(align, OverstrikeAlign::Distribute) && width < widest;
     OverstrikeItem {
-        width: if spread {
+        width: if spread && letters > 1 {
             widest
         } else {
             item.iter().map(advance).sum()

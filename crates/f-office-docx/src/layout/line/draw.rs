@@ -6330,8 +6330,9 @@ struct GuideSteps {
 /// widths' sum, then back by the item's lead and its width from the box's start, and on by the
 /// next item's lead. Where an item's two widths differ, or the parts of a dot that the device
 /// leaves out of the items before add up to more than half a dot, the items after it land away
-/// from their places in the box. An item spread over the box ends at the box's end as the device
-/// counts it, and moves no item after it.
+/// from their places in the box. After an item spread over the box, the device goes on to the
+/// box's end as it counts it, so that the item moves the items after it only by the parts of a
+/// dot that it adds to the text across the items.
 #[derive(Clone, Copy, Debug, Default)]
 struct ItemSteps {
     /// The first item, from its marker after the box's first glyph, until that glyph is placed.
@@ -6930,12 +6931,13 @@ impl EdgeGlyphs {
         self.items.moved = place - at - item.lead;
         let went = self.items.went;
         self.items.went = went + item.width;
-        let on = if item.spread {
-            widest
+        let on = device.snap(went + item.width) - device.snap(went);
+        let back = if item.spread {
+            device.snap(item.width)
         } else {
-            device.snap(went + item.width) - device.snap(went)
+            own
         };
-        self.items.after = Some(place + on - lead - own);
+        self.items.after = Some(place + on - lead - back);
     }
 
     /// Where `glyph` stands in a phonetic guide or a `w:fitText` span outside one, whose first

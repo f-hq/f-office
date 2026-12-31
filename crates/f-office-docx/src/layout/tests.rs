@@ -9235,6 +9235,11 @@ fn a_narrower_item_of_an_eq_overstrike_under_ad_ends_at_the_end_of_the_box() {
     // and the device ends it at the box's end, 83 dots on, so that `DD` stands on the box's dot.
     let runs = looked_run(20, "", "Saaa") + &eq_overstrike_field(" eq \\o\\ad(C,DD)");
     assert_eq!(dots_on_word_win(&runs, 'S', "CD"), [167, 167]);
+    // After `S` and two `a` the box starts on dot 125. The lone letters `C` and `E` add their own
+    // widths to the text across the items, 42 and then 41 dots as the nearest to 83 1/3, but each
+    // goes back by its own 42, so that `DDD` lands one dot left of the box's start.
+    let runs = looked_run(20, "", "Saa") + &eq_overstrike_field(" eq \\o\\ad(C,E,DDD)");
+    assert_eq!(dots_on_word_win(&runs, 'S', "CED"), [125, 125, 124]);
 }
 
 #[test]
