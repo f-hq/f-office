@@ -128,6 +128,23 @@ impl Texts {
         Some(heights)
     }
 
+    /// The mean of the heights ([`Texts::row_heights`]) of the rows `rows` (the first and the
+    /// last, from 0) of the body's table that holds `place`, or of all its rows without `rows`,
+    /// in points: the height that Word's Distribute Rows gives each of them. None when one of
+    /// them has no height there, and away from the body's tables.
+    pub(crate) fn distributed_row_height(
+        &self,
+        place: TextPlace,
+        rows: Option<(usize, usize)>,
+    ) -> Option<f64> {
+        let heights = self.row_heights(place)?;
+        let (first, last) = rows.or(heights.len().checked_sub(1).map(|last| (0, last)))?;
+        let chosen = heights.get(first..=last)?;
+        let total = chosen.iter().copied().sum::<Option<f64>>()?;
+        let count = u32::try_from(chosen.len()).ok()?;
+        Some(total / f64::from(count))
+    }
+
     /// The lines of the body that hold `place`, on the pages whose text map the viewer has; none
     /// for a place of another story.
     fn lines_holding(&self, place: TextPlace) -> impl Iterator<Item = &Line> {

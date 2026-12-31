@@ -20,7 +20,7 @@ mod zoom;
 
 use std::ops::Range;
 
-use f_office::{Address, AddressStep, StoryLink, StoryParagraph, TextLine, TextStory};
+use f_office::{Address, AddressStep, Length, StoryLink, StoryParagraph, TextLine, TextStory};
 
 /// A heading of the document's outline, as the engine gives it.
 pub use f_office::OutlineEntry;
@@ -38,6 +38,7 @@ pub use crate::text::{
 pub use crate::zoom::{SMALLEST, STEPS, Zoom};
 
 use crate::drawn::Drawings;
+use crate::editor::TableEdit;
 use crate::input::{Click, Input};
 use crate::places::{Places, places};
 use crate::text::{Found, Texts};
@@ -684,6 +685,28 @@ impl Viewer {
     #[must_use]
     pub fn row_heights(&self, place: TextPlace) -> Option<Vec<Option<f64>>> {
         self.texts.row_heights(place)
+    }
+
+    /// Word's Distribute Rows for the rows `rows` (the first and the last, from 0) of the body's
+    /// table that holds `place`, such as the rows of the selection's cell block, or for all its
+    /// rows without `rows`, as at a caret: each row takes the mean of their heights
+    /// ([`Viewer::row_heights`]), to the nearest twip. None when one of them has no height there,
+    /// and away from the body's tables.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the mean of the heights of rows on a page is a small positive number of twips"
+    )]
+    pub fn distribute_rows(
+        &self,
+        place: TextPlace,
+        rows: Option<(usize, usize)>,
+    ) -> Option<TableEdit> {
+        let height = self.texts.distributed_row_height(place, rows)?;
+        let twip = Length::from_twips(1)?.points_f64();
+        let height_twips = (height / twip).round() as u32;
+        Some(TableEdit::DistributeRows { height_twips })
     }
 
     /// The handles of the tables of the body on page `page` ([`TableHandles`]), in points of

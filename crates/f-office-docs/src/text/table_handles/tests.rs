@@ -137,3 +137,25 @@ fn the_rows_of_a_table_give_their_heights_by_their_rule() {
     let other = tables().table_handles(0, 10.0)[1].cell;
     assert_eq!(texts.row_heights(other), Some(vec![Some(18.0)]));
 }
+
+#[test]
+fn distribute_rows_takes_the_mean_of_the_heights_of_the_rows() {
+    let mut texts = Texts::new(1);
+    texts.set_story(TextStory::Body, (0..3).map(|_| paragraph("")).collect());
+    texts.set_page(
+        0,
+        &[
+            framed((1, 0), (1, 1), (72, 300), (100, 130)),
+            framed((1, 1), (2, 1), (72, 300), (130, 170)),
+            framed((1, 2), (3, 1), (72, 300), (170, 181)),
+        ],
+    );
+    let place = texts.table_handles(0, 10.0)[0].cell;
+    // The rows are 28, 38 and 9 points high by their rule.
+    assert_eq!(
+        texts.distributed_row_height(place, Some((0, 1))),
+        Some(33.0)
+    );
+    assert_eq!(texts.distributed_row_height(place, None), Some(25.0));
+    assert_eq!(texts.distributed_row_height(place, Some((1, 3))), None);
+}

@@ -1069,7 +1069,7 @@ pub enum TableEdit {
     DistributeColumns,
     /// Give each row of the selection's block, or of the whole table at a caret, the height
     /// `height_twips` by its height rule, as Word's Distribute Rows does with the mean of the
-    /// rows' heights, which the viewer gives ([`crate::Viewer::row_heights`]).
+    /// rows' heights: [`crate::Viewer::distribute_rows`] gives the command with that height.
     DistributeRows {
         /// The height of each row, in twips.
         height_twips: u32,
