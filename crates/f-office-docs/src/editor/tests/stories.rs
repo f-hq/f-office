@@ -1,7 +1,7 @@
 //! Tests of the active story: the commands that open a header, a footer or a note and go back
 //! to the body, the selection that stays in one story, and what Word turns off in a story.
 
-use f_office::transaction::{FindQuery, HeaderPages, StoryKey};
+use f_office::transaction::{Affinity, EditPosition, FindQuery, HeaderPages, StoryKey};
 
 use crate::editor::{CommandOutcome, EditRefusal, EditorCommand, EditorSession, Selection};
 
@@ -224,4 +224,35 @@ fn the_margins_change_from_within_a_header() {
     let start = session.source().start().unwrap();
     assert_eq!(session.source().page_setup(start).margin_top_twips, 2000);
     assert!(matches!(session.active_story(), StoryKey::Header(_)));
+}
+
+/// A selection over the paragraphs of a header holds the places between its ends, and none of
+/// the body.
+#[test]
+fn a_selection_in_a_header_holds_the_paragraphs_between_its_ends() {
+    let mut session = session("Body text");
+    let body = session.selection().focus;
+    run(
+        &mut session,
+        [
+            EditorCommand::InsertHeader(HeaderPages::Default),
+            typed("one"),
+            EditorCommand::SplitParagraph,
+            typed("two"),
+            EditorCommand::SplitParagraph,
+            typed("three"),
+        ],
+    );
+    let header = session.active_story();
+    let middle = session.source().story_paragraphs(header)[1];
+    let range = session.source().story_range(header).unwrap();
+    session
+        .dispatch(EditorCommand::SetSelection(Selection::new(
+            range.start,
+            range.end,
+        )))
+        .unwrap();
+    let within = EditPosition::new(middle, 1, Affinity::Before);
+    assert!(session.selection_holds(within));
+    assert!(!session.selection_holds(body));
 }
