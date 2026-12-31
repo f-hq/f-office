@@ -1,6 +1,7 @@
 //! The pictures and shapes on the pages as the reader handles them (**Selected object**), as in
-//! Word: a press on one selects it, with eight handles on its frame and a turn handle over it; a
-//! drag of it moves it, a drag of a handle sizes it, and a drag of the turn handle turns it. The
+//! Word: a press on one selects it, with eight handles on its frame and a turn handle over it,
+//! but a press inside a shape that holds text, such as a text box, goes into its text, and only
+//! one on its frame selects it; a drag of it moves it, a drag of a handle sizes it, and a drag of the turn handle turns it. The
 //! release makes the change in one undo step, and Escape ends a drag without a change. In the
 //! crop mode the whole picture shows with its cut parts shaded; Enter or a press outside keeps
 //! the crop, and Escape leaves the picture as it was.
@@ -34,6 +35,10 @@ const HANDLE_REACH: f64 = 8.0;
 
 /// How near the pointer must come to the middle of the turn handle to take it, in CSS pixels.
 const TURN_REACH: f64 = 13.0;
+
+/// How near the pointer must come to the frame of a shape that holds text, such as a text box,
+/// to take the shape and not its text, in CSS pixels.
+const EDGE_REACH: f64 = 4.0;
 
 /// How far the middle of the turn handle lies over the frame's top, in CSS pixels, as in Word.
 pub(crate) const TURN_STEM: f64 = 41.0;
@@ -231,16 +236,25 @@ impl EditorView {
         on(selected.page).or_else(|| (0..self.doc.layout_pages_count()).find_map(on))
     }
 
-    /// The objects near the viewport point `at`, the one on top first, with their pages.
+    /// The objects near the viewport point `at`, the one on top first, with their pages. Inside
+    /// a shape that holds text, away from its frame, the point is the text's, as a press there
+    /// goes into a text box in Word, and only the band along the frame is the shape's.
     fn object_at(&self, at: (f64, f64)) -> Option<(usize, PlacedObject)> {
         let PagePoint { page, x, y } = self.viewport.page_point_at(at)?;
         let over_text = self.viewport.over_text(at);
+        let in_its_text = |object: &PlacedObject| {
+            object.properties.holds_text
+                && self
+                    .frame_in_viewport(page, frame_of(object))
+                    .is_some_and(|frame| frame.inset(EDGE_REACH).holds(at))
+        };
         self.doc
             .placed_objects(page)
             .into_iter()
             .filter(|object| {
                 frame_of(object).holds((x, y))
                     && !(over_text && object.properties.wrap == ObjectWrap::Behind)
+                    && !in_its_text(object)
             })
             .max_by_key(|object| (layer(object.properties.wrap), object.properties.order))
             .map(|object| (page, object))

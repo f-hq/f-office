@@ -370,6 +370,22 @@ fn a_drawing_moves_in_the_order_by_one_or_to_an_end() {
     assert_eq!(reordered(2, ObjectOrder::Front), [7, 7, 9]);
 }
 
+/// A text box is a shape that holds text of its own, and a picture holds none.
+#[test]
+fn a_text_box_holds_text_and_a_picture_holds_none() {
+    let source = open(&package(&format!(
+        "<w:p><w:r>{}</w:r><w:r>{}</w:r></w:p>",
+        crate::testing::text_box("Inside"),
+        inline(1)
+    )));
+    let text_box = seen(&source, 0);
+    assert_eq!(text_box.kind, ObjectKind::Shape);
+    assert!(text_box.holds_text);
+    let picture = seen(&source, 1);
+    assert_eq!(picture.kind, ObjectKind::Picture);
+    assert!(!picture.holds_text);
+}
+
 #[test]
 fn a_description_is_set_and_removed() {
     let applied = inline_edited(|object, _| Edit::SetAltText {

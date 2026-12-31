@@ -149,6 +149,8 @@ pub struct ObjectProperties {
     pub alt: String,
     /// Whether a tracked change deleted it.
     pub deleted: bool,
+    /// Whether it is a shape that holds text of its own, as a text box does (`wps:txbx`).
+    pub holds_text: bool,
 }
 
 /// A picture or a shape on a page of a laid out document (**Placed object**): its element, its
@@ -357,6 +359,10 @@ pub(crate) fn properties(part: &XmlPart, drawing: NodeKey) -> Option<ObjectPrope
             .unwrap_or_default()
             .to_owned(),
         deleted: around(part, drawing, &["del", "moveFrom"]).is_some(),
+        holds_text: parts.kind == ObjectKind::Shape
+            && parts
+                .content
+                .is_some_and(|shape| child(part, shape, (WPS, "txbx")).is_some()),
     })
 }
 

@@ -68,6 +68,17 @@ impl Frame {
         ))
     }
 
+    /// It with each side moved `by` toward its middle, down to no width or height.
+    pub(crate) fn inset(&self, by: f64) -> Self {
+        Self {
+            size: (
+                (self.size.0 - 2.0 * by).max(0.0),
+                (self.size.1 - 2.0 * by).max(0.0),
+            ),
+            ..*self
+        }
+    }
+
     /// Whether `place` lies on it.
     pub(crate) fn holds(&self, place: Place) -> bool {
         let (x, y) = self.local(place);

@@ -6,6 +6,8 @@
 //! decides the tracked changes of every story; and another person's caret in a note of a live
 //! room shows on the note.
 
+use std::time::Duration;
+
 use f_office::TextStory;
 use f_office_docs_collab::CollabDoc;
 use f_office_docx::testing::text_box;
@@ -95,8 +97,10 @@ fn double_click_on_first_page(
     double_click(cx, at);
 }
 
-/// A double click of the main button at `at`, as the platform counts its two presses.
+/// A double click of the main button at `at`, as the platform counts its two presses, a moment
+/// after the last press, so that the viewer core counts no earlier press with it.
 fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.executor().advance_clock(Duration::from_secs(1));
     for click_count in 1..=2 {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
@@ -147,6 +151,13 @@ fn a_double_click_in_the_top_margin_opens_the_header_and_escape_closes_it(cx: &m
     double_click_on_first_page(view, cx, (200.0, 40.0));
     assert!(matches!(active(view, cx), StoryKey::Header(_)));
 
+    // The second double click selected a word of the header, with the mini toolbar over it:
+    // Escape takes the mini toolbar away first, and then closes the header.
+    let selected = view.read_with(cx, |view, _| !view.session().selection().is_collapsed());
+    assert!(selected, "the double click selects a word of the header");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(matches!(active(view, cx), StoryKey::Header(_)));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(active(view, cx), StoryKey::Body);
@@ -313,7 +324,8 @@ fn the_commands_that_need_the_body_are_off_in_a_header(cx: &mut TestAppContext) 
     assert_eq!(stories(cx), before);
 }
 
-/// A click inside a text box goes into its story, and Escape out of it into the body.
+/// A click inside a text box goes into its story and selects no shape, and Escape out of it
+/// into the body; a click on the box's frame selects the box as a shape.
 #[gpui::test]
 fn a_click_in_a_text_box_goes_into_it_and_escape_out(cx: &mut TestAppContext) {
     let paragraph = format!("<w:p><w:r>{}</w:r></w:p>", text_box("Boxed words"));
@@ -322,9 +334,23 @@ fn a_click_in_a_text_box_goes_into_it_and_escape_out(cx: &mut TestAppContext) {
     cx.simulate_click(inside, Modifiers::none());
     cx.run_until_parked();
     assert!(matches!(active(&view, cx), StoryKey::TextBox(_)));
+    assert!(
+        view.read_with(cx, |view, _| view.object_on_page())
+            .is_none()
+    );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert_eq!(active(&view, cx), StoryKey::Body);
+    // The box stands in its line as the body's first character, whose box is its frame.
+    let (origin, frame) = story_char_box(&view, cx, TextStory::Body, 0);
+    let on_frame = point(
+        origin.x + px((frame.left + 1.0) as f32),
+        origin.y + px((frame.top + frame.height / 2.0) as f32),
+    );
+    cx.simulate_click(on_frame, Modifiers::none());
+    cx.run_until_parked();
+    let chosen = view.read_with(cx, |view, _| view.object_on_page());
+    assert!(chosen.is_some_and(|chosen| chosen.properties.holds_text));
 }
 
 /// A suggestion in a footnote has its card in the review panel; a click on the card takes the
@@ -450,6 +476,21 @@ fn story_char_point(
     story: TextStory,
     offset: u32,
 ) -> Point<Pixels> {
+    let (origin, found) = story_char_box(view, cx, story, offset);
+    point(
+        origin.x + px((found.left + found.width / 2.0) as f32),
+        origin.y + px((found.top + found.height / 2.0) as f32),
+    )
+}
+
+/// The window point of the viewport's top left corner, and the box in the viewport of the
+/// one-byte character `offset` bytes into the first paragraph of the pages' text `story`.
+fn story_char_box(
+    view: &Entity<EditorView>,
+    cx: &mut VisualTestContext,
+    story: TextStory,
+    offset: u32,
+) -> (Point<Pixels>, Rect) {
     view.read_with(cx, |view, _| {
         let place = |offset: u32| TextPlace {
             story,
@@ -465,10 +506,6 @@ fn story_char_point(
             .range_boxes(range)
             .first()
             .expect("the character shows near the viewport");
-        let origin = view.canvas_bounds().origin;
-        point(
-            origin.x + px((found.left + found.width / 2.0) as f32),
-            origin.y + px((found.top + found.height / 2.0) as f32),
-        )
+        (view.canvas_bounds().origin, found)
     })
 }
