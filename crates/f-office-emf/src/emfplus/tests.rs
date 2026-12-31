@@ -1240,6 +1240,169 @@ fn nested_metafile_amplification_fails_closed_at_shared_budget() {
     assert!(amplify(40).is_none());
 }
 
+/// Builds a placeable WMF stream with optional 2-byte zero pad after the 22-byte header,
+/// returning `(prefixed_bytes, std_wmf_len)`.
+fn build_placeable_wmf(
+    bbox: [i16; 4],
+    rects: &[([i16; 4], [u8; 4])],
+    pad24: bool,
+) -> (Vec<u8>, u32) {
+    let rec = |rfn: u16, payload: &[u8]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(6 + payload.len());
+        let words = u32::try_from(3 + payload.len() / 2).expect("word count");
+        out.extend_from_slice(&words.to_le_bytes());
+        out.extend_from_slice(&rfn.to_le_bytes());
+        out.extend_from_slice(payload);
+        out
+    };
+    let [l, t, r, b] = bbox;
+    let mut body = Vec::new();
+    body.extend_from_slice(&rec(0x0103, &8u16.to_le_bytes()));
+    body.extend_from_slice(&rec(0x020B, &[t.to_le_bytes(), l.to_le_bytes()].concat()));
+    body.extend_from_slice(&rec(
+        0x020C,
+        &[(b - t).to_le_bytes(), (r - l).to_le_bytes()].concat(),
+    ));
+    for &([x0, y0, x1, y1], rgba) in rects {
+        let mut brush = vec![0, 0];
+        brush.extend_from_slice(&rgba);
+        brush.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(&rec(0x02FC, &brush));
+        body.extend_from_slice(&rec(0x012D, &0u16.to_le_bytes()));
+        body.extend_from_slice(&rec(0x02FA, &[5, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        body.extend_from_slice(&rec(0x012D, &1u16.to_le_bytes()));
+        body.extend_from_slice(&rec(
+            0x041B,
+            &[
+                y1.to_le_bytes(),
+                x1.to_le_bytes(),
+                y0.to_le_bytes(),
+                x0.to_le_bytes(),
+            ]
+            .concat(),
+        ));
+        body.extend_from_slice(&rec(0x01F0, &0u16.to_le_bytes()));
+        body.extend_from_slice(&rec(0x01F0, &1u16.to_le_bytes()));
+    }
+    body.extend_from_slice(&rec(0x0000, &[]));
+    let mut std_wmf = Vec::with_capacity(18 + body.len());
+    let file_words = u32::try_from(usize::midpoint(18, body.len())).expect("file words");
+    std_wmf.extend_from_slice(&1u16.to_le_bytes());
+    std_wmf.extend_from_slice(&9u16.to_le_bytes());
+    std_wmf.extend_from_slice(&0x0300u16.to_le_bytes());
+    std_wmf.extend_from_slice(&file_words.to_le_bytes());
+    std_wmf.extend_from_slice(&4u16.to_le_bytes());
+    std_wmf.extend_from_slice(&10u32.to_le_bytes());
+    std_wmf.extend_from_slice(&0u16.to_le_bytes());
+    std_wmf.extend_from_slice(&body);
+
+    let mut prefix = Vec::with_capacity(24);
+    prefix.extend_from_slice(&crate::codes::META_PLACEABLE_KEY.to_le_bytes());
+    prefix.extend_from_slice(&0u16.to_le_bytes());
+    for edge in bbox {
+        prefix.extend_from_slice(&edge.to_le_bytes());
+    }
+    prefix.extend_from_slice(&100u16.to_le_bytes());
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    let checksum = prefix
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0u16, |acc, c| acc ^ u16::from_le_bytes(*c));
+    prefix.extend_from_slice(&checksum.to_le_bytes());
+    if pad24 {
+        prefix.extend_from_slice(&[0, 0]);
+    }
+    let mut out = prefix;
+    out.extend_from_slice(&std_wmf);
+    let declared = u32::try_from(std_wmf.len()).expect("std wmf len");
+    (out, declared)
+}
+
+#[test]
+fn nested_placeable_wmf_plays_padded_prefix_crop_and_rejects_malformed() {
+    const METAFILE_WMF_PLAIN: u32 = 1;
+    const METAFILE_WMF_PLACEABLE: u32 = 2;
+    let wmf_obj = |ep: &mut EpBuf, kind: u32, bytes: &[u8], declared: u32| {
+        let mut data = Vec::with_capacity(16 + bytes.len());
+        data.extend_from_slice(&0xDBC0_1002u32.to_le_bytes());
+        data.extend_from_slice(&2u32.to_le_bytes());
+        data.extend_from_slice(&kind.to_le_bytes());
+        data.extend_from_slice(&declared.to_le_bytes());
+        data.extend_from_slice(bytes);
+        while !data.len().is_multiple_of(4) {
+            data.push(0);
+        }
+        ep.rec(0x4008, 0x0500, &data);
+    };
+    let (w24, sz24) = build_placeable_wmf(
+        [0, 0, 200, 100],
+        &[
+            ([0, 0, 100, 100], [0, 0, 255, 0]),
+            ([100, 0, 200, 100], [0, 180, 0, 0]),
+        ],
+        true,
+    );
+    let mut ep = EpBuf::default();
+    wmf_obj(&mut ep, METAFILE_WMF_PLACEABLE, &w24, sz24);
+    ep.draw_image_points(
+        0,
+        [0.0, 0.0, 200.0, 100.0],
+        [(0.0, 0.0), (101.0, 0.0), (0.0, 81.0)],
+    );
+    let drawings = super::try_play(&wrap_dual(&ep), test_frame()).expect("padded placeable WMF");
+    let mut colors = Vec::new();
+    colors_in_order(&drawings.value, false, &mut colors);
+    assert_eq!(
+        colors,
+        vec![
+            (Rgb::from_hex("0000FF").unwrap(), true),
+            (Rgb::from_hex("00B400").unwrap(), true),
+        ]
+    );
+
+    // 22-byte prefix without the 2-byte zero pad fails closed.
+    let (w22, sz22) = build_placeable_wmf(
+        [0, 0, 200, 100],
+        &[([0, 0, 100, 100], [0, 0, 255, 0])],
+        false,
+    );
+    let mut ep22 = EpBuf::default();
+    wmf_obj(&mut ep22, METAFILE_WMF_PLACEABLE, &w22, sz22);
+    ep22.draw_image_points(
+        0,
+        [0.0, 0.0, 200.0, 100.0],
+        [(0.0, 0.0), (101.0, 0.0), (0.0, 81.0)],
+    );
+    assert!(super::try_play(&wrap_dual(&ep22), test_frame()).is_none());
+
+    // Plain (non-placeable) WMF fails closed.
+    let mut ep_plain = EpBuf::default();
+    wmf_obj(&mut ep_plain, METAFILE_WMF_PLAIN, &w24[24..], sz24);
+    ep_plain.draw_image_points(
+        0,
+        [0.0, 0.0, 200.0, 100.0],
+        [(0.0, 0.0), (101.0, 0.0), (0.0, 81.0)],
+    );
+    assert!(super::try_play(&wrap_dual(&ep_plain), test_frame()).is_none());
+
+    // Non-zero placeable origin maps cleanly onto the destination rectangle.
+    let (w_org, sz_org) = build_placeable_wmf(
+        [100, 50, 300, 150],
+        &[([100, 50, 300, 150], [0, 0, 255, 0])],
+        true,
+    );
+    let mut ep_org = EpBuf::default();
+    wmf_obj(&mut ep_org, METAFILE_WMF_PLACEABLE, &w_org, sz_org);
+    ep_org.draw_image_points(
+        0,
+        [100.0, 50.0, 200.0, 100.0],
+        [(0.0, 0.0), (101.0, 0.0), (0.0, 81.0)],
+    );
+    let org_drawings = super::try_play(&wrap_dual(&ep_org), test_frame()).expect("non-zero origin");
+    assert!(right_edge(&org_drawings.value).is_some_and(|x| x > 0));
+}
+
 /// The colors of the paths of `drawings` in painting order, inside their clips, each with
 /// whether a clip holds it.
 fn colors_in_order(drawings: &[Drawing], clipped: bool, out: &mut Vec<(Rgb, bool)>) {

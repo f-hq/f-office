@@ -20,11 +20,17 @@ const IMAGE_BITMAP: u32 = 1;
 /// The type of an image that holds a metafile (MS-EMFPLUS 2.1.1.15 `ImageDataType`).
 const IMAGE_METAFILE: u32 = 2;
 
-/// The types of a metafile that hold an EMF file (MS-EMFPLUS 2.1.1.21 `MetafileDataType`): one
-/// of GDI records, one of EMF+ records only, and one of both.
+/// The types of a metafile that hold a placeable WMF or an EMF file: one with a placeable
+/// header, one of GDI records, one of EMF+ records only, and one of both.
+const METAFILE_WMF_PLACEABLE: u32 = 2;
 const METAFILE_EMF: u32 = 3;
 const METAFILE_EMF_PLUS_ONLY: u32 = 4;
 const METAFILE_EMF_PLUS_DUAL: u32 = 5;
+
+/// The length of a placeable WMF header, and the padded prefix written before the standard WMF
+/// bytes inside an EMF+ metafile image object (22-byte header followed by a 2-byte zero pad).
+const PLACEABLE_HEADER_BYTES: usize = 22;
+const PLACEABLE_PREFIX_BYTES: usize = 24;
 
 /// A bitmap of pixels, or of a compressed file (MS-EMFPLUS 2.1.1.2 `BitmapDataType`).
 const BITMAP_PIXELS: u32 = 0;
@@ -46,30 +52,62 @@ pub(super) struct EpBitmap {
     image: Image,
 }
 
-/// The EMF file that an `EmfPlusImage` object of a metafile holds (MS-EMFPLUS 2.2.2.27).
+/// The kind of metafile stored in [`EpMetafile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MetafileKind {
+    /// An EMF, EMF+ only, or EMF+ dual file.
+    Emf,
+    /// A placeable WMF file (normalized to its 22-byte placeable header plus standard WMF bytes).
+    WmfPlaceable,
+}
+
+/// The metafile bytes that an `EmfPlusImage` object holds.
 #[derive(Clone, Debug)]
 pub(super) struct EpMetafile {
-    /// The bytes of the EMF file.
+    /// Whether the bytes are an EMF file or a placeable WMF file.
+    pub(super) kind: MetafileKind,
+    /// The bytes of the metafile.
     pub(super) file: Rc<[u8]>,
 }
 
-/// Parses an `EmfPlusImage` object that holds a metafile of the type EMF, EMF+ only or EMF+
-/// dual; `None` for a bitmap, a WMF file and a size past the object's data.
+/// Parses an `EmfPlusImage` object that holds a metafile of type placeable WMF, EMF, EMF+ only,
+/// or EMF+ dual; `None` for a bitmap, a non-placeable WMF, a malformed placeable prefix, and a
+/// size past the object's data.
 pub(super) fn parse_metafile(cursor: &mut Cursor<'_>) -> Option<EpMetafile> {
     let _version = cursor.u32()?;
     if cursor.u32()? != IMAGE_METAFILE {
         return None;
     }
     let kind = cursor.u32()?;
-    if !matches!(
-        kind,
-        METAFILE_EMF | METAFILE_EMF_PLUS_ONLY | METAFILE_EMF_PLUS_DUAL
-    ) {
+    let size = usize::try_from(cursor.u32()?).ok()?;
+    match kind {
+        METAFILE_EMF | METAFILE_EMF_PLUS_ONLY | METAFILE_EMF_PLUS_DUAL => Some(EpMetafile {
+            kind: MetafileKind::Emf,
+            file: cursor.take(size)?.into(),
+        }),
+        METAFILE_WMF_PLACEABLE => parse_placeable_wmf(cursor, size),
+        _ => None,
+    }
+}
+
+/// Reads a placeable WMF metafile image object: a 24-byte Aldus prefix (22-byte header followed
+/// by a 2-byte zero pad) and `size` bytes of standard WMF records, normalized to the 22-byte
+/// header followed by the WMF records.
+fn parse_placeable_wmf(cursor: &mut Cursor<'_>, size: usize) -> Option<EpMetafile> {
+    let prefix = cursor.take(PLACEABLE_PREFIX_BYTES)?;
+    let key = u32::from_le_bytes(prefix.get(..4)?.try_into().ok()?);
+    if key != crate::codes::META_PLACEABLE_KEY
+        || prefix.get(PLACEABLE_HEADER_BYTES..PLACEABLE_PREFIX_BYTES)? != [0, 0]
+    {
         return None;
     }
-    let size = usize::try_from(cursor.u32()?).ok()?;
+    let body = cursor.take(size)?;
+    let mut normalized = Vec::with_capacity(PLACEABLE_HEADER_BYTES.checked_add(size)?);
+    normalized.extend_from_slice(prefix.get(..PLACEABLE_HEADER_BYTES)?);
+    normalized.extend_from_slice(body);
     Some(EpMetafile {
-        file: cursor.take(size)?.into(),
+        kind: MetafileKind::WmfPlaceable,
+        file: normalized.into(),
     })
 }
 
