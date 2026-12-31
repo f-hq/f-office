@@ -123,6 +123,27 @@ fn the_inserters_of_columns_lie_above_the_table_on_each_line_of_its_first_row() 
 }
 
 #[test]
+fn the_handles_carry_the_frames_of_the_tables_cells_by_rows_and_columns() {
+    let handles = tables().table_handles(0, 10.0);
+    let cells: Vec<_> = (handles[0].cells.iter())
+        .map(|found| (found.frame, found.cell.at.paragraph))
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            ((72.0, 100.0, 172.0, 130.0), 0),
+            ((172.0, 100.0, 300.0, 130.0), 1),
+            ((72.0, 130.0, 172.0, 160.0), 2),
+            ((172.0, 130.0, 300.0, 160.0), 3),
+        ]
+    );
+    let other: Vec<_> = (handles[1].cells.iter())
+        .map(|found| found.cell.at.paragraph)
+        .collect();
+    assert_eq!(other, [4]);
+}
+
+#[test]
 fn a_page_without_a_framed_cell_has_no_handles() {
     let mut texts = Texts::new(2);
     texts.set_story(TextStory::Body, vec![paragraph("")]);

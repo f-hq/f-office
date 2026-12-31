@@ -33,7 +33,8 @@ pub use crate::input::{
 pub use crate::places::{GAP, PIXELS_PER_POINT, Rect};
 pub use crate::text::{
     CaretMove, DictionaryError, HandleBox, PageBox, PageLink, ReadingParagraph, StoryOffset,
-    TableHandles, TableInserter, TableLine, TableLineKind, TextPlace, TextRange, Unit, Words,
+    TableCellBox, TableHandles, TableInserter, TableLine, TableLineKind, TextPlace, TextRange,
+    Unit, Words,
 };
 pub use crate::zoom::{SMALLEST, STEPS, Zoom};
 

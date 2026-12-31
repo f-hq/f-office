@@ -26,7 +26,7 @@ pub use crate::text::links::PageLink;
 pub use crate::text::navigate::CaretMove;
 pub use crate::text::reading::ReadingParagraph;
 pub(crate) use crate::text::search::Found;
-pub use crate::text::table_handles::{HandleBox, TableHandles, TableInserter};
+pub use crate::text::table_handles::{HandleBox, TableCellBox, TableHandles, TableInserter};
 pub use crate::text::table_lines::{TableLine, TableLineKind};
 use crate::text::units::needs_dictionaries;
 pub use crate::text::units::{DictionaryError, Unit, Words};

@@ -4,7 +4,9 @@
 //! resizes it; and the inserters, circles on the outside of its left side at the lines between
 //! its rows and above its top at the lines between its columns, each of which adds a row or a
 //! column at its line. They come from the frames of the table's cells on a page, as the table
-//! lines do, so a table whose rows all split between pages offers none there.
+//! lines do, so a table whose rows all split between pages offers none there. They also carry
+//! the boxes of those cells, which the editor fills when they are selected and in which it finds
+//! the part of the table under the pointer.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +36,18 @@ pub struct TableInserter {
     pub after: bool,
 }
 
+/// A cell of a table of the body on a page (**Table handles**): its **Cell frame** and a place in
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TableCellBox {
+    /// The box of its frame: the grid lines on its left and right, the top of its row and the
+    /// bottom of its last row on the page.
+    pub frame: HandleBox,
+    /// The place at the start of its first line on the page.
+    pub cell: TextPlace,
+}
+
 /// The handles of a table of the body on a page (**Table handles**), in points of the page.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -58,6 +72,9 @@ pub struct TableHandles {
     /// A place in the table's first cell on the page, which names the table to the commands
     /// that move and resize it.
     pub cell: TextPlace,
+    /// The cells of the table that have a frame on the page, by their rows and then their
+    /// columns.
+    pub cells: Vec<TableCellBox>,
 }
 
 impl Texts {
@@ -99,6 +116,8 @@ fn handles_of(page: usize, cells: &[FramedCell<'_>], side: f64) -> Option<TableH
     let table = cells.iter().fold(start, fold);
     let (left, top, right, bottom) = table;
     let half = side / 2.0;
+    let mut ordered: Vec<&FramedCell<'_>> = cells.iter().collect();
+    ordered.sort_by_key(|cell| (cell.place.row, cell.place.column));
     Some(TableHandles {
         page,
         table,
@@ -107,6 +126,18 @@ fn handles_of(page: usize, cells: &[FramedCell<'_>], side: f64) -> Option<TableH
         rows: row_inserters(cells, table, half),
         columns: column_inserters(cells, first, table, half),
         cell: first.start(),
+        cells: ordered
+            .into_iter()
+            .map(|cell| TableCellBox {
+                frame: (
+                    cell.frame.left,
+                    cell.frame.top,
+                    cell.frame.right,
+                    cell.frame.bottom,
+                ),
+                cell: cell.start(),
+            })
+            .collect(),
     })
 }
 
