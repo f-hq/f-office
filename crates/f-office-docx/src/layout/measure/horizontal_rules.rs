@@ -393,4 +393,49 @@ mod tests {
         let rtl_last = own_line(&para(rtl_both, "aa b", "", ""));
         assert_eq!(find(&rtl_hr, 'b').1, find(&rtl_last, 'b').1);
     }
+
+    #[test]
+    fn on_a_document_line_grid_a_rule_follows_its_own_grid_centered_baseline() {
+        let grid_hr = |grid: &str, spacing: &str, sz: u32, mode: Option<u32>| {
+            let body = format!(
+                r##"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:pPr>{spacing}<w:rPr><w:sz w:val="{sz}"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:rect style="width:0;height:1.5pt" o:hralign="center" o:hrstd="t" o:hr="t" fillcolor="#a0a0a0" stroked="f"/></w:pict></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>{grid}</w:sectPr>"##
+            );
+            let target = on_base_with(|profile| profile.with_variant(HorizontalRuleRoom::OwnLine));
+            let list = pass_with(&body, (NORMAL, mode), None, Numbering::default(), target).list;
+            paths(&list)[0]
+        };
+        let auto240 = r#"<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>"#;
+        let auto360 = r#"<w:spacing w:after="0" w:line="360" w:lineRule="auto"/>"#;
+        let atleast400 = r#"<w:spacing w:after="0" w:line="400" w:lineRule="atLeast"/>"#;
+        let lines_grid = r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#;
+        let lines_and_chars = r#"<w:docGrid w:type="linesAndChars" w:linePitch="360"/>"#;
+        // On a 18 pt line grid, the 1.5 pt rule takes the same place regardless of run size or mode.
+        let r12 = grid_hr(lines_grid, auto240, 24, Some(15));
+        assert_eq!(r12, grid_hr(lines_grid, auto240, 16, Some(15)));
+        assert_eq!(r12, grid_hr(lines_grid, auto240, 48, Some(15)));
+        assert_eq!(r12, grid_hr(lines_grid, auto240, 48, None));
+        assert_eq!(r12, grid_hr(lines_and_chars, auto240, 24, Some(15)));
+        let (device, _) = on_base();
+        let room = Length::from_half_points(13).unwrap();
+        let pitch = pt(18);
+        let expected_bottom = |baseline: Length| {
+            twip(device.snap(baseline) - device.snap(params::HORIZONTAL_RULE_MARGIN))
+        };
+        // First line takes 1 grid step (72 + 18 = 90 pt); HR room (6.5 pt) centered in 18 pt.
+        assert_eq!(
+            r12[3],
+            expected_bottom(pt(90) + room + (pitch - room).div_toward_zero(2))
+        );
+        // 1.5x multiple spacing grows the grid line to 27 pt.
+        assert_eq!(
+            grid_hr(lines_grid, auto360, 24, Some(15))[3],
+            expected_bottom(pt(90) + room + (pt(27) - room).div_toward_zero(2))
+        );
+        // atLeast 20 pt puts the extra 2 pt above the 18 pt grid-padded rule box.
+        let grid_base = room + (pitch - room).div_toward_zero(2);
+        assert_eq!(
+            grid_hr(lines_grid, atleast400, 24, Some(15))[3],
+            expected_bottom(pt(90) + pt(20) - (pitch - grid_base))
+        );
+    }
 }
