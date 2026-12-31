@@ -1572,6 +1572,7 @@ fn read_run_child(reader: &mut PartReader, child: NodeId, runs: &mut Vec<Run>, r
             "annotationRef" => run.content.push(Content::CommentMark),
             "separator" => run.content.push(Content::Separator),
             "continuationSeparator" => run.content.push(Content::ContinuationSeparator),
+            "pgNum" => run.content.push(Content::PageNumber),
             "fldChar" => match reader.enumeration(child, "fldCharType", FIELD_CHAR) {
                 Some(FieldChar::Begin) => {
                     run.content.push(Content::FieldBegin);
@@ -1687,10 +1688,9 @@ const RUBY_ALIGN: &Values<RubyAlign> = &Values::new(&[
     another("rightVertical", RubyAlign::Right),
 ]);
 
-/// The children of a run that F-Office leaves out with a warning of their feature: a page
-/// number or a part of the date as an element, not as a field.
-const WARNED_RUN_CHILDREN: [(&str, Feature); 7] = [
-    ("pgNum", Feature::PageNumberElement),
+/// The children of a run that F-Office leaves out with a warning of their feature: parts of
+/// the date as elements, not as fields.
+const WARNED_RUN_CHILDREN: [(&str, Feature); 6] = [
     ("dayShort", Feature::DateBlock),
     ("dayLong", Feature::DateBlock),
     ("monthShort", Feature::DateBlock),

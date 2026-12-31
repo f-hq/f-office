@@ -3471,18 +3471,15 @@ fn reads_bidirectional_embedding_and_override_controls_and_warns_without_val() {
 }
 
 #[test]
-fn leaves_out_a_page_number_element_and_date_elements_with_a_warning_each() {
+fn reads_a_page_number_element_and_leaves_out_date_elements_with_a_warning() {
     let (body, kinds) = body_warned(
         r"<w:p><w:r><w:t>a</w:t><w:pgNum/><w:dayShort/><w:dayLong/><w:monthShort/><w:monthLong/><w:yearShort/><w:yearLong/></w:r></w:p>",
     );
-    assert_eq!(first_content(&body), [&Content::Text("a".into())]);
     assert_eq!(
-        kinds,
-        [
-            ("date-block-not-supported".to_string(), 6),
-            ("page-number-element-not-supported".to_string(), 1),
-        ]
+        first_content(&body),
+        [&Content::Text("a".into()), &Content::PageNumber]
     );
+    assert_eq!(kinds, [("date-block-not-supported".to_string(), 6)]);
 }
 
 #[test]

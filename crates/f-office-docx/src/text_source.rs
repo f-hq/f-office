@@ -329,6 +329,24 @@ impl<N: Copy + Eq + std::fmt::Debug> Walk<N> {
             self.stop(element, 0, node);
             return true;
         }
+        if self.visit_special_stop(tree, node, changes) {
+            return true;
+        }
+        let local = tree.local_name(node).unwrap_or("");
+        if local == "pgNum" && tree.is(node, W, "pgNum") {
+            self.stop("pgNum", 0, node);
+            return true;
+        }
+        SKIPPED.iter().any(|name| tree.is(node, W, name))
+            || (!changes.keeps(local) && tree.is(node, W, local))
+    }
+
+    fn visit_special_stop<T: SourceTree<Node = N>>(
+        &mut self,
+        tree: &T,
+        node: N,
+        changes: Changes,
+    ) -> bool {
         if tree.is(node, W16SE, "symEx") {
             self.stop("symEx", 0, node);
             return true;
@@ -346,9 +364,7 @@ impl<N: Copy + Eq + std::fmt::Debug> Walk<N> {
             self.object(tree, node);
             return true;
         }
-        let local = tree.local_name(node).unwrap_or("");
-        SKIPPED.iter().any(|name| tree.is(node, W, name))
-            || (!changes.keeps(local) && tree.is(node, W, local))
+        false
     }
 
     fn push_text<T: SourceTree<Node = N>>(
@@ -439,7 +455,7 @@ fn ins_context<T: SourceTree>(tree: &T, node: T::Node) -> InsContext<T::Node> {
 
 /// The qualified name of a WordprocessingML element of the lists above, for a message.
 pub(crate) fn element_name(local: &str) -> &'static str {
-    const NAMES: [&str; 24] = [
+    const NAMES: [&str; 25] = [
         "w:tab",
         "w:ptab",
         "w:br",
@@ -448,6 +464,7 @@ pub(crate) fn element_name(local: &str) -> &'static str {
         "w:fldChar",
         "w:sym",
         "w16se:symEx",
+        "w:pgNum",
         "w:footnoteReference",
         "w:endnoteReference",
         "w:footnoteRef",
