@@ -11,8 +11,8 @@ use f_office_drawingml::shape::{
     turned_clockwise,
 };
 use f_office_paint::{
-    Clip, FillRule, Image, ImageColor, ImageFormat, ImageItem, Item, Opacity, PathCommand, Point,
-    Turn,
+    Clip, FillRule, Group, GroupClip, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, Item,
+    Opacity, PathCommand, Point, Turn,
 };
 use f_office_units::scale::DRAWING_WHOLE;
 use f_office_units::{Edges, Length, div_round_i128, saturated};
@@ -377,12 +377,6 @@ impl Picture {
         });
         let color = read_picture_color(reader, blip);
         let crop = shares(reader, doc.child(fill, A, "srcRect"));
-        // The clip of a cropped picture is upright on the page, which shows a frame turned by
-        // whole quarter turns only: a cropped picture turned by another angle is left out.
-        if crop != Edges::default() && turn.is_some_and(|turn| !by_quarters(turn)) {
-            reader.drawingml_feature_not_supported(Feature::Turn);
-            return None;
-        }
         let svg_embed = svg_blip_embed(doc, blip);
         Some(Self {
             svg_embed,
@@ -403,8 +397,7 @@ impl Picture {
 
     /// Composes an outer rigid 2-D isometry (mirror horizontally first if `flip_h`, then rotate
     /// clockwise by `rotation` in 60,000ths of a degree) on the left of this picture's own `turn`
-    /// and background fill look. Returns `false` when the picture is cropped and the resulting
-    /// turn is not a whole quarter turn (or overflows).
+    /// and background fill look. Returns `false` when the composed matrix overflows.
     pub(crate) fn compose_outer_isometry(&mut self, rotation: i64, flip_h: bool) -> bool {
         if rotation == 0 && !flip_h {
             return true;
@@ -443,16 +436,12 @@ impl Picture {
             return false;
         };
         let next = Turn { xx, yx, xy, yy };
-        if self.crop != Edges::default() && !by_quarters(next) {
-            return false;
-        }
         self.turn = (next != identity).then_some(next);
         true
     }
 
     /// Composes an outer clockwise rotation `rotation` (in 60,000ths of a degree) on the left of
-    /// this picture's own `turn`. Returns `false` when the picture is cropped and the resulting
-    /// turn is not a whole quarter turn (or overflows).
+    /// this picture's own `turn`. Returns `false` when the composed matrix overflows.
     pub(crate) fn compose_outer_rotation(&mut self, rotation: i64) -> bool {
         self.compose_outer_isometry(rotation, false)
     }
@@ -619,8 +608,32 @@ impl Picture {
             let (moved_x, moved_y) = turned_about((frame_x, frame_y), offset, turn)?;
             image_x = (moved_x - image_width).div_round(2);
             image_y = (moved_y - image_height).div_round(2);
-            // A quarter turn either way stands the frame on end about its centre. A cropped
-            // picture turned by another angle is left out by its reader.
+            // A quarter turn either way stands the frame on end about its centre. A non-quarter
+            // turn wraps the unclipped turned image in a group clipped by the turned frame polygon.
+            if !by_quarters(turn) && self.crop != Edges::default() {
+                let mut commands =
+                    GroupClip::rect(frame.left, frame.top, frame.width(), frame.height()).commands;
+                self.turn_commands(x, top, &mut commands)?;
+                let image_item = Item::Image(ImageItem {
+                    x: image_x,
+                    y: image_y,
+                    width: image_width,
+                    height: image_height,
+                    clip: None,
+                    turn: self.turn,
+                    image,
+                });
+                return Some(Item::Group(Group {
+                    items: vec![image_item],
+                    clip: Some(GroupClip {
+                        commands,
+                        fill_rule: FillRule::NonZero,
+                    }),
+                    places: GroupPlaces::Own,
+                    opacity: Opacity::FULL,
+                    mask: None,
+                }));
+            }
             if turn.xx == 0 {
                 let (width, height) = (frame.width(), frame.height());
                 frame = Edges::placed(
@@ -1513,6 +1526,45 @@ mod tests {
         let clip = [clip.x, clip.y, clip.width, clip.height].map(Length::units);
         assert_eq!(clip, [100, -100, 100, 300]);
         assert_eq!(item.turn, picture.turn);
+    }
+
+    #[test]
+    fn turns_a_cropped_picture_by_a_non_quarter_angle_with_turned_clip() {
+        let mut picture = picture([50_000, 50_000, 0, 0]);
+        let [left, top, width, height] = [0, 0, 200, 100].map(Length::from_units);
+        (picture.left, picture.top, picture.width, picture.height) = (left, top, width, height);
+        let turn = super::any_turn(1_800_000, [false, false]).unwrap(); // 30 degrees
+        picture.turn = Some(turn);
+        let Some(Item::Group(group)) = picture.item(Length::ZERO, Length::ZERO) else {
+            panic!("expected clipped group for non-quarter cropped picture");
+        };
+        let clip = group.clip.expect("turned frame clip");
+        let bounds = clip.bounds().unwrap();
+        let [Item::Image(item)] = group.items.as_slice() else {
+            panic!("expected one image inside clipped group");
+        };
+        assert_eq!(
+            (
+                clip.fill_rule,
+                clip.commands.len(),
+                item.clip,
+                item.turn,
+                item.width.units(),
+                item.height.units(),
+                bounds.left.units() < 0 && bounds.right.units() > 200,
+                bounds.top.units() < 0 && bounds.bottom.units() > 100,
+            ),
+            (
+                super::FillRule::NonZero,
+                5,
+                None,
+                Some(turn),
+                400,
+                200,
+                true,
+                true,
+            )
+        );
     }
 
     /// A picture with the crop `[left, top, right, bottom]`.
