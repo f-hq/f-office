@@ -4,7 +4,8 @@
 //! relationships or the content types, or only adds styles or lists keeps the store of the
 //! pictures, so that the pictures that both versions show stay equal, and reads again only the
 //! text that the step changed, and so does a step that changes the people part, which names the
-//! document's authors in the order that their colors come from; a step that changes a picture that the engine read, changes or
+//! document's authors in the order that their colors come from, and one that changes the settings
+//! only by the separators of its first note; a step that changes a picture that the engine read, changes or
 //! removes a style or a list, defines a style or a list that the text named before, or changes
 //! another part, such as the theme or the settings, reads the whole document again
 //! and lays it out again. A step that changes a header, a footer or a note reads those again
@@ -26,6 +27,7 @@ use crate::editable_layout::{
 use crate::image_loader::PackageImageLoader;
 use crate::layout::ReflowReason;
 use crate::numbering::Numbering;
+use crate::styles::Settings;
 use crate::{ArtPictures, Error, ParsedDocx, Styles};
 
 /// The parts beside the main part of the current version of the source, after one of its
@@ -60,6 +62,8 @@ pub(super) struct PartsAgain {
     lens: HashMap<String, usize>,
     styles: Option<Styles>,
     numbering: Option<Rc<Numbering>>,
+    /// The settings, when the version changed them ([`ParsedDocx::settings_again`]).
+    settings: Option<Settings>,
     /// The colors of the authors, when the version changed the people part.
     authors: Option<AuthorPalette>,
 }
@@ -87,6 +91,7 @@ impl EditableLayoutEngine {
         let source = &self.projection.source;
         let (styles_part, numbering_part) = (source.styles_part(), source.numbering_part());
         let people_part = source.people_part();
+        let settings_part = source.settings_part();
         let named = |part: &Option<String>, name: &str| {
             part.as_deref().is_some_and(|part| {
                 part.trim_start_matches('/')
@@ -94,9 +99,15 @@ impl EditableLayoutEngine {
             })
         };
         let changed = |part: &Option<String>| change.changed.iter().any(|name| named(part, name));
+        let settings = if changed(&settings_part) {
+            self.parsed.settings_again(&package, source)?
+        } else {
+            None
+        };
         let alone = change.changed.iter().all(|name| {
             self.reads_alone(&package, name)
                 || source.holds_story(name)
+                || (settings.is_some() && named(&settings_part, name))
                 || named(&styles_part, name)
                 || named(&numbering_part, name)
                 || named(&people_part, name)
@@ -120,6 +131,7 @@ impl EditableLayoutEngine {
             lens,
             styles: styles.flatten(),
             numbering: numbering.flatten(),
+            settings,
             authors: changed(&people_part)
                 .then(|| source.people())
                 .flatten()
@@ -230,6 +242,9 @@ impl EditableLayoutEngine {
             numbering: again
                 .numbering
                 .map(|numbering| std::mem::replace(&mut self.parsed.numbering, numbering)),
+            settings: again
+                .settings
+                .map(|settings| std::mem::replace(&mut self.parsed.settings, settings)),
             authors: again
                 .authors
                 .map(|authors| std::mem::replace(&mut self.parsed.authors, authors)),

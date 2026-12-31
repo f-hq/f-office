@@ -326,6 +326,7 @@ impl Work<'_> {
     /// Gives each text box of the new object `object` that holds nothing an empty paragraph, and
     /// a reference to a note without an ID a new note.
     fn fill_shell(&mut self, object: NodeKey) -> Result<(), Refusal> {
+        self.numbers.note_drawing();
         for content in box_contents(&self.part, object) {
             if self.part.child_count(content) == 0 {
                 let markup = format!("<{}/>", w_name(&self.part, content, "p")?);

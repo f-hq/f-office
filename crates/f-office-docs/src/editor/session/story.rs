@@ -191,17 +191,13 @@ impl<H: SourceHost> EditorSession<H> {
     pub(super) fn keep_in_text(&mut self) {
         let source = self.source();
         let selection = self.document.selection;
-        let stands = |at: EditPosition| {
-            source.story_of(at.paragraph).is_some()
-                && source
-                    .text(at.paragraph)
-                    .is_ok_and(|text| text.text().is_char_boundary(at.offset))
-        };
-        let one_story = source.story_of(selection.anchor.paragraph)
-            == source.story_of(selection.focus.paragraph);
-        if stands(selection.anchor) && stands(selection.focus) && one_story {
+        let story = source.story_of(selection.focus.paragraph);
+        let together = selection.anchor.paragraph == selection.focus.paragraph
+            || source.story_of(selection.anchor.paragraph) == story;
+        if story.is_some() && together {
             return;
         }
+        let stands = |at: EditPosition| source.story_of(at.paragraph).is_some();
         let place = self
             .body_place
             .filter(|place| stands(*place))

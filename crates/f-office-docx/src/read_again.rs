@@ -10,9 +10,10 @@ use f_office_xml::{Document, NodeKey, XmlPart};
 
 use crate::body::{Block, Body, ChildBlocks, SectionPart, Sections};
 use crate::layout::SectionLayout;
-use crate::parts::{self, Reading};
+use crate::parts::{self, Reading, Role};
 use crate::revisions::WaitingDeletion;
-use crate::transaction::{EditDefinitions, Formats, SourceDocument, SourceParts};
+use crate::styles::Settings;
+use crate::transaction::{EditDefinitions, Formats, SourceDocument, SourceParts, StoryKey};
 use crate::{
     Error, ParsedDocx, StoryParts, Warnings, attach_parts, build_sections, comments, note_setup,
     ns, revisions,
@@ -421,6 +422,40 @@ impl ParsedDocx {
             (&self.styles, &self.theme, &self.settings),
             &mut reading,
         )
+    }
+
+    /// The settings of the version `source`, read from its `package`, when they say the same to the
+    /// reader and to the layout as those of the document, but for the separators of the notes of
+    /// a kind that the document or the version has none of: an edit lists those with the first
+    /// note, and no page without such a note shows them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the relationships of the main part or the settings do not read.
+    pub(crate) fn settings_again(
+        &self,
+        package: &Package,
+        source: &SourceDocument,
+    ) -> Result<Option<Settings>, Error> {
+        let mut warnings = Warnings::new();
+        let mut reading = self.reading_again(&mut warnings);
+        let relationships = parts::relationships(package, &self.main, reading.warnings)?;
+        let name = parts::related(relationships)(ns::REL_SETTINGS);
+        let role = (Role::Settings, name);
+        let mut settings = parts::read(package, role, &mut reading, Settings::read)?;
+        settings.page_color = self.settings.page_color;
+        let stories = source.stories();
+        let has = |wanted: fn(&StoryKey) -> bool| stories.iter().any(wanted);
+        let mut same = self.settings.clone();
+        if self.notes.by_id.is_empty() || !has(|story| matches!(story, StoryKey::Footnote(_))) {
+            same.footnote_separators = settings.footnote_separators;
+            same.listed_footnotes = settings.listed_footnotes;
+        }
+        if self.endnotes.by_id.is_empty() || !has(|story| matches!(story, StoryKey::Endnote(_))) {
+            same.endnote_separators = settings.endnote_separators;
+            same.listed_endnotes = settings.listed_endnotes;
+        }
+        Ok((settings == same).then_some(settings))
     }
 
     /// Gives `blocks` of the body the pictures, charts and diagrams of the main part's

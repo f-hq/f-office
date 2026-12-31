@@ -15,6 +15,7 @@ use crate::Error;
 use crate::body::{
     Block, Content, NoteId, Notes, ParagraphId, Sections, all_paragraphs, paragraphs_mut,
 };
+use crate::editable_layout::tail::merge_updates;
 use crate::editable_layout::{
     DirtyBlocks, DocFeatureFlags, EditableLayoutEngine, IncrementalEditUpdate, ReflowStart,
     first_dirty,
@@ -202,9 +203,9 @@ impl EditableLayoutEngine {
         ids
     }
 
-    /// The blocks of the body, from the first to the end of the last, whose pages show one of the
-    /// stories `changed`.
-    fn blocks_showing(&self, changed: &StoriesChanged) -> Option<(usize, usize)> {
+    /// The runs of blocks of the body, each from its first to the end of its last, whose pages
+    /// show one of the stories `changed`, in order.
+    fn blocks_showing(&self, changed: &StoriesChanged) -> Vec<(usize, usize)> {
         let blocks = &self.parsed.body.blocks;
         let mut shown = Vec::new();
         let mut start = 0usize;
@@ -218,10 +219,11 @@ impl EditableLayoutEngine {
             start = end;
         }
         if !changed.notes.is_empty() {
+            // The pages after a reference go on being laid out until the notes on them are those
+            // that they had.
             let refers = |(index, block)| refers_to(block, &changed.notes).then_some(index);
             let referring = blocks.iter().enumerate().filter_map(refers);
-            // A note may move to the next pages without a change of the blocks there.
-            shown.extend(referring.map(|index| (index, blocks.len())));
+            shown.extend(referring.map(|index| (index, index + 1)));
             let is_endnote = |(kind, _): &(NoteKind, NoteId)| *kind == NoteKind::Endnote;
             if changed.notes.iter().any(is_endnote) {
                 // The endnotes flow after the last block.
@@ -229,9 +231,15 @@ impl EditableLayoutEngine {
             }
         }
         shown.retain(|(first, end)| first < end);
-        let first = shown.iter().map(|(first, _)| *first).min()?;
-        let end = shown.iter().map(|(_, end)| *end).max()?;
-        Some((first, end))
+        shown.sort_unstable();
+        let mut runs: Vec<(usize, usize)> = Vec::with_capacity(shown.len());
+        for (first, end) in shown {
+            match runs.last_mut() {
+                Some((_, last)) if first <= *last => *last = end.max(*last),
+                _ => runs.push((first, end)),
+            }
+        }
+        runs
     }
 
     /// Reads the headers, the footers and the notes of the current version of the source again
@@ -286,9 +294,8 @@ impl EditableLayoutEngine {
         self.parsed.endnotes = kept.endnotes;
     }
 
-    /// Lays out again the pages that show the headers, the footers and the notes `changed`, from
-    /// the first section or the first block that shows one of them through the last; none when no
-    /// page shows one.
+    /// Lays out again the pages that show the headers, the footers and the notes `changed`: those
+    /// of the sections and of the blocks that show one of them; none when no page shows one.
     pub(super) fn lay_out_stories(
         &mut self,
         changed: &StoriesChanged,
@@ -298,23 +305,30 @@ impl EditableLayoutEngine {
             return None;
         }
         self.doc_flags = DocFeatureFlags::of(&self.parsed, &[&self.parsed.body.blocks]);
-        let (first, end) = self.blocks_showing(changed)?;
+        let runs = self.blocks_showing(changed);
+        if runs.is_empty() {
+            return None;
+        }
         self.text_map
             .upsert_paragraphs(text_addresses::margin_and_note_paragraphs(
                 &self.parsed.sections,
                 (&self.parsed.notes, &self.parsed.endnotes),
             ));
-        let starts_disabled = !self.checkpoint_disabled.is_empty();
-        if self.checkpoints.is_empty() || starts_disabled {
+        if self.checkpoints.is_empty() {
             return Some(self.run_full_layout(ReflowReason::Body, (fonts, art)));
         }
-        let dirty = DirtyBlocks::of_splice(first, (end - first, end - first), None, 0);
-        if first == 0 && !changed.parts.is_empty() {
-            let pause = self.viewport_horizon.map(|last| last.saturating_add(1));
-            let start = ReflowStart::BodyStart;
-            return Some(self.reflow_pass(0, start, (dirty, pause), (fonts, art)));
+        let mut update = None;
+        for (first, end) in runs {
+            let dirty = DirtyBlocks::of_splice(first, (end - first, end - first), None, 0);
+            let shown = if first == 0 && !changed.parts.is_empty() {
+                let pause = self.viewport_horizon.map(|last| last.saturating_add(1));
+                self.reflow_pass(0, ReflowStart::BodyStart, (dirty, pause), (fonts, art))
+            } else {
+                self.reflow_dirty_range(first_dirty(first, None), dirty, (fonts, art))
+            };
+            update = Some(merge_updates(update, shown));
         }
-        Some(self.reflow_dirty_range(first_dirty(first, None), dirty, (fonts, art)))
+        update
     }
 }
 

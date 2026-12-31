@@ -553,7 +553,7 @@ impl<'d> Work<'d> {
         self.follow_text_boxes()?;
         let before = self.before.clone();
         self.drop_unreferenced_notes(&before)?;
-        self.drop_unnamed_margins()?;
+        self.drop_unnamed_margins(&before)?;
         self.changes.parts = self.parts.take_touched();
         if let Some(display) = self.display.take() {
             let parts = (&self.part, &self.parts);

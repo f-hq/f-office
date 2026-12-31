@@ -426,6 +426,15 @@ impl StagedPackage {
             .is_some_and(|entry| entry.state == State::Added)
     }
 
+    /// Whether an edit added a part whose file name starts with one of `starts`, as the names of
+    /// new parts do.
+    pub(crate) fn adds_part_like(&self, starts: &[&str]) -> bool {
+        self.parts.iter().any(|(name, entry)| {
+            let file = name.rsplit('/').next().unwrap_or(name);
+            entry.state == State::Added && starts.iter().any(|start| file.starts_with(start))
+        })
+    }
+
     /// Removes the part `name` that an edit added and that the part `source` alone names, with
     /// its own relationships part, the relationships of `source` to it and its `Override`.
     ///

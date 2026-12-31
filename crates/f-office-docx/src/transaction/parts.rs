@@ -165,6 +165,17 @@ impl SourceParts {
         made
     }
 
+    /// Whether the main part names a part of footnotes or of endnotes.
+    pub(super) fn has_notes(&self) -> bool {
+        let kinds = [crate::ns::REL_FOOTNOTES, crate::ns::REL_ENDNOTES];
+        !self.staged.parts_by_types(&self.main, &kinds).is_empty()
+    }
+
+    /// Whether an edit added a header or a footer.
+    pub(super) fn adds_margins(&self) -> bool {
+        self.staged.adds_part_like(&["header", "footer"])
+    }
+
     /// Removes the part `name` that an edit added and that the main part alone names.
     ///
     /// # Errors

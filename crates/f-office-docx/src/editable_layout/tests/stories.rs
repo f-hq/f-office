@@ -15,6 +15,9 @@ use crate::transaction::{
 /// The size and the margins of a page, as the inside of a section's `w:sectPr`.
 const PAGE: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#;
 
+/// The styles of the documents, with those that Word gives a footnote.
+const STYLES: &str = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="20"/></w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="EndnoteText"><w:name w:val="endnote text"/><w:basedOn w:val="Normal"/></w:style><w:style w:type="character" w:styleId="EndnoteReference"><w:name w:val="endnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>"#;
+
 /// `count` paragraphs of the body, of which each seventh refers to the next footnote after the
 /// first `notes` ones.
 fn paragraphs(count: usize, notes: &mut usize, refers: bool) -> String {
@@ -72,12 +75,16 @@ fn document(refers: bool) -> Vec<u8> {
     for (part, kind) in [
         ("document", "document.main"),
         ("styles", "styles"),
+        ("settings", "settings"),
         ("header1", "header"),
         ("header2", "header"),
         ("footer1", "footer"),
         ("footnotes", "footnotes"),
         ("endnotes", "endnotes"),
     ] {
+        if !refers && part.ends_with("notes") {
+            continue;
+        }
         write!(
             types,
             r#"<Override PartName="/word/{part}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>"#
@@ -85,9 +92,9 @@ fn document(refers: bool) -> Vec<u8> {
         .unwrap();
     }
     types.push_str("</Types>");
-    crate::testing::docx(&body)
+    let built = crate::testing::docx(&body)
         .part(crate::testing::CONTENT_TYPES_PART, types)
-        .plain_styles()
+        .word_part("st1", "styles", "styles.xml", "styles", STYLES)
         .word_part(
             "h1",
             "header",
@@ -109,14 +116,14 @@ fn document(refers: bool) -> Vec<u8> {
             "ftr",
             &paragraph("The footer"),
         )
+        .word_part("s1", "settings", "settings.xml", "settings", "");
+    if !refers {
+        return built.zip().unwrap();
+    }
+    let endnote = note("endnote", 1, "the last word");
+    built
         .word_part("n1", "footnotes", "footnotes.xml", "footnotes", &footnotes)
-        .word_part(
-            "e1",
-            "endnotes",
-            "endnotes.xml",
-            "endnotes",
-            &note("endnote", 1, "the last word"),
-        )
+        .word_part("e1", "endnotes", "endnotes.xml", "endnotes", &endnote)
         .zip()
         .unwrap()
 }
@@ -257,6 +264,32 @@ fn a_new_story_shows_on_its_pages() {
     };
     commit(&mut engine, &[cut], fonts);
     check_fresh_written(&mut engine, fonts, &bytes);
+}
+
+/// The first note of a document adds its part and lists its separators in the settings, and still
+/// reads only the changed text again; a note before it renumbers it, and undo takes every
+/// page back.
+#[test]
+fn the_first_notes_of_a_document_read_only_what_changed() {
+    let bytes = document(false);
+    let (mut engine, fonts, art) = open(&bytes, None);
+    let fonts = (&fonts, &art);
+    let paragraphs = engine.source().paragraphs();
+    let at = |index: usize| EditPosition::new(paragraphs[index], 3, Affinity::Before);
+    let edits = [
+        Edit::InsertFootnote { at: at(90) },
+        Edit::InsertFootnote { at: at(5) },
+        Edit::InsertEndnote { at: at(70) },
+    ];
+    for edit in edits {
+        let update = commit(&mut engine, &[edit], fonts);
+        assert_ne!(update.reflow_reason, Some(ReflowReason::Document));
+        check_fresh_written(&mut engine, fonts, &bytes);
+    }
+    for _ in 0..3 {
+        engine.undo(fonts).unwrap().unwrap();
+        check_fresh_written(&mut engine, fonts, &bytes);
+    }
 }
 
 /// The text that the layout shows of every story maps to the paragraphs of the source, before

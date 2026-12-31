@@ -143,12 +143,17 @@ impl Work<'_> {
         };
         let first = self.node_at(first);
         self.focus(first)?;
+        let second = second.map(|second| self.node_at(second));
+        let second = second.filter(|second| *second != first);
+        // The walk up to the story is spared for an edit at one place that every story takes.
+        if second.is_none() && !needs_body(edit) {
+            return Ok(());
+        }
         let Some(story) = story_of(&self.part, first) else {
             // An element that left the text, which the edit itself refuses.
             return Ok(());
         };
-        if let Some(second) = second.map(|second| self.node_at(second))
-            && second != first
+        if let Some(second) = second
             && (second.part() != first.part()
                 || story_of(&self.part, second).is_some_and(|other| other != story))
         {

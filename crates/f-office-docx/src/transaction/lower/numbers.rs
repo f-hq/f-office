@@ -104,6 +104,16 @@ impl NextNumbers {
         Some(next)
     }
 
+    /// Whether the document holds a drawing, or an edit put one into it.
+    pub(crate) const fn has_drawing(&self) -> bool {
+        self.drawing.is_some()
+    }
+
+    /// Notes that an edit put a drawing with its own number into the document.
+    pub(crate) fn note_drawing(&mut self) {
+        self.drawing.get_or_insert(0);
+    }
+
     /// The next annotation number: one above the largest, or 0; the numbers then give it no
     /// more. None when the largest is the largest number.
     pub(crate) fn take_annotation(&mut self) -> Option<u64> {

@@ -344,7 +344,25 @@ impl Work<'_> {
 
     /// Takes out of the source each header and each footer that an edit made and that no section
     /// names any more. One that the document had stays in the file, as Word leaves it.
-    pub(super) fn drop_unnamed_margins(&mut self) -> Result<(), Refusal> {
+    pub(super) fn drop_unnamed_margins(&mut self, before: &XmlPart) -> Result<(), Refusal> {
+        if !self.parts.adds_margins() {
+            return Ok(());
+        }
+        // Only a change of a section, or of a paragraph that ended one, takes a name away.
+        let ended_section = |node: NodeKey| {
+            w_child(before, node, "pPr")
+                .is_some_and(|properties| w_child(before, properties, "sectPr").is_some())
+        };
+        let may_drop = self.changes.blocks.iter().any(|change| {
+            let node = change.node();
+            node.part() == 0
+                && (matches!(change, BlockChange::Removed { .. })
+                    || self.part.is(node, W, "sectPr")
+                    || ended_section(node))
+        });
+        if !may_drop {
+            return Ok(());
+        }
         let made = self.parts.made_margins();
         if made.is_empty() {
             return Ok(());
@@ -537,10 +555,7 @@ impl Work<'_> {
             || self.changes.blocks.iter().any(|change| {
                 change.node().part() == 0 && matches!(change, BlockChange::Removed { .. })
             });
-        let has_notes = [&FOOTNOTE, &ENDNOTE]
-            .iter()
-            .any(|note| self.parts.part_by_type(note.relationship).is_some());
-        if !may_remove || !has_notes {
+        if !may_remove || !self.parts.has_notes() {
             return Ok(());
         }
         let held = references(before);
@@ -611,6 +626,9 @@ impl Work<'_> {
     /// twice, for its own reader (`mc:Choice`) and for a reader of the older drawing format
     /// (`mc:Fallback`).
     pub(super) fn follow_text_boxes(&mut self) -> Result<(), Refusal> {
+        if !self.numbers.has_drawing() {
+            return Ok(());
+        }
         let number = self.part.number();
         let (texts, blocks) = self.followed;
         let touched: BTreeSet<NodeKey> = self
