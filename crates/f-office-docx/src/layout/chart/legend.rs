@@ -235,7 +235,7 @@ impl Layout<'_> {
             .secondary_axis_title_items(chart, secondary, plot, frame)
             .map(|titles| items.extend(titles));
         let data_table = chart.data_table.as_deref().map_or(Some(()), |table| {
-            self.paint_data_table(chart, table, plot, frame)
+            self.paint_data_table(chart, table, (axis, plot), frame)
                 .map(|drawn| items.extend(drawn))
         });
         let legend = chart.legend.map_or(Some(()), |_| {

@@ -127,6 +127,13 @@ impl WrapRules {
         whole_fit: WholeFit::EmptyNoneOrKeepIfFits,
         overwide: Overwide::SplitChars,
     };
+
+    /// The names in a data table's header, to see whether each word fits: as
+    /// [`Self::DATA_TABLE_HEADER`], but a word wider than the limit fails.
+    pub(super) const DATA_TABLE_WORDS: Self = Self {
+        overwide: Overwide::Fail,
+        ..Self::DATA_TABLE_HEADER
+    };
 }
 
 /// Wrapped lines of one label together with the widest measured line width.

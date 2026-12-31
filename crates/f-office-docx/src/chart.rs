@@ -71,6 +71,18 @@ impl CategoryLevels {
         out
     }
 
+    /// The first category inside the group from `start` to before `end` of level `level` at which a
+    /// group of a level farther out begins, where the levels do not nest.
+    pub(crate) fn outer_start(&self, level: usize, (start, end): (usize, usize)) -> Option<usize> {
+        let begins = |at: &usize| {
+            self.levels
+                .iter()
+                .skip(level + 1)
+                .any(|entries| entries.get(*at).is_some_and(Option::is_some))
+        };
+        (start + 1..end).find(begins)
+    }
+
     /// The highest outer level (`1..levels.len()`) that has a group boundary at category edge
     /// `edge` (`0..=count`), or `None` when no outer level starts at `edge`. Outer edges `0` and
     /// `count` always reach the outermost level `levels.len() - 1`.
@@ -484,8 +496,11 @@ impl Columns {
     }
 
     /// How category positions align with the plot area's start and end edges
-    /// (`<c:valAx><c:crossBetween>`).
+    /// (`<c:valAx><c:crossBetween>`). Over a data table each category keeps the band of its column.
     pub(crate) const fn category_cross(&self) -> CategoryCross {
+        if self.data_table.is_some() {
+            return CategoryCross::symmetric(false);
+        }
         match self.group {
             ChartGroup::Areas { mid_cat, .. } => CategoryCross::symmetric(mid_cat),
             _ => self.axis_forms.category_cross,

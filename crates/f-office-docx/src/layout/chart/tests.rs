@@ -12037,6 +12037,408 @@ fn wrapped_data_table_items(group: ChartGroup, categories: Vec<String>) -> Vec<I
     items
 }
 
+/// The frame of the charts of [`table_drawn`], 432 by 252 points.
+fn table_frame() -> Edges<Length> {
+    Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    }
+}
+
+/// A chart with a data table as it is drawn.
+struct TableDrawn {
+    /// Its plot area.
+    plot: Edges<Length>,
+    /// Its texts with their left edges and baselines.
+    texts: Vec<(String, Length, Length)>,
+    /// The left edges, tops and heights of the table's upright borders.
+    uprights: Vec<(Length, Length, Length)>,
+    /// The bottom of the table's lowest border.
+    bottom: Length,
+}
+
+impl TableDrawn {
+    /// The left edge and the baseline of the text `text`.
+    fn at(&self, text: &str) -> (Length, Length) {
+        let found = self.texts.iter().find(|(own, _, _)| own == text);
+        found.map_or_else(
+            || panic!("no {text:?} in {:?}", self.texts),
+            |&(_, x, y)| (x, y),
+        )
+    }
+
+    /// Whether `text` is drawn as one line.
+    fn has(&self, text: &str) -> bool {
+        self.texts.iter().any(|(own, _, _)| own == text)
+    }
+
+    /// The width that the table's stub takes left of the plot area.
+    fn stub(&self) -> Length {
+        let left = self.uprights.iter().map(|&(x, _, _)| x).min().unwrap();
+        self.plot.left - left - points(1).div_toward_zero(2)
+    }
+}
+
+/// Columns of the series "Alpha" and "Beta" over the categories `names` with a data table.
+fn table_columns(names: &[&str]) -> Columns {
+    use crate::chart::{DataTable, DataTableBorders};
+
+    let mut chart = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    });
+    chart.legend = None;
+    chart.title = None;
+    chart.categories = names.len();
+    chart.category_names = Some(names.iter().map(|&name| name.to_owned()).collect());
+    chart.series.truncate(2);
+    for (series, name) in chart.series.iter_mut().zip(["Alpha", "Beta"]) {
+        series.name = Some(name.into());
+        series.values = vec![Some(decimal("20")); names.len()];
+    }
+    chart.data_table = Some(Box::new(DataTable {
+        borders: DataTableBorders {
+            horz: true,
+            vert: true,
+            outline: true,
+        },
+        keys: true,
+        border: ShapeLook::plain(Geometry::Line, None, Some((TABLE_BORDER, points(1)))),
+        text_size: half_points(18),
+        text_font: crate::props::FontRef::MinorLatin,
+        text_fill: None,
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+    }));
+    chart
+}
+
+/// The color of the borders of [`table_columns`].
+const TABLE_BORDER: Rgb = Rgb {
+    r: 0x12,
+    g: 0x34,
+    b: 0x56,
+};
+
+/// `chart` with groups under its names: for each level its entries, the empty ones none.
+fn with_groups(mut chart: Columns, levels: &[&[&str]]) -> Columns {
+    let entry = |name: &&str| (!name.is_empty()).then(|| (*name).to_owned());
+    let names = chart.category_names.clone().unwrap();
+    let mut all = vec![names.into_iter().map(Some).collect()];
+    all.extend(levels.iter().map(|level| level.iter().map(entry).collect()));
+    chart.category_levels = Some(crate::chart::CategoryLevels {
+        levels: all,
+        flattened: false,
+    });
+    chart
+}
+
+/// `chart` in a manual layout at `x`, `y`, `w` and `h` of the frame.
+fn in_box(mut chart: Columns, inner: bool, [x, y, w, h]: [&str; 4]) -> Columns {
+    chart.plot_place = PlotPlace::Manual(PlotLayout {
+        inner,
+        edges: LayoutBox::edge(decimal(x), decimal(y), decimal(w), decimal(h)),
+    });
+    chart
+}
+
+/// `chart` as it is drawn in the fonts `fonts`, whose letters are half an em wide.
+fn table_drawn_in(fonts: &dyn crate::Fonts, chart: &Columns) -> TableDrawn {
+    let mut out = None;
+    crate::layout::testing::with_layout_of(
+        fonts,
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = table_frame();
+            let (_, _, plot) = layout.font_line_axes_and_plot(chart, frame).unwrap();
+            let (items, drawn) = layout.columns(chart, frame).unwrap();
+            assert!(drawn.axes_and_legend);
+            let texts = runs_of(&items)
+                .into_iter()
+                .map(|(text, x, y)| (text.to_owned(), x, y))
+                .collect();
+            let borders = rects_of_color(&items, TABLE_BORDER);
+            let uprights = borders
+                .iter()
+                .filter(|(_, rect)| rect.width <= points(1) && rect.height > points(1))
+                .map(|(_, rect)| (rect.x, rect.y, rect.height))
+                .collect();
+            let bottom = borders.iter().map(|(_, rect)| rect.y + rect.height).max();
+            out = Some(TableDrawn {
+                plot,
+                texts,
+                uprights,
+                bottom: bottom.unwrap(),
+            });
+        },
+    );
+    out.unwrap()
+}
+
+/// `chart` as it is drawn in the fake fonts.
+fn table_drawn(chart: &Columns) -> TableDrawn {
+    table_drawn_in(&crate::layout::testing::Fake, chart)
+}
+
+/// The most letters that stay on one line in the first of the names of `chart`, tried up to 60.
+fn letters_on_a_line(chart: &Columns) -> usize {
+    let whole = |count: &usize| {
+        let word = "n".repeat(*count);
+        let mut chart = chart.clone();
+        chart.category_names.as_mut().unwrap()[0].clone_from(&word);
+        table_drawn(&chart).has(&word)
+    };
+    (1..60).take_while(whole).last().unwrap()
+}
+
+/// The most letters of 4.5 points, 9 points of the fake fonts, that fit into `width`.
+fn letters_in(width: Length) -> usize {
+    usize::try_from(width.units() * 2 / points(9).units()).unwrap()
+}
+
+/// `part` tenths of `whole` points.
+fn tenths_of(whole: i64, part: i64) -> Length {
+    points(whole * part).div_toward_zero(10)
+}
+
+/// Whether `a` and `b` lie within 0.02 points of each other.
+fn near(a: Length, b: Length) -> bool {
+    (a - b).units().abs() <= points(1).div_toward_zero(50).units()
+}
+
+#[test]
+fn gives_each_category_level_a_row_in_a_data_table() {
+    let plain = table_columns(&["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]);
+    let without = table_drawn(&plain);
+    let with = table_drawn(&with_groups(plain, &[&["Mira", "", "Tolen", "", "", ""]]));
+    let band = with.at("Mira").1 - with.at("Q1").1;
+    assert!(near(without.plot.bottom - with.plot.bottom, band));
+    // The names of the groups are centered over them, and those of the categories stand above.
+    let sixth = (with.plot.right - with.plot.left).div_toward_zero(6);
+    let middle =
+        |name: &str, letters: i64| with.at(name).0 + points(9 * letters).div_toward_zero(4);
+    assert!(near(middle("Mira", 4), with.plot.left + sixth));
+    assert!(near(
+        middle("Tolen", 5),
+        with.plot.left + sixth + sixth + sixth + sixth
+    ));
+    // The border inside a group leaves out the row of the groups, and that between them does not.
+    let pieces = |edge: i64| {
+        let x = with.plot.left + sixth.checked_mul(edge).unwrap();
+        let near_edge = |own: Length| (own - x).units().abs() < points(2).units();
+        with.uprights
+            .iter()
+            .filter(|&&(own, _, _)| near_edge(own))
+            .count()
+    };
+    assert_eq!([1, 2, 3, 4, 5].map(pieces), [2, 1, 2, 2, 2]);
+}
+
+#[test]
+fn ends_a_group_where_a_group_farther_out_begins() {
+    let chart = with_groups(
+        table_columns(&["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]),
+        &[
+            &["Mira", "", "Tolen", "", "", ""],
+            &["Ost", "", "", "West", "", ""],
+        ],
+    );
+    let drawn = table_drawn(&chart);
+    let sixth = (drawn.plot.right - drawn.plot.left).div_toward_zero(6);
+    let middle = drawn.at("Tolen").0 + points(45).div_toward_zero(4);
+    let expected = drawn.plot.left + sixth + sixth + sixth.div_toward_zero(2);
+    assert!(near(middle, expected));
+}
+
+#[test]
+fn shares_the_plot_area_without_the_table_between_the_names() {
+    let automatic = table_columns(&["n", "n"]);
+    let bare = {
+        let mut bare = automatic.clone();
+        bare.data_table = None;
+        let mut plot = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| plot = layout.font_line_axes_and_plot(&bare, table_frame()),
+        );
+        plot.unwrap().2
+    };
+    let half = |width: Length| letters_in(width.div_toward_zero(2));
+    let drawn = table_drawn(&automatic);
+    let shared = bare.right - bare.left - drawn.stub() - points(12);
+    assert_eq!(letters_on_a_line(&automatic), half(shared));
+    // A name one letter longer takes a line more, and the table still ends 5 points above the
+    // frame's bottom.
+    let mut longer = automatic.clone();
+    longer.category_names.as_mut().unwrap()[0] = "n".repeat(half(shared) + 1);
+    let longer = table_drawn(&longer);
+    assert!(near(drawn.plot.bottom - longer.plot.bottom, points(9)));
+    assert!(near(longer.bottom, drawn.bottom));
+
+    // An outer box holds the value labels and 1.5 points, 5 less than the automatic area.
+    let outer = in_box(automatic.clone(), false, ["0.2", "0.1", "0.7", "0.8"]);
+    let drawn = table_drawn(&outer);
+    let labels = bare.left - points(5);
+    let shared = tenths_of(432, 7) - labels - drawn.stub() - points(12);
+    assert_eq!(letters_on_a_line(&outer), half(shared));
+
+    // An inner box is the area without the table.
+    let inner = in_box(automatic, true, ["0.2", "0.1", "0.7", "0.5"]);
+    let drawn = table_drawn(&inner);
+    let shared = tenths_of(432, 7) - drawn.stub() - points(12);
+    assert_eq!(letters_on_a_line(&inner), half(shared));
+
+    // One that Word moves up for the table takes the width of an outer box.
+    let low = in_box(
+        table_columns(&["n", "n"]),
+        true,
+        ["0.2", "0.3", "0.7", "0.6"],
+    );
+    assert_eq!(letters_on_a_line(&low), half(tenths_of(432, 7) - labels));
+}
+
+#[test]
+fn keeps_a_row_of_groups_on_one_line_beside_a_wide_word() {
+    let row = |name: &str| {
+        let names = table_columns(&["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"]);
+        let groups = [name, "Mira", "", "Tolen", "", "Ost", "", ""];
+        let boxed = in_box(names, true, ["0.18", "0.05", "0.8", "0.5"]);
+        table_drawn(&with_groups(boxed, &[&groups]))
+    };
+    // A group of one has an eighth of about 280 points, 7 letters. Words that fit break there.
+    assert!(row("nnnnn nnnnn").has("nnnnn"));
+    // A word that does not fit gives each of the 4 groups a quarter, 15 letters.
+    assert!(row("nnnnnnnnnn nnnnnnnn").has("nnnnnnnnnn nnnnnnnn"));
+    let broken = row(&"n".repeat(18));
+    let first = broken.texts.iter().map(|(text, _, _)| text.len()).max();
+    assert!(matches!(first, Some(14..=16)), "{:?}", broken.texts);
+    // Where each category has its own name, such a word breaks at its eighth.
+    let ones = [
+        "nnnnnnnnnn",
+        "Mira",
+        "Ost",
+        "West",
+        "Sud",
+        "Nord",
+        "Tal",
+        "Berg",
+    ];
+    let boxed = in_box(table_columns(&ones), true, ["0.18", "0.05", "0.8", "0.5"]);
+    assert!(!table_drawn(&boxed).has("nnnnnnnnnn"));
+}
+
+#[test]
+fn lifts_an_inner_plot_area_over_a_table_that_is_too_tall() {
+    let low = |names: &[&str]| {
+        table_drawn(&in_box(
+            table_columns(names),
+            true,
+            ["0.25", "0.3", "0.7", "0.6"],
+        ))
+    };
+    let below = points(252).div_toward_zero(10);
+    let top = tenths_of(252, 3);
+    let half_border = points(1).div_toward_zero(2);
+    let short = low(&["Q1", "Q2", "Q3", "Q4"]);
+    let table = short.bottom - half_border - short.plot.bottom;
+    assert!(near(short.bottom, points(252) + half_border));
+    assert!(near(top - short.plot.top, table - below));
+    // The names of three lines need more room than there is below, so the area goes up for two
+    // of them and ends higher for the third.
+    let tall = low(&["Q1", "nnnnnnnn nnnnnnnn nnnnnnnn", "Q3", "Q4"]);
+    let line = points(9);
+    assert!(near(tall.bottom, points(252) + half_border));
+    assert!(near(short.plot.top - tall.plot.top, line));
+    assert!(near(short.plot.bottom - tall.plot.bottom, line + line));
+}
+
+#[test]
+fn makes_room_for_the_last_name_of_a_data_table() {
+    let names = |count: usize, last: &'static str| {
+        let mut names = vec!["n"; count];
+        names.push(last);
+        table_columns(&names)
+    };
+    // Under an outer box the area ends earlier where the last name needs it.
+    let boxed = |last| {
+        let outer = in_box(names(13, last), false, ["0.15", "0.1", "0.8", "0.8"]);
+        table_drawn(&outer)
+    };
+    let edge = points(432) * 95;
+    let (short, wide) = (boxed("n"), boxed("nnnn"));
+    assert!(wide.has("nnnn"));
+    assert!(near(short.plot.right, edge.div_toward_zero(100)));
+    assert!(wide.plot.right < short.plot.right - points(1));
+    // An inner box at the frame's right edge goes left with its width.
+    let boxed = |last| {
+        let inner = in_box(names(13, last), true, ["0.3", "0.1", "0.699", "0.5"]);
+        table_drawn(&inner)
+    };
+    let (short, wide) = (boxed("n"), boxed("nnnn"));
+    let moved = short.plot.left - wide.plot.left;
+    assert!(near(short.plot.left, tenths_of(432, 3)));
+    assert!(moved > points(1));
+    assert!(near(moved, short.plot.right - wide.plot.right));
+}
+
+#[test]
+fn writes_a_stacked_data_table_from_the_last_series() {
+    let first_above = |stacking| {
+        let mut chart = table_columns(&["Q1", "Q2"]);
+        chart.group = ChartGroup::Columns {
+            gap: 150,
+            overlap: 100,
+            stacking,
+        };
+        let drawn = table_drawn(&chart);
+        drawn.at("Alpha").1 < drawn.at("Beta").1
+    };
+    assert!(first_above(BarStacking::Clustered));
+    assert!(!first_above(BarStacking::Stacked));
+    assert!(!first_above(BarStacking::PercentStacked));
+}
+
+#[test]
+fn steps_the_lines_of_a_data_table_by_the_line_with_its_leading() {
+    let chart = table_columns(&["Q1", "One\nTwo\nThree"]);
+    let flat = table_columns(&["Q1", "One"]);
+    let step = |fonts: &dyn crate::Fonts| {
+        let (tall, low) = (table_drawn_in(fonts, &chart), table_drawn_in(fonts, &flat));
+        let step = tall.at("Two").1 - tall.at("One").1;
+        assert!(near(low.plot.bottom - tall.plot.bottom, step + step));
+        step
+    };
+    assert!(near(step(&crate::layout::testing::Fake), points(9)));
+    assert!(near(
+        step(&crate::layout::testing::Gapped),
+        tenths_of(99, 1)
+    ));
+}
+
+#[test]
+fn keeps_each_category_over_its_column_of_a_data_table() {
+    let mut chart = table_columns(&["Q1", "Q2", "Q3"]);
+    let drawn = |chart: &Columns| {
+        let mut bars = None;
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let (items, _) = layout.columns(chart, table_frame()).unwrap();
+                bars = Some(reds_of(&items));
+            },
+        );
+        bars.unwrap()
+    };
+    let between = drawn(&chart);
+    chart.axis_forms.category_cross = crate::chart::CategoryCross::symmetric(true);
+    assert_eq!(drawn(&chart), between);
+    assert_ne!(between, []);
+}
+
 #[test]
 fn wraps_data_table_category_headers_on_2d_and_3d_charts() {
     use crate::chart::{ColumnView, WallLook};

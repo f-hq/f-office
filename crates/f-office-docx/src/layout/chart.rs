@@ -3330,11 +3330,11 @@ impl Layout<'_> {
             }
             ChartGroup::Areas {
                 stacking,
-                mid_cat,
                 outlines,
                 drop_lines,
+                ..
             } => {
-                let cross = crate::chart::CategoryCross::symmetric(*mid_cat);
+                let cross = chart.category_cross();
                 let areas = self.areas(
                     chart,
                     (axis, plot),
@@ -4107,12 +4107,15 @@ impl Layout<'_> {
         };
         let (left, right) = clamp_span((plot.left, plot.right), (min_left, max_right))?;
         let (top, bottom) = clamp_span((plot.top, plot.bottom), (min_top, max_bottom))?;
-        Some(Edges {
+        let clamped = Edges {
             left,
             top,
             right,
             bottom,
-        })
+        };
+        let labels = left_labels.unwrap_or(Length::ZERO);
+        self.plot_over_data_table(chart, (clamped, labels, min_top), frame)
+            .filter(|plot| plot.right > plot.left && plot.bottom > plot.top)
     }
 
     /// Computes `(plot_left, plot_right, bottom_room)` below the plot area for a data table,
@@ -4131,7 +4134,9 @@ impl Layout<'_> {
             let metrics = if chart.group.is_3d() {
                 base
             } else {
-                self.data_table_metrics(chart, table, Some((plot_left, right)))?
+                let legend = self.right_legend_room(chart, frame)?;
+                let names = right - legend - left - base.stub_width - CHART_DATA_TABLE_MANUAL_LEFT;
+                self.data_table_metrics(chart, table, Some(names.max(Length::ZERO)))?
             };
             return Some((
                 plot_left,
@@ -4154,6 +4159,19 @@ impl Layout<'_> {
             };
             Some((left, right, lines.legend_room()? + edge))
         }
+    }
+
+    /// The width that the legend of `chart` takes from the right of the automatic plot area.
+    fn right_legend_room(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<Length> {
+        let right = matches!(
+            chart.legend,
+            Some(LegendPlace::Right | LegendPlace::TopRight)
+        );
+        if !right || !chart.legend_reserves_room() {
+            return Some(Length::ZERO);
+        }
+        let lines = self.legend_lines(chart)?;
+        self.side_legend(chart, lines, frame)
     }
 
     /// The plot area's left edge, right edge, and distance from the frame's bottom with category
@@ -4460,7 +4478,9 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Length> {
         if let Some(table) = chart.data_table.as_deref() {
-            let metrics = self.data_table_metrics(chart, table, Some((plot.left, plot.right)))?;
+            let labels = self.data_table_label_room(chart, axis)?;
+            let names_width = self.data_table_names_width(chart, table, (plot, labels), frame)?;
+            let metrics = self.data_table_metrics(chart, table, Some(names_width))?;
             return Some(metrics.total_height + CHART_DATA_TABLE_BOTTOM);
         }
         let lines = self.label_lines(chart)?;
@@ -6178,16 +6198,20 @@ impl Layout<'_> {
             let base = self.data_table_metrics_capped(chart, table, None, Some(stub_cap))?;
             let left = (layout_box.left + CHART_LINES_OUTER_GAP + labels)
                 .max(layout_box.left + CHART_DATA_TABLE_MANUAL_LEFT + base.stub_width);
+            let without = layout_box.left + CHART_LINES_OUTER_GAP + labels;
+            let names = layout_box.right - without - base.stub_width - CHART_DATA_TABLE_MANUAL_LEFT;
             let metrics = self.data_table_metrics_capped(
                 chart,
                 table,
-                Some((left, layout_box.right)),
+                Some(names.max(Length::ZERO)),
                 Some(stub_cap),
             )?;
+            let last = self.last_name_width(table, &metrics);
+            let across = ((without, layout_box.right), layout_box.right);
             return Some(Edges {
                 left,
                 top: layout_box.top + sides.left_half_line(),
-                right: layout_box.right,
+                right: data_table::right_for_last_name(chart, last, across)?,
                 bottom: layout_box.bottom - metrics.total_height,
             });
         }

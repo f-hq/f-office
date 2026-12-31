@@ -325,7 +325,7 @@ impl Layout<'_> {
         let (labels, mut all) = self.shown_value_labels(chart, (axis, None), lowered, value_lines);
         items.extend(labels);
         if let Some(table) = chart.data_table.as_deref() {
-            let painted = self.paint_data_table(chart, table, front, frame);
+            let painted = self.paint_data_table(chart, table, (axis, front), frame);
             all &= painted.is_some();
             items.extend(painted.into_iter().flatten());
         } else if !chart.axis_forms.category_hidden {
@@ -382,7 +382,7 @@ impl Layout<'_> {
         );
         items.extend(v_items);
         if let Some(table) = chart.data_table.as_deref() {
-            let painted = self.paint_data_table(chart, table, front, frame);
+            let painted = self.paint_data_table(chart, table, (axis, front), frame);
             all &= painted.is_some();
             items.extend(painted.into_iter().flatten());
         } else if !chart.axis_forms.category_hidden {
@@ -1012,8 +1012,10 @@ impl Layout<'_> {
                 .column_picture(chart, shape, (axis, moved))?
                 .0
                 .front(moved, front_h, view)?;
-            let metrics = self.data_table_metrics(chart, table, Some((front.left, front.right)))?;
-            let extra = metrics.header_height - metrics.lines.band();
+            let names_width = super::data_table::names_width_3d(chart, front)?;
+            let metrics = self.data_table_metrics(chart, table, Some(names_width))?;
+            let rows = i64::try_from(metrics.header.len()).ok()?;
+            let extra = metrics.header_height - metrics.lines.band().checked_mul(rows)?;
             let next_bottom = base_bottom - extra;
             if next_bottom == twin.bottom {
                 break;
