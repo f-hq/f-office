@@ -86,50 +86,50 @@ pub struct Palette {
 
 /// The light theme.
 pub const LIGHT: Palette = Palette {
-    ink: Token::solid(0x252a32),
-    muted: Token::solid(0x505863),
-    accent: Token::solid(0x205cbf),
-    active: Token::solid(0xe1edff),
-    hover: Token::solid(0xe9eef6),
+    ink: Token::solid(0x0f0e0d),
+    muted: Token::solid(0x6a6967),
+    accent: Token::solid(0xb23a22),
+    active: Token::solid(0xfae9e4),
+    hover: Token::solid(0xe7e6e4),
     panel: Token::solid(0xffffff),
-    bar: Token::solid(0xf2f4f8),
-    bg: Token::solid(0xe9edf3),
-    line: Token::solid(0xd6dae1),
-    positive: Token::solid(0x197858),
-    negative: Token::solid(0xad4146),
-    tone: Token::solid(0x245fb9),
-    wash: Token::solid(0xdae9fc),
-    warm: Token::solid(0xaa5b20),
-    warm_fill: Token::solid(0xffe2b7),
-    outline: Token::solid(0x384454),
+    bar: Token::solid(0xfafaf9),
+    bg: Token::solid(0xf1f0ef),
+    line: Token::solid(0xdfdedc),
+    positive: Token::solid(0x28633f),
+    negative: Token::solid(0xa4113b),
+    tone: Token::solid(0xa9341e),
+    wash: Token::solid(0xf8ded6),
+    warm: Token::solid(0x865515),
+    warm_fill: Token::solid(0xf8e6c6),
+    outline: Token::solid(0x393633),
     paper: Token::solid(0xffffff),
-    action: Token::solid(0x205cbf),
-    action_ink: Token::solid(0xffffff),
-    action_hover: Token::solid(0x194895),
+    action: Token::solid(0x0f0e0d),
+    action_ink: Token::solid(0xfafaf9),
+    action_hover: Token::solid(0x32312f),
 };
 
 /// The dark theme.
 pub const DARK: Palette = Palette {
-    ink: Token::solid(0xf2f5fc),
-    muted: Token::solid(0xb9c5d8),
-    accent: Token::solid(0x92bbff),
-    active: Token::solid(0x294468),
-    hover: Token::solid(0x353e4e),
-    panel: Token::solid(0x292f39),
-    bar: Token::solid(0x20242b),
-    bg: Token::solid(0x191d24),
-    line: Token::solid(0x444b57),
-    positive: Token::solid(0x69d9b1),
-    negative: Token::solid(0xff9797),
-    tone: Token::solid(0x92befa),
-    wash: Token::solid(0x254068),
-    warm: Token::solid(0xffba7d),
-    warm_fill: Token::solid(0x683d27),
-    outline: Token::solid(0xdae4ee),
-    paper: Token::solid(0x292f39),
-    action: Token::solid(0x92bbff),
-    action_ink: Token::solid(0x102444),
-    action_hover: Token::solid(0xb4d0ff),
+    ink: Token::solid(0xfafaf9),
+    muted: Token::solid(0xa3a2a0),
+    accent: Token::solid(0xe8775c),
+    active: Token::solid(0x39221c),
+    hover: Token::solid(0x242322),
+    panel: Token::solid(0x1a1918),
+    bar: Token::solid(0x161514),
+    bg: Token::solid(0x0f0e0d),
+    line: Token::solid(0x32312f),
+    positive: Token::solid(0x85cc96),
+    negative: Token::solid(0xff8da3),
+    tone: Token::solid(0xf38a71),
+    wash: Token::solid(0x48251c),
+    warm: Token::solid(0xeeb66c),
+    warm_fill: Token::solid(0x493117),
+    outline: Token::solid(0xdedbd7),
+    paper: Token::solid(0x1a1918),
+    action: Token::solid(0xfafaf9),
+    action_ink: Token::solid(0x0f0e0d),
+    action_hover: Token::solid(0xdfdedc),
 };
 
 /// Family name of the embedded 19-glyph Mac keycap symbol fallback font
@@ -276,7 +276,7 @@ pub fn surface_shadow() -> Vec<BoxShadow> {
     };
     // GPUI blurs by a deviation, which is half of CSS's blur radius: 28 and 3 pixels there.
     vec![
-        shadow(0x1931_4d26, 8.0, 14.0),
+        shadow(0x0f0e_0d26, 8.0, 14.0),
         shadow(0x0000_0011, 1.0, 1.5),
     ]
 }
@@ -284,7 +284,7 @@ pub fn surface_shadow() -> Vec<BoxShadow> {
 /// The shade over the window behind a dialog.
 #[must_use]
 pub fn backdrop() -> Hsla {
-    gpui::rgba(0x1528_4055).into()
+    gpui::rgba(0x0f0e_0d55).into()
 }
 
 /// The theme of the window: what the user chose, and whether the window is dark.
