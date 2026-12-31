@@ -45,11 +45,14 @@ use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
-    EditorCommand, EditorSession, HostAction, MarkupDisplay, Selection, SelectionFormat, ZoomLevel,
+    EditorCommand, EditorSession, HostAction, MarkupDisplay, Rect, Selection, SelectionFormat,
+    ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
+use crate::objects::Objects;
+use crate::on_page::OnPage;
 use crate::overlays::{MarkKind, OverlayColors, Overlays};
 use crate::perf::{PerfStats, RasterStart};
 use crate::presence::Presences;
@@ -135,6 +138,10 @@ pub struct EditorView {
     pub(crate) presses: u64,
     /// The drag of a table line that a press took, while the press lasts.
     pub(crate) table_drag: Option<TableDrag>,
+    /// The picture or the shape that the reader selected, with its drag and its crop mode.
+    pub(crate) objects: Objects,
+    /// The controls on the pages and the drag of the selected text.
+    pub(crate) on_page: OnPage,
     pub(crate) caret_visible: bool,
     /// When the view began, on the clock of GPUI's executor, which the pointer's times count
     /// from.
@@ -248,6 +255,8 @@ impl EditorView {
             press: None,
             presses: 0,
             table_drag: None,
+            objects: Objects::default(),
+            on_page: OnPage::default(),
             caret_visible: true,
             clock_start,
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -848,6 +857,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Result<CommandOutcome, EditRefusal> {
         self.ledger.borrow_mut().command(latency::now_ms(), &cmd);
+        let cmd = self.command_for_object(cmd);
         if let Some(outcome) = self.dispatch_to_pages(&cmd, cx) {
             return Ok(outcome);
         }
@@ -863,6 +873,7 @@ impl EditorView {
             }
             other => other,
         };
+        let object_edit = matches!(cmd, EditorCommand::EditObject { .. }).then(|| cmd.clone());
         let outcome = self.doc.dispatch(cmd).inspect_err(|refusal| {
             self.refusal = Some(refusal.clone());
         })?;
@@ -889,20 +900,29 @@ impl EditorView {
             self.viewport.set_zoom(viewer_zoom(level), None);
             self.viewport.ensure_near_text(&self.doc);
         }
+        if let Some(edit) = object_edit {
+            self.after_object_command(&edit);
+        }
         self.caret_visible = true;
         cx.notify();
         Ok(outcome)
     }
 
     /// Carries out a command that only the view of the pages can: a zoom step, which follows the
-    /// zoom that the pages have and leaves its level in the session, and a scroll to a page;
-    /// `None` for every other command.
+    /// zoom that the pages have and leaves its level in the session, a scroll to a page, the
+    /// crop mode of the selected picture and the paste options; `None` for every other command.
     fn dispatch_to_pages(
         &mut self,
         cmd: &EditorCommand,
         cx: &mut Context<Self>,
     ) -> Option<CommandOutcome> {
         match *cmd {
+            EditorCommand::ChangeSelectedObject(ref action) => self.act_on_object(action, cx),
+            EditorCommand::TogglePasteOptions => {
+                let outcome = self.toggle_paste_options();
+                cx.notify();
+                return Some(outcome);
+            }
             EditorCommand::ZoomIn => {
                 self.viewport.zoom_in(None);
                 self.viewport.ensure_near_text(&self.doc);
@@ -1070,15 +1090,21 @@ impl EditorView {
         } else {
             self.table_drag.map(|drag| resize_shape(drag.kind()))
         };
+        let bounds = self.canvas_bounds();
+        let position = window.mouse_position();
+        let at = viewport_point(bounds.origin, position);
+        let object = self
+            .object_shape(at)
+            .filter(|(_, whole)| *whole || bounds.contains(&position));
+        let held = held
+            .or_else(|| object.filter(|(_, whole)| *whole).map(|(style, _)| style))
+            .or_else(|| self.text_drop().map(|_| CursorStyle::Arrow));
         if let Some(style) = held {
             return PointerShape {
                 style,
                 whole_window: true,
             };
         }
-        let bounds = self.canvas_bounds();
-        let position = window.mouse_position();
-        let at = viewport_point(bounds.origin, position);
         let modifiers = window.modifiers();
         let line = bounds
             .contains(&position)
@@ -1086,6 +1112,8 @@ impl EditorView {
             .flatten();
         let style = if let Some(line) = line {
             resize_shape(line.kind)
+        } else if let Some((style, _)) = object {
+            style
         } else if !bounds.contains(&position) || !self.viewport.over_text(at) {
             CursorStyle::Arrow
         } else if modifiers.secondary(cx)
@@ -1093,6 +1121,8 @@ impl EditorView {
             && self.viewport.external_link_at(at).is_some()
         {
             CursorStyle::PointingHand
+        } else if self.over_selected_text(at) {
+            CursorStyle::Arrow
         } else {
             CursorStyle::IBeam
         };
@@ -1125,8 +1155,8 @@ impl EditorView {
         );
         let groups = self.page_menu();
         let weak = cx.entity().downgrade();
-        let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
-            populate_page_menu_groups(menu, weak.clone(), groups.clone(), cx)
+        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+            populate_page_menu_groups(menu, weak.clone(), groups.clone(), window, cx)
         });
         let dismiss = cx.subscribe_in(
             &menu,
@@ -1318,6 +1348,8 @@ impl EditorView {
                 return;
             }
             view.cancel_table_drag(cx);
+            view.cancel_object_drag(cx);
+            view.cancel_text_drag();
             if view.press.take().is_some() {
                 view.viewport.pointer(f_office_docs::PointerEvent::Blur);
                 cx.notify();
@@ -1454,6 +1486,17 @@ impl Render for EditorView {
         );
         overlays.remote_carets = remote.carets;
         overlays.table_guide = self.table_guide();
+        let object = self.object_drawing();
+        if object.is_some() {
+            // The frame shows the choice of an object, and not the mark and the caret of text.
+            overlays
+                .marks
+                .retain(|mark| mark.kind != MarkKind::Selection);
+            overlays.caret = None;
+        }
+        if let Some(drop) = self.text_drop() {
+            overlays.caret = Some(Rect { width: 2.0, ..drop });
+        }
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
         let page_colors = PageColors::of(ChromeTheme::palette(cx));
@@ -1471,9 +1514,12 @@ impl Render for EditorView {
             .id("f-office-editor-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_modifiers_changed(cx.listener(|view, _: &ModifiersChangedEvent, window, cx| {
-                view.refresh_pointer_shape(window, cx);
-            }))
+            .on_modifiers_changed(
+                cx.listener(|view, event: &ModifiersChangedEvent, window, cx| {
+                    view.on_modifiers(event.modifiers, cx);
+                    view.refresh_pointer_shape(window, cx);
+                }),
+            )
             .flex()
             .flex_col()
             .size_full()
@@ -1545,7 +1591,11 @@ impl Render for EditorView {
                                 }
                                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                     paint_pages(window, bounds, &pages, page_colors, paper_only);
-                                    overlays.paint(window, bounds.origin, OverlayColors::light());
+                                    let colors = OverlayColors::light();
+                                    overlays.paint(window, bounds.origin, colors);
+                                    if let Some(object) = &object {
+                                        object.paint(window, bounds.origin, colors.caret);
+                                    }
                                 });
                                 if let Some(frame) = canvas_frame {
                                     latency::canvas_painted(&ledger, frame, window);
@@ -1557,8 +1607,8 @@ impl Render for EditorView {
                     .children(remote.flags)
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.
-                    .context_menu(move |menu, _window, cx| {
-                        populate_page_menu(menu, menu_view.clone(), true, cx)
+                    .context_menu(move |menu, window, cx| {
+                        populate_page_menu(menu, menu_view.clone(), true, window, cx)
                     }),
             )
             .children(self.keyboard_page_menu.as_ref().map(|(at, menu, _)| {
@@ -1583,6 +1633,7 @@ fn populate_page_menu(
     menu: PopupMenu,
     view: WeakEntity<EditorView>,
     watch: bool,
+    window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let Some(entity) = view.upgrade() else {
@@ -1593,13 +1644,14 @@ fn populate_page_menu(
         entity.update(cx, |view, cx| view.watch_page_menu(&opened, cx));
     }
     let groups = entity.read(cx).page_menu();
-    populate_page_menu_groups(menu, view, groups, cx)
+    populate_page_menu_groups(menu, view, groups, window, cx)
 }
 
 fn populate_page_menu_groups(
     mut menu: PopupMenu,
     view: WeakEntity<EditorView>,
     groups: Vec<Vec<(PageMenuItem, bool)>>,
+    window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let host = KeyHost::current(cx);
@@ -1610,6 +1662,16 @@ fn populate_page_menu_groups(
         for (item, enabled) in items {
             let view = view.clone();
             let label = item.localized_label(cx);
+            if let Some(items) = item.submenu() {
+                menu = if enabled {
+                    menu.submenu(label, window, cx, move |menu, _, cx| {
+                        populate_page_submenu(menu, &view, &items, cx)
+                    })
+                } else {
+                    menu.item(PopupMenuItem::new(label).disabled(true))
+                };
+                continue;
+            }
             let label_render = label.clone();
             let kbd = item
                 .shortcut()
@@ -1634,6 +1696,36 @@ fn populate_page_menu_groups(
             menu = menu.item(menu_item.disabled(!enabled).on_click(move |_, window, cx| {
                 view.update(cx, |view, cx| {
                     view.run_page_menu_item(item.clone(), window, cx);
+                })
+                .ok();
+            }));
+        }
+    }
+    menu
+}
+
+/// Fills a menu of the editor page menu with the items `groups`, each with its check mark.
+fn populate_page_submenu(
+    mut menu: PopupMenu,
+    view: &WeakEntity<EditorView>,
+    groups: &[Vec<PageMenuItem>],
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    for (group, items) in groups.iter().enumerate() {
+        if group > 0 {
+            menu = menu.separator();
+        }
+        for item in items {
+            let (enabled, checked) = view
+                .read_with(cx, |view, _| view.page_submenu_item(item))
+                .unwrap_or_default();
+            let (view, chosen) = (view.clone(), item.clone());
+            let row = PopupMenuItem::new(item.localized_label(cx))
+                .checked(checked)
+                .disabled(!enabled);
+            menu = menu.item(row.on_click(move |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.run_page_menu_item(chosen.clone(), window, cx);
                 })
                 .ok();
             }));

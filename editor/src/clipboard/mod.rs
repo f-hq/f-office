@@ -36,6 +36,9 @@ pub enum PasteKind {
     /// Paste (Ctrl+V): the internal fragment, else the sanitized HTML, else the plain text, each
     /// with its own formatting.
     Formatted,
+    /// Merge formatting: the look of the text around the caret, with the emphasis of the copied
+    /// text.
+    Merged,
     /// Paste without formatting (Ctrl+Shift+V): the plain text, with the formatting at the caret.
     TextOnly,
 }
@@ -46,6 +49,7 @@ impl PasteKind {
     pub fn command(self, payload: Fragment) -> EditorCommand {
         match self {
             PasteKind::Formatted => EditorCommand::Paste(payload),
+            PasteKind::Merged => EditorCommand::PasteMerged(payload),
             PasteKind::TextOnly => EditorCommand::PasteTextOnly(payload),
         }
     }

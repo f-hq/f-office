@@ -13,8 +13,8 @@ use crate::body::ParagraphId;
 use crate::body::links::LinkTarget;
 use crate::item_sources::RunRange;
 use crate::layout::{
-    CellFrame, CellPlace, LineStory, LineText, LineTextEnd, LineTurn, PlacedLine, RunSpan,
-    StoryPart, TextCluster,
+    CellFrame, CellPlace, DrawingPlace, LineStory, LineText, LineTextEnd, LineTurn, PlacedLine,
+    RunSpan, StoryPart, TextCluster,
 };
 use crate::lines::EndHyphen;
 use crate::source_span::ParagraphSpans;
@@ -435,6 +435,10 @@ pub struct TextLine {
     /// paragraph the top of the paragraph's space before, where the target's PDF writer takes
     /// that space into the box.
     pub link_top: Length,
+    /// The space before its paragraph that stands above it, on the paragraph's first line; the
+    /// paragraph starts that far above the line, and the place of a drawing that the paragraph
+    /// holds counts from there.
+    pub space_before: Length,
     /// The offset of its baseline from its top.
     pub baseline: Length,
     /// Its clusters in visual order, from the left, each with its range of the paragraph's text.
@@ -938,6 +942,38 @@ impl TextMap {
             }
         }
         maps
+    }
+
+    /// The drawings that the layout placed on `page` with the lines of the main part's text, in
+    /// the order of the lines, each with its left and top on the page.
+    pub(crate) fn drawings(&self, page: usize) -> Vec<(&DrawingPlace, (Length, Length))> {
+        let spans = self.page_spans();
+        let lines: [&[CompactLine]; 2] = match (spans.page_tail(), spans.usable()) {
+            (Some(tail), true) => [
+                spans
+                    .span(page)
+                    .and_then(|span| self.lines.get(span.lines))
+                    .unwrap_or_default(),
+                self.tail_lines(tail, page),
+            ],
+            _ => [&self.lines, &[]],
+        };
+        lines
+            .into_iter()
+            .flat_map(counted_lines)
+            .filter(|line| !line.waits && line.page == page && line.text.turn.is_none())
+            .filter(|line| {
+                matches!(
+                    TextStory::of_compact(line),
+                    TextStory::Body | TextStory::Frame { .. } | TextStory::TextBox { .. }
+                )
+            })
+            .flat_map(|line| {
+                let place = move |drawing| (drawing, line.top);
+                line.text.drawings.iter().map(place)
+            })
+            .map(|(drawing, top)| (drawing, (drawing.left, top + drawing.below)))
+            .collect()
     }
 
     /// Reads the body lines of the pages in `slots` from their page spans `spans`, which are
@@ -1810,6 +1846,7 @@ fn text_line(
         top: line.top,
         height: line.height,
         link_top: links.top(line.top, text.kept_before),
+        space_before: text.kept_before,
         baseline: line.baseline,
         clusters: text
             .clusters
@@ -2618,6 +2655,7 @@ mod tests {
             top: pt(top),
             height: pt(1200),
             link_top: pt(link_top),
+            space_before: pt(0),
             baseline: pt(1000),
             clusters: vec![crate::layout::TextCluster {
                 start: 0,

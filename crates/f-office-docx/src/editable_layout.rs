@@ -2917,10 +2917,19 @@ mod tests {
     ) {
         let pairs = engine.pages().iter().zip(fresh.list.pages()).take(count);
         for (p, (inc_page, fresh_page)) in pairs.enumerate() {
+            let pairs = inc_page.items().iter().zip(fresh_page.items());
+            for (i, (ours, theirs)) in pairs.enumerate() {
+                // The identity of a picture counts the readers of the whole process, which the debug
+                // form leaves out: two readings of one file differ in it alone.
+                if ours != theirs {
+                    let (ours, theirs) = (format!("{ours:?}"), format!("{theirs:?}"));
+                    assert_eq!(ours, theirs, "item {i} of page {p} differs");
+                }
+            }
             assert_eq!(
-                inc_page.items(),
-                fresh_page.items(),
-                "page {p} items differ"
+                inc_page.items().len(),
+                fresh_page.items().len(),
+                "the count of the items of page {p} differs"
             );
             let (ours, theirs) = (engine.text_map().page(p), fresh.text_map.page(p));
             if ours != theirs {

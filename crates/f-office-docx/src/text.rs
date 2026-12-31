@@ -3898,7 +3898,10 @@ impl<'a> Shaper<'a> {
             color: f_office_paint::Rgb::BLACK,
             lines: crate::text::ShaperSettings::run_lines(
                 (props.underline, props.resolved_strike()),
-                props.changed.unwrap_or(false),
+                (
+                    props.changed.unwrap_or(false),
+                    props.removed.unwrap_or(false),
+                ),
             ),
             background: background(props, &self.settings),
             background_pattern: None,

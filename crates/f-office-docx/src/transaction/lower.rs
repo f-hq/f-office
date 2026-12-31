@@ -12,7 +12,9 @@ pub(crate) mod fields;
 mod focus;
 pub(super) mod format;
 pub(super) mod lists;
+mod merge_look;
 pub(crate) mod numbers;
+mod objects;
 pub(crate) mod order;
 pub(crate) mod people;
 pub(crate) mod picture;
@@ -106,9 +108,10 @@ pub(super) struct Done {
 }
 
 /// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
-/// change: every edit but the definition of a style, a new header or footer, the edit of a definition of the styles or
-/// the numbering part, the switch of tracked changes, the review of tracked changes and the
-/// edits of comments.
+/// change: every edit but the definition of a style, a new header or footer, the edit of a
+/// definition of the styles or the numbering part, the switch of tracked changes, the review of
+/// tracked changes, the edits of comments and the edits of the look of a drawing, which Word
+/// records no change of.
 const fn is_tracked(edit: &Edit) -> bool {
     !matches!(
         edit,
@@ -129,6 +132,13 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::DeleteComment { .. }
             | Edit::MoveComment { .. }
             | Edit::SetRevisions { .. }
+            | Edit::ResizeObject { .. }
+            | Edit::RotateObject { .. }
+            | Edit::SetObjectWrap { .. }
+            | Edit::CropPicture { .. }
+            | Edit::ReorderObject { .. }
+            | Edit::SetAltText { .. }
+            | Edit::ReplacePicture { .. }
     )
 }
 
@@ -152,6 +162,9 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::NewList { .. }
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. }
+            | Edit::MoveObject { .. }
+            | Edit::DeleteObject { .. }
+            | Edit::Paste { .. }
     )
 }
 
@@ -647,14 +660,23 @@ impl<'d> Work<'d> {
             | Edit::RemoveFooter { .. }
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. } => self.make_story(edit).map(Some),
+            Edit::ResizeObject { .. }
+            | Edit::RotateObject { .. }
+            | Edit::MoveObject { .. }
+            | Edit::SetObjectWrap { .. }
+            | Edit::CropPicture { .. }
+            | Edit::ReorderObject { .. }
+            | Edit::SetAltText { .. }
+            | Edit::ReplacePicture { .. }
+            | Edit::DeleteObject { .. } => self.object(edit).map(|()| None),
             // Clipboard
             Edit::Paste {
                 range,
                 fragment,
-                text_only,
+                format,
             } => {
                 let range = self.positions.map_range(*range);
-                self.paste(range, fragment, *text_only).map(Some)
+                self.paste(range, fragment, *format).map(Some)
             }
             Edit::SetPropertyElement { .. }
             | Edit::SetPropertyRevision { .. }

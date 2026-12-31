@@ -20,7 +20,7 @@ use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
     AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, ConnectedAgentInfo, CustomItem,
     EditorShell, FindStatus, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, FontChoices,
-    PageStatus, RecentDocument, WordCountStatus, bind_keys,
+    PageControls, PageStatus, RecentDocument, WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -184,6 +184,7 @@ fn sample_state() -> ChromeState {
         link_range: None,
         selection_bounds: None,
         link_bounds: None,
+        controls: PageControls::default(),
         refusal: None,
         collaborators: Vec::new(),
         following: None,
@@ -929,7 +930,11 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
         UiDialog::WordCount => (DIALOG, Some(UiDialog::MenuSearch)),
         UiDialog::MenuSearch => (DIALOG, Some(UiDialog::KeyboardShortcuts)),
         UiDialog::KeyboardShortcuts => (DIALOG, Some(UiDialog::CommentDraft)),
-        UiDialog::CommentDraft => (Closing::OutsideOrEscape("review-draft"), None),
+        UiDialog::CommentDraft => (
+            Closing::OutsideOrEscape("review-draft"),
+            Some(UiDialog::AltText),
+        ),
+        UiDialog::AltText => (DIALOG, None),
     }
 }
 

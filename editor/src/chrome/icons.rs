@@ -115,6 +115,30 @@ pub enum Icon {
     Eye,
     /// A speech bubble with lines of text: the review panel.
     Comments,
+    /// An object in line with the text.
+    WrapInLine,
+    /// Text around the box of an object.
+    WrapSquare,
+    /// Text along the outline of an object.
+    WrapTight,
+    /// Text into the open parts of an object.
+    WrapThrough,
+    /// Text above and below an object.
+    WrapTopAndBottom,
+    /// An object behind the text.
+    WrapBehind,
+    /// An object in front of the text.
+    WrapInFront,
+    /// Crop: two corners that overlap.
+    Crop,
+    /// A clipboard: the paste options.
+    Clipboard,
+    /// A clipboard with a brush: keep the source formatting.
+    PasteSource,
+    /// A clipboard with an arrow: merge the formatting.
+    PasteMerge,
+    /// A clipboard with an A: keep the text only.
+    PasteText,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -148,6 +172,16 @@ const fn stroke(segs: &'static [Seg]) -> Shape {
     Shape {
         fill: false,
         width: 2.0,
+        round: false,
+        segs,
+    }
+}
+
+/// A figure stroked 1.25 units wide, for the lines of text in the small pictures of the wraps.
+const fn fine(segs: &'static [Seg]) -> Shape {
+    Shape {
+        fill: false,
+        width: 1.25,
         round: false,
         segs,
     }
@@ -762,6 +796,258 @@ const UNLINK: &[Shape] = &[stroke(&[
     L(12.0, 21.0),
 ])];
 
+const WRAP_IN_LINE: &[Shape] = &[
+    fine(&[
+        M(2.0, 4.0),
+        L(22.0, 4.0),
+        M(16.0, 16.0),
+        L(22.0, 16.0),
+        M(2.0, 20.0),
+        L(22.0, 20.0),
+    ]),
+    fill(&[
+        M(2.0, 16.0),
+        A(6.0, false, true, 14.0, 16.0),
+        L(11.0, 16.0),
+        A(3.0, false, false, 5.0, 16.0),
+        Z,
+    ]),
+];
+
+const WRAP_SQUARE: &[Shape] = &[
+    fine(&[
+        M(2.0, 4.0),
+        L(22.0, 4.0),
+        M(2.0, 8.0),
+        L(4.0, 8.0),
+        M(20.0, 8.0),
+        L(22.0, 8.0),
+        M(2.0, 12.0),
+        L(4.0, 12.0),
+        M(20.0, 12.0),
+        L(22.0, 12.0),
+        M(2.0, 16.0),
+        L(4.0, 16.0),
+        M(20.0, 16.0),
+        L(22.0, 16.0),
+        M(2.0, 20.0),
+        L(22.0, 20.0),
+    ]),
+    fill(&[
+        M(6.0, 16.0),
+        A(6.0, false, true, 18.0, 16.0),
+        L(15.0, 16.0),
+        A(3.0, false, false, 9.0, 16.0),
+        Z,
+    ]),
+];
+
+const WRAP_TIGHT: &[Shape] = &[
+    fine(&[
+        M(2.0, 4.0),
+        L(22.0, 4.0),
+        M(2.0, 8.0),
+        L(7.0, 8.0),
+        M(17.0, 8.0),
+        L(22.0, 8.0),
+        M(2.0, 12.0),
+        L(4.5, 12.0),
+        M(19.5, 12.0),
+        L(22.0, 12.0),
+        M(2.0, 16.0),
+        L(4.0, 16.0),
+        M(20.0, 16.0),
+        L(22.0, 16.0),
+        M(2.0, 20.0),
+        L(22.0, 20.0),
+    ]),
+    fill(&[
+        M(6.0, 16.0),
+        A(6.0, false, true, 18.0, 16.0),
+        L(15.0, 16.0),
+        A(3.0, false, false, 9.0, 16.0),
+        Z,
+    ]),
+];
+
+const WRAP_THROUGH: &[Shape] = &[
+    fine(&[
+        M(2.0, 4.0),
+        L(22.0, 4.0),
+        M(2.0, 8.0),
+        L(7.0, 8.0),
+        M(17.0, 8.0),
+        L(22.0, 8.0),
+        M(2.0, 12.0),
+        L(4.5, 12.0),
+        M(19.5, 12.0),
+        L(22.0, 12.0),
+        M(2.0, 16.0),
+        L(4.0, 16.0),
+        M(20.0, 16.0),
+        L(22.0, 16.0),
+        M(10.5, 16.0),
+        L(13.5, 16.0),
+        M(2.0, 20.0),
+        L(22.0, 20.0),
+    ]),
+    fill(&[
+        M(6.0, 16.0),
+        A(6.0, false, true, 18.0, 16.0),
+        L(15.0, 16.0),
+        A(3.0, false, false, 9.0, 16.0),
+        Z,
+    ]),
+];
+
+const WRAP_TOP_AND_BOTTOM: &[Shape] = &[
+    fine(&[M(2.0, 4.0), L(22.0, 4.0), M(2.0, 20.0), L(22.0, 20.0)]),
+    fill(&[
+        M(6.0, 16.0),
+        A(6.0, false, true, 18.0, 16.0),
+        L(15.0, 16.0),
+        A(3.0, false, false, 9.0, 16.0),
+        Z,
+    ]),
+];
+
+const WRAP_BEHIND: &[Shape] = &[fine(&[
+    M(2.0, 4.0),
+    L(22.0, 4.0),
+    M(2.0, 8.0),
+    L(22.0, 8.0),
+    M(2.0, 12.0),
+    L(22.0, 12.0),
+    M(2.0, 16.0),
+    L(22.0, 16.0),
+    M(2.0, 20.0),
+    L(22.0, 20.0),
+    M(6.0, 16.0),
+    A(6.0, false, true, 18.0, 16.0),
+    L(15.0, 16.0),
+    A(3.0, false, false, 9.0, 16.0),
+    Z,
+])];
+
+const WRAP_IN_FRONT: &[Shape] = &[
+    fine(&[
+        M(2.0, 4.0),
+        L(22.0, 4.0),
+        M(2.0, 8.0),
+        L(22.0, 8.0),
+        M(2.0, 12.0),
+        L(22.0, 12.0),
+        M(2.0, 16.0),
+        L(22.0, 16.0),
+        M(2.0, 20.0),
+        L(22.0, 20.0),
+    ]),
+    fill(&[
+        M(6.0, 16.0),
+        A(6.0, false, true, 18.0, 16.0),
+        L(15.0, 16.0),
+        A(3.0, false, false, 9.0, 16.0),
+        Z,
+    ]),
+];
+
+const CROP: &[Shape] = &[stroke(&[
+    M(7.0, 2.0),
+    L(7.0, 17.0),
+    L(22.0, 17.0),
+    M(2.0, 7.0),
+    L(17.0, 7.0),
+    L(17.0, 22.0),
+])];
+
+const CLIPBOARD: &[Shape] = &[
+    round(&[
+        M(8.0, 5.0),
+        L(5.0, 5.0),
+        L(5.0, 21.0),
+        L(19.0, 21.0),
+        L(19.0, 5.0),
+        L(16.0, 5.0),
+        M(9.0, 3.5),
+        L(15.0, 3.5),
+        L(15.0, 6.5),
+        L(9.0, 6.5),
+        Z,
+    ]),
+    fine(&[
+        M(8.0, 11.0),
+        L(16.0, 11.0),
+        M(8.0, 14.0),
+        L(16.0, 14.0),
+        M(8.0, 17.0),
+        L(13.0, 17.0),
+    ]),
+];
+
+const PASTE_SOURCE: &[Shape] = &[
+    round(&[
+        M(8.0, 5.0),
+        L(5.0, 5.0),
+        L(5.0, 21.0),
+        L(19.0, 21.0),
+        L(19.0, 5.0),
+        L(16.0, 5.0),
+        M(9.0, 3.5),
+        L(15.0, 3.5),
+        L(15.0, 6.5),
+        L(9.0, 6.5),
+        Z,
+    ]),
+    round(&[M(9.0, 17.5), L(15.0, 11.0)]),
+    fill(&[M(8.0, 18.5), L(9.0, 15.5), L(11.0, 17.5), Z]),
+];
+
+const PASTE_MERGE: &[Shape] = &[
+    round(&[
+        M(8.0, 5.0),
+        L(5.0, 5.0),
+        L(5.0, 21.0),
+        L(19.0, 21.0),
+        L(19.0, 5.0),
+        L(16.0, 5.0),
+        M(9.0, 3.5),
+        L(15.0, 3.5),
+        L(15.0, 6.5),
+        L(9.0, 6.5),
+        Z,
+    ]),
+    round(&[
+        M(8.0, 14.0),
+        L(15.5, 14.0),
+        M(13.0, 11.0),
+        L(16.0, 14.0),
+        L(13.0, 17.0),
+    ]),
+];
+
+const PASTE_TEXT: &[Shape] = &[
+    round(&[
+        M(8.0, 5.0),
+        L(5.0, 5.0),
+        L(5.0, 21.0),
+        L(19.0, 21.0),
+        L(19.0, 5.0),
+        L(16.0, 5.0),
+        M(9.0, 3.5),
+        L(15.0, 3.5),
+        L(15.0, 6.5),
+        L(9.0, 6.5),
+        Z,
+    ]),
+    round(&[
+        M(8.5, 18.0),
+        L(12.0, 10.0),
+        L(15.5, 18.0),
+        M(9.8, 15.5),
+        L(14.2, 15.5),
+    ]),
+];
+
 const IMAGE: &[Shape] = &[
     stroke(&[
         M(4.0, 5.0),
@@ -780,7 +1066,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 49] = [
+    pub const ALL: [Icon; 61] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -830,6 +1116,18 @@ impl Icon {
         Icon::Suggest,
         Icon::Eye,
         Icon::Comments,
+        Icon::WrapInLine,
+        Icon::WrapSquare,
+        Icon::WrapTight,
+        Icon::WrapThrough,
+        Icon::WrapTopAndBottom,
+        Icon::WrapBehind,
+        Icon::WrapInFront,
+        Icon::Crop,
+        Icon::Clipboard,
+        Icon::PasteSource,
+        Icon::PasteMerge,
+        Icon::PasteText,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -842,6 +1140,18 @@ impl Icon {
             Icon::Highlight => HIGHLIGHT,
             Icon::Link => LINK,
             Icon::Image => IMAGE,
+            Icon::WrapInLine => WRAP_IN_LINE,
+            Icon::WrapSquare => WRAP_SQUARE,
+            Icon::WrapTight => WRAP_TIGHT,
+            Icon::WrapThrough => WRAP_THROUGH,
+            Icon::WrapTopAndBottom => WRAP_TOP_AND_BOTTOM,
+            Icon::WrapBehind => WRAP_BEHIND,
+            Icon::WrapInFront => WRAP_IN_FRONT,
+            Icon::Crop => CROP,
+            Icon::Clipboard => CLIPBOARD,
+            Icon::PasteSource => PASTE_SOURCE,
+            Icon::PasteMerge => PASTE_MERGE,
+            Icon::PasteText => PASTE_TEXT,
             Icon::AlignLeft => ALIGN_LEFT,
             Icon::AlignCenter => ALIGN_CENTER,
             Icon::AlignRight => ALIGN_RIGHT,

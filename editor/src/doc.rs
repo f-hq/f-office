@@ -41,8 +41,8 @@ use web_time::Instant;
 
 use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, EditRefusal, EditingAccess, EditorCommand, EditorSession, SelectionFormat,
-    SourceDocument, StoryOffset, TextPlace, TextRange,
+    CommandOutcome, EditRefusal, EditingAccess, EditorCommand, EditorSession, ObjectPlace,
+    PlacedObject, SelectionFormat, SourceDocument, StoryOffset, TextPlace, TextRange,
 };
 use crate::dates::utc_now_text;
 use crate::export::PdfExportJob;
@@ -527,6 +527,44 @@ impl DocSession {
     /// Number of laid-out pages currently held by [`EditableLayoutEngine`].
     pub fn layout_pages_count(&self) -> usize {
         self.session.host().engine().pages().len()
+    }
+
+    /// The pictures and shapes on the page `page` that the edits of a drawing take.
+    #[must_use]
+    pub fn placed_objects(&self, page: usize) -> Vec<PlacedObject> {
+        self.session.host().engine().placed_objects(page)
+    }
+
+    /// The place of a floating drawing whose upright corner lies at `corner` of page `page`,
+    /// from the page's left and top edges.
+    #[must_use]
+    pub fn object_place(
+        &self,
+        page: usize,
+        corner: (Length, Length),
+        moves_with_text: bool,
+    ) -> Option<ObjectPlace> {
+        let engine = self.session.host().engine();
+        engine.object_place(page, corner, moves_with_text)
+    }
+
+    /// Withdraws the paste offer, as the Escape key does.
+    pub fn end_paste_offer(&mut self) {
+        self.session.end_paste_offer();
+    }
+
+    /// The two sides in the pages' text of the character of `object`; none for a floating one.
+    #[must_use]
+    pub fn object_range(&self, object: &PlacedObject) -> Option<(TextPlace, TextPlace)> {
+        let range = self.source().object_range(object.node)?;
+        self.text_place_of(range.start)
+            .zip(self.text_place_of(range.end))
+    }
+
+    /// The place in the pages' text of the start of the source's paragraph `paragraph`.
+    #[must_use]
+    pub fn paragraph_start(&self, paragraph: NodeKey) -> Option<TextPlace> {
+        self.text_place_of(EditPosition::new(paragraph, 0, Affinity::After))
     }
 
     /// Effective font database (caller fonts merged with any document-embedded fonts).

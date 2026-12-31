@@ -1532,10 +1532,11 @@ impl ShaperSettings {
     }
 
     /// The lines of a run whose properties give the underline `under` and the line through
-    /// `through`, as the target draws them: each kind as itself (`UnderlineForms::ByKind`).
+    /// `through`, as the target draws them: each kind as itself (`UnderlineForms::ByKind`);
+    /// whether a tracked change marks the run with a `change_bar`, and whether one `removed` it.
     pub(crate) fn run_lines(
         (under, through): (Option<Underline>, Option<Strike>),
-        change_bar: bool,
+        (change_bar, removed): (bool, bool),
     ) -> RunLines {
         // quirk: UnderlineForms::ByKind (src/quirks.rs)
         let under = under.unwrap_or(Underline::None);
@@ -1545,6 +1546,7 @@ impl ShaperSettings {
             under_color: None,
             through,
             change_bar,
+            removed,
         }
     }
 }

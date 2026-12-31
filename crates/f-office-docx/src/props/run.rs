@@ -222,6 +222,8 @@ pub struct RunProps {
     /// Whether the run belongs to a tracked change, which marks its lines in the margin: it
     /// lies in `w:ins` or `w:del`, or its `w:rPr` holds `w:rPrChange`.
     pub changed: Option<bool>,
+    /// Whether a tracked change removed the run: it lies in `w:del` or `w:moveFrom`.
+    pub removed: Option<bool>,
     /// The fill behind the text (`w:shd`).
     pub shading: Option<Color>,
     /// The stripe or cross shading pattern behind the text (`w:shd`), paired with
@@ -1787,6 +1789,7 @@ impl RunProps {
             strike,
             double_strike,
             changed,
+            removed,
             highlight,
             caps,
             small_caps,

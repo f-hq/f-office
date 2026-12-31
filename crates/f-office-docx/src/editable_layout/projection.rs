@@ -27,6 +27,7 @@ use std::rc::Rc;
 
 use f_office_fonts::FontDb;
 use f_office_opc::Package;
+use f_office_units::{Edges, Length};
 use f_office_xml::{CROSS_BLOCK_ELEMENTS, ChildList, NodeKey, XmlPart};
 
 use super::{BlockSplice, DocFeatureFlags, EditableLayoutEngine, IncrementalEditUpdate, tail};
@@ -36,9 +37,11 @@ use crate::layout::SectionLayout;
 use crate::ns::W;
 use crate::read_again::BodyAgain;
 use crate::revisions::MarkupMode;
+use crate::text_map::{TextLine, TextStory};
+use crate::transaction::objects::{paragraph_of, properties};
 use crate::transaction::{
-    BlockChange, ChangeSet, Commit, Edit, EditRange, HistoryMode, Refusal, SourceDocument,
-    SourceStep,
+    BlockChange, ChangeSet, Commit, Edit, EditRange, HistoryMode, ObjectPlace, PlacedObject,
+    Refusal, SourceDocument, SourceStep,
 };
 use crate::{ArtPictures, Error, ParsedDocx};
 
@@ -520,6 +523,84 @@ impl EditableLayoutEngine {
         } else {
             Ok(())
         }
+    }
+
+    /// The pictures and shapes on the page `page` that the edits of a drawing take (**Placed
+    /// object**), in the order of the lines that they were placed with: those of the main part's
+    /// text, in frames, text boxes and upright table cells too. A drawing of a header, a footer
+    /// or a note, one in a turned table cell and a VML drawing are left out.
+    #[must_use]
+    pub fn placed_objects(&self, page: usize) -> Vec<PlacedObject> {
+        let main = self.projection.source.main();
+        self.text_map
+            .drawings(page)
+            .into_iter()
+            .filter_map(|(drawing, (left, top))| {
+                let node = drawing.source.key(main)?;
+                Some(PlacedObject {
+                    node,
+                    paragraph: paragraph_of(main, node)?,
+                    bounds: Edges {
+                        left,
+                        top,
+                        right: left + drawing.width,
+                        bottom: top + drawing.height,
+                    },
+                    properties: properties(main, node)?,
+                })
+            })
+            .collect()
+    }
+
+    /// The place (**Object place**) of a floating drawing whose frame's top left corner is dropped
+    /// at `corner` of the page `page`, before its turn: held by the last paragraph that starts on
+    /// the page above that corner, in the text column nearest to it, or by the first paragraph of
+    /// the page when none does. A paragraph of a table holds it only on a page without any other.
+    /// With `moves_with_text` the place counts from that paragraph, else from the page. None
+    /// where no paragraph of the body starts on the page.
+    #[must_use]
+    pub fn object_place(
+        &self,
+        page: usize,
+        (left, top): (Length, Length),
+        moves_with_text: bool,
+    ) -> Option<ObjectPlace> {
+        let mut lines = self.text_map.page(page);
+        lines
+            .retain(|line| line.story == TextStory::Body && line.start == 0 && line.turn.is_none());
+        if lines.iter().any(|line| line.cell.is_none()) {
+            lines.retain(|line| line.cell.is_none());
+        }
+        let start = |line: &TextLine| line.top - line.space_before;
+        let away = |line: &TextLine| {
+            let (from, to) = line.column;
+            (from - left).max(left - to).max(Length::ZERO)
+        };
+        let line = lines
+            .iter()
+            .filter(|line| start(line) <= top)
+            .min_by_key(|line| (away(line), top - start(line)))
+            .or_else(|| lines.iter().min_by_key(|line| (away(line), start(line))))?;
+        let paragraph = self
+            .text_map
+            .story_heads_in(TextStory::Body, line.paragraph..line.paragraph + 1)
+            .pop()?
+            .source_spans?
+            .paragraph
+            .key(self.projection.source.main())?;
+        Some(if moves_with_text {
+            ObjectPlace::WithText {
+                paragraph,
+                left: left - line.column.0,
+                top: top - start(line),
+            }
+        } else {
+            ObjectPlace::OnPage {
+                paragraph,
+                left,
+                top,
+            }
+        })
     }
 
     /// The last body block that the child of the body that holds the source's node `key` gave,

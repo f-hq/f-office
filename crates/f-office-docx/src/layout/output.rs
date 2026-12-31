@@ -312,8 +312,8 @@ impl PassOutput {
             if page == here {
                 place.below -= top;
                 taken.push(place);
-            } else if let Some(line) = (self.placed.iter_mut().rev())
-                .find(|line| line.page == page && line.upright())
+            } else if let Some(line) =
+                (self.placed.iter_mut().rev()).find(|line| line.page == page && line.upright())
             {
                 place.below -= line.top;
                 line.text.drawings.push(place);

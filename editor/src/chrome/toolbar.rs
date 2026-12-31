@@ -480,6 +480,10 @@ enum Popup {
     Highlight,
     Align,
     PenColor,
+    /// The text colors of the mini toolbar.
+    MiniTextColor,
+    /// The highlight colors of the mini toolbar.
+    MiniHighlight,
 }
 
 /// What a list's split button shows and runs.
@@ -883,7 +887,6 @@ impl EditorShell {
         &self,
         control: Control,
         state: &ChromeState,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use EditorCommand as E;
@@ -1020,17 +1023,8 @@ impl EditorShell {
                     )
                     .child(
                         self.arrow("size-list", "Font size".into(), cx)
-                            .dropdown_menu(move |mut menu, _, _| {
-                                menu = menu.action_context(document.clone());
-                                for points in FONT_SIZES {
-                                    let half = points * 2;
-                                    menu = menu.menu_with_check(
-                                        points.to_string(),
-                                        current == Some(half),
-                                        Box::new(RunCommand(Command::Editor(E::SetFontSize(half)))),
-                                    );
-                                }
-                                menu
+                            .dropdown_menu(move |menu, _, _| {
+                                size_menu(menu.action_context(document.clone()), current)
                             }),
                     )
                     .into_any_element()
@@ -1059,8 +1053,8 @@ impl EditorShell {
                 state,
                 cx,
             ),
-            Control::TextColor => self.render_text_color(state, window, cx),
-            Control::Highlight => self.render_highlight(state, window, cx),
+            Control::TextColor => self.render_text_color(Popup::TextColor, state, cx),
+            Control::Highlight => self.render_highlight(Popup::Highlight, state, cx),
             Control::Link => self
                 .icon_button(
                     "link",
@@ -1219,10 +1213,38 @@ impl EditorShell {
             .into_any_element()
     }
 
+    /// A control of the mini toolbar: the toolbar's own, with a size box that is a list alone and
+    /// with palettes of its own.
+    pub(super) fn render_mini_control(
+        &self,
+        control: Control,
+        state: &ChromeState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match control {
+            Control::TextColor => self.render_text_color(Popup::MiniTextColor, state, cx),
+            Control::Highlight => self.render_highlight(Popup::MiniHighlight, state, cx),
+            Control::SizeBox => {
+                let current = state.format.font_size_half_pt;
+                let text = current.map_or_else(String::new, |half| match half % 2 {
+                    0 => (half / 2).to_string(),
+                    _ => format!("{}.5", half / 2),
+                });
+                let document = self.target.focus.clone();
+                self.list_button("mini-size", text.into(), control.width(), cx)
+                    .dropdown_menu(move |menu, _, _| {
+                        size_menu(menu.action_context(document.clone()), current)
+                    })
+                    .into_any_element()
+            }
+            _ => self.render_control(control, state, cx),
+        }
+    }
+
     fn render_text_color(
         &self,
+        popup: Popup,
         state: &ChromeState,
-        _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
@@ -1244,27 +1266,21 @@ impl EditorShell {
             );
         let shell = cx.entity().downgrade();
         let theme = state.theme_colors;
-        self.popover(
-            "text-color-palette",
-            Popup::TextColor,
-            trigger,
-            cx,
-            move |_, cx| {
-                color_palette(
-                    &shell,
-                    (&theme, current.as_deref()),
-                    EditorShell::pick_text_color,
-                    cx,
-                )
-            },
-        )
+        self.popover("text-color-palette", popup, trigger, cx, move |_, cx| {
+            color_palette(
+                &shell,
+                (&theme, current.as_deref()),
+                EditorShell::pick_text_color,
+                cx,
+            )
+        })
         .into_any_element()
     }
 
     fn render_highlight(
         &self,
+        popup: Popup,
         state: &ChromeState,
-        _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
@@ -1287,7 +1303,7 @@ impl EditorShell {
         let shell = cx.entity().downgrade();
         self.popover(
             "highlight-palette",
-            Popup::Highlight,
+            popup,
             trigger,
             cx,
             move |window, cx| highlight_palette(&shell, current, window, cx),
@@ -1528,7 +1544,6 @@ impl EditorShell {
     fn render_group(
         &self,
         group: ToolbarGroup,
-        window: &mut Window,
         state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1536,7 +1551,7 @@ impl EditorShell {
         let width = group_width(&controls);
         let children: Vec<AnyElement> = controls
             .into_iter()
-            .map(|control| self.render_control(control, state, window, cx))
+            .map(|control| self.render_control(control, state, cx))
             .collect();
         div()
             .id(group.name())
@@ -1604,7 +1619,7 @@ impl EditorShell {
             if index > 0 {
                 panel = panel.child(separator(border));
             }
-            panel = panel.child(self.render_group(group, window, &state, cx));
+            panel = panel.child(self.render_group(group, &state, cx));
         }
         panel.into_any_element()
     }
@@ -1651,7 +1666,7 @@ impl EditorShell {
             if index > 0 {
                 row = row.child(separator(border));
             }
-            row = row.child(self.render_group(*group, window, state, cx));
+            row = row.child(self.render_group(*group, state, cx));
         }
         if !collapsed.is_empty() {
             row = row.child(separator(border)).child(
@@ -1667,7 +1682,7 @@ impl EditorShell {
         for group in right_end {
             row = row
                 .child(separator(border))
-                .child(self.render_group(group, window, state, cx));
+                .child(self.render_group(group, state, cx));
         }
         row
     }
@@ -1694,6 +1709,21 @@ fn split(main: Button, arrow: impl IntoElement) -> AnyElement {
         .child(main)
         .child(arrow)
         .into_any_element()
+}
+
+/// `menu` with the font sizes of the size list, `current` checked, in half-points.
+fn size_menu(mut menu: PopupMenu, current: Option<u32>) -> PopupMenu {
+    for points in FONT_SIZES {
+        let half = points * 2;
+        menu = menu.menu_with_check(
+            points.to_string(),
+            current == Some(half),
+            Box::new(RunCommand(Command::Editor(EditorCommand::SetFontSize(
+                half,
+            )))),
+        );
+    }
+    menu
 }
 
 /// A letter as a toolbar face, such as the B of Bold.

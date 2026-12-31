@@ -10,6 +10,7 @@ mod clipboard;
 mod find;
 mod format;
 mod insert;
+mod objects;
 mod review;
 mod story;
 mod text;
@@ -131,6 +132,8 @@ pub struct EditorSession<H = SourceDocument> {
     waiting_fonts: Vec<format::WaitingFont>,
     /// What the person may do with the document.
     editing_access: EditingAccess,
+    /// The text that was just pasted, whose format the person may still change.
+    pasted: Option<objects::Pasted>,
 }
 
 impl EditorSession<SourceDocument> {
@@ -182,6 +185,7 @@ impl<H: SourceHost> EditorSession<H> {
             content_changed: false,
             waiting_fonts: Vec::new(),
             editing_access: EditingAccess::default(),
+            pasted: None,
         }
     }
 
@@ -533,6 +537,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::SaveNow => self.request_save(),
             EditorCommand::InsertText(text) => self.type_text(&text, typing),
             cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
+            cmd if objects::handles(&cmd) => self.dispatch_object(cmd),
             cmd if find::handles(&cmd) => self.dispatch_find(cmd),
             cmd if text::handles(&cmd) => self.dispatch_text(cmd),
             cmd if format::handles(&cmd) => self.dispatch_format(cmd),
@@ -604,6 +609,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::OpenShortcuts => {
                 view.active_dialog = Some(UiDialog::KeyboardShortcuts);
             }
+            EditorCommand::OpenAltText => view.active_dialog = Some(UiDialog::AltText),
             EditorCommand::CloseDialog => view.active_dialog = None,
             _ => return CommandOutcome::NoOp,
         }
@@ -631,6 +637,9 @@ impl<H: SourceHost> EditorSession<H> {
     /// stays at its text, and the session counts a revision.
     pub fn follow_host_commit(&mut self, commit: &Commit) {
         self.follow(commit);
+        if let Some(pasted) = &mut self.pasted {
+            pasted.follow((commit.before, commit.after), |at| commit.positions.map(at));
+        }
         self.document.selection = Selection::new(
             commit.positions.map(self.document.selection.anchor),
             commit.positions.map(self.document.selection.focus),
@@ -730,6 +739,7 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
             | EditorCommand::SaveNow
             | EditorCommand::InsertText(_)
     ) || clipboard::handles(cmd)
+        || objects::handles(cmd)
         || find::handles(cmd)
         || text::handles(cmd)
         || format::handles(cmd)
@@ -750,6 +760,7 @@ const fn reads_only(cmd: &EditorCommand) -> bool {
             | EditorCommand::EnterStory(_)
             | EditorCommand::LeaveStory
             | EditorCommand::Copy
+            | EditorCommand::CopyObject { cut: false, .. }
             | EditorCommand::CopyLink
             | EditorCommand::CopyFormatting
             | EditorCommand::CancelPaintFormat

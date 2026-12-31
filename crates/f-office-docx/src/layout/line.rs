@@ -82,6 +82,8 @@ pub(super) struct LinePlace {
     pub(super) center_group_width: Option<Length>,
     /// Where the line lies among the lines of a display equation that wraps.
     pub(super) equation_line: EquationLine,
+    /// Whether the line anchors a floating drawing in a run with a tracked change.
+    pub(super) changed_drawing: bool,
     pub(super) paragraph: crate::body::ParagraphId,
     /// The language of its paragraph.
     pub(super) language: Option<crate::item_sources::LanguageId>,
@@ -2004,7 +2006,11 @@ impl Layout<'_> {
         };
         // The bar covers the paragraph's own space before on its first line.
         let height = before + height + after;
-        let bar = self.change_bar(line, mark.filter(|_| last), (self.y - before, height));
+        let bar = self.change_bar(
+            line,
+            (mark.filter(|_| last), place.changed_drawing),
+            (self.y - before, height),
+        );
         if last {
             self.last_bar = bar
                 .filter(|_| paginate)

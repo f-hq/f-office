@@ -3,9 +3,11 @@
 //! its own part; the edits that make a story add its part, its reference and its styles; and
 //! what Word turns off in a story is refused.
 
+use f_office_units::Length;
+
 use super::super::{
-    Affinity, BreakKind, Edit, EditPosition, EditRange, HeaderPages, HistoryMode, Refusal,
-    RunProperty, SourceDocument, StoryKey,
+    Affinity, BreakKind, Edit, EditPosition, EditRange, HeaderPages, HistoryMode, ObjectPlace,
+    PasteFormat, Refusal, RunProperty, SourceDocument, StoryKey,
 };
 use super::package::{
     Applied, apply_checked, apply_checked_by, assert_valid, open, open_accepted, part_text,
@@ -683,7 +685,7 @@ fn a_copied_reference_brings_its_note() {
     let paste = |at| Edit::Paste {
         range: EditRange::caret(at),
         fragment: copied.clone(),
-        text_only: false,
+        format: PasteFormat::KeepSource,
     };
     let applied = apply_checked(&original, |source| {
         vec![paste(end_of(source, StoryKey::Body))]
@@ -707,4 +709,63 @@ fn a_copied_reference_brings_its_note() {
         texts(&open(&applied.bytes)),
         ["One\u{fffc} two\nEnd", "\u{fffc} A bold\nSecondOne"]
     );
+}
+
+/// A paste that takes the look of the text around it keeps the raised number of a note, and the
+/// text of the note takes the look of the new note.
+#[test]
+fn a_merged_reference_keeps_its_raised_number() {
+    let notes = r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t xml:space="preserve"> Large</w:t></w:r></w:p></w:footnote>"#;
+    let original = word_package(
+        r#"<w:p><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>One</w:t></w:r><w:r><w:rPr><w:sz w:val="40"/><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>End</w:t></w:r></w:p>"#,
+        |builder: Builder| {
+            builder.word_part("rIdNotes", "footnotes", "footnotes.xml", "footnotes", notes)
+        },
+    );
+    let applied = apply_checked(&original, |source| {
+        let first = source.story_paragraphs(StoryKey::Body)[0];
+        let end = source.text(first).unwrap().text().len();
+        let copied = EditRange::new(
+            EditPosition::new(first, 0, Affinity::After),
+            EditPosition::new(first, end, Affinity::Before),
+        );
+        vec![Edit::Paste {
+            range: EditRange::caret(end_of(source, StoryKey::Body)),
+            fragment: source.copy(copied).unwrap(),
+            format: PasteFormat::Merge,
+        }]
+    });
+    assert_eq!(
+        texts(&open(&applied.bytes))[0],
+        "One\u{fffc}\nEndOne\u{fffc}"
+    );
+    let body = part_text(&applied.bytes, "word/document.xml").unwrap();
+    assert_eq!(body.matches(r#"<w:sz w:val="40"/>"#).count(), 2, "{body}");
+    assert_eq!(body.matches("superscript").count(), 2, "{body}");
+    let notes = part_text(&applied.bytes, "word/footnotes.xml").unwrap();
+    assert_eq!(notes.matches(r#"<w:sz w:val="40"/>"#).count(), 1, "{notes}");
+}
+
+/// A text box holds no other text box, so a drawing with one does not move into its own text.
+#[test]
+fn a_text_box_does_not_move_into_a_text_box() {
+    let mut source = open(&every_story());
+    let part = source.main();
+    let object = super::super::markup::elements(part)
+        .find(|node| part.is(*node, crate::ns::W, "drawing"))
+        .unwrap();
+    let inside = source.story_start(source.stories()[1]).unwrap();
+    for to in [
+        ObjectPlace::InText(inside),
+        ObjectPlace::OnPage {
+            paragraph: inside.paragraph,
+            left: Length::ZERO,
+            top: Length::ZERO,
+        },
+    ] {
+        let refusal = source
+            .apply(&[Edit::MoveObject { object, to }], None, HistoryMode::New)
+            .unwrap_err();
+        assert_eq!(refusal, Refusal::NotInStory);
+    }
 }

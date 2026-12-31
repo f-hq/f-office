@@ -2867,6 +2867,7 @@ impl<'a> Layout<'a> {
             ),
         );
         place.lead_by(line.lead);
+        place.changed_drawing = floating::anchors_change(paragraph, lines, index);
         if wraps {
             place.equation_line = super::line::EquationLine::of(lines, index);
         }
@@ -5338,6 +5339,7 @@ fn line_place(
         stays_on_page,
         center_group_width,
         equation_line: super::line::EquationLine::Whole,
+        changed_drawing: false,
         paragraph,
         language,
     }

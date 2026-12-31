@@ -285,6 +285,7 @@ pub fn localized_command_label(
             key.map_or_else(|| canonical.clone(), |k| t(cx, k))
         }
         Command::Paste(PasteKind::Formatted) => t(cx, MessageKey::CommonPaste),
+        Command::Paste(PasteKind::Merged) => t(cx, MessageKey::EditorPasteMerge),
         Command::Paste(PasteKind::TextOnly) => t(cx, MessageKey::EditorCmdPasteWithoutFormatting),
         Command::Custom(_) | Command::Quit => canonical.clone(),
         Command::Editor(cmd) => match cmd {

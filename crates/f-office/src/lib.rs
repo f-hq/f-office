@@ -80,7 +80,7 @@ pub use f_office_opc::{
     CompoundFile, Error as PackageError, Limits, RandomAccessRead, WriteError, XmlLimits,
 };
 pub use f_office_paint::{DisplayList, ImageFault, ImageFormat, Page};
-pub use f_office_units::Length;
+pub use f_office_units::{Edges, Length};
 pub use f_office_warnings::Name;
 
 /// The warnings of the DOCX layout, which [`Warning::Docx`] holds, and the types of their

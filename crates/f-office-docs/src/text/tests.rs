@@ -65,6 +65,7 @@ pub(crate) fn line(
         top: pt(top),
         height: pt(10),
         link_top: pt(top),
+        space_before: pt(0),
         baseline: pt(8),
         left: pt(left),
         column: (pt(left), pt(left + 200)),

@@ -61,6 +61,7 @@ pub use budget::{FRAME_DRAW_MS, FRAME_UPLOAD_BYTES, FrameBudget};
 pub use pages::{
     PREVIEW_LIMIT, PREVIEW_LONGEST_SIDE, PageDrawing, PageDrawings, Patch, RetainedImages,
 };
+pub(crate) use raster::image_of_page;
 pub use raster::{OUTSTANDING_PIXEL_BYTES, RasterLane, TASKS_IN_FLIGHT};
 use raster::{PageWork, Started, Taken, TaskEnd};
 pub use shift::{GlyphBoxes, ROOM_ROWS, RedrawPlan};

@@ -138,20 +138,27 @@ impl Layout<'_> {
     /// margin on the device grid, or halfway into a margin narrower than 72 pt, rounded down to
     /// the device grid. With different odd and even headers, the bar of an odd page sits as far
     /// right of the right margin, rounded down. `mark` is the face of the paragraph mark on the
-    /// paragraph's last line, which marks that line when the mark has a tracked change.
+    /// paragraph's last line, which marks that line when the mark has a tracked change, and
+    /// `drawing` says that the line anchors a floating drawing with one.
     pub(super) fn change_bar(
         &mut self,
         line: &Line,
-        mark: Option<FaceIndex>,
+        (mark, drawing): (Option<FaceIndex>, bool),
         (top, height): (Length, Length),
     ) -> Option<usize> {
         let faces = self.shaper.faces();
         let face = |i: FaceIndex| faces.get(i).is_some_and(|f| f.lines.change_bar);
-        let changed = mark.is_some_and(face)
-            || line
-                .placed
-                .iter()
-                .any(|placed| matches!(&placed.piece, Piece::Glyph(g) if face(g.face)));
+        let changed = drawing
+            || mark.is_some_and(face)
+            || line.placed.iter().any(|placed| match &placed.piece {
+                Piece::Glyph(glyph) => face(glyph.face),
+                Piece::Object {
+                    picture: Some(_),
+                    run_face: Some(run_face),
+                    ..
+                } => face(*run_face),
+                _ => false,
+            });
         if !changed {
             return None;
         }

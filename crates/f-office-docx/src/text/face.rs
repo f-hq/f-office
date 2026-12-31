@@ -727,6 +727,8 @@ pub struct RunLines {
     pub through: Strike,
     /// A bar in the margin beside each of the run's lines, which marks a tracked change.
     pub change_bar: bool,
+    /// Whether a tracked change removed the run, whose pictures take a line through their middle.
+    pub removed: bool,
 }
 
 impl Face {

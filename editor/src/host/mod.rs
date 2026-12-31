@@ -45,8 +45,8 @@ use crate::chrome::{
 use crate::clipboard::PasteKind;
 use crate::contract::{
     CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorViewState,
-    HostAction, HostCapabilities, MeasurementUnit, NullHost, PageSetup, SelectionFormat, ThemeMode,
-    UiDialog, ZoomLevel,
+    HostAction, HostCapabilities, MeasurementUnit, NullHost, ObjectAction, PageSetup,
+    SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -1268,6 +1268,8 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::MenuSearch => Some(EditorCommand::OpenMenuSearch),
         UiDialog::KeyboardShortcuts => Some(EditorCommand::OpenShortcuts),
         UiDialog::CommentDraft => Some(EditorCommand::OpenCommentDraft),
+        // A new session has no selected object.
+        UiDialog::AltText => None,
     }
 }
 
@@ -1366,11 +1368,13 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
         let view = self.view.read(cx);
         let session = view.session();
         let format = view.selection_format();
-        let has_selection = !session.selection().is_collapsed();
+        let controls = view.page_controls();
+        let drawing_selected = controls.object.is_some();
+        let has_selection = !session.selection().is_collapsed() || drawing_selected;
         let source = session.source();
         let find_seed = has_selection
             .then(|| source.plain_text(Some(session.selection_range())))
-            .filter(|text| !text.is_empty() && !text.contains('\n'));
+            .filter(|text| !text.is_empty() && !text.contains(['\n', '\u{fffc}']));
         let in_table = source
             .cell_of(session.selection().focus.paragraph)
             .is_some();
@@ -1427,13 +1431,16 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             },
             words: WordCountStatus {
                 document: document_words,
-                selection: has_selection.then(|| session.word_count()),
+                // A selected drawing holds no words: the count of the document stays, as in Word.
+                selection: (!session.selection().is_collapsed() && !drawing_selected)
+                    .then(|| session.word_count()),
             },
             pages,
             link_text: session.link_text(),
             link_range: caret_link_range(session),
             selection_bounds: selection_bounds(view),
             link_bounds: view.active_link_bounds(),
+            controls,
             refusal: view.refusal().cloned(),
             collaborators: view.presences().avatars(latency::now_ms()),
             following: view.presences().following().map(SharedString::from),
@@ -1468,6 +1475,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             cx.notify();
             return Ok(CommandOutcome::ViewUpdated);
         }
+        let picks_picture = matches!(
+            command,
+            EditorCommand::ChangeSelectedObject(ObjectAction::ChangePicture)
+        );
         let requested_font = match &command {
             EditorCommand::SetFontFamily(family) => Some(family.clone()),
             _ => None,
@@ -1477,6 +1488,9 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             && let Some(family) = requested_font
         {
             self.request_missing_fonts(&[family], cx);
+        }
+        if picks_picture {
+            self.host.pick_image(&self.view, window, cx);
         }
         if matches!(outcome, Ok(CommandOutcome::SaveRequested)) {
             self.save(window, cx);

@@ -175,6 +175,34 @@ impl Work<'_> {
             .is_some_and(|ins| self.part.attribute(ins, Some(W), "author") == Some(author))
     }
 
+    /// Marks the mark of `paragraph`, which a paste made, inserted by the revision author, in
+    /// place of the tracked changes that it has.
+    pub(in crate::transaction::lower) fn mark_inserted(
+        &mut self,
+        paragraph: NodeKey,
+    ) -> Result<(), Refusal> {
+        let author = self.revision_author()?;
+        self.take_mark_changes(paragraph)?;
+        let record = self.new_mark_change(paragraph, MarkChange::Inserted, author)?;
+        self.put_mark_change(paragraph, &record)
+    }
+
+    /// Runs `change`, which gives `paragraph` other properties, and gives its mark the tracked
+    /// changes back that it had before.
+    pub(in crate::transaction::lower) fn keeping_mark(
+        &mut self,
+        paragraph: NodeKey,
+        change: impl FnOnce(&mut Self) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let records = self.take_mark_changes(paragraph)?;
+        change(self)?;
+        self.take_mark_changes(paragraph)?;
+        for record in records {
+            self.put_mark_change(paragraph, &record)?;
+        }
+        Ok(())
+    }
+
     /// A new tracked change `change` of the mark of `paragraph` by `author`, with the next
     /// annotation number.
     fn new_mark_change(

@@ -575,6 +575,26 @@ fn image_of(pixmap: Pixmap) -> Result<Arc<RenderImage>> {
     image_from(width, height, pixmap.in_order(PixelOrder::Bgra).into_data())
 }
 
+/// GPUI's image of `page` drawn at `dpi` pixels per inch, clear at each pixel, by its column and
+/// row, that `shows` leaves out; none when the page cannot be drawn.
+pub(crate) fn image_of_page(
+    page: &Page,
+    fonts: &FontDb,
+    dpi: u32,
+    shows: impl Fn(u32, u32) -> bool,
+) -> Option<Arc<RenderImage>> {
+    let pixmap = f_office_raster::render_page(page, fonts, dpi).ok()?.value;
+    let (width, height) = (pixmap.width(), pixmap.height());
+    let mut bytes = pixmap.in_order(PixelOrder::Bgra).into_data();
+    let places = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    for (pixel, (x, y)) in bytes.chunks_exact_mut(4).zip(places) {
+        if !shows(x, y) {
+            pixel.fill(0);
+        }
+    }
+    image_from(width, height, bytes).ok()
+}
+
 /// GPUI's image of `bytes`, the BGRA pixels of an image of `width` by `height` pixels.
 fn image_from(width: u32, height: u32, bytes: Vec<u8>) -> Result<Arc<RenderImage>> {
     let image = RgbaImage::from_raw(width, height, bytes)

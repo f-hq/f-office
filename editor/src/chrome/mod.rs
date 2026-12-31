@@ -32,6 +32,7 @@ pub mod link_popover;
 pub mod measure;
 pub mod menus;
 pub mod native_menus;
+mod on_page;
 mod page_zoom_pill;
 pub mod palette;
 pub mod review_panel;
@@ -51,6 +52,9 @@ pub use account_popover::{
     MAX_SIGN_IN_CODE_LEN, pasted_code,
 };
 
+pub use crate::objects::ObjectOnPage;
+pub use crate::on_page::{MiniToolbarPlace, PageControls, PasteOptionsPlace};
+pub(crate) use on_page::wrap_face;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -479,6 +483,8 @@ pub struct ChromeState {
     /// The box in the window, on the caret's line, of the link that holds the caret, which the
     /// link chip sits below. Without it the chip sits at the top of the document view.
     pub link_bounds: Option<Bounds<Pixels>>,
+    /// The mini toolbar, the selected picture and the paste options on the pages.
+    pub controls: PageControls,
     /// The last change that the document refused, which the toast shows.
     pub refusal: Option<EditRefusal>,
     /// The other people in the document, in the order in which they came, for the avatar
@@ -1229,6 +1235,8 @@ pub struct EditorShell {
     about_dialog: about_dialog::AboutDialogState,
     account_popover: account_popover::AccountPopoverState,
     toast: toast::ToastState,
+    /// The controls on the pages.
+    on_page: on_page::OnPageState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
     /// so keystrokes do not recompute `ChromeState` twice per frame.
@@ -1295,6 +1303,7 @@ impl EditorShell {
             about_dialog,
             account_popover,
             toast: toast::ToastState::default(),
+            on_page: on_page::OnPageState::default(),
             bars,
             cached_state: None,
             last_state: Some(state.clone()),
@@ -1784,6 +1793,9 @@ impl Render for EditorShell {
             None => canvas = canvas.children(self.render_link_chip(&state, cx)),
             Some(_) => {}
         }
+        if dialog.is_none() && !config.paper_only {
+            canvas = canvas.children(self.render_page_controls(&state, cx));
+        }
         canvas = canvas.children(self.render_toast(cx));
         canvas = canvas.children(self.render_undo_toast(&state, cx));
         let panel = if config.paper_only {
@@ -2077,6 +2089,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         link_range: None,
         selection_bounds: None,
         link_bounds: None,
+        controls: PageControls::default(),
         refusal: None,
         collaborators: Vec::new(),
         following: None,

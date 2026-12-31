@@ -2,10 +2,12 @@
 
 use f_office::transaction::{
     BuiltInStyle, CellBorderSides, ChangeScope, EditPosition, EditRange, FindQuery, Fragment,
-    HeaderPages, PageSetup, StoryKey, TabStopKind,
+    HeaderPages, NodeKey, ObjectOrder, ObjectPlace, ObjectWrap, PageSetup, PasteFormat, StoryKey,
+    TabStopKind,
 };
 use f_office::{
-    Alignment, BorderLine, BorderStyle, HighlightColor, Length, LineSpacing, LineStyle, MarkupMode,
+    Alignment, BorderLine, BorderStyle, Edges, HighlightColor, Length, LineSpacing, LineStyle,
+    MarkupMode,
 };
 
 use super::Selection;
@@ -311,6 +313,8 @@ pub enum UiDialog {
     KeyboardShortcuts,
     /// The card of a new comment.
     CommentDraft,
+    /// The dialog of the text that describes a picture or a shape.
+    AltText,
 }
 
 /// The text that an input method composes (**IME composition**): it stands in the document as
@@ -604,6 +608,43 @@ pub enum EditorCommand {
     Paste(Fragment),
     /// Paste the fragment's plain text only, with the formatting at the caret (`Ctrl+Shift+V`).
     PasteTextOnly(Fragment),
+    /// Paste the fragment in the look of the text around the caret, with its emphasis, such as
+    /// bold and italic words.
+    PasteMerged(Fragment),
+    /// Paste the text that was just pasted again in this format, in place of the paste
+    /// (`EditorSession::paste_offer`).
+    SetPasteFormat(PasteFormat),
+    /// Open the choices of the paste options, or close the open ones. The view that shows them
+    /// keeps which it is.
+    TogglePasteOptions,
+    /// Move the selected text to a place outside it, as a drag of it does, as one undo step.
+    MoveSelection {
+        /// The place that the text goes to.
+        to: EditPosition,
+        /// Whether the text stays where it was too, as a drag with `Ctrl` held says.
+        copy: bool,
+    },
+
+    // --- Pictures and shapes ---
+    /// Change a picture or a shape, as one undo step. The selection stays.
+    EditObject {
+        /// The drawing (`PlacedObject::node`).
+        object: NodeKey,
+        /// The changes, in their order.
+        changes: Vec<ObjectChange>,
+    },
+    /// Copy a picture or a shape to the clipboard, and delete it for `cut`, as one undo step.
+    CopyObject {
+        /// The drawing (`PlacedObject::node`).
+        object: NodeKey,
+        /// Whether the drawing goes.
+        cut: bool,
+    },
+    /// Do this with the picture or the shape that is selected on the page. The selected object
+    /// and its place are the editor view's, so the session leaves the command to the view.
+    ChangeSelectedObject(ObjectAction),
+    /// Open the dialog of the text that describes the selected picture or shape.
+    OpenAltText,
 
     // --- Character Formatting ---
     /// Toggle bold (`Ctrl+B`).
@@ -932,6 +973,8 @@ command_kinds! {
     OutdentTab, InsertTabCharacter,
     SelectAll, SetSelection, EnterStory, LeaveStory, InsertHeader, InsertFooter, InsertFootnote,
     InsertEndnote, ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
+    PasteMerged, SetPasteFormat, TogglePasteOptions, MoveSelection, EditObject, CopyObject, ChangeSelectedObject,
+    OpenAltText,
     ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, ToggleSuperscript,
     ToggleSubscript, SetFontFamily, SetFontSize, GrowFont, ShrinkFont, GrowFontOnePoint,
     ShrinkFontOnePoint, SetTextColor, SetHighlight, ResetCharacterFormatting,
@@ -1003,4 +1046,65 @@ pub enum TableEdit {
     DeleteColumn,
     /// Delete the table.
     DeleteTable,
+}
+
+/// What to do with the picture or the shape that is selected on the page
+/// ([`EditorCommand::ChangeSelectedObject`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ObjectAction {
+    /// Set how the text flows around it. One that stood in line with the text floats where it
+    /// stood.
+    Wrap(ObjectWrap),
+    /// Let it move with the text of its paragraph, or for `false` keep its place on the page.
+    MoveWithText(bool),
+    /// Move it in the order of the drawings that lie over each other.
+    Order(ObjectOrder),
+    /// Start or end the crop mode of a picture.
+    Crop,
+    /// Pick a file whose picture takes its place.
+    ChangePicture,
+    /// Describe it by this text.
+    AltText(String),
+}
+
+/// One change of a picture or a shape ([`EditorCommand::EditObject`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ObjectChange {
+    /// Give it a size.
+    Size {
+        /// The width before its turn.
+        width: Length,
+        /// The height before its turn.
+        height: Length,
+    },
+    /// Turn it to this many 60,000ths of a degree, clockwise.
+    Rotation(i64),
+    /// Move it along the text or to a place on its page.
+    Place(ObjectPlace),
+    /// Set how the text flows around it.
+    Wrap {
+        /// The wrap.
+        wrap: ObjectWrap,
+        /// Its place on the page, which one that stood in line with the text needs to float.
+        at: Option<ObjectPlace>,
+    },
+    /// Cut the sides of its picture.
+    Crop {
+        /// The part that each side cuts off, in 1,000ths of a percent of the picture's side.
+        crop: Edges<i64>,
+        /// The width of what is left.
+        width: Length,
+        /// The height of what is left.
+        height: Length,
+    },
+    /// Move it in the order of the drawings that lie over each other.
+    Order(ObjectOrder),
+    /// Describe it by this text.
+    AltText(String),
+    /// Show the picture of this image file in its place.
+    Picture(Vec<u8>),
+    /// Delete it.
+    Delete,
 }

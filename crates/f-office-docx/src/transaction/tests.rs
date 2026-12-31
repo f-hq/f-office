@@ -11,6 +11,7 @@ mod elements;
 mod format;
 mod lists;
 mod navigation;
+mod objects;
 mod package;
 mod people;
 mod query;

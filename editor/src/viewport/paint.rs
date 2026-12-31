@@ -90,20 +90,26 @@ pub fn paint_pages(
         }
         let paper = window_bounds(bounds.origin, page.place);
         window.paint_quad(fill(paper, colors.paper));
-        match &page.image {
-            Some(PageImage::Preview(image)) => paint_image(window, (paper, paper), image),
-            Some(PageImage::Drawing { strips, place }) => {
-                for strip in strips.strips() {
-                    let (shown, whole) = strip_boxes(*place, strips.height(), strip);
-                    let boxes = (
-                        window_bounds(bounds.origin, shown),
-                        window_bounds(bounds.origin, whole),
-                    );
-                    paint_image(window, boxes, strip.image());
-                }
-            }
-            None => {}
+        paint_page_image(window, bounds.origin, page);
+    }
+}
+
+/// Paints what shows `page` in a viewport whose top left corner is `origin`: its drawing strip by
+/// strip, or its page preview.
+pub(crate) fn paint_page_image(window: &mut Window, origin: Point<Pixels>, page: &PagePaint) {
+    match &page.image {
+        Some(PageImage::Preview(image)) => {
+            let paper = window_bounds(origin, page.place);
+            paint_image(window, (paper, paper), image);
         }
+        Some(PageImage::Drawing { strips, place }) => {
+            for strip in strips.strips() {
+                let (shown, whole) = strip_boxes(*place, strips.height(), strip);
+                let boxes = (window_bounds(origin, shown), window_bounds(origin, whole));
+                paint_image(window, boxes, strip.image());
+            }
+        }
+        None => {}
     }
 }
 

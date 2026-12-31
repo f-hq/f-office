@@ -15,6 +15,7 @@ mod frames;
 mod i18n;
 mod links;
 mod new_tables;
+mod on_page;
 mod page_menu;
 mod pictures;
 mod pointer_and_caret;

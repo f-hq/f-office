@@ -44,14 +44,14 @@ fn a_copied_fragment_pastes_with_its_formatting() {
     let (fragment, _) = copied(run(&mut session, EditorCommand::Copy));
     select(&mut session, 1, 3, 3);
     run(&mut session, EditorCommand::Paste(fragment.clone()));
-    assert_eq!(text(&session), "Bold\nendBold");
-    assert_eq!(bold(&mut session, 1, 3, 7), TriState::On);
+    assert_eq!(text(&session), "Bold\nend Bold", "a space parts the words");
+    assert_eq!(bold(&mut session, 1, 4, 8), TriState::On);
     run(&mut session, EditorCommand::Undo);
     assert_eq!(text(&session), "Bold\nend");
     select(&mut session, 1, 3, 3);
     run(&mut session, EditorCommand::PasteTextOnly(fragment));
-    assert_eq!(text(&session), "Bold\nendBold");
-    assert_eq!(bold(&mut session, 1, 3, 7), TriState::Off, "text only");
+    assert_eq!(text(&session), "Bold\nend Bold");
+    assert_eq!(bold(&mut session, 1, 4, 8), TriState::Off, "text only");
 }
 
 #[test]

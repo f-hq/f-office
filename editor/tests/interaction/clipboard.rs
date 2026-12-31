@@ -45,13 +45,13 @@ fn paste_prefers_internal_fragment(cx: &mut TestAppContext) {
         fragment.clone(),
     ));
     cx.simulate_keystrokes(&secondary_key("secondary-v"));
-    assert_eq!(text(&view, cx), "one two\nendtwo");
+    assert_eq!(text(&view, cx), "one two\nend two");
     assert_eq!(bold_runs(&view, cx), ["two", "two"]);
 
     let payload = Fragment::new(fragment, "<p>html</p>".to_owned(), "plain".to_owned());
     paste_payload(&view, cx, payload, PasteKind::Formatted);
-    assert_eq!(text(&view, cx), "one two\nendtwotwo");
-    assert_eq!(bold_runs(&view, cx), ["two", "twotwo"]);
+    assert_eq!(text(&view, cx), "one two\nend two two");
+    assert_eq!(bold_runs(&view, cx), ["two", "two two"]);
 }
 
 /// E47: without an internal fragment, the sanitized HTML from another app is pasted with its
@@ -65,7 +65,7 @@ fn paste_uses_html_without_fragment(cx: &mut TestAppContext) {
         "plain".to_owned(),
     );
     paste_payload(&view, cx, payload, PasteKind::Formatted);
-    assert_eq!(text(&view, cx), "one two\nendbold text");
+    assert_eq!(text(&view, cx), "one two\nend bold text");
     assert_eq!(bold_runs(&view, cx), ["two", "bold"]);
 }
 
@@ -94,7 +94,7 @@ fn paste_text_only_ignores_formats(cx: &mut TestAppContext) {
         fragment,
     ));
     cx.simulate_keystrokes(&secondary_key("secondary-shift-v"));
-    assert_eq!(text(&view, cx), "one two\nendplain");
+    assert_eq!(text(&view, cx), "one two\nend plain");
     assert_eq!(bold_runs(&view, cx), ["two"]);
 }
 

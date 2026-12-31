@@ -13,7 +13,7 @@ pub(super) fn w_name(part: &XmlPart, at: NodeKey, local: &str) -> Result<String,
         .ok_or_else(|| Refusal::Xml(f_office_xml::Error::UnboundNamespace(W.to_owned())))
 }
 
-/// Every element of `part` once, from its root on.
+/// Every element of `part` once, in the order of the document.
 pub(super) fn elements(part: &XmlPart) -> impl Iterator<Item = NodeKey> + '_ {
     let root = part.root_element().ok();
     root.into_iter()
@@ -25,10 +25,13 @@ pub(super) fn elements_within(part: &XmlPart, node: NodeKey) -> impl Iterator<It
     let mut stack = vec![node];
     std::iter::from_fn(move || {
         let node = stack.pop()?;
+        let waiting = stack.len();
         stack.extend(
             part.children(node)
                 .filter(|child| part.name(*child).is_some()),
         );
+        // The first child comes off the stack first.
+        stack.get_mut(waiting..).unwrap_or_default().reverse();
         Some(node)
     })
 }

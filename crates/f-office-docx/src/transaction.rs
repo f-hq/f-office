@@ -17,6 +17,7 @@ mod history;
 pub(crate) mod lower;
 mod markup;
 mod navigation;
+pub(crate) mod objects;
 mod parts;
 mod positions;
 mod shown;
@@ -30,6 +31,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+
+use f_office_units::{Edges, Length};
 
 use crate::revisions::MarkupMode;
 use crate::text_source::Changes;
@@ -45,7 +48,7 @@ pub use elements::{
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use formatting::{is_formatting, recorded_formatting};
 pub use history::HistoryLimits;
-pub use lower::clipboard::Fragment;
+pub use lower::clipboard::{Fragment, PasteFormat};
 pub use lower::definitions::BuiltInStyle;
 pub use lower::format::{FirstLine, FontSlot, ParagraphProperty, RunProperty, TabStopKind};
 pub use lower::lists::{LevelDefinition, ListDefinition, ListPlace};
@@ -54,6 +57,9 @@ pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
 pub use lower::shared_definitions::DefinitionKey;
 pub use lower::table::{CellAlignment, CellBorderSides, CellProperty, NewTable};
+pub use objects::{
+    ObjectKind, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject,
+};
 pub use parts::ChangedPart;
 pub use positions::PositionMap;
 
@@ -446,6 +452,79 @@ pub enum Edit {
         /// The picture.
         picture: Inline,
     },
+    /// Gives a drawing a size: its frame and the picture or the shape in it.
+    ResizeObject {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The width before the drawing's turn.
+        width: Length,
+        /// The height before the drawing's turn.
+        height: Length,
+    },
+    /// Turns a drawing about its middle.
+    RotateObject {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The clockwise turn in 60,000ths of a degree, which replaces the one it had.
+        rotation: i64,
+    },
+    /// Moves a drawing along the text, or to a place on its page: a drawing that stood in line
+    /// with the text then floats with the text around its box.
+    MoveObject {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// Where it goes.
+        to: ObjectPlace,
+    },
+    /// Sets how the text flows around a drawing (**Object wrap**).
+    SetObjectWrap {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The wrap.
+        wrap: ObjectWrap,
+        /// The place on its page. A drawing that stood in line needs it to float; one that
+        /// floats keeps its place without it.
+        at: Option<ObjectPlace>,
+    },
+    /// Cuts the sides of the picture of a drawing, whose frame takes the size of what is left.
+    CropPicture {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The part of the picture that each side cuts off, in 1,000ths of a percent of the
+        /// picture's side; negative for a frame that reaches past the picture.
+        crop: Edges<i64>,
+        /// The width of the frame.
+        width: Length,
+        /// The height of the frame.
+        height: Length,
+    },
+    /// Moves a floating drawing in the order of the drawings on its side of the text.
+    ReorderObject {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// How far it goes.
+        order: ObjectOrder,
+    },
+    /// Sets the text that describes a drawing; an empty one removes it.
+    SetAltText {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The description.
+        text: String,
+    },
+    /// Shows another picture in place of the picture of a drawing, whole and at the drawing's
+    /// width.
+    ReplacePicture {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The new picture.
+        file: ImageFile,
+    },
+    /// Deletes a drawing.
+    DeleteObject {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+    },
     /// Sets properties of each section that `range` touches, in the order of `properties`.
     SetSectionProperties {
         /// The text whose sections change.
@@ -505,15 +584,15 @@ pub enum Edit {
     // Clipboard
     /// Puts the content of `fragment` in place of `range`: the fragment's paragraphs and runs
     /// with their properties, adding referenced styles, lists and pictures to the source parts
-    /// when the document lacks them, or for `text_only` the plain text with the formatting of
-    /// the place.
+    /// when the document lacks them, in the formatting that `format` says. While the edits are
+    /// tracked the replaced text is marked deleted and the new text inserted.
     Paste {
         /// The text to replace.
         range: EditRange,
         /// The copied fragment.
         fragment: Fragment,
-        /// Whether to paste plain text only with the formatting of the place.
-        text_only: bool,
+        /// The formatting that the pasted text takes.
+        format: PasteFormat,
     },
     /// Turns Word's Track Changes on or off for the document, as the switch of its settings
     /// part (`w:trackRevisions`): while it is on, an edit of the content is written as a

@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn draws_each_kind_in_its_own_form_and_the_waves_as_single_lines() {
-        let drawn = |lines| crate::text::ShaperSettings::run_lines(lines, false);
+        let drawn = |lines| crate::text::ShaperSettings::run_lines(lines, (false, false));
         let lines = |kind| drawn((Some(kind), Some(Strike::Double)));
         let by_kind = lines(Underline::DotDash);
         assert_eq!(

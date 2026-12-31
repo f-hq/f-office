@@ -24,7 +24,8 @@ const CONTENT_TYPES: &str = concat!(
 );
 
 /// The parts of WordprocessingML that a test package may hold, each with its content type.
-const PART_TYPES: [(&str, &str); 4] = [
+const PART_TYPES: [(&str, &str); 5] = [
+    ("word/media/old.png", "image/png"),
     (
         "word/document.xml",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
@@ -188,7 +189,7 @@ fn a_source_writes_its_main_part_under_the_name_that_the_package_gives_it() {
     let document = testing::word_2013_document("<w:p><w:r><w:t>one</w:t></w:r></w:p>");
     let types = format!(
         r#"{CONTENT_TYPES}<Override PartName="/{MAIN_PART}" ContentType="{}"/></Types>"#,
-        PART_TYPES[0].1
+        PART_TYPES[1].1
     );
     let mut entries = Builder::default()
         .relationship("", "main", "officeDocument", MAIN_PART)

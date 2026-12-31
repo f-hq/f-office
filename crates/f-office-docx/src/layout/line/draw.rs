@@ -2162,6 +2162,60 @@ impl Layout<'_> {
         if let Some(clip) = pending {
             self.items.push_paragraph_picture(clip);
         }
+        if upright.is_none() && !label {
+            self.line_of_removed_picture(run_face, x, (frame.1, picture.width, picture.height));
+        }
+    }
+
+    /// Draws the line through the text of the run of an inline picture at `x`, over the
+    /// picture's width at the text's own place above `baseline`. The picture covers it where the
+    /// two meet.
+    fn strike_behind_picture(&mut self, piece: &Piece, x: Length, baseline: Length) {
+        let Piece::Object {
+            width,
+            picture: Some(_),
+            run_face: Some(face),
+            label: false,
+            ..
+        } = *piece
+        else {
+            return;
+        };
+        let Some(face) = self.shaper.faces().get(face) else {
+            return;
+        };
+        let strikes = rules::strike_lines(&self.device, face, (x, x + width), baseline);
+        self.items.extend(strikes.into_iter().map(Item::Rect));
+    }
+
+    /// Draws the line through the middle of an inline picture that a tracked change removed, in
+    /// the color of the change: from the dot of the picture's start `x` over its `width` in
+    /// whole dots, rounded up, with its top on the dot at or above its exact place.
+    fn line_of_removed_picture(
+        &mut self,
+        face: Option<FaceIndex>,
+        x: Length,
+        (top, width, height): (Length, Length, Length),
+    ) {
+        let faces = self.shaper.faces();
+        let Some(face) = face
+            .and_then(|face| faces.get(face))
+            .filter(|face| face.lines.removed)
+        else {
+            return;
+        };
+        let device = &self.device;
+        let thickness = device.line_thickness(
+            params::REMOVED_PICTURE_LINE,
+            crate::grid::LineRounding::Nearest,
+        );
+        self.items.push(Item::Rect(f_office_paint::Rect {
+            x: device.snap(x),
+            y: device.floor(top + (height - thickness).div_toward_zero(2)),
+            width: device.dots(device.count(width, crate::grid::Rounding::Up)),
+            height: thickness,
+            color: face.color,
+        }));
     }
 
     /// Makes the items that come next show the figure `figure` of the paragraph whose items
@@ -2269,6 +2323,7 @@ impl Layout<'_> {
     ) {
         let x = edge_steps.piece_x(&self.device, piece, x);
         self.record_object_marks(piece, x, origin, marks);
+        self.strike_behind_picture(piece, x, origin.baseline);
         self.picture(piece, x, origin);
         self.inline_drawing(piece, x, origin);
         let lines_x = match *piece {
@@ -2709,10 +2764,8 @@ impl Layout<'_> {
             };
             (exact_x + drawing.left, top, size)
         };
-        self.output.note_drawing(
-            &drawing.shape.source,
-            ((left, top), size.sides()),
-        );
+        self.output
+            .note_drawing(&drawing.shape.source, ((left, top), size.sides()));
         let items = self.draw_sized((&drawing.shape, size), left, top);
         let shown = self.show_figure(drawing.shape.figure());
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {

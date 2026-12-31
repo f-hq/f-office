@@ -61,6 +61,7 @@ impl RunChange {
             }),
             new: RunProps {
                 changed: None,
+                removed: None,
                 ..new.clone()
             },
         }))

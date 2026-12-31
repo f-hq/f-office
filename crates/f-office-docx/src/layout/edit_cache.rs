@@ -2125,6 +2125,7 @@ impl Layout<'_> {
                 } else {
                     super::line::EquationLine::Whole
                 },
+                changed_drawing: super::floating::anchors_change(para, lines, index),
                 paragraph: para.id,
                 language: resolved.language,
             };

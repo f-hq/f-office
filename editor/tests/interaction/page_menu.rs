@@ -78,8 +78,8 @@ fn a_right_click_inside_the_selection_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(
         labels(&view, cx),
         [
-            "Cut, Copy, Paste, Paste without formatting, Delete",
-            "Insert link",
+            "Cut, Copy, Paste, Merge formatting, Paste without formatting, Delete",
+            "Insert link, New comment",
             "Clear formatting"
         ]
     );
@@ -102,8 +102,8 @@ fn a_right_click_outside_the_selection_places_the_caret(cx: &mut TestAppContext)
     assert_eq!(
         labels(&view, cx),
         [
-            "[Cut], [Copy], Paste, Paste without formatting",
-            "Insert link",
+            "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Insert link, New comment",
             "Clear formatting"
         ],
         "no selection to cut or copy"
@@ -125,13 +125,13 @@ fn cut_copy_and_paste_from_the_page_menu(cx: &mut TestAppContext) {
 
     right_click(cx, after_end);
     choose(&view, cx, "Paste");
-    assert_eq!(text(&view, cx), "one \nendtwo");
+    assert_eq!(text(&view, cx), "one \nend two");
 
     select(&view, cx, 0, 3);
     right_click(cx, on_one);
     choose(&view, cx, "Copy");
     assert_eq!(clipboard_text(cx).as_deref(), Some("one"));
-    assert_eq!(text(&view, cx), "one \nendtwo", "a copy changes nothing");
+    assert_eq!(text(&view, cx), "one \nend two", "a copy changes nothing");
 }
 
 #[gpui::test]
@@ -146,7 +146,7 @@ fn paste_without_formatting_and_clear_formatting_from_the_page_menu(cx: &mut Tes
 
     right_click(cx, after_end);
     choose(&view, cx, "Paste without formatting");
-    assert_eq!(text(&view, cx), "one two\nendtwo");
+    assert_eq!(text(&view, cx), "one two\nend two");
     assert_eq!(bold_runs(&view, cx), ["two"], "the pasted text is plain");
 
     select(&view, cx, 4, 7);
@@ -177,8 +177,8 @@ fn the_page_menu_over_a_link_opens_copies_and_removes_it(cx: &mut TestAppContext
     assert_eq!(
         labels(&view, cx),
         [
-            "[Cut], [Copy], Paste, Paste without formatting",
-            "Open link, Copy link, Edit link, Remove link",
+            "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Open link, Copy link, Edit link, Remove link, New comment",
             "Clear formatting"
         ]
     );
@@ -222,8 +222,8 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     assert_eq!(
         labels(&view, cx),
         [
-            "[Cut], [Copy], Paste, Paste without formatting",
-            "Insert link",
+            "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Insert link, New comment",
             "Insert row above, Insert row below, Insert column left, Insert column right",
             "Delete row, Delete column, Delete table",
             "Table properties",
@@ -265,8 +265,8 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     assert_eq!(
         labels(&view, cx),
         [
-            "[Cut], [Copy], Paste, Paste without formatting",
-            "Insert link",
+            "[Cut], [Copy], Paste, Merge formatting, Paste without formatting",
+            "Insert link, New comment",
             "Clear formatting"
         ],
         "no table items outside a table"

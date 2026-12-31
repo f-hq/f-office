@@ -147,7 +147,7 @@ impl Inline {
 }
 
 /// Whether `length` is more than zero and at most the largest length of a file.
-fn in_file(length: Length) -> bool {
+pub(super) fn in_file(length: Length) -> bool {
     length > Length::ZERO && length.units() <= Length::FILE_LIMIT
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn drawn_size(
 
 /// `length` times `numerator` over `denominator`, which is more than zero, rounded to the
 /// nearest unit.
-fn scaled(length: Length, numerator: Length, denominator: Length) -> Length {
+pub(super) fn scaled(length: Length, numerator: Length, denominator: Length) -> Length {
     let quotient = div_round_i128(
         i128::from(length.units()) * i128::from(numerator.units()),
         i128::from(denominator.units()),
@@ -184,7 +184,7 @@ fn scaled(length: Length, numerator: Length, denominator: Length) -> Length {
 }
 
 /// A length in EMUs, the unit of DrawingML, rounded to the nearest one.
-const fn emus(length: Length) -> i64 {
+pub(super) const fn emus(length: Length) -> i64 {
     length.div_round(Length::UNITS_PER_EMU).units()
 }
 

@@ -221,17 +221,22 @@ fn replaces(deletion: &TrackedChange, insertion: &TrackedChange) -> bool {
 }
 
 /// The text of a change as its card shows it: a paragraph mark as `¶`, and at most
-/// [`SHOWN_CHARACTERS`] characters, with an ellipsis after a longer text.
-fn shown_text(text: &str) -> String {
-    let mut shown: String = text
-        .chars()
-        .take(SHOWN_CHARACTERS)
-        .map(|ch| match ch {
-            '\n' | '\r' => '¶',
-            '\t' => ' ',
-            ch => ch,
-        })
-        .collect();
+/// [`SHOWN_CHARACTERS`] characters, with an ellipsis after a longer text. `picture` is the name of
+/// a drawing, which has no text of its own.
+fn shown_text(text: &str, picture: &str) -> String {
+    let mut shown = String::new();
+    for ch in text.chars().take(SHOWN_CHARACTERS) {
+        match ch {
+            '\n' | '\r' => shown.push('¶'),
+            '\t' => shown.push(' '),
+            '\u{fffc}' => {
+                shown.push('[');
+                shown.push_str(picture);
+                shown.push(']');
+            }
+            ch => shown.push(ch),
+        }
+    }
     if text.chars().nth(SHOWN_CHARACTERS).is_some() {
         shown.push('…');
     }
@@ -240,11 +245,12 @@ fn shown_text(text: &str) -> String {
 
 /// The words of a card for the change `change`, replaced by `with` when one is given.
 fn change_words(change: &TrackedChange, with: Option<&TrackedChange>, cx: &App) -> SharedString {
-    let text = shown_text(&change.text);
+    let picture = t(cx, MessageKey::EditorCmdImage);
+    let text = shown_text(&change.text, &picture);
     let one = |key: MessageKey| t_fmt(cx, key, &[("text", Arg::Str(&text))]);
     match (change.kind, with) {
         (TrackedChangeKind::Deletion, Some(with)) => {
-            let new = shown_text(&with.text);
+            let new = shown_text(&with.text, &picture);
             t_fmt(
                 cx,
                 MessageKey::EditorReviewReplace,
@@ -2017,10 +2023,14 @@ mod tests {
 
     #[test]
     fn a_card_shows_a_paragraph_mark_and_ends_a_long_text_in_an_ellipsis() {
-        assert_eq!(shown_text("one\ntwo\tthree"), "one\u{b6}two three");
+        assert_eq!(shown_text("one\ntwo\tthree", "Image"), "one\u{b6}two three");
         let long = "a".repeat(61);
-        assert_eq!(shown_text(&long), format!("{}\u{2026}", "a".repeat(60)));
-        assert_eq!(shown_text(&"a".repeat(60)), "a".repeat(60));
+        assert_eq!(
+            shown_text(&long, "Image"),
+            format!("{}\u{2026}", "a".repeat(60))
+        );
+        assert_eq!(shown_text(&"a".repeat(60), "Image"), "a".repeat(60));
+        assert_eq!(shown_text("\u{fffc}", "Image"), "[Image]");
     }
 
     #[test]

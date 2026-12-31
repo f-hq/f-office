@@ -1,0 +1,245 @@
+//! The commands of the pointer: a drag of the selected text, the formats of the text that was
+//! just pasted, and the edits of a picture, each one step of the history.
+
+use f_office::Length;
+use f_office::transaction::{Fragment, ObjectWrap, PasteFormat};
+
+use super::insert::png;
+use super::*;
+use crate::editor::commands::ObjectChange;
+
+/// Drags the text from `from` to `to` of the paragraph `index` to `target`, and gives the text
+/// and the selected text after it.
+fn dragged(
+    session: &mut EditorSession,
+    (index, from, to): (usize, usize, usize),
+    target: (usize, usize),
+    copy: bool,
+) -> (String, String) {
+    select(session, index, from, to);
+    let to = place(session, target.0, target.1);
+    run(session, EditorCommand::MoveSelection { to, copy });
+    let range = session.selection_range();
+    let text_of = session.source().text(range.start.paragraph).unwrap();
+    let chosen = text_of.text()[range.start.offset..range.end.offset].to_owned();
+    (text(session), chosen)
+}
+
+fn words(text: &str) -> EditorSession {
+    session_of(&format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"#
+    ))
+}
+
+#[test]
+fn a_dragged_word_takes_its_space_along_in_one_step() {
+    let before = "First bullet item\nend";
+    for (range, target, after, chosen) in [
+        // To the end of the text, to its start, between two words and into another paragraph.
+        ((0, 0, 5), (0, 17), "bullet item First\nend", "First"),
+        ((0, 13, 17), (0, 0), "item First bullet\nend", "item"),
+        ((0, 0, 5), (0, 13), "bullet First item\nend", "First"),
+        ((0, 6, 12), (1, 3), "First item\nend bullet", "bullet"),
+        ((0, 6, 12), (1, 0), "First item\nbullet end", "bullet"),
+        // A word taken with its space, and a part of a word.
+        ((0, 0, 6), (0, 17), "bullet item First\nend", "First"),
+        ((0, 1, 3), (0, 17), "Fst bullet itemir\nend", "ir"),
+    ] {
+        let mut session = words("First bullet item");
+        let found = dragged(&mut session, range, target, false);
+        assert_eq!(
+            found,
+            (after.to_owned(), chosen.to_owned()),
+            "{range:?} to {target:?}"
+        );
+        run(&mut session, EditorCommand::Undo);
+        assert_eq!(text(&session), before);
+        assert!(!session.can_undo(), "the move is one step");
+    }
+}
+
+#[test]
+fn a_drag_with_ctrl_copies_and_a_drop_on_the_selection_changes_nothing() {
+    let mut session = words("First bullet item");
+    let found = dragged(&mut session, (0, 0, 5), (1, 3), true);
+    assert_eq!(found.0, "First bullet item\nend First");
+    let mut session = words("First bullet item");
+    select(&mut session, 0, 6, 12);
+    for offset in [6, 9, 12] {
+        let to = place(&session, 0, offset);
+        assert!(session.selection_holds(to));
+        let outcome = run(
+            &mut session,
+            EditorCommand::MoveSelection { to, copy: false },
+        );
+        assert_eq!(outcome, CommandOutcome::NoOp);
+    }
+    assert!(!session.can_undo());
+}
+
+/// A bold and red word on the clipboard.
+fn red_word() -> Fragment {
+    let mut session = session_of(
+        r#"<w:p><w:r><w:rPr><w:b/><w:color w:val="C00000"/></w:rPr><w:t>red</w:t></w:r></w:p>"#,
+    );
+    select(&mut session, 0, 0, 3);
+    match run(&mut session, EditorCommand::Copy) {
+        CommandOutcome::Clipboard { payload, .. } => payload,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_format_of_a_paste_changes_in_place_and_one_undo_takes_the_paste_back() {
+    let mut session = words("ab ");
+    select(&mut session, 0, 3, 3);
+    run(&mut session, EditorCommand::Paste(red_word()));
+    let (end, format) = session.paste_offer().unwrap();
+    assert_eq!((end.offset, format), (6, PasteFormat::KeepSource));
+    assert_eq!(bold(&mut session, 0, 3, 6), TriState::On);
+    select(&mut session, 0, 6, 6);
+    assert!(session.paste_offer().is_some(), "a caret keeps the offer");
+    for format in [
+        PasteFormat::TextOnly,
+        PasteFormat::Merge,
+        PasteFormat::KeepSource,
+    ] {
+        run(&mut session, EditorCommand::SetPasteFormat(format));
+        assert_eq!(text(&session), "ab red\nend", "{format:?}");
+        assert_eq!(session.paste_offer().unwrap().1, format);
+        let kept = main_xml(&session).contains("C00000");
+        assert_eq!(kept, format == PasteFormat::KeepSource, "{format:?}");
+    }
+    run(&mut session, EditorCommand::Undo);
+    assert_eq!(text(&session), "ab \nend");
+    assert!(!session.can_undo(), "the paste is one step");
+    assert_eq!(session.paste_offer(), None);
+}
+
+#[test]
+fn typing_ends_the_offer_of_a_paste_and_plain_text_makes_none() {
+    let mut session = words("ab ");
+    select(&mut session, 0, 3, 3);
+    run(&mut session, EditorCommand::Paste(Fragment::plain("text")));
+    assert_eq!(session.paste_offer(), None);
+    run(&mut session, EditorCommand::Paste(red_word()));
+    type_text(&mut session, "x");
+    assert_eq!(session.paste_offer(), None);
+    let outcome = run(
+        &mut session,
+        EditorCommand::SetPasteFormat(PasteFormat::TextOnly),
+    );
+    assert_eq!(outcome, CommandOutcome::NoOp);
+}
+
+/// The first drawing of the document.
+fn drawing(session: &EditorSession) -> NodeKey {
+    let part = session.source().main();
+    let mut stack = vec![part.root_element().unwrap()];
+    while let Some(node) = stack.pop() {
+        if part.name(node).is_some_and(|name| name.local == "drawing") {
+            return node;
+        }
+        stack.extend(part.children(node));
+    }
+    panic!("the document holds no drawing")
+}
+
+#[test]
+fn a_picture_takes_several_changes_in_one_step_and_the_selection_stays() {
+    let mut session = words("ab");
+    session.insert_image(png(4, 4), None).unwrap();
+    let object = drawing(&session);
+    select(&mut session, 1, 1, 2);
+    let selection = session.selection();
+    let inch = Length::from_points(72).unwrap();
+    run(
+        &mut session,
+        EditorCommand::EditObject {
+            object,
+            changes: vec![
+                ObjectChange::Size {
+                    width: inch,
+                    height: inch,
+                },
+                ObjectChange::AltText("A mark".to_owned()),
+            ],
+        },
+    );
+    let xml = main_xml(&session);
+    assert!(xml.contains(r#"cx="914400" cy="914400""#) && xml.contains(r#"descr="A mark""#));
+    assert_eq!(session.selection(), selection);
+    run(&mut session, EditorCommand::Undo);
+    assert!(!main_xml(&session).contains("A mark"));
+    let refused = session.dispatch(EditorCommand::EditObject {
+        object,
+        changes: vec![ObjectChange::Wrap {
+            wrap: ObjectWrap::Square,
+            at: None,
+        }],
+    });
+    assert!(
+        refused.is_err(),
+        "a drawing in line needs a place to float at"
+    );
+    run(
+        &mut session,
+        EditorCommand::EditObject {
+            object,
+            changes: vec![ObjectChange::Delete],
+        },
+    );
+    assert!(!main_xml(&session).contains("w:drawing"));
+}
+
+#[test]
+fn a_cut_picture_pastes_with_its_file_and_a_merged_paste_takes_the_look_of_its_place() {
+    let mut session = words("ab");
+    session.insert_image(png(4, 4), None).unwrap();
+    let object = drawing(&session);
+    let outcome = run(
+        &mut session,
+        EditorCommand::CopyObject { object, cut: true },
+    );
+    let CommandOutcome::Clipboard { payload, mutated } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(mutated && !main_xml(&session).contains("w:drawing"));
+    run(&mut session, EditorCommand::Undo);
+    assert!(
+        main_xml(&session).contains("w:drawing"),
+        "a cut is one step"
+    );
+    let mut other = words("other");
+    select(&mut other, 0, 2, 2);
+    run(&mut other, EditorCommand::Paste(payload));
+    assert!(main_xml(&other).contains("w:drawing"));
+    assert_eq!(text(&other), "ot\u{fffc}her\nend");
+
+    let mut merged = words("ab ");
+    select(&mut merged, 0, 3, 3);
+    run(&mut merged, EditorCommand::PasteMerged(red_word()));
+    assert_eq!(
+        merged.paste_offer().map(|(_, format)| format),
+        Some(PasteFormat::Merge)
+    );
+}
+
+#[test]
+fn pasted_words_are_parted_from_the_words_beside_them() {
+    let pasted = |at: usize| {
+        let mut session = words("one two");
+        select(&mut session, 0, at, at);
+        run(&mut session, EditorCommand::Paste(red_word()));
+        let shown = text(&session);
+        run(&mut session, EditorCommand::Undo);
+        assert_eq!(text(&session), "one two\nend", "one undo takes the paste");
+        shown
+    };
+    let red = red_word().plain_text;
+    assert_eq!(pasted(0), format!("{red} one two\nend"));
+    assert_eq!(pasted(3), format!("one {red} two\nend"));
+    assert_eq!(pasted(4), format!("one {red} two\nend"));
+    assert_eq!(pasted(7), format!("one two {red}\nend"));
+    assert_eq!(pasted(1), format!("o{red}ne two\nend"), "inside a word");
+}

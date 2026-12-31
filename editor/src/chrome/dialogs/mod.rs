@@ -8,6 +8,7 @@
 //! that menu. Each OK or Apply is one undo step. A value that the document cannot take shows a
 //! message and keeps the dialog open.
 
+mod alt_text;
 mod indentation;
 mod menu_search;
 mod page_setup;
@@ -58,6 +59,7 @@ pub(super) fn is_modal(dialog: Option<UiDialog>) -> bool {
                 | UiDialog::TableProperties
                 | UiDialog::KeyboardShortcuts
                 | UiDialog::MenuSearch
+                | UiDialog::AltText
         )
     )
 }
@@ -72,6 +74,7 @@ pub(super) struct DialogsState {
     table_properties: table_properties::TablePropertiesForm,
     shortcuts: shortcuts::ShortcutsForm,
     menu_search: menu_search::MenuSearchForm,
+    alt_text: alt_text::AltTextForm,
     /// A message that keeps the dialog open, such as for margins that leave no room for text.
     message: Option<SharedString>,
     /// Whether the menu of one of the dialog's list buttons is open: a press outside the menu
@@ -89,6 +92,7 @@ impl DialogsState {
             table_properties: table_properties::TablePropertiesForm::new(window, cx),
             shortcuts: shortcuts::ShortcutsForm::new(window, cx),
             menu_search: menu_search::MenuSearchForm::new(window, cx),
+            alt_text: alt_text::AltTextForm::new(window, cx),
             message: None,
             list_open: false,
         }
@@ -296,6 +300,7 @@ impl EditorShell {
             UiDialog::TableProperties => self.open_table_properties(state, window, cx),
             UiDialog::KeyboardShortcuts => self.open_shortcuts(window, cx),
             UiDialog::MenuSearch => self.open_menu_search(window, cx),
+            UiDialog::AltText => self.open_alt_text(state, window, cx),
             UiDialog::WordCount
             | UiDialog::FocusTitle
             | UiDialog::Find
@@ -314,6 +319,7 @@ impl EditorShell {
             Some(UiDialog::CustomSpacing) => self.apply_spacing(window, cx),
             Some(UiDialog::TableProperties) => self.apply_table_properties(window, cx),
             Some(UiDialog::MenuSearch) => self.run_menu_search_row(None, window, cx),
+            Some(UiDialog::AltText) => self.apply_alt_text(window, cx),
             Some(UiDialog::WordCount | UiDialog::KeyboardShortcuts) => {
                 self.close_dialog(window, cx);
             }
@@ -385,6 +391,12 @@ impl EditorShell {
                 560.0,
                 self.render_shortcuts(state, window, cx),
                 self.close_only(cx),
+            ),
+            UiDialog::AltText => (
+                t(cx, MessageKey::EditorObjectAltText),
+                420.0,
+                self.render_alt_text(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::MenuSearch => (
                 t(cx, MessageKey::EditorCmdSearchMenus),

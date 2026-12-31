@@ -1,0 +1,579 @@
+//! Tests of the edits of a drawing: each on a drawing as Word writes it, by the markup that it
+//! writes and what the source then says of the drawing, with the package checked and the edit
+//! undone and redone.
+
+use f_office_paint::ImageFormat;
+use f_office_units::{Edges, Length};
+use f_office_xml::NodeKey;
+
+use super::super::markup::elements;
+use super::super::objects::properties;
+use super::super::{
+    Edit, EditPosition, HistoryMode, ImageFile, ObjectKind, ObjectOrder, ObjectPlace,
+    ObjectProperties, ObjectWrap, Refusal, SourceDocument,
+};
+use super::package::{
+    Applied, all_paragraphs, apply_checked, apply_checked_by, body, open, part_text, word_package,
+};
+use crate::ns::{W, WP};
+use crate::testing::WordParts;
+use crate::text_source::Affinity;
+
+const INCH: i64 = 914_400;
+
+/// The graphic of a picture of two inches by one, with the crop `crop` and the turn `turn`.
+fn graphic(crop: &str, turn: &str) -> String {
+    format!(
+        concat!(
+            r#"<wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name=""/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="rIdPicture"/>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm{turn}><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+            r#"</pic:pic></a:graphicData></a:graphic>"#,
+        ),
+        crop = crop,
+        turn = turn
+    )
+}
+
+/// The drawing `id` in line with the text.
+fn inline(id: u32) -> String {
+    format!(
+        r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="Picture {id}" descr="old"/>{}</wp:inline></w:drawing>"#,
+        graphic("", "")
+    )
+}
+
+/// The drawing `id` that floats at an inch from the margins with the wrap `wrap` at the place
+/// `order` of the order of the drawings.
+fn anchor(id: u32, order: u32, wrap: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{order}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+            r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>left</wp:align></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="margin"><wp:posOffset>914400</wp:posOffset></wp:positionV><wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/>"#,
+            r#"{wrap}<wp:docPr id="{id}" name="Picture {id}"/>{graphic}</wp:anchor></w:drawing>"#,
+        ),
+        order = order,
+        id = id,
+        wrap = wrap,
+        graphic = graphic("", "")
+    )
+}
+
+/// A package whose body holds `paragraphs`, with the file of their pictures.
+fn package(paragraphs: &str) -> Vec<u8> {
+    word_package(paragraphs, |builder| {
+        builder
+            .relationship("word/document.xml", "rIdPicture", "image", "media/old.png")
+            .part("word/media/old.png", png())
+    })
+}
+
+/// The bytes of a PNG file of one pixel's header.
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+    bytes.extend_from_slice(&[0x1F, 0x15, 0xC4, 0x89]);
+    bytes
+}
+
+/// The drawings of the main part, in the order of the document.
+fn drawings(source: &SourceDocument) -> Vec<NodeKey> {
+    let part = source.main();
+    let mut found = Vec::new();
+    for paragraph in all_paragraphs(source) {
+        let mut stack = vec![paragraph];
+        while let Some(node) = stack.pop() {
+            if part.is(node, W, "drawing") {
+                found.push(node);
+                continue;
+            }
+            let mut children: Vec<NodeKey> = part.children(node).collect();
+            children.reverse();
+            stack.extend(children);
+        }
+    }
+    found
+}
+
+/// What the source says of its drawing `index`.
+fn seen(source: &SourceDocument, index: usize) -> ObjectProperties {
+    properties(source.main(), drawings(source)[index]).unwrap()
+}
+
+/// `inches` hundredths of an inch.
+fn inches(inches: i64) -> Length {
+    Length::from_emus(inches * INCH / 100).unwrap()
+}
+
+/// The package of a paragraph with an inline picture between two words, with the edit that
+/// `edit` makes of the picture applied and checked.
+fn inline_edited(edit: impl FnOnce(NodeKey, NodeKey) -> Edit) -> Applied {
+    let original = package(&format!(
+        "<w:p><w:r><w:t>one</w:t></w:r><w:r>{}</w:r><w:r><w:t>two</w:t></w:r></w:p>",
+        inline(1)
+    ));
+    apply_checked(&original, |source| {
+        vec![edit(drawings(source)[0], all_paragraphs(source)[0])]
+    })
+}
+
+#[test]
+fn a_resized_drawing_takes_the_size_in_its_frame_and_in_its_picture() {
+    let applied = inline_edited(|object, _| Edit::ResizeObject {
+        object,
+        width: inches(150),
+        height: inches(75),
+    });
+    let markup = body(&applied.source);
+    assert!(markup.contains(r#"<wp:extent cx="1371600" cy="685800"/>"#));
+    assert!(markup.contains(r#"<a:ext cx="1371600" cy="685800"/>"#));
+    assert_eq!(seen(&applied.source, 0).width, inches(150));
+}
+
+#[test]
+fn a_turned_drawing_keeps_room_for_its_corners_and_loses_it_when_it_turns_back() {
+    let applied = inline_edited(|object, _| Edit::RotateObject {
+        object,
+        rotation: 45 * 60_000,
+    });
+    let markup = body(&applied.source);
+    assert!(markup.contains(r#"<a:xfrm rot="2700000">"#), "{markup}");
+    // At 45 degrees the box is the frame on its side, one inch by two; the bounds are three
+    // inches over the square root of two on both sides.
+    let bounds = 3.0 * 914_400.0 / 2.0_f64.sqrt();
+    let effect = markup.find("<wp:effectExtent").unwrap();
+    let markup_part = &markup[effect..];
+    let read = |local: &str| -> f64 {
+        let from = markup_part.find(&format!(" {local}=\"")).unwrap() + local.len() + 3;
+        let text = &markup_part[from..];
+        text[..text.find('"').unwrap()].parse().unwrap()
+    };
+    assert!((read("l") - (bounds - 914_400.0) / 2.0).abs() < 2.0);
+    assert!((read("t") - (bounds - 1_828_800.0) / 2.0).abs() < 2.0);
+    let mut source = applied.source;
+    let object = drawings(&source)[0];
+    let back = Edit::RotateObject {
+        object,
+        rotation: 360 * 60_000,
+    };
+    source.apply(&[back], None, HistoryMode::New).unwrap();
+    let markup = body(&source);
+    assert!(markup.contains(r#"<wp:effectExtent l="0" t="0" r="0" b="0"/>"#));
+    assert!(markup.contains("<a:xfrm><a:off"));
+}
+
+#[test]
+fn a_drawing_in_line_floats_at_its_place_and_goes_back_in_line() {
+    let applied = inline_edited(|object, paragraph| Edit::SetObjectWrap {
+        object,
+        wrap: ObjectWrap::Square,
+        at: Some(ObjectPlace::WithText {
+            paragraph,
+            left: inches(50),
+            top: inches(25),
+        }),
+    });
+    let markup = body(&applied.source);
+    assert!(
+        markup.contains(concat!(
+            r#"<wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251658240" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+            r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>457200</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>228600</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr"#,
+        )),
+        "{markup}"
+    );
+    let mut source = applied.source;
+    let paragraph = all_paragraphs(&source)[0];
+    assert_eq!(source.text(paragraph).unwrap().text(), "onetwo");
+    let own = seen(&source, 0);
+    assert_eq!((own.wrap, own.moves_with_text), (ObjectWrap::Square, true));
+    let object = drawings(&source)[0];
+    let back = Edit::SetObjectWrap {
+        object,
+        wrap: ObjectWrap::InLine,
+        at: None,
+    };
+    source.apply(&[back], None, HistoryMode::New).unwrap();
+    assert_eq!(source.text(paragraph).unwrap().text(), "one\u{FFFC}two");
+    assert_eq!(drawings(&source), [object], "the drawing keeps its key");
+    assert_eq!(seen(&source, 0).wrap, ObjectWrap::InLine);
+}
+
+#[test]
+fn a_floating_drawing_takes_each_wrap_that_floats() {
+    for (wrap, markup) in [
+        (
+            ObjectWrap::Square,
+            r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+        ),
+        (
+            ObjectWrap::Tight,
+            r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#,
+        ),
+        (ObjectWrap::Through, "<wp:wrapThrough "),
+        (ObjectWrap::TopAndBottom, "<wp:wrapTopAndBottom/>"),
+        (ObjectWrap::Behind, "<wp:wrapNone/>"),
+        (ObjectWrap::InFront, "<wp:wrapNone/>"),
+    ] {
+        let original = package(&format!(
+            "<w:p><w:r>{}</w:r><w:r><w:t>one</w:t></w:r></w:p>",
+            anchor(1, 5, "<wp:wrapNone/>")
+        ));
+        let applied = apply_checked(&original, |source| {
+            vec![Edit::SetObjectWrap {
+                object: drawings(source)[0],
+                wrap,
+                at: None,
+            }]
+        });
+        assert_eq!(seen(&applied.source, 0).wrap, wrap);
+        let written = body(&applied.source);
+        assert!(written.contains(markup), "{written}");
+        assert!(
+            written.contains("<wp:align>left</wp:align>"),
+            "its place stays"
+        );
+    }
+}
+
+#[test]
+fn a_floating_drawing_moves_to_another_paragraph_or_to_a_fixed_place() {
+    let original = package(&format!(
+        "<w:p><w:r><w:t>one</w:t>{}<w:t>two</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>next</w:t></w:r></w:p>",
+        anchor(1, 5, "<wp:wrapNone/>")
+    ));
+    let applied = apply_checked(&original, |source| {
+        vec![Edit::MoveObject {
+            object: drawings(source)[0],
+            to: ObjectPlace::WithText {
+                paragraph: all_paragraphs(source)[1],
+                left: inches(-10),
+                top: inches(10),
+            },
+        }]
+    });
+    let markup = body(&applied.source);
+    assert!(markup.starts_with(
+        r#"<w:p><w:r><w:t>one</w:t></w:r><w:r><w:t>two</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing>"#
+    ), "{markup}");
+    assert!(markup.contains("<wp:posOffset>-91440</wp:posOffset>"));
+    assert!(seen(&applied.source, 0).moves_with_text);
+    let fixed = apply_checked(&original, |source| {
+        vec![Edit::MoveObject {
+            object: drawings(source)[0],
+            to: ObjectPlace::OnPage {
+                paragraph: all_paragraphs(source)[0],
+                left: inches(200),
+                top: inches(300),
+            },
+        }]
+    });
+    assert!(!seen(&fixed.source, 0).moves_with_text);
+    assert!(body(&fixed.source).contains(
+        r#"<wp:positionV relativeFrom="page"><wp:posOffset>2743200</wp:posOffset></wp:positionV>"#
+    ));
+}
+
+#[test]
+fn an_inline_drawing_moves_along_the_text() {
+    let applied = inline_edited(|object, paragraph| Edit::MoveObject {
+        object,
+        to: ObjectPlace::InText(EditPosition::new(
+            paragraph,
+            "one\u{FFFC}tw".len(),
+            Affinity::After,
+        )),
+    });
+    let paragraph = all_paragraphs(&applied.source)[0];
+    assert_eq!(
+        applied.source.text(paragraph).unwrap().text(),
+        "onetw\u{FFFC}o"
+    );
+}
+
+#[test]
+fn a_crop_cuts_the_picture_and_a_crop_of_nothing_shows_it_whole() {
+    let crop = Edges {
+        left: 25_000,
+        top: 0,
+        right: 0,
+        bottom: 10_000,
+    };
+    let applied = inline_edited(|object, _| Edit::CropPicture {
+        object,
+        crop,
+        width: inches(150),
+        height: inches(90),
+    });
+    assert_eq!(seen(&applied.source, 0).crop, crop);
+    let markup = body(&applied.source);
+    assert!(markup.contains(r#"<a:srcRect l="25000" b="10000"/><a:stretch>"#));
+    let mut source = applied.source;
+    let object = drawings(&source)[0];
+    let whole = Edit::CropPicture {
+        object,
+        crop: Edges::default(),
+        width: inches(200),
+        height: inches(100),
+    };
+    source.apply(&[whole], None, HistoryMode::New).unwrap();
+    assert!(!body(&source).contains("srcRect"));
+    let gone = Edit::CropPicture {
+        object,
+        crop: Edges {
+            left: 50_000,
+            right: 50_000,
+            ..Edges::default()
+        },
+        width: inches(200),
+        height: inches(100),
+    };
+    assert_eq!(
+        source.apply(&[gone], None, HistoryMode::New).unwrap_err(),
+        Refusal::InvalidValue
+    );
+}
+
+/// The places of three floating drawings in their order after the drawing `index` moves by
+/// `order`, where the first two had one place.
+fn reordered(index: usize, order: ObjectOrder) -> Vec<u32> {
+    let drawings_of = |orders: [u32; 3]| -> String {
+        (1..)
+            .zip(orders)
+            .map(|(id, order)| format!("<w:r>{}</w:r>", anchor(id, order, "<wp:wrapNone/>")))
+            .collect()
+    };
+    let original = package(&format!("<w:p>{}</w:p>", drawings_of([7, 7, 9])));
+    let applied = apply_checked(&original, |source| {
+        vec![Edit::ReorderObject {
+            object: drawings(source)[index],
+            order,
+        }]
+    });
+    (0..3)
+        .map(|index| seen(&applied.source, index).order)
+        .collect()
+}
+
+#[test]
+fn a_drawing_moves_in_the_order_by_one_or_to_an_end() {
+    assert_eq!(reordered(0, ObjectOrder::Forward), [8, 7, 9]);
+    assert_eq!(reordered(0, ObjectOrder::Front), [9, 7, 8]);
+    assert_eq!(reordered(2, ObjectOrder::Backward), [7, 9, 8]);
+    assert_eq!(reordered(2, ObjectOrder::Back), [8, 9, 7]);
+    assert_eq!(reordered(2, ObjectOrder::Front), [7, 7, 9]);
+}
+
+#[test]
+fn a_description_is_set_and_removed() {
+    let applied = inline_edited(|object, _| Edit::SetAltText {
+        object,
+        text: "A <red> square".to_owned(),
+    });
+    assert_eq!(seen(&applied.source, 0).alt, "A <red> square");
+    let applied = inline_edited(|object, _| Edit::SetAltText {
+        object,
+        text: String::new(),
+    });
+    assert!(!body(&applied.source).contains("descr"));
+}
+
+#[test]
+fn another_picture_keeps_the_width_and_drops_the_old_file_s_relationship() {
+    let file = ImageFile::new(ImageFormat::Png, png(), (inches(100), inches(100))).unwrap();
+    let applied = inline_edited(|object, _| Edit::ReplacePicture { object, file });
+    let own = seen(&applied.source, 0);
+    assert_eq!((own.width, own.height), (inches(200), inches(200)));
+    assert_eq!(own.kind, ObjectKind::Picture);
+    let relationships = part_text(&applied.bytes, "word/_rels/document.xml.rels").unwrap();
+    assert!(!relationships.contains("rIdPicture"), "{relationships}");
+    assert!(relationships.contains("media/image1.png"));
+}
+
+#[test]
+fn a_deleted_drawing_goes_with_its_run() {
+    let applied = inline_edited(|object, _| Edit::DeleteObject { object });
+    assert_eq!(
+        body(&applied.source),
+        "<w:p><w:r><w:t>one</w:t></w:r><w:r><w:t>two</w:t></w:r></w:p>"
+    );
+}
+
+/// A package that tracks its changes, whose paragraph holds a picture in the run of its text.
+fn tracked() -> Vec<u8> {
+    let paragraph = format!(
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>one</w:t>{}<w:t>two</w:t></w:r></w:p>",
+        inline(1)
+    );
+    word_package(&paragraph, |builder| {
+        builder
+            .relationship("word/document.xml", "rIdPicture", "image", "media/old.png")
+            .part("word/media/old.png", png())
+            .word_part(
+                "rIdSettings",
+                "settings",
+                "settings.xml",
+                "settings",
+                "<w:trackRevisions/>",
+            )
+    })
+}
+
+#[test]
+fn a_tracked_deletion_marks_the_drawing_and_keeps_its_picture() {
+    let applied = apply_checked_by(&tracked(), Some("Ada"), |source| {
+        vec![Edit::DeleteObject {
+            object: drawings(source)[0],
+        }]
+    });
+    let markup = body(&applied.source);
+    assert!(markup.starts_with(
+        r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>one</w:t></w:r><w:del w:id="0" w:author="Ada"><w:r><w:rPr><w:b/></w:rPr><w:drawing>"#
+    ), "{markup}");
+    assert!(
+        markup.ends_with(
+            "</w:drawing></w:r></w:del><w:r><w:rPr><w:b/></w:rPr><w:t>two</w:t></w:r></w:p>"
+        ),
+        "{markup}"
+    );
+    assert!(seen(&applied.source, 0).deleted);
+}
+
+#[test]
+fn a_tracked_move_inserts_a_copy_and_marks_the_drawing_deleted() {
+    let applied = apply_checked_by(&tracked(), Some("Ada"), |source| {
+        vec![Edit::MoveObject {
+            object: drawings(source)[0],
+            to: ObjectPlace::InText(EditPosition::new(
+                all_paragraphs(source)[0],
+                1,
+                Affinity::After,
+            )),
+        }]
+    });
+    let source = &applied.source;
+    assert_eq!(drawings(source).len(), 2);
+    assert!(!seen(source, 0).deleted);
+    assert!(seen(source, 1).deleted);
+    let markup = body(source);
+    assert!(markup.contains("<w:ins "), "{markup}");
+    assert!(markup.contains(r#"<wp:docPr id="2""#), "{markup}");
+}
+
+#[test]
+fn a_tracked_size_is_no_tracked_change() {
+    let applied = apply_checked_by(&tracked(), Some("Ada"), |source| {
+        vec![Edit::ResizeObject {
+            object: drawings(source)[0],
+            width: inches(100),
+            height: inches(50),
+        }]
+    });
+    let part = applied.source.main();
+    assert!(!elements(part).any(|node| part.is(node, W, "del") || part.is(node, W, "ins")));
+}
+
+#[test]
+fn an_edit_of_another_element_or_of_a_locked_drawing_is_refused() {
+    let locked = package(&format!(
+        r#"<w:sdt><w:sdtPr><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent><w:p><w:r>{}</w:r></w:p></w:sdtContent></w:sdt>"#,
+        inline(1)
+    ));
+    let mut source = open(&locked);
+    let (object, paragraph) = (drawings(&source)[0], all_paragraphs(&source)[0]);
+    let mut refusal = |object| {
+        source
+            .apply(&[Edit::DeleteObject { object }], None, HistoryMode::New)
+            .unwrap_err()
+    };
+    assert_eq!(refusal(object), Refusal::Locked);
+    assert_eq!(refusal(paragraph), Refusal::NoSuchElement);
+}
+
+#[test]
+fn a_drawing_in_line_has_a_range_in_the_text_and_a_floating_one_has_none() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p><w:p><w:r>{}</w:r></w:p>"#,
+        inline(1),
+        anchor(2, 5, "<wp:wrapNone/>")
+    );
+    let source = open(&package(&body));
+    let nodes = drawings(&source);
+    let range = source.object_range(nodes[0]).unwrap();
+    assert_eq!((range.start.offset, range.end.offset), (2, 5));
+    assert_eq!(source.plain_text(Some(range)), "\u{FFFC}");
+    assert_eq!(source.object_range(nodes[1]), None);
+}
+
+#[test]
+fn a_copied_drawing_is_one_paragraph_with_its_picture_file() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p>"#,
+        inline(1)
+    );
+    let source = open(&package(&body));
+    let copied = source.copy_object(drawings(&source)[0]).unwrap();
+    assert!(copied.ooxml.contains("drawing"), "{}", copied.ooxml);
+    assert!(!copied.ooxml.contains("ab</w:t>"), "{}", copied.ooxml);
+    assert_eq!(copied.plain_text, "");
+}
+
+/// A picture of a header takes its edits in the header: another file is a relationship of the
+/// header, and its copy brings the picture's file.
+#[test]
+fn a_drawing_of_a_header_is_edited_in_its_part() {
+    let body = r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/></w:sectPr></w:pPr><w:r><w:t>Body</w:t></w:r></w:p><w:p/>"#;
+    let head = format!(
+        "<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p>",
+        inline(1).replace("<wp:inline", &format!(r#"<wp:inline xmlns:wp="{WP}""#))
+    );
+    let original = word_package(body, |builder| {
+        builder
+            .word_part("rIdHeader", "header", "header1.xml", "hdr", &head)
+            .relationship("word/header1.xml", "rIdPicture", "image", "media/old.png")
+            .part("word/media/old.png", png())
+    });
+    let drawing = |source: &SourceDocument| {
+        let header = source.stories()[1];
+        let paragraph = source.story_paragraphs(header)[0];
+        let part = source.part_of(paragraph);
+        elements(part)
+            .find(|node| part.is(*node, W, "drawing"))
+            .unwrap()
+    };
+    let source = open(&original);
+    let object = drawing(&source);
+    let range = source.object_range(object).unwrap();
+    assert_eq!((range.start.offset, range.end.offset), (2, 5));
+    let copied = source.copy_object(object).unwrap();
+    assert!(copied.ooxml.contains("rIdPicture"), "{}", copied.ooxml);
+
+    let applied = apply_checked(&original, |source| {
+        let file = ImageFile::new(ImageFormat::Png, png(), (inches(100), inches(100))).unwrap();
+        vec![Edit::ReplacePicture {
+            object: drawing(source),
+            file,
+        }]
+    });
+    let of_header = part_text(&applied.bytes, "word/_rels/header1.xml.rels").unwrap();
+    assert!(of_header.contains("media/image1.png"), "{of_header}");
+    assert!(!of_header.contains("rIdPicture"), "{of_header}");
+    let of_body = part_text(&applied.bytes, "word/_rels/document.xml.rels").unwrap();
+    assert!(!of_body.contains("image1.png"), "{of_body}");
+
+    let mut source = open(&original);
+    let elsewhere = Edit::MoveObject {
+        object: drawing(&source),
+        to: ObjectPlace::InText(source.start().unwrap()),
+    };
+    assert_eq!(
+        source
+            .apply(&[elsewhere], None, HistoryMode::New)
+            .unwrap_err(),
+        Refusal::NoSuchParagraph
+    );
+}

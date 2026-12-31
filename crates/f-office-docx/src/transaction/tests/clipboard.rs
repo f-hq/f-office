@@ -7,7 +7,7 @@ use f_office_opc::{Limits, Package};
 use f_office_paint::ImageFormat;
 use f_office_units::Length;
 
-use super::super::{Edit, EditRange, Fragment, HistoryMode, ListDefinition, Refusal};
+use super::super::{Edit, EditRange, Fragment, HistoryMode, ListDefinition, PasteFormat, Refusal};
 use super::package::{
     all_paragraphs, apply_checked, body, open, part_text, read_texts, word_package,
     word_package_styled, word_package_unstyled,
@@ -56,7 +56,7 @@ fn inline_copy_and_paste_preserves_run_formatting_and_undo_restores_bytes() {
         vec![Edit::Paste {
             range: EditRange::caret(at(para, 16, Affinity::Before)),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     assert_eq!(read_texts(&applied.bytes), ["Hello bold worldlo bold w"]);
@@ -107,7 +107,7 @@ fn multi_paragraph_copy_and_paste_splits_target_and_maps_tail_positions() {
         vec![Edit::Paste {
             range: EditRange::caret(at(p, 4, Affinity::After)),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     assert_eq!(read_texts(&applied.bytes), ["HEADrst", "Middle", "LaTAIL"]);
@@ -151,7 +151,7 @@ fn paste_replaces_non_empty_cross_paragraph_selection() {
                 at(paras[2], 5, Affinity::Before),
             ),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     assert_eq!(read_texts(&applied.bytes), ["Alpha NEW two"]);
@@ -180,7 +180,7 @@ fn text_only_paste_uses_target_formatting_and_splits_multiline_inside_lists() {
             Edit::Paste {
                 range: EditRange::caret(at(p, 5, Affinity::Before)),
                 fragment: rich_bold.clone(),
-                text_only: true,
+                format: PasteFormat::TextOnly,
             },
         ]
     });
@@ -237,7 +237,7 @@ fn cross_document_paste_adds_missing_custom_styles_without_overwriting_existing(
         vec![Edit::Paste {
             range: EditRange::caret(at(p, 0, Affinity::After)),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     assert_eq!(read_texts(&applied.bytes), ["quoted"]);
@@ -265,7 +265,7 @@ fn cross_document_style_paste_creates_styles_part_when_target_has_none() {
         vec![Edit::Paste {
             range: EditRange::caret(at(p, 0, Affinity::After)),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     let created_styles = part_text(&applied.bytes, "word/styles.xml").unwrap();
@@ -328,7 +328,7 @@ fn same_document_list_paste_reuses_existing_num_id() {
             &[Edit::Paste {
                 range: EditRange::caret(at(p1, 0, Affinity::After)),
                 fragment,
-                text_only: false,
+                format: PasteFormat::KeepSource,
             }],
             None,
             HistoryMode::New,
@@ -358,7 +358,7 @@ fn cross_document_list_paste_remaps_colliding_num_ids() {
             Edit::Paste {
                 range: EditRange::caret(at(paras[1], 0, Affinity::After)),
                 fragment: fragment.clone(),
-                text_only: false,
+                format: PasteFormat::KeepSource,
             },
         ]
     });
@@ -432,12 +432,12 @@ fn picture_and_hyperlink_copy_and_paste_transfer_media_and_remap_ids_cleanly() {
             Edit::Paste {
                 range: EditRange::caret(at(p, 0, Affinity::After)),
                 fragment: fragment.clone(),
-                text_only: false,
+                format: PasteFormat::KeepSource,
             },
             Edit::Paste {
                 range: EditRange::caret(at(p, 0, Affinity::After)),
                 fragment: fragment.clone(),
-                text_only: false,
+                format: PasteFormat::KeepSource,
             },
         ]
     });
@@ -476,7 +476,7 @@ fn html_fallback_paste_sanitizes_scripts_and_preserves_inline_formatting() {
         vec![Edit::Paste {
             range: EditRange::caret(at(p, 5, Affinity::Before)),
             fragment: html_only.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }]
     });
     assert_eq!(
@@ -526,7 +526,7 @@ fn copy_enforces_bounds_and_strips_bookmark_markers() {
         &[Edit::Paste {
             range: EditRange::caret(at(p0, 5, Affinity::Before)),
             fragment: frag,
-            text_only: false,
+            format: PasteFormat::KeepSource,
         }],
         None,
         HistoryMode::New,
@@ -555,7 +555,7 @@ fn locked_content_can_be_copied_but_refuses_paste_atomically() {
             &[Edit::Paste {
                 range: EditRange::caret(at(locked_p, 0, Affinity::After)),
                 fragment: Fragment::plain("x"),
-                text_only: false,
+                format: PasteFormat::KeepSource,
             }],
             None,
             HistoryMode::New,
@@ -563,4 +563,140 @@ fn locked_content_can_be_copied_but_refuses_paste_atomically() {
         Err(Refusal::Locked)
     );
     assert_eq!(doc.version(), before_version);
+}
+
+/// Two paragraphs that a copy takes: a word in bold in red text of another font and size, and a
+/// centered one.
+fn red_fragment() -> Fragment {
+    let run = |bold: &str, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/>{bold}<w:color w:val="C00000"/><w:sz w:val="40"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+        )
+    };
+    let source = open(&word_package(
+        &format!(
+            r#"<w:p>{}{}</w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr>{}</w:p>"#,
+            run("", "plain "),
+            run("<w:b/>", "bold"),
+            run("", "second")
+        ),
+        |b| b,
+    ));
+    let all = all_paragraphs(&source);
+    source
+        .copy(EditRange::new(
+            at(all[0], 0, Affinity::After),
+            at(all[1], 6, Affinity::Before),
+        ))
+        .unwrap()
+}
+
+#[test]
+fn merged_text_takes_the_look_of_its_place_and_keeps_the_emphasis_of_a_part() {
+    let target = word_package(
+        concat!(
+            r#"<w:p><w:pPr><w:ind w:left="720"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="0070C0"/></w:rPr><w:t>HEADTAIL</w:t></w:r></w:p>"#,
+            "<w:p><w:r><w:t>after</w:t></w:r></w:p>",
+        ),
+        |b| b,
+    );
+    let applied = apply_checked(&target, |src| {
+        vec![Edit::Paste {
+            range: EditRange::caret(at(all_paragraphs(src)[0], 4, Affinity::After)),
+            fragment: red_fragment(),
+            format: PasteFormat::Merge,
+        }]
+    });
+    assert_eq!(
+        read_texts(&applied.bytes),
+        ["HEADplain bold", "secondTAIL", "after"]
+    );
+    let markup = body(&applied.source);
+    assert!(
+        !markup.contains("C00000") && !markup.contains("Georgia"),
+        "{markup}"
+    );
+    assert!(!markup.contains(r#"w:val="center""#), "{markup}");
+    assert_eq!(markup.matches("<w:b/>").count(), 1, "{markup}");
+    assert_eq!(markup.matches(r#"w:val="0070C0""#).count(), 6, "{markup}");
+    assert_eq!(markup.matches(r#"w:left="720""#).count(), 2, "{markup}");
+}
+
+#[test]
+fn merged_text_that_is_bold_as_a_whole_loses_its_bold() {
+    let source = open(&word_package(
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r></w:p>",
+        |b| b,
+    ));
+    let own = all_paragraphs(&source)[0];
+    let fragment = source
+        .copy(EditRange::new(
+            at(own, 0, Affinity::After),
+            at(own, 4, Affinity::Before),
+        ))
+        .unwrap();
+    let target = word_package("<w:p><w:r><w:t>ab</w:t></w:r></w:p>", |b| b);
+    let applied = apply_checked(&target, |src| {
+        vec![Edit::Paste {
+            range: EditRange::caret(at(all_paragraphs(src)[0], 1, Affinity::After)),
+            fragment: fragment.clone(),
+            format: PasteFormat::Merge,
+        }]
+    });
+    assert_eq!(read_texts(&applied.bytes), ["aBoldb"]);
+    assert!(!body(&applied.source).contains("<w:b/>"));
+}
+
+/// While the edits are tracked a paste in each format marks the replaced text deleted, and the
+/// new text and the marks of the new paragraphs inserted, so that a refusal of all changes
+/// gives the text before it.
+#[test]
+fn a_tracked_paste_marks_the_new_text_inserted_and_the_replaced_text_deleted() {
+    let target = word_package("<w:p><w:r><w:t>HEADgoneTAIL</w:t></w:r></w:p>", |b| b);
+    for format in [
+        PasteFormat::KeepSource,
+        PasteFormat::Merge,
+        PasteFormat::TextOnly,
+    ] {
+        let mut source = open(&target);
+        source.set_revision_author(Some("Ada".to_owned()));
+        let track = Edit::SetTrackRevisions { on: true };
+        source.apply(&[track], None, HistoryMode::New).unwrap();
+        let own = all_paragraphs(&source)[0];
+        let paste = Edit::Paste {
+            range: EditRange::new(at(own, 4, Affinity::After), at(own, 8, Affinity::Before)),
+            fragment: red_fragment(),
+            format,
+        };
+        source.apply(&[paste], None, HistoryMode::New).unwrap();
+        let markup = body(&source);
+        assert!(markup.contains("<w:delText>gone</w:delText>"), "{markup}");
+        source
+            .apply(
+                &[Edit::ReviewAll {
+                    author: None,
+                    accept: true,
+                }],
+                None,
+                HistoryMode::New,
+            )
+            .unwrap();
+        assert_eq!(
+            texts(&source),
+            ["HEADplain bold", "secondTAIL"],
+            "{format:?}: {markup}"
+        );
+        source.undo().unwrap();
+        source
+            .apply(
+                &[Edit::ReviewAll {
+                    author: None,
+                    accept: false,
+                }],
+                None,
+                HistoryMode::New,
+            )
+            .unwrap();
+        assert_eq!(texts(&source), ["HEADgoneTAIL"], "{format:?}: {markup}");
+    }
 }

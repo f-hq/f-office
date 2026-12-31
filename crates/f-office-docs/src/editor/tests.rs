@@ -13,6 +13,7 @@ mod clipboard_and_find;
 mod format;
 mod insert;
 mod macro_package;
+mod objects;
 mod review;
 mod selection_boundaries;
 mod stories;

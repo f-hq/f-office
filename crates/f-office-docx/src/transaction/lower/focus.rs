@@ -98,6 +98,16 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::SetCellBorders { first, last, .. } => two(*first, *last),
         Edit::DeleteTable { table } | Edit::SetGridColumns { table, .. } => one(*table),
         Edit::SetRowGrid { row, .. } => one(*row),
+        // A drawing moves within its part, which its place belongs to.
+        Edit::ResizeObject { object, .. }
+        | Edit::RotateObject { object, .. }
+        | Edit::MoveObject { object, .. }
+        | Edit::SetObjectWrap { object, .. }
+        | Edit::CropPicture { object, .. }
+        | Edit::ReorderObject { object, .. }
+        | Edit::SetAltText { object, .. }
+        | Edit::ReplacePicture { object, .. }
+        | Edit::DeleteObject { object } => one(*object),
         Edit::SetCellProperties { cells, .. } => two(*cells.first()?, *cells.last()?),
         Edit::SetPropertyElement { owner: of, .. }
         | Edit::SetPropertyRevision { owner: of, .. } => return owner(of),

@@ -3029,6 +3029,26 @@ fn floatings(paragraph: &Paragraph) -> impl Iterator<Item = &Floating> {
     })
 }
 
+/// Whether the line with the index `index` of `lines` anchors a floating drawing of `paragraph`
+/// in a run with a tracked change. A drawing whose anchor marks no line stands with the first.
+pub(super) fn anchors_change(paragraph: &Paragraph, lines: &[Line], index: usize) -> bool {
+    let runs = paragraph.runs.iter().flat_map(|run| {
+        let drawings = run
+            .content
+            .iter()
+            .filter(|content| matches!(content, Content::Floating(_)));
+        drawings.map(|_| run.props.changed == Some(true))
+    });
+    runs.enumerate()
+        .filter(|&(_, changed)| changed)
+        .any(|(drawing, _)| {
+            let marked = lines
+                .iter()
+                .position(|line| anchor_marks(line).any(|mark| mark == drawing));
+            marked.unwrap_or(0) == index
+        })
+}
+
 /// The floating drawings of a paragraph that wait for the lines that hold their anchor marks.
 pub(super) struct Waiting {
     /// The paragraph's top, which a drawing whose mark the first line holds counts from.

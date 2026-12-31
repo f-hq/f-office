@@ -1319,6 +1319,9 @@ pub(crate) fn mark_change(props: &mut RunProps, mark: ChangeMark) {
     props.color = Some(Color::Rgb(mark.color));
     props.underline_color = Some(Color::Auto);
     props.changed = Some(true);
+    if mark.line.removes() {
+        props.removed = Some(true);
+    }
     match mark.line {
         ChangeLine::Under => props.underline = Some(Underline::Single),
         ChangeLine::DoubleUnder => props.underline = Some(Underline::Double),

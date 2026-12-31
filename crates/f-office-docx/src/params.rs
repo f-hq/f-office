@@ -5352,6 +5352,13 @@ pub const CHECK_BOX_CROSS_STROKE: Length = point_parts(48, PERCENT);
 /// - status: fitted
 pub const CHANGE_BAR_WIDTH: i64 = 3;
 
+/// The thickness of the line through the middle of an inline picture that a tracked change
+/// removed, at every size of the picture and of its run's font, before it goes to whole dots.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const REMOVED_PICTURE_LINE: Length = point_parts(150, PERCENT);
+
 /// The parts of the largest length of which a header or footer story takes one as its height,
 /// so that it never ends and lengths can still be added to it.
 ///
@@ -5897,6 +5904,34 @@ pub const MAX_EDIT_TABLE_COLUMNS: usize = 63;
 /// - unit: rows
 /// - status: limit
 pub const MAX_EDIT_TABLE_ROWS: usize = 32_767;
+
+/// The space that an edit leaves between the text and the left and right sides of a drawing that
+/// it takes out of the line, as Word's Layout Options does: an eighth of an inch, and none above
+/// and below.
+///
+/// - unit: EMU
+/// - status: measured
+pub const OBJECT_TEXT_DISTANCE: Length = emus(114_300);
+
+/// The place in the order of the drawings (`relativeHeight`) of the first drawing that an edit
+/// makes float in a document without one, from which Word counts too.
+///
+/// - unit: steps of the order
+/// - status: measured
+pub const FIRST_OBJECT_ORDER: u32 = 251_658_240;
+
+/// The step from the highest place in the order of the drawings to that of a drawing that an
+/// edit makes float.
+///
+/// - unit: steps of the order
+/// - status: measured
+pub const OBJECT_ORDER_STEP: u32 = 1_024;
+
+/// The whole side of a picture in the unit of its crop (`ST_Percentage`): 100%.
+///
+/// - unit: 1,000ths of a percent
+/// - status: specified
+pub const CROP_WHOLE: i64 = 100_000;
 
 /// The least width of a column of a table's grid that a move of a line of the grid leaves: a
 /// tenth of an inch. An edit that would make a column narrower is refused. A bound of the edit,

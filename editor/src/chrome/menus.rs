@@ -106,6 +106,9 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(
             EditorCommand::Cut | EditorCommand::Copy | EditorCommand::DeleteSelection,
         ) => state.has_selection,
+        Command::Editor(EditorCommand::ChangeSelectedObject(_) | EditorCommand::OpenAltText) => {
+            state.controls.object.is_some()
+        }
         Command::Editor(
             EditorCommand::EditTable(_)
             | EditorCommand::OpenTableProperties

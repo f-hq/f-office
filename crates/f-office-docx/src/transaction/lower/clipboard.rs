@@ -5,7 +5,7 @@
 //!   producing a [`Fragment`] carrying self-contained OOXML, sanitized HTML, and plain text.
 //! - [`Edit::Paste`](crate::transaction::Edit::Paste) (`Work::paste`) replaces an
 //!   [`EditRange`] with a [`Fragment`]: either plain text using the target place's formatting
-//!   (`text_only`), or rich paragraphs and runs inserted through [`XmlPart::copy_node`] after
+//!   ([`PasteFormat::TextOnly`]), or rich paragraphs and runs inserted through [`XmlPart::copy_node`] after
 //!   merging any missing styles, lists, hyperlinks, and pictures into
 //!   [`SourceParts`](crate::transaction::SourceParts).
 
@@ -20,6 +20,7 @@ use f_office_paint::ImageFormat;
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{check_unlocked, elements_within, index_in_parent, is_marker, w_child};
+use super::super::objects::{ObjectParts, paragraph_of};
 use super::super::stories::{box_contents, story_of};
 use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument, StoryKey};
 use super::lists::{ABSTRACT_LIST_IDS, LIST_IDS, ListIds};
@@ -47,6 +48,20 @@ const STRIPPED_MARKERS: [&str; 6] = [
 
 /// Elements whose `w:id` attribute identifies a tracked change and must be re-minted on paste.
 const ANNOTATION_ELEMENTS: [&str; 4] = ["ins", "del", "moveTo", "moveFrom"];
+
+/// The formatting that pasted text takes (**Paste format**), as Word's Paste Options name it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PasteFormat {
+    /// The formatting that it had where it was copied.
+    #[default]
+    KeepSource,
+    /// The formatting of the text around it, with the bold, the italic and the underline of a
+    /// part of it kept.
+    Merge,
+    /// The formatting of the text around it, for its characters alone.
+    TextOnly,
+}
 
 /// A copied piece of a document's source (**Clipboard fragment**): the paragraphs and runs of a
 /// range with their own properties plus referenced styles, lists, hyperlinks, and pictures, as
@@ -141,7 +156,35 @@ impl SourceDocument {
             return Ok(Fragment::default());
         }
 
-        let (plain_text, fo_body) = work.extract_range_into_body(&paragraphs, range)?;
+        let (plain_text, body) = work.extract_range_into_body(&paragraphs, range)?;
+        self.fragment_of(&work, body, plain_text)
+    }
+
+    /// Copies the drawing `object` (`w:drawing`) into a self-contained [`Fragment`], as the
+    /// Copy command does with a selected picture: one paragraph that holds it, with the file of
+    /// its picture.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::NoSuchElement`] when `object` is no drawing of the current version.
+    pub fn copy_object(&self, object: NodeKey) -> Result<Fragment, Refusal> {
+        let mut work = self.reading_work(object);
+        ObjectParts::of(&work.part, object).ok_or(Refusal::NoSuchElement)?;
+        let paragraph = paragraph_of(&work.part, object).ok_or(Refusal::NoSuchParagraph)?;
+        let run = work.own_run(object)?;
+        let root = work.part.root_element()?;
+        let body = append_fo_body(&mut work.part, root)?;
+        work.copy_paragraph_into(paragraph, &[run], body, false)?;
+        self.fragment_of(&work, body, String::new())
+    }
+
+    /// The fragment of the copied paragraphs that the element `fo_body` of `work` holds.
+    fn fragment_of(
+        &self,
+        work: &Work<'_>,
+        fo_body: NodeKey,
+        plain_text: String,
+    ) -> Result<Fragment, Refusal> {
         let mut refs = CopiedRefs::default();
         collect_subtree_refs(&work.part, fo_body, &mut refs);
         let html = render_body_html(&work.part, &work.parts, fo_body);
@@ -323,7 +366,7 @@ impl Work<'_> {
         &mut self,
         range: EditRange,
         fragment: &Fragment,
-        text_only: bool,
+        format: PasteFormat,
     ) -> Result<EditRange, Refusal> {
         validate_endpoints(self, range)?;
         let single = range.start.paragraph == range.end.paragraph;
@@ -336,19 +379,23 @@ impl Work<'_> {
         check_unlocked(&self.part, range.start.paragraph)?;
         check_unlocked(&self.part, range.end.paragraph)?;
 
-        let use_plain =
-            text_only || (fragment.ooxml.trim().is_empty() && fragment.html.trim().is_empty());
+        let use_plain = format == PasteFormat::TextOnly
+            || (fragment.ooxml.trim().is_empty() && fragment.html.trim().is_empty());
         if use_plain {
             return self.paste_plain(range, &fragment.plain_text);
         }
         let parsed = parse_fragment_input(fragment, self.parts.limits())?;
-        self.paste_rich(range, &parsed)
+        self.paste_rich(range, &parsed, format)
     }
 
     /// Pastes plain text (splitting on `\r\n` / `\n` into paragraphs) in place of `range`,
     /// preserving the formatting of the target place.
     fn paste_plain(&mut self, range: EditRange, raw: &str) -> Result<EditRange, Refusal> {
         let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+        if self.tracks() {
+            let lines: Vec<String> = normalized.split('\n').map(str::to_owned).collect();
+            return self.replace_paragraphs(range, &lines).map(EditRange::caret);
+        }
         let mut lines = normalized.split('\n');
         let first = lines.next().unwrap_or("");
         let mut caret = self.replace(range, first)?;
@@ -367,9 +414,13 @@ impl Work<'_> {
         &mut self,
         range: EditRange,
         parsed: &ParsedFragment,
+        format: PasteFormat,
     ) -> Result<EditRange, Refusal> {
         let story = story_of(&self.part, range.start.paragraph).unwrap_or(StoryKey::Body);
-        self.merge_styles(parsed.styles_xml.as_deref())?;
+        let merges = format == PasteFormat::Merge;
+        if !merges {
+            self.merge_styles(parsed.styles_xml.as_deref())?;
+        }
         let num_map = self.merge_numbering(parsed.numbering_xml.as_deref())?;
         let rel_map = self.merge_rels_and_media(&parsed.external_rels, &parsed.media)?;
 
@@ -383,19 +434,26 @@ impl Work<'_> {
 
         self.fit_to_story(staged, story)?;
         self.rewrite_staged_subtree(staged, &num_map, &rel_map)?;
-        self.paste_notes(staged, &parsed.notes)?;
+        self.paste_notes(staged, &parsed.notes, format)?;
         let frag_paras: Vec<NodeKey> = self
             .part
             .children(staged)
             .filter(|child| self.part.is(*child, W, "p"))
             .collect();
 
+        if merges {
+            self.merge_look(at, &frag_paras)?;
+        }
+        let first = at.paragraph;
         let caret = match frag_paras.as_slice() {
             [] => at,
             [only] => self.paste_single_paragraph(at, *only)?,
             [first, rest @ ..] => self.paste_multiple_paragraphs(at, *first, rest)?,
         };
         self.remove(staged)?;
+        if self.tracks() {
+            self.mark_pasted(EditPosition::new(first, at.offset, Affinity::After), caret)?;
+        }
         Ok(EditRange::caret(caret))
     }
 
@@ -443,8 +501,14 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Makes a note for each reference in the staged paragraphs, with its text of `notes`.
-    fn paste_notes(&mut self, staged: NodeKey, notes: &[CopiedNote]) -> Result<(), Refusal> {
+    /// Makes a note for each reference in the staged paragraphs, with its text of `notes` in the
+    /// format `format`.
+    fn paste_notes(
+        &mut self,
+        staged: NodeKey,
+        notes: &[CopiedNote],
+        format: PasteFormat,
+    ) -> Result<(), Refusal> {
         let references: Vec<(NodeKey, Option<usize>)> = elements_within(&self.part, staged)
             .filter_map(|node| {
                 let (local, _) = NOTE_REFERENCES
@@ -467,7 +531,7 @@ impl Work<'_> {
             self.focus(paragraph)?;
             let end = self.text_map(paragraph)?.text().len();
             let caret = EditRange::caret(EditPosition::new(paragraph, end, Affinity::Before));
-            self.paste_rich(caret, &parsed)?;
+            self.paste_rich(caret, &parsed, format)?;
             self.leave_focus()?;
         }
         Ok(())
@@ -478,6 +542,9 @@ impl Work<'_> {
         let single = range.start.paragraph == range.end.paragraph;
         if single && range.start.offset == range.end.offset {
             return Ok(range.start);
+        }
+        if self.tracks() {
+            return self.replace_tracked(range, "");
         }
         if single {
             self.delete_in(range.start.paragraph, range.start.offset..range.end.offset)?;
@@ -505,7 +572,9 @@ impl Work<'_> {
         let before_empty = is_empty(&before_map);
         let before_len = before_map.text().len();
         if before_empty {
-            self.adopt_ppr_preserving_sect(at.paragraph, source_p)?;
+            self.keeping_mark(at.paragraph, |work| {
+                work.adopt_ppr_preserving_sect(at.paragraph, source_p)
+            })?;
         }
         let map = self.text_map(at.paragraph)?;
         let insert_idx = self.boundary(at.paragraph, &map, at)?;
@@ -529,7 +598,11 @@ impl Work<'_> {
     ) -> Result<EditPosition, Refusal> {
         let (last, middle) = rest.split_last().ok_or(Refusal::InvalidValue)?;
         let head_empty = at.offset == 0 && self.text_map(at.paragraph)?.walk().stops.is_empty();
-        let tail_caret = self.split_keeping_list(at)?;
+        let tail_caret = if self.tracks() {
+            self.split_tracked(at, false)?
+        } else {
+            self.split_keeping_list(at)?
+        };
         let tail_para = tail_caret.paragraph;
 
         // First fragment paragraph appends to `at.paragraph`.
@@ -563,7 +636,9 @@ impl Work<'_> {
         let tail_empty = is_empty(&tail_before_map);
         let tail_before_len = tail_before_map.text().len();
         if tail_empty {
-            self.adopt_ppr_preserving_sect(tail_para, *last)?;
+            self.keeping_mark(tail_para, |work| {
+                work.adopt_ppr_preserving_sect(tail_para, *last)
+            })?;
         }
         let insert_idx = self.properties_count(tail_para);
         self.copy_paragraph_content(*last, tail_para, insert_idx)?;

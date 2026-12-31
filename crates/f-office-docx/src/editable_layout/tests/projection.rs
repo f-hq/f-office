@@ -1,6 +1,8 @@
 //! The change projection: the edits of the document's source, laid out again from the blocks
 //! that they change, against a layout of the edited source from scratch.
 
+mod objects;
+
 use f_office_xml::{NodeKey, XmlPart};
 
 use super::*;
@@ -10,8 +12,8 @@ use crate::text_blocks::Address;
 use crate::text_map::TextStory;
 use crate::text_source::Affinity;
 use crate::transaction::{
-    Edit, EditPosition, EditRange, HistoryMode, NewTable, PageOrientation, RunProperty,
-    SectionProperty,
+    Edit, EditPosition, EditRange, HistoryMode, NewTable, PageOrientation, PasteFormat,
+    RunProperty, SectionProperty,
 };
 
 /// A paragraph of the test documents, of `words` words.
@@ -167,8 +169,11 @@ fn check_fresh_package(
     {
         paragraph.id = fresh.id;
     }
+    // Two readings of one picture differ in the number of their readers alone, which the debug form
+    // leaves out.
+    let fresh = &opened.parsed.body.blocks;
     assert!(
-        blocks == opened.parsed.body.blocks,
+        blocks == *fresh || format!("{blocks:?}") == format!("{fresh:?}"),
         "the blocks differ from a reading from scratch"
     );
 }
@@ -833,6 +838,16 @@ fn with_picture(name: &str, xml: &str, main: &str) -> String {
 /// The engine of a document whose body is `body` and whose package holds the picture of
 /// [`PICTURE_PARAGRAPH`].
 fn open_with_picture(body: &str) -> (EditableLayoutEngine, FontDb, ArtPictures) {
+    let bytes = package_with_picture(body);
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    (engine, fonts, art)
+}
+
+/// The package of the document of `body` with the file of its picture.
+fn package_with_picture(body: &str) -> Vec<u8> {
     let main = format!(
         "<w:document xmlns:w=\"{W}\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/>\
          <w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
@@ -848,12 +863,7 @@ fn open_with_picture(body: &str) -> (EditableLayoutEngine, FontDb, ArtPictures) 
         .map(|(name, xml)| (*name, xml.as_bytes()))
         .collect();
     files.push(("word/media/picture.png", PNG));
-    let bytes = write_new_package(&files, &Limits::default()).unwrap();
-    let fonts = test_fonts();
-    let art = ArtPictures::default();
-    let engine =
-        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
-    (engine, fonts, art)
+    write_new_package(&files, &Limits::default()).unwrap()
 }
 
 /// A picture before an edit stays the same picture when the engine reads its body again, so
@@ -1197,7 +1207,7 @@ fn paste_at(
     let paste = Edit::Paste {
         range: EditRange::caret(at(key, 0)),
         fragment,
-        text_only: false,
+        format: PasteFormat::KeepSource,
     };
     edit(engine, &[paste], fonts)
 }
@@ -1409,7 +1419,7 @@ fn a_refused_step_that_adds_a_style_keeps_the_styles() {
         let paste = Edit::Paste {
             range: EditRange::caret(at(key, 0)),
             fragment: fragment.clone(),
-            text_only: false,
+            format: PasteFormat::KeepSource,
         };
         engine.edit(&[paste], (None, HistoryMode::New), fonts)
     };

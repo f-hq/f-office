@@ -839,7 +839,9 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
         Step::PageMenuItem(item) => {
             if matches!(
                 item,
-                PageMenuItem::Paste | PageMenuItem::PasteWithoutFormatting
+                PageMenuItem::Paste
+                    | PageMenuItem::MergeFormatting
+                    | PageMenuItem::PasteWithoutFormatting
             ) && cx.read_from_clipboard().is_none()
             {
                 cx.write_to_clipboard(ClipboardItem::new_string("clip".to_owned()));

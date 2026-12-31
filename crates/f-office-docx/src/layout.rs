@@ -60,8 +60,8 @@ pub(crate) use edit_cache::{
 pub use edit_route::{CheckpointDisabled, ContentKind, FastPathBailout, ReflowReason};
 pub use floating::{LaterAnchors, NoteHeights};
 pub(crate) use incremental_state::LayoutState;
-pub(crate) use line_text::RunSpan;
 pub(crate) use line_text::DrawingPlace;
+pub(crate) use line_text::RunSpan;
 pub use line_text::{LineText, LineTextEnd, LineTurn, TextCluster};
 pub(crate) use measure::{label_space_props, list_label_props, mark_run_props};
 pub(crate) use metafile::metafile_props;

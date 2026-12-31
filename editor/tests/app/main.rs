@@ -3,7 +3,8 @@
 //! the states that a person meets first: light and dark at 1600 pixels, 1280 pixels, the
 //! toolbar's overflow at 768 pixels, the find bar with its count, a dialog, a menu, the link
 //! popover, and the review: a comment beside a suggestion, after the last comment is resolved,
-//! with the resolved comments open again, and with the panel closed over open items. Each picture goes to `app/` in Cargo's temporary folder of the tests, and the contact
+//! with the resolved comments open again, and with the panel closed over open items, and the controls on the
+//! pages. Each picture goes to `app/` in Cargo's temporary folder of the tests, and the contact
 //! sheet of them all to `app-contact-sheet.png` there (`editor/target/tmp/`).
 
 #![cfg(not(target_family = "wasm"))]
@@ -12,6 +13,7 @@
 mod documents;
 #[path = "../chrome/headless.rs"]
 mod headless;
+mod on_page;
 mod sheet;
 
 use std::cell::RefCell;
@@ -1376,7 +1378,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
     let mut cx = app();
     let mut tiles = Vec::new();
     let mut header_brightness = Vec::new();
-    for app_state in states() {
+    for app_state in states().into_iter().chain(on_page::states()) {
         let open = open_app(&mut cx, &fonts, &docx, &app_state);
         let checked = (app_state.act)(&mut cx, &open);
         settle(&mut cx, open.handle);

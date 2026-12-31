@@ -29,9 +29,15 @@ use gpui::{
 };
 
 use crate::chrome::browser_keys::KeyHost;
+use crate::chrome::command::Command;
+use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
-use crate::contract::{EditorCommand, Fragment, HostAction, TableEdit};
+use crate::contract::{
+    EditingMode, EditorCommand, Fragment, HitKind, HostAction, ObjectAction, ObjectKind,
+    ObjectOrder, ObjectProperties, ObjectWrap, TableEdit, TrackedChange, TrackedChangeKind,
+};
 use crate::flat_text::{FlatText, utf8_of_utf16};
+use crate::i18n::{MessageKey, t};
 use crate::view::EditorView;
 use crate::viewport::paint::{viewport_point, window_bounds};
 use crate::viewport::{GESTURE_PAUSE_MS, SCROLL_SETTLE_MS};
@@ -87,43 +93,42 @@ pub enum PageMenuItem {
     TableProperties,
     /// Clears the character formatting of the selection.
     ClearFormatting,
+    /// Pastes the clipboard in the look of the text around the caret.
+    MergeFormatting,
+    /// Opens a card for a new comment on the selection.
+    NewComment,
+    /// Accepts the tracked change here.
+    AcceptChange(TrackedChangeKind),
+    /// Rejects the tracked change here.
+    RejectChange(TrackedChangeKind),
+    /// Picks a file whose picture takes the selected picture's place.
+    ChangePicture,
+    /// Moves the selected object in the order of the drawings that lie over each other.
+    Order(ObjectOrder),
+    /// Sets how the text flows around the selected object.
+    Wrap(ObjectWrap),
+    /// Lets the selected object move with its text, or for `false` fixes its place on the page.
+    MoveWithText(bool),
+    /// Opens the dialog of the text that describes the selected object.
+    EditAltText,
+    /// Starts or ends the crop mode of the selected picture.
+    Crop,
+    /// The items that bring the selected object forward, in a menu of their own.
+    BringMenu,
+    /// The items that send the selected object back, in a menu of their own.
+    SendMenu,
+    /// The wraps of the selected object, in a menu of their own.
+    WrapMenu,
 }
 
 impl PageMenuItem {
-    /// The item's name in the menu, as the link chip and Google Docs name them.
-    #[must_use]
-    pub const fn label(&self) -> &'static str {
+    /// The item's name in the menu, as the link chip, Google Docs and Word name them.
+    const fn message(&self) -> MessageKey {
         match self {
-            Self::Cut => "Cut",
-            Self::Copy => "Copy",
-            Self::Paste => "Paste",
-            Self::PasteWithoutFormatting => "Paste without formatting",
-            Self::Delete => "Delete",
-            Self::InsertLink => "Insert link",
-            Self::OpenLink(_) => "Open link",
-            Self::CopyLink => "Copy link",
-            Self::EditLink => "Edit link",
-            Self::RemoveLink => "Remove link",
-            Self::InsertRowAbove => "Insert row above",
-            Self::InsertRowBelow => "Insert row below",
-            Self::InsertColumnLeft => "Insert column left",
-            Self::InsertColumnRight => "Insert column right",
-            Self::DeleteRow => "Delete row",
-            Self::DeleteColumn => "Delete column",
-            Self::DeleteTable => "Delete table",
-            Self::TableProperties => "Table properties",
-            Self::ClearFormatting => "Clear formatting",
-        }
-    }
-
-    /// The item's localized name in the context menu.
-    #[must_use]
-    pub fn localized_label(&self, cx: &gpui::App) -> gpui::SharedString {
-        use crate::i18n::{MessageKey, t};
-        let key = match self {
             Self::Cut => MessageKey::CommonCut,
             Self::Copy => MessageKey::CommonCopy,
             Self::Paste => MessageKey::CommonPaste,
+            Self::MergeFormatting => MessageKey::EditorPasteMerge,
             Self::PasteWithoutFormatting => MessageKey::EditorCmdPasteWithoutFormatting,
             Self::Delete => MessageKey::CommonDelete,
             Self::InsertLink => MessageKey::EditorLinkInsert,
@@ -140,8 +145,76 @@ impl PageMenuItem {
             Self::DeleteTable => MessageKey::EditorCmdDeleteTable,
             Self::TableProperties => MessageKey::EditorCmdTableProperties,
             Self::ClearFormatting => MessageKey::EditorCmdClearFormatting,
-        };
-        t(cx, key)
+            Self::NewComment => MessageKey::EditorCmdNewComment,
+            Self::AcceptChange(TrackedChangeKind::Insertion) => {
+                MessageKey::EditorReviewAcceptInsertion
+            }
+            Self::AcceptChange(TrackedChangeKind::Deletion) => {
+                MessageKey::EditorReviewAcceptDeletion
+            }
+            Self::AcceptChange(_) => MessageKey::EditorReviewAccept,
+            Self::RejectChange(TrackedChangeKind::Insertion) => {
+                MessageKey::EditorReviewRejectInsertion
+            }
+            Self::RejectChange(TrackedChangeKind::Deletion) => {
+                MessageKey::EditorReviewRejectDeletion
+            }
+            Self::RejectChange(_) => MessageKey::EditorReviewReject,
+            Self::ChangePicture => MessageKey::EditorObjectChangePicture,
+            Self::Order(ObjectOrder::Forward) => MessageKey::EditorObjectBringForward,
+            Self::Order(ObjectOrder::Backward) => MessageKey::EditorObjectSendBackward,
+            Self::Order(ObjectOrder::Back) | Self::SendMenu => MessageKey::EditorObjectSendToBack,
+            Self::Order(_) | Self::BringMenu => MessageKey::EditorObjectBringToFront,
+            Self::Wrap(wrap) => crate::chrome::wrap_face(*wrap).0,
+            Self::WrapMenu => MessageKey::EditorObjectWrapText,
+            Self::MoveWithText(true) => MessageKey::EditorObjectMoveWithText,
+            Self::MoveWithText(false) => MessageKey::EditorObjectFixPosition,
+            Self::EditAltText => MessageKey::EditorObjectEditAltText,
+            Self::Crop => MessageKey::EditorObjectCrop,
+        }
+    }
+
+    /// The item's English name in the menu.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        self.message().english()
+    }
+
+    /// The item's localized name in the context menu.
+    #[must_use]
+    pub fn localized_label(&self, cx: &gpui::App) -> gpui::SharedString {
+        t(cx, self.message())
+    }
+
+    /// The items of the menu that this item opens, in their groups; none for an item that runs
+    /// a command.
+    #[must_use]
+    pub fn submenu(&self) -> Option<Vec<Vec<Self>>> {
+        Some(match self {
+            Self::BringMenu => vec![vec![
+                Self::Order(ObjectOrder::Front),
+                Self::Order(ObjectOrder::Forward),
+            ]],
+            Self::SendMenu => vec![vec![
+                Self::Order(ObjectOrder::Back),
+                Self::Order(ObjectOrder::Backward),
+            ]],
+            Self::WrapMenu => vec![
+                vec![Self::Wrap(ObjectWrap::InLine)],
+                vec![
+                    Self::Wrap(ObjectWrap::Square),
+                    Self::Wrap(ObjectWrap::Tight),
+                    Self::Wrap(ObjectWrap::Through),
+                    Self::Wrap(ObjectWrap::TopAndBottom),
+                ],
+                vec![
+                    Self::Wrap(ObjectWrap::Behind),
+                    Self::Wrap(ObjectWrap::InFront),
+                ],
+                vec![Self::MoveWithText(true), Self::MoveWithText(false)],
+            ],
+            _ => return None,
+        })
     }
 
     /// The primary shortcut shown beside the item in the context menu, in GPUI notation.
@@ -154,18 +227,7 @@ impl PageMenuItem {
             Self::PasteWithoutFormatting => Some("secondary-shift-v"),
             Self::InsertLink | Self::EditLink => Some("secondary-k"),
             Self::ClearFormatting => Some("secondary-\\"),
-            Self::Delete
-            | Self::OpenLink(_)
-            | Self::CopyLink
-            | Self::RemoveLink
-            | Self::InsertRowAbove
-            | Self::InsertRowBelow
-            | Self::InsertColumnLeft
-            | Self::InsertColumnRight
-            | Self::DeleteRow
-            | Self::DeleteColumn
-            | Self::DeleteTable
-            | Self::TableProperties => None,
+            _ => None,
         }
     }
 }
@@ -539,7 +601,8 @@ impl EditorView {
     /// or a triple click or with Shift, and else once the press drags. Ctrl+click (Cmd+click on
     /// a Mac) on a hyperlink to an address outside the document follows it instead: the view
     /// hands its host [`HostAction::OpenUrl`], and the selection stays. A press on a table line
-    /// takes the line for a drag, and the selection stays.
+    /// takes the line for a drag, and the selection stays; a press on a picture or a shape
+    /// selects it, and a press in the selected text can drag it.
     pub(crate) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -550,7 +613,11 @@ impl EditorView {
         window.focus(&self.focus_handle, cx);
         self.commit_composition(window, cx);
         self.stop_following(cx);
+        self.hide_page_controls();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
+        if self.take_object_handle(at, cx) {
+            return;
+        }
         if event.modifiers.secondary(cx)
             && !event.modifiers.shift
             && let Some(url) = self.viewport.external_link_at(at)
@@ -558,7 +625,12 @@ impl EditorView {
             cx.emit(HostAction::OpenUrl { url });
             return;
         }
-        if self.take_table_line(at, cx) {
+        if self.take_table_line(at, cx) || self.take_object(at, window, cx) {
+            return;
+        }
+        self.drop_object_choice();
+        cx.notify();
+        if self.take_text_drag(event, at, cx) {
             return;
         }
         let down = Down {
@@ -593,7 +665,14 @@ impl EditorView {
         if self.press.is_some() {
             return;
         }
+        self.hide_page_controls();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
+        if self.choose_object(at, window, cx) {
+            self.show_object_toolbar(event.position);
+            cx.notify();
+            return;
+        }
+        self.drop_object_choice();
         let in_selection = self.viewport.selection_boxes().iter().any(|found| {
             (found.left..=found.right()).contains(&at.0)
                 && (found.top..=found.bottom()).contains(&at.1)
@@ -601,6 +680,7 @@ impl EditorView {
         if !in_selection {
             self.place_caret_at(at, window);
         }
+        self.show_mini_toolbar(Some(event.position));
         self.caret_visible = true;
         cx.notify();
     }
@@ -615,7 +695,64 @@ impl EditorView {
         }
     }
 
-    /// The items of the editor page menu now, in their groups: the clipboard's, the link's, in a
+    /// The tracked change of the text that holds the selection; none in Viewing.
+    fn tracked_change_here(&self) -> Option<TrackedChange> {
+        let selection = self.doc.session().selection_range();
+        let source = self.doc.source();
+        let holds = |change: &&TrackedChange| {
+            source.order(change.range.start, selection.start).is_le()
+                && source.order(selection.end, change.range.end).is_le()
+        };
+        self.review_items().changes.iter().find(holds).cloned()
+    }
+
+    /// The items of the editor page menu for the selected picture or shape: the clipboard's,
+    /// Change picture for a picture, the order, which a drawing in line with the text has none
+    /// of, the wraps, and the alternative text and the crop.
+    fn object_menu(own: &ObjectProperties, edits: bool) -> Vec<Vec<(PageMenuItem, bool)>> {
+        let floats = own.wrap.floats();
+        let picture = own.kind == ObjectKind::Picture;
+        let mut last = vec![(PageMenuItem::EditAltText, edits)];
+        if picture {
+            last.push((PageMenuItem::Crop, edits));
+        }
+        let mut groups = vec![vec![
+            (PageMenuItem::Cut, edits),
+            (PageMenuItem::Copy, true),
+            (PageMenuItem::Paste, edits),
+            (PageMenuItem::Delete, edits),
+        ]];
+        if picture {
+            groups.push(vec![(PageMenuItem::ChangePicture, edits)]);
+        }
+        groups.push(vec![
+            (PageMenuItem::BringMenu, edits && floats),
+            (PageMenuItem::SendMenu, edits && floats),
+            (PageMenuItem::WrapMenu, edits),
+        ]);
+        groups.push(last);
+        groups
+    }
+
+    /// Whether `item` of a menu of its own can run now, and whether it shows a check mark.
+    pub(crate) fn page_submenu_item(&self, item: &PageMenuItem) -> (bool, bool) {
+        let Some((_, object)) = self.selected_object() else {
+            return (false, false);
+        };
+        let own = object.properties;
+        match item {
+            PageMenuItem::Wrap(wrap) => (true, own.wrap == *wrap),
+            PageMenuItem::MoveWithText(with_text) => {
+                let floats = own.wrap.floats();
+                (floats, floats && own.moves_with_text == *with_text)
+            }
+            _ => (own.wrap.floats(), false),
+        }
+    }
+
+    /// The items of the editor page menu now, in their groups: for a selected picture or shape
+    /// its own ([`Self::object_menu`]), and else the clipboard's, in a tracked change its
+    /// review's, the link's and a new comment, in a
     /// table cell the table's inserts, its deletes and Table properties, and the format's, each
     /// with whether it is enabled. Over a link, the link's items are Open link, Copy link, Edit
     /// link and Remove link, as on the link chip; elsewhere Insert link. Cut and Copy need a
@@ -623,6 +760,10 @@ impl EditorView {
     #[must_use]
     pub fn page_menu(&self) -> Vec<Vec<(PageMenuItem, bool)>> {
         let session = self.doc.session();
+        let edits = session.view_state().editing_mode != EditingMode::Viewing;
+        if let Some((_, object)) = self.selected_object() {
+            return Self::object_menu(&object.properties, edits && !object.properties.deleted);
+        }
         let selected = !session.selection().is_collapsed();
         let in_table = session
             .source()
@@ -641,12 +782,22 @@ impl EditorView {
             (PageMenuItem::Cut, selected),
             (PageMenuItem::Copy, selected),
             (PageMenuItem::Paste, true),
+            (PageMenuItem::MergeFormatting, true),
             (PageMenuItem::PasteWithoutFormatting, true),
         ];
         if selected {
             clipboard_group.push((PageMenuItem::Delete, true));
         }
-        let mut groups = vec![clipboard_group, link];
+        let mut groups = vec![clipboard_group];
+        if let Some(change) = self.tracked_change_here() {
+            groups.push(vec![
+                (PageMenuItem::AcceptChange(change.kind), edits),
+                (PageMenuItem::RejectChange(change.kind), edits),
+            ]);
+        }
+        let mut link = link;
+        link.push((PageMenuItem::NewComment, edits));
+        groups.push(link);
         if in_table {
             groups.push(vec![
                 (PageMenuItem::InsertRowAbove, true),
@@ -679,7 +830,40 @@ impl EditorView {
             PageMenuItem::PasteWithoutFormatting => {
                 return self.paste(PasteKind::TextOnly, window, cx);
             }
+            PageMenuItem::MergeFormatting => return self.paste(PasteKind::Merged, window, cx),
             PageMenuItem::Delete => EditorCommand::DeleteSelection,
+            PageMenuItem::NewComment => EditorCommand::OpenCommentDraft,
+            PageMenuItem::AcceptChange(_) | PageMenuItem::RejectChange(_) => {
+                let Some(change) = self.tracked_change_here() else {
+                    return;
+                };
+                let scope = change.kind.scope();
+                if matches!(item, PageMenuItem::AcceptChange(_)) {
+                    EditorCommand::AcceptChange(change.shown, scope)
+                } else {
+                    EditorCommand::RejectChange(change.shown, scope)
+                }
+            }
+            PageMenuItem::ChangePicture => {
+                // The host around the view picks the file.
+                let action = ObjectAction::ChangePicture;
+                let command = Command::Editor(EditorCommand::ChangeSelectedObject(action));
+                window.dispatch_action(Box::new(RunCommand(command)), cx);
+                return;
+            }
+            PageMenuItem::Order(order) => {
+                EditorCommand::ChangeSelectedObject(ObjectAction::Order(order))
+            }
+            PageMenuItem::Wrap(wrap) => {
+                EditorCommand::ChangeSelectedObject(ObjectAction::Wrap(wrap))
+            }
+            PageMenuItem::MoveWithText(with_text) => {
+                EditorCommand::ChangeSelectedObject(ObjectAction::MoveWithText(with_text))
+            }
+            PageMenuItem::Crop => EditorCommand::ChangeSelectedObject(ObjectAction::Crop),
+            PageMenuItem::EditAltText => EditorCommand::OpenAltText,
+            // These open menus of their own.
+            PageMenuItem::BringMenu | PageMenuItem::SendMenu | PageMenuItem::WrapMenu => return,
             PageMenuItem::InsertLink | PageMenuItem::EditLink => EditorCommand::OpenLinkPopover,
             PageMenuItem::OpenLink(url) => {
                 cx.emit(HostAction::OpenUrl { url });
@@ -716,6 +900,13 @@ impl EditorView {
             self.drag_table_line(event.position, cx);
             return;
         }
+        if self.drags_object() {
+            self.drag_object(event.position, event.modifiers, cx);
+            return;
+        }
+        if self.drag_text(event.position, event.modifiers, cx) {
+            return;
+        }
         let Some((press, _)) = self.press else {
             let at = viewport_point(self.canvas_bounds().origin, event.position);
             self.hover_remote_carets(at, cx);
@@ -746,6 +937,11 @@ impl EditorView {
             self.release_table_line(drag, window, cx);
             return;
         }
+        if event.button == MouseButton::Left
+            && (self.release_object(window, cx) || self.release_text(event.position, window, cx))
+        {
+            return;
+        }
         if event.button != MouseButton::Left || self.press.take().is_none() {
             return;
         }
@@ -759,6 +955,8 @@ impl EditorView {
             && self.run_command(EditorCommand::PasteFormatting, cx).is_ok()
         {
             window.notify_text_input_changed(&self.focus_handle);
+        } else if self.viewport.hit_kind(at) == HitKind::Page || self.viewport.selecting() {
+            self.show_mini_toolbar(None);
         }
         cx.notify();
     }
@@ -840,6 +1038,7 @@ impl EditorView {
         }
         self.begin_input();
         self.stop_following(cx);
+        self.hide_page_controls();
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if event.modifiers.control {
@@ -920,7 +1119,7 @@ impl EditorView {
     /// Ends what Escape ends: a table line drag, which leaves its line where it was, or else the
     /// paint format. Whether it ended one.
     fn cancel_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.cancel_table_drag(cx) || self.stop_following(cx) {
+        if self.cancel_table_drag(cx) || self.stop_following(cx) || self.cancel_text_or_object(cx) {
             return true;
         }
         if !self.doc.session().view_state().paint_format_active {
@@ -928,6 +1127,12 @@ impl EditorView {
         }
         let _ = self.dispatch(EditorCommand::CancelPaintFormat, cx);
         true
+    }
+
+    /// Ends what Escape ends on the pages: the controls beside the text and the drag of the text,
+    /// and else the selected object's drag, its crop mode or its choice.
+    fn cancel_text_or_object(&mut self, cx: &mut Context<Self>) -> bool {
+        self.cancel_page_controls(cx) || self.cancel_object(cx)
     }
 
     /// Runs an editing key: a caret key moves the viewer core's caret and gives the session the
@@ -953,6 +1158,15 @@ impl EditorView {
         {
             return;
         }
+        if self.hide_page_controls() {
+            cx.notify();
+        }
+        if event.keystroke.key == "enter" && self.crops() {
+            cx.stop_propagation();
+            self.begin_input();
+            self.keep_crop(cx);
+            return;
+        }
         let Some(action) = editing_key(&event.keystroke, KeyHost::current(cx).is_mac()) else {
             return;
         };
@@ -960,6 +1174,7 @@ impl EditorView {
             KeyAction::Move { motion, extend } => {
                 cx.stop_propagation();
                 self.begin_input();
+                self.drop_object_choice();
                 if self.move_caret_to_editable(motion, extend) {
                     window.notify_text_selection_changed(&self.focus_handle);
                 }
@@ -1175,6 +1390,9 @@ impl EntityInputHandler for EditorView {
     ) {
         self.ime_events_seen += 1;
         self.begin_input();
+        if self.object_takes_text() {
+            return;
+        }
         let command = if self.composing() {
             EditorCommand::ImeCommit(new_text.to_owned())
         } else if let Some(range) = range_utf16 {

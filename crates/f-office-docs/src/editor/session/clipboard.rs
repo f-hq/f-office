@@ -1,8 +1,9 @@
 //! The commands of the clipboard: copy, cut, copy a link's address, and paste with or without
 //! the copied formatting.
 
-use f_office::transaction::{Edit, Fragment};
+use f_office::transaction::{Affinity, Edit, EditPosition, EditRange, Fragment, PasteFormat};
 
+use super::objects::Pasted;
 use super::{EditorSession, inserted, is_empty};
 use crate::editor::commands::{CommandOutcome, EditorCommand};
 use crate::editor::{EditRefusal, SourceHost};
@@ -16,6 +17,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::Cut
             | EditorCommand::Paste(_)
             | EditorCommand::PasteTextOnly(_)
+            | EditorCommand::PasteMerged(_)
     )
 }
 
@@ -36,8 +38,9 @@ impl<H: SourceHost> EditorSession<H> {
                         mutated: false,
                     }))
             }
-            EditorCommand::Paste(fragment) => self.paste(fragment, false),
-            EditorCommand::PasteTextOnly(fragment) => self.paste(fragment, true),
+            EditorCommand::Paste(fragment) => self.paste(fragment, PasteFormat::KeepSource),
+            EditorCommand::PasteTextOnly(fragment) => self.paste(fragment, PasteFormat::TextOnly),
+            EditorCommand::PasteMerged(fragment) => self.paste(fragment, PasteFormat::Merge),
             _ => Ok(CommandOutcome::NoOp),
         }
     }
@@ -62,21 +65,38 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     /// Puts `fragment` in place of the selection: its paragraphs and runs with their
-    /// formatting, or for `text_only` its plain text with the formatting of the place. Plain
-    /// text takes the formatting that the caret holds for typed text on top of it.
-    fn paste(
+    /// formatting, or in the look of the place as `format` says. Plain text takes the
+    /// formatting that the caret holds for typed text on top of it. A paste with formatting
+    /// offers its other formats ([`Self::paste_offer`]).
+    pub(super) fn paste(
         &mut self,
         fragment: Fragment,
-        text_only: bool,
+        format: PasteFormat,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let range = self.selection_range();
-        let plain = text_only || (fragment.ooxml.is_empty() && fragment.html.is_empty());
+        let mut range = self.selection_range();
+        if is_empty(range) {
+            // Each edit at the caret goes after the text of the one before it.
+            let at = range.start;
+            range = EditRange::caret(EditPosition::new(at.paragraph, at.offset, Affinity::After));
+        }
+        let unformatted = fragment.ooxml.is_empty() && fragment.html.is_empty();
+        let plain = format == PasteFormat::TextOnly || unformatted;
         let formats = plain && !self.pending.is_empty() && !fragment.plain_text.is_empty();
-        let mut edits = vec![Edit::Paste {
+        let (before, after) = self.pasted_spaces(range, &fragment);
+        let space = |wanted: bool| {
+            wanted.then(|| Edit::ReplaceText {
+                range,
+                text: " ".to_owned(),
+            })
+        };
+        let mut edits = Vec::with_capacity(4);
+        edits.extend(space(before));
+        edits.push(Edit::Paste {
             range,
-            fragment,
-            text_only,
-        }];
+            fragment: fragment.clone(),
+            format,
+        });
+        edits.extend(space(after));
         if formats {
             edits.push(Edit::SetRunProperties {
                 range: inserted(range),
@@ -85,6 +105,10 @@ impl<H: SourceHost> EditorSession<H> {
         }
         let outcome = self.commit_to_caret(&edits);
         self.pending.clear();
+        if outcome.is_ok() && !unformatted {
+            let place = (self.source().version(), self.document.selection.focus);
+            self.pasted = Some(Pasted::new(fragment, format, place));
+        }
         outcome
     }
 }
