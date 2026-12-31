@@ -2044,6 +2044,20 @@ impl Layout<'_> {
         (!phantom).then_some(glyph)
     }
 
+    /// How far the script shift of its run (`w:vertAlign`) raises the inline `picture`, in addition
+    /// to `w:position` and without changing the line's height: an inline VML picture (`<w:pict>`
+    /// and `<w:object>`) follows it, and a DrawingML `<wp:inline>` picture ignores it.
+    fn picture_script_rise(
+        &self,
+        picture: &crate::picture::Picture,
+        run_face: Option<FaceIndex>,
+    ) -> Length {
+        run_face
+            .filter(|_| picture.from_vml)
+            .and_then(|face| self.shaper.faces().get(face))
+            .map_or(Length::ZERO, |face| face.rise)
+    }
+
     /// Paints the picture of an inline object that starts at `x`, with the bottom of the
     /// object's box on the exact baseline, or raised or lowered with its run.
     fn picture(&mut self, piece: &Piece, x: Length, origin: &Origin) {
@@ -2062,17 +2076,7 @@ impl Layout<'_> {
         let Some(picture) = self.output.pictures.get(index).cloned() else {
             return;
         };
-        // Inline VML pictures (`<w:pict>` and `<w:object>`) follow their run's script shift
-        // (`w:vertAlign` subscript/superscript) in addition to `w:position`, without changing line
-        // height. DrawingML `<wp:inline>` pictures ignore `w:vertAlign`.
-        let script_rise = if picture.from_vml {
-            run_face
-                .and_then(|face| self.shaper.faces().get(face))
-                .map_or(Length::ZERO, |face| face.rise)
-        } else {
-            Length::ZERO
-        };
-        let shift = raised + script_rise;
+        let shift = raised + self.picture_script_rise(&picture, run_face);
         let align_shift = self.centered_middle.map_or(Length::ZERO, |middle| {
             self.object_centered_shift(middle, height)
         });
@@ -2764,8 +2768,10 @@ impl Layout<'_> {
             };
             (exact_x + drawing.left, top, size)
         };
-        self.output
-            .note_drawing(&drawing.shape.source, ((left, top), size.sides()));
+        self.output.note_drawing(
+            &drawing.shape.source,
+            ((left, top), (size.width, size.height)),
+        );
         let items = self.draw_sized((&drawing.shape, size), left, top);
         let shown = self.show_figure(drawing.shape.figure());
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {

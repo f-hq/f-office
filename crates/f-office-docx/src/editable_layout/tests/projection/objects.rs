@@ -24,6 +24,22 @@ fn origin(engine: &EditableLayoutEngine, index: usize) -> (Length, Length) {
     (line.column.0, line.top - line.space_before)
 }
 
+/// Checks that two placed drawings have their corners within a tenth of a point.
+fn assert_near(after: &PlacedObject, before: &PlacedObject) {
+    let near = |a: Length, b: Length| (a - b).units().abs() < points(1).units() / 10;
+    assert!(
+        near(after.bounds.left, before.bounds.left) && near(after.bounds.top, before.bounds.top),
+        "{before:?} {after:?}"
+    );
+}
+
+/// Makes one edit as a step of its own.
+fn edit(engine: &mut EditableLayoutEngine, edit: Edit, fonts: (&FontDb, &ArtPictures)) {
+    engine
+        .edit(&[edit], (None, HistoryMode::New), fonts)
+        .unwrap();
+}
+
 fn points(points: i64) -> Length {
     Length::from_points(points).unwrap()
 }
@@ -53,16 +69,10 @@ fn a_drawing_keeps_its_place_out_of_the_line_and_moves_with_its_paragraph() {
             top: before.bounds.top - top,
         }),
     };
-    engine
-        .edit(&[float], (None, HistoryMode::New), fonts)
-        .unwrap();
+    edit(&mut engine, float, fonts);
     let after = placed(&engine);
     assert_eq!(after.node, before.node);
-    let near = |a: Length, b: Length| (a - b).units().abs() < points(1).units() / 10;
-    assert!(
-        near(after.bounds.left, before.bounds.left) && near(after.bounds.top, before.bounds.top),
-        "{before:?} {after:?}"
-    );
+    assert_near(&after, &before);
     check_fresh_written(&mut engine, fonts, &original);
 
     let down = Edit::MoveObject {
@@ -73,9 +83,7 @@ fn a_drawing_keeps_its_place_out_of_the_line_and_moves_with_its_paragraph() {
             top: points(200),
         },
     };
-    engine
-        .edit(&[down], (None, HistoryMode::New), fonts)
-        .unwrap();
+    edit(&mut engine, down, fonts);
     let fixed = placed(&engine);
     assert_eq!(
         (fixed.bounds.left, fixed.bounds.top),
@@ -83,31 +91,36 @@ fn a_drawing_keeps_its_place_out_of_the_line_and_moves_with_its_paragraph() {
     );
     check_fresh_written(&mut engine, fonts, &original);
 
-    // An edit of the text above it moves neither the fixed drawing nor its record.
-    let (key, _) = paragraph_of(&mut engine, 0);
+    check_other_edits_keep(&mut engine, &fixed, fonts);
+}
+
+/// Checks that an edit of the text above the drawing `fixed`, which stands fixed on the page,
+/// moves neither it nor its record, and that a new size is one step.
+fn check_other_edits_keep(
+    engine: &mut EditableLayoutEngine,
+    fixed: &PlacedObject,
+    fonts: (&FontDb, &ArtPictures),
+) {
+    let (key, _) = paragraph_of(engine, 0);
     let typed = Edit::ReplaceText {
         range: EditRange::caret(at(key, 1)),
         text: " more words".to_owned(),
     };
-    engine
-        .edit(&[typed], (None, HistoryMode::New), fonts)
-        .unwrap();
-    assert_eq!(placed(&engine), fixed);
+    edit(engine, typed, fonts);
+    assert_eq!(&placed(engine), fixed);
     let size = Edit::ResizeObject {
-        object: before.node,
+        object: fixed.node,
         width: points(30),
         height: points(40),
     };
-    engine
-        .edit(&[size], (None, HistoryMode::New), fonts)
-        .unwrap();
-    let sized = placed(&engine);
+    edit(engine, size, fonts);
+    let sized = placed(engine);
     assert_eq!(
         (sized.bounds.width(), sized.bounds.height()),
         (points(30), points(40))
     );
     engine.undo(fonts).unwrap().unwrap();
-    assert_eq!(placed(&engine), fixed);
+    assert_eq!(&placed(engine), fixed);
 }
 
 #[test]

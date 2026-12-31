@@ -684,13 +684,10 @@ impl<'d> Work<'d> {
             | Edit::SetRowGrid { .. }
             | Edit::InsertObject { .. } => self.elements(edit),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
-            Edit::AcceptRevisions { range, scope } => {
+            Edit::AcceptRevisions { range, scope } | Edit::RejectRevisions { range, scope } => {
+                let accept = matches!(edit, Edit::AcceptRevisions { .. });
                 let range = self.positions.map_range(*range);
-                self.review_range(range, *scope, true).map(Some)
-            }
-            Edit::RejectRevisions { range, scope } => {
-                let range = self.positions.map_range(*range);
-                self.review_range(range, *scope, false).map(Some)
+                self.review_range(range, *scope, accept).map(Some)
             }
             Edit::ReviewAll { author, accept } => {
                 self.review_all(author.as_deref(), *accept).map(|()| None)

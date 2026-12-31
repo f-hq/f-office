@@ -89,6 +89,15 @@ fn red_word() -> Fragment {
     }
 }
 
+/// Checks that the pasted red word takes `format` in place, and its color only from its source.
+fn check_format(session: &mut EditorSession, format: PasteFormat) {
+    run(session, EditorCommand::SetPasteFormat(format));
+    assert_eq!(text(session), "ab red\nend", "{format:?}");
+    assert_eq!(session.paste_offer().unwrap().1, format);
+    let kept = main_xml(session).contains("C00000");
+    assert_eq!(kept, format == PasteFormat::KeepSource, "{format:?}");
+}
+
 #[test]
 fn the_format_of_a_paste_changes_in_place_and_one_undo_takes_the_paste_back() {
     let mut session = words("ab ");
@@ -104,11 +113,7 @@ fn the_format_of_a_paste_changes_in_place_and_one_undo_takes_the_paste_back() {
         PasteFormat::Merge,
         PasteFormat::KeepSource,
     ] {
-        run(&mut session, EditorCommand::SetPasteFormat(format));
-        assert_eq!(text(&session), "ab red\nend", "{format:?}");
-        assert_eq!(session.paste_offer().unwrap().1, format);
-        let kept = main_xml(&session).contains("C00000");
-        assert_eq!(kept, format == PasteFormat::KeepSource, "{format:?}");
+        check_format(&mut session, format);
     }
     run(&mut session, EditorCommand::Undo);
     assert_eq!(text(&session), "ab \nend");

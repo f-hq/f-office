@@ -3,7 +3,7 @@
 use f_office_paint::{Item, Rect, Rgb};
 use f_office_units::Length;
 
-use super::Origin;
+use super::{AnchoredDrawings, Origin};
 use crate::body::LineNumberRestart;
 use crate::grid;
 use crate::layout::Layout;
@@ -139,16 +139,16 @@ impl Layout<'_> {
     /// the device grid. With different odd and even headers, the bar of an odd page sits as far
     /// right of the right margin, rounded down. `mark` is the face of the paragraph mark on the
     /// paragraph's last line, which marks that line when the mark has a tracked change, and
-    /// `drawing` says that the line anchors a floating drawing with one.
+    /// `anchored` says whether the line anchors a floating drawing with one.
     pub(super) fn change_bar(
         &mut self,
         line: &Line,
-        (mark, drawing): (Option<FaceIndex>, bool),
+        (mark, anchored): (Option<FaceIndex>, AnchoredDrawings),
         (top, height): (Length, Length),
     ) -> Option<usize> {
         let faces = self.shaper.faces();
         let face = |i: FaceIndex| faces.get(i).is_some_and(|f| f.lines.change_bar);
-        let changed = drawing
+        let changed = anchored == AnchoredDrawings::Changed
             || mark.is_some_and(face)
             || line.placed.iter().any(|placed| match &placed.piece {
                 Piece::Glyph(glyph) => face(glyph.face),

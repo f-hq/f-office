@@ -6,6 +6,7 @@ use f_office_xml::NodeKey;
 use super::order::{PARAGRAPH, RUN, rank_of};
 use super::{MARK_ONLY, Work, piece_of};
 use crate::ns::W;
+use crate::on_off;
 use crate::text_source::{Affinity, SourcePosition};
 use crate::transaction::markup::w_child;
 use crate::transaction::{EditPosition, EditRange, Refusal, RevisionMark};
@@ -189,12 +190,8 @@ impl Work<'_> {
     /// turns it off.
     fn emphasis(&self, run: NodeKey, local: &str) -> Option<NodeKey> {
         let own = w_child(&self.part, run, "rPr")?;
-        w_child(&self.part, own, local).filter(|own| {
-            !matches!(
-                self.part.attribute(*own, Some(W), "val"),
-                Some("0" | "false" | "off" | "none")
-            )
-        })
+        w_child(&self.part, own, local)
+            .filter(|own| on_off::on_unless_off_or_none(self.part.attribute(*own, Some(W), "val")))
     }
 
     /// The properties of the run before the place `at`, or of the run after it at the start of

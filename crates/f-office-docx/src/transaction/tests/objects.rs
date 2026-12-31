@@ -345,7 +345,8 @@ fn reordered(index: usize, order: ObjectOrder) -> Vec<u32> {
         (1..)
             .zip(orders)
             .map(|(id, order)| format!("<w:r>{}</w:r>", anchor(id, order, "<wp:wrapNone/>")))
-            .collect()
+            .collect::<Vec<_>>()
+            .concat()
     };
     let original = package(&format!("<w:p>{}</w:p>", drawings_of([7, 7, 9])));
     let applied = apply_checked(&original, |source| {
@@ -497,7 +498,7 @@ fn an_edit_of_another_element_or_of_a_locked_drawing_is_refused() {
 #[test]
 fn a_drawing_in_line_has_a_range_in_the_text_and_a_floating_one_has_none() {
     let body = format!(
-        r#"<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p><w:p><w:r>{}</w:r></w:p>"#,
+        "<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p><w:p><w:r>{}</w:r></w:p>",
         inline(1),
         anchor(2, 5, "<wp:wrapNone/>")
     );
@@ -512,7 +513,7 @@ fn a_drawing_in_line_has_a_range_in_the_text_and_a_floating_one_has_none() {
 #[test]
 fn a_copied_drawing_is_one_paragraph_with_its_picture_file() {
     let body = format!(
-        r#"<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p>"#,
+        "<w:p><w:r><w:t>ab</w:t></w:r><w:r>{}</w:r></w:p>",
         inline(1)
     );
     let source = open(&package(&body));

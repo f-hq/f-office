@@ -23,6 +23,7 @@ use crate::props::Align;
 use crate::quirks::Quirks;
 
 use super::decisions::SolidPaint;
+use super::line::AnchoredDrawings;
 use super::output::BodyArea;
 use super::pages::PerPage;
 use super::table::{DOWN, TurnedImages, UP, turn_item};
@@ -3029,9 +3030,13 @@ fn floatings(paragraph: &Paragraph) -> impl Iterator<Item = &Floating> {
     })
 }
 
-/// Whether the line with the index `index` of `lines` anchors a floating drawing of `paragraph`
-/// in a run with a tracked change. A drawing whose anchor marks no line stands with the first.
-pub(super) fn anchors_change(paragraph: &Paragraph, lines: &[Line], index: usize) -> bool {
+/// What tracked changes say of the floating drawings of `paragraph` that the line with the index
+/// `index` of `lines` anchors. A drawing whose anchor marks no line stands with the first.
+pub(super) fn anchored_drawings(
+    paragraph: &Paragraph,
+    lines: &[Line],
+    index: usize,
+) -> AnchoredDrawings {
     let runs = paragraph.runs.iter().flat_map(|run| {
         let drawings = run
             .content
@@ -3039,14 +3044,20 @@ pub(super) fn anchors_change(paragraph: &Paragraph, lines: &[Line], index: usize
             .filter(|content| matches!(content, Content::Floating(_)));
         drawings.map(|_| run.props.changed == Some(true))
     });
-    runs.enumerate()
+    let changed = runs
+        .enumerate()
         .filter(|&(_, changed)| changed)
         .any(|(drawing, _)| {
             let marked = lines
                 .iter()
                 .position(|line| anchor_marks(line).any(|mark| mark == drawing));
             marked.unwrap_or(0) == index
-        })
+        });
+    if changed {
+        AnchoredDrawings::Changed
+    } else {
+        AnchoredDrawings::Unchanged
+    }
 }
 
 /// The floating drawings of a paragraph that wait for the lines that hold their anchor marks.
@@ -3856,9 +3867,9 @@ fn place(
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Size {
     /// The width.
-    width: Length,
+    pub(super) width: Length,
     /// The height.
-    height: Length,
+    pub(super) height: Length,
 }
 
 impl Size {
@@ -3873,11 +3884,6 @@ impl Size {
             width: drawing.width,
             height: drawing.height,
         }
-    }
-
-    /// The width and the height.
-    pub(super) const fn sides(self) -> (Length, Length) {
-        (self.width, self.height)
     }
 
     /// This size with the height `height`.

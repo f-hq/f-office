@@ -169,12 +169,53 @@ fn check_fresh_package(
     {
         paragraph.id = fresh.id;
     }
-    // Two readings of one picture differ in the number of their readers alone, which the debug form
-    // leaves out.
+    // Two readings of one picture differ in the number of their image store, so blocks with a
+    // picture are compared by their debug forms without that number.
     let fresh = &opened.parsed.body.blocks;
+    if blocks != *fresh {
+        assert_same_text(&without_places(&blocks), &without_places(fresh));
+    }
+}
+
+/// The debug form of `blocks` without the number of each image's store and without the source
+/// spans, which the equality of blocks leaves out too.
+fn without_places(blocks: &[Block]) -> String {
+    let text = format!("{blocks:?}");
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = ["SourceSpan {", "ImageId { store: "]
+        .iter()
+        .filter_map(|start| rest.find(start).map(|at| at + start.len()))
+        .min()
+    {
+        let (before, after) = rest.split_at(at);
+        kept.push_str(before);
+        let mut depth = 0_i32;
+        let end = after.find(|c| {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            depth < 0 || (before.ends_with("store: ") && c == ',')
+        });
+        rest = &after[end.unwrap()..];
+    }
+    kept + rest
+}
+
+/// Checks that the debug forms of the blocks after an edit and of a reading from scratch are the
+/// same, and shows the first place where they differ.
+fn assert_same_text(edited: &str, fresh: &str) {
+    let start = (edited.bytes().zip(fresh.bytes()))
+        .position(|(edited, fresh)| edited != fresh)
+        .unwrap_or_else(|| edited.len().min(fresh.len()));
+    let near = |text: &str| -> String {
+        let from = text.char_indices().map(|(at, _)| at);
+        let from = from.take_while(|at| *at + 200 <= start).last().unwrap_or(0);
+        text[from..].chars().take(400).collect()
+    };
     assert!(
-        blocks == *fresh || format!("{blocks:?}") == format!("{fresh:?}"),
-        "the blocks differ from a reading from scratch"
+        edited == fresh,
+        "the blocks differ from a reading from scratch:\n{}\n{}",
+        near(edited),
+        near(fresh)
     );
 }
 

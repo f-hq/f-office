@@ -177,16 +177,6 @@ const fn stroke(segs: &'static [Seg]) -> Shape {
     }
 }
 
-/// A figure stroked 1.25 units wide, for the lines of text in the small pictures of the wraps.
-const fn fine(segs: &'static [Seg]) -> Shape {
-    Shape {
-        fill: false,
-        width: 1.25,
-        round: false,
-        segs,
-    }
-}
-
 /// A figure stroked 2 units wide with round ends and corners, as the icons of f-office.org's
 /// header draw it.
 const fn round(segs: &'static [Seg]) -> Shape {
@@ -198,7 +188,8 @@ const fn round(segs: &'static [Seg]) -> Shape {
     }
 }
 
-/// A figure stroked 1.25 units wide, for small marks such as the digits of a list.
+/// A figure stroked 1.25 units wide, for small marks such as the digits of a list, and for
+/// the lines of text in the small pictures of the wraps.
 const fn thin(segs: &'static [Seg]) -> Shape {
     Shape {
         fill: false,
@@ -796,8 +787,66 @@ const UNLINK: &[Shape] = &[stroke(&[
     L(12.0, 21.0),
 ])];
 
+/// The arch that stands for an object in the small pictures of the wraps.
+const ARCH: Shape = fill(&[
+    M(6.0, 16.0),
+    A(6.0, false, true, 18.0, 16.0),
+    L(15.0, 16.0),
+    A(3.0, false, false, 9.0, 16.0),
+    Z,
+]);
+
+/// Five lines of text across the whole small picture of a wrap.
+const FULL_LINES: Shape = thin(&[
+    M(2.0, 4.0),
+    L(22.0, 4.0),
+    M(2.0, 8.0),
+    L(22.0, 8.0),
+    M(2.0, 12.0),
+    L(22.0, 12.0),
+    M(2.0, 16.0),
+    L(22.0, 16.0),
+    M(2.0, 20.0),
+    L(22.0, 20.0),
+]);
+
+/// Five lines of text that stop at the outline of the arch.
+const TIGHT_LINES: Shape = thin(&[
+    M(2.0, 4.0),
+    L(22.0, 4.0),
+    M(2.0, 8.0),
+    L(7.0, 8.0),
+    M(17.0, 8.0),
+    L(22.0, 8.0),
+    M(2.0, 12.0),
+    L(4.5, 12.0),
+    M(19.5, 12.0),
+    L(22.0, 12.0),
+    M(2.0, 16.0),
+    L(4.0, 16.0),
+    M(20.0, 16.0),
+    L(22.0, 16.0),
+    M(2.0, 20.0),
+    L(22.0, 20.0),
+]);
+
+/// The board and the clip of a clipboard.
+const BOARD: Shape = round(&[
+    M(8.0, 5.0),
+    L(5.0, 5.0),
+    L(5.0, 21.0),
+    L(19.0, 21.0),
+    L(19.0, 5.0),
+    L(16.0, 5.0),
+    M(9.0, 3.5),
+    L(15.0, 3.5),
+    L(15.0, 6.5),
+    L(9.0, 6.5),
+    Z,
+]);
+
 const WRAP_IN_LINE: &[Shape] = &[
-    fine(&[
+    thin(&[
         M(2.0, 4.0),
         L(22.0, 4.0),
         M(16.0, 16.0),
@@ -815,7 +864,7 @@ const WRAP_IN_LINE: &[Shape] = &[
 ];
 
 const WRAP_SQUARE: &[Shape] = &[
-    fine(&[
+    thin(&[
         M(2.0, 4.0),
         L(22.0, 4.0),
         M(2.0, 8.0),
@@ -833,76 +882,21 @@ const WRAP_SQUARE: &[Shape] = &[
         M(2.0, 20.0),
         L(22.0, 20.0),
     ]),
-    fill(&[
-        M(6.0, 16.0),
-        A(6.0, false, true, 18.0, 16.0),
-        L(15.0, 16.0),
-        A(3.0, false, false, 9.0, 16.0),
-        Z,
-    ]),
+    ARCH,
 ];
 
-const WRAP_TIGHT: &[Shape] = &[
-    fine(&[
-        M(2.0, 4.0),
-        L(22.0, 4.0),
-        M(2.0, 8.0),
-        L(7.0, 8.0),
-        M(17.0, 8.0),
-        L(22.0, 8.0),
-        M(2.0, 12.0),
-        L(4.5, 12.0),
-        M(19.5, 12.0),
-        L(22.0, 12.0),
-        M(2.0, 16.0),
-        L(4.0, 16.0),
-        M(20.0, 16.0),
-        L(22.0, 16.0),
-        M(2.0, 20.0),
-        L(22.0, 20.0),
-    ]),
-    fill(&[
-        M(6.0, 16.0),
-        A(6.0, false, true, 18.0, 16.0),
-        L(15.0, 16.0),
-        A(3.0, false, false, 9.0, 16.0),
-        Z,
-    ]),
-];
+const WRAP_TIGHT: &[Shape] = &[TIGHT_LINES, ARCH];
 
-const WRAP_THROUGH: &[Shape] = &[
-    fine(&[
-        M(2.0, 4.0),
-        L(22.0, 4.0),
-        M(2.0, 8.0),
-        L(7.0, 8.0),
-        M(17.0, 8.0),
-        L(22.0, 8.0),
-        M(2.0, 12.0),
-        L(4.5, 12.0),
-        M(19.5, 12.0),
-        L(22.0, 12.0),
-        M(2.0, 16.0),
-        L(4.0, 16.0),
-        M(20.0, 16.0),
-        L(22.0, 16.0),
-        M(10.5, 16.0),
-        L(13.5, 16.0),
-        M(2.0, 20.0),
-        L(22.0, 20.0),
-    ]),
-    fill(&[
-        M(6.0, 16.0),
-        A(6.0, false, true, 18.0, 16.0),
-        L(15.0, 16.0),
-        A(3.0, false, false, 9.0, 16.0),
-        Z,
-    ]),
-];
+const WRAP_THROUGH: &[Shape] = &[TIGHT_LINES, thin(&[M(10.5, 16.0), L(13.5, 16.0)]), ARCH];
 
 const WRAP_TOP_AND_BOTTOM: &[Shape] = &[
-    fine(&[M(2.0, 4.0), L(22.0, 4.0), M(2.0, 20.0), L(22.0, 20.0)]),
-    fill(&[
+    thin(&[M(2.0, 4.0), L(22.0, 4.0), M(2.0, 20.0), L(22.0, 20.0)]),
+    ARCH,
+];
+
+const WRAP_BEHIND: &[Shape] = &[
+    FULL_LINES,
+    thin(&[
         M(6.0, 16.0),
         A(6.0, false, true, 18.0, 16.0),
         L(15.0, 16.0),
@@ -911,45 +905,7 @@ const WRAP_TOP_AND_BOTTOM: &[Shape] = &[
     ]),
 ];
 
-const WRAP_BEHIND: &[Shape] = &[fine(&[
-    M(2.0, 4.0),
-    L(22.0, 4.0),
-    M(2.0, 8.0),
-    L(22.0, 8.0),
-    M(2.0, 12.0),
-    L(22.0, 12.0),
-    M(2.0, 16.0),
-    L(22.0, 16.0),
-    M(2.0, 20.0),
-    L(22.0, 20.0),
-    M(6.0, 16.0),
-    A(6.0, false, true, 18.0, 16.0),
-    L(15.0, 16.0),
-    A(3.0, false, false, 9.0, 16.0),
-    Z,
-])];
-
-const WRAP_IN_FRONT: &[Shape] = &[
-    fine(&[
-        M(2.0, 4.0),
-        L(22.0, 4.0),
-        M(2.0, 8.0),
-        L(22.0, 8.0),
-        M(2.0, 12.0),
-        L(22.0, 12.0),
-        M(2.0, 16.0),
-        L(22.0, 16.0),
-        M(2.0, 20.0),
-        L(22.0, 20.0),
-    ]),
-    fill(&[
-        M(6.0, 16.0),
-        A(6.0, false, true, 18.0, 16.0),
-        L(15.0, 16.0),
-        A(3.0, false, false, 9.0, 16.0),
-        Z,
-    ]),
-];
+const WRAP_IN_FRONT: &[Shape] = &[FULL_LINES, ARCH];
 
 const CROP: &[Shape] = &[stroke(&[
     M(7.0, 2.0),
@@ -961,20 +917,8 @@ const CROP: &[Shape] = &[stroke(&[
 ])];
 
 const CLIPBOARD: &[Shape] = &[
-    round(&[
-        M(8.0, 5.0),
-        L(5.0, 5.0),
-        L(5.0, 21.0),
-        L(19.0, 21.0),
-        L(19.0, 5.0),
-        L(16.0, 5.0),
-        M(9.0, 3.5),
-        L(15.0, 3.5),
-        L(15.0, 6.5),
-        L(9.0, 6.5),
-        Z,
-    ]),
-    fine(&[
+    BOARD,
+    thin(&[
         M(8.0, 11.0),
         L(16.0, 11.0),
         M(8.0, 14.0),
@@ -985,37 +929,13 @@ const CLIPBOARD: &[Shape] = &[
 ];
 
 const PASTE_SOURCE: &[Shape] = &[
-    round(&[
-        M(8.0, 5.0),
-        L(5.0, 5.0),
-        L(5.0, 21.0),
-        L(19.0, 21.0),
-        L(19.0, 5.0),
-        L(16.0, 5.0),
-        M(9.0, 3.5),
-        L(15.0, 3.5),
-        L(15.0, 6.5),
-        L(9.0, 6.5),
-        Z,
-    ]),
+    BOARD,
     round(&[M(9.0, 17.5), L(15.0, 11.0)]),
     fill(&[M(8.0, 18.5), L(9.0, 15.5), L(11.0, 17.5), Z]),
 ];
 
 const PASTE_MERGE: &[Shape] = &[
-    round(&[
-        M(8.0, 5.0),
-        L(5.0, 5.0),
-        L(5.0, 21.0),
-        L(19.0, 21.0),
-        L(19.0, 5.0),
-        L(16.0, 5.0),
-        M(9.0, 3.5),
-        L(15.0, 3.5),
-        L(15.0, 6.5),
-        L(9.0, 6.5),
-        Z,
-    ]),
+    BOARD,
     round(&[
         M(8.0, 14.0),
         L(15.5, 14.0),
@@ -1026,19 +946,7 @@ const PASTE_MERGE: &[Shape] = &[
 ];
 
 const PASTE_TEXT: &[Shape] = &[
-    round(&[
-        M(8.0, 5.0),
-        L(5.0, 5.0),
-        L(5.0, 21.0),
-        L(19.0, 21.0),
-        L(19.0, 5.0),
-        L(16.0, 5.0),
-        M(9.0, 3.5),
-        L(15.0, 3.5),
-        L(15.0, 6.5),
-        L(9.0, 6.5),
-        Z,
-    ]),
+    BOARD,
     round(&[
         M(8.5, 18.0),
         L(12.0, 10.0),

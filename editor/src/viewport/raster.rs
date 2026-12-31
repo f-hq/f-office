@@ -587,7 +587,7 @@ pub(crate) fn image_of_page(
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut bytes = pixmap.in_order(PixelOrder::Bgra).into_data();
     let places = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
-    for (pixel, (x, y)) in bytes.chunks_exact_mut(4).zip(places) {
+    for (pixel, (x, y)) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(places) {
         if !shows(x, y) {
             pixel.fill(0);
         }

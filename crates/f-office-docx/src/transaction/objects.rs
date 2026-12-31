@@ -9,6 +9,7 @@ use f_office_xml::{NodeKey, XmlPart};
 use super::EditPosition;
 use super::markup::w_child;
 use crate::ns::{A, C, PIC, W, WP, WPG, WPS};
+use crate::on_off;
 
 /// What a drawing shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,10 +260,9 @@ pub(super) fn wrap(part: &XmlPart, parts: ObjectParts) -> ObjectWrap {
 
 /// Whether the anchor `anchor` lies behind the text (`behindDoc`).
 pub(super) fn is_behind(part: &XmlPart, anchor: NodeKey) -> bool {
-    matches!(
-        part.attribute(anchor, None, "behindDoc"),
-        Some("1" | "true" | "on")
-    )
+    part.attribute(anchor, None, "behindDoc")
+        .and_then(on_off::read)
+        == Some(true)
 }
 
 /// The place of the anchor `anchor` in the order of the drawings (`relativeHeight`).

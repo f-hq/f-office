@@ -182,23 +182,22 @@ impl Work<'_> {
         if old == new || (own.is_none() && new == (0, 0)) {
             return Ok(());
         }
-        let node = match own {
-            Some(node) => node,
-            None => {
-                let markup = self.drawn_element(
-                    parts.holder,
-                    (WP, "wp", "effectExtent"),
-                    r#"l="0" t="0" r="0" b="0""#,
-                    "",
-                );
-                let after = child(&self.part, parts.holder, (WP, "extent"))
-                    .and_then(|extent| index_in_parent(&self.part, extent))
-                    .ok_or(Refusal::NoSuchElement)?;
-                let keys =
-                    self.part
-                        .replace_children(parts.holder, after + 1..after + 1, &markup)?;
-                first_key(&keys)?
-            }
+        let node = if let Some(node) = own {
+            node
+        } else {
+            let markup = self.drawn_element(
+                parts.holder,
+                (WP, "wp", "effectExtent"),
+                r#"l="0" t="0" r="0" b="0""#,
+                "",
+            );
+            let after = child(&self.part, parts.holder, (WP, "extent"))
+                .and_then(|extent| index_in_parent(&self.part, extent))
+                .ok_or(Refusal::NoSuchElement)?;
+            let keys = self
+                .part
+                .replace_children(parts.holder, after + 1..after + 1, &markup)?;
+            first_key(&keys)?
         };
         for (local, old, new) in [
             ("l", old.0, new.0),
@@ -724,15 +723,14 @@ impl Work<'_> {
             }
             return self.object_changed(object);
         }
-        let own = match own {
-            Some(own) => own,
-            None => {
-                let markup = self.drawn_element(fill, (A, "a", "srcRect"), "", "");
-                let at = child(&self.part, fill, (A, "blip"))
-                    .and_then(|blip| index_in_parent(&self.part, blip))
-                    .map_or(0, |index| index + 1);
-                first_key(&self.part.replace_children(fill, at..at, &markup)?)?
-            }
+        let own = if let Some(own) = own {
+            own
+        } else {
+            let markup = self.drawn_element(fill, (A, "a", "srcRect"), "", "");
+            let at = child(&self.part, fill, (A, "blip"))
+                .and_then(|blip| index_in_parent(&self.part, blip))
+                .map_or(0, |index| index + 1);
+            first_key(&self.part.replace_children(fill, at..at, &markup)?)?
         };
         for (local, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
             self.set_number(own, local, side)?;
@@ -825,15 +823,15 @@ impl Work<'_> {
         self.object_changed(object)
     }
 
-    /// Shows the picture `file` in place of the picture of the drawing `object`, at the width
+    /// Shows the picture `image` in place of the picture of the drawing `object`, at the width
     /// that it has and whole, with the height that the new picture's aspect gives.
-    fn replace_picture(&mut self, object: NodeKey, file: &ImageFile) -> Result<(), Refusal> {
+    fn replace_picture(&mut self, object: NodeKey, image: &ImageFile) -> Result<(), Refusal> {
         let parts = self.object_parts(object)?;
         let fill = parts.fill(&self.part).ok_or(Refusal::NoSuchElement)?;
         let blip = child(&self.part, fill, (A, "blip")).ok_or(Refusal::NoSuchElement)?;
         self.release_picture(parts);
-        let (extension, content_type) = file.extension_and_type();
-        let name = self.add_media(file.data(), extension, content_type)?;
+        let (extension, content_type) = image.extension_and_type();
+        let name = self.add_media(image.data(), extension, content_type)?;
         let relationship = self.parts.add_story_relationship("image", &name, false)?;
         self.part
             .set_attribute(blip, Some(R), "embed", &relationship)?;
@@ -841,7 +839,7 @@ impl Work<'_> {
         if let Some(extensions) = child(&self.part, blip, (A, "extLst")) {
             self.remove(extensions)?;
         }
-        if let Some(svg) = file.svg_data() {
+        if let Some(svg) = image.svg_data() {
             let svg_name = self.add_media(svg, "svg", "image/svg+xml")?;
             let id = self
                 .parts
@@ -863,7 +861,7 @@ impl Work<'_> {
         self.crop_picture(object, Edges::default())?;
         let width =
             Length::from_emus(extent(&self.part, parts.holder).0).ok_or(Refusal::InvalidValue)?;
-        let height = scaled(file.size().1, width, file.size().0);
+        let height = scaled(image.size().1, width, image.size().0);
         self.resize_object(object, (width, height))
     }
 }

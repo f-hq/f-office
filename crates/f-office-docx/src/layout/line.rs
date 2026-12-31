@@ -82,11 +82,21 @@ pub(super) struct LinePlace {
     pub(super) center_group_width: Option<Length>,
     /// Where the line lies among the lines of a display equation that wraps.
     pub(super) equation_line: EquationLine,
-    /// Whether the line anchors a floating drawing in a run with a tracked change.
-    pub(super) changed_drawing: bool,
+    /// What tracked changes say of the floating drawings that the line anchors.
+    pub(super) anchored: AnchoredDrawings,
     pub(super) paragraph: crate::body::ParagraphId,
     /// The language of its paragraph.
     pub(super) language: Option<crate::item_sources::LanguageId>,
+}
+
+/// What tracked changes say of the floating drawings that a line anchors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum AnchoredDrawings {
+    /// It anchors none, or none in a run with a tracked change.
+    #[default]
+    Unchanged,
+    /// It anchors one in a run with a tracked change.
+    Changed,
 }
 
 /// Where a line lies among the lines of a display equation that wraps ([display
@@ -1649,9 +1659,9 @@ impl Layout<'_> {
     /// The line text of `line`, whose clusters start at `start` with the edges, the link edges
     /// and the order of `drawn`, with the edges of the column that holds it, its line column,
     /// and the part inside that column of the space before `before` above it; `last` when it is
-    /// the last line of its paragraph.
+    /// the last line of its paragraph. It takes the drawings that the line drew.
     fn placed_text(
-        &self,
+        &mut self,
         line: &Line,
         (start, drawn): (Length, &draw::DrawnSteps),
         (last, before): (bool, Length),
@@ -1661,6 +1671,7 @@ impl Layout<'_> {
             // A paragraph that a kept chain moves to the top of a new page places its space
             // before above the column's top, where the page drops it.
             kept_before: before.min((self.y - self.column_top).max(Length::ZERO)),
+            drawings: self.output.take_open_drawings(self.y),
             ..line_text(line, start, drawn, last)
         }
     }
@@ -1749,8 +1760,7 @@ impl Layout<'_> {
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
-        let mut text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
-        text.drawings = self.output.take_open_drawings(self.y);
+        let text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),
@@ -2008,7 +2018,7 @@ impl Layout<'_> {
         let height = before + height + after;
         let bar = self.change_bar(
             line,
-            (mark.filter(|_| last), place.changed_drawing),
+            (mark.filter(|_| last), place.anchored),
             (self.y - before, height),
         );
         if last {
