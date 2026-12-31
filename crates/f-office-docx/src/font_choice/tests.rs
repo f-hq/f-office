@@ -3022,6 +3022,16 @@ fn lazy_font_dir_demand_loads_cjk_and_explicit_svg_font_across_multiple_svgs() {
     );
 }
 
+fn bound_embedded(
+    font: FontId,
+    east_asian_charset: bool,
+) -> crate::embedded_fonts::BoundEmbeddedFace {
+    crate::embedded_fonts::BoundEmbeddedFace {
+        font,
+        east_asian_charset,
+    }
+}
+
 #[test]
 fn embedded_bindings_match_declared_family_beat_face_names_and_do_not_leak_internal_name() {
     use std::collections::HashMap;
@@ -3031,9 +3041,18 @@ fn embedded_bindings_match_declared_family_beat_face_names_and_do_not_leak_inter
     let embedded_reg = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
 
     let mut bindings = HashMap::new();
-    bindings.insert(FamilyName::from_static("DeclaredAlias"), vec![embedded_reg]);
-    bindings.insert(FamilyName::from_static("Carlito Bold"), vec![embedded_reg]);
-    bindings.insert(FamilyName::from_static("Carlito"), vec![embedded_reg]);
+    bindings.insert(
+        FamilyName::from_static("DeclaredAlias"),
+        vec![bound_embedded(embedded_reg, false)],
+    );
+    bindings.insert(
+        FamilyName::from_static("Carlito Bold"),
+        vec![bound_embedded(embedded_reg, false)],
+    );
+    bindings.insert(
+        FamilyName::from_static("Carlito"),
+        vec![bound_embedded(embedded_reg, false)],
+    );
 
     let environment = lines_and_names();
     let choice = FontChoice::new_with_embedded(&db, &environment, &Profile::base(), bindings);
@@ -3061,7 +3080,10 @@ fn embedded_bindings_match_declared_family_beat_face_names_and_do_not_leak_inter
     let mut embedded_only = FontDb::new();
     let only_emb = embedded_only.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
     let mut only_bindings = HashMap::new();
-    only_bindings.insert(FamilyName::from_static("AliasOnly"), vec![only_emb]);
+    only_bindings.insert(
+        FamilyName::from_static("AliasOnly"),
+        vec![bound_embedded(only_emb, false)],
+    );
     let isolated = FontChoice::new_with_embedded(
         &embedded_only,
         &environment,
@@ -3107,7 +3129,10 @@ fn embedded_bindings_select_style_by_internal_weight_and_italic_regardless_of_or
     let mut bindings = HashMap::new();
     bindings.insert(
         FamilyName::from_static("SwappedFamily"),
-        vec![emb_bold, emb_reg],
+        vec![
+            bound_embedded(emb_bold, false),
+            bound_embedded(emb_reg, false),
+        ],
     );
     let choice =
         FontChoice::new_with_embedded(&db, &FontEnvironment::default(), &Profile::base(), bindings);
@@ -3133,8 +3158,14 @@ fn embedded_bindings_yield_to_target_gdi_mapper_names() {
     let mut db = FontDb::new();
     let emb = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
     let mut bindings = HashMap::new();
-    bindings.insert(FamilyName::from_static("Bahnschrift SemiLight"), vec![emb]);
-    bindings.insert(FamilyName::from_static("CustomUninstalled"), vec![emb]);
+    bindings.insert(
+        FamilyName::from_static("Bahnschrift SemiLight"),
+        vec![bound_embedded(emb, false)],
+    );
+    bindings.insert(
+        FamilyName::from_static("CustomUninstalled"),
+        vec![bound_embedded(emb, false)],
+    );
 
     let environment = FontEnvironment::default()
         .with_mapper_names(vec![FamilyName::from_static("Bahnschrift SemiLight")]);
@@ -3155,5 +3186,61 @@ fn embedded_bindings_yield_to_target_gdi_mapper_names() {
             .face(&FamilyName::from_static("CustomUninstalled"), false, false)
             .map(|f| f.font),
         Some(emb)
+    );
+}
+
+#[test]
+fn embedded_east_asian_flag_requires_east_asian_charset_unlike_installed_fonts() {
+    use std::collections::HashMap;
+
+    // Clone CARLITO and set OS/2 ulCodePageRange1 = 0x00040001 (Latin 1252 + GB 2312).
+    let mut ea_font = CARLITO.to_vec();
+    let num_tables = usize::from(u16::from_be_bytes([ea_font[4], ea_font[5]]));
+    for idx in 0..num_tables {
+        let rec = 12 + idx * 16;
+        if &ea_font[rec..rec + 4] == b"OS/2" {
+            let offset =
+                u32::from_be_bytes(ea_font[rec + 8..rec + 12].try_into().unwrap()) as usize;
+            ea_font[offset + 78..offset + 82].copy_from_slice(&0x0004_0001_u32.to_be_bytes());
+            break;
+        }
+    }
+
+    let mut db = FontDb::new();
+    let installed = db.add_font(ea_font.clone()).unwrap()[0];
+    let embedded = db.add_embedded_font(ea_font).unwrap()[0];
+
+    let mut bindings = HashMap::new();
+    bindings.insert(
+        FamilyName::from_static("EmbCs86"),
+        vec![bound_embedded(embedded, true)],
+    );
+    bindings.insert(
+        FamilyName::from_static("EmbCs00"),
+        vec![bound_embedded(embedded, false)],
+    );
+    let choice =
+        FontChoice::new_with_embedded(&db, &FontEnvironment::default(), &Profile::base(), bindings);
+
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("Carlito"), false, false)
+            .map(|f| (f.font, f.metrics.east_asian)),
+        Some((installed, true)),
+        "Installed font with OS/2 East Asian code page stays east_asian"
+    );
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("EmbCs86"), false, false)
+            .map(|f| (f.font, f.metrics.east_asian)),
+        Some((embedded, true)),
+        "Embedded font with East Asian w:charset keeps east_asian"
+    );
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("EmbCs00"), false, false)
+            .map(|f| (f.font, f.metrics.east_asian)),
+        Some((embedded, false)),
+        "Embedded font without East Asian w:charset clears east_asian"
     );
 }

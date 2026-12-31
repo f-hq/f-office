@@ -25,16 +25,24 @@ use crate::styles::EmbeddedFontRef;
 use crate::warnings::{Reason, Warning, Warnings};
 use crate::{Error, parts};
 
-/// Mapping from `<w:font w:name="..."/>` family names to their bound embedded [`FontId`]s in an
+/// One embedded face bound to a `<w:font w:name="..."/>` entry together with whether that entry
+/// declared an East Asian `w:charset` (`80`, `81`, `86`, or `88`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BoundEmbeddedFace {
+    pub(crate) font: FontId,
+    pub(crate) east_asian_charset: bool,
+}
+
+/// Mapping from `<w:font w:name="..."/>` family names to their bound embedded faces in an
 /// effective [`FontDb`].
-pub(crate) type EmbeddedBindings = HashMap<FamilyName, Vec<FontId>>;
+pub(crate) type EmbeddedBindings = HashMap<FamilyName, Vec<BoundEmbeddedFace>>;
 
 /// Document-embedded fonts loaded from `word/fontTable.xml` together with their `<w:font w:name>`
 /// bindings.
 #[derive(Clone)]
 pub(crate) struct EmbeddedFonts {
     db: FontDb,
-    bindings: HashMap<FamilyName, Vec<u32>>,
+    bindings: HashMap<FamilyName, Vec<(u32, bool)>>,
 }
 
 impl EmbeddedFonts {
@@ -43,8 +51,8 @@ impl EmbeddedFonts {
         base.with_embedded(&self.db)
     }
 
-    /// Resolves the `<w:font w:name="..."/>` bindings to [`FontId`]s inside `effective`, which
-    /// must be the result of [`Self::merge_into`] (so the embedded faces occupy the final
+    /// Resolves the `<w:font w:name="..."/>` bindings to [`BoundEmbeddedFace`]s inside `effective`,
+    /// which must be the result of [`Self::merge_into`] (so the embedded faces occupy the final
     /// `self.db.len()` slots of `effective`).
     pub(crate) fn bindings_in(&self, effective: &FontDb) -> EmbeddedBindings {
         let Some(offset) = effective
@@ -56,11 +64,16 @@ impl EmbeddedFonts {
         };
         let mut out = HashMap::with_capacity(self.bindings.len());
         for (family, locals) in &self.bindings {
-            let shifted: Vec<FontId> = locals
+            let shifted: Vec<BoundEmbeddedFace> = locals
                 .iter()
-                .filter_map(|&local| {
-                    let id = FontId::from_index(offset.checked_add(local)?);
-                    (effective.origin(id) == Some(FaceOrigin::Embedded)).then_some(id)
+                .filter_map(|&(local, east_asian_charset)| {
+                    let font = FontId::from_index(offset.checked_add(local)?);
+                    (effective.origin(font) == Some(FaceOrigin::Embedded)).then_some(
+                        BoundEmbeddedFace {
+                            font,
+                            east_asian_charset,
+                        },
+                    )
                 })
                 .collect();
             if !shifted.is_empty() {
@@ -103,7 +116,7 @@ pub(crate) fn load(
     let font_table_part = font_table_part.as_str();
     let relationships = parts::relationships(package, font_table_part, warnings)?;
     let mut db = FontDb::new();
-    let mut bindings: HashMap<FamilyName, Vec<u32>> = HashMap::new();
+    let mut bindings: HashMap<FamilyName, Vec<(u32, bool)>> = HashMap::new();
     let mut loaded_parts: HashMap<(String, Option<String>), Option<LoadedPart>> = HashMap::new();
     let mut decoded_count = 0usize;
 
@@ -154,8 +167,10 @@ pub(crate) fn load(
         if !matching.is_empty() {
             let slot = bindings.entry(entry.family.clone()).or_default();
             for local_id in matching {
-                if !slot.contains(&local_id) {
-                    slot.push(local_id);
+                if let Some((_, east_asian)) = slot.iter_mut().find(|(id, _)| *id == local_id) {
+                    *east_asian |= entry.east_asian_charset;
+                } else {
+                    slot.push((local_id, entry.east_asian_charset));
                 }
             }
         }
@@ -468,24 +483,28 @@ mod tests {
             EmbeddedFontRef {
                 family: FamilyName::from_static("DeclaredAlias"),
                 charset_code_page_bit: Some(LATIN_CODE_PAGE_BIT),
+                east_asian_charset: false,
                 rel_id: "rOk".to_owned(),
                 font_key: Some(guid.to_owned()),
             },
             EmbeddedFontRef {
                 family: FamilyName::from_static("RejectedChineseAlias"),
                 charset_code_page_bit: Some(GB2312_CODE_PAGE_BIT),
+                east_asian_charset: true,
                 rel_id: "rOk".to_owned(),
                 font_key: Some(guid.to_owned()),
             },
             EmbeddedFontRef {
                 family: FamilyName::from_static("MissingFont"),
                 charset_code_page_bit: None,
+                east_asian_charset: false,
                 rel_id: "rMiss".to_owned(),
                 font_key: Some(guid.to_owned()),
             },
             EmbeddedFontRef {
                 family: FamilyName::from_static("BadFont"),
                 charset_code_page_bit: None,
+                east_asian_charset: false,
                 rel_id: "rBad".to_owned(),
                 font_key: Some("invalid-guid".to_owned()),
             },
@@ -505,7 +524,11 @@ mod tests {
             .get(&FamilyName::from_static("declaredalias"))
             .expect("DeclaredAlias should bind case-insensitively");
         assert_eq!(bound_ids.len(), 1);
-        assert_eq!(effective.origin(bound_ids[0]), Some(FaceOrigin::Embedded));
+        assert!(!bound_ids[0].east_asian_charset);
+        assert_eq!(
+            effective.origin(bound_ids[0].font),
+            Some(FaceOrigin::Embedded)
+        );
         assert!(!bindings.contains_key(&FamilyName::from_static("RejectedChineseAlias")));
         assert!(!bindings.contains_key(&FamilyName::from_static("Carlito")));
 
@@ -539,6 +562,7 @@ mod tests {
         let refs = vec![EmbeddedFontRef {
             family: FamilyName::from_static("RestrictedAlias"),
             charset_code_page_bit: Some(LATIN_CODE_PAGE_BIT),
+            east_asian_charset: false,
             rel_id: "rRestricted".to_owned(),
             font_key: None,
         }];

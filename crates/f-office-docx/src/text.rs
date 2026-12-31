@@ -6388,7 +6388,16 @@ impl<'a> Shaper<'a> {
                 None,
             );
         }
-        if self.has_glyph(face, ch) {
+        let embedded_non_ea = slot.is_east_asian()
+            && self.table.has_non_ea_embedded()
+            && self.faces().get(face).is_some_and(|f| {
+                !f.metrics.east_asian
+                    && self
+                        .fonts
+                        .classification(f.font)
+                        .is_some_and(|c| c.east_asian)
+            });
+        if !embedded_non_ea && self.has_glyph(face, ch) {
             clear_sticky(self);
             return (Some(face), None);
         }

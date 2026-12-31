@@ -26,7 +26,7 @@ use f_office_fonts::{
 use f_office_units::scale::THOUSANDTHS;
 
 use crate::character_class::CharacterClass;
-use crate::embedded_fonts::EmbeddedBindings;
+use crate::embedded_fonts::{BoundEmbeddedFace, EmbeddedBindings};
 use crate::params::{
     STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST, WEIGHT_CLASS_BOLD, WEIGHT_CLASS_MEDIUM,
     WEIGHT_CLASS_STEP,
@@ -1023,7 +1023,7 @@ impl<'a> FontChoice<'a> {
         bold: bool,
         italic: bool,
         not_loaded: &[FontId],
-    ) -> Option<FontId> {
+    ) -> Option<BoundEmbeddedFace> {
         if self.is_mapper_name(name) {
             return None;
         }
@@ -1035,10 +1035,10 @@ impl<'a> FontChoice<'a> {
         };
         ids.iter()
             .copied()
-            .filter(|id| !not_loaded.contains(id))
-            .filter_map(|id| Some((id, self.db.info(id)?)))
+            .filter(|bound| !not_loaded.contains(&bound.font))
+            .filter_map(|bound| Some((bound, self.db.info(bound.font)?)))
             .min_by_key(|(_, info)| (info.italic != italic, info.weight.abs_diff(target_weight)))
-            .map(|(id, _)| id)
+            .map(|(bound, _)| bound)
     }
 
     /// Resolves a non-symbol PostScript font name after `w:altName`.
@@ -1213,8 +1213,15 @@ impl<'a> FontChoice<'a> {
         if let Some(font) = found {
             return self.chosen_own(font, family, (bold, italic), named);
         }
-        if let Some(font) = self.choose_embedded(name, bold, italic, not_loaded) {
-            return self.chosen_own(font, family, (bold, italic), named);
+        if let Some(bound) = self.choose_embedded(name, bold, italic, not_loaded) {
+            return self
+                .chosen_own(bound.font, family, (bold, italic), named)
+                .map(|mut chosen| {
+                    // Word classifies a document-embedded font as East Asian only when its
+                    // `<w:font>` entry declares an East Asian `w:charset` (`80`, `81`, `86`, `88`).
+                    chosen.metrics.east_asian &= bound.east_asian_charset;
+                    chosen
+                });
         }
         // A face of another family in the same typographic family, such as Arial Narrow for
         // Arial, comes after the stand-ins.

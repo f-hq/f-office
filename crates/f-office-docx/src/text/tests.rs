@@ -12644,3 +12644,92 @@ fn default_latin_east_asian_mark_face_reads_east_asian_slot_directly() {
     assert_eq!(mark_font(&RunProps::default()), FontId::from_index(4));
     assert_eq!(mark_font(&ascii_only), FontId::from_index(4));
 }
+
+#[test]
+fn embedded_non_east_asian_charset_falls_back_on_east_asian_slot_only() {
+    use crate::props::FontRef;
+    use crate::styles::{FontTable, Settings, Theme};
+    use crate::{ChosenFace, FaceMetrics, FontId, Fonts, Shaper};
+    use f_office_fonts::{FaceClassification, FamilyName};
+
+    struct EmbeddedCharsetFonts;
+
+    impl Fonts for EmbeddedCharsetFonts {
+        fn face(&self, family: &FamilyName, _bold: bool, _italic: bool) -> Option<ChosenFace> {
+            let (id, east_asian) = match family.as_str() {
+                "EmbCs00" => (1, false),
+                "EmbCs86" => (2, true),
+                "MS Mincho" => (3, true),
+                _ => return None,
+            };
+            Some(ChosenFace {
+                font: FontId::from_index(id),
+                metrics: FaceMetrics {
+                    units_per_em: 1000,
+                    east_asian,
+                    ..FaceMetrics::default()
+                },
+                synthetic_bold: crate::SyntheticBold::NotMade,
+                synthetic_italic: false,
+                stands_in: false,
+            })
+        }
+
+        fn classification(&self, font: FontId) -> Option<FaceClassification> {
+            let _ = font;
+            Some(FaceClassification {
+                panose: [0; 10],
+                east_asian: true,
+            })
+        }
+
+        fn glyph(&self, _font: FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, _font: FontId, _glyph: u32) -> Option<u16> {
+            Some(500)
+        }
+    }
+
+    let profile = crate::profile::Profile::base();
+    let settings = Settings::default();
+    let shaper_settings =
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size());
+    let theme = Theme::default();
+    let xml = r#"<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <w:font w:name="EmbCs00"><w:charset w:val="00"/><w:embedRegular r:id="rId1"/></w:font>
+        <w:font w:name="EmbCs86"><w:charset w:val="86"/><w:embedRegular r:id="rId2"/></w:font>
+    </w:fonts>"#;
+    let doc =
+        f_office_xml::Document::parse(xml.as_bytes(), &f_office_xml::Limits::default()).unwrap();
+    let table = FontTable::read(&doc, doc.root().unwrap());
+    let mut shaper = Shaper::new(&EmbeddedCharsetFonts, &theme, &table, &shaper_settings);
+
+    let measure_fonts = |shaper: &mut Shaper<'_>, name: &str| {
+        let props = RunProps {
+            font_ascii: Some(FontRef::Name(name.to_owned())),
+            font_hansi: Some(FontRef::Name(name.to_owned())),
+            font_east_asia: Some(Box::new(FontRef::Name(name.to_owned()))),
+            ..RunProps::default()
+        };
+        let mut glyphs = Vec::new();
+        shaper.measure(&props, "A中", &mut glyphs);
+        glyphs
+            .into_iter()
+            .map(|g| shaper.faces().get(g.face).unwrap().font)
+            .collect::<Vec<_>>()
+    };
+
+    // Non-East-Asian w:charset keeps EmbCs00 (1) for ASCII 'A', but falls back to MS Mincho (3) for '中'.
+    assert_eq!(
+        measure_fonts(&mut shaper, "EmbCs00"),
+        vec![FontId::from_index(1), FontId::from_index(3)]
+    );
+    // East Asian w:charset keeps EmbCs86 (2) for both 'A' and '中'.
+    assert_eq!(
+        measure_fonts(&mut shaper, "EmbCs86"),
+        vec![FontId::from_index(2), FontId::from_index(2)]
+    );
+}

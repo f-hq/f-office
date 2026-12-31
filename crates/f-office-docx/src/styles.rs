@@ -1342,6 +1342,9 @@ pub(crate) struct EmbeddedFontRef {
     /// Required `OS/2` `ulCodePageRange1` bit for the owning `<w:font>` entry's `w:charset`,
     /// when `w:charset` names a specific Windows code page (omitted and `01` default are `None`).
     pub(crate) charset_code_page_bit: Option<u32>,
+    /// Whether the owning `<w:font>` entry explicitly declared one of the four East Asian
+    /// character sets (`80` Shift JIS, `81` Hangul, `86` GB 2312, or `88` Big5).
+    pub(crate) east_asian_charset: bool,
     /// Relationship ID (`r:id`) in `word/_rels/fontTable.xml.rels`.
     pub(crate) rel_id: String,
     /// Optional obfuscation GUID (`w:fontKey`) for `.odttf` XOR de-obfuscation.
@@ -1896,7 +1899,10 @@ impl FontTable {
                 doc,
                 node,
                 &name,
-                charset.and_then(charset_code_page_bit),
+                (
+                    charset.and_then(charset_code_page_bit),
+                    charset.and_then(EastAsianCharset::of).is_some(),
+                ),
                 &mut table.embedded,
             );
             if !seen.insert(name.clone()) {
@@ -1962,6 +1968,12 @@ impl FontTable {
         &self.embedded
     }
 
+    /// Whether `word/fontTable.xml` declares any embedded font whose `<w:font>` entry omitted
+    /// or declared a non-East-Asian `w:charset`.
+    pub(crate) fn has_non_ea_embedded(&self) -> bool {
+        self.embedded.iter().any(|r| !r.east_asian_charset)
+    }
+
     /// Updates `self.symbol_charsets` from a font entry's `w:charset` and `w:panose1` elements.
     fn record_symbol_charset(
         &mut self,
@@ -2005,7 +2017,7 @@ fn read_embedded_refs(
     doc: &Document,
     node: NodeId,
     family: &FamilyName,
-    charset_code_page_bit: Option<u32>,
+    (charset_code_page_bit, east_asian_charset): (Option<u32>, bool),
     out: &mut Vec<EmbeddedFontRef>,
 ) {
     for tag in [
@@ -2032,6 +2044,7 @@ fn read_embedded_refs(
         out.push(EmbeddedFontRef {
             family: family.clone(),
             charset_code_page_bit,
+            east_asian_charset,
             rel_id: rel_id.to_owned(),
             font_key,
         });
