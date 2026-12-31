@@ -228,7 +228,7 @@ impl Render for TablePicker {
                     .debug_selector(move || format!("insert-table-cell-{c}x{r}"))
                     .w(px(CELL_PX))
                     .h(px(CELL_PX))
-                    .rounded(px(2.0))
+                    .rounded(px(size::SMALL_RADIUS))
                     .border_1()
                     .bg(if active { active_bg } else { idle_bg })
                     .border_color(if active { active_border } else { idle_border })
@@ -358,7 +358,7 @@ impl EditorShell {
         state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let anchor = (self.draws_header_area(state) && self.target.config.menu_bar)
+        let anchor = (self.top_rows(state).menus || self.top_rows(state).embedded)
             .then(|| self.menu_bar.insert_bounds())
             .flatten();
         let flyout = surface(cx)

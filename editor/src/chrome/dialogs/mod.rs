@@ -252,7 +252,7 @@ fn choice_list<T: Copy + PartialEq + 'static>(
                 .justify_between()
                 .w_full()
                 .child(div().overflow_hidden().whitespace_nowrap().child(shown))
-                .child(Icon::ChevronDown.element(12.0, palette.ink.hsla())),
+                .child(Icon::ChevronDown.element(size::ARROW_ICON, palette.ink.hsla())),
         )
         .dropdown_menu(move |mut menu, _, _| {
             for (choice, label) in &choices {
@@ -425,7 +425,7 @@ impl EditorShell {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui::black().opacity(0.32))
+            .bg(crate::theme::backdrop())
             // The dialog over the backdrop takes the presses on it, so this hears only the
             // presses around it.
             .on_mouse_down(

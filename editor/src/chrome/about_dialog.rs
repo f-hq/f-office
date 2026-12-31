@@ -435,7 +435,7 @@ impl EditorShell {
                     .debug_selector(|| "about-app-tagline".to_owned())
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .child(ABOUT_TAGLINE),
             )
@@ -470,7 +470,7 @@ impl EditorShell {
             .w(px(dialog_width))
             .max_h(px(dialog_max_height))
             .p_5()
-            .rounded(px(12.0))
+            .rounded(px(size::RADIUS))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -488,7 +488,7 @@ impl EditorShell {
             .inset_0()
             .p(px(DIALOG_EDGE_INSET))
             .occlude()
-            .bg(gpui::black().opacity(0.32))
+            .bg(crate::theme::backdrop())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| {
@@ -520,7 +520,7 @@ impl EditorShell {
             .gap(px(4.0))
             .px_3()
             .py(px(10.0))
-            .rounded(px(10.0))
+            .rounded(px(size::RADIUS))
             .bg(bg)
             .border_1()
             .border_color(fg.opacity(0.35))
@@ -534,7 +534,7 @@ impl EditorShell {
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(ChromeTheme::palette(cx).ink.hsla())
                     .child(detail),
             )
@@ -571,7 +571,7 @@ impl EditorShell {
                     .rounded_full()
                     .bg(bg)
                     .text_color(fg)
-                    .text_size(px(11.0))
+                    .text_size(px(size::CAPTION_TEXT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Preview"),
             );
@@ -591,7 +591,7 @@ impl EditorShell {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .rounded(px(10.0))
+                    .rounded(px(size::RADIUS))
                     .bg(palette.hover.hsla())
                     .border_1()
                     .border_color(palette.line.hsla())
@@ -626,7 +626,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_about_dialog(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted.hsla())),
+                .child(Icon::Close.element(size::SMALL_ICON, palette.muted.hsla())),
         ));
 
         div()
@@ -687,7 +687,7 @@ impl EditorShell {
             .items_center()
             .gap(px(4.0))
             .p(px(3.0))
-            .rounded(px(8.0))
+            .rounded(px(size::RADIUS))
             .bg(palette.hover.hsla())
             .child(tab(
                 "about-tab-about",
@@ -732,7 +732,7 @@ impl EditorShell {
                     .debug_selector(|| "about-update-status".to_owned())
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(px(size::TEXT))
                     .font_weight(FontWeight::MEDIUM)
                     .child(headline),
             );
@@ -812,7 +812,7 @@ impl EditorShell {
                                 .gap(px(5.0))
                                 .child(
                                     if copied { Icon::Check } else { Icon::Copy }
-                                        .element(13.0, palette.ink.hsla()),
+                                        .element(size::SMALL_ICON, palette.ink.hsla()),
                                 )
                                 .child(if copied {
                                     "Copied"
@@ -831,7 +831,7 @@ impl EditorShell {
             .flex_col()
             .gap(px(10.0))
             .p_3()
-            .rounded(px(10.0))
+            .rounded(px(size::RADIUS))
             .bg(palette.hover.hsla().opacity(0.45))
             .border_1()
             .border_color(palette.line.hsla())
@@ -851,7 +851,7 @@ impl EditorShell {
                 div()
                     .debug_selector(|| "about-update-error".to_owned())
                     .min_w_0()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.negative.hsla())
                     .child(message.clone()),
             );
@@ -868,12 +868,12 @@ impl EditorShell {
                     .min_w_0()
                     .px(px(10.0))
                     .py(px(6.0))
-                    .rounded(px(6.0))
+                    .rounded(px(size::RADIUS_CONTROL))
                     .bg(palette.bg.hsla())
                     .border_1()
                     .border_color(palette.line.hsla())
                     .font_family(mono)
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .child(upgrade_command.clone()),
             );
         }
@@ -912,7 +912,7 @@ impl EditorShell {
                 }))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .font_weight(if selected {
                             FontWeight::SEMIBOLD
                         } else {
@@ -958,7 +958,7 @@ impl EditorShell {
                     .items_center()
                     .gap(px(2.0))
                     .p(px(2.0))
-                    .rounded(px(8.0))
+                    .rounded(px(size::RADIUS))
                     .bg(palette.hover.hsla())
                     .border_1()
                     .border_color(palette.line.hsla())
@@ -1029,7 +1029,7 @@ impl EditorShell {
             list = list.child(
                 div()
                     .p_3()
-                    .rounded(px(8.0))
+                    .rounded(px(size::RADIUS))
                     .border_1()
                     .border_color(palette.line.hsla())
                     .text_size(px(12.5))
@@ -1056,7 +1056,7 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let mut version_row = div().flex().flex_row().items_baseline().gap(px(8.0)).child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(size::TEXT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("v{}", release.version)),
         );
@@ -1078,7 +1078,7 @@ impl EditorShell {
                 .gap(px(2.0))
                 .px_3()
                 .py_2()
-                .rounded(px(8.0))
+                .rounded(px(size::RADIUS))
                 .bg(palette.hover.hsla().opacity(0.35))
                 .border_1()
                 .border_color(palette.line.hsla())
@@ -1091,7 +1091,7 @@ impl EditorShell {
             if !highlight.detail.is_empty() {
                 card = card.child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_color(palette.muted.hsla())
                         .child(highlight.detail.clone()),
                 );
@@ -1117,7 +1117,7 @@ impl EditorShell {
                         .pl(px(4.0))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(size::LABEL_TEXT))
                                 .text_color(palette.muted.hsla())
                                 .child("•"),
                         )
@@ -1125,7 +1125,7 @@ impl EditorShell {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.0))
+                                .text_size(px(size::LABEL_TEXT))
                                 .text_color(palette.muted.hsla())
                                 .child(item.clone()),
                         ),

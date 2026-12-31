@@ -1430,7 +1430,8 @@ fn the_person_opens_and_closes_the_review_panel(cx: &mut TestAppContext) {
         let panel = cx.debug_bounds("review-panel");
         panel.map_or(ruler.right(), |panel| panel.left())
     };
-    assert!(cx.debug_bounds("review-toggle").is_none());
+    let comments = cx.debug_bounds("review-toggle").expect("Comments");
+    cx.simulate_click(comments.center(), gpui::Modifiers::none());
     cx.simulate_keystrokes(&key("secondary-alt-shift-a"));
     assert!(!shown(cx), "there is nothing to show");
 

@@ -261,7 +261,7 @@ impl EditorShell {
             .flex_row()
             .items_center()
             .gap_1()
-            .child(Icon::Search.element(16.0, palette.muted.hsla()))
+            .child(Icon::Search.element(size::SMALL_ICON, palette.muted.hsla()))
             .child(
                 div()
                     .id("find-field")
@@ -276,7 +276,7 @@ impl EditorShell {
                     .debug_selector(|| "find-count".to_owned())
                     .flex_none()
                     .text_color(palette.muted.hsla())
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .child(note)
             }))
             .child(

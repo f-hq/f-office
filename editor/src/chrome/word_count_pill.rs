@@ -80,13 +80,13 @@ impl EditorShell {
         }
         .px_3()
         .py_1()
-        .rounded_full()
+        .rounded(px(size::RADIUS))
         .border_1()
         .border_color(palette.line.hsla())
         .bg(palette.panel.hsla())
-        .shadow_sm()
+        .shadow(crate::theme::surface_shadow())
         .whitespace_nowrap()
-        .text_size(px(size::TEXT - 1.0))
+        .text_size(px(size::LABEL_TEXT))
         .child(pill_text_for(state.words, cx));
         if clickable {
             pill = pill

@@ -57,7 +57,7 @@ use crate::dates::utc_now_text;
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::presence::{ActorKind, Avatar};
 use crate::roster::{Collaborator, account_of};
-use crate::theme::{self, ChromeTheme};
+use crate::theme::{self, ChromeTheme, size};
 use crate::view::same_place;
 
 /// The width of a card, as Google Docs draws its comment cards.
@@ -67,7 +67,7 @@ pub const CARD_WIDTH: f32 = 282.0;
 const GAP: f32 = 8.0;
 
 /// The round corners of a card.
-const CARD_RADIUS: f32 = 12.0;
+const CARD_RADIUS: f32 = size::RADIUS;
 
 /// The side of an author's avatar on a card.
 const AVATAR: f32 = 28.0;
@@ -786,7 +786,7 @@ impl EditorShell {
             .items_center()
             .justify_between()
             .pl(px(12.0))
-            .text_size(px(13.0))
+            .text_size(px(size::TEXT))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.muted.hsla())
             .child(t(cx, MessageKey::EditorCmdReviewPanel))
@@ -1031,7 +1031,7 @@ impl EditorShell {
         if colors.state.review.text_deleted(thread) {
             body = body.child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorReviewAnchorDeleted)),
             );
@@ -1126,7 +1126,7 @@ impl EditorShell {
             }
             list = list.child(row).child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(size::TEXT))
                     .text_color(palette.ink.hsla())
                     .child(SharedString::from(comment.text.clone())),
             );
@@ -1144,7 +1144,7 @@ impl EditorShell {
             list = list.child(
                 div()
                     .debug_selector(move || name)
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .child(said),
             );
@@ -1213,7 +1213,7 @@ impl EditorShell {
             .child(row)
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(size::TEXT))
                     .text_color(palette.ink.hsla())
                     .child(change_words(change, with, cx)),
             );
@@ -1257,7 +1257,7 @@ impl EditorShell {
         let line = if alone {
             div()
                 .pl(px(12.0))
-                .text_size(px(12.0))
+                .text_size(px(size::LABEL_TEXT))
                 .text_color(palette.muted.hsla())
                 .child(words)
                 .into_any_element()
@@ -1500,7 +1500,7 @@ fn card(cx: &App) -> gpui::Div {
         .rounded(px(CARD_RADIUS))
         .border_1()
         .bg(palette.panel.hsla())
-        .shadow_md()
+        .shadow(crate::theme::surface_shadow())
 }
 
 /// The row of an author: their avatar, which is the photo of their account once it is loaded and
@@ -1577,7 +1577,7 @@ fn author_row(
                     div()
                         .id(SharedString::from(format!("review-author-{key}")))
                         .min_w_0()
-                        .text_size(px(13.0))
+                        .text_size(px(size::TEXT))
                         .font_weight(FontWeight::MEDIUM)
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -1593,7 +1593,7 @@ fn author_row(
         )
         .children(details.map(|detail| {
             div()
-                .text_size(px(11.0))
+                .text_size(px(size::CAPTION_TEXT))
                 .text_color(palette.muted.hsla())
                 .child(detail)
         }));
@@ -1617,9 +1617,9 @@ fn verified_mark(key: &str, cx: &App) -> gpui::Div {
         .flex_none()
         .items_center()
         .gap(px(2.0))
-        .text_size(px(11.0))
+        .text_size(px(size::CAPTION_TEXT))
         .text_color(color)
-        .child(Icon::Check.element(12.0, color))
+        .child(Icon::Check.element(size::ARROW_ICON, color))
         .child(t(cx, MessageKey::EditorReviewVerified))
 }
 
@@ -1641,7 +1641,7 @@ fn list_label(id: &'static str, label: SharedString, cx: &App) -> Button {
                     .text_ellipsis()
                     .child(label),
             )
-            .child(Icon::ChevronDown.element(12.0, palette.muted.hsla())),
+            .child(Icon::ChevronDown.element(size::ARROW_ICON, palette.muted.hsla())),
     )
 }
 
@@ -1649,7 +1649,7 @@ fn list_label(id: &'static str, label: SharedString, cx: &App) -> Button {
 fn field(state: &Entity<TextareaState>, cx: &App) -> AnyElement {
     let palette = ChromeTheme::palette(cx);
     div()
-        .rounded(px(18.0))
+        .rounded(px(size::RADIUS_CONTROL))
         .border_1()
         .border_color(palette.muted.hsla())
         .px(px(12.0))
@@ -1681,7 +1681,7 @@ fn icon_action(id: impl Into<ElementId>, icon: Icon, tooltip: SharedString, cx: 
         .h(px(28.0))
         .w(px(28.0))
         .tooltip(tooltip)
-        .child(icon.element(16.0, palette.ink.hsla()))
+        .child(icon.element(size::SMALL_ICON, palette.ink.hsla()))
 }
 
 #[cfg(test)]

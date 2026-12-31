@@ -1089,7 +1089,7 @@ fn build_rows() -> Vec<CommandRow> {
         "searchMenus",
         E::OpenMenuSearch,
         "Search the menus",
-        &["alt-/"],
+        &["alt-q", "alt-/"],
     );
     r.editor(
         "keyboardShortcuts",

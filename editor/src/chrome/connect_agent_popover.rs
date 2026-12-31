@@ -238,11 +238,7 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
         let info: AgentPopoverInfo = (self.target.agent_popover_info)(cx);
-        let top_offset = if self.config().unified_titlebar {
-            size::UNIFIED_TITLEBAR + 4.0
-        } else {
-            size::HEADER + 4.0
-        };
+        let top_offset = super::layout::popover_top(self.config());
         let popover_width = popover_width_for(f32::from(window.viewport_size().width));
 
         let header = self.render_agent_popover_header(rtl, cx);
@@ -283,8 +279,6 @@ impl EditorShell {
             }))
             .w(px(popover_width))
             .max_h(px(POPOVER_MAX_HEIGHT))
-            .rounded(px(12.0))
-            .shadow_lg()
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -318,7 +312,7 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let title = div()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(14.0))
+            .text_size(px(size::TEXT))
             .child(t(cx, MessageKey::EditorHeaderConnectAgentTooltip));
 
         let close_btn = tagged(
@@ -332,7 +326,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_connect_agent_popover(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted.hsla())),
+                .child(Icon::Close.element(size::SMALL_ICON, palette.muted.hsla())),
         );
 
         let header = div()
@@ -372,7 +366,7 @@ impl EditorShell {
             .debug_selector(|| "agent-instructions-snippet".to_owned())
             .px(px(10.0))
             .py(px(9.0))
-            .rounded(px(8.0))
+            .rounded(px(size::RADIUS))
             .bg(palette.hover.hsla())
             .border_1()
             .border_color(palette.line.hsla())
@@ -384,7 +378,7 @@ impl EditorShell {
                     .small()
                     .w_full()
                     .font_family(mono_font)
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.ink.hsla()),
             );
 
@@ -405,11 +399,11 @@ impl EditorShell {
                         .flex_row()
                         .items_center()
                         .gap(px(5.0))
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .font_weight(FontWeight::MEDIUM)
                         .child(
                             if copied { Icon::Check } else { Icon::Copy }
-                                .element(13.0, palette.action_ink.hsla()),
+                                .element(size::SMALL_ICON, palette.action_ink.hsla()),
                         )
                         .child(if copied {
                             SharedString::from("Copied")
@@ -462,7 +456,7 @@ impl EditorShell {
             .flex()
             .items_center()
             .gap(px(7.0))
-            .text_size(px(12.0))
+            .text_size(px(size::LABEL_TEXT))
             .text_color(if connected {
                 palette.ink.hsla()
             } else {
@@ -503,7 +497,7 @@ impl EditorShell {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(13.0))
+                    .text_size(px(size::TEXT))
                     .child(agent.name.clone()),
             );
             if !agent.version.is_empty() {
@@ -544,7 +538,7 @@ impl EditorShell {
                 .gap(px(8.0))
                 .px(px(10.0))
                 .py(px(7.0))
-                .rounded(px(8.0))
+                .rounded(px(size::RADIUS))
                 .bg(palette.hover.hsla().opacity(0.65))
                 .border_1()
                 .border_color(palette.line.hsla());

@@ -22,22 +22,16 @@ use gpui_component::{
 use super::{ChromeState, EditorShell, PresenceAction};
 use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use crate::presence::{ActorKind, Avatar, Role};
-use crate::theme::{ChromeTheme, is_dark};
+use crate::theme::{ChromeTheme, is_dark, size};
 
-/// The side of an avatar in the web header and the desktop's classic header, in pixels.
-const AVATAR: f32 = 32.0;
+/// The side of an avatar in the title row, in pixels.
+const AVATAR: f32 = 24.0;
 
-/// The side of an avatar in the desktop's title bar.
-const AVATAR_COMPACT: f32 = 24.0;
-
-/// The height of an avatar's hit area in the headers, whose width is the avatar's.
-const HIT_HEIGHT: f32 = 40.0;
-
-/// The side of an avatar's hit area in the desktop's title bar.
-const HIT_COMPACT: f32 = 28.0;
+/// The side of an avatar's hit area.
+const HIT: f32 = size::TITLE_BUTTON;
 
 /// The space between two avatars of the stack, which do not overlap.
-const AVATAR_GAP: f32 = 6.0;
+const AVATAR_GAP: f32 = 4.0;
 
 /// The radius of the corners of an agent's square avatar.
 pub(super) const AGENT_CORNER: f32 = 6.0;
@@ -46,6 +40,9 @@ pub(super) const AGENT_CORNER: f32 = 6.0;
 const RING: f32 = 2.0;
 
 /// The narrowest window that shows the most avatars, in pixels.
+const WIDEST_WINDOW: f32 = 1280.0;
+
+/// The narrowest window that shows three.
 const WIDE_WINDOW: f32 = 1024.0;
 
 /// The narrowest window that shows avatars; a narrower one shows one people button.
@@ -76,12 +73,14 @@ const LIST_ROWS: f32 = 8.0;
 const DARK_INITIAL: u32 = 0x001d_1d1f;
 
 /// How many avatars the stack shows in a window `width` pixels wide, before the "+N" chip: 4
-/// from 1,024 px (3 in the desktop's title bar, `compact`), 2 from 720 px, and none below, where
+/// from 1,280 px, 3 from 1,024 px, 2 from 720 px, and none below, where
 /// one people button with the count stands for everyone.
 #[must_use]
-pub fn shown_avatars(width: f32, compact: bool) -> usize {
-    if width >= WIDE_WINDOW {
-        if compact { 3 } else { 4 }
+pub fn shown_avatars(width: f32) -> usize {
+    if width >= WIDEST_WINDOW {
+        4
+    } else if width >= WIDE_WINDOW {
+        3
     } else if width >= MEDIUM_WINDOW {
         2
     } else {
@@ -111,12 +110,10 @@ pub(super) fn initial(name: &str) -> SharedString {
 }
 
 impl EditorShell {
-    /// The avatar stack of `state`'s other people, none when nobody else is in the document;
-    /// `compact` in the desktop's title bar.
+    /// The avatar stack of `state`'s other people, none when nobody else is in the document.
     pub(super) fn render_avatar_stack(
         &self,
         state: &ChromeState,
-        compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -125,7 +122,7 @@ impl EditorShell {
         }
         let rtl = Catalog::global(cx).is_rtl();
         let width = f32::from(window.viewport_size().width);
-        let shown = shown_avatars(width, compact).min(state.collaborators.len());
+        let shown = shown_avatars(width).min(state.collaborators.len());
         let row = div()
             .debug_selector(|| "avatar-stack".to_owned())
             .flex()
@@ -139,11 +136,11 @@ impl EditorShell {
         };
         for (at, avatar) in state.collaborators.iter().take(shown).enumerate() {
             let following = state.following.as_deref() == Some(avatar.actor_id.as_str());
-            row = row.child(self.render_avatar(avatar, at, following, compact, window, cx));
+            row = row.child(self.render_avatar(avatar, at, following, window, cx));
         }
         let rest = state.collaborators.len() - shown;
         if rest > 0 {
-            row = row.child(self.render_people_list(state, rest, shown == 0, compact, cx));
+            row = row.child(self.render_people_list(state, rest, shown == 0, cx));
         }
         if let Some(actor) = &state.following
             && let Some(avatar) = state
@@ -168,17 +165,11 @@ impl EditorShell {
         avatar: &Avatar,
         at: usize,
         following: bool,
-        compact: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let side = if compact { AVATAR_COMPACT } else { AVATAR };
-        let (hit_width, hit_height) = if compact {
-            (HIT_COMPACT, HIT_COMPACT)
-        } else {
-            (AVATAR, HIT_HEIGHT)
-        };
+        let side = AVATAR;
         let dark = is_dark(self.state(cx).view.theme, window.appearance());
         let face = avatar_face(avatar, side, dark);
         let face = if following {
@@ -191,9 +182,9 @@ impl EditorShell {
         let trigger = Button::new(("avatar", at))
             .ghost()
             .p_0()
-            .w(px(hit_width))
-            .h(px(hit_height))
-            .rounded(ButtonRounded::Size(px(hit_width / 2.0)))
+            .w(px(HIT))
+            .h(px(HIT))
+            .rounded(ButtonRounded::Size(px(HIT / 2.0)))
             .opacity(avatar.opacity)
             .child(face)
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -244,21 +235,21 @@ impl EditorShell {
             .p(px(4.0))
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(px(size::TEXT))
                     .font_weight(FontWeight::MEDIUM)
                     .child(SharedString::from(avatar.display_name.clone())),
             );
         if let Some(email) = &avatar.email {
             card = card.child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .child(SharedString::from(email.clone())),
             );
         }
         card.child(
             div()
-                .text_size(px(12.0))
+                .text_size(px(size::LABEL_TEXT))
                 .text_color(palette.muted.hsla())
                 .child(SharedString::from(format!("{role} · {doing}"))),
         )
@@ -281,11 +272,10 @@ impl EditorShell {
         state: &ChromeState,
         rest: usize,
         everyone: bool,
-        compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let side = if compact { AVATAR_COMPACT } else { AVATAR };
+        let side = AVATAR;
         let count = state.collaborators.len();
         let label = if everyone {
             t_fmt(
@@ -307,7 +297,7 @@ impl EditorShell {
             .px(px(if everyone { 10.0 } else { 0.0 }))
             .rounded(ButtonRounded::Size(px(side / 2.0)))
             .bg(palette.hover.hsla())
-            .text_size(px(12.0))
+            .text_size(px(size::LABEL_TEXT))
             .font_weight(FontWeight::MEDIUM)
             .label(label);
         let people = state.collaborators.clone();
@@ -363,7 +353,7 @@ impl EditorShell {
                     .gap(px(12.0))
                     .h(px(LIST_ROW))
                     .px(px(12.0))
-                    .rounded(px(6.0))
+                    .rounded(px(size::RADIUS_CONTROL))
                     .hover(|style| style.bg(palette.hover.hsla()))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_presence_action(PresenceAction::Jump(jump.clone()), window, cx);
@@ -380,13 +370,13 @@ impl EditorShell {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .text_size(px(14.0))
+                            .text_size(px(size::TEXT))
                             .child(SharedString::from(person.display_name.clone())),
                     );
                 if person.idle {
                     row = row.child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(size::LABEL_TEXT))
                             .text_color(palette.muted.hsla())
                             .child(idle.clone()),
                     );
@@ -486,11 +476,11 @@ mod tests {
 
     #[test]
     fn the_window_width_decides_how_many_avatars_show() {
-        assert_eq!(shown_avatars(1_280.0, false), 4);
-        assert_eq!(shown_avatars(1_024.0, true), 3);
-        assert_eq!(shown_avatars(1_023.0, false), 2);
-        assert_eq!(shown_avatars(720.0, true), 2);
-        assert_eq!(shown_avatars(719.0, false), 0);
+        assert_eq!(shown_avatars(1_280.0), 4);
+        assert_eq!(shown_avatars(1_024.0), 3);
+        assert_eq!(shown_avatars(1_023.0), 2);
+        assert_eq!(shown_avatars(720.0), 2);
+        assert_eq!(shown_avatars(719.0), 0);
     }
 
     #[test]

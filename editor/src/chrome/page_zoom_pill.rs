@@ -26,7 +26,7 @@ use crate::theme::{ChromeTheme, size};
 /// The height of the pill's buttons.
 const BUTTON: f32 = 24.0;
 /// The size of the pill's icons.
-const ICON: f32 = 14.0;
+const ICON: f32 = size::SMALL_ICON;
 
 /// The pill's English page text, with the page counted from one.
 #[cfg(test)]
@@ -86,12 +86,12 @@ impl EditorShell {
         .gap(px(2.0))
         .px_1()
         .py(px(2.0))
-        .rounded_full()
+        .rounded(px(size::RADIUS))
         .border_1()
         .border_color(palette.line.hsla())
         .bg(palette.panel.hsla())
-        .shadow_sm()
-        .text_size(px(size::TEXT - 1.0));
+        .shadow(crate::theme::surface_shadow())
+        .text_size(px(size::LABEL_TEXT));
         if paging {
             let (before, after) = neighbours(pages);
             pill = pill
@@ -158,12 +158,12 @@ impl EditorShell {
         let color = if command.is_some() {
             palette.ink.hsla()
         } else {
-            palette.muted.hsla().opacity(0.6)
+            palette.ink.hsla().opacity(size::OFF)
         };
         let button = Button::new(id)
             .ghost()
             .p_0()
-            .rounded_full()
+            .rounded(px(size::RADIUS_CONTROL))
             .h(px(BUTTON))
             .w(px(BUTTON))
             .disabled(command.is_none())
@@ -191,7 +191,7 @@ impl EditorShell {
         let document = self.target.focus.clone();
         Button::new("pill-zoom-list")
             .ghost()
-            .rounded_full()
+            .rounded(px(size::RADIUS_CONTROL))
             .h(px(BUTTON))
             .px_1()
             .tooltip(t(cx, MessageKey::CommonZoom))

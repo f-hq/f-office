@@ -289,9 +289,9 @@ impl EditorShell {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when_open(open, palette.hover.hsla())
+            .when_open(open, palette.active.hsla())
             .tooltip_text(t(cx, MessageKey::EditorObjectLayoutOptions))
-            .child(Icon::WrapSquare.element(18.0, palette.ink.hsla()))
+            .child(Icon::WrapSquare.element(size::ICON, palette.ink.hsla()))
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.on_page.layout_open = !shell.on_page.layout_open;
                 cx.notify();
@@ -311,7 +311,7 @@ impl EditorShell {
         let own = &object.properties;
         let heading = |key: MessageKey| {
             div()
-                .text_size(px(12.0))
+                .text_size(px(size::LABEL_TEXT))
                 .text_color(palette.muted.hsla())
                 .child(t(cx, key))
         };
@@ -323,7 +323,7 @@ impl EditorShell {
                 .size(px(WRAP_SIDE))
                 .tooltip(t(cx, key))
                 .selected(own.wrap == wrap)
-                .child(icon.element(26.0, palette.ink.hsla()))
+                .child(icon.flat(size::LARGE_ICON, cx))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run(Command::Editor(wrap_command(wrap)), window, cx);
                 }))
@@ -334,7 +334,7 @@ impl EditorShell {
             let ink = if floats {
                 palette.ink.hsla()
             } else {
-                palette.muted.hsla().opacity(0.6)
+                palette.ink.hsla().opacity(size::OFF)
             };
             div()
                 .id(id)
@@ -372,8 +372,7 @@ impl EditorShell {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(15.0))
-                    .text_color(palette.accent.hsla())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(t(cx, MessageKey::EditorObjectLayoutOptions)),
             )
             .child(close);
@@ -424,18 +423,18 @@ impl EditorShell {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .when_open(paste.open, palette.hover.hsla())
+            .when_open(paste.open, palette.active.hsla())
             .tooltip_text(t(cx, MessageKey::EditorPasteOptions))
-            .child(Icon::Clipboard.element(16.0, ink))
-            .child(div().text_size(px(12.0)).child("(Ctrl)"))
-            .child(Icon::ChevronDown.element(10.0, ink))
+            .child(Icon::Clipboard.element(size::SMALL_ICON, ink))
+            .child(div().text_size(px(size::LABEL_TEXT)).child("(Ctrl)"))
+            .child(Icon::ChevronDown.element(size::ARROW_ICON, ink))
             .on_click(cx.listener(|shell, _, window, cx| {
                 let toggle = Command::Editor(EditorCommand::TogglePasteOptions);
                 shell.run(toggle, window, cx);
             }));
         let row = |format: PasteFormat, key: MessageKey, icon: Icon, id: &'static str| {
             let shown = if paste.format == format {
-                palette.hover.hsla()
+                palette.active.hsla()
             } else {
                 palette.panel.hsla()
             };
@@ -448,11 +447,11 @@ impl EditorShell {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .rounded(px(size::RADIUS))
+                .rounded(px(size::RADIUS_CONTROL))
                 .bg(shown)
                 .hover(|row| row.bg(palette.hover.hsla()))
                 .cursor_pointer()
-                .child(icon.element(20.0, ink))
+                .child(icon.element(size::ICON, ink))
                 .child(t(cx, key))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     let command = EditorCommand::SetPasteFormat(format);
@@ -470,7 +469,7 @@ impl EditorShell {
                 .child(
                     div()
                         .px_2()
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorPasteOptions)),
                 )

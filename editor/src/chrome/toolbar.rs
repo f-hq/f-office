@@ -1,4 +1,4 @@
-//! The toolbar: one row of formatting controls in groups, as in Google Docs.
+//! The toolbar: one row of formatting controls in groups on a raised strip.
 //!
 //! Each control shows the formatting at the caret or of the selection. When the window is too
 //! narrow, whole groups move into the overflow button at the right end, the group of rank 1 first,
@@ -48,18 +48,11 @@ const GAP: f32 = 2.0;
 const SEPARATOR: f32 = 13.0;
 /// The space inside the toolbar at each end.
 const PADDING: f32 = 8.0;
-/// The space between the toolbar and the window's edges, as between Google Docs' toolbar and
-/// its window's edges.
-const MARGIN: f32 = 16.0;
-/// The space below the toolbar's pill, above the ruler. With the header's 2 pixels below the menu
-/// bar's row it keeps the space under the pill near the space over it, from the menu bar's text.
-pub(super) const SPACE_BELOW: f32 = 6.0;
-/// The space above the toolbar's pill when no header area lies over it, as when the menus are
-/// hidden: the window's top edge does not touch the pill.
-pub(super) const SPACE_ABOVE_ALONE: f32 = 6.0;
+/// The widest that the overflow draws its groups before they go on in a next row.
+const OVERFLOW_WIDTH: f32 = 320.0;
 /// The width of the arrow part of a split button or a list.
 const ARROW: f32 = 16.0;
-/// The font sizes of the size list, in points, as in Google Docs.
+/// The font sizes of the size list, in points.
 pub const FONT_SIZES: [u32; 14] = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96];
 
 /// The styles of the toolbar's style list, which shows each in its own look.
@@ -79,7 +72,7 @@ const FONT_SIZE_RANGE: (f32, f32) = (1.0, 1638.0);
 pub enum ToolbarGroup {
     /// Undo and Redo.
     History,
-    /// Print and the zoom box.
+    /// Print, the format painter and the zoom box.
     Output,
     /// The styles list.
     Style,
@@ -277,8 +270,8 @@ impl Control {
         Control::Image,
         Control::Align,
         Control::LineSpacing,
-        Control::NumberedList,
         Control::BulletedList,
+        Control::NumberedList,
         Control::DecreaseIndent,
         Control::IncreaseIndent,
         Control::ClearFormatting,
@@ -317,12 +310,15 @@ impl Control {
     pub fn width(self) -> f32 {
         match self {
             Control::Style => 108.0,
-            Control::Font => 148.0,
+            Control::Font => 140.0,
             Control::Zoom => 56.0 + ARROW,
             Control::SizeBox => 36.0 + ARROW,
             Control::LineStyle => 76.0,
             Control::LineWeight => 60.0,
-            Control::Align
+            Control::TextColor
+            | Control::Highlight
+            | Control::Align
+            | Control::LineSpacing
             | Control::NumberedList
             | Control::BulletedList
             | Control::Borders
@@ -442,15 +438,7 @@ pub fn fit(groups: &[(ToolbarGroup, f32)], available: f32) -> Vec<ToolbarGroup> 
 
 /// The width that the toolbar has in a window of the given width.
 pub fn available_width(window_width: f32) -> f32 {
-    window_width - 2.0 * MARGIN
-}
-
-/// How the zoom box shows a zoom.
-pub fn zoom_text(level: ZoomLevel) -> SharedString {
-    match level.percent() {
-        None => "Fit".into(),
-        Some(percent) => format!("{percent}%").into(),
-    }
+    window_width - 2.0 * size::EDGE
 }
 
 /// How the size box shows a size in half points; empty for a mixed size.
@@ -509,12 +497,15 @@ pub(super) struct ToolbarState {
     /// Whether the document has a comment or a tracked change, which the review panel's button
     /// shows for.
     has_review: bool,
+    /// Whether the header's menu row shows, which holds the comments and the editing mode.
+    pub(super) menu_row: bool,
     _events: Subscription,
 }
 
 impl ToolbarState {
     pub(super) fn new(
         state: &ChromeState,
+        menu_row: bool,
         window: &mut Window,
         cx: &mut Context<EditorShell>,
     ) -> ToolbarState {
@@ -539,6 +530,7 @@ impl ToolbarState {
             border_item: Some(CellBorderSides::All),
             in_table: state.in_table,
             has_review: !state.review.is_empty(),
+            menu_row,
             _events: size_events,
         }
     }
@@ -736,12 +728,15 @@ impl EditorShell {
         if group == ToolbarGroup::Table && !self.toolbar.in_table {
             return Vec::new();
         }
+        // The desktop app's title bar has Print.
         let unified = self.config().unified_titlebar;
         Control::ALL
             .into_iter()
             .filter(|control| {
                 control.group() == group
                     && !(unified && *control == Control::Print)
+                    && !(self.toolbar.menu_row
+                        && matches!(control, Control::ReviewPanel | Control::Mode))
                     && (*control != Control::ReviewPanel || self.toolbar.has_review)
                     && control
                         .commands()
@@ -785,7 +780,7 @@ impl EditorShell {
         let color = if enabled(&command, state) {
             palette.ink.hsla()
         } else {
-            palette.muted.hsla().opacity(0.6)
+            palette.ink.hsla().opacity(size::OFF)
         };
         self.command_button(id, command, state, cx)
             .child(icon.element(size::ICON, color))
@@ -799,7 +794,7 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .w(px(ARROW))
             .tooltip(tooltip)
-            .child(Icon::ChevronDown.element(12.0, palette.ink.hsla()))
+            .child(Icon::ChevronDown.element(size::ARROW_ICON, palette.ink.hsla()))
     }
 
     /// A list button: a label and an arrow that opens a menu. A label too long for the button
@@ -828,59 +823,65 @@ impl EditorShell {
                             .text_ellipsis()
                             .child(text),
                     )
-                    .child(Icon::ChevronDown.element(12.0, palette.ink.hsla())),
+                    .child(Icon::ChevronDown.element(size::ARROW_ICON, palette.ink.hsla())),
             )
     }
 
-    /// The mode button: the icon of the editing mode and an arrow, which open the menu of the
-    /// three modes, each off where the access does not allow it. Suggesting fills the button.
-    fn render_mode(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
-        use EditorCommand as E;
-        let palette = ChromeTheme::palette(cx);
-        let fg = palette.ink.hsla();
+    /// The editing modes that the chrome offers.
+    pub(super) fn editing_modes(&self, cx: &App) -> Vec<EditingMode> {
+        EDITING_MODES
+            .into_iter()
+            .filter(|mode| {
+                self.available(&Command::Editor(EditorCommand::SetEditingMode(*mode)), cx)
+            })
+            .collect()
+    }
+
+    /// `button` with the menu of `modes`, each off where the access does not allow it.
+    pub(super) fn mode_menu(
+        &self,
+        button: Button,
+        modes: Vec<EditingMode>,
+        state: &ChromeState,
+    ) -> impl IntoElement + use<> {
         let current = state.view.editing_mode;
         let access = state.access;
         let document = self.target.focus.clone();
-        let modes: Vec<EditingMode> = EDITING_MODES
-            .into_iter()
-            .filter(|mode| self.available(&Command::Editor(E::SetEditingMode(*mode)), cx))
-            .collect();
-        let button = Button::new("editing-mode")
-            .ghost()
-            .px_0()
-            .h(px(size::BUTTON))
-            .w(px(Control::Mode.width()))
-            .when(current == EditingMode::Suggesting, |button| {
-                button.bg(palette.active.hsla())
-            })
-            .tooltip(mode_label_for(current, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .w_full()
-                    .child(mode_icon(current).element(size::ICON, fg))
-                    .child(Icon::ChevronDown.element(12.0, fg)),
-            )
-            .dropdown_menu(move |mut menu, _, cx| {
-                menu = menu.action_context(document.clone());
-                for mode in modes.iter().copied() {
-                    menu = menu.menu_with_check_and_disabled(
-                        mode_label_for(mode, cx),
-                        mode == current,
-                        Box::new(RunCommand(Command::Editor(E::SetEditingMode(mode)))),
-                        !access.allows(mode),
-                    );
-                }
-                menu
-            });
-        div()
-            .flex_none()
-            .debug_selector(|| "editing-mode".to_owned())
-            .child(button)
-            .into_any_element()
+        button.dropdown_menu(move |mut menu, _, cx| {
+            menu = menu.action_context(document.clone());
+            for mode in modes.iter().copied() {
+                menu = menu.menu_with_check_and_disabled(
+                    mode_label_for(mode, cx),
+                    mode == current,
+                    Box::new(RunCommand(Command::Editor(EditorCommand::SetEditingMode(
+                        mode,
+                    )))),
+                    !access.allows(mode),
+                );
+            }
+            menu
+        })
+    }
+
+    /// The mode button: the icon of the editing mode and an arrow, which open the menu of the
+    /// modes. Suggesting fills the button.
+    fn render_mode(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
+        let palette = ChromeTheme::palette(cx);
+        let current = state.view.editing_mode;
+        let button = with_arrow(
+            Button::new("editing-mode"),
+            mode_icon(current).element(size::ICON, palette.ink.hsla()),
+            cx,
+        )
+        .when(current == EditingMode::Suggesting, |button| {
+            button.bg(palette.active.hsla())
+        })
+        .tooltip(mode_label_for(current, cx));
+        super::tagged(
+            "editing-mode",
+            self.mode_menu(button, self.editing_modes(cx), state),
+        )
+        .into_any_element()
     }
 
     fn render_control(
@@ -901,15 +902,11 @@ impl EditorShell {
             Control::Redo => self
                 .icon_button("redo", Icon::Redo, Command::Editor(E::Redo), state, cx)
                 .into_any_element(),
-            Control::Print => self
-                .icon_button(
-                    "print",
-                    Icon::Print,
-                    Command::Host(HostAction::Print),
-                    state,
-                    cx,
-                )
-                .into_any_element(),
+            Control::Print => {
+                let print = Command::Host(HostAction::Print);
+                self.icon_button("print", Icon::Print, print, state, cx)
+                    .into_any_element()
+            }
             Control::PaintFormat => self
                 .command_button(
                     "paint-format",
@@ -918,7 +915,10 @@ impl EditorShell {
                     cx,
                 )
                 .selected(state.view.paint_format_active)
-                .child(Icon::PaintFormat.element(size::ICON, fg))
+                .child(
+                    Icon::PaintFormat
+                        .element(size::ICON, face_color(state.view.paint_format_active, cx)),
+                )
                 .into_any_element(),
             Control::Zoom => {
                 let current = state.view.zoom;
@@ -926,7 +926,7 @@ impl EditorShell {
                     .into_iter()
                     .filter(|level| self.available(&Command::Editor(E::SetZoom(*level)), cx))
                     .collect();
-                // The whole box opens the list, as Google Docs' zoom box does.
+                // The whole box opens the list, as the style box does.
                 self.list_button(
                     "zoom-list",
                     zoom_label_for(current, cx),
@@ -991,7 +991,7 @@ impl EditorShell {
             Control::Shrink => self
                 .icon_button(
                     "shrink",
-                    Icon::Minus,
+                    Icon::FontShrink,
                     Command::Editor(E::ShrinkFontOnePoint),
                     state,
                     cx,
@@ -1000,7 +1000,7 @@ impl EditorShell {
             Control::Grow => self
                 .icon_button(
                     "grow",
-                    Icon::Plus,
+                    Icon::FontGrow,
                     Command::Editor(E::GrowFontOnePoint),
                     state,
                     cx,
@@ -1029,19 +1029,12 @@ impl EditorShell {
                     )
                     .into_any_element()
             }
-            Control::Bold => self.toggle(
-                "bold",
-                E::ToggleBold,
-                format.bold,
-                letter("B", fg).font_weight(FontWeight::BOLD),
-                state,
-                cx,
-            ),
+            Control::Bold => self.toggle("bold", E::ToggleBold, format.bold, Icon::Bold, state, cx),
             Control::Italic => self.toggle(
                 "italic",
                 E::ToggleItalic,
                 format.italic,
-                letter("I", fg).italic(),
+                Icon::Italic,
                 state,
                 cx,
             ),
@@ -1049,7 +1042,7 @@ impl EditorShell {
                 "underline",
                 E::ToggleUnderline,
                 format.underline,
-                letter("U", fg).underline(),
+                Icon::Underline,
                 state,
                 cx,
             ),
@@ -1078,22 +1071,22 @@ impl EditorShell {
             Control::LineSpacing => {
                 let (entries, depth) =
                     entries_under(self, TopMenu::Format, "Line & paragraph spacing", state, cx);
-                Button::new("line-spacing")
-                    .ghost()
-                    .h(px(size::BUTTON))
-                    .w(px(size::BUTTON))
-                    .tooltip(t(cx, MessageKey::EditorMenuLineSpacing))
-                    .child(Icon::LineSpacing.element(size::ICON, fg))
-                    .dropdown_menu(move |menu, window, cx| {
-                        fill(
-                            menu.action_context(document.clone()),
-                            &entries,
-                            depth,
-                            window,
-                            cx,
-                        )
-                    })
-                    .into_any_element()
+                with_arrow(
+                    Button::new("line-spacing"),
+                    Icon::LineSpacing.element(size::ICON, fg),
+                    cx,
+                )
+                .tooltip(t(cx, MessageKey::EditorMenuLineSpacing))
+                .dropdown_menu(move |menu, window, cx| {
+                    fill(
+                        menu.action_context(document.clone()),
+                        &entries,
+                        depth,
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element()
             }
             Control::NumberedList => self.render_list(
                 ListButton {
@@ -1203,13 +1196,14 @@ impl EditorShell {
         id: &'static str,
         command: EditorCommand,
         toggle: TriState,
-        face: impl IntoElement,
+        icon: Icon,
         state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let on = pressed(toggle);
         self.command_button(id, Command::Editor(command), state, cx)
-            .selected(pressed(toggle))
-            .child(face)
+            .selected(on)
+            .child(icon.element(size::ICON, face_color(on, cx)))
             .into_any_element()
     }
 
@@ -1249,21 +1243,17 @@ impl EditorShell {
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let current = state.format.text_color_hex.clone();
-        let bar = text_color_hsla(current.as_deref());
-        let trigger = Button::new("text-color")
-            .ghost()
-            .p_0()
-            .h(px(size::BUTTON))
-            .w(px(Control::TextColor.width()))
-            .tooltip(t(cx, MessageKey::EditorToolbarTextColor))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(letter("A", palette.ink.hsla()).font_weight(FontWeight::BOLD))
-                    .child(div().h(px(3.0)).w(px(14.0)).bg(bar)),
-            );
+        // The automatic color is black on the white page, and the ink of the theme here.
+        let bar = match &current {
+            Some(hex) => text_color_hsla(Some(hex)),
+            None => palette.ink.hsla(),
+        };
+        let trigger = with_arrow(
+            Button::new("text-color"),
+            icon_over_bar(Icon::TextColor, bar, palette.ink.hsla()),
+            cx,
+        )
+        .tooltip(t(cx, MessageKey::EditorToolbarTextColor));
         let shell = cx.entity().downgrade();
         let theme = state.theme_colors;
         self.popover("text-color-palette", popup, trigger, cx, move |_, cx| {
@@ -1286,20 +1276,12 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let current = state.format.highlight;
         let bar = current.map_or(palette.line.hsla(), highlight_hsla);
-        let trigger = Button::new("highlight")
-            .ghost()
-            .p_0()
-            .h(px(size::BUTTON))
-            .w(px(Control::Highlight.width()))
-            .tooltip(t(cx, MessageKey::EditorToolbarHighlightColor))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(Icon::Highlight.element(14.0, palette.ink.hsla()))
-                    .child(div().h(px(3.0)).w(px(14.0)).bg(bar)),
-            );
+        let trigger = with_arrow(
+            Button::new("highlight"),
+            icon_over_bar(Icon::Highlight, bar, palette.ink.hsla()),
+            cx,
+        )
+        .tooltip(t(cx, MessageKey::EditorToolbarHighlightColor));
         let shell = cx.entity().downgrade();
         self.popover(
             "highlight-palette",
@@ -1369,32 +1351,17 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let fg = palette.ink.hsla();
         let color = state.view.border_pen.color.map(Rgb::from_bytes);
-        let trigger = Button::new("pen-color")
-            .ghost()
-            .h(px(size::BUTTON))
-            .w(px(Control::PenColor.width()))
-            .tooltip(t(cx, MessageKey::EditorMenuBorderColor))
-            .disabled(!state.in_table)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(Icon::Borders.element(14.0, fg))
-                            .child(
-                                div()
-                                    .h(px(3.0))
-                                    .w(px(14.0))
-                                    .bg(text_color_hsla(color.map(Rgb::hex).as_deref())),
-                            ),
-                    )
-                    .child(Icon::ChevronDown.element(12.0, fg)),
-            );
+        let bar = match color {
+            Some(color) => text_color_hsla(Some(&color.hex())),
+            None => fg,
+        };
+        let trigger = with_arrow(
+            Button::new("pen-color"),
+            icon_over_bar(Icon::Borders, bar, fg),
+            cx,
+        )
+        .tooltip(t(cx, MessageKey::EditorMenuBorderColor))
+        .disabled(!state.in_table);
         let shell = cx.entity().downgrade();
         let theme = state.theme_colors;
         let current = color.map(Rgb::hex);
@@ -1425,21 +1392,12 @@ impl EditorShell {
                 self.available(&Command::Editor(EditorCommand::Align(*alignment)), cx)
             })
             .collect();
-        let trigger = Button::new("align")
-            .ghost()
-            .h(px(size::BUTTON))
-            .w(px(Control::Align.width()))
-            .tooltip(t(cx, MessageKey::EditorToolbarAlign))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        alignment_icon(current.unwrap_or(Alignment::Start)).element(size::ICON, fg),
-                    )
-                    .child(Icon::ChevronDown.element(12.0, fg)),
-            );
+        let trigger = with_arrow(
+            Button::new("align"),
+            alignment_icon(current.unwrap_or(Alignment::Start)).element(size::ICON, fg),
+            cx,
+        )
+        .tooltip(t(cx, MessageKey::EditorToolbarAlign));
         let shell = cx.entity().downgrade();
         self.popover("align-options", Popup::Align, trigger, cx, move |_, cx| {
             let palette = ChromeTheme::palette(cx);
@@ -1491,11 +1449,10 @@ impl EditorShell {
             pressed,
             library,
         } = list;
-        let palette = ChromeTheme::palette(cx);
         let main = self
             .command_button(id, Command::Editor(command), state, cx)
             .selected(pressed)
-            .child(icon.element(size::ICON, palette.ink.hsla()));
+            .child(icon.element(size::ICON, face_color(pressed, cx)));
         let (entries, depth) = entries_under(self, TopMenu::Format, library, state, cx);
         if entries.is_empty() {
             return main.into_any_element();
@@ -1576,7 +1533,7 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .w(px(size::BUTTON))
             .tooltip(t(cx, MessageKey::CommonMore))
-            .child(Icon::MoreVertical.element(size::ICON, palette.ink.hsla()));
+            .child(Icon::More.element(size::ICON, palette.ink.hsla()));
         let opened = cx.entity().downgrade();
         let shell = cx.entity().downgrade();
         Popover::new("toolbar-overflow")
@@ -1602,26 +1559,26 @@ impl EditorShell {
     /// The groups of the overflow, in the toolbar's order.
     fn render_overflow(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state(cx);
-        let rtl = is_rtl(cx);
-        let border = ChromeTheme::palette(cx).line.hsla();
         let mut collapsed = self.collapsed_groups(window, cx);
         collapsed.sort_by_key(|group| ToolbarGroup::ALL.iter().position(|other| other == group));
         let panel = div()
             .debug_selector(|| "toolbar-overflow-panel".to_owned())
             .flex();
-        let mut panel = if rtl {
+        if is_rtl(cx) {
             panel.flex_row_reverse()
         } else {
             panel.flex_row()
         }
-        .items_center();
-        for (index, group) in collapsed.into_iter().enumerate() {
-            if index > 0 {
-                panel = panel.child(separator(border));
-            }
-            panel = panel.child(self.render_group(group, &state, cx));
-        }
-        panel.into_any_element()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .max_w(px(OVERFLOW_WIDTH))
+        .children(
+            collapsed
+                .into_iter()
+                .map(|group| self.render_group(group, &state, cx)),
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_toolbar(
@@ -1652,12 +1609,13 @@ impl EditorShell {
         .flex_none()
         .items_center()
         .h(px(size::TOOLBAR))
-        .mx(px(MARGIN))
-        .mt(px(self.toolbar_top_margin(state)))
-        .mb(px(SPACE_BELOW))
+        .mx(px(size::EDGE))
+        .mt(px(self.top_rows(state).space_above_commands()))
         .px(px(PADDING))
-        .rounded(px(size::RADIUS * 2.0))
-        .bg(palette.hover.hsla())
+        .rounded(px(size::RADIUS))
+        .border_1()
+        .border_color(border)
+        .bg(palette.panel.hsla())
         .overflow_hidden();
         let (right_end, groups): (Vec<ToolbarGroup>, Vec<ToolbarGroup>) = shown
             .into_iter()
@@ -1693,7 +1651,7 @@ fn separator(color: Hsla) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(SEPARATOR))
-        .h(px(20.0))
+        .h(px(18.0))
         .flex()
         .justify_center()
         .child(div().w(px(1.0)).h_full().bg(color))
@@ -1726,9 +1684,62 @@ fn size_menu(mut menu: PopupMenu, current: Option<u32>) -> PopupMenu {
     menu
 }
 
-/// A letter as a toolbar face, such as the B of Bold.
-fn letter(text: &'static str, color: Hsla) -> gpui::Div {
-    div().text_size(px(15.0)).text_color(color).child(text)
+/// The color of a control's icon: the accent while the control is pressed.
+fn face_color(on: bool, cx: &App) -> Hsla {
+    let palette = ChromeTheme::palette(cx);
+    if on {
+        palette.accent.hsla()
+    } else {
+        palette.ink.hsla()
+    }
+}
+
+/// An icon with a bar of the color that its control applies under it.
+fn icon_over_bar(icon: Icon, bar: Hsla, ink: Hsla) -> Div {
+    div()
+        .relative()
+        .size(px(size::BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon.element(size::ICON, ink))
+        .child(
+            div()
+                .absolute()
+                .bottom(px(2.0))
+                .h(px(2.0))
+                .w(px(16.0))
+                .bg(bar),
+        )
+}
+
+/// `button` as a face with the arrow of a list beside it.
+fn with_arrow(button: Button, face: impl IntoElement, cx: &App) -> Button {
+    let ink = ChromeTheme::palette(cx).ink.hsla();
+    button
+        .ghost()
+        .px_0()
+        .h(px(size::BUTTON))
+        .w(px(size::BUTTON + ARROW))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(size::BUTTON))
+                        .flex()
+                        .justify_center()
+                        .child(face),
+                )
+                .child(
+                    div()
+                        .w(px(ARROW))
+                        .flex()
+                        .child(Icon::ChevronDown.element(size::ARROW_ICON, ink)),
+                ),
+        )
 }
 
 /// The icon of an alignment.
@@ -1969,7 +1980,7 @@ fn color_palette(
         .child(automatic)
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(px(size::LABEL_TEXT))
                 .child(t(cx, MessageKey::EditorToolbarThemeColors)),
         )
         .child(
@@ -1981,7 +1992,7 @@ fn color_palette(
         )
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(px(size::LABEL_TEXT))
                 .child(t(cx, MessageKey::EditorToolbarStandardColors)),
         )
         .child(div().flex().flex_row().gap(px(4.0)).children(standard))

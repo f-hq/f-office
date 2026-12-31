@@ -27,6 +27,7 @@ pub mod find_bar;
 mod format_words;
 mod header;
 pub mod icons;
+mod layout;
 mod link_chip;
 pub mod link_popover;
 pub mod measure;
@@ -70,6 +71,7 @@ use gpui_component::{
 
 use f_office::transaction::SourceDocument;
 
+use self::layout::{CommandLayout, TopRows};
 use crate::clipboard::PasteKind;
 use crate::contract::{
     CommandOutcome, CommentThread, EditRange, EditRefusal, EditingAccess, EditorCommand,
@@ -1270,7 +1272,8 @@ impl EditorShell {
         .detach();
         theme::apply(state.view.theme, window.appearance(), cx);
         let header = header::HeaderState::new(&state, window, cx);
-        let toolbar = toolbar::ToolbarState::new(&state, window, cx);
+        let top_rows = TopRows::of(&target_handle.config, &state);
+        let toolbar = toolbar::ToolbarState::new(&state, top_rows.menus, window, cx);
         let find_bar = find_bar::FindBarState::new(window, cx);
         let link_popover = link_popover::LinkPopoverState::new(window, cx);
         let review_panel = review_panel::ReviewPanelState::new(window, cx);
@@ -1281,8 +1284,7 @@ impl EditorShell {
         let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
         let about_dialog = about_dialog::AboutDialogState::new(cx);
         let account_popover = account_popover::AccountPopoverState::new(window, cx);
-        let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
-        let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
+        let bars = cached_bars::CachedBars::new(shell_weak, &state, top_rows, cx);
         let mut shell = EditorShell {
             target: target_handle,
             theme: state.view.theme,
@@ -1358,21 +1360,9 @@ impl EditorShell {
         &self.target.config
     }
 
-    /// Whether the chrome draws the header's area above the toolbar: always `true` for the
-    /// unified desktop title bar (which never collapses), otherwise when the classic header or
-    /// menu bar is drawn and compact chrome is off.
-    fn draws_header_area(&self, state: &ChromeState) -> bool {
-        draws_header_area_for(&self.target.config, state)
-    }
-
-    /// Total outer height of the header bar area in logical pixels.
-    fn header_height(&self, state: &ChromeState) -> f32 {
-        header_height_for(&self.target.config, state)
-    }
-
-    /// Top margin above the toolbar pill in logical pixels.
-    pub(super) fn toolbar_top_margin(&self, state: &ChromeState) -> f32 {
-        toolbar_top_margin_for(&self.target.config, state)
+    /// The rows that the chrome draws above the document.
+    fn top_rows(&self, state: &ChromeState) -> TopRows {
+        TopRows::of(&self.target.config, state)
     }
 
     /// Toggles local AutoSave via the host target.
@@ -1573,7 +1563,8 @@ impl EditorShell {
         if state.view.compact_chrome {
             self.menu_bar.close();
         }
-        let toolbar_top_margin = self.toolbar_top_margin(&state);
+        let top_rows = self.top_rows(&state);
+        self.toolbar.menu_row = top_rows.menus;
         let header_active = self.menu_bar.open().is_some() || self.header.has_focus(window, cx);
         let toolbar_active = self.toolbar_popover_open()
             || self.overflow_open()
@@ -1587,7 +1578,7 @@ impl EditorShell {
         }
         self.bars.sync(
             &state,
-            toolbar_top_margin,
+            top_rows,
             (header_active, toolbar_active, ruler_active),
             cx,
         );
@@ -1730,7 +1721,7 @@ impl Render for EditorShell {
         }
         let config = self.target.config.clone();
         let palette = ChromeTheme::palette(cx);
-        let draws_header = self.draws_header_area(&state);
+        let top_rows = self.top_rows(&state);
         let mut root = div()
             .id("editor-shell")
             .key_context(CONTEXT)
@@ -1751,11 +1742,13 @@ impl Render for EditorShell {
             .text_color(palette.ink.hsla())
             .text_size(gpui::px(theme::size::TEXT));
         root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks_for(cx));
-        if !config.paper_only && draws_header {
-            root = root.child(self.bars.header_element(self.header_height(&state)));
+        if !config.paper_only && top_rows.has_header() {
+            root = root.child(self.bars.header_element(top_rows.header_height()));
         }
         if !config.paper_only && config.toolbar {
-            root = root.child(self.bars.toolbar_element(self.toolbar_top_margin(&state)));
+            root = root.child(match top_rows.commands {
+                CommandLayout::Toolbar => self.bars.toolbar_element(top_rows.commands_height()),
+            });
         }
         let rulers = !config.paper_only && config.ruler && state.view.show_ruler;
         if rulers {
@@ -1823,44 +1816,6 @@ impl Render for EditorShell {
     }
 }
 
-/// Whether the chrome draws the header area above the toolbar for `config` and `state`.
-fn draws_header_area_for(config: &ChromeConfig, state: &ChromeState) -> bool {
-    if config.unified_titlebar {
-        true
-    } else {
-        !state.view.compact_chrome && (config.header || config.menu_bar)
-    }
-}
-
-/// Outer height of the header area in logical pixels for `config` and `state`.
-fn header_height_for(config: &ChromeConfig, state: &ChromeState) -> f32 {
-    if config.unified_titlebar {
-        let menu = if config.menu_bar && !state.view.compact_chrome {
-            theme::size::MENU_ROW
-        } else {
-            0.0
-        };
-        theme::size::UNIFIED_TITLEBAR + menu
-    } else {
-        theme::size::HEADER
-    }
-}
-
-/// Top margin above the toolbar pill in logical pixels for `config` and `state`.
-fn toolbar_top_margin_for(config: &ChromeConfig, state: &ChromeState) -> f32 {
-    if config.unified_titlebar {
-        if config.menu_bar && !state.view.compact_chrome {
-            theme::size::UNIFIED_MENU_GAP
-        } else {
-            toolbar::SPACE_ABOVE_ALONE
-        }
-    } else if draws_header_area_for(config, state) {
-        0.0
-    } else {
-        toolbar::SPACE_ABOVE_ALONE
-    }
-}
-
 /// A raised surface over the document view: the find bar, the link popover and chip, the toast
 /// and the dialogs.
 fn surface(cx: &App) -> gpui::Div {
@@ -1870,7 +1825,7 @@ fn surface(cx: &App) -> gpui::Div {
         .border_1()
         .border_color(palette.line.hsla())
         .rounded(px(theme::size::RADIUS))
-        .shadow_lg()
+        .shadow(theme::surface_shadow())
 }
 
 /// A control with a name that the tests find it by.
@@ -1893,7 +1848,7 @@ fn icon_button(
     let color = if on {
         palette.ink.hsla()
     } else {
-        palette.muted.hsla().opacity(0.6)
+        palette.ink.hsla().opacity(theme::size::OFF)
     };
     Button::new(id)
         .ghost()
@@ -1902,7 +1857,7 @@ fn icon_button(
         .w(px(theme::size::BUTTON))
         .tooltip(tooltip.into())
         .disabled(!on)
-        .child(icon.element(16.0, color))
+        .child(icon.element(theme::size::SMALL_ICON, color))
 }
 
 /// Whether `Save to Drive` should be shown for `sync` (registered in `config` and still local).

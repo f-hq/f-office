@@ -22,7 +22,7 @@ use crate::chrome::menus::enabled;
 use crate::chrome::{ChromeState, EditorShell};
 use crate::contract::EditorCommand;
 use crate::i18n::{MessageKey, t};
-use crate::theme::ChromeTheme;
+use crate::theme::{ChromeTheme, size};
 
 /// The most rows that the list shows.
 const MOST_ROWS: usize = 12;
@@ -236,7 +236,7 @@ impl EditorShell {
                 .justify_between()
                 .px_2()
                 .py_1()
-                .rounded(px(6.0))
+                .rounded(px(size::RADIUS_CONTROL))
                 .cursor_pointer()
                 .child(menu_path_for(row, cx))
                 .children(key)

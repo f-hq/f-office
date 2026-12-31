@@ -5,7 +5,7 @@
 //! The editor's window follows the theme that the user chose: Light, Dark, or System, which
 //! follows the system's appearance and changes with it.
 
-use gpui::{App, Global, Hsla, Rgba, WindowAppearance, px};
+use gpui::{App, BoxShadow, Global, Hsla, Rgba, WindowAppearance, point, px};
 use gpui_component::theme::{Theme, ThemeMode as KitMode};
 
 use crate::contract::ThemeMode;
@@ -214,62 +214,77 @@ pub fn register_kbd_symbol_font(cx: &gpui::App) -> anyhow::Result<()> {
         .add_fonts(vec![std::borrow::Cow::Borrowed(KBD_SYMBOLS_FONT_BYTES)])
 }
 
-/// The sizes of the chrome, in logical pixels.
+/// The sizes of the chrome, in logical pixels, from `sizePx` and `type` of
+/// `docs/design-system/tokens.json` where it has them.
 pub mod size {
-    /// The radius of a card or a popover.
-    pub const RADIUS: f32 = 12.0;
-    /// The radius of a control.
-    pub const RADIUS_CONTROL: f32 = 8.0;
-    /// The height of the header row: f-office.org's title row and menu bar (from 6 to 56 pixels)
-    /// with 2 pixels under the menu bar's row, so that the toolbar's pill starts 8 pixels under
-    /// the menu bar's text. The 40-pixel mark and buttons lie in its middle, from 9 to 49 pixels.
-    pub const HEADER: f32 = 58.0;
-    /// The height of the unified desktop title bar row (traffic lights / window controls, compact
-    /// mark, document title, Save/Print, local AutoSave toggle, Local pill, Files, Theme).
-    pub const UNIFIED_TITLEBAR: f32 = 40.0;
-    /// The side of the compact F-Office mark inside the unified desktop title bar.
-    pub const UNIFIED_MARK: f32 = 22.0;
-    /// The text size of the document title inside the unified desktop title bar.
-    pub const UNIFIED_TITLE: f32 = 14.0;
-    /// The height of the document title field inside the unified desktop title bar.
-    pub const UNIFIED_TITLE_ROW: f32 = 26.0;
-    /// The side of action icons inside the unified desktop title bar.
-    pub const UNIFIED_ICON: f32 = 18.0;
-    /// The side of the sync status icon inside the unified desktop title bar.
-    pub const UNIFIED_SYNC_ICON: f32 = 16.0;
-    /// The space between the slim Linux menu bar row and the toolbar pill below it.
-    pub const UNIFIED_MENU_GAP: f32 = 4.0;
-    /// The space at each end of the header and between its controls: that of f-office.org's
-    /// header on a window wider than 640 pixels (`px-4`, `gap-3`).
-    pub const HEADER_GAP: f32 = 12.0;
-    /// The padding at each end of the header.
-    pub const HEADER_PADDING: f32 = 16.0;
-    /// The side of the header's round buttons, such as the theme button (`size-10`).
-    pub const HEADER_BUTTON: f32 = 40.0;
-    /// The side of the F-Office mark in its 40-pixel box (`size-10` with `p-1`).
-    pub const MARK: f32 = 32.0;
-    /// The side of the theme button's sun or moon (`size-5`).
-    pub const HEADER_ICON: f32 = 20.0;
-    /// The text size of the document's title (`text-lg`).
-    pub const TITLE: f32 = 18.0;
-    /// The height of the header's title row (`text-lg` with `py-0.5`).
-    pub const TITLE_ROW: f32 = 28.0;
-    /// The height of the menu bar's row under the title (`text-sm` with `py-0.5`).
-    pub const MENU_ROW: f32 = 24.0;
-    /// The height of the header's pill buttons and of the sync indicator (`h-9`).
-    pub const PILL: f32 = 36.0;
-    /// The height of the toolbar.
+    /// The radius of a small surface, such as a tag (`small-radius`).
+    pub const SMALL_RADIUS: f32 = 3.0;
+    /// The radius of a control (`button-radius`).
+    pub const RADIUS_CONTROL: f32 = 5.0;
+    /// The radius of a toolbar, a menu, a popover or a dialog (`surface-radius`).
+    pub const RADIUS: f32 = 8.0;
+    /// The height of the title row: the mark, the title, the command search and the document's
+    /// state. On the desktop it is the window's title bar.
+    pub const TITLE_ROW: f32 = 32.0;
+    /// The height of the row under it: the menus, the comments and the editing mode.
+    pub const MENU_ROW: f32 = 26.0;
+    /// The height of both rows.
+    pub const HEADER: f32 = TITLE_ROW + MENU_ROW;
+    /// The space at each end of the header and of the toolbar's strip.
+    pub const EDGE: f32 = 12.0;
+    /// The height of a control in the title row and of the command search.
+    pub const TITLE_BUTTON: f32 = 26.0;
+    /// The height of a bordered button at the end of the menu row.
+    pub const PILL: f32 = 22.0;
+    /// The side of the F-Office mark.
+    pub const MARK: f32 = 22.0;
+    /// The height of the toolbar's strip (`tool-height`).
     pub const TOOLBAR: f32 = 40.0;
     /// The height of the horizontal ruler, and the width of the vertical ruler.
     pub const RULER: f32 = 24.0;
-    /// The side of an icon button.
-    pub const BUTTON: f32 = 28.0;
-    /// The side of an icon.
+    /// The side of a button of the toolbar (`tool-target`).
+    pub const BUTTON: f32 = 30.0;
+    /// The side of an icon of the toolbar (`tool-icon`).
     pub const ICON: f32 = 18.0;
-    /// The text size of the controls.
-    pub const TEXT: f32 = 14.0;
+    /// The side of an icon in the header, a menu or a pane (`small-icon`).
+    pub const SMALL_ICON: f32 = 16.0;
+    /// The side of an icon in two flat colors (`large-icon`).
+    pub const LARGE_ICON: f32 = 32.0;
+    /// The side of the arrow of a button that opens a list.
+    pub const ARROW_ICON: f32 = 12.0;
+    /// The text size of a control (`control`).
+    pub const TEXT: f32 = 13.0;
+    /// The text size of a label (`label`).
+    pub const LABEL_TEXT: f32 = 12.0;
+    /// The text size of a caption (`caption`).
+    pub const CAPTION_TEXT: f32 = 11.0;
     /// The text size of the rulers' numbers.
     pub const TEXT_SMALL: f32 = 10.0;
+    /// The opacity of a control that is off.
+    pub const OFF: f32 = 0.42;
+}
+
+/// The shadow under a menu, a popover or a dialog, as the design system's `.popover` has it.
+#[must_use]
+pub fn surface_shadow() -> Vec<BoxShadow> {
+    let shadow = |color: u32, y: f32, blur: f32| BoxShadow {
+        color: gpui::rgba(color).into(),
+        offset: point(px(0.0), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.0),
+        inset: false,
+    };
+    // GPUI blurs by a deviation, which is half of CSS's blur radius: 28 and 3 pixels there.
+    vec![
+        shadow(0x1931_4d26, 8.0, 14.0),
+        shadow(0x0000_0011, 1.0, 1.5),
+    ]
+}
+
+/// The shade over the window behind a dialog.
+#[must_use]
+pub fn backdrop() -> Hsla {
+    gpui::rgba(0x1528_4055).into()
 }
 
 /// The theme of the window: what the user chose, and whether the window is dark.

@@ -767,7 +767,7 @@ impl EditorShell {
                             .bg(palette.panel.hsla())
                             .border_1()
                             .border_color(palette.line.hsla())
-                            .shadow_sm()
+                            .shadow(crate::theme::surface_shadow())
                             .text_size(px(size::TEXT_SMALL))
                             .text_color(palette.ink.hsla())
                             .whitespace_nowrap()

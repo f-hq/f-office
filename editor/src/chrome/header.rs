@@ -1,7 +1,7 @@
-//! The header, as f-office.org's header draws it, in two rows: at the left the F-Office mark
-//! across both rows, the document's title in the top row and the menu bar under it; at the right
-//! the cloud bar of f-office.org: the sync indicator, Files, Share, the theme button, and Connect
-//! agent or the agents, always last.
+//! The header, in the design system's two rows: the title row with the mark, the first commands,
+//! the document's title, the command search and the document's state, and under it the menu bar
+//! with the comments and the editing mode. In the desktop app the title row is the window's title
+//! bar.
 //!
 //! A page that draws its own header, such as f-office.org's `/docs`, turns the header off
 //! ([`super::ChromeConfig::header`]) and draws it over the editor: the editor then keeps the
@@ -11,29 +11,36 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, img, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, Hsla,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Side, Sizable as _, TitleBar,
+    Disableable as _, Selectable as _, Side, Sizable as _, TitleBar,
     button::{Button, ButtonRounded, ButtonVariants as _},
     input::{Escape, Input, InputEvent, InputState},
+    kbd::Kbd,
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
     tooltip::Tooltip,
 };
 
+use super::browser_keys::KeyHost;
 use super::command::Command;
-use super::command_table::{CONTEXT, RunCommand, label_for, theme_label_for};
+use super::command_table::{
+    CONTEXT, RunCommand, label_for, mode_label_for, row_with_id, theme_label_for,
+};
 use super::connect_agent_popover::agent_live_dot_color;
 use super::icons::Icon;
+use super::menus::enabled;
+use super::toolbar::mode_icon;
 use super::{
     AboutDialogView, ChromeState, EditorShell, SAVE_TO_DRIVE_ITEM_ID, UpdatePillKind,
     show_save_to_drive, tagged,
 };
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
-use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
+use crate::i18n::{Arg, Catalog, MessageKey, is_rtl, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The F-Office mark of f-office.org's header, the one file that its pages and this header draw.
@@ -42,25 +49,42 @@ const MARK_SVG: &str = include_str!("../../../packages/docs-react/src/assets/mar
 /// The size that the mark's file names: 512 units of its square.
 const MARK_FILE_SIZE: &str = r#"width="512" height="512""#;
 
-/// The space between the header's top and its title row (f-office.org's title is 28 pixels high
-/// in the middle of the 40-pixel row above its menu bar).
-const TITLE_TOP: f32 = 6.0;
+/// Where the menu bar starts from the left in the area under a page's own header: right of the
+/// page's 40-pixel mark, so that its texts line up with the page's title.
+const EMBEDDED_MENU_LEFT: f32 = 62.0;
 
-/// How far the menu bar's row reaches up into the title row, as f-office.org's menu bar does.
-const MENU_OVERLAP: f32 = 2.0;
-
-/// The space at each side of a title or menu text, inside its box (`px-1.5`): the boxes reach
-/// that far left of the column, so that the texts line up with it.
+/// The space at each side of the title's text, inside its box.
 const TEXT_INSET: f32 = 6.0;
 
-/// The space between the cloud bar's controls (`gap-1`).
-const CLOUD_GAP: f32 = 4.0;
+/// The space between two controls of the title row.
+const GAP: f32 = 2.0;
 
-/// The space inside a pill button at each end (`px-3`).
-const PILL_PADDING: f32 = 12.0;
+/// The space between the bordered buttons of the menu row.
+const PILL_GAP: f32 = 6.0;
 
 /// The side of the dot of an unsaved local file or of the agents' button.
 const DOT: f32 = 8.0;
+
+/// The narrowest window whose command search shows its key.
+const SEARCH_KEY_FROM: f32 = 1100.0;
+
+/// The narrowest window whose command search is a field; below it, it is an icon.
+const SEARCH_FIELD_FROM: f32 = 900.0;
+
+/// The narrowest window whose menu row names its buttons; below it, they are icons.
+const PILL_LABELS_FROM: f32 = 760.0;
+
+/// The width of the command search in a window: an icon's in a narrow one, then a field that
+/// grows with the window.
+fn search_width(window: f32) -> f32 {
+    if window < SEARCH_FIELD_FROM {
+        size::BUTTON
+    } else if window < SEARCH_KEY_FROM {
+        180.0
+    } else {
+        (window * 0.26).min(365.0)
+    }
+}
 
 /// The mark at the header's size. GPUI draws an SVG image at the size that its file names, so
 /// the file names the size of the mark in the header; its gradients and shading are the file's.
@@ -77,55 +101,11 @@ pub(super) fn mark_image() -> Arc<Image> {
     MARK.clone()
 }
 
-/// The mark at the unified desktop title bar's compact size (22 px).
-fn compact_mark_image() -> Arc<Image> {
-    static COMPACT_MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let side = size::UNIFIED_MARK;
-        let svg = MARK_SVG.replacen(
-            MARK_FILE_SIZE,
-            &format!(r#"width="{side}" height="{side}""#),
-            1,
-        );
-        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
-    });
-    COMPACT_MARK.clone()
-}
-
-/// The compact F-Office mark in a 28-pixel box for the unified desktop title bar.
-fn compact_mark() -> gpui::Div {
+/// The mark in a box as high as the title row's controls.
+fn mark() -> Div {
     div()
         .debug_selector(|| "mark".to_owned())
-        .size(px(size::BUTTON))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .child(img(compact_mark_image()).size(px(size::UNIFIED_MARK)))
-}
-
-/// Stops left mouse-down events from reaching `TitleBar`'s window-drag and double-click-zoom
-/// listeners so interactive controls inside the unified title bar never accidentally drag or zoom
-/// the window.
-fn stop_titlebar_drag(container: gpui::Div) -> gpui::Div {
-    container.on_mouse_down(MouseButton::Left, |_, window, cx| {
-        window.prevent_default();
-        cx.stop_propagation();
-    })
-}
-
-/// Computes a tidy clamped width for the editable filename field in the unified title bar so
-/// short filenames sit right beside Save/Print while long filenames have room to breathe.
-fn unified_title_width(title: &str, focused: bool) -> f32 {
-    let min_width = if focused { 160.0 } else { 84.0 };
-    let estimated = (title.chars().count() as f32) * 7.2 + 18.0;
-    estimated.clamp(min_width, 260.0)
-}
-
-/// The mark in its 40-pixel box, as f-office.org's header draws it.
-fn mark() -> gpui::Div {
-    div()
-        .debug_selector(|| "mark".to_owned())
-        .size(px(size::HEADER_BUTTON))
+        .size(px(size::TITLE_BUTTON))
         .flex()
         .flex_none()
         .items_center()
@@ -133,8 +113,34 @@ fn mark() -> gpui::Div {
         .child(img(mark_image()).size(px(size::MARK)))
 }
 
+/// A row of the header whose children run from the right in a right-to-left interface.
+fn row(rtl: bool) -> Div {
+    let row = div().flex().items_center();
+    if rtl {
+        row.flex_row_reverse()
+    } else {
+        row.flex_row()
+    }
+}
+
+/// Keeps a press on the title row's controls from its listeners that drag or zoom the window.
+fn stop_titlebar_drag(container: Div) -> Div {
+    container.on_mouse_down(MouseButton::Left, |_, window, cx| {
+        window.prevent_default();
+        cx.stop_propagation();
+    })
+}
+
+/// The width of the title's field, near that of its text: a short name sits right beside the
+/// commands, and a long one has room.
+fn title_width(title: &str, focused: bool) -> f32 {
+    let min_width = if focused { 160.0 } else { 84.0 };
+    let estimated = (title.chars().count() as f32) * 7.0 + 18.0;
+    estimated.clamp(min_width, 260.0)
+}
+
 /// A round dot of the given color.
-fn dot(color: gpui::Hsla) -> gpui::Div {
+fn dot(color: gpui::Hsla) -> Div {
     div().size(px(DOT)).flex_none().rounded_full().bg(color)
 }
 
@@ -270,323 +276,501 @@ impl EditorShell {
         self.focus_document(window, cx);
     }
 
-    fn header_button(&self, id: &'static str, command: Command, cx: &mut Context<Self>) -> Button {
-        Button::new(id).on_click(cx.listener(move |shell, _, window, cx| {
-            shell.run(command.clone(), window, cx);
-        }))
-    }
-
-    /// A pill button of the cloud bar, 36 pixels high, with its label in medium weight.
-    fn pill(
+    /// A button of the title row that shows a text, or an icon beside one.
+    fn text_button(
         &self,
         id: &'static str,
         command: Command,
         label: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Button {
-        self.header_button(id, command, cx)
-            .h(px(size::PILL))
-            .px(px(PILL_PADDING))
-            .rounded(ButtonRounded::Size(px(size::PILL / 2.0)))
+        Button::new(id)
+            .ghost()
+            .h(px(size::TITLE_BUTTON))
+            .px_2()
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.run(command.clone(), window, cx);
+            }))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                row(is_rtl(cx))
                     .gap(px(6.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .font_weight(FontWeight::MEDIUM)
                     .child(label),
             )
     }
 
-    /// A round 40-pixel button with an icon in the secondary text color, as f-office.org's
-    /// header draws the Files and theme buttons.
-    fn round_button(&self, id: &'static str, icon: Icon, cx: &App) -> Button {
-        let palette = ChromeTheme::palette(cx);
+    /// An icon button of the title row.
+    fn title_icon(&self, id: &'static str, icon: Icon, on: bool, cx: &App) -> Button {
+        let ink = ChromeTheme::palette(cx).ink.hsla();
+        let color = if on { ink } else { ink.opacity(size::OFF) };
         Button::new(id)
             .ghost()
             .p_0()
-            .size(px(size::HEADER_BUTTON))
-            .rounded(ButtonRounded::Size(px(size::HEADER_BUTTON / 2.0)))
-            .child(icon.element(size::HEADER_ICON, palette.muted.hsla()))
+            .h(px(size::TITLE_BUTTON))
+            .w(px(size::BUTTON))
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .disabled(!on)
+            .child(icon.element(size::SMALL_ICON, color))
     }
 
-    /// A compact 28-pixel ghost icon button for the unified desktop title bar.
-    fn compact_icon_button(&self, id: &'static str, icon: Icon, cx: &App) -> Button {
-        let palette = ChromeTheme::palette(cx);
-        Button::new(id)
-            .ghost()
-            .p_0()
-            .size(px(size::BUTTON))
-            .rounded(ButtonRounded::Size(px(6.0)))
-            .child(icon.element(size::UNIFIED_ICON, palette.muted.hsla()))
-    }
-
-    /// A compact 28-pixel action button in the unified title bar with an action-aware shortcut
-    /// tooltip.
-    fn titlebar_action_button(
+    /// An icon button of the title row that runs a command, with the command's key in its
+    /// tooltip; none where the chrome does not offer the command.
+    fn title_command(
         &self,
-        id: &'static str,
-        icon: Icon,
+        (id, icon): (&'static str, Icon),
         command: Command,
+        state: &ChromeState,
         cx: &mut Context<Self>,
-    ) -> Button {
-        let palette = ChromeTheme::palette(cx);
-        let tooltip = label_for(&command, cx);
+    ) -> Option<Div> {
+        if !self.available(&command, cx) {
+            return None;
+        }
         let action = RunCommand(command.clone());
-        Button::new(id)
-            .ghost()
-            .p_0()
-            .size(px(size::BUTTON))
-            .rounded(ButtonRounded::Size(px(6.0)))
-            .tooltip_with_action(tooltip, &action, Some(CONTEXT))
+        let button = self
+            .title_icon(id, icon, enabled(&command, state), cx)
+            .tooltip_with_action(label_for(&command, cx), &action, Some(CONTEXT))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.run(command.clone(), window, cx);
-            }))
-            .child(icon.element(size::UNIFIED_ICON, palette.muted.hsla()))
+            }));
+        Some(tagged(id, button))
     }
 
-    /// The header's area: either the unified desktop title bar (with an optional slim menu bar
-    /// row underneath on platforms without a native global menu bar), or the classic two-row
-    /// f-office.org header for web and embedded builds.
+    /// The header's area: the title row and the menu row, or the menu bar alone where a page
+    /// draws its own header over the editor.
     pub(super) fn render_header(
         &mut self,
         state: &ChromeState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.config().unified_titlebar {
-            self.render_unified_header(state, window, cx)
-                .into_any_element()
-        } else {
-            self.render_classic_header(state, window, cx)
-                .into_any_element()
+        let palette = ChromeTheme::palette(cx);
+        let area = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .bg(palette.bar.hsla());
+        if !self.config().header {
+            let bar = self
+                .config()
+                .menu_bar
+                .then(|| self.render_menu_bar(state, window, cx).into_any_element());
+            let menus = row(is_rtl(cx)).h(px(size::MENU_ROW)).children(bar);
+            let menus = if is_rtl(cx) {
+                menus.pr(px(EMBEDDED_MENU_LEFT))
+            } else {
+                menus.pl(px(EMBEDDED_MENU_LEFT))
+            };
+            return area
+                .id("header")
+                .debug_selector(|| "header-area".to_owned())
+                .h(px(size::HEADER))
+                .justify_end()
+                .child(menus)
+                .into_any_element();
         }
+        let title_row = self.render_title_row(state, window, cx);
+        let menu_row = self
+            .top_rows(state)
+            .menus
+            .then(|| self.render_menu_row(state, window, cx));
+        area.id("header")
+            .debug_selector(|| "header".to_owned())
+            .child(title_row)
+            .children(menu_row)
+            .into_any_element()
     }
 
-    /// Unified desktop header: one 40-pixel `TitleBar` row (window controls, compact mark,
-    /// editable filename, Open, Save, Print, open drag area, local AutoSave switch, Local status
-    /// pill, Files, Theme), plus a slim 24-pixel menu bar row underneath on Linux/non-macOS
-    /// desktops when not collapsed.
-    fn render_unified_header(
+    /// The title row: the first commands and the title, the command search in the middle, and
+    /// the document's state at the end. Its empty parts drag the desktop app's window.
+    fn render_title_row(
         &mut self,
         state: &ChromeState,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let rtl = Catalog::global(cx).is_rtl();
+        let rtl = is_rtl(cx);
+        let side = || row(rtl).flex_1().min_w_0().h_full();
+        let start = self.render_title_start(state, window, cx);
+        let end = self.render_title_end(state, window, cx);
+        let content = row(rtl)
+            .debug_selector(|| "title-row".to_owned())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap_2()
+            .child(side().child(stop_titlebar_drag(start)))
+            .children(self.render_search(window, cx))
+            .child(side().justify_end().child(stop_titlebar_drag(end)));
+        if !self.config().unified_titlebar {
+            return content
+                .flex_none()
+                .w_full()
+                .h(px(size::TITLE_ROW))
+                .px(px(size::EDGE))
+                .into_any_element();
+        }
         let request_close = self.target.request_close.clone();
-
-        let left = stop_titlebar_drag(
-            div()
-                .debug_selector(|| "titlebar-left".to_owned())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(4.0)),
-        );
-        let mut left = if rtl {
-            left.flex_row_reverse()
+        let content = if rtl {
+            content.pl(px(size::EDGE))
         } else {
-            left.flex_row()
-        }
-        .child(compact_mark())
-        .child(self.render_unified_title(state, window, cx));
-
-        let open = Command::Host(HostAction::OpenFile);
-        if self.available(&open, cx) {
-            left = left.child(tagged(
-                "titlebar-open",
-                self.titlebar_action_button("titlebar-open", Icon::FolderOpen, open, cx),
-            ));
-        }
-
-        let save = Command::Editor(EditorCommand::SaveNow);
-        if self.available(&save, cx) {
-            left = left.child(tagged(
-                "titlebar-save",
-                self.titlebar_action_button("titlebar-save", Icon::Save, save, cx),
-            ));
-        }
-
-        if show_save_to_drive(self.config(), &state.sync) {
-            let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
-            let tooltip = t(cx, MessageKey::EditorMenuSaveToDrive);
-            let palette = ChromeTheme::palette(cx);
-            let btn = Button::new("titlebar-save-to-drive")
-                .ghost()
-                .p_0()
-                .size(px(size::BUTTON))
-                .rounded(ButtonRounded::Size(px(6.0)))
-                .tooltip(tooltip)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.run(cmd.clone(), window, cx);
-                }))
-                .child(Icon::CloudUpload.element(size::UNIFIED_ICON, palette.muted.hsla()));
-            left = left.child(tagged("titlebar-save-to-drive", btn));
-        }
-
-        let print = Command::Host(HostAction::Print);
-        if self.available(&print, cx) {
-            left = left.child(tagged(
-                "titlebar-print",
-                self.titlebar_action_button("titlebar-print", Icon::Print, print, cx),
-            ));
-        }
-
-        let right = stop_titlebar_drag(
-            div()
-                .debug_selector(|| "cloud-bar".to_owned())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(CLOUD_GAP)),
-        );
-        let mut right = if rtl {
-            right.flex_row_reverse()
-        } else {
-            right.flex_row()
+            content.pr(px(size::EDGE))
         };
+        TitleBar::new()
+            .h(px(size::TITLE_ROW))
+            .bg(palette.bar.hsla())
+            .border_color(gpui::transparent_black())
+            .on_close_window(move |_, window, cx| {
+                if (request_close)(window, cx) {
+                    window.remove_window();
+                }
+            })
+            .child(content)
+            .into_any_element()
+    }
 
+    /// The start of the title row: the mark, Open and Print on the desktop, Save, Undo and Redo, and the
+    /// title after a line.
+    fn render_title_start(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let line = ChromeTheme::palette(cx).line.hsla();
+        let editor = Command::Editor;
+        let open = self
+            .config()
+            .unified_titlebar
+            .then(|| {
+                let open = Command::Host(HostAction::OpenFile);
+                self.title_command(("titlebar-open", Icon::FolderOpen), open, state, cx)
+            })
+            .flatten();
+        let save = editor(EditorCommand::SaveNow);
+        let save = self.title_command(("titlebar-save", Icon::Save), save, state, cx);
+        let to_drive = show_save_to_drive(self.config(), &state.sync).then(|| {
+            let command = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
+            let button = self
+                .title_icon("titlebar-save-to-drive", Icon::CloudUpload, true, cx)
+                .tooltip(t(cx, MessageKey::EditorMenuSaveToDrive))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run(command.clone(), window, cx);
+                }));
+            tagged("titlebar-save-to-drive", button)
+        });
+        let print = self
+            .config()
+            .unified_titlebar
+            .then(|| {
+                let print = Command::Host(HostAction::Print);
+                self.title_command(("titlebar-print", Icon::Print), print, state, cx)
+            })
+            .flatten();
+        let undo = editor(EditorCommand::Undo);
+        let undo = self.title_command(("titlebar-undo", Icon::Undo), undo, state, cx);
+        let redo = editor(EditorCommand::Redo);
+        let redo = self.title_command(("titlebar-redo", Icon::Redo), redo, state, cx);
+        row(is_rtl(cx))
+            .debug_selector(|| "titlebar-start".to_owned())
+            .min_w_0()
+            .gap(px(GAP))
+            .child(self.render_mark(cx))
+            .children(open)
+            .children(save)
+            .children(to_drive)
+            .children(print)
+            .children(undo)
+            .children(redo)
+            .child(div().flex_none().w(px(1.0)).h(px(18.0)).mx_1().bg(line))
+            .child(self.render_title(state, window, cx))
+    }
+
+    /// The command search: a field that opens the search of the menus, with its key.
+    fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let command = Command::Editor(EditorCommand::OpenMenuSearch);
+        if !self.available(&command, cx) {
+            return None;
+        }
+        let palette = ChromeTheme::palette(cx);
+        let width = f32::from(window.viewport_size().width);
+        let label = t(cx, MessageKey::EditorHeaderSearchCommands);
+        let run = command.clone();
+        let button = Button::new("command-search")
+            .ghost()
+            .h(px(size::TITLE_BUTTON))
+            .w(px(search_width(width)))
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.run(run.clone(), window, cx);
+            }));
+        let muted = palette.muted.hsla();
+        let icon = Icon::Search.element(size::SMALL_ICON, muted);
+        let button = if width < SEARCH_FIELD_FROM {
+            button
+                .p_0()
+                .tooltip_with_action(label, &RunCommand(command), Some(CONTEXT))
+                .child(icon)
+        } else {
+            let key = (width >= SEARCH_KEY_FROM)
+                .then(|| row_with_id("searchMenus"))
+                .flatten()
+                .and_then(|row| KeyHost::current(cx).keystrokes(row.keys.first()?))
+                .and_then(|strokes| strokes.into_iter().next())
+                .map(|stroke| Kbd::new(stroke).appearance(false));
+            button
+                .px(px(10.0))
+                .bg(palette.panel.hsla())
+                .border_1()
+                .border_color(palette.line.hsla())
+                .child(
+                    row(is_rtl(cx))
+                        .w_full()
+                        .gap(px(10.0))
+                        .text_size(px(size::LABEL_TEXT))
+                        .text_color(muted)
+                        .child(icon)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .when(is_rtl(cx), |text| text.text_right())
+                                .child(label),
+                        )
+                        .children(key),
+                )
+        };
+        Some(tagged("command-search", stop_titlebar_drag(div()).child(button)).into_any_element())
+    }
+
+    /// The end of the title row: the sync indicator, Files, the other people's avatars, Share,
+    /// the theme button, and Connect agent or the agents, then the account.
+    fn render_title_end(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut end = row(is_rtl(cx))
+            .debug_selector(|| "cloud-bar".to_owned())
+            .flex_none()
+            .gap(px(GAP));
         if let Some(enabled) = state.auto_save
             && matches!(state.sync, SyncStatus::Local { .. })
         {
-            right = right.child(self.render_autosave_toggle(enabled, cx));
+            end = end.child(self.render_autosave_toggle(enabled, cx));
         }
-
-        right = right.child(self.render_sync_with_size(&state.sync, true, cx));
-
+        end = end.child(self.render_sync(&state.sync, cx));
         if self.config().in_app_about_and_updates
             && let Some(pill) = state.update_pill
         {
-            right = right.child(self.render_update_pill(pill, cx));
+            end = end.child(self.render_update_pill(pill, cx));
         }
-
         let files = Command::Host(HostAction::OpenDocumentList);
         if self.available(&files, cx) {
-            right = right.child(tagged(
+            end = end.child(tagged(
                 "header-files",
-                self.compact_icon_button("files", Icon::Folder, cx)
+                self.title_icon("files", Icon::Folder, true, cx)
                     .tooltip(t(cx, MessageKey::EditorHeaderFiles))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run(files.clone(), window, cx);
                     })),
             ));
         }
-
-        if let Some(stack) = self.render_avatar_stack(state, true, window, cx) {
-            right = right.child(stack);
+        if let Some(stack) = self.render_avatar_stack(state, window, cx) {
+            end = end.child(stack);
         }
-
-        right = right.child(tagged(
+        let share = Command::Host(HostAction::Share);
+        if self.available(&share, cx) {
+            let label = t(cx, MessageKey::CommonShare);
+            end = end.child(tagged(
+                "header-share",
+                self.text_button("share", share, label, cx),
+            ));
+        }
+        end = end.child(tagged(
             "header-theme",
-            self.render_theme_button_with_size(state.view.theme, true, cx),
+            self.render_theme_button(state.view.theme, cx),
         ));
-
-        if let Some(agents_box) = self.render_agents_button(state, true, cx) {
-            right = right.child(agents_box);
+        if let Some(agents) = self.render_agents_button(state, cx) {
+            end = end.child(agents);
         }
-
         if self.config().in_app_account
             && let Some(account) = &state.account
         {
-            right = right.child(self.render_account_control(account, cx));
+            end = end.child(self.render_account_control(account, cx));
         }
-
-        let content = div()
-            .id("unified-titlebar-content")
-            .debug_selector(|| "unified-titlebar".to_owned())
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .items_center()
-            .pr(px(8.0))
-            .gap(px(6.0));
-        let content = if rtl {
-            content.flex_row_reverse()
-        } else {
-            content.flex_row()
-        }
-        .child(left)
-        .child(
-            div()
-                .id("titlebar-drag-spacer")
-                .debug_selector(|| "titlebar-drag-spacer".to_owned())
-                .flex_1()
-                .min_w(px(16.0))
-                .h_full(),
-        )
-        .child(right);
-
-        let title_bar = TitleBar::new()
-            .h(px(size::UNIFIED_TITLEBAR))
-            .bg(palette.bar.hsla())
-            .border_color(palette.line.hsla())
-            .on_close_window(move |_, window, cx| {
-                if (request_close)(window, cx) {
-                    window.remove_window();
-                }
-            })
-            .child(content);
-
-        let mut wrapper = div()
-            .id("header")
-            .debug_selector(|| "header".to_owned())
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w_full()
-            .bg(palette.bar.hsla())
-            .child(title_bar);
-
-        if self.config().menu_bar && !state.view.compact_chrome {
-            let menu_row = div()
-                .id("unified-menu-bar")
-                .debug_selector(|| "unified-menu-bar".to_owned())
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(size::MENU_ROW))
-                .px(px(size::HEADER_PADDING - TEXT_INSET))
-                .bg(palette.bar.hsla());
-            let menu_row = if rtl {
-                menu_row.flex_row_reverse()
-            } else {
-                menu_row.flex_row()
-            }
-            .child(self.render_menu_bar(state, window, cx));
-            wrapper = wrapper.child(menu_row);
-        }
-
-        wrapper
+        end
     }
 
-    /// Editable document filename field sized cleanly for the 40-pixel unified desktop title bar.
-    fn render_unified_title(
+    /// The menu row: the menus, and at its end the comments and the editing mode.
+    fn render_menu_row(
+        &mut self,
+        state: &ChromeState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let labels = f32::from(window.viewport_size().width) >= PILL_LABELS_FROM;
+        let menu_bar = self.render_menu_bar(state, window, cx).into_any_element();
+        let comments = self.render_comments_pill(state, labels, cx);
+        let mode = self.render_mode_pill(state, labels, cx);
+        row(is_rtl(cx))
+            .debug_selector(|| "menu-row".to_owned())
+            .flex_none()
+            .h(px(size::MENU_ROW))
+            .px(px(size::EDGE))
+            .child(menu_bar)
+            .child(div().flex_1())
+            .child(
+                row(is_rtl(cx))
+                    .flex_none()
+                    .gap(px(PILL_GAP))
+                    .children(comments)
+                    .children(mode),
+            )
+    }
+
+    /// A bordered button of the menu row: an icon, with its label where the row has the room.
+    fn pill(
+        &self,
+        id: &'static str,
+        (icon, label): (Icon, Option<SharedString>),
+        ink: Hsla,
+        cx: &App,
+    ) -> Button {
+        let palette = ChromeTheme::palette(cx);
+        Button::new(id)
+            .ghost()
+            .h(px(size::PILL))
+            .px(px(7.0))
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .bg(palette.panel.hsla())
+            .border_1()
+            .border_color(palette.line.hsla())
+            .child(
+                row(is_rtl(cx))
+                    .gap_1()
+                    .text_size(px(size::LABEL_TEXT))
+                    .text_color(ink)
+                    .child(icon.element(size::SMALL_ICON, ink))
+                    .children(label),
+            )
+    }
+
+    /// The Comments button, which opens and closes the review panel; it is off while the document
+    /// has no comment and no tracked change.
+    fn render_comments_pill(
+        &self,
+        state: &ChromeState,
+        labels: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let command = Command::Editor(EditorCommand::ToggleReviewPanel);
+        if !self.available(&command, cx) {
+            return None;
+        }
+        let shown = state.review.shows_panel(state.view.review_panel);
+        let on = enabled(&command, state);
+        let label = labels.then(|| t(cx, MessageKey::ViewerReviewComments));
+        let action = RunCommand(command.clone());
+        let palette = ChromeTheme::palette(cx);
+        let active = palette.active.hsla();
+        let ink = match (on, shown) {
+            (false, _) => palette.ink.hsla().opacity(size::OFF),
+            (true, true) => palette.accent.hsla(),
+            (true, false) => palette.ink.hsla(),
+        };
+        let button = self
+            .pill("review-toggle", (Icon::Comments, label), ink, cx)
+            .selected(shown)
+            .when(shown, |button| button.bg(active))
+            .disabled(!on)
+            .tooltip_with_action(label_for(&command, cx), &action, Some(CONTEXT))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.run(command.clone(), window, cx);
+            }));
+        Some(tagged("review-toggle", button))
+    }
+
+    /// The editing mode's button, which opens the menu of the modes; none where the chrome
+    /// offers no mode. Suggesting fills it.
+    fn render_mode_pill(
+        &self,
+        state: &ChromeState,
+        labels: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let modes = self.editing_modes(cx);
+        if modes.is_empty() {
+            return None;
+        }
+        let palette = ChromeTheme::palette(cx);
+        let mode = state.view.editing_mode;
+        let label = mode_label_for(mode, cx);
+        let button = self
+            .pill(
+                "editing-mode",
+                (mode_icon(mode), labels.then(|| label.clone())),
+                palette.ink.hsla(),
+                cx,
+            )
+            .when(mode == crate::contract::EditingMode::Suggesting, |button| {
+                button.bg(palette.active.hsla())
+            })
+            .tooltip(label)
+            .child(Icon::ChevronDown.element(size::ARROW_ICON, palette.ink.hsla()));
+        Some(tagged("editing-mode", self.mode_menu(button, modes, state)))
+    }
+
+    /// The mark: a button where the host has a list of documents, else the mark alone.
+    fn render_mark(&self, cx: &mut Context<Self>) -> AnyElement {
+        let list = Command::Host(HostAction::OpenDocumentList);
+        // The desktop app's mark is the window's, and Files opens the list.
+        if self.config().unified_titlebar || !self.available(&list, cx) {
+            return mark().into_any_element();
+        }
+        Button::new("document-list")
+            .ghost()
+            .p_0()
+            .size(px(size::TITLE_BUTTON))
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .tooltip(t(cx, MessageKey::EditorHeaderDocuments))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.run(list.clone(), window, cx);
+            }))
+            .child(mark())
+            .into_any_element()
+    }
+
+    /// The title: a field that renames the document where the host can rename it, else the
+    /// title's text.
+    fn render_title(
         &self,
         state: &ChromeState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let rtl = Catalog::global(cx).is_rtl();
+        let rtl = is_rtl(cx);
         let rename = Command::Host(HostAction::RenameDocument {
             title: String::new(),
         });
         let focused = self.header.has_focus(window, cx);
-        let width = unified_title_width(state.title.as_ref(), focused);
         let title = div()
             .id("title")
             .debug_selector(|| "title".to_owned())
-            .h(px(size::UNIFIED_TITLE_ROW))
-            .w(px(width))
+            .h(px(size::TITLE_BUTTON))
+            .w(px(title_width(state.title.as_ref(), focused)))
+            .min_w_0()
             .flex()
             .items_center()
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(size::UNIFIED_TITLE));
-        let title = if rtl { title.justify_end() } else { title };
+            .text_size(px(size::LABEL_TEXT))
+            .when(rtl, |title| title.justify_end());
         if !self.available(&rename, cx) {
             return title
                 .px(px(TEXT_INSET))
@@ -596,16 +780,18 @@ impl EditorShell {
                 .child(state.title.clone())
                 .into_any_element();
         }
-        let border = palette.line.hsla();
+        let line = palette.line.hsla();
         let title = title
-            .rounded(px(6.0))
+            .rounded(px(size::RADIUS_CONTROL))
             .border_1()
             .border_color(if focused {
-                border
+                palette.accent.hsla()
             } else {
                 gpui::transparent_black()
             })
-            .hover(move |style| style.border_color(border));
+            .when(!focused, |title| {
+                title.hover(move |style| style.border_color(line))
+            });
         if rtl && !focused {
             return title
                 .px(px(TEXT_INSET - 1.0))
@@ -623,10 +809,10 @@ impl EditorShell {
             .child(
                 Input::new(&self.header.title)
                     .appearance(false)
-                    .h(px(size::UNIFIED_TITLE_ROW - 2.0))
+                    .h(px(size::TITLE_BUTTON - 2.0))
                     .px(px(TEXT_INSET - 1.0))
                     .py_0()
-                    .text_size(px(size::UNIFIED_TITLE)),
+                    .text_size(px(size::LABEL_TEXT)),
             )
             .into_any_element()
     }
@@ -648,7 +834,7 @@ impl EditorShell {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(size::BUTTON))
+            .h(px(size::TITLE_BUTTON))
             .px(px(4.0))
             .gap(px(6.0));
         let row = if rtl {
@@ -658,8 +844,7 @@ impl EditorShell {
         };
         row.child(
             div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(size::LABEL_TEXT))
                 .text_color(label_color)
                 .child(label.clone()),
         )
@@ -675,286 +860,36 @@ impl EditorShell {
         )
     }
 
-    /// Classic f-office.org two-row header (web and embedded builds).
-    fn render_classic_header(
-        &mut self,
-        state: &ChromeState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let palette = ChromeTheme::palette(cx);
-        let rtl = Catalog::global(cx).is_rtl();
-        let (header, menu_bar) = (self.config().header, self.config().menu_bar);
-        let mut column = div().flex().flex_col().flex_1().min_w_0().h_full();
-        column = if header && !menu_bar {
-            column.justify_center()
-        } else {
-            column.pt(px(TITLE_TOP))
-        };
-        if rtl {
-            column = column.items_end();
-        }
-        column = column.child(if header {
-            self.render_title(state, window, cx)
-        } else {
-            div().h(px(size::TITLE_ROW)).into_any_element()
-        });
-        if menu_bar {
-            let menu_wrap = div()
-                .mt(px(-MENU_OVERLAP))
-                .child(self.render_menu_bar(state, window, cx));
-            let menu_wrap = if rtl {
-                menu_wrap.mr(px(-TEXT_INSET))
-            } else {
-                menu_wrap.ml(px(-TEXT_INSET))
-            };
-            column = column.child(menu_wrap);
-        }
-        let row = div()
-            .id("header")
-            // Without the header, its area holds the menu bar alone.
-            .debug_selector(move || if header { "header" } else { "header-area" }.to_owned())
-            .flex();
-        let mut row = if rtl {
-            row.flex_row_reverse()
-        } else {
-            row.flex_row()
-        }
-        .items_center()
-        .flex_none()
-        .h(px(size::HEADER))
-        .px(px(size::HEADER_PADDING))
-        .gap(px(size::HEADER_GAP))
-        .bg(palette.bar.hsla())
-        .child(if header {
-            self.render_mark(cx)
-        } else {
-            div()
-                .size(px(size::HEADER_BUTTON))
-                .flex_none()
-                .into_any_element()
-        })
-        .child(column);
-        if header {
-            row = row.child(self.render_cloud_bar(state, window, cx));
-        }
-        row
-    }
-
-    /// The mark: a button where the host has a list of documents, else the mark alone.
-    fn render_mark(&self, cx: &mut Context<Self>) -> AnyElement {
-        let list = Command::Host(HostAction::OpenDocumentList);
-        if self.available(&list, cx) {
-            self.header_button("document-list", list, cx)
-                .ghost()
-                .p_0()
-                .size(px(size::HEADER_BUTTON))
-                .tooltip(t(cx, MessageKey::EditorHeaderDocuments))
-                .child(mark())
-                .into_any_element()
-        } else {
-            mark().into_any_element()
-        }
-    }
-
-    /// The title: a field that renames the document where the host can rename it, else the
-    /// title's text.
-    fn render_title(
-        &self,
-        state: &ChromeState,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let palette = ChromeTheme::palette(cx);
-        let rtl = Catalog::global(cx).is_rtl();
-        let rename = Command::Host(HostAction::RenameDocument {
-            title: String::new(),
-        });
-        let title = div()
-            .id("title")
-            .debug_selector(|| "title".to_owned())
-            .h(px(size::TITLE_ROW))
-            .w(px(320.0))
-            .flex()
-            .items_center()
-            .text_size(px(size::TITLE));
-        let title = if rtl {
-            title.mr(px(-TEXT_INSET)).justify_end()
-        } else {
-            title.ml(px(-TEXT_INSET))
-        };
-        if !self.available(&rename, cx) {
-            return title
-                .px(px(TEXT_INSET))
-                .child(state.title.clone())
-                .into_any_element();
-        }
-        let border = palette.line.hsla();
-        let title = title
-            .rounded(px(size::RADIUS_CONTROL - 2.0))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .hover(move |style| style.border_color(border));
-        if rtl
-            && !self
-                .header
-                .title
-                .focus_handle(cx)
-                .contains_focused(window, cx)
-        {
-            return title
-                .px(px(TEXT_INSET - 1.0))
-                .cursor_text()
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.focus_title(window, cx);
-                }))
-                .child(state.title.clone())
-                .into_any_element();
-        }
-        title
-            .on_action(cx.listener(|shell, _: &Escape, window, cx| {
-                shell.cancel_title(window, cx);
-            }))
-            .child(
-                Input::new(&self.header.title)
-                    .appearance(false)
-                    .h(px(size::TITLE_ROW - 2.0))
-                    .px(px(TEXT_INSET - 1.0))
-                    .py_0()
-                    .text_size(px(size::TITLE)),
-            )
-            .into_any_element()
-    }
-
-    /// The right side of the header, in the order of f-office.org's cloud bar: the sync
-    /// indicator, Files, the other people's avatars, Share, the theme button, and Connect agent
-    /// or the agents, always last.
-    fn render_cloud_bar(
-        &self,
-        state: &ChromeState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let rtl = Catalog::global(cx).is_rtl();
-        let bar = div().debug_selector(|| "cloud-bar".to_owned()).flex();
-        let mut bar = if rtl {
-            bar.flex_row_reverse()
-        } else {
-            bar.flex_row()
-        }
-        .flex_none()
-        .items_center()
-        .gap(px(CLOUD_GAP))
-        .child(self.render_sync(&state.sync, cx));
-
-        let files = Command::Host(HostAction::OpenDocumentList);
-        if self.available(&files, cx) {
-            bar = bar.child(tagged(
-                "header-files",
-                self.round_button("files", Icon::Folder, cx)
-                    .tooltip(t(cx, MessageKey::EditorHeaderFiles))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.run(files.clone(), window, cx);
-                    })),
-            ));
-        }
-
-        if let Some(stack) = self.render_avatar_stack(state, false, window, cx) {
-            bar = bar.child(stack);
-        }
-
-        let share = Command::Host(HostAction::Share);
-        if self.available(&share, cx) {
-            bar = bar.child(tagged(
-                "header-share",
-                self.pill("share", share, t(cx, MessageKey::CommonShare), cx)
-                    .ghost(),
-            ));
-        }
-
-        bar = bar.child(tagged(
-            "header-theme",
-            self.render_theme_button(state.view.theme, cx),
-        ));
-
-        if let Some(agents_box) = self.render_agents_button(state, false, cx) {
-            bar = bar.child(agents_box);
-        }
-        bar
-    }
-
-    /// Top-right `Connect agent` / `N agent(s)` pill button shared between the unified desktop
-    /// title bar (`compact = true`) and classic cloud bar (`compact = false`).
-    fn render_agents_button(
-        &self,
-        state: &ChromeState,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
+    /// Connect agent, the primary button while no agent is connected, or the count of the agents
+    /// with a live dot.
+    fn render_agents_button(&self, state: &ChromeState, cx: &mut Context<Self>) -> Option<Div> {
         let agents = Command::Host(HostAction::ConnectAgent);
         if !self.available(&agents, cx) {
             return None;
         }
-        let palette = ChromeTheme::palette(cx);
-        let rtl = Catalog::global(cx).is_rtl();
         let label = agents_label(state.agents, Catalog::global(cx));
-        let height = if compact { size::BUTTON } else { size::PILL };
-        let h_pad = if compact { 10.0 } else { PILL_PADDING };
-        let base_btn = self
-            .header_button("connect-agent", agents, cx)
-            .h(px(height))
-            .px(px(h_pad))
-            .rounded(ButtonRounded::Size(px(height / 2.0)));
-
-        let content = if state.agents == 0 {
-            let mut inner = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label);
-            if compact {
-                inner = inner.text_size(px(12.5));
-            }
-            base_btn
+        let button = if state.agents == 0 {
+            self.text_button("connect-agent", agents, label, cx)
                 .primary()
                 .tooltip(t(cx, MessageKey::EditorHeaderConnectAgentTooltip))
-                .child(inner)
         } else {
-            let green = agent_live_dot_color(cx);
-            let mut inner = div()
-                .flex()
-                .flex_row()
-                .items_center()
+            let live = row(is_rtl(cx))
                 .gap(px(6.0))
-                .font_weight(FontWeight::MEDIUM)
-                .child(dot(green))
+                .child(dot(agent_live_dot_color(cx)))
                 .child(label);
-            if compact {
-                inner = inner.text_size(px(12.5));
-            }
-            let btn = base_btn
-                .ghost()
+            self.text_button("connect-agent", agents, live, cx)
                 .tooltip(t(cx, MessageKey::EditorHeaderAgents))
-                .child(inner);
-            if compact {
-                btn.border_1().border_color(palette.line.hsla())
-            } else {
-                btn
-            }
         };
-
-        let box_div = div().debug_selector(|| "header-agents".to_owned());
-        let box_div = if rtl {
-            box_div.mr(px(CLOUD_GAP))
+        let gap = px(GAP * 2.0);
+        let place = tagged("header-agents", button);
+        Some(if is_rtl(cx) {
+            place.mr(gap)
         } else {
-            box_div.ml(px(CLOUD_GAP))
-        };
-        Some(box_div.child(content))
+            place.ml(gap)
+        })
     }
 
-    /// Quiet desktop-only top-bar update pill shown ONLY when an update is `ReadyToRestart`
+    /// Quiet desktop-only update button in the title row, shown ONLY when an update is `ReadyToRestart`
     /// (`"Restart to update"`) or `Available` (`"Update available"`). Clicking opens the About &
     /// Updates dialog. Never rendered on web / embedded builds.
     fn render_update_pill(&self, pill: UpdatePillKind, cx: &mut Context<Self>) -> gpui::Div {
@@ -966,10 +901,10 @@ impl EditorShell {
         let label = pill.label();
         let btn = Button::new("header-update-pill")
             .ghost()
-            .h(px(size::BUTTON))
+            .h(px(size::PILL))
             .px(px(10.0))
-            .rounded(ButtonRounded::Size(px(size::BUTTON / 2.0)))
-            .bg(palette.hover.hsla().opacity(0.65))
+            .rounded(ButtonRounded::Size(px(size::RADIUS_CONTROL)))
+            .bg(palette.panel.hsla())
             .border_1()
             .border_color(palette.line.hsla())
             .tooltip(label)
@@ -982,7 +917,7 @@ impl EditorShell {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.ink.hsla())
                     .child(dot(accent).size(px(7.0)))
@@ -996,23 +931,9 @@ impl EditorShell {
     /// the tooltip, and never a cloud; a document that a cloud store keeps shows the cloud and
     /// Drive, the arrows and Saving…, Not saved with Retry, or the agent that changed it.
     fn render_sync(&self, sync: &SyncStatus, cx: &mut Context<Self>) -> AnyElement {
-        self.render_sync_with_size(sync, false, cx)
-    }
-
-    fn render_sync_with_size(
-        &self,
-        sync: &SyncStatus,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let muted = palette.muted.hsla();
-        let icon_size = if compact {
-            size::UNIFIED_SYNC_ICON
-        } else {
-            size::HEADER_ICON
-        };
-        let badge_height = if compact { size::BUTTON } else { size::PILL };
+        let icon_size = size::SMALL_ICON;
         let save = Command::Editor(EditorCommand::SaveNow);
         if let SyncStatus::NotSaved { reason } = sync
             && self.available(&save, cx)
@@ -1022,7 +943,7 @@ impl EditorShell {
                 .map(SharedString::from)
                 .unwrap_or_else(|| t(cx, MessageKey::EditorHeaderNotSaved));
             return self
-                .pill(
+                .text_button(
                     "retry-save",
                     save,
                     div()
@@ -1034,7 +955,6 @@ impl EditorShell {
                         .child(t(cx, MessageKey::EditorHeaderNotSavedRetry)),
                     cx,
                 )
-                .ghost()
                 .tooltip(tooltip)
                 .into_any_element();
         }
@@ -1091,12 +1011,12 @@ impl EditorShell {
             .flex()
             .flex_row()
             .items_center()
-            .h(px(badge_height))
+            .h(px(size::TITLE_BUTTON))
             .pl(px(6.0))
-            .pr(px(if compact { 6.0 } else { 10.0 }))
+            .pr(px(6.0))
             .gap(px(6.0))
             .text_color(muted)
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(size::LABEL_TEXT))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(icon.element(icon_size, muted))
             .child(text);
@@ -1104,16 +1024,13 @@ impl EditorShell {
             let hover_bg = palette.hover.hsla();
             let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
             badge = badge
-                .rounded(px(6.0))
+                .rounded(px(size::RADIUS_CONTROL))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg))
                 .active(move |style| style.bg(hover_bg))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run(cmd.clone(), window, cx);
                 }));
-        }
-        if compact {
-            badge = badge.text_size(px(13.0));
         }
         if unsaved {
             badge = badge.child(
@@ -1125,19 +1042,9 @@ impl EditorShell {
         badge.into_any_element()
     }
 
-    /// The theme button of f-office.org's header: a round button with the sun while the window
-    /// is light and the moon while it is dark, whose menu offers System, Light and Dark, each
-    /// with its icon, and marks the choice at its right end.
+    /// The theme button: the sun while the window is light and the moon while it is dark, whose
+    /// menu offers System, Light and Dark, each with its icon, and marks the choice.
     fn render_theme_button(&self, current: ThemeMode, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_theme_button_with_size(current, false, cx)
-    }
-
-    fn render_theme_button_with_size(
-        &self,
-        current: ThemeMode,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
         let document = self.target.focus.clone();
         let icon = if ChromeTheme::global(cx).dark {
             Icon::Moon
@@ -1150,11 +1057,7 @@ impl EditorShell {
             MessageKey::CommonThemeLabel,
             &[("theme", Arg::Str(theme_name.as_ref()))],
         );
-        let trigger = if compact {
-            self.compact_icon_button("theme", icon, cx)
-        } else {
-            self.round_button("theme", icon, cx)
-        };
+        let trigger = self.title_icon("theme", icon, true, cx);
         trigger.tooltip(tooltip).dropdown_menu(move |menu, _, cx| {
             let mut menu = menu
                 .action_context(document.clone())

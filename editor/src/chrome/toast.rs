@@ -247,8 +247,8 @@ impl EditorShell {
                 .border_1()
                 .border_color(palette.line.hsla())
                 .bg(palette.panel.hsla())
-                .shadow_md()
-                .text_size(px(size::TEXT - 1.0))
+                .shadow(crate::theme::surface_shadow())
+                .text_size(px(size::LABEL_TEXT))
                 .text_color(palette.ink.hsla())
                 .child(LiveRegion::new("undo-toast-said", message))
                 .child(
@@ -286,7 +286,7 @@ impl EditorShell {
                         .px_4()
                         .py_2()
                         .rounded(px(size::RADIUS_CONTROL))
-                        .shadow_lg()
+                        .shadow(crate::theme::surface_shadow())
                         .bg(palette.ink.hsla())
                         .text_color(palette.panel.hsla())
                         .child(message),

@@ -1514,40 +1514,40 @@ fn menu_items_check_the_toggles_that_are_on() {
     assert_eq!(checked(&Command::Host(HostAction::Print), &state), None);
 }
 
-/// The header is f-office.org's: the mark in its 40-pixel box across both rows, the title in the
-/// top row and the menu bar under it, their texts in one column, and at the right the sync
-/// indicator, Files, Share, the theme button and the agents' button, always last. The header
-/// ends 2 pixels under the menu bar's row, where the toolbar's pill starts, and the ruler starts
-/// 6 pixels under the pill.
+/// The chrome above the ruler is 104 pixels high: the title row, the menu row, the toolbar's
+/// strip and the space under it. The title row runs from the mark over the first commands, the
+/// title and the command search to the agents' button, always last; the menu row ends in the
+/// comments and the editing mode.
 #[gpui::test]
-fn the_header_is_the_site_s_two_rows_and_cloud_bar(cx: &mut TestAppContext) {
+fn the_chrome_has_a_title_row_a_menu_row_and_a_strip(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx, 1600.0, ALL_HOST);
     let mut bounds = |selector: &'static str| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     };
-    let header = bounds("header");
-    assert_eq!((header.top(), header.size.height), (px(0.0), px(58.0)));
-    let mark = bounds("mark");
-    assert_eq!(
-        (mark.left(), mark.top(), mark.size.width),
-        (px(16.0), px(9.0), px(40.0))
-    );
-    let title = bounds("title");
-    assert_eq!((title.left(), title.top()), (px(62.0), px(6.0)));
-    let menu_bar = bounds("menu-bar");
-    assert_eq!((menu_bar.left(), menu_bar.top()), (px(62.0), px(32.0)));
-    assert_eq!(header.bottom() - menu_bar.bottom(), px(2.0));
+    let title_row = bounds("title-row");
+    let menu_row = bounds("menu-row");
     let toolbar = bounds("toolbar");
-    assert_eq!(toolbar.top(), header.bottom(), "the pill under the header");
-    let ruler = bounds("ruler-horizontal");
+    let rows = [title_row, menu_row, toolbar].map(|row| (row.top(), row.size.height));
     assert_eq!(
-        ruler.top() - toolbar.bottom(),
-        px(6.0),
-        "the space under the pill"
+        rows,
+        [
+            (px(0.0), px(32.0)),
+            (px(32.0), px(26.0)),
+            (px(58.0), px(40.0))
+        ]
     );
-    let mut right_of_last = menu_bar.right();
+    assert_eq!(bounds("ruler-horizontal").top(), px(104.0));
+    assert_eq!(toolbar.left(), px(12.0));
+    assert_eq!(toolbar.right(), px(1588.0));
+    let mut right_of_last = px(0.0);
     for selector in [
+        "mark",
+        "titlebar-save",
+        "titlebar-undo",
+        "titlebar-redo",
+        "title",
+        "command-search",
         "sync",
         "header-files",
         "header-share",
@@ -1556,16 +1556,34 @@ fn the_header_is_the_site_s_two_rows_and_cloud_bar(cx: &mut TestAppContext) {
     ] {
         let control = bounds(selector);
         assert!(
-            control.left() > right_of_last,
+            control.left() >= right_of_last,
             "{selector} is right of the control before it"
         );
         right_of_last = control.right();
     }
-    assert_eq!(
-        right_of_last,
-        header.right() - px(16.0),
-        "the agents' button is last"
-    );
+    assert_eq!(right_of_last, px(1588.0), "the agents' button is last");
+    let search = bounds("command-search");
+    assert!((f32::from(search.center().x) - 800.0).abs() < 1.0);
+    assert!(bounds("review-toggle").right() < bounds("editing-mode").left());
+    assert_eq!(bounds("editing-mode").right(), px(1588.0));
+    assert!(bounds("menu-bar").right() < bounds("review-toggle").left());
+}
+
+/// The command search opens the search of the menus, by a click and by its key.
+#[gpui::test]
+fn the_command_search_opens_the_search_of_the_menus(cx: &mut TestAppContext) {
+    let (_, doc, cx) = open(cx, 1600.0, ALL_HOST);
+    for (width, runs) in [(1600.0, 2), (768.0, 4)] {
+        cx.simulate_resize(size(px(width), px(900.0)));
+        cx.run_until_parked();
+        let search = cx.debug_bounds("command-search").expect("the search");
+        cx.simulate_click(search.center(), Modifiers::none());
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("alt-q");
+        let open = Command::Editor(EditorCommand::OpenMenuSearch);
+        let opened = log(&doc, cx).iter().filter(|run| **run == open).count();
+        assert_eq!(opened, runs, "at {width} pixels");
+    }
 }
 
 /// A file of this computer shows Local, with a dot while it has unsaved changes.
@@ -1808,10 +1826,10 @@ fn the_mark_shows_without_a_document_list(cx: &mut TestAppContext) {
     let mark = cx.debug_bounds("mark").expect("the mark is drawn");
     let header = cx.debug_bounds("header").expect("the header is drawn");
     assert_eq!(header.size.height, px(58.0), "the header's height");
-    assert_eq!(mark.size.width, px(40.0));
+    assert_eq!(mark.size.width, px(26.0));
     assert_eq!(
         mark.left() - header.left(),
-        px(16.0),
+        px(12.0),
         "the header's padding"
     );
 }
@@ -2142,7 +2160,7 @@ mod pictures {
     struct IconSheet;
 
     impl Render for IconSheet {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
                 .size_full()
                 .bg(gpui::white())
@@ -2153,9 +2171,15 @@ mod pictures {
                 .gap_4()
                 .children(Icon::ALL.into_iter().map(|icon| {
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .p_1()
                         .border_1()
                         .border_color(gpui::rgb(0xdddddd))
-                        .child(icon.element(48.0, gpui::black()))
+                        .child(icon.element(16.0, gpui::black()))
+                        .child(icon.element(18.0, gpui::black()))
+                        .child(icon.flat(32.0, cx))
                 }))
         }
     }
@@ -2164,7 +2188,7 @@ mod pictures {
     fn layer3_icon_sheet() {
         let mut cx = app();
         let window = cx
-            .open_window(size(px(720.0), px(260.0)), |_, cx| cx.new(|_| IconSheet))
+            .open_window(size(px(1000.0), px(620.0)), |_, cx| cx.new(|_| IconSheet))
             .expect("a headless window opens");
         let image = capture(&mut cx, window.into());
         image
@@ -2411,11 +2435,13 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
     // Verify all expected titlebar controls are rendered in strict left-to-right order.
     let ordered = [
         "mark",
-        "title",
         "titlebar-open",
         "titlebar-save",
         "titlebar-print",
-        "titlebar-drag-spacer",
+        "titlebar-undo",
+        "titlebar-redo",
+        "title",
+        "command-search",
         "header-autosave",
         "sync",
         "header-files",
@@ -2436,7 +2462,7 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
 
     // No menu bar row and no collapse chevron on macOS (menu_bar == false): the right end holds
     // the mode button alone.
-    assert!(vcx.debug_bounds("unified-menu-bar").is_none());
+    assert!(vcx.debug_bounds("menu-row").is_none());
     assert!(vcx.debug_bounds("editing-mode").is_some());
     let right_end = shell.read_with(vcx, |shell, cx| {
         shell
@@ -2447,7 +2473,7 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
     });
     assert_eq!(right_end, Some(Control::Mode.width()));
 
-    // Toolbar must NOT duplicate Print in Output, and keeps Undo/Redo in History.
+    // The toolbar leaves Print to the title bar, and has Undo and Redo in History.
     let output_width = shell.read_with(vcx, |shell, cx| {
         shell
             .toolbar_groups(cx)
@@ -2456,15 +2482,15 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
             .map(|(_, w)| w)
             .expect("Output group present")
     });
-    let expected_no_print =
+    let expected_output =
         f_office_editor::chrome::toolbar::group_width(&[Control::PaintFormat, Control::Zoom]);
     assert!(
-        (output_width - expected_no_print).abs() < 0.01,
-        "Output group must omit duplicate Print when unified_titlebar is true (got {output_width}, expected {expected_no_print})"
+        (output_width - expected_output).abs() < 0.01,
+        "the title bar has Print, and the Output group the others (got {output_width}, expected {expected_output})"
     );
     assert!(vcx.debug_bounds("toolbar-history").is_some());
 
-    // Clicking Open, Save, and Print in the unified titlebar dispatches the right commands
+    // Clicking Open, Save, and Print in the title row dispatches the right commands
     // (Open goes to the native OS file picker, NOT the in-app Documents panel).
     let open_center = vcx.debug_bounds("titlebar-open").expect("open").center();
     vcx.simulate_click(open_center, Modifiers::none());
@@ -2543,8 +2569,8 @@ fn unified_titlebar_linux_menu_bar_collapses_without_hiding_titlebar(cx: &mut Te
     });
     vcx.run_until_parked();
 
-    assert!(vcx.debug_bounds("unified-titlebar").is_some());
-    assert!(vcx.debug_bounds("unified-menu-bar").is_some());
+    assert!(vcx.debug_bounds("title-row").is_some());
+    assert!(vcx.debug_bounds("menu-row").is_some());
     assert!(
         vcx.debug_bounds("toolbar-right-end").is_some(),
         "Linux keeps collapse chevron to hide/show the slim menu row"
@@ -2560,17 +2586,17 @@ fn unified_titlebar_linux_menu_bar_collapses_without_hiding_titlebar(cx: &mut Te
     });
     vcx.run_until_parked();
     assert!(
-        vcx.debug_bounds("unified-titlebar").is_some(),
+        vcx.debug_bounds("title-row").is_some(),
         "collapsing compact chrome must never hide the window title bar"
     );
     assert!(
-        vcx.debug_bounds("unified-menu-bar").is_none(),
+        vcx.debug_bounds("menu-row").is_none(),
         "collapsing compact chrome must hide the slim Linux menu row"
     );
 }
 
 #[gpui::test]
-fn classic_web_chrome_unchanged_without_unified_titlebar(cx: &mut TestAppContext) {
+fn the_web_chrome_has_no_open_button_and_no_autosave(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
 
     let (shell, vcx) = cx.add_window_view(|window, cx| {
@@ -2579,10 +2605,7 @@ fn classic_web_chrome_unchanged_without_unified_titlebar(cx: &mut TestAppContext
     });
     vcx.run_until_parked();
 
-    assert!(vcx.debug_bounds("unified-titlebar").is_none());
     assert!(vcx.debug_bounds("titlebar-open").is_none());
-    assert!(vcx.debug_bounds("titlebar-save").is_none());
-    assert!(vcx.debug_bounds("titlebar-print").is_none());
     assert!(vcx.debug_bounds("header-autosave").is_none());
     assert!(vcx.debug_bounds("toolbar-right-end").is_some());
 
@@ -3602,9 +3625,9 @@ fn unified_titlebar_save_to_drive_button_and_local_badge_trigger_and_hide_on_dri
     let save_to_drive = vcx
         .debug_bounds("titlebar-save-to-drive")
         .expect("titlebar-save-to-drive shown for Local with item registered");
-    let print = vcx.debug_bounds("titlebar-print").expect("titlebar-print");
+    let undo = vcx.debug_bounds("titlebar-undo").expect("titlebar-undo");
     assert!(
-        save.right() <= save_to_drive.left() && save_to_drive.right() <= print.left(),
+        save.right() <= save_to_drive.left() && save_to_drive.right() <= undo.left(),
         "expected [Save] [Save to Drive] [Print] order"
     );
 

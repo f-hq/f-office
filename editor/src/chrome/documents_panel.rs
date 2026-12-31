@@ -269,11 +269,7 @@ impl EditorShell {
         let rtl = Catalog::global(cx).is_rtl();
         let tab = self.documents_panel.tab;
         let recent = &self.documents_panel.recent;
-        let top_offset = if self.config().unified_titlebar {
-            size::UNIFIED_TITLEBAR + 4.0
-        } else {
-            size::HEADER + 4.0
-        };
+        let top_offset = super::layout::popover_top(self.config());
 
         let account = self.frame_state(cx).account;
         let header = self.render_documents_header(tab, recent.len(), account.is_some(), rtl, cx);
@@ -307,8 +303,6 @@ impl EditorShell {
             }))
             .w(px(POPOVER_WIDTH))
             .max_h(px(POPOVER_MAX_HEIGHT))
-            .rounded(px(12.0))
-            .shadow_lg()
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -391,7 +385,7 @@ impl EditorShell {
             .items_center()
             .gap(px(5.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(13.0))
+            .text_size(px(size::TEXT))
             .child(t(cx, MessageKey::EditorDocumentsRecentTab));
         if recent_count > 0 {
             recent_label = recent_label.child(
@@ -400,7 +394,7 @@ impl EditorShell {
                     .py(px(1.0))
                     .rounded_full()
                     .bg(palette.hover.hsla())
-                    .text_size(px(11.0))
+                    .text_size(px(size::CAPTION_TEXT))
                     .text_color(palette.muted.hsla())
                     .child(recent_count.to_string()),
             );
@@ -412,9 +406,9 @@ impl EditorShell {
             .items_center()
             .gap(px(5.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(13.0))
+            .text_size(px(size::TEXT))
             .child(Icon::Folder.element(
-                14.0,
+                size::SMALL_ICON,
                 if active == DocumentsTab::Files {
                     active_fg
                 } else {
@@ -429,9 +423,9 @@ impl EditorShell {
             .items_center()
             .gap(px(5.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_size(px(13.0))
+            .text_size(px(size::TEXT))
             .child(Icon::CloudSaved.element(
-                14.0,
+                size::SMALL_ICON,
                 if active == DocumentsTab::Drive {
                     active_fg
                 } else {
@@ -481,7 +475,7 @@ impl EditorShell {
                     .small()
                     .h(px(26.0))
                     .px_2()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .label(t(cx, MessageKey::EditorDocumentsClearRecent))
                     .on_click(cx.listener(|shell, _, _, cx| {
@@ -500,7 +494,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_documents_panel(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted.hsla())),
+                .child(Icon::Close.element(size::SMALL_ICON, palette.muted.hsla())),
         ));
 
         let bar = div()
@@ -561,8 +555,8 @@ impl EditorShell {
                             .items_center()
                             .gap(px(5.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(13.0))
-                            .child(Icon::Plus.element(14.0, palette.action_ink.hsla()))
+                            .text_size(px(size::TEXT))
+                            .child(Icon::Plus.element(size::SMALL_ICON, palette.action_ink.hsla()))
                             .child(t(cx, MessageKey::EditorDocumentsNewDocument)),
                     ),
             ));
@@ -591,8 +585,8 @@ impl EditorShell {
                             .items_center()
                             .gap(px(5.0))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(13.0))
-                            .child(Icon::FolderOpen.element(14.0, palette.muted.hsla()))
+                            .text_size(px(size::TEXT))
+                            .child(Icon::FolderOpen.element(size::SMALL_ICON, palette.muted.hsla()))
                             .child(t(cx, MessageKey::CommonOpenEllipsis)),
                     ),
             ));
@@ -624,7 +618,7 @@ impl EditorShell {
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
-                .text_size(px(13.0))
+                .text_size(px(size::TEXT))
                 .text_color(palette.ink.hsla())
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -700,7 +694,7 @@ impl EditorShell {
             .gap(px(8.0))
             .px(px(8.0))
             .py(px(6.0))
-            .rounded(px(7.0))
+            .rounded(px(size::RADIUS_CONTROL))
             .border_1()
             .border_color(if spec.is_current {
                 current_border
@@ -718,7 +712,7 @@ impl EditorShell {
         } else {
             row.flex_row()
         };
-        row.child(spec.icon.element(16.0, spec.icon_color))
+        row.child(spec.icon.element(size::SMALL_ICON, spec.icon_color))
             .child(text_col)
             .child(right_col)
     }
@@ -745,13 +739,13 @@ impl EditorShell {
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(13.0))
+                        .text_size(px(size::TEXT))
                         .text_color(palette.ink.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptyTitle)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_center()
                         .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptySubtitle)),
@@ -794,7 +788,7 @@ impl EditorShell {
                             cx.stop_propagation();
                             shell.remove_recent_document(remove_path.as_ref(), cx);
                         }))
-                        .child(Icon::Close.element(12.0, palette.muted.hsla())),
+                        .child(Icon::Close.element(size::ARROW_ICON, palette.muted.hsla())),
                 )
                 .into_any_element();
 
@@ -871,7 +865,7 @@ impl EditorShell {
             .rounded(ButtonRounded::Size(px(5.0)))
             .disabled(!can_go_up)
             .child(up_icon.element(
-                14.0,
+                size::SMALL_ICON,
                 if can_go_up {
                     palette.ink.hsla()
                 } else {
@@ -907,18 +901,19 @@ impl EditorShell {
                     div()
                         .flex_none()
                         .px(px(3.0))
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_color(palette.muted.hsla())
                         .child("…"),
                 )
-                .child(sep_icon.element(11.0, palette.muted.hsla().opacity(0.7)));
+                .child(sep_icon.element(size::ARROW_ICON, palette.muted.hsla().opacity(0.7)));
         }
 
         for (offset, crumb) in visible_crumbs.iter().enumerate() {
             let crumb_idx = start + offset;
             let is_last = offset + 1 == visible_crumbs.len();
             if offset > 0 {
-                trail = trail.child(sep_icon.element(11.0, palette.muted.hsla().opacity(0.7)));
+                trail = trail
+                    .child(sep_icon.element(size::ARROW_ICON, palette.muted.hsla().opacity(0.7)));
             }
             if is_last {
                 trail = trail.child(
@@ -926,7 +921,7 @@ impl EditorShell {
                         .debug_selector(move || format!("documents-crumb-{crumb_idx}"))
                         .min_w_0()
                         .px(px(4.0))
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.ink.hsla())
                         .overflow_hidden()
@@ -944,8 +939,8 @@ impl EditorShell {
                         .flex_none()
                         .px(px(5.0))
                         .py(px(2.0))
-                        .rounded(px(4.0))
-                        .text_size(px(12.0))
+                        .rounded(px(size::RADIUS_CONTROL))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_color(palette.muted.hsla())
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover_bg))
@@ -998,7 +993,7 @@ impl EditorShell {
                 .child(Icon::Folder.element(22.0, palette.negative.hsla().opacity(0.8)))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(size::LABEL_TEXT))
                         .text_center()
                         .text_color(palette.muted.hsla())
                         .child(error.clone()),
@@ -1076,7 +1071,7 @@ impl EditorShell {
                     Icon::ChevronRight
                 };
                 let chevron = drill_icon
-                    .element(14.0, palette.muted.hsla().opacity(0.75))
+                    .element(size::SMALL_ICON, palette.muted.hsla().opacity(0.75))
                     .into_any_element();
                 self.render_explorer_row(
                     ExplorerRowSpec {
@@ -1206,7 +1201,7 @@ impl EditorShell {
             .on_click(cx.listener(|shell, _, window, cx| {
                 (shell.target.account_action)(AccountAction::RefreshDrive, window, cx);
             }))
-            .child(Icon::CloudSaving.element(14.0, palette.muted.hsla()));
+            .child(Icon::CloudSaving.element(size::SMALL_ICON, palette.muted.hsla()));
         tools = tools.child(tagged("documents-drive-refresh", refresh));
         let mut pane = div()
             .id("documents-drive-pane")

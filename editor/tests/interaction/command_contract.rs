@@ -916,11 +916,11 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
     );
 
     assert!(
-        cx.debug_bounds("unified-titlebar").is_some(),
+        cx.debug_bounds("title-row").is_some(),
         "macOS desktop must render the unified title bar"
     );
     assert!(
-        cx.debug_bounds("unified-menu-bar").is_none(),
+        cx.debug_bounds("menu-row").is_none(),
         "macOS desktop must omit the in-window menu bar row when native menus are active"
     );
 
@@ -1528,11 +1528,11 @@ fn desktop_linux_unified_titlebar_and_compact_chrome_contract(cx: &mut TestAppCo
         &plain(&["Linux desktop menu bar"]),
     );
     assert!(
-        cx.debug_bounds("unified-titlebar").is_some(),
+        cx.debug_bounds("title-row").is_some(),
         "Linux desktop must render unified title bar"
     );
     assert!(
-        cx.debug_bounds("unified-menu-bar").is_some(),
+        cx.debug_bounds("menu-row").is_some(),
         "Linux desktop must render slim menu bar below unified title bar"
     );
     cx.update(|window, cx| {
@@ -1546,11 +1546,11 @@ fn desktop_linux_unified_titlebar_and_compact_chrome_contract(cx: &mut TestAppCo
     });
     rig.drain(cx);
     assert!(
-        cx.debug_bounds("unified-titlebar").is_some(),
+        cx.debug_bounds("title-row").is_some(),
         "compact chrome on Linux must NEVER hide the window title bar"
     );
     assert!(
-        cx.debug_bounds("unified-menu-bar").is_none(),
+        cx.debug_bounds("menu-row").is_none(),
         "compact chrome on Linux must collapse the slim menu bar row"
     );
     cx.update(|window, cx| {
@@ -1564,7 +1564,7 @@ fn desktop_linux_unified_titlebar_and_compact_chrome_contract(cx: &mut TestAppCo
     });
     rig.drain(cx);
     assert!(
-        cx.debug_bounds("unified-menu-bar").is_some(),
+        cx.debug_bounds("menu-row").is_some(),
         "toggling compact chrome again restores the slim menu bar row"
     );
 }

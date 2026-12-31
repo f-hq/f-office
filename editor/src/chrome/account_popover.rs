@@ -426,10 +426,10 @@ impl EditorShell {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
-                                .text_size(px(12.0))
+                                .text_size(px(size::LABEL_TEXT))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.ink.hsla())
-                                .child(Icon::Person.element(14.0, palette.muted.hsla()))
+                                .child(Icon::Person.element(size::SMALL_ICON, palette.muted.hsla()))
                                 .child(label),
                         ),
                 )
@@ -446,11 +446,7 @@ impl EditorShell {
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
-        let top = if self.config().unified_titlebar {
-            size::UNIFIED_TITLEBAR + 4.0
-        } else {
-            size::HEADER + 4.0
-        };
+        let top = super::layout::popover_top(self.config());
         let content = match account.map(|account| &account.status) {
             Some(AccountStatus::SignedIn(profile)) => self.render_signed_in(profile, cx),
             Some(AccountStatus::SigningIn { busy }) => self.render_signing_in(*busy, cx),
@@ -477,8 +473,6 @@ impl EditorShell {
                 shell.submit_code(window, cx);
             }))
             .w(px(POPOVER_WIDTH))
-            .rounded(px(12.0))
-            .shadow_lg()
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -513,7 +507,7 @@ impl EditorShell {
             .unwrap_or_else(|| t(cx, MessageKey::EditorAccountAccount));
         let mut who = div().flex().flex_col().min_w_0().child(
             div()
-                .text_size(px(14.0))
+                .text_size(px(size::TEXT))
                 .font_weight(FontWeight::MEDIUM)
                 .text_ellipsis()
                 .overflow_hidden()
@@ -525,7 +519,7 @@ impl EditorShell {
         {
             who = who.child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(size::LABEL_TEXT))
                     .text_color(palette.muted.hsla())
                     .text_ellipsis()
                     .overflow_hidden()
@@ -660,7 +654,7 @@ impl EditorShell {
 fn title(cx: &App) -> gpui::Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(14.0))
+        .text_size(px(size::TEXT))
         .child(t(cx, MessageKey::EditorAccountSignInTitle))
 }
 

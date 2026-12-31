@@ -11,12 +11,13 @@ use gpui::{
     SharedString, StyleRefinement, Styled as _, WeakEntity, Window, div, px, relative,
 };
 
+use super::layout::TopRows;
 use super::palette::ThemeColors;
 use super::rulers::RulerGeometry;
-use super::{AccountStatus, ChromeState, EditorShell, FontChoices, UpdatePillKind, toolbar};
+use super::{AccountStatus, ChromeState, EditorShell, FontChoices, UpdatePillKind};
 use crate::contract::{EditorViewState, SelectionFormat, SyncStatus, ThemeMode};
 use crate::presence::Avatar;
-use crate::theme::size;
+use crate::theme::{ChromeTheme, size};
 
 /// Which chrome bar a [`CachedBar`] renders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,7 @@ impl Render for CachedBar {
                     .into_any_element(),
                 BarKind::Toolbar => div()
                     .size_full()
+                    .bg(ChromeTheme::palette(cx).bar.hsla())
                     .flex()
                     .flex_col()
                     .child(shell.render_toolbar(&state, window, cx))
@@ -129,11 +131,11 @@ struct ToolbarKey {
     view: EditorViewState,
     theme_colors: ThemeColors,
     fonts: FontChoices,
-    toolbar_top_margin: f32,
+    top_rows: TopRows,
 }
 
 impl ToolbarKey {
-    fn of(state: &ChromeState, toolbar_top_margin: f32) -> Self {
+    fn of(state: &ChromeState, top_rows: TopRows) -> Self {
         Self {
             format: state.format.clone(),
             drawing_font: state.drawing_font.clone(),
@@ -147,7 +149,7 @@ impl ToolbarKey {
             view: state.view.clone(),
             theme_colors: state.theme_colors,
             fonts: state.fonts.clone(),
-            toolbar_top_margin,
+            top_rows,
         }
     }
 }
@@ -184,7 +186,7 @@ impl CachedBars {
     pub(super) fn new(
         shell: WeakEntity<EditorShell>,
         state: &ChromeState,
-        toolbar_top_margin: f32,
+        top_rows: TopRows,
         cx: &mut App,
     ) -> Self {
         let bar = |kind, cx: &mut App| {
@@ -197,7 +199,7 @@ impl CachedBars {
             h_ruler: bar(BarKind::HorizontalRuler, cx),
             v_ruler: bar(BarKind::VerticalRuler, cx),
             header_key: HeaderKey::of(state),
-            toolbar_key: ToolbarKey::of(state, toolbar_top_margin),
+            toolbar_key: ToolbarKey::of(state, top_rows),
             ruler_key: RulerKey::of(state),
         }
     }
@@ -207,7 +209,7 @@ impl CachedBars {
     pub(super) fn sync(
         &mut self,
         state: &ChromeState,
-        toolbar_top_margin: f32,
+        top_rows: TopRows,
         (header_active, toolbar_active, ruler_active): (bool, bool, bool),
         cx: &mut App,
     ) {
@@ -216,7 +218,7 @@ impl CachedBars {
             self.header_key = header_key;
             self.notify_header(cx);
         }
-        let toolbar_key = ToolbarKey::of(state, toolbar_top_margin);
+        let toolbar_key = ToolbarKey::of(state, top_rows);
         if toolbar_active || toolbar_key != self.toolbar_key {
             self.toolbar_key = toolbar_key;
             self.notify_toolbar(cx);
@@ -256,9 +258,9 @@ impl CachedBars {
         self.header.clone().cached(style)
     }
 
-    /// Cached toolbar element with its fixed outer height (including vertical margins).
-    pub(super) fn toolbar_element(&self, top_margin: f32) -> impl IntoElement {
-        let height = size::TOOLBAR + top_margin + toolbar::SPACE_BELOW;
+    /// Cached toolbar element with its fixed outer height (including the space over and under
+    /// it).
+    pub(super) fn toolbar_element(&self, height: f32) -> impl IntoElement {
         let mut style = StyleRefinement::default();
         style.size.width = Some(relative(1.0).into());
         style.size.height = Some(Length::Definite(px(height).into()));
