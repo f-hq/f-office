@@ -8,7 +8,6 @@ use f_office_units::Length;
 
 use crate::body::GapMinimum;
 use crate::grid::Device;
-use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
 use crate::text::{FaceIndex, GapRowRole, Shaper};
@@ -347,7 +346,8 @@ pub(super) fn boxed(
 /// The lowest and the highest point of `pieces` above the line's baseline as a radical around
 /// them measures its element, each piece taken at `place`: their ink ([`ink`]), with the white
 /// space that the box of each radical among them holds above its bar, and the bar of each bar
-/// structure by what `bars` says, at its place in the layout; none when nothing among them has
+/// structure by its box, with the white space above an overbar and below an underbar, at its
+/// place in the layout; none when nothing among them has
 /// ink. [`Place::DrawnDots`] takes each ordinary glyph and bar at its exact place and each inner
 /// radical by its unrounded `exact_box` (skipping its `DrawnOwn` sign glyph), as the device places
 /// a radical's root sign in whole dots from its element's box.
@@ -355,13 +355,8 @@ pub(super) fn with_radical_boxes(
     shaper: &Shaper,
     place: Place<'_>,
     pieces: &[Piece],
-    bars: BarExtent,
 ) -> Option<(Length, Length)> {
-    let clear = match bars {
-        BarExtent::Ink => Clear::RadicalBoxes,
-        BarExtent::Box => Clear::RadicalAndBarBoxes,
-    };
-    extent(shaper, place, pieces, clear)
+    extent(shaper, place, pieces, Clear::RadicalAndBarBoxes)
 }
 
 /// The box of `pieces` as [`boxed`] measures it, where only the bars whose runs lie in a part
@@ -392,7 +387,6 @@ enum Clear {
     Every,
     InFraction(bool),
     BarBoxes,
-    RadicalBoxes,
     RadicalAndBarBoxes,
 }
 
@@ -417,12 +411,8 @@ impl Clear {
                 (none, if on_side { above } else { none })
             }
             Self::BarBoxes | Self::RadicalAndBarBoxes if of == VinculumOf::Bar => (below, above),
-            Self::RadicalBoxes | Self::RadicalAndBarBoxes if of == VinculumOf::Radical => {
-                (none, above)
-            }
-            Self::Never | Self::BarBoxes | Self::RadicalBoxes | Self::RadicalAndBarBoxes => {
-                (none, none)
-            }
+            Self::RadicalAndBarBoxes if of == VinculumOf::Radical => (none, above),
+            Self::Never | Self::BarBoxes | Self::RadicalAndBarBoxes => (none, none),
         }
     }
 }

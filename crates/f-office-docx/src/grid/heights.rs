@@ -7,9 +7,9 @@ use f_office_units::scale::LINE;
 use super::Device;
 use crate::props::LineSpacing;
 use crate::quirks::{
-    AtLeastSpaceAfter, BorderRoomBaseline, CellSpaceAfter, DroppedSpaceBox, ExactBaseline,
-    ExactBoxLength, ExactFifthHalves, GridPitchUnit, LineHeightUnit, LowMultipleBaseline,
-    LowSpaceAfter, MultipleBaseline, SpaceBeforeAscent, TwipLengthUnit,
+    AtLeastSpaceAfter, CellSpaceAfter, DroppedSpaceBox, ExactBaseline, ExactBoxLength,
+    ExactFifthHalves, GridPitchUnit, LineHeightUnit, LowMultipleBaseline, LowSpaceAfter,
+    MultipleBaseline, SpaceBeforeAscent, TwipLengthUnit,
 };
 
 /// Where the baseline of a line below single spacing goes, from a dot of its box
@@ -360,13 +360,8 @@ impl Device {
         ascent: Length,
         (own, reach): (Length, Option<Length>),
     ) -> Length {
-        match self.quirks.border_room_baseline {
-            BorderRoomBaseline::Larger => ascent.max(own),
-            // quirk: BorderRoomBaseline::WithinOneDot (src/quirks.rs)
-            BorderRoomBaseline::WithinOneDot => {
-                let descent = reach.unwrap_or(own);
-                ascent.max(descent).min(ascent.min(descent) + self.dots(1))
-            }
-        }
+        // quirk: BorderRoomBaseline::WithinOneDot (src/quirks.rs)
+        let descent = reach.unwrap_or(own);
+        ascent.max(descent).min(ascent.min(descent) + self.dots(1))
     }
 }

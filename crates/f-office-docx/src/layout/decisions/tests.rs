@@ -5,12 +5,11 @@ use super::{
     SliceStroke, SolidPaint, TableRules, TwipShares, UnnamedBreaks, aligned_check_box_end,
     aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    compound_symbols, east_asian_text_of_every_story, end_space_fit, end_spaces_after_overrun,
-    fitted_box_height, fitted_height_story, fitted_page_count, floating_wrap_room,
-    grid_single_parts, grows_exact_page_row, inherited_story_keeps_fit, inline_picture_cut,
-    justifies_east_asian, kept_end_spaces, kept_start_moves, latin_balanced_space, line_start_mark,
-    lone_mark_start, lone_spaces, lowered_picture_ascent, moves_overlapping_table,
-    opening_without_half, own_size_share, page_field_space, play_emf, play_wmf, property_date,
+    east_asian_text_of_every_story, end_space_fit, end_spaces_after_overrun, fitted_box_height,
+    fitted_height_story, fitted_page_count, floating_wrap_room, grid_single_parts,
+    inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, latin_balanced_space, line_start_mark, lone_spaces, lowered_picture_ascent,
+    moves_overlapping_table, own_size_share, page_field_space, play_emf, play_wmf, property_date,
     row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
     shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
     slice_stroke, start_mark_share, top_band_rows, translucent_paint, turned_fit_corner,
@@ -24,25 +23,23 @@ use crate::chart::{
 use crate::dates::{DateLanguage, DateTime};
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneMarkStart, LoneSpaces,
-    OpeningWithoutHalf, UnhungMarkLead, UnhungMarkWord, VinculumOf,
+    EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneSpaces, UnhungMarkLead, UnhungMarkWord,
+    VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, ContextAfterTable, DocumentEastAsianText,
-    EastAsianDefaultUse, EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop,
-    FitPageHeight, FittedBoxHeight, FittedPageCount, FloatingTableOverlap, FloatingTableUpward,
+    CheckBoxStrokes, CheckBoxTop, ContextAfterTable, DocumentEastAsianText, EastAsianUnderline,
+    EmfFrameSpan, FitPageHeight, FittedBoxHeight, FittedPageCount, FloatingTableOverlap,
     FloatingTableWrap, GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip,
-    LatinBalancedSpaces, LoneMarkHang, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab, OverrunEndSpaces, PageFieldSpaces,
-    PercentCellRounding, PercentSpanLeast, PropertyDateZone, RightToLeftEndSpace, RunLineSpan,
-    ShareSize, SpacesWithoutRoom, StartMarkShare, TopLinePunct, TranslucentPaint, TurnedFitCorner,
-    TwipsAskRows, UnhungMarkCompound, UnhungMarkReach, UnnamedEastAsianBreaks, UprightAcross,
-    UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm,
-    WmfShapeEdges, WrapEdgeMove,
+    LatinBalancedSpaces, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
+    NarrowedPercentTwips, OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast,
+    RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom, StartMarkShare,
+    TranslucentPaint, TurnedFitCorner, TwipsAskRows, UnhungMarkCompound, UnnamedEastAsianBreaks,
+    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -137,7 +134,7 @@ fn counts_kept_rtl_end_spaces_in_the_fit_in_a_left_to_right_paragraph() {
 }
 
 #[test]
-fn writes_a_date_property_in_utc_or_as_its_local_date() {
+fn writes_a_date_property_as_its_local_date() {
     // 23:30 UTC on January 15, which is the next day 8 hours east of UTC.
     let late = DateTime {
         year: 2026,
@@ -147,29 +144,18 @@ fn writes_a_date_property_in_utc_or_as_its_local_date() {
         minute: 30,
         second: 0,
     };
-    let base = Profile::base();
-    let utc = base.with_variant(PropertyDateZone::Utc).quirks();
-    let local = base.with_variant(PropertyDateZone::LocalDate).quirks();
     let picture = Some("yyyy-MM-dd HH:mm");
     assert_eq!(
-        property_date(&utc, 480, late, (picture, DateLanguage::ENGLISH)).as_deref(),
-        Some("2026-01-15 23:30")
+        property_date(480, late, (picture, DateLanguage::ENGLISH)),
+        "2026-01-16 00:00"
     );
     assert_eq!(
-        property_date(&utc, 480, late, (None, DateLanguage::ENGLISH)),
-        None
+        property_date(480, late, (None, DateLanguage::ENGLISH)),
+        "16/1/2026"
     );
     assert_eq!(
-        property_date(&local, 480, late, (picture, DateLanguage::ENGLISH)).as_deref(),
-        Some("2026-01-16 00:00")
-    );
-    assert_eq!(
-        property_date(&local, 480, late, (None, DateLanguage::ENGLISH)).as_deref(),
-        Some("16/1/2026")
-    );
-    assert_eq!(
-        property_date(&local, -300, late, (None, DateLanguage::ENGLISH)).as_deref(),
-        Some("15/1/2026")
+        property_date(-300, late, (None, DateLanguage::ENGLISH)),
+        "15/1/2026"
     );
 }
 
@@ -336,10 +322,7 @@ fn crosses_a_checked_check_box_from_one_dot_past_its_corners_where_the_target_do
 }
 
 #[test]
-fn lowers_a_check_box_square_s_top_to_the_face_s_pixel_line_top_where_the_target_does() {
-    let base = Profile::base();
-    let line_top = base.with_variant(CheckBoxHeight::PixelLineTop).quirks();
-    let side = base.with_variant(CheckBoxHeight::Side).quirks();
+fn lowers_a_check_box_square_s_top_to_the_face_s_pixel_line_top() {
     let device = Device::per_inch(600).unwrap();
     let dot = device.dots(1);
     // A baseline at dot 300, strokes 6 dots wide, and a side whose top stroke's middle lies at
@@ -348,21 +331,17 @@ fn lowers_a_check_box_square_s_top_to_the_face_s_pixel_line_top_where_the_target
     // A line top of 87 pixels puts the outer edge of the top stroke at dot 213 at the highest,
     // its middle at dot 216.
     assert_eq!(
-        check_box_square_top(&line_top, &device, (baseline, top, stroke), Some(87)),
+        check_box_square_top(&device, (baseline, top, stroke), Some(87)),
         dot * 216
     );
     // A line top of 95 pixels leaves the side's top, which lies lower.
     assert_eq!(
-        check_box_square_top(&line_top, &device, (baseline, top, stroke), Some(95)),
+        check_box_square_top(&device, (baseline, top, stroke), Some(95)),
         top
     );
-    // A face without pixel heights, and a target that keeps the side, leave it too.
+    // A face without pixel heights leaves it too.
     assert_eq!(
-        check_box_square_top(&line_top, &device, (baseline, top, stroke), None),
-        top
-    );
-    assert_eq!(
-        check_box_square_top(&side, &device, (baseline, top, stroke), Some(87)),
+        check_box_square_top(&device, (baseline, top, stroke), None),
         top
     );
 }
@@ -639,29 +618,6 @@ fn stands_a_check_box_cell_on_the_pixel_depth_where_the_target_does() {
 }
 
 #[test]
-fn an_opening_mark_first_after_a_tab_gives_no_half_only_under_like_line_start() {
-    let base = Profile::base();
-    let like_line_start = base
-        .with_variant(OpeningHalfAfterTab::LikeLineStart)
-        .quirks();
-    let counts = base.with_variant(OpeningHalfAfterTab::Counts).quirks();
-    assert_eq!(
-        opening_without_half(&like_line_start),
-        OpeningWithoutHalf::LineOrTabStart
-    );
-    assert_eq!(opening_without_half(&counts), OpeningWithoutHalf::LineStart);
-}
-
-#[test]
-fn the_em_dash_joins_no_digits_only_under_ends_word() {
-    let base = Profile::base();
-    let ends_word = base.with_variant(EmDashCompound::EndsWord).quirks();
-    let joins = base.with_variant(EmDashCompound::Joins).quirks();
-    assert_eq!(compound_symbols(&ends_word), CompoundSymbols::ExceptEmDash);
-    assert_eq!(compound_symbols(&joins), CompoundSymbols::All);
-}
-
-#[test]
 fn the_paragraph_after_a_table_meets_the_row_end_mark_only_under_row_mark() {
     let base = Profile::base();
     let row_mark = base.with_variant(ContextAfterTable::RowMark).quirks();
@@ -803,102 +759,59 @@ fn an_unhung_closing_quote_ends_its_word_only_under_ends_word() {
 }
 
 #[test]
-fn a_lone_mark_hangs_only_from_within_the_width_under_within_width() {
-    let base = Profile::base();
-    let within = base.with_variant(LoneMarkHang::WithinWidth).quirks();
-    let after = base.with_variant(LoneMarkHang::AfterShrink).quirks();
-    assert_eq!(lone_mark_start(&within), LoneMarkStart::WithinWidth);
-    assert_eq!(lone_mark_start(&after), LoneMarkStart::AfterShrink);
-}
-
-#[test]
-fn an_unhung_mark_leads_as_a_character_only_under_half_before_where_its_paragraph_turns_hanging_off()
- {
-    let base = Profile::base();
-    let half = base.with_variant(UnhungMarkReach::HalfBefore).quirks();
-    let whole = base.with_variant(UnhungMarkReach::WholeMark).quirks();
-    assert_eq!(unhung_mark_lead(&half, false), UnhungMarkLead::AsCharacter);
+fn an_unhung_mark_leads_as_a_character_where_its_paragraph_turns_hanging_off() {
+    assert_eq!(unhung_mark_lead(false), UnhungMarkLead::AsCharacter);
     // A paragraph that leaves `w:overflowPunct` on and hangs no mark for another reason, such as
     // one in a table cell, keeps no lead.
-    assert_eq!(unhung_mark_lead(&half, true), UnhungMarkLead::AsHanging);
-    assert_eq!(unhung_mark_lead(&whole, false), UnhungMarkLead::AsHanging);
-    assert_eq!(unhung_mark_lead(&whole, true), UnhungMarkLead::AsHanging);
+    assert_eq!(unhung_mark_lead(true), UnhungMarkLead::AsHanging);
 }
 
 #[test]
-fn a_line_start_mark_gives_up_its_half_only_under_half_before_in_a_left_to_right_top_line_paragraph_under_east_asian_defaults()
+fn a_line_start_mark_gives_up_its_half_only_in_a_left_to_right_top_line_paragraph_under_east_asian_defaults()
  {
-    let base = Profile::base();
-    let half = base.with_variant(TopLinePunct::HalfBefore).quirks();
-    let ignored = base.with_variant(TopLinePunct::Ignored).quirks();
     for default in [
         EastAsianDefault::ThemeSlot,
         EastAsianDefault::LiteralEastAsian,
         EastAsianDefault::LiteralNonEastAsianCharset,
     ] {
         assert_eq!(
-            line_start_mark(&half, true, false, default),
+            line_start_mark(true, false, default),
             LineStartMark::GivesHalf
         );
         assert_eq!(
-            line_start_mark(&half, false, false, default),
+            line_start_mark(false, false, default),
             LineStartMark::KeepsHalf
         );
         assert_eq!(
-            line_start_mark(&half, true, true, default),
-            LineStartMark::KeepsHalf
-        );
-        assert_eq!(
-            line_start_mark(&ignored, true, false, default),
+            line_start_mark(true, true, default),
             LineStartMark::KeepsHalf
         );
     }
     assert_eq!(
-        line_start_mark(&half, true, false, EastAsianDefault::None),
+        line_start_mark(true, false, EastAsianDefault::None),
         LineStartMark::KeepsHalf
     );
 }
 
 #[test]
-fn marks_shrink_without_the_east_asian_layout_option_only_under_the_spacing_control_alone() {
+fn marks_shrink_under_the_spacing_control_alone() {
     use crate::styles::Punctuation::{Compressed, Kept};
-    let base = Profile::base();
-    let alone = base
-        .with_variant(MarkShrinkSwitch::SpacingControlAlone)
-        .quirks();
-    let with_option = base
-        .with_variant(MarkShrinkSwitch::WithEastAsianLayout)
-        .quirks();
-    // `compressPunctuation` without `w:useFELayout`, then with it, then `doNotCompress`.
-    assert!(shrinks_marks(&alone, Kept, Compressed));
-    assert!(!shrinks_marks(&with_option, Kept, Compressed));
-    for quirks in [&alone, &with_option] {
-        assert!(shrinks_marks(quirks, Compressed, Compressed));
-        assert!(!shrinks_marks(quirks, Kept, Kept));
-    }
+    // `compressPunctuation`, with or without `w:useFELayout`, then `doNotCompress`.
+    assert!(shrinks_marks(Compressed));
+    assert!(!shrinks_marks(Kept));
 }
 
 #[test]
-fn an_unused_east_asian_default_justifies_as_western_text_only_under_in_document() {
-    let base = Profile::base();
-    let in_document = base.with_variant(EastAsianDefaultUse::InDocument).quirks();
-    let always = base.with_variant(EastAsianDefaultUse::Always).quirks();
+fn an_unused_east_asian_default_justifies_as_western_text() {
     for literal in [
         EastAsianDefault::LiteralEastAsian,
         EastAsianDefault::LiteralNonEastAsianCharset,
     ] {
-        assert!(!justifies_east_asian(&in_document, literal, false));
-        assert!(justifies_east_asian(&in_document, literal, true));
-        assert!(justifies_east_asian(&always, literal, false));
+        assert!(!justifies_east_asian(literal, false));
+        assert!(justifies_east_asian(literal, true));
     }
-    for quirks in [&in_document, &always] {
-        assert!(justifies_east_asian(
-            quirks,
-            EastAsianDefault::ThemeSlot,
-            false
-        ));
-        assert!(!justifies_east_asian(quirks, EastAsianDefault::None, true));
-    }
+    assert!(justifies_east_asian(EastAsianDefault::ThemeSlot, false));
+    assert!(!justifies_east_asian(EastAsianDefault::None, true));
 }
 
 /// The answers of `unnamed_east_asian_breaks` under `variant`, for each mode from the oldest,
@@ -1932,15 +1845,6 @@ fn moves_a_floating_table_off_an_earlier_one_where_the_target_does() {
 }
 
 #[test]
-fn grows_an_exact_row_that_starts_a_page_where_the_target_does() {
-    let base = Profile::base();
-    let within = base.with_variant(ExactPageRowTop::WithinHeight).quirks();
-    let added = base.with_variant(ExactPageRowTop::LineRoomAdded).quirks();
-    assert!(!grows_exact_page_row(&within));
-    assert!(grows_exact_page_row(&added));
-}
-
-#[test]
 fn keeps_the_text_beside_a_floating_table_from_its_grid_line_or_from_its_outer_line_edge() {
     let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
     let base = Profile::base();
@@ -1972,38 +1876,20 @@ fn keeps_the_text_beside_a_floating_table_from_its_grid_line_or_from_its_outer_l
 /// Whether a floating table at each of the offsets down -20, 0, 1, 119 and 120 twips, with a top
 /// distance of 120 twips, wraps the lines before it, in the edge-aligned mode (`edge_mode`) or
 /// before it.
-fn upward_wraps(quirks: &crate::quirks::Quirks, edge_mode: bool) -> [bool; 5] {
+fn upward_wraps(edge_mode: bool) -> [bool; 5] {
     let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
-    [-20, 0, 1, 119, 120].map(|down| wraps_upward(quirks, twips(down), twips(120), edge_mode))
+    [-20, 0, 1, 119, 120].map(|down| wraps_upward(twips(down), twips(120), edge_mode))
 }
 
 #[test]
-fn wraps_the_lines_before_a_floating_table_only_below_zero_where_the_target_does() {
-    let zero = Profile::base()
-        .with_variant(FloatingTableUpward::BelowZero)
-        .quirks();
-    assert_eq!(
-        upward_wraps(&zero, true),
-        [true, false, false, false, false]
-    );
-    assert_eq!(
-        upward_wraps(&zero, false),
-        [true, false, false, false, false]
-    );
-}
-
-#[test]
-fn wraps_the_lines_before_a_floating_table_below_its_top_distance_where_the_target_does() {
-    let top = Profile::base()
-        .with_variant(FloatingTableUpward::BelowTopDistance)
-        .quirks();
+fn wraps_the_lines_before_a_floating_table_below_its_top_distance() {
     // An offset of 0 wraps only in the edge-aligned mode.
-    assert_eq!(upward_wraps(&top, true), [true, true, true, true, false]);
-    assert_eq!(upward_wraps(&top, false), [true, false, true, true, false]);
+    assert_eq!(upward_wraps(true), [true, true, true, true, false]);
+    assert_eq!(upward_wraps(false), [true, false, true, true, false]);
     // Without a top distance, only an offset below 0 wraps.
     let below = Length::from_units(-20 * Length::UNITS_PER_TWIP);
-    assert!(wraps_upward(&top, below, Length::ZERO, true));
-    assert!(!wraps_upward(&top, Length::ZERO, Length::ZERO, true));
+    assert!(wraps_upward(below, Length::ZERO, true));
+    assert!(!wraps_upward(Length::ZERO, Length::ZERO, true));
 }
 
 /// A length of `twips` twips.

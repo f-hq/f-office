@@ -11,10 +11,8 @@ use super::gap_minimums::{self, Place, with_radical_boxes};
 use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{ROOT_SIGN, RadicalMark};
 use crate::grid::Device;
-use crate::layout::decisions;
 use crate::lines::{Piece, VinculumOf, advance};
 use crate::props::RunProps;
-use crate::quirks::Quirks;
 use crate::text::{RadicalElement, RadicalLengths, Shaper};
 
 /// A radical whose end is still to come: the lengths of its parts, the indexes of its degree's
@@ -38,7 +36,7 @@ pub(in crate::layout) struct OpenRadical {
 /// of the sign's ink height above the bottom of the sign's ink, to the nearest dot. A radical in a
 /// font without the radical's constants of a `MATH` table keeps its glyph and has no bar.
 pub(in crate::layout) fn mark(
-    (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
+    (shaper, device): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenRadical>, &mut Vec<Piece>),
     mark: RadicalMark,
     props: &RunProps,
@@ -96,31 +94,27 @@ pub(in crate::layout) fn mark(
         }
         RadicalMark::End => {
             if let Some(radical) = open.pop() {
-                end((shaper, device, quirks), pieces, &radical);
+                end((shaper, device), pieces, &radical);
             }
         }
     }
 }
 
 /// Draws the root sign, the bar and the degree of the radical `radical`, whose element's pieces
-/// run from its bar to the end of `pieces`, on a target of the quirks `quirks`, and ends the
-/// radical at the bar's end. The element's bar structures count as the target's
-/// `RadicalBarStructures` says ([`decisions::radical_bar_structures`]).
-fn end(
-    (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
-    pieces: &mut Vec<Piece>,
-    radical: &OpenRadical,
-) {
+/// run from its bar to the end of `pieces`, and ends the radical at the bar's end. The element's
+/// bar structures count by their boxes, with the white space above an overbar and below an
+/// underbar.
+fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, radical: &OpenRadical) {
     let (Some(lengths), Some(sign), Some(bar)) = (radical.lengths, radical.sign, radical.bar)
     else {
         return;
     };
     let element = pieces.get(bar + 1..).unwrap_or(&[]);
-    let bars = decisions::radical_bar_structures(quirks);
+    // quirk: RadicalBarStructures::Boxes (src/quirks.rs)
     let measured = RadicalElement {
-        extent: with_radical_boxes(shaper, Place::Drawn(&device), element, bars),
-        box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element, bars),
-        exact: with_radical_boxes(shaper, Place::ExactBox, element, bars),
+        extent: with_radical_boxes(shaper, Place::Drawn(&device), element),
+        box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element),
+        exact: with_radical_boxes(shaper, Place::ExactBox, element),
     };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;

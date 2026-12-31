@@ -1380,7 +1380,8 @@ impl<'a> Layout<'a> {
             layout.column.within = super::Within::TurnedFrame(false, turn, glyphs);
         }
         let starts_twips = match story.kind {
-            StoryKind::Frame { .. } => decisions::frame_starts_twips(&layout.context.quirks),
+            // quirk: FrameTwips::FromTop (src/quirks.rs)
+            StoryKind::Frame { .. } => true,
             StoryKind::Header { .. } => decisions::header_starts_twips(&layout.context.quirks),
             _ => false,
         };

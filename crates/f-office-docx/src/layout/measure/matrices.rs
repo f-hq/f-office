@@ -237,8 +237,9 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
             exact_box(shaper, row)
         })
         .collect();
-    let (settings, spacing) = (shaper.settings(), matrix.settings.rows);
-    let baselines = baselines(|need| settings.row_pitch(spacing, line, need), gap, &inks);
+    let spacing = matrix.settings.rows;
+    let pitch = |need| crate::text::ShaperSettings::row_pitch(spacing, line, need);
+    let baselines = baselines(pitch, gap, &inks);
     let by = match matrix.settings.base {
         MatrixBase::Top => Length::ZERO,
         MatrixBase::Bottom => -baselines.last().copied().unwrap_or(Length::ZERO),

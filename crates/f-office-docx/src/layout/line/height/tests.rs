@@ -124,12 +124,7 @@ fn keeps_the_baseline_of_a_bordered_low_line_at_most_a_dot_below_its_smaller_par
     use crate::layout::testing::plain_line_box;
     use crate::quirks::BorderRoomBaseline;
 
-    let device =
-        |variant: BorderRoomBaseline| Device::per_inch_with(600, |p| p.with_variant(variant));
-    let (within, larger) = (
-        device(BorderRoomBaseline::WithinOneDot),
-        device(BorderRoomBaseline::Larger),
-    );
+    let within = Device::per_inch_with(600, |p| p.with_variant(BorderRoomBaseline::WithinOneDot));
     let dot = within.dots(1).units();
     // `dots` whole dots and `hundredths` of one.
     let at = |dots: i64, hundredths: i64| Length::from_units(dots * dot + hundredths * dot / 100);
@@ -154,19 +149,16 @@ fn keeps_the_baseline_of_a_bordered_low_line_at_most_a_dot_below_its_smaller_par
     // Each part a little past half a dot: the ascent part, 11 and 9 dots, lies two dots below
     // the descent part, 34 dots of the box less 13 and 3.
     let past = (at(8, 55), at(2, 55), at(12, 55));
-    assert_eq!(baseline(&larger, at(10, 55), &size(past, None)), 20);
     assert_eq!(baseline(&within, at(10, 55), &size(past, None)), 19);
     // Each part a little short of half a dot: the descent part, 34 dots of the box less 12 and
     // 2, lies two dots below the ascent part, 10 and 8 dots.
     let short = (at(8, 45), at(2, 45), at(12, 45));
-    assert_eq!(baseline(&larger, at(10, 45), &size(short, None)), 20);
     assert_eq!(baseline(&within, at(10, 45), &size(short, None)), 19);
     // On a frame's last line whose box reaches 30.3 dots below it, the descent part takes the
     // box down to there, 52 dots less 30 and 3, one dot above the ascent part.
     let line_bottom = at(1_000, 0) + at(10, 55) + at(11, 10);
     let reach = Some(line_bottom + at(30, 30));
     assert_eq!(baseline(&within, at(10, 55), &size(past, reach)), 20);
-    assert_eq!(baseline(&larger, at(10, 55), &size(past, reach)), 20);
     // A frame's bottom above the end of the bottom border's room leaves the box at that room.
     let above = Some(line_bottom + at(12, 0));
     assert_eq!(baseline(&within, at(10, 55), &size(past, above)), 19);

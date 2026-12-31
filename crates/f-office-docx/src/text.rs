@@ -6914,11 +6914,10 @@ impl<'a> Shaper<'a> {
 
     /// The font, with its units per em, that places a limit of a display's n-ary operator in a
     /// run with `props` whose math font is `own`: `own` when it has a `MATH` table, and else, as
-    /// for a run of normal text in a font of text, the equation's math font where the target's
-    /// `LimitFont` takes it.
+    /// for a run of normal text in a font of text, the equation's math font.
     fn limit_font(&self, props: &RunProps, own: (FontId, i64)) -> (FontId, i64) {
         let own_has_table = self.fonts.math_limits(own.0).is_some();
-        self.settings.limit_font((own, own_has_table), || {
+        ShaperSettings::limit_font((own, own_has_table), || {
             self.math_font_base(props)
                 .map(|(font, metrics)| (font, i64::from(metrics.units_per_em.max(1))))
         })

@@ -12,7 +12,6 @@ use f_office_units::Length;
 use super::gap_minimums::{self, Place};
 use crate::body::GrownMark;
 use crate::grid::Device;
-use crate::layout::decisions::BarExtent;
 use crate::lines::Piece;
 use crate::params;
 use crate::props::RunProps;
@@ -208,7 +207,6 @@ fn grow(shaper: &mut Shaper, pieces: &mut Vec<Piece>, grown: &OpenGrown) -> bool
             shaper,
             Place::Exact,
             pieces.get(from..end).unwrap_or(&[]),
-            BarExtent::Box,
         );
         ink = match (ink, part) {
             (Some((low, high)), Some((l, h))) => Some((low.min(l), high.max(h))),

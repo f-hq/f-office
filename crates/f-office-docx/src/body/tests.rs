@@ -3,8 +3,7 @@ use crate::enumerations::assert_names;
 use crate::ns::{A, PIC, R, V, W, WP};
 use crate::quirks::{
     BodyFieldResults, ContinuousSectionEnd, ElementsInText, HeaderFieldResults, NumberForms,
-    PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SmallPageSides,
-    SnapToCharsGrid, VerticalSection,
+    PageWithoutSection, ParagraphsInText, RepeatedNoteId, VerticalSection,
 };
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
@@ -515,18 +514,11 @@ fn raises_each_page_side_below_the_smallest_that_the_target_prints() {
             r#"{TWO_PARAGRAPHS}<w:sectPr><w:pgSz w:w="{}" w:h="{}"/><w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0"/></w:sectPr>"#,
             size.0, size.1
         );
-        for (sides, expected) in [
-            (SmallPageSides::AsWritten, size),
-            (SmallPageSides::Raised, raised),
-        ] {
-            let mut with = body(&xml);
-            let reader =
-                crate::reader::settings::ReaderSettings::base().with_small_page_sides(sides);
-            with.place_pages(reader, false);
-            let section = with.sections.last().section;
-            assert_eq!(page_twips(&section), expected);
-            assert_eq!((section.left, section.top), (Length::ZERO, Length::ZERO));
-        }
+        let mut with = body(&xml);
+        with.place_pages(crate::reader::settings::ReaderSettings::base(), false);
+        let section = with.sections.last().section;
+        assert_eq!(page_twips(&section), raised);
+        assert_eq!((section.left, section.top), (Length::ZERO, Length::ZERO));
     }
 }
 
@@ -631,7 +623,7 @@ fn reads_date_fields_with_their_picture_and_stored_result() {
         &mut PartReader::new(&footer),
         footer.root().unwrap(),
         crate::reader::settings::ReaderSettings::base()
-            .with_header_results(HeaderFieldResults::ComputesFields),
+            .with_header_results(HeaderFieldResults::ComputesFieldsAndNumbers),
     );
     let Block::Paragraph(paragraph) = &blocks[0] else {
         panic!("not a paragraph");
@@ -694,7 +686,7 @@ fn reads_date_fields_with_their_picture_and_stored_result() {
 }
 
 #[test]
-fn shows_a_save_or_print_date_without_a_picture_as_the_target_says() {
+fn shows_a_save_or_print_date_without_a_picture_as_its_date_and_time() {
     let xml = format!(
         r#"<w:body xmlns:w="{W}"><w:p><w:fldSimple w:instr="PRINTDATE"><w:r><w:t>2014</w:t></w:r></w:fldSimple><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> SAVEDATE \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>x</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body>"#
     );
@@ -706,25 +698,16 @@ fn shows_a_save_or_print_date_without_a_picture_as_the_target_says() {
             stored: stored.to_owned(),
         }))
     };
-    let text = |text: &str| Content::Text(text.to_owned());
-    for (variant, expected) in [
-        (
-            SavedDateWithoutPicture::KeepsStoredResult,
-            [text("2014"), text("x")],
-        ),
-        (
-            SavedDateWithoutPicture::DateAndTime,
-            [
-                date(None, "2014"),
-                date(Some(super::CodeRun::default()), "x"),
-            ],
-        ),
-    ] {
+    {
+        let expected = [
+            date(None, "2014"),
+            date(Some(super::CodeRun::default()), "x"),
+        ];
         let settings = crate::reader::settings::ReaderSettings::base()
-            .with_body_results(BodyFieldResults::ComputesFields)
-            .with_saved_dates(variant);
+            .with_body_results(BodyFieldResults::ComputesFields);
         let body = Body::read(
-            &mut PartReader::new(&doc).with_saved_date_picture(settings.saved_date_picture()),
+            &mut PartReader::new(&doc)
+                .with_saved_date_picture(Some(crate::dates::SAVED_DATE_PICTURE)),
             doc.root().unwrap(),
             (settings, crate::mode::ModeRules::default()),
         );
@@ -736,7 +719,7 @@ fn shows_a_save_or_print_date_without_a_picture_as_the_target_says() {
             .iter()
             .flat_map(|r| shown(&r.content))
             .collect();
-        assert_eq!(content, expected, "{variant:?}");
+        assert_eq!(content, expected);
     }
 }
 
@@ -1045,7 +1028,7 @@ fn gives_a_field_result_the_direction_of_the_run_of_its_code() {
     )
     .unwrap();
     for results in [
-        HeaderFieldResults::ComputesFields,
+        HeaderFieldResults::ComputesFieldsAndNumbers,
         HeaderFieldResults::ComputesPageFields,
     ] {
         let blocks = super::read_header_story(
@@ -1204,26 +1187,19 @@ fn reads_the_character_pitch_of_a_character_grid() {
 }
 
 #[test]
-fn lays_a_grid_that_snaps_characters_out_as_the_target_does() {
-    // A `snapToChars` grid of 312 twips with a character space of 1 pt: where the target lays
-    // its cells out, its lines take the line pitch and its sections the character space of the
-    // cells; where it does not, neither.
+fn lays_a_grid_that_snaps_characters_out_with_its_lines_and_cells() {
+    // A `snapToChars` grid of 312 twips with a character space of 1 pt: its lines take the line
+    // pitch and its sections the character space of the cells.
     let xml = format!(
         r#"{TWO_PARAGRAPHS}<w:sectPr><w:docGrid w:type="snapToChars" w:linePitch="312" w:charSpace="4096"/></w:sectPr>"#
     );
-    for (grid, expected) in [
-        (SnapToCharsGrid::NoGrid, (None, None)),
-        (
-            SnapToCharsGrid::LinesAndCells,
-            (Length::from_twips(312), Length::from_points(1)),
-        ),
-    ] {
-        let mut with = body(&xml);
-        let reader = crate::reader::settings::ReaderSettings::base().with_snap_to_chars_grid(grid);
-        with.place_pages(reader, false);
-        let section = with.sections.last().section;
-        assert_eq!((section.line_pitch, section.char_cells), expected);
-    }
+    let mut with = body(&xml);
+    with.place_pages(crate::reader::settings::ReaderSettings::base(), false);
+    let section = with.sections.last().section;
+    assert_eq!(
+        (section.line_pitch, section.char_cells),
+        (Length::from_twips(312), Length::from_points(1))
+    );
 }
 
 #[test]
@@ -1821,7 +1797,7 @@ fn computes_only_the_fields_that_come_from_the_pages_in_a_header_where_the_targe
     };
     assert_eq!([date, property], ["2001-02-03", "kept"]);
     // Where Word computes every field, none shows its stored result.
-    let all = content(HeaderFieldResults::ComputesFields);
+    let all = content(HeaderFieldResults::ComputesFieldsAndNumbers);
     assert!(
         all.iter().all(|c| !matches!(c, Content::Text(_))),
         "{all:?}"
@@ -1856,13 +1832,11 @@ fn computes_the_paragraph_number_of_a_header_style_field_where_the_target_says_s
     };
     assert!(field.number);
     assert_eq!(field.stored, "4");
-    // The other variants keep the stored result.
-    for results in [
-        HeaderFieldResults::ComputesFields,
-        HeaderFieldResults::ComputesPageFields,
-    ] {
-        assert_eq!(content(results), [Content::Text("4".into())]);
-    }
+    // The other variant keeps the stored result.
+    assert_eq!(
+        content(HeaderFieldResults::ComputesPageFields),
+        [Content::Text("4".into())]
+    );
 }
 
 #[test]
@@ -1923,7 +1897,7 @@ fn keeps_the_values_of_fields_nested_in_the_code_of_an_if_field() {
         &mut PartReader::new(&header),
         header.root().unwrap(),
         crate::reader::settings::ReaderSettings::base()
-            .with_header_results(HeaderFieldResults::ComputesFields),
+            .with_header_results(HeaderFieldResults::ComputesFieldsAndNumbers),
     );
     let content: Vec<Content> = first_paragraph(&blocks)
         .runs

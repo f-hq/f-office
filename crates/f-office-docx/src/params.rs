@@ -4287,12 +4287,6 @@ pub const BALLOON_SIZE: i64 = 18;
 /// - status: fitted
 pub const MARKUP_GRAY: [u8; 3] = [242, 242, 242];
 
-/// The fill of a balloon.
-///
-/// - unit: red, green and blue
-/// - status: fitted
-pub const BALLOON_FILL: [u8; 3] = [213, 237, 255];
-
 /// The colors that the words of a tracked change of formatting's balloon name by a name; the
 /// words give any other color as a custom color by its red, green and blue.
 ///
@@ -4324,12 +4318,6 @@ pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 24] = [
     ([0xC0, 0xC0, 0xC0], "Light Grey"),
     ([0x80, 0x80, 0x00], "Dark Yellow"),
 ];
-
-/// The outline of a balloon.
-///
-/// - unit: red, green and blue
-/// - status: fitted
-pub const BALLOON_LINE: [u8; 3] = [0, 120, 212];
 
 // Sections.
 
@@ -4430,19 +4418,6 @@ pub const HEADING_LEVELS: u8 = 9;
 
 // Tracked changes.
 
-/// The colors that Word's PDFs give the tracked changes of an author. How Word picks an
-/// author's color in its session is not known, so F-Office picks one from the author's name.
-///
-/// - unit: red, green and blue
-/// - status: unknown
-pub const AUTHOR_COLORS: [[u8; 3]; 5] = [
-    [177, 70, 194],
-    [136, 23, 152],
-    [204, 53, 149],
-    [73, 130, 5],
-    [0, 120, 212],
-];
-
 /// The colors of a document's authors where the target numbers them in the order in which it
 /// meets them: the author numbered n draws its tracked changes, the lines of its balloons and
 /// its deleted cells in the color n, from the first again after the last.
@@ -4507,13 +4482,6 @@ pub const ORDERED_AUTHOR_FILLS: [[u8; 3]; 20] = [
 /// - unit: red, green and blue
 /// - status: measured
 pub const MOVE_COLOR: [u8; 3] = [44, 98, 52];
-
-/// The offset basis and the prime of the 32-bit FNV-1a hash, which picks an author's color
-/// from the author's name.
-///
-/// - unit: hash constants
-/// - status: specified
-pub const FNV_32: (u32, u32) = (0x811c_9dc5, 0x0100_0193);
 
 // Drawings.
 

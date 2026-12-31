@@ -171,9 +171,8 @@ fn mark_pre_base((open, start): (&mut [OpenScripts], usize), boxes: PreBaseBoxes
 
 /// Shifts pre-scripts away from an `m:sPre` base that is a box once the base has been measured,
 /// when one of its kinds makes it a box ([`is_box`]): a base that starts with normal text by its
-/// first glyph, beside which the pre-scripts stand, where the target takes such a base as a box
-/// (`ShaperSettings::pre_base_box`), and a base that ends in delimiters by its closing
-/// delimiter.
+/// first glyph, beside which the pre-scripts stand, and a base that ends in delimiters by its
+/// closing delimiter.
 fn end_pre(
     (shaper, device): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenScripts>, &mut [Piece]),
@@ -186,22 +185,20 @@ fn end_pre(
         return;
     };
     let base = pieces.get(base_start..).unwrap_or(&[]);
-    let is_boxed = marked
-        .kinds()
-        .filter_map(|kind| shaper.settings().pre_base_box(kind))
-        .any(|kind| {
-            let beside = match kind {
-                BaseBox::NormalText => base
-                    .iter()
-                    .position(|piece| matches!(piece, Piece::Glyph(_))),
-                BaseBox::Structure | BaseBox::Delimited => ending_glyph(base),
-            };
-            let glyph = match beside.and_then(|at| base.get(at)) {
-                Some(Piece::Glyph(glyph)) => Some(glyph),
-                _ => None,
-            };
-            is_box(shaper, kind, glyph)
-        });
+    // quirk: PreScriptBox::FirstRunNormalText (src/quirks.rs)
+    let is_boxed = marked.kinds().any(|kind| {
+        let beside = match kind {
+            BaseBox::NormalText => base
+                .iter()
+                .position(|piece| matches!(piece, Piece::Glyph(_))),
+            BaseBox::Structure | BaseBox::Delimited => ending_glyph(base),
+        };
+        let glyph = match beside.and_then(|at| base.get(at)) {
+            Some(Piece::Glyph(glyph)) => Some(glyph),
+            _ => None,
+        };
+        is_box(shaper, kind, glyph)
+    });
     if !is_boxed {
         return;
     }

@@ -17,9 +17,8 @@ impl Layout<'_> {
         default: EastAsianDefault,
         blocks: &[Block],
     ) {
-        let quirks = &self.context.quirks;
-        let depends = decisions::justifies_east_asian(quirks, default, false)
-            != decisions::justifies_east_asian(quirks, default, true);
+        let depends = decisions::justifies_east_asian(default, false)
+            != decisions::justifies_east_asian(default, true);
         let in_use = !depends || self.uses_east_asian_default(blocks);
         self.shaper.set_east_asian_default_in_use(in_use);
     }

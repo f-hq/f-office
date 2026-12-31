@@ -7,10 +7,7 @@
 
 use crate::layout::testing::{NORMAL, filler, find, on_base_with, pass_with, rects};
 use crate::numbering::Numbering;
-use crate::quirks::{
-    LeadingBreakBorders, LeadingPageBreak, LonePageBreakBorders, MovedBoxTop, PageBreakEnd,
-    ParagraphPartFrames,
-};
+use crate::quirks::{LeadingPageBreak, LonePageBreakBorders, PageBreakEnd, ParagraphPartFrames};
 use f_office_paint::DisplayList;
 
 /// A rectangle of a page in device dots: x, y, width and height, as `rects` gives it.
@@ -161,51 +158,33 @@ fn counts_the_bookmark_of_a_paragraph_of_a_page_break_on_the_page_that_it_starts
 
 /// The rectangles of the first two pages and the page and baseline of each line of a box of
 /// six lines kept together (`w:keepLines`), after 60 lines that leave room for four of them on
-/// the first page, laid out under `rule`.
-fn kept_box(rule: MovedBoxTop) -> ([Vec<Rect>; 2], Vec<(usize, i64)>) {
-    six_lines(&format!("<w:keepLines/>{BOX}"), |p| p.with_variant(rule))
+/// the first page.
+fn kept_box() -> ([Vec<Rect>; 2], Vec<(usize, i64)>) {
+    six_lines(
+        &format!("<w:keepLines/>{BOX}"),
+        crate::profile::Profile::clone,
+    )
 }
 
 #[test]
-fn leaves_the_top_line_of_a_box_that_keep_lines_moves_whole_at_the_foot_in_the_earlier_layout() {
-    let ([first, _], lines) = kept_box(MovedBoxTop::Foot);
-    // Keep lines together moves all six lines to the second page, and the top line stays at
-    // the foot of the first.
+fn takes_the_top_line_of_a_box_that_keep_lines_moves_whole_with_its_lines() {
+    let ([first, second], lines) = kept_box();
+    // Keep lines together moves all six lines to the second page. Nothing stays on the first
+    // page, and the second holds the top line above the lines.
     let pages: Vec<usize> = lines.iter().map(|line| line.0).collect();
     assert_eq!(pages, [1; 6]);
-    assert_ne!(first, Vec::<Rect>::new());
-}
-
-#[test]
-fn takes_the_top_line_of_a_box_that_keep_lines_moves_whole_where_the_target_does() {
-    let ([_, foot_second], foot_lines) = kept_box(MovedBoxTop::Foot);
-    let ([first, second], lines) = kept_box(MovedBoxTop::WithParagraph);
-    // Nothing stays on the first page; the second holds the top line too, above the lines,
-    // and each line stands on the second page lower by the top line's room.
     assert_eq!(first, Vec::<Rect>::new());
-    assert_eq!(
-        second.len(),
-        foot_second.len() + 1,
-        "{second:?} {foot_second:?}"
-    );
     let top = second.iter().map(|r| r.1).min();
     assert!(top.is_some_and(|top| top < lines[0].1), "{second:?}");
-    let lower = lines
-        .iter()
-        .zip(&foot_lines)
-        .all(|(rule, foot)| rule.0 == 1 && rule.1 > foot.1);
-    assert!(lower, "{lines:?} {foot_lines:?}");
 }
 
 #[test]
-fn keeps_the_top_line_of_a_box_that_widow_control_splits_under_both_rules() {
-    let foot = six_lines(BOX, |p| p.with_variant(MovedBoxTop::Foot));
-    // The box splits: some of its lines stay on the first page.
-    assert!(foot.1.iter().any(|line| line.0 == 0), "{:?}", foot.1);
-    assert_eq!(
-        foot,
-        six_lines(BOX, |p| p.with_variant(MovedBoxTop::WithParagraph))
-    );
+fn keeps_the_top_line_of_a_box_that_widow_control_splits_on_the_first_page() {
+    let ([first, _], lines) = six_lines(BOX, crate::profile::Profile::clone);
+    // The box splits: some of its lines stay on the first page, below its top line there.
+    assert!(lines.iter().any(|line| line.0 == 0), "{lines:?}");
+    let top = first.iter().map(|r| r.1).min();
+    assert!(top.is_some_and(|top| top < lines[0].1), "{first:?}");
 }
 
 /// A paragraph that holds a page break alone, with the properties `props`, in a run whose
@@ -296,14 +275,12 @@ fn lead_break(props: &str, text: &str) -> String {
 
 /// The layout of `body` in the compatibility mode `mode`, with page breaks that close their
 /// paragraphs on the page of the break, the first line of a paragraph after the leading page
-/// breaks that the mode gives, the side lines and shading of each part of a paragraph, and
-/// under `rule`.
-fn lead_list(body: &str, mode: u32, rule: LeadingBreakBorders) -> DisplayList {
+/// breaks that the mode gives, and the side lines and shading of each part of a paragraph.
+fn lead_list(body: &str, mode: u32) -> DisplayList {
     let target = on_base_with(|p| {
         p.with_variant(PageBreakEnd::BreakPage)
             .with_variant(LeadingPageBreak::AfterBreak)
             .with_variant(ParagraphPartFrames::EachPart)
-            .with_variant(rule)
     });
     pass_with(
         body,
@@ -317,8 +294,8 @@ fn lead_list(body: &str, mode: u32, rule: LeadingBreakBorders) -> DisplayList {
 
 /// The rectangles of the first two pages of `body`, each sorted, laid out as [`lead_list`]
 /// lays it out.
-fn lead_pages(body: &str, mode: u32, rule: LeadingBreakBorders) -> [Vec<Rect>; 2] {
-    let list = lead_list(body, mode, rule);
+fn lead_pages(body: &str, mode: u32) -> [Vec<Rect>; 2] {
+    let list = lead_list(body, mode);
     [0, 1].map(|page| {
         let mut drawn = rects(&list, page);
         drawn.sort_unstable();
@@ -327,60 +304,39 @@ fn lead_pages(body: &str, mode: u32, rule: LeadingBreakBorders) -> [Vec<Rect>; 2
 }
 
 #[test]
-fn starts_the_box_of_a_leading_page_break_on_the_next_page_where_the_target_does() {
+fn starts_the_box_of_a_leading_page_break_on_the_next_page() {
     let body = letter("", 'A') + &lead_break(BOX, "B") + &letter("", 'N');
+    let plain = letter("", 'A') + &lead_break("", "B") + &letter("", 'N');
     for mode in [15, 12] {
-        // The earlier layout draws the top line and the side lines around the line of the
-        // break, and the box goes on around "B" on the next page without a top line.
-        let [first, second] = lead_pages(&body, mode, LeadingBreakBorders::FromBreakLine);
-        assert_eq!(
-            [horizontal(&first), horizontal(&second)],
-            [1, 1],
-            "{first:?}"
-        );
-        // The target draws nothing on the page of the break, and a closed box around "B".
-        let [none, closed] = lead_pages(&body, mode, LeadingBreakBorders::AfterBreakLine);
+        // Nothing draws on the page of the break, and a closed box stands around "B".
+        let [none, closed] = lead_pages(&body, mode);
         assert_eq!(none, Vec::<Rect>::new());
         assert_eq!([closed.len(), horizontal(&closed)], [4, 2], "{closed:?}");
-        // "B" stands lower there, below the box's top line.
-        let [earlier, after] = [
-            LeadingBreakBorders::FromBreakLine,
-            LeadingBreakBorders::AfterBreakLine,
-        ]
-        .map(|rule| find(&lead_list(&body, mode, rule), 'B'));
-        assert!(after.0 == 1 && after.2 > earlier.2, "{earlier:?} {after:?}");
+        // "B" stands lower there than without the box, below the box's top line.
+        let [without, after] = [&plain, &body].map(|body| find(&lead_list(body, mode), 'B'));
+        assert!(after.0 == 1 && after.2 > without.2, "{without:?} {after:?}");
     }
 }
 
 #[test]
-fn ends_the_group_before_a_leading_page_break_where_the_target_does() {
+fn ends_the_group_before_a_leading_page_break() {
     let body = letter(BOX, 'A') + &lead_break(BOX, "B") + &letter(BOX, 'N');
-    // The earlier layout joins the line of the break into the box of "A", open at the foot of
-    // the first page, and the box goes on around "B" and "N" with their bottom line.
-    let [first, second] = lead_pages(&body, 15, LeadingBreakBorders::FromBreakLine);
-    assert_eq!(
-        [horizontal(&first), horizontal(&second)],
-        [1, 1],
-        "{first:?}"
-    );
-    // The target closes the box of "A" on the first page with its bottom line, and starts the
-    // box of "B" on the second with its top line; "N" goes on with it.
-    let [closed, after] = lead_pages(&body, 15, LeadingBreakBorders::AfterBreakLine);
+    // The box of "A" closes on the first page with its bottom line, and the box of "B" starts
+    // on the second with its top line; "N" goes on with it.
+    let [closed, after] = lead_pages(&body, 15);
     assert_eq!([closed.len(), horizontal(&closed)], [4, 2], "{closed:?}");
     assert_eq!(horizontal(&after), 2, "{after:?}");
 }
 
 #[test]
-fn fills_the_line_of_a_shaded_leading_page_break_as_without_borders_where_the_target_does() {
+fn fills_the_line_of_a_shaded_leading_page_break_as_without_borders() {
     let shading = r#"<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>"#;
     let body = |props: &str| letter("", 'A') + &lead_break(props, "B") + &letter("", 'N');
     let boxed = body(&format!("{BOX}{shading}"));
-    let [fill, _] = lead_pages(&body(shading), 15, LeadingBreakBorders::AfterBreakLine);
+    let [fill, _] = lead_pages(&body(shading), 15);
     assert_eq!(fill.len(), 1, "{fill:?}");
-    let after = lead_pages(&boxed, 15, LeadingBreakBorders::AfterBreakLine);
+    let after = lead_pages(&boxed, 15);
     assert_eq!(after[0], fill);
-    let earlier = lead_pages(&boxed, 15, LeadingBreakBorders::FromBreakLine);
-    assert_ne!(earlier[0], fill);
 }
 
 #[test]
@@ -389,7 +345,7 @@ fn draws_the_top_line_of_a_box_of_two_page_breaks_from_mode_15_where_the_target_
     let body =
         letter("", 'A') + &format!("<w:p><w:pPr>{BOX}</w:pPr>{breaks}</w:p>") + &letter("", 'N');
     let tops = [15, 12].map(|mode| {
-        let [first, second] = lead_pages(&body, mode, LeadingBreakBorders::AfterBreakLine);
+        let [first, second] = lead_pages(&body, mode);
         assert_eq!(first, Vec::<Rect>::new());
         horizontal(&second)
     });
@@ -404,7 +360,7 @@ fn draws_the_top_line_above_the_text_after_two_page_breaks_where_the_target_does
     let body =
         letter("", 'A') + &format!("<w:p><w:pPr>{BOX}</w:pPr>{breaks}</w:p>") + &letter("", 'N');
     let [(late, late_b), (early, early_b)] = [15, 12].map(|mode| {
-        let list = lead_list(&body, mode, LeadingBreakBorders::AfterBreakLine);
+        let list = lead_list(&body, mode);
         let counts = [1, 2].map(|page| {
             let drawn = rects(&list, page);
             [drawn.len(), horizontal(&drawn)]

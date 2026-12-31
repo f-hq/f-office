@@ -2,15 +2,15 @@
 
 use crate::layout::testing::{find, on_base_with, p, pass_with};
 use crate::numbering::Numbering;
-use crate::quirks::{FrameTwips, TwipLengthUnit};
+use crate::quirks::TwipLengthUnit;
 
 /// The letters of the lines of a frame of the tests, one paragraph each.
 const LETTERS: [char; 9] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
 
 /// The baselines in dots of the lines of a frame placed from the page `y` twips down, of one
 /// paragraph each of 1.5 lines in the fake font at 12.5 pt, whose lines are 375 twips, on a
-/// device that adds lengths of whole twips in whole 1/4,096 pt and whose frames take `rule`.
-fn baselines(y: i64, rule: FrameTwips) -> Vec<i64> {
+/// device that adds lengths of whole twips in `unit`.
+fn baselines(y: i64, unit: TwipLengthUnit) -> Vec<i64> {
     let paragraph = |letter: char| {
         format!(
             r#"<w:p><w:pPr><w:framePr w:w="3000" w:wrap="notBeside" w:vAnchor="page" w:hAnchor="page" w:x="1440" w:y="{y}"/><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="25"/></w:rPr><w:t>{letter}</w:t></w:r></w:p>"#
@@ -18,11 +18,7 @@ fn baselines(y: i64, rule: FrameTwips) -> Vec<i64> {
     };
     let body: String = LETTERS.iter().map(|&letter| paragraph(letter)).collect();
     let body = body + &p("z");
-    let target = on_base_with(|profile| {
-        profile
-            .with_variant(TwipLengthUnit::Nearest4096ths)
-            .with_variant(rule)
-    });
+    let target = on_base_with(|profile| profile.with_variant(unit));
     let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
     LETTERS
         .iter()
@@ -30,13 +26,14 @@ fn baselines(y: i64, rule: FrameTwips) -> Vec<i64> {
         .collect()
 }
 
-/// How many dots each line moves under `FrameTwips::FromTop` against `FrameTwips::Unstarted`,
-/// for a frame `y` twips down the page.
+/// How many dots each line moves on a device that adds lengths of whole twips in whole
+/// 1/4,096 pt, whose frame's top starts the twips rest, against a device that adds them in
+/// half-EMUs without a rest, for a frame `y` twips down the page.
 fn moves(y: i64) -> Vec<i64> {
-    baselines(y, FrameTwips::FromTop)
+    baselines(y, TwipLengthUnit::Nearest4096ths)
         .into_iter()
-        .zip(baselines(y, FrameTwips::Unstarted))
-        .map(|(from_top, unstarted)| from_top - unstarted)
+        .zip(baselines(y, TwipLengthUnit::HalfEmus))
+        .map(|(rest, exact)| rest - exact)
         .collect()
 }
 

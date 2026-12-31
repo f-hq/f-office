@@ -410,14 +410,14 @@ impl Layout<'_> {
         others_show_nothing && breaks == 1
     }
 
-    /// Whether a paragraph starts its box after the line of its leading page break
-    /// ([`super::decisions::box_after_leading_break`]): it lies in the body, and the first
+    /// Whether a paragraph starts its box after the line of its leading page break, and draws
+    /// none of its border lines on the line of the break: it lies in the body, and the first
     /// content that shows in its runs that are not hidden is a page break, with more that shows
     /// after it.
     fn starts_box_after_break(&self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+        // quirk: LeadingBreakBorders::AfterBreakLine (src/quirks.rs)
         self.column.cell.is_none()
             && self.story.is_none()
-            && super::decisions::box_after_leading_break(&self.context.quirks)
             && self.leads_with_page_break(paragraph, resolved)
     }
 
@@ -716,7 +716,7 @@ impl Group {
 }
 
 /// The box of a paragraph that starts on the line after the line of its leading page break, at
-/// the top of the page that the break begins ([`super::decisions::box_after_leading_break`]).
+/// the top of the page that the break begins.
 #[derive(Clone, Debug)]
 struct BoxAfterBreak {
     /// The top line above the paragraph's first line, when that line comes after the line of
@@ -2063,11 +2063,9 @@ impl<'a> Layout<'a> {
     /// room on this one below a top border that takes `room`. A paragraph with drawings
     /// (`anchors`) takes its drawings with it, and a paragraph with a top border takes the
     /// border with it: the border stands above the line on the new page and not at the foot
-    /// of the old one. Where the target takes the border with the paragraph
-    /// ([`super::decisions::top_moves_with_paragraph`]), a paragraph of the body with a top
-    /// border leaves too when widow control or keep lines together moves all its lines to the
-    /// next page ([`Self::moves_whole`]), and so does a paragraph of the body with drawings
-    /// ([`Self::takes_along`]). An empty line that stays and a page break that leads
+    /// of the old one. A paragraph of the body with a top border leaves too when widow control
+    /// or keep lines together moves all its lines to the next page ([`Self::moves_whole`]), and
+    /// so does a paragraph of the body with drawings ([`Self::takes_along`]). An empty line that stays and a page break that leads
     /// the paragraph stay on their page, as they do without a border.
     fn first_leaves_page(
         &mut self,
@@ -2105,15 +2103,14 @@ impl<'a> Layout<'a> {
 
     /// Whether a paragraph that widow control or keep lines together moves whole to the next page
     /// takes something along that would be placed before its lines: its drawings (`anchors`),
-    /// unless it goes to a column of the same page below mode 15, or its top border (`bordered`)
-    /// where the target moves it ([`super::decisions::top_moves_with_paragraph`]). In a cell the
-    /// rows decide.
+    /// unless it goes to a column of the same page below mode 15, or its top border (`bordered`).
+    /// In a cell the rows decide.
     fn takes_along(&self, anchors: bool, bordered: bool) -> bool {
         let same_page =
             self.column_index + 1 < self.columns.len() && !self.uses_modern_floating_layout();
         let drawings = anchors && self.story.is_none() && !same_page;
-        let border = bordered && super::decisions::top_moves_with_paragraph(&self.context.quirks);
-        self.column.cell.is_none() && (drawings || border)
+        // quirk: MovedBoxTop::WithParagraph (src/quirks.rs)
+        self.column.cell.is_none() && (drawings || bordered)
     }
 
     /// Whether existing wraps on the page together with `paragraph`'s own non-waiting wrapped
@@ -2926,8 +2923,7 @@ impl<'a> Layout<'a> {
     }
 
     /// The box after the leading page or column break of the paragraph of `lines` with `props`
-    /// in the border group `group`, where the target starts the box of a paragraph of the body
-    /// there ([`super::decisions::box_after_leading_break`]) and the paragraph's first line holds
+    /// in the border group `group`, where the paragraph lies in the body and its first line holds
     /// a page or column break alone and lines follow it. The box starts a group of its own: it has
     /// its top line above the paragraph's first line, after the leading page or column breaks that
     /// `breaks` puts before it, when the paragraph has that line and it comes after the first
@@ -2942,11 +2938,9 @@ impl<'a> Layout<'a> {
             && lines
                 .first()
                 .is_some_and(Line::holds_only_page_or_column_break);
-        let applies = leads
-            && self.run_on.is_none()
-            && self.column.cell.is_none()
-            && self.story.is_none()
-            && super::decisions::box_after_leading_break(&self.context.quirks);
+        // quirk: LeadingBreakBorders::AfterBreakLine (src/quirks.rs)
+        let applies =
+            leads && self.run_on.is_none() && self.column.cell.is_none() && self.story.is_none();
         applies.then(|| {
             let leading = lines
                 .iter()

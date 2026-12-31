@@ -9,7 +9,6 @@ use super::gap_minimums;
 use super::structures::{close_italic_box, last_italic_correction};
 use crate::body::{BarSide, BorderBoxFlags, MathBoxMark};
 use crate::grid::{Device, LineRounding};
-use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf, advance};
 use crate::props::RunProps;
 use crate::text::{BarLengths, FaceIndex, Shaper};
@@ -87,15 +86,11 @@ fn end((shaper, device): (&Shaper, Device), pieces: &mut Vec<Piece>, box_open: &
     let base_adv: Length = base.iter().map(advance).sum();
     let base_ic = last_italic_correction(shaper, base);
     let base_w = base_adv + base_ic;
-    let (low, high) = gap_minimums::with_radical_boxes(
-        shaper,
-        gap_minimums::Place::BarBase(&device),
-        base,
-        BarExtent::Box,
-    )
-    .unwrap_or_default();
+    let (low, high) =
+        gap_minimums::with_radical_boxes(shaper, gap_minimums::Place::BarBase(&device), base)
+            .unwrap_or_default();
     let (exact_low, exact_high) =
-        gap_minimums::with_radical_boxes(shaper, gap_minimums::Place::Exact, base, BarExtent::Box)
+        gap_minimums::with_radical_boxes(shaper, gap_minimums::Place::Exact, base)
             .unwrap_or((low, high));
     let (rise, exact_rise) = shaper
         .faces()

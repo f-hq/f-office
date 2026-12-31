@@ -13,9 +13,7 @@ use f_office_units::Length;
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
 use f_office_xml::{Document, NodeId};
 
-use crate::authors::{
-    AuthorMarkup, AuthorOrder, AuthorPalette, ChangeLine, ChangeMark, InlineChange,
-};
+use crate::authors::{AuthorOrder, AuthorPalette};
 use crate::body::{BufferOnly, NoteId, ParagraphIds, Section, Updates};
 use crate::chart::{
     AutomaticTitle, BarColorMode, BarStacking, CategoryCrossing, ChartGroup, Columns, ComboSecond,
@@ -25,10 +23,9 @@ use crate::chart::{
 use crate::configuration::{NumberSeparators, Region};
 use crate::numbering::{Form, Format};
 use crate::params::{
-    A4_PAGE_SIZE, AUTHOR_COLORS, BALLOON_FILL, BALLOON_LINE, BUILT_IN_LIST_INDENT,
-    CHART_EARLY_WORD_VIEW, CHART_STYLED_TITLE_SIZE, FIRST_LEVEL_OCTET, FNV_32, LIST_LEVELS,
-    MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS, SMALLEST_PAGE_SIDE,
-    UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS, VML_ROOM_PIXELS_PER_INCH,
+    A4_PAGE_SIZE, BUILT_IN_LIST_INDENT, CHART_EARLY_WORD_VIEW, CHART_STYLED_TITLE_SIZE,
+    FIRST_LEVEL_OCTET, LIST_LEVELS, UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS,
+    VML_ROOM_PIXELS_PER_INCH,
 };
 use crate::picture::Shape;
 use crate::properties::SavingApplication;
@@ -36,15 +33,14 @@ use crate::props::{
     Color, Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, WHITE,
 };
 use crate::quirks::{
-    ArtPageBorders, AuthorColors, AutomaticHyphenation, BodyFieldResults, BuiltInList,
-    ChartAutomaticTitle, ChartBarVaryColors, ChartBlankPoints, ChartColumns3D, ChartDeletedAxis,
-    ChartHorizontalBars, ChartLabelKeys, ChartLowLabels, ChartMarkerLooks, ChartMissingFlags,
-    ChartPieExplosion, ChartPies, ChartPies3D, ChartPlotArea, ChartPointLabels, ChartScatter,
-    ChartStyleLook, ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, ContinuousSectionEnd,
-    ElementsInText, FourComponentInks, HeaderFieldResults, HiddenLimits, InsertionRevision,
-    LargeGapBorders, ListLevelReading, Markup, MoveMarks, NaryLimitDefaults, NumberForms,
-    OwnSeparatorSpacing, PageWithoutSection, ParagraphsInText, Quirks, RepeatedNoteId,
-    SavedDateWithoutPicture, ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme,
+    ArtPageBorders, AutomaticHyphenation, BodyFieldResults, BuiltInList, ChartAutomaticTitle,
+    ChartBarVaryColors, ChartBlankPoints, ChartColumns3D, ChartDeletedAxis, ChartHorizontalBars,
+    ChartLabelKeys, ChartLowLabels, ChartMarkerLooks, ChartMissingFlags, ChartPieExplosion,
+    ChartPies, ChartPies3D, ChartPlotArea, ChartPointLabels, ChartScatter, ChartStyleLook,
+    ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, ContinuousSectionEnd, ElementsInText,
+    FourComponentInks, HeaderFieldResults, HiddenLimits, InsertionRevision, LargeGapBorders,
+    ListLevelReading, Markup, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing,
+    PageWithoutSection, ParagraphsInText, Quirks, RepeatedNoteId, ShadingOverride, TemplateTheme,
     TocLinkStyle, UnlistedEndnoteSeparator, VerticalSection, VmlPictureRoom, VmlPreviewRoom,
     VmlTextPath, ZeroFontSize,
 };
@@ -67,8 +63,6 @@ pub(crate) struct ReaderSettings {
     border_styles: BorderStyles,
     own_shadings: OwnShadings,
     page_without_section: PageWithoutSection,
-    small_page_sides: SmallPageSides,
-    snap_to_chars_grid: SnapToCharsGrid,
     vertical_section: VerticalSection,
     repeated_note_id: RepeatedNoteId,
     body_field_results: BodyFieldResults,
@@ -82,10 +76,7 @@ pub(crate) struct ReaderSettings {
     plot_rules: PlotRules,
     own_separator_spacing: OwnSeparatorSpacing,
     unlisted_endnote_separator: UnlistedEndnoteSeparator,
-    saved_date_without_picture: SavedDateWithoutPicture,
     nary_limits: NaryLimits,
-    author_colors: AuthorColors,
-    move_marks: MoveMarks,
 }
 
 /// Word's built-in list as a target numbers with it: decimal labels such as "1." and a tab,
@@ -117,8 +108,6 @@ impl ReaderSettings {
             border_styles: BorderStyles::of(quirks),
             own_shadings: OwnShadings::of(quirks),
             page_without_section: quirks.page_without_section,
-            small_page_sides: quirks.small_page_sides,
-            snap_to_chars_grid: quirks.snap_to_chars_grid,
             vertical_section: quirks.vertical_section,
             repeated_note_id: quirks.repeated_note_id,
             body_field_results: quirks.body_field_results,
@@ -132,10 +121,7 @@ impl ReaderSettings {
             plot_rules: PlotRules::of(quirks),
             own_separator_spacing: quirks.own_separator_spacing,
             unlisted_endnote_separator: quirks.unlisted_endnote_separator,
-            saved_date_without_picture: quirks.saved_date_without_picture,
             nary_limits: NaryLimits::of(quirks),
-            author_colors: quirks.author_colors,
-            move_marks: quirks.move_marks,
         }
     }
 
@@ -155,17 +141,6 @@ impl ReaderSettings {
         Self::of(&crate::grid::base_quirks())
     }
 
-    /// The settings with the quirks `AuthorColors` as `colors` and `MoveMarks` as `moves`, as
-    /// the tests choose them.
-    #[cfg(test)]
-    pub(crate) const fn with_author_marks(self, colors: AuthorColors, moves: MoveMarks) -> Self {
-        Self {
-            author_colors: colors,
-            move_marks: moves,
-            ..self
-        }
-    }
-
     /// The settings with the quirk `InsertionRevision` as `insertions`, as the tests choose it.
     #[cfg(test)]
     pub(crate) const fn with_insertions(self, insertions: InsertionRevision) -> Self {
@@ -180,16 +155,6 @@ impl ReaderSettings {
     pub(crate) const fn with_body_results(self, value: BodyFieldResults) -> Self {
         Self {
             body_field_results: value,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `SavedDateWithoutPicture` as `value`, as the tests choose
-    /// it.
-    #[cfg(test)]
-    pub(crate) const fn with_saved_dates(self, value: SavedDateWithoutPicture) -> Self {
-        Self {
-            saved_date_without_picture: value,
             ..self
         }
     }
@@ -217,24 +182,6 @@ impl ReaderSettings {
     pub(crate) const fn with_page(self, value: PageWithoutSection) -> Self {
         Self {
             page_without_section: value,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `SmallPageSides` as `value`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_small_page_sides(self, value: SmallPageSides) -> Self {
-        Self {
-            small_page_sides: value,
-            ..self
-        }
-    }
-
-    /// The settings with the quirk `SnapToCharsGrid` as `value`, as the tests choose it.
-    #[cfg(test)]
-    pub(crate) const fn with_snap_to_chars_grid(self, value: SnapToCharsGrid) -> Self {
-        Self {
-            snap_to_chars_grid: value,
             ..self
         }
     }
@@ -384,17 +331,6 @@ impl ReaderSettings {
         }
     }
 
-    /// The character cells `cells` of a section whose grid snaps characters, as the target
-    /// lays them out: kept under `SnapToCharsGrid::LinesAndCells`, none under `NoGrid`, where
-    /// the section lays out as one without a grid.
-    pub(crate) const fn snap_grid_cells(self, cells: Option<Length>) -> Option<Length> {
-        match self.snap_to_chars_grid {
-            SnapToCharsGrid::NoGrid => None,
-            // quirk: SnapToCharsGrid::LinesAndCells (src/quirks.rs)
-            SnapToCharsGrid::LinesAndCells => cells,
-        }
-    }
-
     /// Whether the target lays out a section whose text runs down the page (`w:textDirection`
     /// `tbRl`) on a turned page: under `VerticalSection::TurnedPage`, and not under `Across`,
     /// where the section lays out upright.
@@ -403,16 +339,6 @@ impl ReaderSettings {
             VerticalSection::Across => false,
             // quirk: VerticalSection::TurnedPage (src/quirks.rs)
             VerticalSection::TurnedPage => true,
-        }
-    }
-
-    /// The smallest page side that the target prints, to which it raises a smaller side:
-    /// `SMALLEST_PAGE_SIDE` under `SmallPageSides::Raised`, none under `AsWritten`.
-    pub(crate) const fn smallest_page_side(self) -> Option<Length> {
-        match self.small_page_sides {
-            SmallPageSides::AsWritten => None,
-            // quirk: SmallPageSides::Raised (src/quirks.rs)
-            SmallPageSides::Raised => Some(SMALLEST_PAGE_SIDE),
         }
     }
 
@@ -477,20 +403,8 @@ impl ReaderSettings {
     pub(crate) const fn header_updates(self) -> Updates {
         // quirk: HeaderFieldResults (src/quirks.rs)
         match self.header_field_results {
-            HeaderFieldResults::ComputesFields => Updates::Live,
             HeaderFieldResults::ComputesFieldsAndNumbers => Updates::LiveNumbers,
             HeaderFieldResults::ComputesPageFields => Updates::PageFields,
-        }
-    }
-
-    /// The date and time picture of a `SAVEDATE` or `PRINTDATE` field without its own, as the
-    /// quirk `SavedDateWithoutPicture` says; none where such a field keeps its stored result.
-    pub(crate) const fn saved_date_picture(self) -> Option<&'static str> {
-        match self.saved_date_without_picture {
-            // quirk: SavedDateWithoutPicture::KeepsStoredResult (src/quirks.rs)
-            SavedDateWithoutPicture::KeepsStoredResult => None,
-            // quirk: SavedDateWithoutPicture::DateAndTime (src/quirks.rs)
-            SavedDateWithoutPicture::DateAndTime => Some(crate::dates::SAVED_DATE_PICTURE),
         }
     }
 
@@ -561,82 +475,17 @@ impl ReaderSettings {
         }
     }
 
-    /// The markup colors of a document's authors. Under `AuthorColors::InOrderMet`, when the
-    /// pages show the changes (`MarkupMode::shows_changes`), they take the document's author order,
-    /// which `read` reads; otherwise the reader reads no order.
+    /// The markup colors of a document's authors: when the pages show the changes
+    /// (`MarkupMode::shows_changes`), they take the document's author order, which `read` reads
+    /// (`AuthorColors::InOrderMet`); otherwise the reader reads no order.
     pub(crate) fn author_palette(self, read: impl FnOnce() -> AuthorOrder) -> AuthorPalette {
-        let order = match self.author_colors {
-            // quirk: AuthorColors::InOrderMet (src/quirks.rs)
-            AuthorColors::InOrderMet if self.reads_comments() => read(),
-            AuthorColors::ByName | AuthorColors::InOrderMet => AuthorOrder::default(),
+        // quirk: AuthorColors::InOrderMet (src/quirks.rs)
+        let order = if self.reads_comments() {
+            read()
+        } else {
+            AuthorOrder::default()
         };
-        AuthorPalette::new(self, order)
-    }
-
-    /// The colors of the markup of `author`, whom the document's author order numbers
-    /// `number`. Under `AuthorColors::ByName`, its tracked changes take one of
-    /// `AUTHOR_COLORS` by an FNV-1a hash of its name, and its balloons `BALLOON_LINE` and
-    /// `BALLOON_FILL`. Under `InOrderMet`, the color of `ORDERED_AUTHOR_COLORS` at `number`
-    /// marks its changes and lines its balloons, and the fill of `ORDERED_AUTHOR_FILLS` at
-    /// `number` fills them, from the first again after the last.
-    pub(crate) fn author_markup(self, author: &str, number: usize) -> AuthorMarkup {
-        match self.author_colors {
-            AuthorColors::ByName => {
-                let (basis, prime) = FNV_32;
-                let hash = author.bytes().fold(basis, |hash, byte| {
-                    (hash ^ u32::from(byte)).wrapping_mul(prime)
-                });
-                let index = usize::try_from(hash).unwrap_or(0) % AUTHOR_COLORS.len();
-                AuthorMarkup {
-                    text: AUTHOR_COLORS.get(index).copied().unwrap_or_default(),
-                    line: BALLOON_LINE,
-                    fill: BALLOON_FILL,
-                }
-            }
-            // quirk: AuthorColors::InOrderMet (src/quirks.rs)
-            AuthorColors::InOrderMet => {
-                let index = number % ORDERED_AUTHOR_COLORS.len();
-                let color = ORDERED_AUTHOR_COLORS
-                    .get(index)
-                    .copied()
-                    .unwrap_or_default();
-                AuthorMarkup {
-                    text: color,
-                    line: color,
-                    fill: ORDERED_AUTHOR_FILLS.get(index).copied().unwrap_or_default(),
-                }
-            }
-        }
-    }
-
-    /// The color and the line of the runs of the tracked change `change` of an author whose
-    /// markup is `markup`: the author's color, a line through removed text and under added
-    /// text. Under `MoveMarks::DoubleLinesInGreen`, a move's text takes `MOVE_COLOR` with two
-    /// lines through where it left and two lines under where it arrived.
-    pub(crate) const fn change_mark(
-        self,
-        change: InlineChange,
-        markup: AuthorMarkup,
-    ) -> ChangeMark {
-        match (self.move_marks, change) {
-            // quirk: MoveMarks::DoubleLinesInGreen (src/quirks.rs)
-            (MoveMarks::DoubleLinesInGreen, InlineChange::MovedAway) => ChangeMark {
-                color: MOVE_COLOR,
-                line: ChangeLine::DoubleThrough,
-            },
-            (MoveMarks::DoubleLinesInGreen, InlineChange::MovedHere) => ChangeMark {
-                color: MOVE_COLOR,
-                line: ChangeLine::DoubleUnder,
-            },
-            (MoveMarks::AsChanges | MoveMarks::DoubleLinesInGreen, _) => ChangeMark {
-                color: markup.text,
-                line: if change.removed() {
-                    ChangeLine::Through
-                } else {
-                    ChangeLine::Under
-                },
-            },
-        }
+        AuthorPalette::new(order)
     }
 
     /// Whether the pages show the comments, in balloons or as highlights of their text alone

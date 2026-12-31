@@ -3212,10 +3212,7 @@ impl<'a> Layout<'a> {
                 }),
             overflow_punct,
             right_wrap_overflow_punct,
-            unhung_mark: decisions::unhung_mark_lead(
-                &self.context.quirks,
-                props.flags().overflow_punct,
-            ),
+            unhung_mark: decisions::unhung_mark_lead(props.flags().overflow_punct),
             unhung_word: decisions::unhung_mark_word(&self.context.quirks),
             line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
@@ -3237,7 +3234,6 @@ impl<'a> Layout<'a> {
     /// document defaults declare in their East Asian font slot.
     fn line_start_mark(&self, props: &ParaProps) -> crate::lines::LineStartMark {
         decisions::line_start_mark(
-            &self.context.quirks,
             props.flags().top_line_punct,
             props.flags().bidi,
             self.shaper
@@ -3367,10 +3363,7 @@ impl<'a> Layout<'a> {
             } else {
                 crate::lines::ShrinkCap::EachHalf
             },
-            opening_without_half: decisions::opening_without_half(&self.context.quirks),
             split_start: decisions::split_start(&self.context.quirks, self.settings.mode_rules),
-            compound_symbols: decisions::compound_symbols(&self.context.quirks),
-            lone_mark: decisions::lone_mark_start(&self.context.quirks),
         })
     }
 
@@ -5742,12 +5735,10 @@ impl<'a> Layout<'a> {
                 match (self.context.properties.get(&field.name), &field.picture) {
                     (Some(Property::Text(text)), None) => text.clone(),
                     (Some(Property::Date(date)), picture) => decisions::property_date(
-                        &self.context.quirks,
                         self.context.zone_minutes,
                         *date,
                         (picture.as_deref(), language),
-                    )
-                    .unwrap_or_else(|| field.stored.clone()),
+                    ),
                     // Word reads a text value as a date for a picture.
                     (Some(Property::Text(text)), Some(picture)) => {
                         crate::dates::DateTime::parse_text(text).map_or_else(

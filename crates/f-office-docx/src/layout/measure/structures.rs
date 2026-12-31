@@ -54,7 +54,6 @@ impl OpenStructures {
         let at = (shaper, device);
         match content {
             Content::Radical(mark) => {
-                let at = (at.0, at.1, quirks);
                 radicals::mark(at, (&mut self.radicals, pieces), *mark, props);
             }
             Content::Accent(mark) => {

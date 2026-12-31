@@ -8,8 +8,8 @@ use f_office_opc::{Package, Relationship};
 use f_office_xml::{Document, XmlPart};
 
 use crate::ns::{self, R, W, W15};
+use crate::params::{MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS};
 use crate::parts::{PartTrees, Reading, part_tree};
-use crate::reader::settings::ReaderSettings;
 use crate::source_tree::SourceTree;
 
 /// The parts that name the authors of a document's markup, as a reading of them takes them: the
@@ -322,11 +322,10 @@ pub(crate) struct ChangeMark {
     pub(crate) line: ChangeLine,
 }
 
-/// The markup colors of a document's authors on its target (**Author palette**): the reader's
-/// settings, which decide them, and the document's author order, when they need it.
+/// The markup colors of a document's authors on its target (**Author palette**): from the
+/// document's author order, when the reader's settings read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AuthorPalette {
-    settings: ReaderSettings,
     order: AuthorOrder,
 }
 
@@ -346,27 +345,33 @@ impl AuthorPalette {
             .author_palette(|| AuthorOrder::read(package, trees, main, relationships))
     }
 
-    /// The palette of the reader's settings `settings` for a document of the author order
-    /// `order`.
-    pub(crate) const fn new(settings: ReaderSettings, order: AuthorOrder) -> Self {
-        Self { settings, order }
+    /// The palette of a document of the author order `order`.
+    pub(crate) const fn new(order: AuthorOrder) -> Self {
+        Self { order }
     }
 
     /// The palette once the document has the people part `people`
     /// ([`AuthorOrder::with_people`]).
     pub(crate) fn with_people(&self, people: &XmlPart) -> Self {
-        self.with_order(self.order.with_people(people))
+        Self::new(self.order.with_people(people))
     }
 
-    /// The palette of the same settings for the author order `order`.
-    pub(crate) const fn with_order(&self, order: AuthorOrder) -> Self {
-        Self::new(self.settings, order)
-    }
-
-    /// The colors of the markup of `author`.
+    /// The colors of the markup of `author`: the color of `ORDERED_AUTHOR_COLORS` at the
+    /// number that the document's author order gives the author marks its changes and lines its
+    /// balloons, and the fill of `ORDERED_AUTHOR_FILLS` at that number fills them, from the
+    /// first again after the last (`AuthorColors::InOrderMet`).
     pub(crate) fn markup(&self, author: &str) -> AuthorMarkup {
-        self.settings
-            .author_markup(author, self.order.number(author))
+        // quirk: AuthorColors::InOrderMet (src/quirks.rs)
+        let index = self.order.number(author) % ORDERED_AUTHOR_COLORS.len();
+        let color = ORDERED_AUTHOR_COLORS
+            .get(index)
+            .copied()
+            .unwrap_or_default();
+        AuthorMarkup {
+            text: color,
+            line: color,
+            fill: ORDERED_AUTHOR_FILLS.get(index).copied().unwrap_or_default(),
+        }
     }
 
     /// The colors of the markup of the comment of the ID `id`, by its author.
@@ -374,9 +379,30 @@ impl AuthorPalette {
         self.markup(self.order.comments.get(id).map_or("", String::as_str))
     }
 
-    /// The color and the line of the runs of the tracked change `change` by `author`.
+    /// The color and the line of the runs of the tracked change `change` by `author`: the
+    /// author's color, a line through removed text and under added text. A move's text takes
+    /// `MOVE_COLOR` with two lines through where it left and two lines under where it arrived
+    /// (`MoveMarks::DoubleLinesInGreen`).
     pub(crate) fn change_mark(&self, change: InlineChange, author: &str) -> ChangeMark {
-        self.settings.change_mark(change, self.markup(author))
+        match change {
+            // quirk: MoveMarks::DoubleLinesInGreen (src/quirks.rs)
+            InlineChange::MovedAway => ChangeMark {
+                color: MOVE_COLOR,
+                line: ChangeLine::DoubleThrough,
+            },
+            InlineChange::MovedHere => ChangeMark {
+                color: MOVE_COLOR,
+                line: ChangeLine::DoubleUnder,
+            },
+            _ => ChangeMark {
+                color: self.markup(author).text,
+                line: if change.removed() {
+                    ChangeLine::Through
+                } else {
+                    ChangeLine::Under
+                },
+            },
+        }
     }
 }
 

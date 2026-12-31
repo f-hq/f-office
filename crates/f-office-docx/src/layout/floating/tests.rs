@@ -22,7 +22,7 @@ use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
     FitPageHeight, FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace,
-    PolygonWrap, ShareSize, StepEnd, TextBoxClip, TurnedFitCorner, VmlAlignedBox, VmlBoxOutline,
+    PolygonWrap, ShareSize, TextBoxClip, TurnedFitCorner, VmlAlignedBox, VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -659,11 +659,10 @@ const THROUGH_OPEN_BOTTOM: &str = r#"<wp:wrapThrough wrapText="bothSides"><wp:wr
 
 /// The baseline in device dots of the line "x" of [`blocked_by_a_wide_box`] with exact lines of
 /// 18 pt beside a box of 72 pt with the wrap `wrap`, in steps, under `outline` and `end`.
-fn stepped_baseline(wrap: &str, outline: PolygonWrap, end: StepEnd) -> i64 {
+fn stepped_baseline(wrap: &str, outline: PolygonWrap) -> i64 {
     let target = on_base_with(|p| {
         p.with_variant(BlockedLines::LineSteps)
             .with_variant(outline)
-            .with_variant(end)
     });
     let body = blocked_by_a_wide_box(wrap, EXACT_18, 914_400);
     let pass = pass_with(&body, (NORMAL, None), None, Numbering::default(), target);
@@ -822,38 +821,20 @@ fn keeps_a_line_beside_a_polygon_outline_on_the_side_that_its_wrap_names() {
 
 #[test]
 fn moves_a_line_beside_a_polygon_outline_and_past_a_bottom_that_a_step_reaches() {
-    // Steps of 18 pt from the box's top reach its bottom at 72 pt. Where a step on the bottom
-    // still meets the wrap, the line takes one step more. Beside the outline, the line's band
-    // from 36 to 54 pt lies beside the free left of the polygon's bottom half, 36 pt higher;
-    // beside a rectangle the outline changes nothing.
-    let at_bottom = stepped_baseline(THROUGH_OPEN_BOTTOM, PolygonWrap::Bounds, StepEnd::AtBottom);
+    // Steps of 18 pt from the box's top reach its bottom at 72 pt, and a step on the bottom
+    // still meets the wrap, so the line takes one step more. Beside the outline, the line's
+    // band from 36 to 54 pt lies beside the free left of the polygon's bottom half, 54 pt
+    // higher; beside a rectangle the outline changes nothing.
+    let past_bottom = stepped_baseline(THROUGH_OPEN_BOTTOM, PolygonWrap::Bounds);
     let cases = [
-        (
-            THROUGH_OPEN_BOTTOM,
-            PolygonWrap::Bounds,
-            StepEnd::PastBottom,
-            360,
-        ),
-        (
-            THROUGH_OPEN_BOTTOM,
-            PolygonWrap::Outline,
-            StepEnd::AtBottom,
-            -720,
-        ),
-        (
-            THROUGH_OPEN_BOTTOM,
-            PolygonWrap::Outline,
-            StepEnd::PastBottom,
-            -720,
-        ),
-        (THROUGH, PolygonWrap::Outline, StepEnd::AtBottom, 0),
-        (THROUGH, PolygonWrap::Outline, StepEnd::PastBottom, 360),
+        (THROUGH_OPEN_BOTTOM, PolygonWrap::Outline, -1080),
+        (THROUGH, PolygonWrap::Outline, 0),
     ];
     let moves: Vec<i64> = cases
         .iter()
-        .map(|&(wrap, outline, end, _)| stepped_baseline(wrap, outline, end) - at_bottom)
+        .map(|&(wrap, outline, _)| stepped_baseline(wrap, outline) - past_bottom)
         .collect();
-    let expected: Vec<i64> = cases.iter().map(|case| du(case.3)).collect();
+    let expected: Vec<i64> = cases.iter().map(|case| du(case.2)).collect();
     assert_eq!(moves, expected);
 }
 

@@ -8685,13 +8685,9 @@ fn drawn_line_number_resets_text_piece_count_on_next_line() {
     );
 }
 
-fn emphasis_glyph_runs(
-    variant: crate::quirks::EmphasisMarks,
-    body: &str,
-    styles: &str,
-) -> Vec<f_office_paint::GlyphRun> {
+fn emphasis_glyph_runs(body: &str, styles: &str) -> Vec<f_office_paint::GlyphRun> {
     use f_office_paint::Painted;
-    let (device, quirks) = super::testing::on_base_with(|p| p.with_variant(variant));
+    let (device, quirks) = super::testing::on_base();
     let shaper = crate::text::ShaperSettings::of(
         &crate::styles::Settings::default(),
         &quirks,
@@ -8718,15 +8714,6 @@ fn emphasis_glyph_runs(
 
 #[test]
 fn emphasis_marks_draw_per_language_and_honor_none_override() {
-    use crate::quirks::EmphasisMarks::{Drawn, None as EmNone};
-
-    let off_runs = emphasis_glyph_runs(
-        EmNone,
-        r#"<w:p><w:r><w:rPr><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
-        "",
-    );
-    assert!(off_runs.iter().all(|r| r.text != "\u{FF0E}"));
-
     let cases = [
         ("zh-CN", "dot", "\u{FF0E}", true),
         ("zh-TW", "dot", "\u{2027}", false),
@@ -8741,7 +8728,7 @@ fn emphasis_marks_draw_per_language_and_honor_none_override() {
         let body = format!(
             r#"<w:p><w:r><w:rPr><w:lang w:eastAsia="{lang}"/><w:color w:val="C00000"/><w:b/><w:i/><w:em w:val="{em}"/></w:rPr><w:t xml:space="preserve">A B</w:t></w:r></w:p>"#
         );
-        let runs = emphasis_glyph_runs(Drawn, &body, "");
+        let runs = emphasis_glyph_runs(&body, "");
         let base_y = runs.iter().find(|r| r.text.contains('A')).unwrap().glyphs[0].y;
         let marks: Vec<_> = runs.iter().filter(|r| r.text == expected_mark).collect();
         assert_eq!(marks.len(), 2, "{lang}/{em}: expected 2 marks (skip space)");
@@ -8755,7 +8742,7 @@ fn emphasis_marks_draw_per_language_and_honor_none_override() {
 
     let styles = r#"<w:style w:type="character" w:styleId="Em"><w:rPr><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr></w:style>"#;
     let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="Em"/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Em"/><w:em w:val="none"/></w:rPr><w:t>B</w:t></w:r></w:p>"#;
-    let runs = emphasis_glyph_runs(Drawn, body, styles);
+    let runs = emphasis_glyph_runs(body, styles);
     assert_eq!(runs.iter().filter(|r| r.text == "\u{FF0E}").count(), 1);
 }
 
@@ -8786,8 +8773,6 @@ fn emphasis_marks_lead_by_half_of_the_step_beside_them() {
 
 #[test]
 fn emphasis_marks_expand_line_room_by_spacing_rule() {
-    use crate::quirks::EmphasisMarks::Drawn;
-
     let baseline_of = |runs: &[f_office_paint::GlyphRun], ch: char| {
         runs.iter().find(|r| r.text.contains(ch)).unwrap().glyphs[0]
             .y
@@ -8799,9 +8784,9 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
         )
     };
     let single = r#"w:line="240" w:lineRule="auto""#;
-    let plain = emphasis_glyph_runs(Drawn, &make_pair(single, "zh-CN", "none"), "");
-    let cn_dot = emphasis_glyph_runs(Drawn, &make_pair(single, "zh-CN", "dot"), "");
-    let jp_dot = emphasis_glyph_runs(Drawn, &make_pair(single, "ja-JP", "dot"), "");
+    let plain = emphasis_glyph_runs(&make_pair(single, "zh-CN", "none"), "");
+    let cn_dot = emphasis_glyph_runs(&make_pair(single, "zh-CN", "dot"), "");
+    let jp_dot = emphasis_glyph_runs(&make_pair(single, "ja-JP", "dot"), "");
     // The room below only moves the dot that the baseline of the taller box rounds to.
     let dot = 6_096;
     assert!((baseline_of(&cn_dot, 'X') - baseline_of(&plain, 'X')).abs() <= dot);
@@ -8810,8 +8795,8 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     assert!(baseline_of(&jp_dot, 'Y') > baseline_of(&plain, 'Y'));
 
     let exact = r#"w:line="240" w:lineRule="exact""#;
-    let ex_none = emphasis_glyph_runs(Drawn, &make_pair(exact, "zh-CN", "none"), "");
-    let ex_dot = emphasis_glyph_runs(Drawn, &make_pair(exact, "zh-CN", "dot"), "");
+    let ex_none = emphasis_glyph_runs(&make_pair(exact, "zh-CN", "none"), "");
+    let ex_dot = emphasis_glyph_runs(&make_pair(exact, "zh-CN", "dot"), "");
     assert_eq!(baseline_of(&ex_dot, 'X'), baseline_of(&ex_none, 'X'));
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
 }
@@ -8823,7 +8808,7 @@ fn the_room_below_emphasis_marks_joins_the_box_of_a_single_line() {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr><w:t>X</w:t></w:r></w:p>"#
         );
-        let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::Drawn, &body, "");
+        let runs = emphasis_glyph_runs(&body, "");
         let line = runs.iter().find(|run| run.text.contains('X')).unwrap();
         assert_eq!(line.glyphs[0].y.units(), baseline, "{size}");
     }
@@ -8831,13 +8816,11 @@ fn the_room_below_emphasis_marks_joins_the_box_of_a_single_line() {
 
 #[test]
 fn emphasis_marks_orient_and_place_in_tbrl_vertical_sections() {
-    use crate::quirks::{EmphasisMarks, VerticalSection};
+    use crate::quirks::VerticalSection;
     use f_office_paint::Painted;
 
-    let (device, quirks) = super::testing::on_base_with(|p| {
-        p.with_variant(EmphasisMarks::Drawn)
-            .with_variant(VerticalSection::TurnedPage)
-    });
+    let (device, quirks) =
+        super::testing::on_base_with(|p| p.with_variant(VerticalSection::TurnedPage));
     let shaper = crate::text::ShaperSettings::of(
         &crate::styles::Settings::default(),
         &quirks,
@@ -8898,7 +8881,7 @@ fn eq_overstrike_xs(code: &str, sep: bool) -> Vec<(char, i64)> {
     let xml = format!(
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{code}</w:instrText></w:r>{mid}<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>|</w:t></w:r></w:p>"#
     );
-    let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::None, &xml, "");
+    let runs = emphasis_glyph_runs(&xml, "");
     let mut out = Vec::new();
     for run in &runs {
         for (ch, g) in run.text.chars().zip(&run.glyphs) {
@@ -8994,7 +8977,7 @@ fn eq_vertical_shift_moves_baseline_and_grows_line_like_position() {
         r#"<w:r><w:instrText xml:space="preserve"> eq \o(\s\up 12(U),\s\do 6(D))</w:instrText></w:r>"#,
         r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     );
-    let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::None, body, "");
+    let runs = emphasis_glyph_runs(body, "");
     let y_of = |ch: char| -> i64 {
         for run in &runs {
             for (c, g) in run.text.chars().zip(&run.glyphs) {

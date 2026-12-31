@@ -3392,14 +3392,13 @@ impl Square {
         &self,
         (top, height, step, before): (Length, Length, Length, Length),
         (left, right): (Length, Length),
-        quirks: &crate::quirks::Quirks,
     ) -> Length {
         if !self.line_steps || step <= Length::ZERO {
             return self.below;
         }
         let box_top = top - before;
         let box_step = step + before;
-        let end = box_top + decisions::step_end(quirks, self.bottom - box_top, box_step);
+        let end = box_top + decisions::step_end(self.bottom - box_top, box_step);
         if self.outline.is_none() {
             return end;
         }
@@ -3489,13 +3488,7 @@ impl Layout<'_> {
         let quirks = &self.context.quirks;
         let first_end = meeting
             .iter()
-            .map(|s| {
-                s.line_end(
-                    (span.top, span.band, span.step, span.before),
-                    (left, right),
-                    quirks,
-                )
-            })
+            .map(|s| s.line_end((span.top, span.band, span.step, span.before), (left, right)))
             .min()?;
         // Subtract wraps from the unindented column span so negative indents cannot create free
         // strips outside the column margins when wraps cover the column.
@@ -3599,7 +3592,6 @@ impl Layout<'_> {
         if let Some(next_top) = self.legacy_active_snap_top(meeting, across, span.top) {
             return Some(Beside::Step(next_top));
         }
-        let quirks = &self.context.quirks;
         let one_step = (span.top - span.before) + (span.step + span.before);
         let min_step_bottom = meeting
             .iter()
@@ -3612,13 +3604,7 @@ impl Layout<'_> {
         let step_end = meeting
             .iter()
             .filter(|s| s.line_steps)
-            .map(|s| {
-                s.line_end(
-                    (span.top, span.band, span.step, span.before),
-                    (left, right),
-                    quirks,
-                )
-            })
+            .map(|s| s.line_end((span.top, span.band, span.step, span.before), (left, right)))
             .min()?;
         Some(Beside::Step(step_end))
     }

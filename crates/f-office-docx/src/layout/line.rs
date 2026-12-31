@@ -573,17 +573,13 @@ impl Layout<'_> {
     }
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
-    /// active for this document: `w:characterSpacingControl` is compressed, with `w:useFELayout`
-    /// where the target asks for it ([`decisions::shrinks_marks`]), and its justified lines
+    /// active for this document: `w:characterSpacingControl` is compressed
+    /// ([`decisions::shrinks_marks`]), and its justified lines
     /// justify as lines of East Asian text ([`Self::justifies_east_asian`]). Individual Korean
     /// runs carry no compressible marks (`BlankMarks::Korean`), while non-Korean East Asian runs
     /// and universal brackets in non-East-Asian runs still compress even in a Korean document.
     pub(super) fn compresses_punctuation(&self) -> bool {
-        decisions::shrinks_marks(
-            &self.context.quirks,
-            self.settings.punctuation,
-            self.settings.character_spacing,
-        ) && self.justifies_east_asian()
+        decisions::shrinks_marks(self.settings.character_spacing) && self.justifies_east_asian()
     }
 
     /// Whether the document's East Asian language (theme, default run, or machine authoring
@@ -613,7 +609,6 @@ impl Layout<'_> {
     /// font.
     pub(super) fn justifies_east_asian(&self) -> bool {
         decisions::justifies_east_asian(
-            &self.context.quirks,
             self.shaper
                 .east_asian_default_kind(self.styles.default_run()),
             self.shaper.east_asian_default_in_use(),
@@ -1965,7 +1960,6 @@ impl Layout<'_> {
             let (box_top, box_bottom) =
                 height::line_box_dots(&self.device, self.y, size, self.ties(), rests);
             let (above, below) = decisions::grid_band_edges(
-                &self.context.quirks,
                 (base - top, bottom - base),
                 size.steps_band,
                 box_bottom - box_top,

@@ -14,8 +14,8 @@ use crate::props::{
     VerticalAlign,
 };
 use crate::quirks::{
-    DisplayFractionRoom, ExactRows, HighlightColors, LeadingFont, LimitFont, LineHeight,
-    MirroredBracketText, ScriptRoom, ShapedGlyphText, SymbolText, TextOutlineColor,
+    DisplayFractionRoom, HighlightColors, LeadingFont, LineHeight, MirroredBracketText, ScriptRoom,
+    ShapedGlyphText, SymbolText, TextOutlineColor,
 };
 
 /// One dot of a layout device with `dots` per inch.
@@ -7470,14 +7470,14 @@ impl crate::Fonts for TextAndOperators {
 }
 
 /// The rise of a run in the font `Text`, of normal text or else of math (`math`), at `step` of
-/// a display's sum, under the limit font `limit_font`.
-fn rise_in_text(limit_font: LimitFont, math: bool, step: MathStep) -> Length {
+/// a display's sum.
+fn rise_in_text(math: bool, step: MathStep) -> Length {
     use crate::props::FontRef;
     let (theme, table) = (
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let settings = super::ShaperSettings::base_with(|p| p.with_variant(limit_font));
+    let settings = super::ShaperSettings::base();
     let mut shaper = super::Shaper::new(&TextAndOperators, &theme, &table, &settings);
     let text = Some(FontRef::Name("Text".into()));
     let props = RunProps {
@@ -7491,77 +7491,46 @@ fn rise_in_text(limit_font: LimitFont, math: bool, step: MathStep) -> Length {
 }
 
 #[test]
-fn places_a_limit_of_normal_text_by_the_equation_math_font_under_its_limit_font() {
+fn places_a_limit_of_normal_text_by_the_equation_math_font() {
     let sum = Limit {
         operator: '\u{2211}',
         beside: false,
     };
     let (upper, lower) = (MathStep::UpperLimit(sum), MathStep::LowerLimit(sum));
-    // Under `LimitFont::EquationMathFont`, a limit of normal text in a font without a `MATH`
-    // table stands where a limit of a math run stands: the upper one's baseline 1250 + 250
-    // units of 12 pt above the operator's, which rises 0.13 pt onto the math axis, 76 dots of
-    // the test device rounded, and the lower one's 700 + 500 units below it, 59 dots.
-    let borrowed = LimitFont::EquationMathFont;
-    assert_eq!(rise_in_text(borrowed, false, upper), hundredths(1824));
-    assert_eq!(rise_in_text(borrowed, false, lower), hundredths(-1416));
+    // A limit of normal text in a font without a `MATH` table stands where a limit of a math
+    // run stands: the upper one's baseline 1250 + 250 units of 12 pt above the operator's,
+    // which rises 0.13 pt onto the math axis, 76 dots of the test device rounded, and the lower
+    // one's 700 + 500 units below it, 59 dots.
+    assert_eq!(rise_in_text(false, upper), hundredths(1824));
+    assert_eq!(rise_in_text(false, lower), hundredths(-1416));
     // Beside the operator, 1250 - 290 units above it, 11.65 pt, 49 dots.
     let beside = MathStep::UpperLimit(Limit {
         beside: true,
         ..sum
     });
-    assert_eq!(rise_in_text(borrowed, false, beside), hundredths(1176));
-    // A limit of a math run in that font takes the math font under both variants.
-    let own = LimitFont::OwnFont;
-    assert_eq!(rise_in_text(own, true, upper), hundredths(1824));
-    assert_eq!(rise_in_text(borrowed, true, upper), hundredths(1824));
+    assert_eq!(rise_in_text(false, beside), hundredths(1176));
+    // A limit of a math run in that font takes the math font too.
+    assert_eq!(rise_in_text(true, upper), hundredths(1824));
 }
 
 #[test]
-fn stands_rows_their_rule_apart_or_further_by_their_ink_and_the_exact_rule_by_its_variant() {
+fn stands_rows_their_rule_apart_or_further_by_their_ink() {
     let pt = |points| Length::from_points(points).unwrap();
     let (line, short, tall) = (pt(14), pt(10), pt(19));
-    let pitches = |exact| {
-        let rows = super::ShaperSettings::base_with(|p| p.with_variant(exact));
-        [
-            (RowSpacing::Single, short),
-            (RowSpacing::Single, tall),
-            (RowSpacing::OneAndAHalf, short),
-            (RowSpacing::Double, tall),
-            (RowSpacing::HalfLines(3), short),
-            (RowSpacing::Exactly(pt(24)), tall),
-            (RowSpacing::Exactly(pt(12)), tall),
-        ]
-        .map(|(spacing, need)| rows.row_pitch(spacing, line, need))
-    };
+    let pitches = [
+        (RowSpacing::Single, short),
+        (RowSpacing::Single, tall),
+        (RowSpacing::OneAndAHalf, short),
+        (RowSpacing::Double, tall),
+        (RowSpacing::HalfLines(3), short),
+        (RowSpacing::Exactly(pt(24)), tall),
+        (RowSpacing::Exactly(pt(12)), tall),
+    ]
+    .map(|(spacing, need)| super::ShaperSettings::row_pitch(spacing, line, need));
     // The rules of whole and half lines keep their distance over short ink and grow to a taller
-    // need, and an exact distance above the need is kept under both variants. An exact distance
-    // below the need moves the rows apart under `ExactRows::GrownByInk` only.
-    let kept = [14, 19, 21, 28, 21, 24, 12].map(pt);
-    let grown = [14, 19, 21, 28, 21, 24, 19].map(pt);
-    assert_eq!(pitches(ExactRows::Kept), kept);
-    assert_eq!(pitches(ExactRows::GrownByInk), grown);
-}
-
-#[test]
-fn moves_a_limit_of_normal_text_as_a_script_under_its_own_font() {
-    let sum = Limit {
-        operator: '\u{2211}',
-        beside: false,
-    };
-    // Under `LimitFont::OwnFont`, a limit of normal text in a font without a `MATH` table gets
-    // no limit shift: it rises as a superscript and drops as a subscript.
-    let own = LimitFont::OwnFont;
-    let superscript = rise_in_text(own, false, MathStep::Superscript);
-    let subscript = rise_in_text(own, false, MathStep::Subscript);
-    assert_eq!(
-        rise_in_text(own, false, MathStep::UpperLimit(sum)),
-        superscript
-    );
-    assert_eq!(
-        rise_in_text(own, false, MathStep::LowerLimit(sum)),
-        subscript
-    );
-    assert!(superscript < hundredths(1800) && subscript > hundredths(-1440));
+    // need, and an exact distance above the need is kept. An exact distance below the need
+    // moves the rows apart.
+    assert_eq!(pitches, [14, 19, 21, 28, 21, 24, 19].map(pt));
 }
 
 #[test]

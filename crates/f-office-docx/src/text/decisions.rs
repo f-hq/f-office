@@ -16,7 +16,7 @@ use super::{
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
     RunLines, SOFT_HYPHEN, ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
-use crate::body::{BaseBox, RowSpacing};
+use crate::body::RowSpacing;
 use crate::font_choice::HELVETICA;
 use crate::params::{
     ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF, OUTLINE_THEME_COLOR,
@@ -30,13 +30,12 @@ use crate::props::{
 };
 use crate::quirks::SyntheticBoldFace;
 use crate::quirks::{
-    ArabicStretchNeutrals, CharsetClassFaces, DeviceAdvance, DisplayFractionRoom, EmphasisMarks,
-    ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine, HighlightColors,
-    HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths, LatinAlternate,
-    LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight, MirroredBracketText,
-    MissingFontFallback, MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox,
-    ScriptRoom, ShapedGlyphText, SuffixedFontNames, SymbolText, SyntheticBoldWidth,
-    TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
+    ArabicStretchNeutrals, CharsetClassFaces, DeviceAdvance, DisplayFractionRoom, FixedSpaceWidths,
+    GlyphEdgeCheck, GridAdvances, HelveticaLine, HighlightColors, HintedFontSide, HintedSlot,
+    InvisibleCharacters, KernedDeviceWidths, LatinAlternate, LeadingFont, LigatureSteps,
+    LineFitUnit, LineHeight, MirroredBracketText, MissingFontFallback, MissingFontSets,
+    MissingWhiteSpaceGlyph, NonBreakingHyphen, ScriptRoom, ShapedGlyphText, SuffixedFontNames,
+    SymbolText, SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
     EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, ScriptRange, SetSource,
@@ -1150,57 +1149,52 @@ impl ShaperSettings {
     }
 
     /// The mark font family, Unicode character, offset style, and line-expansion side of an
-    /// East Asian emphasis mark (`w:em`) for a run with `run_language`, or `None` when the
-    /// target does not draw emphasis marks (`EmphasisMarks::None`) or `mark` is `None`.
+    /// East Asian emphasis mark (`w:em`) for a run with `run_language`, or `None` when `mark` is
+    /// `None`.
     pub(super) fn emphasis_mark(
         self,
         mark: EmphasisMark,
         run_language: Option<EastAsianLanguage>,
     ) -> Option<(&'static str, char, EmphasisStyle, bool)> {
-        match self.quirks.emphasis_marks {
-            EmphasisMarks::None => None,
-            // quirk: EmphasisMarks::Drawn (src/quirks.rs)
-            EmphasisMarks::Drawn => {
-                let ea = match run_language {
-                    Some(lang) => lang.script(),
-                    None => self.east_asian_script,
-                };
-                match mark {
-                    EmphasisMark::None => None,
-                    EmphasisMark::UnderDot => {
-                        Some(("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true))
-                    }
-                    EmphasisMark::Comma => Some((
-                        "MS Mincho",
-                        '\u{3001}',
-                        EmphasisStyle::MsMinchoAbove,
-                        ea == Some(EastAsianScript::Simplified),
-                    )),
-                    EmphasisMark::Circle if ea == Some(EastAsianScript::Traditional) => {
-                        Some(("MingLiU", '\u{3002}', EmphasisStyle::MingLiuAbove, false))
-                    }
-                    EmphasisMark::Circle => Some((
-                        "Batang",
-                        '\u{02DA}',
-                        EmphasisStyle::BatangAbove,
-                        ea == Some(EastAsianScript::Simplified),
-                    )),
-                    EmphasisMark::Dot => Some(match ea {
-                        Some(EastAsianScript::Simplified) => {
-                            ("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true)
-                        }
-                        Some(EastAsianScript::Traditional) => {
-                            ("MingLiU", '\u{2027}', EmphasisStyle::MingLiuAbove, false)
-                        }
-                        Some(EastAsianScript::Korean) => {
-                            ("Batang", '\u{02D9}', EmphasisStyle::BatangAbove, false)
-                        }
-                        Some(EastAsianScript::Japanese) | None => {
-                            ("MS Mincho", '\u{FF0E}', EmphasisStyle::MsMinchoAbove, false)
-                        }
-                    }),
-                }
+        // quirk: EmphasisMarks::Drawn (src/quirks.rs)
+        let ea = match run_language {
+            Some(lang) => lang.script(),
+            None => self.east_asian_script,
+        };
+        match mark {
+            EmphasisMark::None => None,
+            EmphasisMark::UnderDot => {
+                Some(("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true))
             }
+            EmphasisMark::Comma => Some((
+                "MS Mincho",
+                '\u{3001}',
+                EmphasisStyle::MsMinchoAbove,
+                ea == Some(EastAsianScript::Simplified),
+            )),
+            EmphasisMark::Circle if ea == Some(EastAsianScript::Traditional) => {
+                Some(("MingLiU", '\u{3002}', EmphasisStyle::MingLiuAbove, false))
+            }
+            EmphasisMark::Circle => Some((
+                "Batang",
+                '\u{02DA}',
+                EmphasisStyle::BatangAbove,
+                ea == Some(EastAsianScript::Simplified),
+            )),
+            EmphasisMark::Dot => Some(match ea {
+                Some(EastAsianScript::Simplified) => {
+                    ("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true)
+                }
+                Some(EastAsianScript::Traditional) => {
+                    ("MingLiU", '\u{2027}', EmphasisStyle::MingLiuAbove, false)
+                }
+                Some(EastAsianScript::Korean) => {
+                    ("Batang", '\u{02D9}', EmphasisStyle::BatangAbove, false)
+                }
+                Some(EastAsianScript::Japanese) | None => {
+                    ("MS Mincho", '\u{FF0E}', EmphasisStyle::MsMinchoAbove, false)
+                }
+            }),
         }
     }
 
@@ -1368,62 +1362,37 @@ impl ShaperSettings {
 
     /// The font that places a limit of a display's n-ary operator: the run's own math font
     /// `own` when it has a `MATH` table (`own_has_table`), and for a run in another font, such
-    /// as normal text, the equation's math font that `equation` gives where the target's
-    /// `LimitFont` takes it (`EquationMathFont`), or else the run's own font, which gives no
-    /// limit shift (`OwnFont`).
+    /// as normal text, the equation's math font that `equation` gives
+    /// (`LimitFont::EquationMathFont`), or else the run's own font, which gives no limit shift.
     pub(super) fn limit_font<T>(
-        self,
         (own, own_has_table): (T, bool),
         equation: impl FnOnce() -> Option<T>,
     ) -> T {
         if own_has_table {
             return own;
         }
-        match self.quirks.limit_font {
-            // quirk: LimitFont::OwnFont (src/quirks.rs)
-            LimitFont::OwnFont => own,
-            // quirk: LimitFont::EquationMathFont (src/quirks.rs)
-            LimitFont::EquationMathFont => equation().unwrap_or(own),
-        }
+        // quirk: LimitFont::EquationMathFont (src/quirks.rs)
+        equation().unwrap_or(own)
     }
 
     /// The distance between the baselines of two adjacent rows of a matrix or an equation array
     /// whose rows' spacing is `spacing`, at the font's `line`, when the ink below the upper
     /// row's baseline, the ink above the lower row's baseline and the row ink gap need `need`:
-    /// the rule's distance, or `need` when it is more. Under the exact rule the target's
-    /// `ExactRows` says whether the ink can move the rows further apart (`GrownByInk`) or not
-    /// (`Kept`).
-    pub(crate) fn row_pitch(self, spacing: RowSpacing, line: Length, need: Length) -> Length {
-        let (distance, grows) = match spacing {
-            RowSpacing::Single => (line, true),
+    /// the rule's distance, or `need` when it is more, under the exact rule too
+    /// (`ExactRows::GrownByInk`).
+    pub(crate) fn row_pitch(spacing: RowSpacing, line: Length, need: Length) -> Length {
+        let distance = match spacing {
+            RowSpacing::Single => line,
             RowSpacing::OneAndAHalf => {
                 let (times, parts) = MATH_MATRIX_ONE_AND_A_HALF;
-                ((line * times).div_round(parts), true)
+                (line * times).div_round(parts)
             }
-            RowSpacing::Double => (line * 2, true),
-            RowSpacing::Exactly(distance) => match self.quirks.exact_rows {
-                // quirk: ExactRows::Kept (src/quirks.rs)
-                ExactRows::Kept => (distance, false),
-                // quirk: ExactRows::GrownByInk (src/quirks.rs)
-                ExactRows::GrownByInk => (distance, true),
-            },
-            RowSpacing::HalfLines(halves) => ((line * halves).div_round(2), true),
+            RowSpacing::Double => line * 2,
+            // quirk: ExactRows::GrownByInk (src/quirks.rs)
+            RowSpacing::Exactly(distance) => distance,
+            RowSpacing::HalfLines(halves) => (line * halves).div_round(2),
         };
-        if grows { distance.max(need) } else { distance }
-    }
-
-    /// The kind of box that the base of a pre-script (`m:sPre`) may be, of the kind `kind` that its
-    /// reader found: a base whose first run is normal text ([`BaseBox::NormalText`]) may be one
-    /// only where the target's `PreScriptBox` takes it (`FirstRunNormalText`); a base that holds
-    /// a structure or ends in delimiters keeps its kind.
-    pub(crate) fn pre_base_box(self, kind: BaseBox) -> Option<BaseBox> {
-        match (kind, self.quirks.pre_script_box) {
-            // quirk: PreScriptBox::StructureOrDelimiters (src/quirks.rs)
-            (BaseBox::NormalText, PreScriptBox::StructureOrDelimiters) => None,
-            // quirk: PreScriptBox::FirstRunNormalText (src/quirks.rs)
-            (BaseBox::NormalText, PreScriptBox::FirstRunNormalText)
-            | (BaseBox::Structure | BaseBox::Delimited, _) => Some(kind),
-        }
+        distance.max(need)
     }
 
     /// The character that the target writes for a symbol `ch` of a symbol font `font`, drawn

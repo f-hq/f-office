@@ -100,7 +100,7 @@ impl Layout<'_> {
         // its offset reaches above its place: in a cell where its offset lies above it or counts
         // from the top of the cell's text, in the body as the target says.
         let reaches_up = if in_body {
-            decisions::wraps_upward(&quirks, place.y, above, aligns_edge)
+            decisions::wraps_upward(place.y, above, aligns_edge)
         } else {
             outer.cell.is_some() && (place.y < Length::ZERO || cell_origin.is_some())
         };

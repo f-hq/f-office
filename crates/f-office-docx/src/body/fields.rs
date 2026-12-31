@@ -329,9 +329,7 @@ pub(crate) enum Updates {
     /// The computed body fields, including unlocked REF paragraph numbers.
     References,
     /// The fields that layout computes, also an `IF` field with a stored result, as in a header
-    /// or footer.
-    Live,
-    /// As `Live`, and also the paragraph number of a `STYLEREF` field (`\n`).
+    /// or footer, and the paragraph number of a `STYLEREF` field (`\n`).
     LiveNumbers,
     /// Only the fields without a stored result: a field with one shows it.
     WithoutResult,
@@ -351,7 +349,7 @@ impl Updates {
             return None;
         }
         match self {
-            Self::Live | Self::LiveNumbers | Self::PageFields => Some(true),
+            Self::LiveNumbers | Self::PageFields => Some(true),
             Self::Computed | Self::References | Self::WithoutResult => code_rtl,
         }
     }
@@ -359,7 +357,7 @@ impl Updates {
     /// Whether Word updates a `FILENAME` field in the story: in a header or footer, and never
     /// in the body, also where the field has no stored result.
     const fn updates_file_name(self) -> bool {
-        matches!(self, Self::Live | Self::LiveNumbers)
+        matches!(self, Self::LiveNumbers)
     }
 
     /// Whether Word updates a field whose value is `value`, and which has a stored result when
@@ -374,7 +372,7 @@ impl Updates {
         }
         let field_if = matches!(value, Content::If(_));
         match self {
-            Self::Live | Self::LiveNumbers => true,
+            Self::LiveNumbers => true,
             Self::Computed | Self::References => !field_if,
             Self::WithoutResult => !stored && !field_if,
             Self::PageFields => {

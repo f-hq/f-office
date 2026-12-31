@@ -1560,16 +1560,17 @@ impl Body {
     /// a body without section properties the section that the target gives such a document,
     /// and each page side below the smallest side that the target prints that side. Then moves
     /// the gutter of every section to the top margin when `gutter_at_top`, as the setting
-    /// `w:gutterAtTop` asks. A section whose grid snaps characters keeps its character cells
-    /// where the target lays them out, with its lines on the grid's line pitch, and a section
-    /// whose text runs down the page keeps its turned page where the target lays it out so.
+    /// `w:gutterAtTop` asks. A section whose grid snaps characters keeps its character cells,
+    /// with its lines on the grid's line pitch, and a section whose text runs down the page
+    /// keeps its turned page where the target lays it out so.
     /// Gives the number of sections whose text runs down the page that the target lays out
     /// upright.
     pub(crate) fn place_pages(&mut self, reader: ReaderSettings, gutter_at_top: bool) -> usize {
         self.place_template_page(&reader.template_section());
-        self.raise_page_sides(reader.smallest_page_side());
+        // quirk: SmallPageSides::Raised (src/quirks.rs)
+        self.raise_page_sides(crate::params::SMALLEST_PAGE_SIDE);
         self.place_gutters(gutter_at_top);
-        self.place_snap_grids(reader);
+        self.place_snap_grids();
         self.place_turned_pages(reader)
     }
 
@@ -1589,14 +1590,12 @@ impl Body {
         upright
     }
 
-    /// Keeps the character cells of each section whose grid snaps characters
-    /// (`Section::char_cells`) where the target of `reader` lays them out, and puts the lines
-    /// of such a section on its grid's line pitch; else the section loses its cells and lays
-    /// out as one without a grid.
-    fn place_snap_grids(&mut self, reader: ReaderSettings) {
+    /// Puts the lines of each section whose grid snaps characters (`Section::char_cells`) on
+    /// its grid's line pitch.
+    fn place_snap_grids(&mut self) {
         for part in &mut self.sections {
             let section = &mut part.section;
-            section.char_cells = reader.snap_grid_cells(section.char_cells);
+            // quirk: SnapToCharsGrid::LinesAndCells (src/quirks.rs)
             if section.char_cells.is_some() {
                 section.line_pitch = section.spacing_line_pitch;
             }
@@ -1605,10 +1604,7 @@ impl Body {
 
     /// Raises each page width and height of the sections below `smallest`, the smallest page
     /// side that the target prints, to it. The margins stay, also where they leave no room.
-    fn raise_page_sides(&mut self, smallest: Option<Length>) {
-        let Some(smallest) = smallest else {
-            return;
-        };
+    fn raise_page_sides(&mut self, smallest: Length) {
         for part in &mut self.sections {
             part.section.width = part.section.width.max(smallest);
             part.section.height = part.section.height.max(smallest);

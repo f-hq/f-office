@@ -73,13 +73,6 @@ quirk!(Markup: PrintsMarkupArea, PrintsNoMarkup);
 /// of the words that its comments mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorColors {
-    /// An author's tracked changes take one of five colors, picked by a hash of the author's
-    /// name, and every balloon and highlight takes one blue line and one pale blue fill. These
-    /// are F-Office's colors before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    ByName,
     /// The target numbers a document's authors in the order in which it meets them: each
     /// author that the people part names, in its order, also one without a change; then the
     /// authors of the body's tracked changes, of the headers' and footers', of the comments
@@ -92,18 +85,11 @@ pub enum AuthorColors {
     /// - status: measured
     InOrderMet,
 }
-quirk!(AuthorColors: ByName, InOrderMet);
+quirk!(AuthorColors: InOrderMet);
 
 /// How a tracked move marks its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveMarks {
-    /// A move marks its text as an insertion or a deletion does: in its author's color, struck
-    /// through once where the text left and underlined once where it arrived. This is
-    /// F-Office's marking before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    AsChanges,
     /// A move marks its text in `MOVE_COLOR`, whoever moved it: struck through twice where the
     /// text left and underlined twice where it arrived.
     ///
@@ -111,7 +97,7 @@ pub enum MoveMarks {
     /// - status: measured
     DoubleLinesInGreen,
 }
-quirk!(MoveMarks: AsChanges, DoubleLinesInGreen);
+quirk!(MoveMarks: DoubleLinesInGreen);
 
 /// How a print with markup fits a page and its markup area on the paper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1327,12 +1313,6 @@ quirk!(ThemeEastAsian: RunLanguage, SettingsLanguage);
 /// under each non-whitespace glyph and reserve line room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmphasisMarks {
-    /// Emphasis marks draw nothing and reserve no line room. This keeps F-Office's existing
-    /// behavior on targets where emphasis marks have not been measured.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    None,
     /// Draws one upright regular mark glyph centered over or under each non-whitespace glyph in
     /// the fixed mark font and offset of `(w:em, eastAsia language)` and reserves a quarter of
     /// the single-line height above or below the text when the line spacing leaves less room.
@@ -1341,7 +1321,7 @@ pub enum EmphasisMarks {
     /// - status: measured
     Drawn,
 }
-quirk!(EmphasisMarks: None, Drawn);
+quirk!(EmphasisMarks: Drawn);
 
 /// Which count the PDF writer rounds to a whole-thousandth adjustment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -3824,11 +3804,6 @@ quirk!(BarStructureDots: GlyphBoxes);
 /// an underbar (`UnderbarExtraDescender`), at that place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadicalBarStructures {
-    /// By the ink of the bar at its place in the layout, as a glyph of the element counts.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Ink,
     /// By the box of the bar at its place in the layout: its ink with the white space above an
     /// overbar and below an underbar that the box of a bar structure holds.
     ///
@@ -3836,7 +3811,7 @@ pub enum RadicalBarStructures {
     /// - status: measured
     Boxes,
 }
-quirk!(RadicalBarStructures: Ink, Boxes);
+quirk!(RadicalBarStructures: Boxes);
 
 /// The gap minimum that a part of a stacked fraction (`m:f`) keeps from the fraction's bar, and
 /// the ink from which a gap rule measures it: at the fraction's size, exact, from the ink of the
@@ -4071,13 +4046,6 @@ quirk!(ScriptRoom: FontLines, Ink);
 /// the scripts after a base that is a box keep clear of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreScriptBox {
-    /// A base that holds a radical, a fraction, scripts or an overbar, and a base that ends in
-    /// delimiters whose closing delimiter draws a grown glyph; a base of normal text is no box,
-    /// and its pre-scripts stand where those of a math run stand. This is F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    StructureOrDelimiters,
     /// Those, and a base whose first run, beside the pre-scripts, is normal text (`m:nor`) in a
     /// font without a `MATH` table, whatever its last run is.
     ///
@@ -4085,7 +4053,7 @@ pub enum PreScriptBox {
     /// - status: measured
     FirstRunNormalText,
 }
-quirk!(PreScriptBox: StructureOrDelimiters, FirstRunNormalText);
+quirk!(PreScriptBox: FirstRunNormalText);
 
 /// Whose `MathLeading` a run of an equation in a font without a `MATH` table, such as normal
 /// text (`m:nor`) in a font of text, takes where a run of the math font takes the room of its ink
@@ -4115,13 +4083,6 @@ quirk!(LeadingFont: ScriptsOnly, EquationMathFont);
 /// font of text: over or under the operator, or beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitFont {
-    /// The run's own font: without a `MATH` table it gives no limit shift, and the limit rises
-    /// or drops as a superscript or a subscript of the operator's size, onto the operator's
-    /// glyph. This is F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    OwnFont,
     /// The equation's math font: the limit stands where a limit of a math run stands, by the
     /// ink of the operator's display glyph in that font and its limit constants.
     ///
@@ -4129,19 +4090,13 @@ pub enum LimitFont {
     /// - status: measured
     EquationMathFont,
 }
-quirk!(LimitFont: OwnFont, EquationMathFont);
+quirk!(LimitFont: EquationMathFont);
 
 /// How far apart the rows of an equation array or a matrix of an equation (`m:eqArr`, `m:m`)
 /// stand under the exact rule of their spacing (`m:rSpRule` 3 with `m:rSp`), when their ink
 /// needs more room than that distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExactRows {
-    /// Exactly `m:rSp` apart, whatever their ink needs, as the rule's name says. This is
-    /// F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Kept,
     /// `m:rSp` apart, or further when the ink below the upper row's baseline, the ink above the
     /// lower row's baseline and the row ink gap need more, as under the rules of whole and half
     /// lines.
@@ -4150,7 +4105,7 @@ pub enum ExactRows {
     /// - status: measured
     GrownByInk,
 }
-quirk!(ExactRows: Kept, GrownByInk);
+quirk!(ExactRows: GrownByInk);
 
 /// The size of an inline VML object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4236,12 +4191,6 @@ quirk!(GridMultipleLine: Middle, PartsRounded);
 /// `GridMultipleLine::PartsRounded`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridBand {
-    /// Its text band: from the line's ascent to its descent, each rounded to the device, around
-    /// its drawn baseline. This is F-Office's layout before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    TextBand,
     /// From the nearest dot of the exact top of the line's single text centered in its steps,
     /// or the top of its text band where that is higher, down to its rounded descent below its
     /// baseline, and one dot lower where the page rounds the line's box one dot taller than the
@@ -4255,7 +4204,7 @@ pub enum GridBand {
     /// - status: derived
     CenteredText,
 }
-quirk!(GridBand: TextBand, CenteredText);
+quirk!(GridBand: CenteredText);
 
 /// Which dot the top of the steps of a line on a section's line grid takes, for a line that
 /// lies in its steps with its ascent and descent rounded apart (`GridSingleLine::PartsRounded`
@@ -4574,12 +4523,6 @@ quirk!(FloatingTableWrap: GridLines, OuterEdges);
 /// leaves no room beside it, and the table stays where it hangs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingTableUpward {
-    /// A table whose offset down (`w:tblpY`) lies below 0. This is F-Office's layout before
-    /// the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    BelowZero,
     /// A table whose offset down lies below its top distance (`w:topFromText`), so that the
     /// lines before it reach into its top distance: from an offset of 0 in the edge-aligned
     /// mode, and before that mode only where the offset is not 0.
@@ -4588,7 +4531,7 @@ pub enum FloatingTableUpward {
     /// - status: measured
     BelowTopDistance,
 }
-quirk!(FloatingTableUpward: BelowZero, BelowTopDistance);
+quirk!(FloatingTableUpward: BelowTopDistance);
 
 /// Where a floating table of the body lies whose box with its distances from the text overlaps
 /// that of an earlier floating table of its page, where one of the two may not overlap other
@@ -4621,12 +4564,6 @@ quirk!(FloatingTableOverlap: AtPlace, Moved);
 /// the table's `w:top`, where on one page with the row before it the line between them is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExactPageRowTop {
-    /// As tall as its exact height, with its top line inside it. This is F-Office's layout
-    /// before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    WithinHeight,
     /// Its exact height, with the room of its top line there less the room of the line that it
     /// meets below the row before it on one page.
     ///
@@ -4634,7 +4571,7 @@ pub enum ExactPageRowTop {
     /// - status: measured
     LineRoomAdded,
 }
-quirk!(ExactPageRowTop: WithinHeight, LineRoomAdded);
+quirk!(ExactPageRowTop: LineRoomAdded);
 
 /// Where a frame with an offset across (`w:framePr` with `w:x` and no `w:xAlign`) lies: its
 /// text right of its anchor. A frame aligned across, or placed without an offset across, keeps
@@ -4715,12 +4652,6 @@ quirk!(FrameTop: AtOffset, TwipHigher);
 /// every line at the place of its spacing on every variant, and so do the lines above the last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameLastLine {
-    /// The place of its spacing, as every other line. This is F-Office's layout before the rule
-    /// of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Spaced,
     /// As the last line of a DrawingML text box under [`BoxLastLine::RoomBelow`], with the room
     /// running to the frame's top plus `w:h`: below its rounded top by the larger of
     /// its exact ascent, rounded, and its bottom less its rounded descent, where its bottom lies
@@ -4735,7 +4666,7 @@ pub enum FrameLastLine {
     /// - status: derived
     RoomOnDots,
 }
-quirk!(FrameLastLine: Spaced, RoomOnDots);
+quirk!(FrameLastLine: RoomOnDots);
 
 /// Whether the top of a frame (`w:framePr`) starts the cursor's twips rest, the part by which
 /// the target adds lengths of whole twips past their exact sum (`TwipLengthUnit`), so that a
@@ -4744,12 +4675,6 @@ quirk!(FrameLastLine: Spaced, RoomOnDots);
 /// none on every variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameTwips {
-    /// Starts none: a line of the frame on half a dot takes the dot that a place without a rest
-    /// takes. This is F-Office's layout before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Unstarted,
     /// Starts the rest of the top's length from the page's top, as the body's top at the top
     /// margin does; lines whose heights are whole 1/4,096 pt keep it.
     ///
@@ -4757,7 +4682,7 @@ pub enum FrameTwips {
     /// - status: measured
     FromTop,
 }
-quirk!(FrameTwips: Unstarted, FromTop);
+quirk!(FrameTwips: FromTop);
 
 /// Whether the header distance starts the cursor's twips rest in a header, the part by which the
 /// target adds lengths of whole twips past their exact sum (`TwipLengthUnit`), and whether the
@@ -5211,12 +5136,6 @@ quirk!(PageWithoutSection: Letter, A4);
 /// smallest page side, such as a side of 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SmallPageSides {
-    /// Each page side as the section gives it. A side of 0 or less leaves the page with no size,
-    /// and the PDF has no such page. This is F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    AsWritten,
     /// A page side below `SMALLEST_PAGE_SIDE` (0.1 in) is printed and laid out at that side, also
     /// a side of 0; a side at or above it stays as the section gives it. The margins stay as
     /// they are, also where they leave the text no room.
@@ -5225,19 +5144,12 @@ pub enum SmallPageSides {
     /// - status: measured
     Raised,
 }
-quirk!(SmallPageSides: AsWritten, Raised);
+quirk!(SmallPageSides: Raised);
 
 /// How the target lays out a section whose document grid snaps characters
 /// (`w:docGrid w:type="snapToChars"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapToCharsGrid {
-    /// As a section without a grid: its lines keep their own heights and its characters their
-    /// own widths, and its character space adds only to the unit of `*Chars` indents. This is
-    /// F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    NoGrid,
     /// Its lines lie on the grid's line pitch as on a `linesAndChars` grid, and each line is cut
     /// into character cells: the column's width divided by the whole number of cells of the
     /// `Normal` size plus the character space that fit in it. Each full-width character of a run
@@ -5251,7 +5163,7 @@ pub enum SnapToCharsGrid {
     /// - status: derived
     LinesAndCells,
 }
-quirk!(SnapToCharsGrid: NoGrid, LinesAndCells);
+quirk!(SnapToCharsGrid: LinesAndCells);
 
 /// How the target lays out a section whose text direction runs its text down the page in lines
 /// that stack from right to left (`w:textDirection` `tbRl` of `w:sectPr`, `rl` in the Strict
@@ -7397,12 +7309,6 @@ quirk!(ZeroFontSize: DefaultSize, SmallestSize);
 /// What a `SAVEDATE` or `PRINTDATE` field without a date picture shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavedDateWithoutPicture {
-    /// The field keeps its stored result, the last result that the file holds, because the
-    /// form that the target gives it then is not known.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    KeepsStoredResult,
     /// The field shows the date and time of the save or print: month, day and year without
     /// leading zeros, the hour of 12 without one, minutes and seconds of two digits and AM or
     /// PM, such as `11/25/2026 9:18:00 PM`. The time has whole minutes, so its seconds show
@@ -7412,7 +7318,7 @@ pub enum SavedDateWithoutPicture {
     /// - status: measured
     DateAndTime,
 }
-quirk!(SavedDateWithoutPicture: KeepsStoredResult, DateAndTime);
+quirk!(SavedDateWithoutPicture: DateAndTime);
 
 /// The text that the target writes in its PDFs for a character of a symbol font, at U+F020 to
 /// U+F0FF.
@@ -7519,24 +7425,12 @@ quirk!(TocLinkStyle: OmitsSelectedStyle, KeepsSelectedStyle);
 
 /// What a field of a header or footer shows when Word prints the document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(feature = "development"),
-    expect(
-        clippy::enum_variant_names,
-        reason = "the variants keep the names that the profiles give them"
-    )
-)]
 pub enum HeaderFieldResults {
     /// Word computes a field of a header or footer when it prints, as in the body with
     /// `BodyFieldResults::ComputesFields`, and an `IF` field also when it has a stored result.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    ComputesFields,
-    /// Word computes a field of a header or footer as with `ComputesFields`, and the paragraph
-    /// number of a `STYLEREF` field with `\n` too, as the paragraph number of a `REF` field
-    /// with `\n`: 0 when the paragraph that the field finds has no list number, and else the
-    /// rendered pattern of the paragraph's level without trailing periods.
+    /// It computes the paragraph number of a `STYLEREF` field with `\n` too, as the paragraph
+    /// number of a `REF` field with `\n`: 0 when the paragraph that the field finds has no list
+    /// number, and else the rendered pattern of the paragraph's level without trailing periods.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -7544,23 +7438,17 @@ pub enum HeaderFieldResults {
     /// Word computes the fields of a header or footer whose value comes from the pages, `PAGE`,
     /// `NUMPAGES`, `PAGEREF` and `STYLEREF`, and evaluates `IF` fields. Every other field with a
     /// stored result shows that result, such as a date field or `DOCPROPERTY`. A field without
-    /// one shows its value, as with the other variant.
+    /// one shows its value, as with `ComputesFieldsAndNumbers`.
     ///
     /// - class: undocumented
     /// - status: measured
     ComputesPageFields,
 }
-quirk!(HeaderFieldResults: ComputesFields, ComputesFieldsAndNumbers, ComputesPageFields);
+quirk!(HeaderFieldResults: ComputesFieldsAndNumbers, ComputesPageFields);
 
 /// The time zone in which a date property is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropertyDateZone {
-    /// A date property is written in UTC, as the file stores it, and a field without a date
-    /// picture keeps its stored result.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    Utc,
     /// A date property is written as its date in the time zone of the machine, at midnight: the
     /// time of day drops, and the date is the day before or after when the zone moves the time
     /// past midnight. A field without a date picture writes it as `d/M/yyyy`, such as
@@ -7570,7 +7458,7 @@ pub enum PropertyDateZone {
     /// - status: measured
     LocalDate,
 }
-quirk!(PropertyDateZone: Utc, LocalDate);
+quirk!(PropertyDateZone: LocalDate);
 
 /// Which steps the page form of the writer's offset (`writer.offset` `"page_steps"`, with
 /// `writer.offset_page_steps_hundred_thousandths`) takes on a page, by the page's size and its
@@ -9074,12 +8962,6 @@ quirk!(BorderSpace: Outside, Held);
 /// rounded room below the line and the rounded part of the line below the baseline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BorderRoomBaseline {
-    /// At the larger of the two parts, with the box ending the bottom border's room below the
-    /// line. This is F-Office's layout before the rule of the other variant.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Larger,
     /// At the larger of the two parts, but at most one dot below the smaller. On the last line of
     /// the last paragraph of a frame whose box reaches down to the frame's bottom
     /// ([`FrameLastBox::ToFrameBottom`]), the box ends at that bottom.
@@ -9088,7 +8970,7 @@ pub enum BorderRoomBaseline {
     /// - status: measured
     WithinOneDot,
 }
-quirk!(BorderRoomBaseline: Larger, WithinOneDot);
+quirk!(BorderRoomBaseline: WithinOneDot);
 
 /// Where the top border line of a paragraph lies down the page, in every story, on a paragraph
 /// whose first line has no extra room from an at-least minimum and whose line
@@ -9579,12 +9461,6 @@ quirk!(CheckBoxStrokes: Outlines, MiddleLines);
 /// How high the square of a check box form field is, whose bottom stays where the cell puts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckBoxHeight {
-    /// As high as its side. This keeps F-Office's drawing before the rule, rather than
-    /// asserting a behavior of the targets that choose it.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Side,
     /// As high as its side, but with the outer edge of its top stroke no higher than the face's
     /// line top in whole pixels above the baseline's dot: the face's height in whole pixels at
     /// the device's pixels per em of its size, its external leading there, what its `hhea` line
@@ -9596,7 +9472,7 @@ pub enum CheckBoxHeight {
     /// - status: measured
     PixelLineTop,
 }
-quirk!(CheckBoxHeight: Side, PixelLineTop);
+quirk!(CheckBoxHeight: PixelLineTop);
 
 /// Where the written text of a centered or right-aligned line ends under `AlignedEnds::OnDots`
 /// when it holds a check box form field and no glyph, which decides how far the line moves
@@ -9824,12 +9700,6 @@ quirk!(PolygonWrap: Bounds, Outline);
 /// past it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepEnd {
-    /// The first step whose top lies at the wrap's bottom or below it. This is F-Office's
-    /// earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    AtBottom,
     /// The first step whose top lies below the wrap's bottom: a step that brings the top
     /// exactly to the bottom still meets the wrap, and the line takes one step more.
     ///
@@ -9837,7 +9707,7 @@ pub enum StepEnd {
     /// - status: measured
     PastBottom,
 }
-quirk!(StepEnd: AtBottom, PastBottom);
+quirk!(StepEnd: PastBottom);
 
 /// Over which band from a line's top it meets the wraps beside which text flows (their bounds,
 /// the outline of a tight or through wrap under `PolygonWrap::Outline`, and whether a step of a
@@ -9935,12 +9805,6 @@ quirk!(MarkShrinkBefore15: JustifiedLines, EveryLine);
 /// more word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpeningHalfAfterTab {
-    /// It gives its blank half as a mark inside the line does; only an opening mark that starts
-    /// the line gives none. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Counts,
     /// It gives none, as an opening mark that starts the line gives none: the part of the line
     /// after its last tab starts as a line does.
     ///
@@ -9948,7 +9812,7 @@ pub enum OpeningHalfAfterTab {
     /// - status: measured
     LikeLineStart,
 }
-quirk!(OpeningHalfAfterTab: Counts, LikeLineStart);
+quirk!(OpeningHalfAfterTab: LikeLineStart);
 
 /// Whether an em dash drawn with the East Asian font, like the other symbols of the East Asian
 /// side that are not full-width cells, joins the digits and other such glyphs after it into one
@@ -9956,13 +9820,6 @@ quirk!(OpeningHalfAfterTab: Counts, LikeLineStart);
 /// takes the dash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmDashCompound {
-    /// It joins them: when the dash runs past the width, the line takes it only with the glyphs
-    /// after it, so a line never ends after the dash before digits. This is F-Office's earlier
-    /// layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Joins,
     /// It joins only an em dash after it: a line may end after the dash before digits, as before
     /// ideographs, when the dash fits by compression within its reach, and a double dash stays
     /// whole.
@@ -9971,7 +9828,7 @@ pub enum EmDashCompound {
     /// - status: measured
     EndsWord,
 }
-quirk!(EmDashCompound: Joins, EndsWord);
+quirk!(EmDashCompound: EndsWord);
 
 /// Whether a mark that hangs in its script and is drawn with the East Asian font but is not a
 /// full-width cell, such as a closing curly quote, joins the glyphs after it that are not
@@ -10189,12 +10046,6 @@ quirk!(DocumentEastAsianText: BodyOnly, AnyStory);
 /// margin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoneMarkHang {
-    /// As far past the width as the line's marks can shrink: the mark may hang where it starts
-    /// past the width. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    AfterShrink,
     /// Within the width at the line's natural width: the mark hangs only where it starts within
     /// the line, and goes to the next line alone where it would start past it.
     ///
@@ -10202,7 +10053,7 @@ pub enum LoneMarkHang {
     /// - status: measured
     WithinWidth,
 }
-quirk!(LoneMarkHang: AfterShrink, WithinWidth);
+quirk!(LoneMarkHang: WithinWidth);
 
 /// How far a line takes a full-width mark that would hang past the margin in its script, such as
 /// a full stop in Traditional Chinese, past its width, in a paragraph that turns hanging off by
@@ -10211,13 +10062,6 @@ quirk!(LoneMarkHang: AfterShrink, WithinWidth);
 /// the paragraph hangs it under both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnhungMarkReach {
-    /// As where the paragraph hangs the mark: a mark that is a word of its own takes the line
-    /// past its width by its whole width, while the line's marks can shrink that far. This is
-    /// F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    WholeMark,
     /// As any other full-width character: a mark that is a word of its own takes the line past
     /// its width by at most half the piece before it.
     ///
@@ -10225,7 +10069,7 @@ pub enum UnhungMarkReach {
     /// - status: measured
     HalfBefore,
 }
-quirk!(UnhungMarkReach: WholeMark, HalfBefore);
+quirk!(UnhungMarkReach: HalfBefore);
 
 /// What an opening mark that starts a line does in a left-to-right paragraph that compresses the
 /// punctuation at the start of its lines (`w:topLinePunct`), on the first line and on every
@@ -10235,12 +10079,6 @@ quirk!(UnhungMarkReach: WholeMark, HalfBefore);
 /// and styles, the mark keeps its blank left half.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TopLinePunct {
-    /// Nothing: the mark keeps its blank left half, as in any other paragraph. This is
-    /// F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Ignored,
     /// The mark gives up its blank left half: the line starts half the mark's advance before its
     /// place, into its indent, and its width grows by as much.
     ///
@@ -10248,7 +10086,7 @@ pub enum TopLinePunct {
     /// - status: measured
     HalfBefore,
 }
-quirk!(TopLinePunct: Ignored, HalfBefore);
+quirk!(TopLinePunct: HalfBefore);
 
 /// Which East Asian font of the document defaults, named by its name and made for East Asian
 /// text, lets justified lines spread their room over the gaps between ideographs and compress
@@ -10256,11 +10094,6 @@ quirk!(TopLinePunct: Ignored, HalfBefore);
 /// of Western text, whose spaces alone stretch or shrink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EastAsianDefaultUse {
-    /// Every such font. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Always,
     /// A font that the document uses: a run of a story takes it as its East Asian font, by its
     /// own properties, its styles or the defaults, whatever its text, or the font table has an
     /// entry for it with no character set or one other than the Western `00`.
@@ -10269,26 +10102,20 @@ pub enum EastAsianDefaultUse {
     /// - status: measured
     InDocument,
 }
-quirk!(EastAsianDefaultUse: Always, InDocument);
+quirk!(EastAsianDefaultUse: InDocument);
 
 /// What turns on the shrink of the blank halves of a line's punctuation marks, so that the line
 /// takes one more word, under `w:characterSpacingControl` `compressPunctuation` or
 /// `compressPunctuationAndJapaneseKana`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkShrinkSwitch {
-    /// The spacing control with the compatibility option `w:useFELayout`. This is F-Office's
-    /// earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    WithEastAsianLayout,
     /// The spacing control alone, whether `w:useFELayout` is on or off.
     ///
     /// - class: undocumented
     /// - status: measured
     SpacingControlAlone,
 }
-quirk!(MarkShrinkSwitch: WithEastAsianLayout, SpacingControlAlone);
+quirk!(MarkShrinkSwitch: SpacingControlAlone);
 
 /// Where the automatic spaces between East Asian text and Latin letters or digits
 /// (`w:autoSpaceDE`, `w:autoSpaceDN`) of a justified line shrink so that the line takes one more
@@ -10647,13 +10474,6 @@ quirk!(PageBreakEnd: NextPage, BreakPage);
 /// the whole paragraph from the foot of a page to the next one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MovedBoxTop {
-    /// The top border stays at the foot of the page that the paragraph leaves, and the
-    /// paragraph's lines start at the top of the next page without its room. This is
-    /// F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Foot,
     /// The paragraph takes its top border with it: the page that it leaves holds nothing of
     /// it, and the border stands above its first line on the next page, as when the first line
     /// has no room on the page.
@@ -10662,7 +10482,7 @@ pub enum MovedBoxTop {
     /// - status: measured
     WithParagraph,
 }
-quirk!(MovedBoxTop: Foot, WithParagraph);
+quirk!(MovedBoxTop: WithParagraph);
 
 /// What a paragraph of the body that holds a page break and nothing else that shows, a lone
 /// page break, draws of its borders, and how the paragraphs next to it join its border group.
@@ -10690,13 +10510,6 @@ quirk!(LonePageBreakBorders: Drawn, Dropped);
 /// after it, draws of its borders on that line, and where its box starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadingBreakBorders {
-    /// The box starts on the line of the page break, as on any paragraph: its top line and
-    /// side lines stand around that line, and the box goes on at the top of the next page
-    /// without a top line. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    FromBreakLine,
     /// The line of the page break draws none of the border lines, and the shading fills it as
     /// the shading of a paragraph without borders does; the paragraph before ends its group
     /// there, with its bottom line. The box starts on the next line, at the top of the next
@@ -10710,7 +10523,7 @@ pub enum LeadingBreakBorders {
     /// - status: measured
     AfterBreakLine,
 }
-quirk!(LeadingBreakBorders: FromBreakLine, AfterBreakLine);
+quirk!(LeadingBreakBorders: AfterBreakLine);
 
 /// How the side lines of a paragraph's box lie on the device and meet its top and bottom lines
 /// at the box's corners.

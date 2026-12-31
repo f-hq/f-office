@@ -19,9 +19,8 @@ use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateLanguage, DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
-    LoneMarkStart, OpeningWithoutHalf, Piece, SplitStart, UnhungMarkLead, UnhungMarkWord,
-    VinculumOf,
+    EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark, Piece, SplitStart,
+    UnhungMarkLead, UnhungMarkWord, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -37,33 +36,26 @@ use crate::quirks::ClosingDashStart;
 use crate::quirks::ContextAfterTable;
 use crate::quirks::DiagonalEnds;
 use crate::quirks::DocumentEastAsianText;
-use crate::quirks::EmDashCompound;
 use crate::quirks::FitPageHeight;
 use crate::quirks::FittedPageCount;
-use crate::quirks::GridBand;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
 use crate::quirks::InheritedStoryFit;
 use crate::quirks::LatinBalancedSpaces;
 use crate::quirks::LetterJoins;
-use crate::quirks::LoneMarkHang;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
 use crate::quirks::OverrunEndSpaces;
 use crate::quirks::PageFieldSpaces;
 use crate::quirks::PageFootLines;
-use crate::quirks::PropertyDateZone;
-use crate::quirks::RadicalBarStructures;
 use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TextEndMarks;
-use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkCompound;
-use crate::quirks::UnhungMarkReach;
 use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
 
 use super::line::height::{StepsBand, WholeDots};
@@ -76,20 +68,16 @@ use crate::quirks::CellBoxLines;
 use crate::quirks::CellClipStart;
 use crate::quirks::ChartManualPlotMoves;
 use crate::quirks::CheckBoxCross;
-use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
-use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
 use crate::quirks::GapTableWidths;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
-use crate::quirks::MarkShrinkSwitch;
 use crate::quirks::NarrowedPercentTwips;
 use crate::quirks::NestedCellFill;
-use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PlainRowClosing;
@@ -104,14 +92,13 @@ use crate::quirks::{
     AlignedTextPastEnd, AreaShare, BetweenBorders, BlockedLines, BorderSides,
     BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop, CellLineConflicts,
     ColumnBalanceBefore15, ColumnWidths, ContinuousSectionEnd, DeletedTableTop, FittedBoxHeight,
-    FootBorderRoom, FrameFittedWidth, FrameLastBox, FrameLastLine, FrameLeft, FrameTop, FrameTwips,
-    FromLine, HeaderTwips, HiddenHeaderFooterEnd, LeadingBreakBorders, LeadingBreakSpace,
-    LineWrapBand, LonePageBreakBorders, LowMultipleFoot, MovedBoxTop, MultipleBottomBorder,
-    MultipleTopBorder, PageBreakBeforeSpace, PageBreakEnd, PolygonPlace, PolygonWrap,
-    RightToLeftEdge, RightToLeftEndSpace, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing,
-    SpaceAfterFill, StepEnd, TabPastEndBefore15, TableJoints, TableJunctionSquares, TextBoxClip,
-    TextBoxColumns, TurnedAcrossDots, UnsetCellMargins, UprightAcross, UprightAlong, UprightForms,
-    VmlBoxOutline, WidowForecast, WordPerfectJustification, WrapEdgeMove,
+    FootBorderRoom, FrameFittedWidth, FrameLastBox, FrameLeft, FrameTop, FromLine, HeaderTwips,
+    HiddenHeaderFooterEnd, LeadingBreakSpace, LineWrapBand, LonePageBreakBorders, LowMultipleFoot,
+    MultipleBottomBorder, MultipleTopBorder, PageBreakBeforeSpace, PageBreakEnd, PolygonPlace,
+    PolygonWrap, RightToLeftEdge, RightToLeftEndSpace, SeparatorSpaceAfter, ShareSize,
+    SmartArtLowSpacing, SpaceAfterFill, TabPastEndBefore15, TableJoints, TableJunctionSquares,
+    TextBoxClip, TextBoxColumns, TurnedAcrossDots, UnsetCellMargins, UprightAcross, UprightAlong,
+    UprightForms, VmlBoxOutline, WidowForecast, WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
     AutomaticHyphenation, BookmarkText, BorderDashes, CantSplitPageRows, CarriedMergeMove,
@@ -120,21 +107,20 @@ use crate::quirks::{
     ChartAxisOrder, ChartDataLabels, ChartDisplayUnits, ChartLabelWrap, ChartLineClip,
     ChartShadows, ChartSliceOutline, ChartUnitLabel, CheckBoxSide, CompoundJointPieces,
     ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline, EmfFrameSpan,
-    ExactPageRowTop, ExactRowMargin, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing,
-    FloatingBreakTop, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
-    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
-    GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects,
-    IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows, LeaderSteps,
-    LeadingPageBreak, LeftStopPastEnd, LineDownEnds, LineFitUnit, ListLabelDescent,
-    LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum, ObjectLineMultiple,
-    OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps,
-    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PercentSpanLeast,
-    PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineHeads,
-    RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth, SpanWidest,
-    SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StyleRegionBorders,
-    TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
+    ExactRowMargin, FirstLineLeastWidth, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
+    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
+    FloatingTableTop, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
+    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
+    LaterPartWidows, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineDownEnds, LineFitUnit,
+    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergeBelowHeaders,
+    MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom, NestedRowMinimum,
+    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
+    PageBorderGaps, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand,
+    PercentSpanLeast, PictureShadows, Quirks, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineHeads, RowLineRoom, RowPageBreaks, SoftBreakLine, SpacedColumns, SpanLeastWidth,
+    SpanWidest, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot, SplitRowFills,
+    StyleRegionBorders, TallObjectBaseline, TouchingTables, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnnamedEastAsianBreaks, VmlPictureRoom, WmfForm, WmfShapeEdges,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -539,30 +525,6 @@ pub(in crate::layout) fn split_start(quirks: &Quirks, rules: ModeRules) -> Split
     }
 }
 
-/// Where an opening mark gives no blank half to a line with compressed punctuation, when the line
-/// decides whether its marks shrink so that it takes one more word: where it starts the line,
-/// and under `OpeningHalfAfterTab::LikeLineStart` also where it stands first after the line's
-/// last tab.
-pub(in crate::layout) fn opening_without_half(quirks: &Quirks) -> OpeningWithoutHalf {
-    // quirk: OpeningHalfAfterTab::LikeLineStart (src/quirks.rs)
-    match quirks.opening_half_after_tab {
-        OpeningHalfAfterTab::Counts => OpeningWithoutHalf::LineStart,
-        OpeningHalfAfterTab::LikeLineStart => OpeningWithoutHalf::LineOrTabStart,
-    }
-}
-
-/// Which symbols of the East Asian side join the digits and other glyphs after them that are not
-/// full-width cells into one word, when a line under compressed punctuation before mode 15 decides
-/// whether it takes the symbol: every such symbol, or under `EmDashCompound::EndsWord` every one
-/// but the em dash, after which such a line may end before digits.
-pub(in crate::layout) fn compound_symbols(quirks: &Quirks) -> CompoundSymbols {
-    // quirk: EmDashCompound::EndsWord (src/quirks.rs)
-    match quirks.em_dash_compound {
-        EmDashCompound::Joins => CompoundSymbols::All,
-        EmDashCompound::EndsWord => CompoundSymbols::ExceptEmDash,
-    }
-}
-
 /// Whether a mark that hangs in its script and is a symbol of the East Asian side that is not a
 /// full-width cell, such as a closing curly quote, ends its word in a paragraph that hangs no mark,
 /// such as one in a table cell, when a line under compressed punctuation before mode 15 decides
@@ -577,95 +539,64 @@ pub(in crate::layout) fn unhung_mark_word(quirks: &Quirks) -> UnhungMarkWord {
     }
 }
 
-/// Where the line before a full-width mark that is a word of its own may end when the mark hangs
-/// past the margin under compressed punctuation before mode 15: as far past the width as the
-/// line's marks can shrink, or under `LoneMarkHang::WithinWidth` within the width, so that the
-/// mark hangs only where it starts within the line.
-pub(in crate::layout) fn lone_mark_start(quirks: &Quirks) -> LoneMarkStart {
-    // quirk: LoneMarkHang::WithinWidth (src/quirks.rs)
-    match quirks.lone_mark_hang {
-        LoneMarkHang::AfterShrink => LoneMarkStart::AfterShrink,
-        LoneMarkHang::WithinWidth => LoneMarkStart::WithinWidth,
-    }
-}
-
 /// The lead of a full-width mark that would hang in its script, in a paragraph whose own
 /// `w:overflowPunct` is `overflow_punct`, when the line decides how far past its width it takes
-/// the mark under compressed punctuation before mode 15: none, as where the paragraph hangs it,
-/// or, under `UnhungMarkReach::HalfBefore` where the paragraph turns hanging off, half its em, as
-/// that of any full-width character. A paragraph that hangs no mark for another reason, such as
-/// one in a table cell, keeps no lead.
-pub(in crate::layout) fn unhung_mark_lead(quirks: &Quirks, overflow_punct: bool) -> UnhungMarkLead {
+/// the mark under compressed punctuation before mode 15: where the paragraph turns hanging off,
+/// half its em, as that of any full-width character (`UnhungMarkReach::HalfBefore`), and
+/// elsewhere none, as where the paragraph hangs it. A paragraph that hangs no mark for another
+/// reason, such as one in a table cell, keeps no lead.
+pub(in crate::layout) const fn unhung_mark_lead(overflow_punct: bool) -> UnhungMarkLead {
     // quirk: UnhungMarkReach::HalfBefore (src/quirks.rs)
-    match quirks.unhung_mark_reach {
-        UnhungMarkReach::HalfBefore if !overflow_punct => UnhungMarkLead::AsCharacter,
-        UnhungMarkReach::WholeMark | UnhungMarkReach::HalfBefore => UnhungMarkLead::AsHanging,
+    if overflow_punct {
+        UnhungMarkLead::AsHanging
+    } else {
+        UnhungMarkLead::AsCharacter
     }
 }
 
 /// What an opening mark that starts a line does with its blank left half, in a paragraph whose
 /// `w:topLinePunct` is `top_line_punct` and whose `w:bidi` is `right_to_left`, in a document
-/// whose defaults declare `default` in their East Asian font slot: under
-/// `TopLinePunct::HalfBefore`, a left-to-right paragraph that compresses the punctuation at the
-/// start of its lines gives it up, so that the line starts half the mark's advance before its
-/// place, when that slot names a font made for East Asian text, by a theme slot or by its name,
-/// whether the document uses it or not; every other paragraph keeps it.
+/// whose defaults declare `default` in their East Asian font slot: a left-to-right paragraph
+/// that compresses the punctuation at the start of its lines gives it up, so that the line
+/// starts half the mark's advance before its place, when that slot names a font made for East
+/// Asian text, by a theme slot or by its name, whether the document uses it or not
+/// (`TopLinePunct::HalfBefore`); every other paragraph keeps it.
 pub(in crate::layout) fn line_start_mark(
-    quirks: &Quirks,
     top_line_punct: bool,
     right_to_left: bool,
     default: EastAsianDefault,
 ) -> LineStartMark {
     // quirk: TopLinePunct::HalfBefore (src/quirks.rs)
-    match quirks.top_line_mark {
-        TopLinePunct::HalfBefore
-            if top_line_punct && !right_to_left && default != EastAsianDefault::None =>
-        {
-            LineStartMark::GivesHalf
-        }
-        TopLinePunct::Ignored | TopLinePunct::HalfBefore => LineStartMark::KeepsHalf,
+    if top_line_punct && !right_to_left && default != EastAsianDefault::None {
+        LineStartMark::GivesHalf
+    } else {
+        LineStartMark::KeepsHalf
     }
 }
 
 /// Whether justified lines spread their room over the gaps between ideographs and compress
 /// their punctuation, as lines of East Asian text, under document defaults that declare
-/// `default` in their East Asian font slot: a theme slot always does, a font made for East
-/// Asian text named by its name does under `EastAsianDefaultUse::Always`, and under
-/// `EastAsianDefaultUse::InDocument` only when the document uses it (`in_use`); defaults that
-/// name no such font never do.
-pub(in crate::layout) fn justifies_east_asian(
-    quirks: &Quirks,
+/// `default` in their East Asian font slot: a theme slot always does, and a font made for East
+/// Asian text named by its name only when the document uses it (`in_use`,
+/// `EastAsianDefaultUse::InDocument`); defaults that name no such font never do.
+pub(in crate::layout) const fn justifies_east_asian(
     default: EastAsianDefault,
     in_use: bool,
 ) -> bool {
     match default {
         EastAsianDefault::None => false,
         EastAsianDefault::ThemeSlot => true,
-        EastAsianDefault::LiteralEastAsian | EastAsianDefault::LiteralNonEastAsianCharset => {
-            // quirk: EastAsianDefaultUse::InDocument (src/quirks.rs)
-            match quirks.east_asian_default_use {
-                EastAsianDefaultUse::Always => true,
-                EastAsianDefaultUse::InDocument => in_use,
-            }
-        }
+        // quirk: EastAsianDefaultUse::InDocument (src/quirks.rs)
+        EastAsianDefault::LiteralEastAsian | EastAsianDefault::LiteralNonEastAsianCharset => in_use,
     }
 }
 
 /// Whether the blank halves of a line's punctuation marks may shrink so that the line takes one
-/// more word: under `w:characterSpacingControl` `compressPunctuation` with the compatibility
-/// option `w:useFELayout` (`with_east_asian_layout`), or under the spacing control alone
-/// (`spacing_control`), as `MarkShrinkSwitch` says.
-pub(in crate::layout) fn shrinks_marks(
-    quirks: &Quirks,
-    with_east_asian_layout: crate::styles::Punctuation,
-    spacing_control: crate::styles::Punctuation,
-) -> bool {
-    let switch = match quirks.mark_shrink_switch {
-        MarkShrinkSwitch::WithEastAsianLayout => with_east_asian_layout,
-        // quirk: MarkShrinkSwitch::SpacingControlAlone (src/quirks.rs)
-        MarkShrinkSwitch::SpacingControlAlone => spacing_control,
-    };
-    switch == crate::styles::Punctuation::Compressed
+/// more word: under `w:characterSpacingControl` `compressPunctuation` (`spacing_control`), with
+/// or without the compatibility option `w:useFELayout` (`MarkShrinkSwitch::SpacingControlAlone`).
+pub(in crate::layout) fn shrinks_marks(spacing_control: crate::styles::Punctuation) -> bool {
+    // quirk: MarkShrinkSwitch::SpacingControlAlone (src/quirks.rs)
+    spacing_control == crate::styles::Punctuation::Compressed
 }
 
 /// Whether the automatic spaces between East Asian text and Latin letters or digits of a
@@ -1435,26 +1366,6 @@ pub(in crate::layout) fn bar_drawn(
     }
 }
 
-/// What a radical around a bar structure takes of the structure's bar: its ink, or the box of
-/// the structure, the ink with the white space above an overbar and below an underbar.
-#[derive(Clone, Copy)]
-pub(in crate::layout) enum BarExtent {
-    Ink,
-    Box,
-}
-
-/// What a radical (`m:rad`) takes of the bar of a bar structure (`m:bar`) in its element when it
-/// measures the element for its root sign, at the bar's place in the layout: the bar's ink; or,
-/// by the target's `RadicalBarStructures`, the box of the structure, with the white space above
-/// an overbar and below an underbar.
-pub(in crate::layout) const fn radical_bar_structures(quirks: &Quirks) -> BarExtent {
-    match quirks.radical_bar_structures {
-        RadicalBarStructures::Ink => BarExtent::Ink,
-        // quirk: RadicalBarStructures::Boxes (src/quirks.rs)
-        RadicalBarStructures::Boxes => BarExtent::Box,
-    }
-}
-
 /// The top of the cell, `cell` high, of a drawn check box whose face has the ascent `ascent`,
 /// on a line whose baseline lies at `baseline`: the ascent above the baseline, on the device's
 /// dots; or, on a target of `CheckBoxTop::PixelDescent`, the cell's height above the face's
@@ -1519,24 +1430,19 @@ pub(in crate::layout) fn check_box_strokes(quirks: &Quirks, width: Length) -> Op
 
 /// The top of the middle of the top stroke of a check box's square, whose strokes are `stroke`
 /// wide and whose side puts that middle at `top`, on a line whose baseline lies at `baseline`:
-/// `top` on a target of `CheckBoxHeight::Side`; on a target of `CheckBoxHeight::PixelLineTop`,
 /// no higher than half a stroke below the face's line top in whole pixels, `line_top` above the
-/// baseline's dot, where the face gives one. The square's bottom stays, so a lower top makes it
-/// less high than wide.
+/// baseline's dot, where the face gives one (`CheckBoxHeight::PixelLineTop`), and else `top`.
+/// The square's bottom stays, so a lower top makes it less high than wide.
 pub(in crate::layout) fn check_box_square_top(
-    quirks: &Quirks,
     device: &Device,
     (baseline, top, stroke): (Length, Length, Length),
     line_top: Option<i64>,
 ) -> Length {
-    match quirks.check_box_height {
-        CheckBoxHeight::Side => top,
-        // quirk: CheckBoxHeight::PixelLineTop (src/quirks.rs)
-        CheckBoxHeight::PixelLineTop => line_top.map_or(top, |pixels| {
-            let limit = device.snap(baseline) - device.dots(pixels) + stroke.div_toward_zero(2);
-            top.max(limit)
-        }),
-    }
+    // quirk: CheckBoxHeight::PixelLineTop (src/quirks.rs)
+    line_top.map_or(top, |pixels| {
+        let limit = device.snap(baseline) - device.dots(pixels) + stroke.div_toward_zero(2);
+        top.max(limit)
+    })
 }
 
 /// The end of the written text of a centered or right-aligned line that holds a check box form
@@ -1694,27 +1600,24 @@ pub(in crate::layout) fn grid_multiple_parts(
 }
 
 /// How far above and below the drawn baseline of a line of a section's line grid that is not of
-/// exact spacing, in whole dots, the band of its run highlights and run shading reaches: its text
-/// band, `text_above` above it and `text_below` below it, on a target of `GridBand::TextBand` and
-/// for a line without a place of its text in its steps (`band`). On a target of
-/// `GridBand::CenteredText`, the band starts at the nearest dot of the exact top of its single
-/// text centered in its steps, or at the top of its text band where that is higher, and it ends
-/// as far below the text band's bottom as the line's box at its place, `box_height` in whole
-/// dots, is taller than its steps' whole dots.
+/// exact spacing, in whole dots, the band of its run highlights and run shading reaches: for a
+/// line without a place of its text in its steps (`band`), its text band, `text_above` above it
+/// and `text_below` below it. Else the band starts at the nearest dot of the exact top of its
+/// single text centered in its steps, or at the top of its text band where that is higher, and
+/// it ends as far below the text band's bottom as the line's box at its place, `box_height` in
+/// whole dots, is taller than its steps' whole dots (`GridBand::CenteredText`).
 pub(in crate::layout) fn grid_band_edges(
-    quirks: &Quirks,
     (text_above, text_below): (Length, Length),
     band: Option<StepsBand>,
     box_height: Length,
 ) -> (Length, Length) {
-    match (quirks.grid_band, band) {
-        // quirk: GridBand::CenteredText (src/quirks.rs)
-        (GridBand::CenteredText, Some(band)) => (
+    // quirk: GridBand::CenteredText (src/quirks.rs)
+    band.map_or((text_above, text_below), |band| {
+        (
             band.above.max(text_above),
             text_below + (box_height - band.height).max(Length::ZERO),
-        ),
-        (GridBand::TextBand | GridBand::CenteredText, _) => (text_above, text_below),
-    }
+        )
+    })
 }
 
 /// How the top of a line's steps on a line grid and their height round to the device's dots.
@@ -2846,18 +2749,6 @@ pub(in crate::layout) fn floating_wrap_room(
     }
 }
 
-/// Whether a row of an exact height that starts a page below no row of its table grows by the
-/// room of its top line there less the room of the line that it meets below the row before it on
-/// one page: not under `ExactPageRowTop::WithinHeight`, and so under
-/// `ExactPageRowTop::LineRoomAdded`.
-pub(in crate::layout) fn grows_exact_page_row(quirks: &Quirks) -> bool {
-    match quirks.exact_page_row_top {
-        ExactPageRowTop::WithinHeight => false,
-        // quirk: ExactPageRowTop::LineRoomAdded (src/quirks.rs)
-        ExactPageRowTop::LineRoomAdded => true,
-    }
-}
-
 /// Whether a floating table of the body moves off an earlier floating table of its page whose box
 /// with distances its own box overlaps, where one of the two may not overlap other floating
 /// tables: not under `FloatingTableOverlap::AtPlace`, and right, left or down past it under
@@ -2872,22 +2763,12 @@ pub(in crate::layout) fn moves_overlapping_table(quirks: &Quirks) -> bool {
 
 /// Whether a floating table that hangs on the text in the body at the offset down `down`, with
 /// the top distance `above`, wraps the lines before it, in the edge-aligned mode (`edge_mode`)
-/// or before it: where `down` lies below 0 under `FloatingTableUpward::BelowZero`, and under
-/// `FloatingTableUpward::BelowTopDistance` where it lies below `above`, and before the
-/// edge-aligned mode is not 0.
-pub(in crate::layout) fn wraps_upward(
-    quirks: &Quirks,
-    down: Length,
-    above: Length,
-    edge_mode: bool,
-) -> bool {
-    match quirks.floating_table_upward {
-        FloatingTableUpward::BelowZero => down < Length::ZERO,
-        // quirk: FloatingTableUpward::BelowTopDistance (src/quirks.rs)
-        FloatingTableUpward::BelowTopDistance => {
-            down < Length::ZERO || (down < above && (edge_mode || down != Length::ZERO))
-        }
-    }
+/// or before it: where `down` lies below 0, or below `above` where in the edge-aligned mode it
+/// is any offset and before that mode one that is not 0
+/// (`FloatingTableUpward::BelowTopDistance`).
+pub(in crate::layout) fn wraps_upward(down: Length, above: Length, edge_mode: bool) -> bool {
+    // quirk: FloatingTableUpward::BelowTopDistance (src/quirks.rs)
+    down < Length::ZERO || (down < above && (edge_mode || down != Length::ZERO))
 }
 
 /// How far a floating table placed from `anchor` at an offset down lies above that offset: one
@@ -4266,14 +4147,11 @@ pub(in crate::layout) const fn polygon_grid(quirks: &Quirks) -> Option<i64> {
 
 /// How far a line without room beside a tight or through wrap goes down from its own top in
 /// steps of `step`, when the wrap's bottom lies `room` below that top: the least whole number of
-/// steps that reaches the bottom, or that passes it where a step on the bottom still meets the
-/// wrap (`StepEnd::PastBottom`).
-pub(in crate::layout) fn step_end(quirks: &Quirks, room: Length, step: Length) -> Length {
-    match quirks.step_end {
-        StepEnd::AtBottom => room.up_to_whole(step.units()),
-        // quirk: StepEnd::PastBottom (src/quirks.rs)
-        StepEnd::PastBottom => (room + Length::from_units(1)).up_to_whole(step.units()),
-    }
+/// steps that passes the bottom, since a step on the bottom still meets the wrap
+/// (`StepEnd::PastBottom`).
+pub(in crate::layout) fn step_end(room: Length, step: Length) -> Length {
+    // quirk: StepEnd::PastBottom (src/quirks.rs)
+    (room + Length::from_units(1)).up_to_whole(step.units())
 }
 
 /// Whether a paragraph forecasts its widow break again from a line where a drawing beside it
@@ -4409,23 +4287,19 @@ pub(in crate::layout) fn box_last_line_drop(
 
 /// How far the last line of a frame with a height moves down from the place of its spacing,
 /// from `lines`, the records of the frame's lines, and `height_bottom`, the frame's top plus its
-/// height `w:h`, exact or at least, or `None` for a frame without a height: none under
-/// `FrameLastLine::Spaced` or for such a frame, and under `FrameLastLine::RoomOnDots` the
-/// [`room_below_drop`] of the lines above that bottom on the dots: none where they reach below
-/// it, and no move down where less than a dot of room lies below the line on the dots.
+/// height `w:h`, exact or at least, or `None` for a frame without a height: none for such a
+/// frame, and else the [`room_below_drop`] of the lines above that bottom on the dots
+/// (`FrameLastLine::RoomOnDots`): none where they reach below it, and no move down where less
+/// than a dot of room lies below the line on the dots.
 pub(in crate::layout) fn frame_last_line_drop(
-    quirks: &Quirks,
     device: &Device,
     lines: &[super::PlacedLine],
     height_bottom: Option<Length>,
 ) -> Length {
-    match (quirks.frame_last_line, height_bottom) {
-        // quirk: FrameLastLine::RoomOnDots (src/quirks.rs)
-        (FrameLastLine::RoomOnDots, Some(bottom)) => {
-            room_below_drop(device, lines, bottom, Room::OnDots)
-        }
-        _ => Length::ZERO,
-    }
+    // quirk: FrameLastLine::RoomOnDots (src/quirks.rs)
+    height_bottom.map_or(Length::ZERO, |bottom| {
+        room_below_drop(device, lines, bottom, Room::OnDots)
+    })
 }
 
 /// How far the last of `lines`, the records of the lines of a box of text that ends at
@@ -4677,17 +4551,6 @@ pub(in crate::layout) fn frame_rise(quirks: &Quirks, anchor: Anchor) -> Length {
             Length::from_units(Length::UNITS_PER_TWIP)
         }
         _ => Length::ZERO,
-    }
-}
-
-/// Whether the cursor starts its twips rest at the top of a frame, as at the body's top at the
-/// top margin: under `FrameTwips::FromTop`, where the top lies at whole twips from the page's
-/// top ([`super::line::height::twips_rest`]); never under `FrameTwips::Unstarted`.
-pub(in crate::layout) fn frame_starts_twips(quirks: &Quirks) -> bool {
-    match quirks.frame_twips {
-        // quirk: FrameTwips::FromTop (src/quirks.rs)
-        FrameTwips::FromTop => true,
-        FrameTwips::Unstarted => false,
     }
 }
 
@@ -4959,25 +4822,16 @@ pub(in crate::layout) fn leading_break_space(quirks: &Quirks, own: Length) -> Le
 
 /// The text of a `DOCPROPERTY` field that shows the custom date property `date`, a time in UTC,
 /// with the field's date and time picture `picture`, on a machine whose time zone lies
-/// `zone_minutes` east of UTC: the time itself where the target writes it in UTC
-/// (`PropertyDateZone::Utc`), whose field without a picture keeps its stored result (`None`), and
-/// its local date at midnight where the target writes that (`PropertyDateZone::LocalDate`), as
+/// `zone_minutes` east of UTC: its local date at midnight (`PropertyDateZone::LocalDate`), as
 /// `d/M/yyyy` without a picture. A picture's names are those of `language`.
 pub(in crate::layout) fn property_date(
-    quirks: &Quirks,
     zone_minutes: i32,
     date: DateTime,
     (picture, language): (Option<&str>, &DateLanguage),
-) -> Option<String> {
-    match quirks.property_date_zone {
-        // quirk: PropertyDateZone::Utc (src/quirks.rs)
-        PropertyDateZone::Utc => picture.map(|picture| date.write_in(picture, language)),
-        // quirk: PropertyDateZone::LocalDate (src/quirks.rs)
-        PropertyDateZone::LocalDate => Some(
-            date.local_date(zone_minutes)
-                .write_in(picture.unwrap_or(PROPERTY_DATE_PICTURE), language),
-        ),
-    }
+) -> String {
+    // quirk: PropertyDateZone::LocalDate (src/quirks.rs)
+    date.local_date(zone_minutes)
+        .write_in(picture.unwrap_or(PROPERTY_DATE_PICTURE), language)
 }
 
 /// How the columns of a section share its lines where they are balanced, in a document of the
@@ -5134,14 +4988,6 @@ pub(in crate::layout) fn ends_before_page_break(quirks: &Quirks) -> bool {
     quirks.page_break_end == PageBreakEnd::BreakPage
 }
 
-/// Whether a paragraph that widow control or keep lines together moves whole to the next page
-/// takes its top border with it (`MovedBoxTop::WithParagraph`); else the border stays at the
-/// foot of the page that the paragraph leaves.
-pub(in crate::layout) fn top_moves_with_paragraph(quirks: &Quirks) -> bool {
-    // quirk: MovedBoxTop::WithParagraph (src/quirks.rs)
-    quirks.moved_box_top == MovedBoxTop::WithParagraph
-}
-
 /// Whether a paragraph of the body that holds a page break and nothing else draws none of its
 /// border lines, ends the border group of the paragraph before it and lets the paragraph after
 /// it go on with its group (`LonePageBreakBorders::Dropped`); else it draws its borders as any
@@ -5166,15 +5012,6 @@ pub(in crate::layout) fn next_fill_reach(
     // quirk: SpaceAfterFill::ToNextFill (src/quirks.rs)
     (quirks.space_after_fill == SpaceAfterFill::ToNextFill && space_end >= above.y + above.height)
         .then_some(space_end)
-}
-
-/// Whether a paragraph of the body whose first line holds a page break alone, and that goes on
-/// after it, starts its box on the next line and draws none of its border lines on the line of
-/// the break (`LeadingBreakBorders::AfterBreakLine`); else its box starts on the line of the
-/// break, as on any paragraph.
-pub(in crate::layout) fn box_after_leading_break(quirks: &Quirks) -> bool {
-    // quirk: LeadingBreakBorders::AfterBreakLine (src/quirks.rs)
-    quirks.leading_break_borders == LeadingBreakBorders::AfterBreakLine
 }
 
 /// Whether the target stacks the lines and gaps of a side of a paragraph's box out from its

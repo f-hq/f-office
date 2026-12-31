@@ -109,9 +109,8 @@ impl Layout<'_> {
         // The last line of a frame with a height, exact or at least, sits by the room between
         // it and the frame's top plus that height.
         let device = self.device;
-        let drop = |lines: &[PlacedLine]| {
-            decisions::frame_last_line_drop(&quirks, &device, lines, height_bottom)
-        };
+        let drop =
+            |lines: &[PlacedLine]| decisions::frame_last_line_drop(&device, lines, height_bottom);
         let (items, end, lines) =
             self.placed_story_dropping_last(&section, &story, top, inner, drop);
         self.items.extend(items);

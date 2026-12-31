@@ -899,20 +899,15 @@ impl Profile {
         self.screen
     }
 
-    /// The time zone of the machine, in minutes east of UTC, which only the layout reads. A
-    /// target that writes date properties in UTC needs none and takes 0 without one.
+    /// The time zone of the machine, in minutes east of UTC, which only the layout reads, to
+    /// write a date property as its local date (`PropertyDateZone::LocalDate`).
     ///
     /// # Errors
     ///
-    /// Returns an error when the target writes a date property as its local date and no layer
-    /// gives the zone.
+    /// Returns an error when no layer gives the zone.
     pub(crate) fn zone_minutes(&self) -> Result<i32, Error> {
-        match self.quirks.property_date_zone {
-            crate::quirks::PropertyDateZone::Utc => Ok(self.zone_minutes.unwrap_or(0)),
-            crate::quirks::PropertyDateZone::LocalDate => {
-                self.zone_minutes.ok_or(Error::Missing("zone_minutes"))
-            }
-        }
+        // quirk: PropertyDateZone::LocalDate (src/quirks.rs)
+        self.zone_minutes.ok_or(Error::Missing("zone_minutes"))
     }
 
     /// The decimal mark of the numbers of the machine, in the words of balloons.

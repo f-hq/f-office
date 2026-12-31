@@ -1,11 +1,8 @@
 use f_office_opc::{Limits, Package};
 
-use super::{AuthorOrder, ChangeLine, ChangeMark, InlineChange};
-use crate::params::{
-    BALLOON_FILL, BALLOON_LINE, MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS,
-};
+use super::{AuthorOrder, AuthorPalette, ChangeLine, ChangeMark, InlineChange};
+use crate::params::{MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS};
 use crate::parts::PartTrees;
-use crate::quirks::{AuthorColors, MoveMarks};
 use crate::reader::settings::ReaderSettings;
 use crate::revisions::MarkupMode;
 use crate::testing::{self, DOCUMENT, WordParts};
@@ -98,26 +95,27 @@ fn keeps_the_trees_of_the_parts_that_a_reader_reads_and_not_the_people_part() {
 
 #[test]
 fn takes_the_colors_and_fills_of_the_list_in_order_and_again_after_the_last() {
-    let settings = ReaderSettings::base()
-        .with_markup_mode(MarkupMode::AllMarkup)
-        .with_author_marks(AuthorColors::InOrderMet, MoveMarks::DoubleLinesInGreen);
+    let settings = ReaderSettings::base().with_markup_mode(MarkupMode::AllMarkup);
     let palette = settings.author_palette(order);
     let kilo = palette.markup("Kilo");
     assert_eq!(kilo.text, ORDERED_AUTHOR_COLORS[1]);
     assert_eq!(kilo.line, ORDERED_AUTHOR_COLORS[1]);
     assert_eq!(kilo.fill, ORDERED_AUTHOR_FILLS[1]);
     assert_eq!(palette.comment_markup("5"), palette.markup("Delta"));
-    assert_eq!(
-        settings.author_markup("", 20),
-        settings.author_markup("", 0)
-    );
+    // The author numbered 20 takes the first color again.
+    let names: Vec<String> = (0..=20).map(|number| format!("Author {number}")).collect();
+    let numbered = AuthorOrder {
+        numbers: names.iter().cloned().zip(0..).collect(),
+        names,
+        ..AuthorOrder::default()
+    };
+    let palette = AuthorPalette::new(numbered);
+    assert_eq!(palette.markup("Author 20"), palette.markup("Author 0"));
 }
 
 #[test]
 fn marks_moves_in_green_with_two_lines_and_other_changes_in_the_author_color() {
-    let settings = ReaderSettings::base()
-        .with_markup_mode(MarkupMode::AllMarkup)
-        .with_author_marks(AuthorColors::InOrderMet, MoveMarks::DoubleLinesInGreen);
+    let settings = ReaderSettings::base().with_markup_mode(MarkupMode::AllMarkup);
     let palette = settings.author_palette(order);
     assert_eq!(
         palette.change_mark(InlineChange::MovedAway, "Kilo"),
@@ -143,41 +141,8 @@ fn marks_moves_in_green_with_two_lines_and_other_changes_in_the_author_color() {
 }
 
 #[test]
-fn reads_no_order_without_the_markup_or_by_name() {
+fn reads_no_order_without_the_markup() {
     let unread = || -> AuthorOrder { panic!("the order is read") };
-    let colors = [AuthorColors::ByName, AuthorColors::InOrderMet];
-    for (colors, mode) in [
-        (colors[0], MarkupMode::AllMarkup),
-        (colors[1], MarkupMode::NoMarkup),
-    ] {
-        let settings = ReaderSettings::base()
-            .with_markup_mode(mode)
-            .with_author_marks(colors, MoveMarks::AsChanges);
-        let _ = settings.author_palette(unread);
-    }
-}
-
-#[test]
-fn marks_moves_as_changes_and_balloons_in_blue_by_name() {
-    let settings = ReaderSettings::base()
-        .with_markup_mode(MarkupMode::AllMarkup)
-        .with_author_marks(AuthorColors::ByName, MoveMarks::AsChanges);
-    let palette = settings.author_palette(AuthorOrder::default);
-    let markup = palette.markup("Kilo");
-    assert_eq!((markup.line, markup.fill), (BALLOON_LINE, BALLOON_FILL));
-    assert_eq!(palette.markup("Kilo"), settings.author_markup("Kilo", 7));
-    assert_eq!(
-        palette.change_mark(InlineChange::MovedAway, "Kilo"),
-        ChangeMark {
-            color: markup.text,
-            line: ChangeLine::Through
-        }
-    );
-    assert_eq!(
-        palette.change_mark(InlineChange::MovedHere, "Kilo"),
-        ChangeMark {
-            color: markup.text,
-            line: ChangeLine::Under
-        }
-    );
+    let settings = ReaderSettings::base().with_markup_mode(MarkupMode::NoMarkup);
+    let _ = settings.author_palette(unread);
 }

@@ -233,12 +233,8 @@ impl Layout<'_> {
             let (leaded, _) = self.shaper.leaded_pixel_heights(index, pels)?;
             Some(leaded + face.east_asian_pixel_room(height + depth))
         });
-        let drawn_top = decisions::check_box_square_top(
-            &self.context.quirks,
-            &self.device,
-            (baseline, top, stroke),
-            line_top,
-        );
+        let drawn_top =
+            decisions::check_box_square_top(&self.device, (baseline, top, stroke), line_top);
         let square = Rect {
             x: left,
             y: drawn_top,

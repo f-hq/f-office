@@ -1,8 +1,7 @@
 //! Where the last line of a frame with a height sits (quirk `FrameLastLine`).
 
-use crate::layout::testing::{find, on_base_with, p, pass_with};
+use crate::layout::testing::{find, on_base, p, pass_with};
 use crate::numbering::Numbering;
-use crate::quirks::FrameLastLine;
 
 /// The lines of a frame of the tests.
 #[derive(Clone, Copy, Debug)]
@@ -33,13 +32,13 @@ enum FrameHeight {
 }
 
 /// Where a frame placed from the page with `lines`, of `height`, puts the baseline of its last
-/// line, the letter `a`, under `rule`, in dots.
-fn last_line(height: FrameHeight, lines: FrameLines, rule: FrameLastLine) -> i64 {
-    last_line_at(2003, height, lines, rule)
+/// line, the letter `a`, in dots.
+fn last_line(height: FrameHeight, lines: FrameLines) -> i64 {
+    last_line_at(2003, height, lines)
 }
 
 /// As [`last_line`], for a frame `y` twips down the page.
-fn last_line_at(y: i64, height: FrameHeight, lines: FrameLines, rule: FrameLastLine) -> i64 {
+fn last_line_at(y: i64, height: FrameHeight, lines: FrameLines) -> i64 {
     let h = match height {
         FrameHeight::Exact(twips) => format!(r#" w:h="{twips}" w:hRule="exact""#),
         FrameHeight::AtLeast(twips) => format!(r#" w:h="{twips}" w:hRule="atLeast""#),
@@ -61,19 +60,16 @@ fn last_line_at(y: i64, height: FrameHeight, lines: FrameLines, rule: FrameLastL
         FrameLines::MultipleAbove => paragraph(276, 0, 'b') + &paragraph(240, 0, 'a'),
     };
     let body = format!("{blocks}{}", p("z"));
-    let target = on_base_with(|p| p.with_variant(rule));
-    let list = pass_with(&body, ("", None), None, Numbering::default(), target).list;
+    let list = pass_with(&body, ("", None), None, Numbering::default(), on_base()).list;
     find(&list, 'a').2
 }
 
-/// How many dots the last line moves under `FrameLastLine::RoomOnDots` against
-/// `FrameLastLine::Spaced`, for each of the heights that `height` gives for 0 to 23 twips.
+/// How many dots the last line of a frame of each of the heights that `height` gives for 0 to
+/// 23 twips lies below the place of its spacing, where the same lines sit in a frame as tall
+/// as its content.
 fn moves(height: fn(i64) -> FrameHeight, lines: FrameLines) -> Vec<i64> {
     (0..24)
-        .map(|twips| {
-            last_line(height(twips), lines, FrameLastLine::RoomOnDots)
-                - last_line(height(twips), lines, FrameLastLine::Spaced)
-        })
+        .map(|twips| last_line(height(twips), lines) - last_line(FrameHeight::Content, lines))
         .collect()
 }
 
@@ -146,10 +142,8 @@ fn keeps_the_last_line_of_other_frames_and_of_other_spacing_at_its_place() {
             "{lines:?}"
         );
     }
-    // A frame as tall as its content, and a frame whose line is taller than its height, keep
-    // their last line.
-    let below: [fn(i64) -> FrameHeight; 3] = [
-        |_| FrameHeight::Content,
+    // A frame whose line is taller than its height keeps its last line.
+    let below: [fn(i64) -> FrameHeight; 2] = [
         |twips| FrameHeight::AtLeast(100 + twips),
         |twips| FrameHeight::Exact(100 + twips),
     ];
@@ -170,9 +164,8 @@ fn moves_a_last_line_down_only_with_a_dot_of_room_below_it_on_the_dots() {
     let moves_at = |y: i64, lines: FrameLines, line_twips: i64| -> Vec<i64> {
         (0..24)
             .map(|twips| {
-                let height = FrameHeight::Exact(line_twips + 1 + twips);
-                let line = |rule| last_line_at(y, height, lines, rule);
-                line(FrameLastLine::RoomOnDots) - line(FrameLastLine::Spaced)
+                let line = |height| last_line_at(y, height, lines);
+                line(FrameHeight::Exact(line_twips + 1 + twips)) - line(FrameHeight::Content)
             })
             .collect()
     };

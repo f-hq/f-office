@@ -502,7 +502,7 @@ impl EditableLayoutEngine {
     pub fn author_colors(&self) -> Vec<(String, [u8; 3])> {
         let order = self.projection.source.author_order();
         let names = order.names().to_vec();
-        let palette = self.parsed.authors.with_order(order);
+        let palette = crate::authors::AuthorPalette::new(order);
         names
             .into_iter()
             .map(|name| {
