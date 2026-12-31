@@ -7610,6 +7610,9 @@ fn wrap_through_step_uses_first_item_and_low_multiple_height() {
         15,
     );
     assert!(leading_space < no_space - pt(6));
+    // Synthetic 12 pt font has ascent 9.6, descent 2.4 (step 12.0 -> 9 * 12 = 108 pt). Raising the
+    // first run by 5 pt clamps its negative descent to 0 (step 14.6 -> 7 * 14.6 = 102.2 pt),
+    // landing ~5.8 pt higher than putting the unraised run first on the same baseline.
     let raised_first = through_wrap_step_baseline(
         r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
         concat!(
@@ -7619,7 +7622,16 @@ fn wrap_through_step_uses_first_item_and_low_multiple_height() {
         LETTER_ONE_INCH_SECT,
         15,
     );
-    assert!(raised_first > single + pt(2));
+    let raised_second = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        concat!(
+            r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:position w:val="10"/><w:sz w:val="24"/></w:rPr><w:t>R</w:t></w:r>"#,
+        ),
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    assert!(raised_first < raised_second - pt(4));
 }
 
 #[test]
