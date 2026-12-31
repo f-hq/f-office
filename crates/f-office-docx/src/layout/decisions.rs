@@ -20,7 +20,7 @@ use crate::dates::{DateLanguage, DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark, Piece, SplitStart,
-    UnhungMarkLead, UnhungMarkWord, VinculumOf,
+    UnhungMarkLead, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -33,29 +33,23 @@ use crate::quirks::BarStructureDots;
 use crate::quirks::CellTableAnchors;
 use crate::quirks::CellUpwardWraps;
 use crate::quirks::ClosingDashStart;
-use crate::quirks::ContextAfterTable;
 use crate::quirks::DiagonalEnds;
 use crate::quirks::DocumentEastAsianText;
 use crate::quirks::FitPageHeight;
-use crate::quirks::FittedPageCount;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
 use crate::quirks::InheritedStoryFit;
-use crate::quirks::LatinBalancedSpaces;
 use crate::quirks::LetterJoins;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
-use crate::quirks::OverrunEndSpaces;
 use crate::quirks::PageFieldSpaces;
 use crate::quirks::PageFootLines;
 use crate::quirks::RunLineSpan;
 use crate::quirks::SmallGapBorders;
-use crate::quirks::SpacesWithoutRoom;
 use crate::quirks::StartMarkShare;
 use crate::quirks::StoryMarginArea;
 use crate::quirks::TextEndMarks;
-use crate::quirks::UnhungMarkCompound;
 use crate::text_map::{BreakText, BreakTexts, LinkPlaces, TextRules};
 
 use super::line::height::{StepsBand, WholeDots};
@@ -525,20 +519,6 @@ pub(in crate::layout) fn split_start(quirks: &Quirks, rules: ModeRules) -> Split
     }
 }
 
-/// Whether a mark that hangs in its script and is a symbol of the East Asian side that is not a
-/// full-width cell, such as a closing curly quote, ends its word in a paragraph that hangs no mark,
-/// such as one in a table cell, when a line under compressed punctuation before mode 15 decides
-/// whether it takes the mark: under `UnhungMarkCompound::EndsWord` it does, as where the
-/// paragraph hangs it, so that a line may end after it before an opening curly quote; otherwise it
-/// joins the glyphs after it that are not full-width cells, as the other such symbols do.
-pub(in crate::layout) fn unhung_mark_word(quirks: &Quirks) -> UnhungMarkWord {
-    // quirk: UnhungMarkCompound::EndsWord (src/quirks.rs)
-    match quirks.unhung_mark_compound {
-        UnhungMarkCompound::Joins => UnhungMarkWord::Joins,
-        UnhungMarkCompound::EndsWord => UnhungMarkWord::Ends,
-    }
-}
-
 /// The lead of a full-width mark that would hang in its script, in a paragraph whose own
 /// `w:overflowPunct` is `overflow_punct`, when the line decides how far past its width it takes
 /// the mark under compressed punctuation before mode 15: where the paragraph turns hanging off,
@@ -704,7 +684,7 @@ pub(in crate::layout) fn line_breaking(
         // A paragraph's frame gives where its end spaces go (`Measurer::frame_with`).
         end_spaces_after_overrun: crate::lines::EndSpacesAfterOverrun::Stay,
         // A paragraph's frame gives where the spaces of a line of only spaces go too.
-        lone_spaces: crate::lines::LoneSpaces::Fit,
+        lone_spaces: crate::lines::LoneSpaces::Stay,
         // quirk: TabPastEndBefore15::RunsOn (src/quirks.rs)
         past_end_tabs: match quirks.tab_past_end_before_15 {
             TabPastEndBefore15::RunsOn if !past_end_mode => crate::lines::PastEndTabs::RunOn,
@@ -786,35 +766,27 @@ fn overflow_spaces(past_end_mode: bool) -> crate::lines::OverflowSpaces {
 
 /// Where the spaces that end a paragraph go when they run past the line's width: in a
 /// paragraph under East Asian `w:wordWrap` off (`word_wrap_off`), from the first that the line
-/// cannot take, to a line of their own where the target's quirk says so
-/// (`OverrunEndSpaces::NewLine`), and all on the line after the text otherwise.
+/// cannot take, to a line of their own, and all on the line after the text otherwise.
 pub(in crate::layout) const fn end_spaces_after_overrun(
-    quirks: &Quirks,
     word_wrap_off: bool,
 ) -> crate::lines::EndSpacesAfterOverrun {
-    match quirks.overrun_end_spaces {
-        // quirk: OverrunEndSpaces::NewLine (src/quirks.rs)
-        OverrunEndSpaces::NewLine if word_wrap_off => crate::lines::EndSpacesAfterOverrun::NewLine,
-        OverrunEndSpaces::NewLine | OverrunEndSpaces::Stay => {
-            crate::lines::EndSpacesAfterOverrun::Stay
-        }
+    // quirk: OverrunEndSpaces::NewLine (src/quirks.rs)
+    if word_wrap_off {
+        crate::lines::EndSpacesAfterOverrun::NewLine
+    } else {
+        crate::lines::EndSpacesAfterOverrun::Stay
     }
 }
 
 /// Where the spaces of a line that holds only spaces go when the line has no room for them, as
-/// on a line that starts past its right edge, where the target's quirk says so
-/// (`SpacesWithoutRoom::Stay`): each as a word of its own in a paragraph under East Asian
-/// `w:wordWrap` off (`word_wrap_off`), and all on the line otherwise. Without the quirk, they are
-/// a word that the line tests against its width.
-pub(in crate::layout) const fn lone_spaces(
-    quirks: &Quirks,
-    word_wrap_off: bool,
-) -> crate::lines::LoneSpaces {
-    match quirks.spaces_without_room {
-        // quirk: SpacesWithoutRoom::Stay (src/quirks.rs)
-        SpacesWithoutRoom::Stay if word_wrap_off => crate::lines::LoneSpaces::Apart,
-        SpacesWithoutRoom::Stay => crate::lines::LoneSpaces::Stay,
-        SpacesWithoutRoom::Fit => crate::lines::LoneSpaces::Fit,
+/// on a line that starts past its right edge: each as a word of its own in a paragraph under East
+/// Asian `w:wordWrap` off (`word_wrap_off`), and all on the line otherwise.
+pub(in crate::layout) const fn lone_spaces(word_wrap_off: bool) -> crate::lines::LoneSpaces {
+    // quirk: SpacesWithoutRoom::Stay (src/quirks.rs)
+    if word_wrap_off {
+        crate::lines::LoneSpaces::Apart
+    } else {
+        crate::lines::LoneSpaces::Stay
     }
 }
 
@@ -829,22 +801,6 @@ pub(in crate::layout) const fn page_field_space(
         // quirk: PageFieldSpaces::Shrink (src/quirks.rs)
         PageFieldSpaces::Shrink if shrinks_every_line => SpaceKind::FixedShrink,
         PageFieldSpaces::Shrink | PageFieldSpaces::Fixed => SpaceKind::Fixed,
-    }
-}
-
-/// The number that a `NUMPAGES` field shows in an unbroken text box of a header or footer while
-/// the box fits its width on its fit page: `laid_out`, the number of pages laid out up to and
-/// with that page, where the target fits with it (`FittedPageCount::LaidOut`), and `finished`,
-/// the page count of the finished document, elsewhere.
-pub(in crate::layout) const fn fitted_page_count(
-    quirks: &Quirks,
-    laid_out: i64,
-    finished: i64,
-) -> i64 {
-    match quirks.fitted_page_count {
-        // quirk: FittedPageCount::LaidOut (src/quirks.rs)
-        FittedPageCount::LaidOut => laid_out,
-        FittedPageCount::Finished => finished,
     }
 }
 
@@ -876,18 +832,18 @@ pub(in crate::layout) fn fitted_height_story(
 /// The kind of a space that `w:balanceSingleByteDoubleByteWidth` balances as a
 /// [`SpaceKind::Balanced`] space: a [`SpaceKind::BalancedLatin`] space, which a line that runs
 /// past its width shrinks, where it is a single plain space with no East Asian character on
-/// either side (`lone_latin`), the lines shrink their spaces down to a quarter of their face size
-/// (`shrinks_every_line`) and the target shrinks such spaces (`LatinBalancedSpaces::Shrink`), and
-/// a balanced space elsewhere, such as a space of a run of two or more.
+/// either side (`lone_latin`) and the lines shrink their spaces down to a quarter of their face
+/// size (`shrinks_every_line`), and a balanced space elsewhere, such as a space of a run of two or
+/// more.
 pub(in crate::layout) const fn latin_balanced_space(
-    quirks: &Quirks,
     lone_latin: bool,
     shrinks_every_line: bool,
 ) -> SpaceKind {
-    match quirks.latin_balanced_spaces {
-        // quirk: LatinBalancedSpaces::Shrink (src/quirks.rs)
-        LatinBalancedSpaces::Shrink if lone_latin && shrinks_every_line => SpaceKind::BalancedLatin,
-        LatinBalancedSpaces::Shrink | LatinBalancedSpaces::Fixed => SpaceKind::Balanced,
+    // quirk: LatinBalancedSpaces::Shrink (src/quirks.rs)
+    if lone_latin && shrinks_every_line {
+        SpaceKind::BalancedLatin
+    } else {
+        SpaceKind::Balanced
     }
 }
 
@@ -2955,19 +2911,6 @@ pub(in crate::layout) const fn cell_table_from_top(quirks: &Quirks) -> bool {
         CellTableAnchors::TextOnly => false,
         // quirk: CellTableAnchors::CellTop (src/quirks.rs)
         CellTableAnchors::CellTop => true,
-    }
-}
-
-/// Whether contextual spacing compares the paragraph right after a table that does not float, in
-/// the body or in a table cell, with the row-end mark of the table's last row, which has the
-/// default paragraph style (`ContextAfterTable::RowMark`), so that such a paragraph of the default
-/// style loses its space before; where not, the paragraph after a table of the body keeps its space
-/// before, and one after a table nested in a cell compares with the paragraph before the cell.
-pub(in crate::layout) const fn row_mark_after_table(quirks: &Quirks) -> bool {
-    match quirks.context_after_table {
-        ContextAfterTable::Ignored => false,
-        // quirk: ContextAfterTable::RowMark (src/quirks.rs)
-        ContextAfterTable::RowMark => true,
     }
 }
 

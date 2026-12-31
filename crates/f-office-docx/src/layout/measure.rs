@@ -3184,11 +3184,8 @@ impl<'a> Layout<'a> {
                     self.settings.mode_rules,
                     props.alignment.is_some_and(Alignment::justified),
                 ),
-                end_spaces_after_overrun: decisions::end_spaces_after_overrun(
-                    &self.context.quirks,
-                    word_wrap_off,
-                ),
-                lone_spaces: decisions::lone_spaces(&self.context.quirks, word_wrap_off),
+                end_spaces_after_overrun: decisions::end_spaces_after_overrun(word_wrap_off),
+                lone_spaces: decisions::lone_spaces(word_wrap_off),
                 ..self.line_breaking(resolved.start)
             },
             limits_past_end: self.settings.mode_rules.limits_text_past_the_line_end(),
@@ -3213,7 +3210,6 @@ impl<'a> Layout<'a> {
             overflow_punct,
             right_wrap_overflow_punct,
             unhung_mark: decisions::unhung_mark_lead(props.flags().overflow_punct),
-            unhung_word: decisions::unhung_mark_word(&self.context.quirks),
             line_start_mark: self.line_start_mark(props),
             word_overflow: self.frame_word_overflow(),
         }
@@ -4719,7 +4715,6 @@ impl<'a> Layout<'a> {
     fn balanced_kind(&self, space: SpaceKind, span: BalancedSpan) -> SpaceKind {
         if space == SpaceKind::Balanced {
             decisions::latin_balanced_space(
-                &self.context.quirks,
                 span == BalancedSpan::LoneLatin,
                 self.compresses_spaces_every_line(),
             )

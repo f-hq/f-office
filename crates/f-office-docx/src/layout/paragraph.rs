@@ -5223,9 +5223,9 @@ impl<'a> Layout<'a> {
         // paragraph, the paragraph before the table for row 0 cell 0, or the previous row's
         // end-of-row mark as the default paragraph style). Right after a table that does not
         // float, in the body or in a cell, it compares against the row-end mark of the
-        // table's last row where the target says so.
-        let row_mark = follows == super::Follows::Table
-            && super::decisions::row_mark_after_table(&self.context.quirks);
+        // table's last row.
+        // quirk: ContextAfterTable::RowMark (src/quirks.rs)
+        let row_mark = follows == super::Follows::Table;
         let neighbor = if row_mark {
             Some(self.styles.default_paragraph_style())
         } else if cell_top {

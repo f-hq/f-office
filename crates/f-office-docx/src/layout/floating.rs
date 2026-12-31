@@ -1128,18 +1128,16 @@ impl Layout<'_> {
     }
 
     /// The story of the text box `drawing` as its fit page shows it, in a header or footer: a
-    /// `PAGE` field shows that page's number, and a `NUMPAGES` field the count that the target
-    /// fits with. Elsewhere it is the story of [`Self::text_box_story`].
+    /// `PAGE` field shows that page's number, and a `NUMPAGES` field the number of pages laid out
+    /// up to and with that page, so that a box that the first page fits takes the width of a count
+    /// of 1. Elsewhere it is the story of [`Self::text_box_story`].
     fn fit_story(&self, drawing: &Floating) -> super::Story {
         let mut story = self.text_box_story(drawing, None, None, false);
         if let Some(fit) = story.numbers.fit_page {
             story.numbers.page = fit.number;
             story.numbers.page_format = Some(fit.format);
-            story.numbers.pages = decisions::fitted_page_count(
-                &self.context.quirks,
-                fit.laid_out,
-                story.numbers.pages,
-            );
+            // quirk: FittedPageCount::LaidOut (src/quirks.rs)
+            story.numbers.pages = fit.laid_out;
         }
         story
     }

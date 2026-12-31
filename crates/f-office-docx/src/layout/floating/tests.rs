@@ -21,8 +21,8 @@ use crate::profile::Profile;
 use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    FitPageHeight, FittedBoxHeight, FittedPageCount, InheritedStoryFit, LineWrapBand, PolygonPlace,
-    PolygonWrap, ShareSize, TextBoxClip, TurnedFitCorner, VmlAlignedBox, VmlBoxOutline,
+    FitPageHeight, FittedBoxHeight, InheritedStoryFit, LineWrapBand, PolygonPlace, PolygonWrap,
+    ShareSize, TextBoxClip, TurnedFitCorner, VmlAlignedBox, VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -3893,24 +3893,22 @@ fn a_fitted_footer_box_keeps_the_height_of_its_fit_page_only_under_fit_page() {
 }
 
 #[test]
-fn a_fitted_footer_box_counts_only_the_pages_laid_out_up_to_its_fit_page_under_laid_out() {
+fn a_fitted_footer_box_counts_only_the_pages_laid_out_up_to_its_fit_page() {
     let body = format!(
         r#"{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#,
         page_lines(12)
     );
     let footer = fitted_field_footer("NUMPAGES");
-    let with = |count| {
-        let quirks = Profile::base().with_variant(count).quirks();
-        footer_box_wraps(&lay_out_with_section_footers(
-            &body,
-            (Some(15), quirks),
-            &footer,
-            |_| false,
-        ))
-    };
-    // Fitted on page 1 with a count of 1, the box is a digit narrower than the count of 12.
-    assert_eq!(with(FittedPageCount::LaidOut), vec![true; 12]);
-    assert_eq!(with(FittedPageCount::Finished), vec![false; 12]);
+    let quirks = Profile::base().quirks();
+    let wraps = footer_box_wraps(&lay_out_with_section_footers(
+        &body,
+        (Some(15), quirks),
+        &footer,
+        |_| false,
+    ));
+    // Fitted on page 1 with a count of 1, the box is a digit narrower than the count of 12, so
+    // that every page wraps the count.
+    assert_eq!(wraps, vec![true; 12]);
 }
 
 #[test]

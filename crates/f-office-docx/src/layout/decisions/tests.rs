@@ -6,15 +6,15 @@ use super::{
     aligned_object_end, aligned_picture_shift, area_share, box_top_inset, chart_unit_label,
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
     east_asian_text_of_every_story, end_space_fit, end_spaces_after_overrun, fitted_box_height,
-    fitted_height_story, fitted_page_count, floating_wrap_room, grid_single_parts,
-    inherited_story_keeps_fit, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, latin_balanced_space, line_start_mark, lone_spaces, lowered_picture_ascent,
+    fitted_height_story, floating_wrap_room, grid_single_parts, inherited_story_keeps_fit,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
+    latin_balanced_space, line_start_mark, lone_spaces, lowered_picture_ascent,
     moves_overlapping_table, own_size_share, page_field_space, play_emf, play_wmf, property_date,
-    row_mark_after_table, run_marks_follow_steps, screen_form_share, share_size,
-    shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line, single_underline,
-    slice_stroke, start_mark_share, top_band_rows, translucent_paint, turned_fit_corner,
-    unhung_mark_lead, unhung_mark_word, unnamed_east_asian_breaks, upright_across, upright_along,
-    upright_form, vinculum_rounding, vml_metafile_shift, vml_object_step, wraps_upward,
+    run_marks_follow_steps, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, start_mark_share, top_band_rows,
+    translucent_paint, turned_fit_corner, unhung_mark_lead, unnamed_east_asian_breaks,
+    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
+    vml_object_step, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -23,23 +23,20 @@ use crate::chart::{
 use crate::dates::{DateLanguage, DateTime};
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
-    EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneSpaces, UnhungMarkLead, UnhungMarkWord,
-    VinculumOf,
+    EndSpaceFit, EndSpacesAfterOverrun, LineStartMark, LoneSpaces, UnhungMarkLead, VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AlignedDrawingPicture, AlignedObjectEnd, AreaShare, AutoSpaceShrink,
     BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxStrokes, CheckBoxTop, ContextAfterTable, DocumentEastAsianText, EastAsianUnderline,
-    EmfFrameSpan, FitPageHeight, FittedBoxHeight, FittedPageCount, FloatingTableOverlap,
-    FloatingTableWrap, GridSingleLine, GridStepsTop, InheritedStoryFit, InlinePictureClip,
-    LatinBalancedSpaces, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
-    NarrowedPercentTwips, OverrunEndSpaces, PageFieldSpaces, PercentCellRounding, PercentSpanLeast,
-    RightToLeftEndSpace, RunLineSpan, ShareSize, SpacesWithoutRoom, StartMarkShare,
-    TranslucentPaint, TurnedFitCorner, TwipsAskRows, UnhungMarkCompound, UnnamedEastAsianBreaks,
-    UprightAcross, UprightAlong, UprightForms, VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    CheckBoxStrokes, CheckBoxTop, DocumentEastAsianText, EastAsianUnderline, EmfFrameSpan,
+    FitPageHeight, FittedBoxHeight, FloatingTableOverlap, FloatingTableWrap, GridSingleLine,
+    GridStepsTop, InheritedStoryFit, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15,
+    MathBarDots, NarrowedPercentTwips, PageFieldSpaces, PercentCellRounding, PercentSpanLeast,
+    RightToLeftEndSpace, RunLineSpan, ShareSize, StartMarkShare, TranslucentPaint, TurnedFitCorner,
+    TwipsAskRows, UnnamedEastAsianBreaks, UprightAcross, UprightAlong, UprightForms,
+    VmlObjectSteps, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::styles::UnnamedLeastWidth;
 use crate::text::{EastAsianDefault, SpaceKind};
@@ -618,67 +615,28 @@ fn stands_a_check_box_cell_on_the_pixel_depth_where_the_target_does() {
 }
 
 #[test]
-fn the_paragraph_after_a_table_meets_the_row_end_mark_only_under_row_mark() {
-    let base = Profile::base();
-    let row_mark = base.with_variant(ContextAfterTable::RowMark).quirks();
-    let ignored = base.with_variant(ContextAfterTable::Ignored).quirks();
-    assert!(row_mark_after_table(&row_mark));
-    assert!(!row_mark_after_table(&ignored));
-}
-
-#[test]
-fn end_spaces_after_an_overrun_go_to_a_new_line_only_under_new_line_with_word_wrap_off() {
-    let base = Profile::base();
-    let new_line = base.with_variant(OverrunEndSpaces::NewLine).quirks();
-    let stay = base.with_variant(OverrunEndSpaces::Stay).quirks();
+fn end_spaces_after_an_overrun_go_to_a_new_line_only_with_word_wrap_off() {
     assert_eq!(
-        end_spaces_after_overrun(&new_line, true),
+        end_spaces_after_overrun(true),
         EndSpacesAfterOverrun::NewLine
     );
-    assert_eq!(
-        end_spaces_after_overrun(&new_line, false),
-        EndSpacesAfterOverrun::Stay
-    );
-    for word_wrap_off in [true, false] {
-        assert_eq!(
-            end_spaces_after_overrun(&stay, word_wrap_off),
-            EndSpacesAfterOverrun::Stay
-        );
-    }
+    assert_eq!(end_spaces_after_overrun(false), EndSpacesAfterOverrun::Stay);
 }
 
 #[test]
-fn spaces_alone_on_a_line_stay_or_go_apart_only_under_stay() {
-    let base = Profile::base();
-    let stay = base.with_variant(SpacesWithoutRoom::Stay).quirks();
-    let fit = base.with_variant(SpacesWithoutRoom::Fit).quirks();
-    assert_eq!(lone_spaces(&stay, false), LoneSpaces::Stay);
-    assert_eq!(lone_spaces(&stay, true), LoneSpaces::Apart);
-    for word_wrap_off in [true, false] {
-        assert_eq!(lone_spaces(&fit, word_wrap_off), LoneSpaces::Fit);
-    }
+fn spaces_alone_on_a_line_go_apart_only_with_word_wrap_off() {
+    assert_eq!(lone_spaces(false), LoneSpaces::Stay);
+    assert_eq!(lone_spaces(true), LoneSpaces::Apart);
 }
 
 #[test]
-fn a_lone_balanced_space_without_east_asian_neighbors_shrinks_only_under_shrink() {
-    let base = Profile::base();
-    let shrink = base.with_variant(LatinBalancedSpaces::Shrink).quirks();
-    let fixed = base.with_variant(LatinBalancedSpaces::Fixed).quirks();
+fn a_lone_balanced_space_shrinks_only_without_east_asian_neighbors_on_shrinking_lines() {
     // Only a single space with no East Asian character beside it, on lines that shrink their
     // spaces.
-    assert_eq!(
-        latin_balanced_space(&shrink, true, true),
-        SpaceKind::BalancedLatin
-    );
+    assert_eq!(latin_balanced_space(true, true), SpaceKind::BalancedLatin);
     for (lone_latin, every_line) in [(true, false), (false, true), (false, false)] {
         assert_eq!(
-            latin_balanced_space(&shrink, lone_latin, every_line),
-            SpaceKind::Balanced
-        );
-    }
-    for (lone_latin, every_line) in [(true, true), (true, false), (false, true), (false, false)] {
-        assert_eq!(
-            latin_balanced_space(&fixed, lone_latin, every_line),
+            latin_balanced_space(lone_latin, every_line),
             SpaceKind::Balanced
         );
     }
@@ -703,15 +661,6 @@ fn page_field_spaces_shrink_only_under_shrink_where_every_line_shrinks_its_space
     for every_line in [true, false] {
         assert_eq!(page_field_space(&fixed, every_line), SpaceKind::Fixed);
     }
-}
-
-#[test]
-fn a_fitted_box_counts_the_pages_laid_out_only_under_laid_out() {
-    let base = Profile::base();
-    let laid_out = base.with_variant(FittedPageCount::LaidOut).quirks();
-    let finished = base.with_variant(FittedPageCount::Finished).quirks();
-    assert_eq!(fitted_page_count(&laid_out, 1, 49), 1);
-    assert_eq!(fitted_page_count(&finished, 1, 49), 49);
 }
 
 #[test]
@@ -747,15 +696,6 @@ fn an_inherited_story_keeps_its_fit_only_under_keep() {
     assert!(!inherited_story_keeps_fit(
         &base.with_variant(InheritedStoryFit::Refit).quirks()
     ));
-}
-
-#[test]
-fn an_unhung_closing_quote_ends_its_word_only_under_ends_word() {
-    let base = Profile::base();
-    let ends_word = base.with_variant(UnhungMarkCompound::EndsWord).quirks();
-    let joins = base.with_variant(UnhungMarkCompound::Joins).quirks();
-    assert_eq!(unhung_mark_word(&ends_word), UnhungMarkWord::Ends);
-    assert_eq!(unhung_mark_word(&joins), UnhungMarkWord::Joins);
 }
 
 #[test]

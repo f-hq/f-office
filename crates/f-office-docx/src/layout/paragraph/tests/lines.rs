@@ -2187,7 +2187,6 @@ fn counts_the_kept_end_space_of_a_line_before_the_end_spaces_that_go_to_a_line_o
     use crate::layout::testing::{Fake, base_context, parse, sections_of};
     use crate::layout::{Layout, Stories};
     use crate::ns::W;
-    use crate::quirks::OverrunEndSpaces;
     use crate::reader::PartReader;
     use crate::styles::{FontTable, FullWidthSpacing, Settings, Styles, Theme};
     use crate::text::{Shaper, ShaperSettings};
@@ -2209,7 +2208,7 @@ fn counts_the_kept_end_space_of_a_line_before_the_end_spaces_that_go_to_a_line_o
         )
     };
     let styles_xml = run_defaults(r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#);
-    let place = |trailing: &str, rule: OverrunEndSpaces| {
+    let place = |trailing: &str| {
         let bdoc = parse(&format!(
             r#"<w:body xmlns:w="{W}">{}</w:body>"#,
             paragraph(trailing)
@@ -2234,8 +2233,7 @@ fn counts_the_kept_end_space_of_a_line_before_the_end_spaces_that_go_to_a_line_o
         let table = FontTable::default();
         let shaper = ShaperSettings::base();
         let sections = sections_of(&body, &Stories::default());
-        let mut context = base_context(&styles, &settings);
-        context.quirks.overrun_end_spaces = rule;
+        let context = base_context(&styles, &settings);
         let stories = context.for_stories();
         let pass = Layout::new(
             (&context, &stories),
@@ -2245,14 +2243,11 @@ fn counts_the_kept_end_space_of_a_line_before_the_end_spaces_that_go_to_a_line_o
         .run_with_wraps(&body);
         find(&pass.list, 'b')
     };
-    // Under `NewLine` the second space goes to a line of its own, and the first stays as
-    // written text of the right-aligned line, which therefore lies where the line with one
-    // space lies.
-    let one = place(" ", OverrunEndSpaces::NewLine);
-    assert_eq!(place("  ", OverrunEndSpaces::NewLine), one);
-    assert_ne!(place("", OverrunEndSpaces::NewLine).1, one.1);
-    // Under `Stay` both spaces stay on the line.
-    assert_ne!(place("  ", OverrunEndSpaces::Stay).1, one.1);
+    // The second space goes to a line of its own, and the first stays as written text of the
+    // right-aligned line, which therefore lies where the line with one space lies.
+    let one = place(" ");
+    assert_eq!(place("  "), one);
+    assert_ne!(place("").1, one.1);
 }
 
 #[test]

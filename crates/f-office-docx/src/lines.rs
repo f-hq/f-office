@@ -992,9 +992,6 @@ pub struct Frame<'a> {
     /// layout gives [`UnhungMarkLead::AsCharacter`] only to a paragraph that turns hanging off by
     /// its own `w:overflowPunct`.
     pub unhung_mark: UnhungMarkLead,
-    /// Whether a mark that hangs in its script ends its word under [`ShrinkCap::Line`] where
-    /// `overflow_punct` hangs no mark, as where the paragraph hangs it.
-    pub unhung_word: UnhungMarkWord,
     /// What an opening mark that starts a line does with its blank left half.
     pub line_start_mark: LineStartMark,
     /// What line breaking does when the first word of a line is wider than the line itself.
@@ -1048,22 +1045,6 @@ pub enum UnhungMarkLead {
     /// Half its em, as that of any full-width character: a mark that is a word of its own takes
     /// the line past its width by at most half the piece before it.
     AsCharacter,
-}
-
-/// Whether a mark that hangs in its script ([`Kinsoku::hangs`]) and is a symbol of the East Asian
-/// side that is not a full-width cell, such as a closing curly quote, ends its word under
-/// [`ShrinkCap::Line`] where the paragraph hangs no mark ([`OverflowPunct::Off`]), or joins the
-/// glyphs after it that are not full-width cells, such as an opening curly quote, into one word,
-/// as the other such symbols do ([`symbol_joins`]). Where the paragraph hangs it, the mark
-/// always ends its word.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UnhungMarkWord {
-    /// It joins the glyphs after it: when it runs past the width, the line takes it only with
-    /// them.
-    #[default]
-    Joins,
-    /// It ends its word, as where the paragraph hangs it: a line may end after it.
-    Ends,
 }
 
 /// What line breaking does when the first word of a line is wider than the line itself.
@@ -1367,11 +1348,8 @@ pub enum OverflowSpaces {
 /// on a line that starts at or past its right edge ([`Breaker::place_word`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoneSpaces {
-    /// They are a word that the line tests against its width: a line without room for them
-    /// keeps only their first space, and the others start the next line.
-    #[default]
-    Fit,
     /// They all stay on the line, whatever its width.
+    #[default]
     Stay,
     /// Each is a word of its own, which stays on the line while the line before it fits by its
     /// advances; the line's first space always stays.
@@ -4786,18 +4764,16 @@ impl Breaker<'_> {
 
     /// Whether `mark`, a symbol of the East Asian side that ends a word, ends it under
     /// [`ShrinkCap::Line`] though glyphs follow it that such symbols join: a mark that hangs in
-    /// the paragraph's sets where the paragraph hangs marks, and under [`UnhungMarkWord::Ends`]
-    /// also one that hangs in those sets or in its run's script where the paragraph hangs none.
+    /// the paragraph's sets, and where the paragraph hangs no mark also one that hangs in its
+    /// run's script ([`Kinsoku::hangs`]), such as a closing curly quote, so that a line may end
+    /// after it as where the paragraph hangs it.
     fn ends_symbol_word(&self, mark: &Glyph) -> bool {
         let hangs = self
             .frame
             .kinsoku
             .is_some_and(|kinsoku| kinsoku.hangs(mark.ch));
-        match self.frame.unhung_word {
-            _ if self.frame.overflow_punct.is_active() => hangs,
-            UnhungMarkWord::Joins => false,
-            UnhungMarkWord::Ends => hangs || hangs_in_its_script(mark),
-        }
+        // quirk: UnhungMarkCompound::EndsWord (src/quirks.rs)
+        hangs || (!self.frame.overflow_punct.is_active() && hangs_in_its_script(mark))
     }
 
     /// Whether `prev` continues the placed non-`FullWidthCell` compound before `cur` under
@@ -7449,7 +7425,6 @@ mod tests {
             overflow_punct: super::OverflowPunct::Off,
             right_wrap_overflow_punct: super::OverflowPunct::Off,
             unhung_mark: super::UnhungMarkLead::AsHanging,
-            unhung_word: super::UnhungMarkWord::Joins,
             line_start_mark: super::LineStartMark::KeepsHalf,
             word_overflow: super::WordOverflow::Split,
         }
@@ -9982,20 +9957,19 @@ mod tests {
     }
 
     #[test]
-    fn under_the_line_cap_an_unhung_closing_quote_ends_its_word_only_under_ends() {
+    fn under_the_line_cap_an_unhung_closing_quote_ends_its_word() {
         // A closing and an opening curly quote of the East Asian side between ideographs, on
         // lines of three cells: the quotes' blank halves let the second line take both with the
-        // ideographs beside them. Where the paragraph hangs marks, the closing quote ends its
-        // word. Where it hangs none, the closing quote under `Joins` joins the opening one and the
-        // ideograph after it into one word, which the next line splits by its letters, so that
-        // the line ends with the opening quote; under `Ends` it ends its word there too.
+        // ideographs beside them. The closing quote ends its word where the paragraph hangs
+        // marks, and also where it hangs none, so that it never joins the opening quote and the
+        // ideograph after it into one word that the next line splits by its letters.
         let mut text = glyphs("甲乙丙丁”“戊己庚辛");
         for piece in &mut text {
             if let Piece::Glyph(g) = piece {
                 g.side = crate::text::FontSide::EastAsian;
             }
         }
-        let lines = |overflow_punct, unhung_word| {
+        let lines = |overflow_punct| {
             let base = line_cap_hang_frame(
                 crate::props::EastAsianScript::Simplified,
                 super::ShrinkCap::Line,
@@ -10006,23 +9980,13 @@ mod tests {
                 width: Length::from_units(30),
                 area_width: Length::from_units(30),
                 overflow_punct,
-                unhung_word,
                 ..base
             };
             texts(&break_lines(&text, &frame))
         };
-        let fitted = ["甲乙丙", "丁”“戊", "己庚辛"];
-        for unhung_word in [super::UnhungMarkWord::Joins, super::UnhungMarkWord::Ends] {
-            assert_eq!(lines(super::OverflowPunct::Hang, unhung_word), fitted);
+        for overflow_punct in [super::OverflowPunct::Hang, super::OverflowPunct::Off] {
+            assert_eq!(lines(overflow_punct), ["甲乙丙", "丁”“戊", "己庚辛"]);
         }
-        assert_eq!(
-            lines(super::OverflowPunct::Off, super::UnhungMarkWord::Joins),
-            ["甲乙丙", "丁”“", "戊己庚", "辛"]
-        );
-        assert_eq!(
-            lines(super::OverflowPunct::Off, super::UnhungMarkWord::Ends),
-            fitted
-        );
     }
 
     #[test]
@@ -11186,20 +11150,18 @@ mod tests {
 
     #[test]
     fn spaces_alone_on_a_line_stay_however_far_past_the_edge_it_starts() {
-        use super::LoneSpaces::{Apart, Fit, Stay};
+        use super::LoneSpaces::{Apart, Stay};
         use super::OverflowSpaces::{Keep, Wrap};
-        // A first line that starts 50 units past the right edge: under `Fit` it keeps only the
-        // first of the spaces that stand alone on it, under `Stay` all of them, and the letter
-        // after them starts the next line. Under `Apart` a line without room keeps its first
-        // space alone. After the letter that such a line takes, the spaces stay only where they
-        // stay after a piece that overflows the line (`Keep`).
+        // A first line that starts 50 units past the right edge keeps all the spaces that stand
+        // alone on it under `Stay`, and the letter after them starts the next line. Under
+        // `Apart` a line without room keeps its first space alone. After the letter that such a
+        // line takes, the spaces stay only where they stay after a piece that overflows the line
+        // (`Keep`).
         for (text, room, rules, want) in [
-            ("  ", -50, (Fit, Wrap), &[" ", " "][..]),
             ("  ", -50, (Stay, Wrap), &["  "][..]),
             ("   ", -50, (Stay, Wrap), &["   "][..]),
             ("  a", -50, (Stay, Wrap), &["  ", "a"][..]),
-            ("  a", -50, (Fit, Wrap), &[" ", " a"][..]),
-            ("  a", 0, (Fit, Wrap), &["  ", "a"][..]),
+            ("  a", 0, (Stay, Wrap), &["  ", "a"][..]),
             ("  a", 0, (Apart, Wrap), &[" ", " a"][..]),
             ("  ", 0, (Apart, Wrap), &[" ", " "][..]),
             ("  ", 50, (Apart, Wrap), &["  "][..]),

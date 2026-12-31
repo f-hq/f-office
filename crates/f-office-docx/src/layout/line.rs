@@ -1532,17 +1532,16 @@ impl Layout<'_> {
     ) -> Cow<'l, Line> {
         let bidi = props.flags().bidi;
         let word_wrap_off = self.east_asian_word_wrap_off(props, run_script);
-        let before_end_spaces =
-            decisions::end_spaces_after_overrun(&self.context.quirks, word_wrap_off)
-                == crate::lines::EndSpacesAfterOverrun::NewLine
-                && next.is_some_and(|next| {
-                    next.wrapped.is_none()
-                        && !next.placed.is_empty()
-                        && next
-                            .placed
-                            .iter()
-                            .all(|p| crate::lines::is_trailing_space(&p.piece))
-                });
+        let before_end_spaces = decisions::end_spaces_after_overrun(word_wrap_off)
+            == crate::lines::EndSpacesAfterOverrun::NewLine
+            && next.is_some_and(|next| {
+                next.wrapped.is_none()
+                    && !next.placed.is_empty()
+                    && next
+                        .placed
+                        .iter()
+                        .all(|p| crate::lines::is_trailing_space(&p.piece))
+            });
         let word_wrap_kept = if word_wrap_off && (line.wrapped.is_none() || before_end_spaces) {
             line.placed
                 .iter()

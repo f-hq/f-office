@@ -9835,16 +9835,9 @@ quirk!(EmDashCompound: EndsWord);
 /// full-width cells, such as an opening curly quote, into one word, as the other symbols of the
 /// East Asian side do, when a line under `compressPunctuation` before compatibility mode 15 in a
 /// paragraph that hangs no mark, such as one in a table cell, decides whether it takes the mark.
-/// Where the paragraph hangs marks, the mark ends its word under both.
+/// Where the paragraph hangs marks, the mark ends its word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnhungMarkCompound {
-    /// It joins them: when the mark runs past the width, the line takes it only with the glyphs
-    /// after it, so that a line never ends after it before them. This is F-Office's earlier
-    /// layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Joins,
     /// It ends its word, as where the paragraph hangs it: a line may end after the mark, and the
     /// word after it fits by compression as after any closing mark.
     ///
@@ -9852,7 +9845,7 @@ pub enum UnhungMarkCompound {
     /// - status: derived
     EndsWord,
 }
-quirk!(UnhungMarkCompound: Joins, EndsWord);
+quirk!(UnhungMarkCompound: EndsWord);
 
 /// What contextual spacing compares the paragraph right after a table that does not float with,
 /// in the body or in a table cell: Word's stream of the document ends each table row with a
@@ -9860,13 +9853,6 @@ quirk!(UnhungMarkCompound: Joins, EndsWord);
 /// follows the row-end mark of the table's last row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextAfterTable {
-    /// The end of the table is no neighbor of the paragraph: in the body the paragraph keeps its
-    /// space before, and in a table cell it compares with the paragraph before the cell, as at the
-    /// top of the cell. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Ignored,
     /// It compares with the row-end mark of the table's last row, so that a paragraph of the
     /// default paragraph style with contextual spacing loses its space before after a table, and
     /// a paragraph of another style keeps it.
@@ -9875,19 +9861,13 @@ pub enum ContextAfterTable {
     /// - status: derived
     RowMark,
 }
-quirk!(ContextAfterTable: Ignored, RowMark);
+quirk!(ContextAfterTable: RowMark);
 
 /// Where the trailing spaces that end a paragraph under East Asian `w:wordWrap w:val="0"` go
 /// when they run past the line's width. Word counts the spaces that stay on a line as its
 /// written text, so that its punctuation shrinks to make room for them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverrunEndSpaces {
-    /// They stay on the line after the text, so that its punctuation shrinks by their width too.
-    /// This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Stay,
     /// Each stays on the line only while the line before it fits by its advances and the line
     /// with it fits with the shrink of its punctuation. From the first that does not, they go
     /// to a line of their own, which takes the paragraph's line height, and the line before
@@ -9897,19 +9877,12 @@ pub enum OverrunEndSpaces {
     /// - status: derived
     NewLine,
 }
-quirk!(OverrunEndSpaces: Stay, NewLine);
+quirk!(OverrunEndSpaces: NewLine);
 
 /// Where the spaces of a line that holds only spaces go when the line has no room for them, as on
 /// a first line that a large first-line indent starts at or past the right edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpacesWithoutRoom {
-    /// They are a word that the line tests against its width, so that a line without room for
-    /// them keeps only their first space and the others start the next line. This is F-Office's
-    /// earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Fit,
     /// They all stay on the line, however far past its right edge the line starts. Under East
     /// Asian `w:wordWrap w:val="0"`, each is a word of its own instead, which stays on the line
     /// while the line before it fits by its advances; the line's first space always stays.
@@ -9918,7 +9891,7 @@ pub enum SpacesWithoutRoom {
     /// - status: derived
     Stay,
 }
-quirk!(SpacesWithoutRoom: Fit, Stay);
+quirk!(SpacesWithoutRoom: Stay);
 
 /// What the spaces of a `PAGE` or `NUMPAGES` result do on a line that runs past its width, such as
 /// a page number of the form `- 10 -` in a text box whose width the shorter number of the
@@ -9946,12 +9919,6 @@ quirk!(PageFieldSpaces: Fixed, Shrink);
 /// the box fits its width, once, on its fit page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FittedPageCount {
-    /// The page count of the finished document, as the field shows it on the page. This is
-    /// F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Finished,
     /// The number of pages laid out up to and with the fit page, so that a box that the first
     /// page fits takes the width of a count of 1.
     ///
@@ -9959,7 +9926,7 @@ pub enum FittedPageCount {
     /// - status: derived
     LaidOut,
 }
-quirk!(FittedPageCount: Finished, LaidOut);
+quirk!(FittedPageCount: LaidOut);
 
 /// Which page fits the width of an unbroken text box of a header or footer in a section that
 /// shows the header or footer of the section before, without a reference of its own.
@@ -10005,11 +9972,6 @@ quirk!(FitPageHeight: EachPage, FitPage);
 /// stands beside it, such as a space between a hyphen and a `PAGE` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LatinBalancedSpaces {
-    /// It keeps its width, as every balanced space does. This is F-Office's earlier layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Fixed,
     /// It shrinks as a plain space does. A balanced space with an East Asian character on
     /// either side, and each space of a run of two or more balanced spaces, keeps its width.
     ///
@@ -10017,7 +9979,7 @@ pub enum LatinBalancedSpaces {
     /// - status: derived
     Shrink,
 }
-quirk!(LatinBalancedSpaces: Fixed, Shrink);
+quirk!(LatinBalancedSpaces: Shrink);
 
 /// Which East Asian text turns on the balancing of `w:balanceSingleByteDoubleByteWidth` where
 /// the font table gives the default East Asian font a character set that is not an East Asian
