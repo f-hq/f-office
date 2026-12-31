@@ -819,7 +819,7 @@ fn a_page_field_shows_the_page_of_its_line_and_breaks_the_lines_at_that_number()
     assert_eq!(digit(&split, '1'), [2, 3, 3]);
     assert_eq!(digit(&split, '0'), [2]);
     // A row that splits between two pages.
-    let lines = vec![field; 3].join(&br(""));
+    let lines = [field; 3].join(&br(""));
     let row = format!(
         "<w:tbl><w:tr><w:tc><w:p><w:pPr><w:widowControl w:val=\"0\"/></w:pPr>{lines}</w:p></w:tc></w:tr></w:tbl>"
     );
