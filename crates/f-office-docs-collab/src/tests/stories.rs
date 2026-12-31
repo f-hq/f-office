@@ -403,13 +403,9 @@ fn a_switch_of_the_first_or_the_even_pages_reaches_every_copy() {
             edit(client, made);
             room.sync();
             room.check();
-            for copy in 0..2 {
-                let source = room.clients[copy].source();
-                assert_eq!(
-                    shown(&room.clients[copy]).is_some(),
-                    on,
-                    "{pages:?} {on} {copy}"
-                );
+            for (copy, client) in room.clients.iter().enumerate().take(2) {
+                let source = client.source();
+                assert_eq!(shown(client).is_some(), on, "{pages:?} {on} {copy}");
                 assert!(
                     source
                         .section_margins()

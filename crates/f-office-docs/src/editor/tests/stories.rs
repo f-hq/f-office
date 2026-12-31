@@ -286,7 +286,21 @@ fn the_switches_of_the_first_and_the_even_pages_turn_on_and_off_from_a_header() 
     assert!(!first(&session) && !session.source().tells_even_pages());
     run(&mut session, [EditorCommand::Undo]);
     assert!(session.source().tells_even_pages());
-    // A switch that is so already changes nothing and makes no step.
+}
+
+/// A switch of the first or the even pages that is so already changes nothing, makes no step
+/// and keeps the caret in its header.
+#[test]
+fn a_switch_that_is_so_already_makes_no_step() {
+    let mut session = session("Body text");
+    run(
+        &mut session,
+        [
+            EditorCommand::InsertHeader(HeaderPages::Default),
+            EditorCommand::SetEvenAndOddHeaders(true),
+        ],
+    );
+    let header = session.active_story();
     let revision = session.revision();
     for command in [
         EditorCommand::SetOwnFirstPage(false),
