@@ -67,7 +67,7 @@ struct PendingNumbers {
     shared: i64,
     /// The number where nothing of the section fits there, so that the next page is its first.
     moved: i64,
-    /// Where the section starts on its page: the cursor, the column and the count of items.
+    /// What is on the page where the section starts ([`Layout::section_cursor`]).
     from: (Length, usize, usize),
 }
 
@@ -298,10 +298,15 @@ impl Layout<'_> {
         })
     }
 
-    /// Where the layout stands on the page being filled: the cursor, the column and the count of
-    /// the items on the page.
+    /// What the page being filled holds: where the text of its last line ends, the column and the
+    /// count of the items. The space before a paragraph that then moves to the next page changes
+    /// none of them, though it moves the cursor.
     fn section_cursor(&self) -> (Length, usize, usize) {
-        (self.y, self.column_index, self.items.count())
+        (
+            self.last_line_text_end,
+            self.column_index,
+            self.items.count(),
+        )
     }
 
     /// The number of the page after the page being filled, on which the section of `pending`
@@ -831,6 +836,8 @@ mod tests {
         assert_eq!(next(3, &(text.clone() + &section(""))), 21);
         // Nothing of the section fits on the page of the first one.
         assert_eq!(next(27, &(text.clone() + &starts(5))), 5);
+        let spaced = text.replacen("<w:spacing ", r#"<w:spacing w:before="960" "#, 1);
+        assert_eq!(next(25, &(spaced + &starts(5))), 5);
         // Two sections start on the page: the last start counts, or else the one before it.
         let middle = LINE.replace("</w:pPr>", &format!("{}</w:pPr>", starts(5)));
         assert_eq!(next(3, &(middle.clone() + &text + &starts(8))), 9);
