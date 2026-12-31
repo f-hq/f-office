@@ -1549,3 +1549,67 @@ fn vml_color_effects_keep_whole_pixel_crop_and_round_luminance() {
     assert_eq!(dml[4], 250);
     assert_ne!(dml[2], 250);
 }
+
+#[test]
+fn shape_clipped_page_group_rewrites_cropped_image() {
+    use f_office_paint::{Clip, FillRule, Group, GroupClip, GroupPlaces, Image};
+
+    let raw = image::RgbaImage::from_fn(10, 8, |_, _| image::Rgba([40, 120, 200, 255]));
+    let mut bytes = Vec::new();
+    raw.write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    let mut image = Image::new(bytes);
+    image.format = ImageFormat::Png;
+    let item = Item::Image(ImageItem {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_units(100),
+        height: Length::from_units(80),
+        clip: Some(Clip {
+            x: Length::from_units(10),
+            y: Length::from_units(20),
+            width: Length::from_units(60),
+            height: Length::from_units(40),
+        }),
+        turn: None,
+        image,
+    });
+    let shape_clip = GroupClip {
+        commands: GroupClip::rect(
+            Length::from_units(10),
+            Length::from_units(20),
+            Length::from_units(60),
+            Length::from_units(40),
+        )
+        .commands,
+        fill_rule: FillRule::NonZero,
+    };
+    let grouped = Item::Group(Group {
+        items: vec![item],
+        clip: Some(shape_clip),
+        places: GroupPlaces::Page,
+        opacity: f_office_paint::Opacity::FULL,
+        mask: None,
+    });
+    let list = write_pictures_again(
+        DisplayList::new(vec![page(vec![grouped])]),
+        Rewriting {
+            crop: PictureCrop::VisiblePartAtScale,
+            ..rewriting(None, &|_, _, _| None)
+        },
+    );
+    let Item::Group(out_group) = &list.pages()[0].items()[0] else {
+        panic!("expected shape-clip group");
+    };
+    assert_eq!(out_group.places, GroupPlaces::Page);
+    let Item::Image(out_img) = &out_group.items[0] else {
+        panic!("expected rewritten image inside group");
+    };
+    assert!(out_img.clip.is_none());
+    let out_bytes = out_img.image.load_bytes().unwrap();
+    let decoded = decode_file(&out_bytes, ImageFormat::Png, MAX_DECODED_BYTES).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (6, 4));
+}

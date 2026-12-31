@@ -339,3 +339,56 @@ fn applies_vml_fused_grayscale_luminance_to_metafile_items() {
         Item::Rect(r) if r.color == Rgb { r: 154, g: 154, b: 154 }
     ));
 }
+
+#[test]
+fn clip_one_item_preserves_existing_shape_clip_in_page_group() {
+    use f_office_paint::{
+        FillRule, Group, GroupClip, GroupPlaces, Item, PathCommand, Point, Rect, Rgb,
+    };
+    use f_office_units::{Edges, Length};
+
+    let pt = |v| Length::from_points(v).unwrap();
+    let p = |x, y| Point { x: pt(x), y: pt(y) };
+    let bounds = Edges::placed(pt(10), pt(20), pt(100), pt(80)).unwrap();
+    let shape_clip = GroupClip {
+        commands: vec![
+            PathCommand::MoveTo(p(60, 20)),
+            PathCommand::LineTo(p(110, 100)),
+            PathCommand::LineTo(p(10, 100)),
+            PathCommand::Close,
+        ],
+        fill_rule: FillRule::NonZero,
+    };
+    let inner = Item::Group(Group {
+        items: vec![Item::Rect(Rect {
+            x: pt(10),
+            y: pt(20),
+            width: pt(100),
+            height: pt(80),
+            color: Rgb { r: 0, g: 0, b: 0 },
+        })],
+        clip: Some(shape_clip.clone()),
+        places: GroupPlaces::Page,
+        opacity: f_office_paint::Opacity::FULL,
+        mask: None,
+    });
+    let out = super::clip_one_item(
+        inner,
+        bounds,
+        super::PictureCut::Line {
+            top: pt(25),
+            bottom: pt(90),
+            left: None,
+            right: None,
+        },
+    );
+    let Item::Group(outer) = out else {
+        panic!("expected outer cut group");
+    };
+    assert_eq!(outer.places, GroupPlaces::Page);
+    let Item::Group(preserved) = &outer.items[0] else {
+        panic!("expected inner shape-clip group");
+    };
+    assert_eq!(preserved.places, GroupPlaces::Page);
+    assert_eq!(preserved.clip.as_ref(), Some(&shape_clip));
+}

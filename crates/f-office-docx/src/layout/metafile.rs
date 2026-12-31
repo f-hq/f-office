@@ -124,7 +124,7 @@ impl Layout<'_> {
                     commands,
                     fill_rule,
                 }),
-                places: GroupPlaces::Own,
+                places: GroupPlaces::Page,
                 opacity: f_office_paint::Opacity::FULL,
                 mask: None,
             })]
@@ -1006,7 +1006,7 @@ fn clip_one_item(item: Item, bounds: Edges<Length>, cut: PictureCut) -> Item {
             let shown = clip_rect(left, top.max(bounds.top), right, bottom.min(bounds.bottom));
             Item::Group(Group::of_page(vec![Item::Image(image)], shown))
         }
-        Item::Group(mut group) if group.places == GroupPlaces::Page => {
+        Item::Group(mut group) if group.places == GroupPlaces::Page && group.clip.is_none() => {
             group.clip = Some(clip_rect(
                 left,
                 top.max(bounds.top),
@@ -1014,6 +1014,10 @@ fn clip_one_item(item: Item, bounds: Edges<Length>, cut: PictureCut) -> Item {
                 bottom.min(bounds.bottom),
             ));
             Item::Group(group)
+        }
+        Item::Group(group) if group.places == GroupPlaces::Page => {
+            let shown = clip_rect(left, top.max(bounds.top), right, bottom.min(bounds.bottom));
+            Item::Group(Group::of_page(vec![Item::Group(group)], shown))
         }
         Item::Image(mut image) => {
             let (clip_left, clip_right, clip_top, clip_bottom) = match image.clip {
