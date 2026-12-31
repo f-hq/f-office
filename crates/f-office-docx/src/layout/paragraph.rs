@@ -31,6 +31,7 @@ use crate::params::WIDOW_LINES;
 
 pub(in crate::layout) mod box_corners;
 mod frame_boxes;
+mod page_fields;
 mod part_frames;
 mod run_on;
 
@@ -2448,7 +2449,7 @@ impl<'a> Layout<'a> {
     /// with, 0 for every other paragraph.
     fn start_run_on(
         &mut self,
-        (lines, narrow): (&mut Vec<Line>, &mut Narrowed),
+        (lines, pieces, narrow): (&mut Vec<Line>, &mut Vec<Piece>, &mut Narrowed),
         widows: &mut WidowBreak,
     ) -> usize {
         let Some(run_on) = self.run_on.take() else {
@@ -2459,6 +2460,9 @@ impl<'a> Layout<'a> {
         widows.run_on();
         lines.clone_from(&run_on.lines);
         narrow.clone_from(&run_on.narrow);
+        if let Some(broken) = &run_on.pieces {
+            pieces.clone_from(broken);
+        }
         run_on.index
     }
 
@@ -2524,7 +2528,8 @@ impl<'a> Layout<'a> {
         prepared: super::measure::PreparedParagraph,
         (later, filter): (&[usize], super::floating::FloatingFilter),
     ) -> AnchorPages {
-        let (mut lines, source_pieces) = (prepared.lines, prepared.pieces);
+        let (mut lines, mut source_pieces) = (prepared.lines, prepared.pieces);
+        let mut page_fields = self.page_fields(paragraph);
         let (mark_face, features) = (prepared.para_mark_face, prepared.features);
         let dropped_end = self.start_trailing_break_end(&props, &lines);
         let mut frame = self.frame_with(resolved, prepared.dropped_lead);
@@ -2542,19 +2547,22 @@ impl<'a> Layout<'a> {
         let mut widows = self.widow_start(&lines, &frame, &props, mark_face);
         self.text_part = ((self.output.pages.len(), self.column_index), (0, 0));
         let mut narrow: Narrowed = vec![None; lines.len()];
-        let mut index = self.start_run_on((&mut lines, &mut narrow), &mut widows);
+        let mut index =
+            self.start_run_on((&mut lines, &mut source_pieces, &mut narrow), &mut widows);
         let (mut continues, mut beside_drop_cap) = (false, false);
         let end_trim = self.paragraph_end_trim(dropped_end, &props, paragraph.id);
         while index < lines.len() {
             let Some(stays) = self.prepare_line_column(
-                (&mut lines, &source_pieces, &mut narrow, index, end_trim),
+                (paragraph, &mut page_fields),
+                (&mut lines, &mut source_pieces, &mut narrow, index, end_trim),
                 (&mut column_width, &mut frame, resolved, &props, mark_face),
                 (&mut widows, &waiting, later),
             ) else {
                 continue;
             };
             if !anchors && after_break.is_none() {
-                self.note_run_on_line((&lines, &narrow, index), later);
+                let pieces = page_fields.is_some().then_some(source_pieces.as_slice());
+                self.note_run_on_line((&lines, pieces, &narrow, index), later);
             }
             let first = index == widows.first_line;
             let (bidi, line_props) = (props.flags().bidi, resolved.line_props(&props, first));
@@ -2643,9 +2651,10 @@ impl<'a> Layout<'a> {
     /// column or page so the caller re-runs the line loop there, or `Some(stays)` otherwise.
     fn prepare_line_column(
         &mut self,
+        (paragraph, page_fields): (&Paragraph, &mut Option<page_fields::PageFields>),
         (lines, source_pieces, narrow, index, end_trim): (
             &mut Vec<Line>,
-            &[Piece],
+            &mut Vec<Piece>,
             &mut Narrowed,
             usize,
             (bool, bool),
@@ -2665,6 +2674,16 @@ impl<'a> Layout<'a> {
         }
         let (stays, overflowed) =
             self.leave_before_line_wrap(lines, index, (props, mark_face), (waiting, later));
+        let last = index + 1 == lines.len();
+        let line = lines.get(index);
+        self.carry_before_page_field(page_fields.as_ref(), line, (props, mark_face, last));
+        let renewed = self.renew_page_fields(
+            page_fields,
+            (paragraph, resolved),
+            (&mut *lines, &mut *source_pieces, &mut *narrow),
+            (index, widows.first_line),
+            frame,
+        );
         // The lines that go on in a column of another width break for that width.
         let rebroken = self.column_frame(
             (column_width, frame),
@@ -2677,7 +2696,7 @@ impl<'a> Layout<'a> {
             ),
             resolved,
         );
-        if rebroken || trim_rebroken_end(lines, narrow, end_trim) {
+        if renewed || rebroken || trim_rebroken_end(lines, narrow, end_trim) {
             widows.first_line = Line::first_index(lines, frame.breaking.leading_breaks);
         }
         if self.continue_widow_in_column(

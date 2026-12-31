@@ -2223,6 +2223,18 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// The pieces of a paragraph that [`Self::prepare_with_pieces`] measured before, measured again
+    /// on the page where the text now stands.
+    pub(super) fn pieces_again(
+        &mut self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+    ) -> Vec<Piece> {
+        let drops = self.drops_leading_break_space();
+        let room = self.rule_room_of(&resolved.props);
+        self.paragraph_pieces(paragraph, resolved, drops, room).0
+    }
+
     /// Records in the numbering that the flow has laid out an earlier tab, when the paragraph of
     /// `pieces` and `frame` lays one out: from then on, a cell paragraph's tab at its implicit
     /// decimal tab's stop goes on in the least width.
@@ -5590,11 +5602,21 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// The index of the page on which the text that is laid out now stands: the page being filled,
+    /// or in a cell of a row that splits over pages, the page of the part being filled.
+    pub(super) fn text_page(&self) -> usize {
+        let part = self
+            .filled_part()
+            .filter(|_| self.columns.len() <= 1)
+            .unwrap_or(0);
+        self.output.pages.len() + part
+    }
+
     /// The text of a `PAGE` or `NUMPAGES` field. In the body, a page count is the count of an
     /// earlier pass, or else the page number so far.
-    fn page_text(&self, content: &Content) -> String {
+    pub(super) fn page_text(&self, content: &Content) -> String {
         let (number, count) = self.story_pages().unwrap_or_else(|| {
-            let number = self.page_number(self.output.pages.len());
+            let number = self.page_number(self.text_page());
             (number, self.context.earlier.page_count.unwrap_or(number))
         });
         if *content == Content::PageNumber {

@@ -40,6 +40,9 @@ pub(super) struct BlockStart {
 /// that of a later part, without its top line.
 pub(super) struct RunOn {
     pub(super) lines: Vec<crate::lines::Line>,
+    /// The pieces that the lines broke from, where they are not those that the paragraph has when it
+    /// is measured on the page: it holds `PAGE` fields, and its earlier lines show other numbers.
+    pub(super) pieces: Option<Vec<crate::lines::Piece>>,
     pub(super) narrow: super::paragraph::Narrowed,
     pub(super) index: usize,
 }
@@ -1131,7 +1134,12 @@ impl Layout<'_> {
     /// drawings that wait for a later page (`later`) keeps its lines in the first column.
     pub(super) fn note_run_on_line(
         &mut self,
-        (lines, narrow, index): (&[crate::lines::Line], &super::paragraph::Narrowed, usize),
+        (lines, pieces, narrow, index): (
+            &[crate::lines::Line],
+            Option<&[crate::lines::Piece]>,
+            &super::paragraph::Narrowed,
+            usize,
+        ),
         later: &[usize],
     ) {
         if index == 0 || !later.is_empty() {
@@ -1154,6 +1162,7 @@ impl Layout<'_> {
         mark.row.table_chain = table_chain;
         mark.run_on = Some(Rc::new(RunOn {
             lines: lines.to_vec(),
+            pieces: pieces.map(<[_]>::to_vec),
             narrow: narrow.clone(),
             index,
         }));

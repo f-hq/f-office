@@ -2252,6 +2252,32 @@ impl Layout<'_> {
         self.advance_and_add_fragment_notes(line, size, after, &limits, step);
     }
 
+    /// Starts the next part of the cell of a row that splits where `line`, without a footnote of its
+    /// own, has no room in this one, as [`Self::carry_line_with_notes`] does when it places the line.
+    pub(in crate::layout) fn carry_line_without_room(
+        &mut self,
+        line: &Line,
+        size: &LineBox,
+        after: Length,
+    ) {
+        let Some((step, limits, note_split, kept)) = self
+            .fragment
+            .as_ref()
+            .map(|f| (f.step(), f.limits.clone(), f.note_split, f.kept))
+        else {
+            return;
+        };
+        let bottom = self.y + size.height + after;
+        let fits = bottom <= self.fragment_limit_at(&limits, step)
+            && limits.cap_for(step).is_none_or(|cap| bottom <= cap);
+        if !fits
+            && self.new_notes(line).0.is_empty()
+            && self.fragment_can_leave(&limits, step, note_split, kept)
+        {
+            self.advance_fragment_part(&limits, step);
+        }
+    }
+
     /// Whether a line on part `step` may move to the next part instead of staying on this part.
     fn fragment_can_leave(
         &self,
