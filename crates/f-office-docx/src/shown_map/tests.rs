@@ -13,7 +13,7 @@ use crate::blank::BlankDocument;
 use crate::ns::W;
 use crate::revisions::MarkupMode;
 use crate::source_span::ParagraphSpans;
-use crate::testing::word_2013_document;
+use crate::testing::{WordParts, word_2013_document};
 use crate::text_blocks::{Address, AddressStep};
 use crate::text_map::{ParagraphHead, TextStory};
 use crate::text_source::Affinity;
@@ -333,6 +333,120 @@ fn maps_an_object_in_its_line_to_its_place() {
         );
     }
     round_trips(&map, &text, 0);
+}
+
+/// A paragraph that goes on on the line of the one before it, whose mark a style separator hides,
+/// shows the text of that one first, which is none of its own: the places in it are the start of
+/// the paragraph's text, and its own text maps to its own runs, also where the text before it
+/// holds the same characters.
+#[test]
+fn maps_a_paragraph_after_a_style_separator_to_its_own_text() {
+    let separator = "<w:pPr><w:rPr><w:vanish/><w:specVanish/></w:rPr></w:pPr>";
+    let (mut engine, _, _) = open(&format!(
+        concat!(
+            "<w:p>{}<w:r><w:tab/></w:r><w:r><w:t>(1</w:t></w:r><w:r><w:t>=a</w:t></w:r></w:p>",
+            "<w:p><w:r><w:tab/><w:t>(1</w:t></w:r><w:r><w:t>.2)</w:t></w:r></w:p>",
+        ),
+        separator
+    ));
+    let (map, text, body) = map_of(&mut engine, 0);
+    assert_eq!(text, "\t(1=a\t(1.2)");
+    assert_eq!(map.paragraph(), body[1]);
+    let own = 5;
+    for byte in 0..=own {
+        let start = at(body[1], 0, Affinity::After);
+        assert_eq!(map.edit_position(byte, Affinity::After), start);
+    }
+    for byte in own..=11 {
+        let offset = (byte - own) as usize;
+        assert_place(&map, byte, (offset, offset));
+    }
+}
+
+/// Checks that the byte `byte` of the shown text is the byte `before` of the source on the side
+/// before it and `after` on the side after it, and that both show at `byte`.
+fn assert_place(map: &ShownMap, byte: u32, (before, after): (usize, usize)) {
+    for (affinity, offset) in [(Affinity::Before, before), (Affinity::After, after)] {
+        let position = map.edit_position(byte, affinity);
+        assert_eq!(
+            position,
+            at(map.paragraph(), offset, affinity),
+            "byte {byte}"
+        );
+        assert_eq!(map.shown_offset(position), Some(byte), "back to {byte}");
+    }
+}
+
+/// The number of a note's reference, of one or more characters, is the object replacement
+/// character of the reference in the source: the places beside it are those beside the
+/// reference, also at the start of the text, before text of the reference's own run that starts
+/// with a digit, and between two references. A reference with a mark of its own shows none, and
+/// that mark is text.
+#[test]
+fn maps_the_number_of_a_note_to_its_reference() {
+    let reference =
+        |id: u32, rest: &str| format!(r#"<w:r><w:endnoteReference w:id="{id}"/>{rest}</w:r>"#);
+    let run = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let body = format!(
+        concat!(
+            "<w:p>{}{}{}</w:p><w:p>{}{}{}</w:p>",
+            r#"<w:p>{}<w:r><w:endnoteReference w:customMarkFollows="1" w:id="6"/><w:t>*</w:t></w:r>{}</w:p>"#,
+            r#"<w:sectPr><w:endnotePr><w:numFmt w:val="decimal"/><w:numStart w:val="9"/></w:endnotePr></w:sectPr>"#,
+        ),
+        run("ab"),
+        reference(2, ""),
+        run("cd"),
+        reference(3, "<w:t>1x</w:t>"),
+        reference(4, ""),
+        reference(5, ""),
+        run("ab"),
+        run("cd"),
+    );
+    let note = |id: u32| {
+        format!(
+            r#"<w:endnote w:id="{id}"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t>Note</w:t></w:r></w:p></w:endnote>"#
+        )
+    };
+    let notes = [2, 3, 4, 5, 6].map(note).concat();
+    let styles = concat!(
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>"#,
+        r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/></w:rPr></w:style>"#,
+    );
+    let bytes = crate::testing::docx(&body)
+        .word_part("rStyles", "styles", "styles.xml", "styles", styles)
+        .word_part("rNotes", "endnotes", "endnotes.xml", "endnotes", &notes)
+        .zip()
+        .unwrap();
+    let mut fonts = FontDb::new();
+    fonts.add_font(CARLITO).unwrap();
+    let art = ArtPictures::default();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    // Each byte of the shown text with the bytes of the source on the sides before and after it.
+    let places = [
+        vec![(1, (1, 1)), (2, (2, 2)), (3, (5, 5)), (4, (6, 6))],
+        vec![
+            (0, (0, 0)),
+            (2, (3, 3)),
+            (3, (4, 4)),
+            (4, (5, 5)),
+            (6, (8, 8)),
+            (8, (11, 11)),
+        ],
+        vec![(1, (1, 1)), (2, (2, 5)), (3, (6, 6))],
+    ];
+    for (index, (shown, places)) in ["ab9cd", "101x1112", "ab*cd"]
+        .into_iter()
+        .zip(places)
+        .enumerate()
+    {
+        let (map, text, _) = map_of(&mut engine, index);
+        assert_eq!(text, shown);
+        for (byte, sides) in places {
+            assert_place(&map, byte, sides);
+        }
+        maps_back(&map, &text, 0);
+    }
 }
 
 /// After an edit, the paragraph that the engine read again from the new version maps to that

@@ -2128,6 +2128,7 @@ impl Layout<'_> {
                 anchored: super::floating::anchored_drawings(para, lines, index),
                 paragraph: para.id,
                 language: resolved.language,
+                lead_runs: resolved.lead_runs(),
             };
             place.lead_by(line.lead);
             let spaced =

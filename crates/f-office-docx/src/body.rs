@@ -2672,8 +2672,8 @@ pub enum NoteMark {
 impl NoteMark {
     /// The mark of the reference `node` (`w:footnoteReference` or `w:endnoteReference`), whose
     /// on/off attribute `w:customMarkFollows` is off when it is missing.
-    pub(crate) fn read(doc: &Document, node: NodeId) -> Self {
-        let custom = doc
+    pub(crate) fn read<T: SourceTree>(tree: &T, node: T::Node) -> Self {
+        let custom = tree
             .attribute(node, Some(W), "customMarkFollows")
             .is_some_and(|value| crate::on_off::read(value) == Some(true));
         if custom { Self::Custom } else { Self::Number }

@@ -92,6 +92,12 @@ impl Resolved {
         }
     }
 
+    /// The number of runs of the paragraph's run-on leads, which come before its own runs in the
+    /// run-on paragraph.
+    pub(in crate::layout) fn lead_runs(&self) -> u32 {
+        (self.lead_bases().last()).map_or(0, |&(end, _)| u32::try_from(end).unwrap_or(u32::MAX))
+    }
+
     /// The properties of the mark that the list label of a run-on paragraph takes: its first
     /// lead's.
     pub(in crate::layout) fn label_mark(&self) -> Option<&RunProps> {

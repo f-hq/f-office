@@ -87,6 +87,8 @@ pub(super) struct LinePlace {
     pub(super) paragraph: crate::body::ParagraphId,
     /// The language of its paragraph.
     pub(super) language: Option<crate::item_sources::LanguageId>,
+    /// The number of runs of the paragraph's run-on leads, which come before its own.
+    pub(super) lead_runs: u32,
 }
 
 /// What tracked changes say of the floating drawings that a line anchors.
@@ -1652,13 +1654,13 @@ impl Layout<'_> {
 
     /// The line text of `line`, whose clusters start at `start` with the edges, the link edges
     /// and the order of `drawn`, with the edges of the column that holds it, its line column,
-    /// and the part inside that column of the space before `before` above it; `last` when it is
-    /// the last line of its paragraph. It takes the drawings that the line drew.
+    /// and the part inside that column of the space before `before` above it; `place` is the
+    /// line's place. It takes the drawings that the line drew.
     fn placed_text(
         &mut self,
         line: &Line,
         (start, drawn): (Length, &draw::DrawnSteps),
-        (last, before): (bool, Length),
+        (place, before): (&LinePlace, Length),
     ) -> LineText {
         LineText {
             column: (self.column.left, self.column.left + self.column.width),
@@ -1666,7 +1668,7 @@ impl Layout<'_> {
             // before above the column's top, where the page drops it.
             kept_before: before.min((self.y - self.column_top).max(Length::ZERO)),
             drawings: self.output.take_open_drawings(self.y),
-            ..line_text(line, start, drawn, last)
+            ..line_text(line, start, drawn, (place.last, place.lead_runs))
         }
     }
 
@@ -1754,7 +1756,7 @@ impl Layout<'_> {
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
-        let text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
+        let text = self.placed_text(line, (origin.x, &drawn), (&place, before));
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),

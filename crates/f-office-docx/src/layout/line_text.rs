@@ -96,7 +96,8 @@ pub(crate) struct RunSpan {
     pub(crate) start: u32,
     /// The byte after the last that it holds.
     pub(crate) end: u32,
-    /// The index of the run among the runs of the paragraph; none for a list label.
+    /// The index of the run among the runs that the document gives the paragraph; none for a
+    /// list label and for the text of a run-on lead, whose runs are those of its own paragraph.
     pub(crate) run: Option<u32>,
 }
 
@@ -188,8 +189,13 @@ pub enum LineTextEnd {
 /// at the edges of `drawn`, with the edges of a link's box over them at its link edges (empty
 /// when they are the edges), the piece at each visual place being the piece of `line` that its
 /// order names there (empty when the orders are the same); `last` when it is the last line of
-/// its paragraph.
-pub(super) fn line_text(line: &Line, start: Length, drawn: &DrawnSteps, last: bool) -> LineText {
+/// its paragraph, which starts with the `lead_runs` runs of its run-on leads.
+pub(super) fn line_text(
+    line: &Line,
+    start: Length,
+    drawn: &DrawnSteps,
+    (last, lead_runs): (bool, u32),
+) -> LineText {
     let (edges, link_edges) = (&drawn.edges, &drawn.link_edges);
     let visual_of = visual_places(&drawn.order, line.placed.len());
     let hyphen = line.hyphen.and_then(|_| {
@@ -213,8 +219,8 @@ pub(super) fn line_text(line: &Line, start: Length, drawn: &DrawnSteps, last: bo
                 read.label = text_offset(read.text.len());
             }
             if let Piece::Glyph(glyph) = placed.piece {
-                let run = (!glyph.label).then_some(glyph.place.run).flatten();
-                read.span(run, start);
+                let run = glyph.place.run.filter(|_| !glyph.label);
+                read.span(run.and_then(|run| run.checked_sub(lead_runs)), start);
             }
         }
     }

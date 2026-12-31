@@ -2001,24 +2001,31 @@ impl<'a> Layout<'a> {
         let space_before = resolved.props.space_before();
         if break_before && self.column.cell.is_none() && !self.page_has_no_line() {
             self.new_page();
-            if self.drops_leading_break_space() {
-                // From Word 2013 on, the paragraph has no space above it there.
-                self.previous = None;
-                self.advance_space(-space_before);
-            } else if resolved.props.flags().page_break_before
-                && super::decisions::space_above_after(&self.context.quirks, space_before).is_some()
-            {
-                // Before it, a paragraph with a page break before it keeps the part of its
-                // space before that is larger than the space after of the paragraph before
-                // the break, which stays on the page before, as at the top of a section that
-                // starts a new page.
-                self.section_previous = self.previous.take();
-            } else {
-                self.previous = None;
-            }
+            self.top_after_own_break(resolved);
         }
         if with_frame {
             self.advance_space(-space_before);
+        }
+    }
+
+    /// Takes the space above the paragraph with the properties `resolved` at the top of the page
+    /// that it just started itself, from the paragraph before the break.
+    pub(super) fn top_after_own_break(&mut self, resolved: &Resolved) {
+        let space_before = resolved.props.space_before();
+        if self.drops_leading_break_space() {
+            // From Word 2013 on, the paragraph has no space above it there.
+            self.previous = None;
+            self.advance_space(-space_before);
+        } else if resolved.props.flags().page_break_before
+            && super::decisions::space_above_after(&self.context.quirks, space_before).is_some()
+        {
+            // Before it, a paragraph with a page break before it keeps the part of its
+            // space before that is larger than the space after of the paragraph before
+            // the break, which stays on the page before, as at the top of a section that
+            // starts a new page.
+            self.section_previous = self.previous.take();
+        } else {
+            self.previous = None;
         }
     }
 
@@ -2853,7 +2860,7 @@ impl<'a> Layout<'a> {
             frame,
             (piece, normal),
             ((index, lines.len(), paragraph.id), first),
-            resolved.language,
+            resolved,
             (
                 bidi,
                 stays_on_page,
@@ -5304,7 +5311,7 @@ fn anchors_drawings(paragraph: &Paragraph, later: &[usize]) -> bool {
 }
 
 /// The place of line `index` of a paragraph of `count` lines with the ID `paragraph` and the
-/// language `language`, which lies in the piece `narrowed` that the wraps of its page leave,
+/// properties `resolved`, which lies in the piece `narrowed` that the wraps of its page leave,
 /// or else at `normal`, the start and width in its column that the paragraph's frame `frame`
 /// gives: a wrap on the line's left moves its start to the piece's wrap edge, and the line
 /// keeps part of its start past it. The first line's own indent counts on a left-to-right
@@ -5341,7 +5348,8 @@ fn line_place(
         equation_line: super::line::EquationLine::Whole,
         anchored: super::line::AnchoredDrawings::Unchanged,
         paragraph,
-        language,
+        language: resolved.language,
+        lead_runs: resolved.lead_runs(),
     }
 }
 

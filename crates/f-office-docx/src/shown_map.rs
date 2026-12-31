@@ -5,40 +5,43 @@
 //! read from (its source spans), and the text source map the bytes of each run element in the
 //! source's text; the map joins them character by character.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart};
 
+use crate::body::NoteMark;
 use crate::source_span::ParagraphSpans;
 use crate::text::capitals::Casing;
 use crate::text::{OBJECT_REPLACEMENT, invisible_kind};
 use crate::text_blocks::AddressStep;
 use crate::text_map::ParagraphHead;
-use crate::text_source::Affinity;
+use crate::text_source::{Affinity, NOTE_MARKS};
 use crate::transaction::{EditPosition, SourceDocument};
 
 #[cfg(test)]
 mod tests;
 
-/// The map between the text that the layout shows of a paragraph, its list label first, and
+/// The map between the text that the layout shows of a paragraph, its list label first and then
+/// the text of the paragraphs before it that run on into it over their hidden marks, and
 /// the text of the paragraph in the source (**Shown map**), which holds the text of the
 /// paragraphs whose deleted marks joined them to it before its own.
 ///
 /// A character that the layout shows as the source holds it, or as its capital where the run
 /// shows capitals, meets that character, as an object in its text line meets its own object
-/// replacement character. A character of the source that the layout's text leaves out, such as
+/// replacement character and the number of a note's mark, all of it, that of the mark. A character of the source that the layout's text leaves out, such as
 /// a soft hyphen, a break that the text does not show, an object for which the layout places no
 /// object, an invisible formatting character or the text of a hidden run, meets no shown
 /// character. A shown character that no character of the source gives, such as a list label, a
-/// symbol, a note mark or the value of a field that the layout computes, takes no source text
+/// symbol or the value of a field that the layout computes, takes no source text
 /// and lies where it stands in the source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ShownMap {
     /// The paragraph's own element (`w:p`).
     paragraph: NodeKey,
-    /// The bytes at the start of the shown text that its list label shows.
+    /// The bytes at the start of the shown text that its list label and the text of its run-on
+    /// leads show, which are no text of the paragraph.
     label: u32,
     /// The stretches of the shown text past the label with the stretch of the paragraph's text
     /// that each shows, in the order of both texts.
@@ -63,7 +66,8 @@ impl ShownMap {
     }
 
     /// The position of the source at the byte `shown` of the shown text, on the side
-    /// `affinity`: in the list label, the start of the source's text; inside a shown character
+    /// `affinity`: in the list label and in the text of a run-on lead, the start of the source's
+    /// text; inside a shown character
     /// that its source character gives as more than one, such as a capital of two letters, the
     /// place after that source character; where two stretches of the source meet, such as
     /// before and after the text of a hidden run, the end of the earlier for
@@ -73,7 +77,8 @@ impl ShownMap {
         EditPosition::new(self.paragraph, self.source_at(shown, affinity), affinity)
     }
 
-    /// The byte of the shown text at the position `at` of the source: past the list label;
+    /// The byte of the shown text at the position `at` of the source: past the list label and the
+    /// text of the run-on leads;
     /// inside a stretch of the source that the layout shows otherwise, such as a letter shown as
     /// two capitals, the place before it, and at its end on the side before, the place after
     /// it; in text that the layout leaves out, the place where
@@ -208,7 +213,13 @@ impl SourceDocument {
         let source = SourceText::of(self, paragraph)?;
         let runs: Vec<Option<NodeKey>> = spans.runs.iter().map(|run| run.key(part)).collect();
         let len = u32::try_from(shown.len()).ok()?;
-        let label = head.label_len.min(len);
+        // The text of the run-on leads has no run of the paragraph, as its label has none.
+        let spans = head.run_spans.iter();
+        let label = spans
+            .take_while(|span| span.run.is_none())
+            .map(|span| span.end)
+            .fold(head.label_len, u32::max)
+            .min(len);
         let fits = |at: u32| shown.is_char_boundary(at as usize);
         if !fits(label)
             || head
@@ -269,6 +280,8 @@ struct SourceText {
     runs: HashMap<NodeKey, Vec<Range<usize>>>,
     /// The run element of each stretch of `text` that one holds, in order.
     owners: Vec<(Range<usize>, NodeKey)>,
+    /// The bytes of `text` at which the mark of a note stands whose number the layout shows.
+    note_marks: BTreeSet<usize>,
 }
 
 impl SourceText {
@@ -298,6 +311,12 @@ impl SourceText {
                 }),
         );
         owners.sort_by_key(|(range, _)| range.start);
+        let note_marks = walk
+            .stops
+            .iter()
+            .filter(|stop| shows_note_number(part, stop.node))
+            .map(|stop| stop.at)
+            .collect();
         let mut runs: HashMap<NodeKey, Vec<Range<usize>>> = HashMap::new();
         for (range, run) in &owners {
             runs.entry(*run).or_default().push(range.clone());
@@ -306,6 +325,7 @@ impl SourceText {
             text: map.text().to_owned(),
             runs,
             owners,
+            note_marks,
         })
     }
 
@@ -374,6 +394,11 @@ impl Join<'_> {
             } else if crate::text::shows_as_transcoded(source, ch) {
                 self.push((shown, shown + len), (at, at + source_len), false);
                 (shown, from) = (shown + len, at + source_len);
+            } else if self.source.note_marks.contains(&at) {
+                let rest = at + source_len;
+                let number_end = self.note_number_end((shown, end), (ranges, rest));
+                self.push((shown, number_end), (at, rest), false);
+                (shown, from) = (number_end, rest);
             } else if vanishes(source) {
                 from = at + source_len;
             } else {
@@ -383,6 +408,50 @@ impl Join<'_> {
         }
         self.cursors.insert(run, from);
         self.at = self.at.max(from);
+    }
+
+    /// The end of the number of a note's mark that starts the shown bytes `start` to `end` of a run
+    /// span: where the text of the run after the mark, from the byte `from` of the source in the
+    /// run's bytes `ranges`, goes on in them, or their end when it does not.
+    fn note_number_end(
+        &self,
+        (start, end): (u32, u32),
+        (ranges, from): (&[Range<usize>], usize),
+    ) -> u32 {
+        self.shown
+            .get(start as usize..end as usize)
+            .into_iter()
+            .flat_map(str::char_indices)
+            .skip(1)
+            .filter_map(|(at, _)| Some(start + u32::try_from(at).ok()?))
+            .find(|&at| self.goes_on((at, end), (ranges, from)))
+            .unwrap_or(end)
+    }
+
+    /// Whether the shown bytes `shown` to `end` show the text of a run from the byte `from` of
+    /// the source on, in the run's bytes `ranges`, up to their end.
+    fn goes_on(
+        &self,
+        (mut shown, end): (u32, u32),
+        (ranges, mut from): (&[Range<usize>], usize),
+    ) -> bool {
+        while shown < end {
+            let (Some(ch), Some((at, source))) =
+                (self.shown_char(shown), self.source.run_char(ranges, from))
+            else {
+                return false;
+            };
+            if source == ch
+                || self.capital(source, shown).is_some()
+                || crate::text::shows_as_transcoded(source, ch)
+            {
+                shown += char_len(ch);
+            } else if !vanishes(source) {
+                return false;
+            }
+            from = at + source.len_utf8();
+        }
+        true
     }
 
     /// Joins the shown bytes `start` to `end`, which no run span holds, with the source's text
@@ -474,6 +543,15 @@ impl Join<'_> {
             same,
         });
     }
+}
+
+/// Whether `node` of `part` is the mark of a note that shows the note's number: the note's own
+/// mark, or a reference to it without a mark of its own (`w:customMarkFollows`).
+fn shows_note_number(part: &XmlPart, node: NodeKey) -> bool {
+    NOTE_MARKS
+        .iter()
+        .any(|name| part.is(node, crate::ns::W, name))
+        && NoteMark::read(part, node) == NoteMark::Number
 }
 
 /// Whether the layout's text may leave out the source's character `ch`: a soft hyphen, which
