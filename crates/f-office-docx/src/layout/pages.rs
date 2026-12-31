@@ -2045,6 +2045,8 @@ impl<'a> Layout<'a> {
         self.page_notes.clear_page_section_state();
         self.align_blocks.clear();
         self.page_float_bottom = None;
+        // The number of the next page, before the page gives its items away.
+        let next = self.page_number(index + 1);
         let info = self.page_info(index);
         self.output.page_infos.push(info);
         let page_text =
@@ -2070,7 +2072,7 @@ impl<'a> Layout<'a> {
             .pages
             .push(Page::new(page.width, page.height, page.orientation, items));
         crate::work::count(crate::work::Counter::PagesLaidOut, 1);
-        self.adopt_pending_or_margins(adopt_pending);
+        self.adopt_pending_or_margins(adopt_pending, next);
         if self.context.earlier.header_styles.0.is_some() {
             self.measure_body();
         }
@@ -2085,15 +2087,16 @@ impl<'a> Layout<'a> {
     }
 
     /// Adopts a pending continuous section onto the freshly started page (when `adopt_pending`),
-    /// or updates side margins for mirrored pages on the current section.
-    fn adopt_pending_or_margins(&mut self, adopt_pending: bool) {
+    /// or updates side margins for mirrored pages on the current section. The page has the number
+    /// `number`.
+    fn adopt_pending_or_margins(&mut self, adopt_pending: bool, number: i64) {
         if !adopt_pending {
             self.pending = None;
         }
         if let Some(pending) = self.pending.take() {
             let saved = self.output.line_count;
             let index = pending.index();
-            self.adopt_pending(&pending);
+            self.adopt_pending(&pending, number);
             if self.needs_restart_blank_page(index) {
                 self.output.blank_pages.push(self.output.pages.len());
                 self.new_page();

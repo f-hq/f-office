@@ -56,7 +56,19 @@ pub(super) struct PendingFrame {
     /// Where the body ends, by the slot of the kind.
     bottoms: [Length; 3],
     /// The number of the page after the page being filled.
-    number: i64,
+    numbers: PendingNumbers,
+}
+
+/// The number of the page after the one on which a continuous section starts, and what tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingNumbers {
+    /// The number where the section puts something on the page on which it starts, which is
+    /// then its first page.
+    shared: i64,
+    /// The number where nothing of the section fits there, so that the next page is its first.
+    moved: i64,
+    /// Where the section starts on its page: the cursor, the column and the count of items.
+    from: (Length, usize, usize),
 }
 
 impl PendingFrame {
@@ -236,16 +248,9 @@ impl Layout<'_> {
     /// [`Self::adopt`] takes them there, and where their body starts and ends, measured as
     /// [`Self::measure_body`] measures it when that page starts.
     fn pending_frame(&mut self, index: usize) -> Option<PendingFrame> {
-        let (section, restarts) = self
-            .sections
-            .get(index)
-            .map(|s| (s.section, s.restarts_numbers))?;
-        let number = if restarts {
-            section.first_page_number
-        } else {
-            self.page_number(self.output.pages.len()).saturating_add(1)
-        };
-        let even = matches!(Parity::of(number), Parity::Even);
+        let section = self.sections.get(index)?.section;
+        let numbers = self.pending_numbers(index)?;
+        let even = matches!(Parity::of(numbers.shared), Parity::Even);
         let mut frame = section.body_frame();
         (frame.left, frame.right) = frame.side_margins(self.settings.side_margins, even);
         // With the styled text of an earlier pass, the header and footer show the `STYLEREF`
@@ -261,8 +266,53 @@ impl Layout<'_> {
             section: frame,
             tops,
             bottoms,
-            number,
+            numbers,
         })
+    }
+
+    /// The numbers of the page after the page being filled, on which continuous section `index`
+    /// starts. A section that starts its numbers again counts the page that it shares as its
+    /// first, though that page shows the number of the section before. Under different odd and
+    /// even headers (`w:evenAndOddHeaders`), it does so only where the start is on that page's
+    /// side; else its numbers start on the next page, which has the other side. A section that
+    /// does not start them again goes on from the section before it.
+    fn pending_numbers(&self, index: usize) -> Option<PendingNumbers> {
+        let layout = self.sections.get(index)?;
+        let page = self.page_number(self.output.pages.len());
+        let (shared, moved) = if layout.restarts_numbers {
+            let start = layout.section.first_page_number;
+            let other_side =
+                self.settings.even_and_odd_headers && Parity::of(start) != Parity::of(page);
+            (start.saturating_add(i64::from(!other_side)), start)
+        } else {
+            let next = self.pending.as_ref().map_or_else(
+                || page.saturating_add(1),
+                |pending| self.pending_number(pending),
+            );
+            (next, next)
+        };
+        Some(PendingNumbers {
+            shared,
+            moved,
+            from: self.section_cursor(),
+        })
+    }
+
+    /// Where the layout stands on the page being filled: the cursor, the column and the count of
+    /// the items on the page.
+    fn section_cursor(&self) -> (Length, usize, usize) {
+        (self.y, self.column_index, self.items.count())
+    }
+
+    /// The number of the page after the page being filled, on which the section of `pending`
+    /// started, as far as that page is laid out.
+    fn pending_number(&self, pending: &PendingFrame) -> i64 {
+        let numbers = pending.numbers;
+        if self.section_cursor() == numbers.from {
+            numbers.moved
+        } else {
+            numbers.shared
+        }
     }
 
     /// Reconciles active footnotes before starting continuous section `index` on the current page.
@@ -449,17 +499,17 @@ impl Layout<'_> {
 
     /// Makes a section the current one from the page being filled on.
     pub(super) fn adopt(&mut self, index: usize) {
-        if self.take_section(index) {
+        if self.take_section(index, None) {
             self.measure_body();
             self.start_wraps();
         }
     }
 
     /// Makes the continuous section of `pending`, which started on the page before, the
-    /// current one from the page being filled on, with the frame that was measured for its
-    /// pages when it started.
-    pub(super) fn adopt_pending(&mut self, pending: &PendingFrame) {
-        if self.take_section(pending.index()) {
+    /// current one from the page being filled on, which has the number `number`, with the frame
+    /// that was measured for its pages when it started.
+    pub(super) fn adopt_pending(&mut self, pending: &PendingFrame, number: i64) {
+        if self.take_section(pending.index(), Some(number)) {
             self.tops = pending.tops;
             self.bottoms = pending.bottoms;
             self.start_wraps();
@@ -468,8 +518,9 @@ impl Layout<'_> {
 
     /// Takes the numbers, the page settings, the device, the side margins and the columns of
     /// section `index` from the page being filled on, as [`Self::adopt`] does before it
-    /// measures the frame; `false` when the flow has no such section.
-    fn take_section(&mut self, index: usize) -> bool {
+    /// measures the frame; `false` when the flow has no such section. The page has the number
+    /// `number`, or without one the section's start or the number after the page before.
+    fn take_section(&mut self, index: usize, number: Option<i64>) -> bool {
         let Some((section, restarts)) = self
             .sections
             .get(index)
@@ -487,11 +538,11 @@ impl Layout<'_> {
             },
             |p| p.number.saturating_add(1),
         );
-        self.number_start = if restarts {
+        self.number_start = number.unwrap_or(if restarts {
             section.first_page_number
         } else {
             next
-        };
+        });
         let restart = section.line_numbers.map(|n| n.restart);
         if restart != Some(LineNumberRestart::Continuous) {
             self.output.line_count.0 = 0;
@@ -519,8 +570,8 @@ impl Layout<'_> {
             let offset = index.saturating_sub(self.output.pages.len() + 1);
             return PageInfo {
                 section: pending.index,
-                number: pending
-                    .number
+                number: self
+                    .pending_number(pending)
                     .saturating_add(f_office_units::count_factor(offset)),
                 first: false,
             };
@@ -755,6 +806,35 @@ mod tests {
         // An extra empty paragraph on page 2 keeps section 1 on page 2.
         let kept = run(true);
         assert_eq!(kept.section.0, 0);
+    }
+
+    #[test]
+    fn a_continuous_section_counts_the_page_that_it_shares_as_its_first() {
+        const PAGE: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
+        const LINE: &str = r#"<w:p><w:pPr><w:spacing w:line="480" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#;
+        const NEXT: &str = r#"<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>b</w:t></w:r></w:p>"#;
+        let section = |start: &str| {
+            format!(r#"<w:sectPr><w:type w:val="continuous"/>{PAGE}{start}</w:sectPr>"#)
+        };
+        let starts = |number: u32| section(&format!(r#"<w:pgNumType w:start="{number}"/>"#));
+        // The number of the page after the one with `lines` lines of the first section.
+        let next = |lines: usize, rest: &str| {
+            let first = format!(r#"<w:sectPr>{PAGE}<w:pgNumType w:start="20"/></w:sectPr>"#);
+            let end = LINE.replace("</w:pPr>", &format!("{first}</w:pPr>"));
+            let lines = LINE.repeat(lines - 1);
+            let xml = format!(r#"<w:body xmlns:w="{W}">{lines}{end}{rest}</w:body>"#);
+            flow_body(&xml, |layout| layout.page_info(1).number)
+        };
+        let text = LINE.to_owned() + NEXT;
+        assert_eq!(next(3, &(text.clone() + &starts(5))), 6);
+        assert_eq!(next(3, &(NEXT.to_owned() + &starts(0))), 1);
+        assert_eq!(next(3, &(text.clone() + &section(""))), 21);
+        // Nothing of the section fits on the page of the first one.
+        assert_eq!(next(27, &(text.clone() + &starts(5))), 5);
+        // Two sections start on the page: the last start counts, or else the one before it.
+        let middle = LINE.replace("</w:pPr>", &format!("{}</w:pPr>", starts(5)));
+        assert_eq!(next(3, &(middle.clone() + &text + &starts(8))), 9);
+        assert_eq!(next(3, &(middle + &text + &section(""))), 6);
     }
 
     #[test]
