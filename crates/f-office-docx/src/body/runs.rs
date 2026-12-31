@@ -1758,7 +1758,11 @@ fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
     let frame_left = left.toward_zero_whole(twip) + (box_width - cx).div_round(2);
     let frame_top = top.toward_zero_whole(twip) + (box_height - cy).div_round(2);
     let picture = Edges::placed(frame_left, frame_top, raw_width, raw_height)
-        .and_then(|frame| Picture::read(reader, inline, frame));
+        .and_then(|frame| Picture::read(reader, inline, frame))
+        .map(|picture| Picture {
+            source: SourceSpan::of(doc, drawing),
+            ..picture
+        });
     // A shape takes the same room, and shows its look and its text box in its box.
     let shape = picture
         .is_none()
@@ -1769,7 +1773,10 @@ fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
             height,
             left,
             top,
-            shape,
+            shape: crate::floating::Floating {
+                source: SourceSpan::of(doc, drawing),
+                ..shape
+            },
             drops: false,
             rule: None,
             anchor_locked: false,

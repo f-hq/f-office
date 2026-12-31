@@ -2117,6 +2117,9 @@ impl Layout<'_> {
             && box_cut.is_none()
             && !in_cell
             && decisions::inline_picture_cut(&self.context.quirks, || Some(())).is_some();
+        let frame = (exact_x + picture.left, top + picture.top);
+        self.output
+            .note_drawing(&picture.source, (frame, (picture.width, picture.height)));
         let shown = self.show_figure(picture.figure().filter(|_| !label));
         let base = self.items.len();
         let (items, pending) = match upright {
@@ -2706,6 +2709,10 @@ impl Layout<'_> {
             };
             (exact_x + drawing.left, top, size)
         };
+        self.output.note_drawing(
+            &drawing.shape.source,
+            ((left, top), size.sides()),
+        );
         let items = self.draw_sized((&drawing.shape, size), left, top);
         let shown = self.show_figure(drawing.shape.figure());
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {

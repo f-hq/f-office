@@ -16,6 +16,7 @@ use crate::numbering::ListCounters;
 use crate::picture::{BLIP_IMAGE, Picture, embedded_image};
 use crate::props::Align;
 use crate::reader::PartReader;
+use crate::source_span::SourceSpan;
 use crate::warnings::{ChartReason, Drawing, GroupTransform, Reason};
 use f_office_drawingml::Feature;
 use f_office_drawingml::color::{DrawColor, percentage};
@@ -372,6 +373,9 @@ pub struct Floating {
     /// The text that describes a DrawingML drawing (`wp:docPr/@descr` of `wp:anchor` or
     /// `wp:inline`), when it is not empty.
     pub(crate) alt: Option<Box<str>>,
+    /// The element (`w:drawing`) that a DrawingML drawing was read from; none for a part of a
+    /// group and for a VML drawing.
+    pub(crate) source: SourceSpan,
 }
 
 /// The markup that a floating drawing comes from, whose rules its alignment takes.
@@ -576,6 +580,7 @@ impl Floating {
             vml_wrap_pad: (Length::ZERO, Length::ZERO),
             vml_side_reach: (Length::ZERO, Length::ZERO),
             alt: None,
+            source: SourceSpan::NONE,
         }
     }
 }
@@ -772,6 +777,7 @@ pub(crate) fn read_anchor(reader: &mut PartReader, drawing: NodeId) -> Option<Fl
             .and_then(|value| value.parse().ok())
             .unwrap_or(0),
         alt: crate::picture::alternative_text(doc, anchor),
+        source: SourceSpan::of(doc, drawing),
         ..Floating::in_part(reader.part())
     };
     if let Some(picture) = Picture::read(reader, anchor, Edges::sized(raw_width, raw_height)) {

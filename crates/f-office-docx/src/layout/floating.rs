@@ -731,6 +731,8 @@ impl Layout<'_> {
                 Some((anchor.0.paragraph, anchor.1)),
             ),
         );
+        self.output
+            .note_drawing(&drawing.source, ((x, y), (size.width, height)));
         let page = (self.section.width, page_height);
         self.show_floating((drawing, size), (x, y), page, Some(anchor.0));
     }
@@ -3851,6 +3853,11 @@ impl Size {
             width: drawing.width,
             height: drawing.height,
         }
+    }
+
+    /// The width and the height.
+    pub(super) const fn sides(self) -> (Length, Length) {
+        (self.width, self.height)
     }
 
     /// This size with the height `height`.

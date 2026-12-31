@@ -688,6 +688,11 @@ impl Layout<'_> {
             let top = t.y(line.top);
             let base = t.y(line.top + line.baseline);
             let bottom = t.y(line.top + line.height);
+            for drawing in &mut line.text.drawings {
+                let from = line.top + drawing.below;
+                drawing.below = t.y(from) - top;
+                drawing.height = t.y(from + drawing.height) - t.y(from);
+            }
             (line.top, line.baseline, line.height) = (top, base - top, bottom - top);
             line.text.map_across(|x| t.x(x));
         }

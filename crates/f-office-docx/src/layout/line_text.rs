@@ -6,6 +6,7 @@ use f_office_units::Length;
 
 use super::line::draw::DrawnSteps;
 use crate::lines::{EndHyphen, Line, LineEnd, Piece};
+use crate::source_span::SourceSpan;
 use crate::text::{OBJECT_REPLACEMENT, public_text_char};
 use crate::text_map::text_offset;
 
@@ -48,6 +49,24 @@ pub struct LineText {
     /// first line of a paragraph, which the box of a link over the line can cover; zero on the
     /// other lines.
     pub(crate) kept_before: Length,
+    /// The drawings of the text that the layout placed with the line, each with its frame.
+    pub(crate) drawings: Vec<DrawingPlace>,
+}
+
+/// Where the frame of a drawing lies beside the line that the layout placed it with (**Drawing
+/// place**), before the drawing turns about its middle. The line takes it along when it moves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DrawingPlace {
+    /// The element that the drawing was read from.
+    pub(crate) source: SourceSpan,
+    /// The left edge of the frame on the page.
+    pub(crate) left: Length,
+    /// The top of the frame below the top of the line, negative above it.
+    pub(crate) below: Length,
+    /// The width of the frame.
+    pub(crate) width: Length,
+    /// The height of the frame.
+    pub(crate) height: Length,
 }
 
 impl LineText {
@@ -59,6 +78,11 @@ impl LineText {
         for cluster in &mut self.clusters {
             (cluster.left, cluster.right) = (across(cluster.left), across(cluster.right));
             cluster.link = (across(cluster.link.0), across(cluster.link.1));
+        }
+        for drawing in &mut self.drawings {
+            let right = across(drawing.left + drawing.width);
+            drawing.left = across(drawing.left);
+            drawing.width = right - drawing.left;
         }
     }
 }
@@ -326,6 +350,7 @@ impl Reading {
             runs: self.runs,
             label: self.label,
             kept_before: Length::ZERO,
+            drawings: Vec::new(),
         }
     }
 }

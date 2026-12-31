@@ -190,6 +190,7 @@ pub(super) struct RowMark {
     tables: usize,
     pictures: usize,
     drawings: usize,
+    open_drawings: usize,
     styled: Option<super::style_refs::RecordMark>,
     chapter_number: Option<i64>,
     section_previous: Option<super::Previous>,
@@ -268,6 +269,7 @@ impl OutputMark {
             // A record for the tagged PDF, which the items name by place, so that a figure
             // that a trial drew stays, named by no item when the trial is rewound.
             figures: _,
+            open_drawings: _,
             // A count that only numbers story parts, so a number that a trial took stays taken,
             // and the current part, set around the endnotes as `endnote` is.
             story_parts: _,
@@ -1492,6 +1494,7 @@ impl Layout<'_> {
             tables: self.output.tables,
             pictures: self.output.pictures.len(),
             drawings: self.output.drawings.len(),
+            open_drawings: self.output.open_drawings.len(),
             styled: self
                 .output
                 .styled
@@ -1529,6 +1532,7 @@ impl Layout<'_> {
             tables,
             pictures,
             drawings,
+            open_drawings,
             styled,
             chapter_number,
             section_previous,
@@ -1559,6 +1563,7 @@ impl Layout<'_> {
         self.output.tables = *tables;
         self.output.pictures.truncate(*pictures);
         self.output.drawings.truncate(*drawings);
+        self.output.open_drawings.truncate(*open_drawings);
         self.back_to_styled(*styled, *chapter_number);
         self.section_previous.clone_from(section_previous);
         self.table_chain = *table_chain;

@@ -1747,7 +1747,8 @@ impl Layout<'_> {
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
-        let text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
+        let mut text = self.placed_text(line, (origin.x, &drawn), (place.last, before));
+        text.drawings = self.output.take_open_drawings(self.y);
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),

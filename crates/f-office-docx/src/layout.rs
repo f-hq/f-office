@@ -61,6 +61,7 @@ pub use edit_route::{CheckpointDisabled, ContentKind, FastPathBailout, ReflowRea
 pub use floating::{LaterAnchors, NoteHeights};
 pub(crate) use incremental_state::LayoutState;
 pub(crate) use line_text::RunSpan;
+pub(crate) use line_text::DrawingPlace;
 pub use line_text::{LineText, LineTextEnd, LineTurn, TextCluster};
 pub(crate) use measure::{label_space_props, list_label_props, mark_run_props};
 pub(crate) use metafile::metafile_props;
@@ -1179,6 +1180,9 @@ impl PlacedLine {
                 cluster.left += dx;
                 cluster.right += dx;
                 cluster.link = (cluster.link.0 + dx, cluster.link.1 + dx);
+            }
+            for drawing in &mut self.text.drawings {
+                drawing.left += dx;
             }
         }
     }

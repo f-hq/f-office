@@ -75,6 +75,9 @@ pub(super) struct PassOutput {
     /// The inline shapes and text boxes measured so far, which object pieces name by index. Each
     /// shares the paragraph's drawing, so that a measure copies no text box.
     pub(super) drawings: Vec<Rc<InlineDrawing>>,
+    /// The drawings placed since the last line, each with the index of its page and its frame's
+    /// top on the page in place of its distance below a line: the next line takes them.
+    pub(super) open_drawings: Vec<(usize, super::DrawingPlace)>,
     /// The endnotes in the order of their first references.
     pub(super) endnotes: Vec<super::notes::NumberedNote>,
     /// Number of leading entries in [`Self::endnotes`] already flushed at earlier section ends.
@@ -276,6 +279,47 @@ impl PassOutput {
     /// The inline drawing that an object piece names.
     pub(super) fn drawing(&self, index: DrawingIndex) -> Option<&Rc<InlineDrawing>> {
         self.drawings.get(index.get())
+    }
+
+    /// Notes that the drawing read from `source` has the frame `frame` on the page being filled,
+    /// for the next line to take ([`Self::take_open_drawings`]). A drawing that no element of the
+    /// document gives is none that an edit can name.
+    pub(super) fn note_drawing(
+        &mut self,
+        source: &crate::source_span::SourceSpan,
+        frame: ((Length, Length), (Length, Length)),
+    ) {
+        if !source.names_element() {
+            return;
+        }
+        let ((left, top), (width, height)) = frame;
+        let place = super::DrawingPlace {
+            source: source.clone(),
+            left,
+            below: top,
+            width,
+            height,
+        };
+        self.open_drawings.push((self.pages.len(), place));
+    }
+
+    /// The drawings placed since the last line, for the line at `top` of the page being filled.
+    /// The drawings of an earlier page go to that page's last line.
+    pub(super) fn take_open_drawings(&mut self, top: Length) -> Vec<super::DrawingPlace> {
+        let here = self.pages.len();
+        let mut taken = Vec::new();
+        for (page, mut place) in std::mem::take(&mut self.open_drawings) {
+            if page == here {
+                place.below -= top;
+                taken.push(place);
+            } else if let Some(line) = (self.placed.iter_mut().rev())
+                .find(|line| line.page == page && line.upright())
+            {
+                place.below -= line.top;
+                line.text.drawings.push(place);
+            }
+        }
+        taken
     }
 
     /// Keeps the figure `figure`, and gives the identifier that an item source names it by;

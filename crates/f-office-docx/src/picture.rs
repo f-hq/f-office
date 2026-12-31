@@ -22,6 +22,7 @@ use f_office_xml::NodeId;
 use crate::body::{Block, DrawingMut, visit_drawings};
 use crate::ns::{A, ASVG, O, PIC, R, SVG_BLIP_URI, WP};
 use crate::reader::PartReader;
+use crate::source_span::SourceSpan;
 use crate::warnings::{Drawing, Reason};
 
 mod natural;
@@ -118,6 +119,9 @@ pub struct Picture {
     /// The text that describes the drawing of a picture that is a drawing of its own
     /// (`wp:docPr/@descr` of `wp:inline` or `wp:anchor`), when it is not empty.
     pub(crate) alt: Option<Box<str>>,
+    /// The element (`w:drawing`) that an inline DrawingML picture was read from; none for every
+    /// other picture.
+    pub(crate) source: SourceSpan,
 }
 
 /// The outer shadow of a picture, with the part that holds the picture, which a layout that
@@ -478,6 +482,7 @@ impl Picture {
             fill: None,
             fill_aspect: FillAspect::Ignore,
             alt: None,
+            source: SourceSpan::NONE,
         }
     }
 
