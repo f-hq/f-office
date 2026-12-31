@@ -28,6 +28,9 @@ const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
 /// The largest answer about one item.
 const MAX_ITEM_BYTES: usize = 256 * 1024;
 
+/// The most bytes of a picture of a live room, more than the site takes.
+const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
+
 /// The header of a save that names the version on which the user made the edits.
 const BASE_SEQ_HEADER: &str = "X-Base-Seq";
 
@@ -280,6 +283,59 @@ pub fn save_cloud_file(
     })
 }
 
+/// The address of the picture of the hash `sha256` of the live room of the file `handle`.
+fn picture_url(origin: &AppOrigin, handle: &CloudHandle, sha256: &str) -> String {
+    origin.url(&format!("/api/files/{}/media/{sha256}", handle.as_str()))
+}
+
+/// Stores the picture `bytes` of the hash `sha256` and the media type `content_type` for the live
+/// room of the file `handle` at `origin` (`PUT /api/files/<handle>/media/<sha256>`). A picture that the file holds already stays.
+///
+/// # Errors
+///
+/// Returns [`AuthError::SessionEnded`], [`AuthError::FileUnavailable`], and the network and
+/// answer errors of the call.
+pub fn save_picture(
+    origin: &AppOrigin,
+    token: &SessionToken,
+    handle: &CloudHandle,
+    (sha256, content_type): (&str, &'static str),
+    bytes: &[u8],
+) -> Result<(), AuthError> {
+    let request = Request::new(
+        Method::PUT,
+        picture_url(origin, handle, sha256),
+        Some(token),
+        MAX_ITEM_BYTES,
+    )
+    .body(Body::Picture(content_type, bytes));
+    item_status(auth::send(&request)?.status)
+}
+
+/// Reads the bytes of the picture of the hash `sha256` of the live room of the file `handle` at
+/// `origin` (`GET /api/files/<handle>/media/<sha256>`).
+///
+/// # Errors
+///
+/// Returns [`AuthError::SessionEnded`], [`AuthError::FileUnavailable`] for a picture that the file
+/// does not hold, and the network and answer errors of the call.
+pub fn fetch_picture(
+    origin: &AppOrigin,
+    token: &SessionToken,
+    handle: &CloudHandle,
+    sha256: &str,
+) -> Result<Vec<u8>, AuthError> {
+    let url = picture_url(origin, handle, sha256);
+    let reply = auth::send(&Request::new(
+        Method::GET,
+        url,
+        Some(token),
+        MAX_PICTURE_BYTES,
+    ))?;
+    item_status(reply.status)?;
+    Ok(reply.body)
+}
+
 /// Uploads `bytes` as a new Word document named `name` into the folder `parent` of the user's
 /// Drive at `origin`, or into its top folder when it is `None` (`POST /api/files`). The new file
 /// is at its first version, [`FIRST_SEQ`].
@@ -339,8 +395,8 @@ pub fn rename_drive_item(
 #[cfg(test)]
 mod tests {
     use super::{
-        DriveItemKind, FIRST_SEQ, fetch_cloud_file, fetch_item, list_folder, rename_drive_item,
-        save_cloud_file, upload_to_drive,
+        DriveItemKind, FIRST_SEQ, fetch_cloud_file, fetch_item, fetch_picture, list_folder,
+        rename_drive_item, save_cloud_file, save_picture, upload_to_drive,
     };
     use crate::host::desktop::auth::mock_site::MockSite;
     use crate::host::desktop::auth::{AuthError, DOCX_MIME};
@@ -442,6 +498,30 @@ mod tests {
             let line = head.lines().next().unwrap_or_default();
             assert!(!line.contains(token.expose()), "{line}");
         }
+    }
+
+    #[test]
+    fn a_picture_of_a_room_goes_to_its_file_and_comes_back_by_its_hash() {
+        let site = MockSite::start();
+        let (origin, token) = (site.origin(), site.session());
+        let plan = handle("PlanPlanPlanPlanPlan01");
+        site.add_file(plan.as_str(), "Plan.docx", DOCX_MIME, b"PK first");
+        let (hash, bytes) = ("0a".repeat(32), b"\x89PNG\x00\xff\r\n");
+        let missing = fetch_picture(&origin, &token, &plan, &hash);
+        assert_eq!(missing, Err(AuthError::FileUnavailable));
+        save_picture(&origin, &token, &plan, (&hash, "image/png"), bytes).expect("stored");
+        assert_eq!(site.pictures(plan.as_str()), [bytes.to_vec()]);
+        assert!(site.heads().iter().any(|head| {
+            head.starts_with(&format!("PUT /api/files/{}/media/{hash} ", plan.as_str()))
+                && head.contains("image/png")
+        }));
+        let picture = fetch_picture(&origin, &token, &plan, &hash);
+        assert_eq!(picture, Ok(bytes.to_vec()));
+        site.end_sessions();
+        assert_eq!(
+            save_picture(&origin, &token, &plan, (&hash, "image/png"), bytes),
+            Err(AuthError::SessionEnded)
+        );
     }
 
     #[test]

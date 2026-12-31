@@ -163,8 +163,9 @@ impl ParsedDocx {
             .and_then(|read| Relationship::by_type(&read.relationships, "/officeDocument"))
             .and_then(|relationship| relationship.rel_type.strip_suffix("officeDocument"))
             .map(str::to_owned);
-        let mut parts =
-            SourceParts::new(&self.main, package.limits().xml).with_names(package.part_names());
+        let mut parts = SourceParts::new(&self.main, package.limits().xml)
+            .with_names(package.part_names())
+            .with_package(package);
         if let Some(types) = types {
             parts = parts.with_types(&types);
         }

@@ -78,6 +78,47 @@ impl SourceParts {
         self.staged.namespace(namespace)
     }
 
+    /// The parts, which read the files of pictures from `package` when an edit needs them.
+    pub(crate) fn with_package(mut self, package: &Package) -> Self {
+        self.staged = self.staged.with_package(package);
+        self
+    }
+
+    /// The bytes of the part `name`, also of one that no edit read, such as the file of a
+    /// picture.
+    pub(crate) fn file(&self, name: &str) -> Option<Arc<[u8]>> {
+        self.staged.file(name)
+    }
+
+    /// Whether an edit added the part `name`.
+    pub(crate) fn is_added(&self, name: &str) -> bool {
+        self.staged.is_added(name)
+    }
+
+    /// The name of a file of a picture with the bytes `bytes`, if the package holds one.
+    pub(super) fn media_of(&self, bytes: &[u8]) -> Option<String> {
+        self.staged.media_of(bytes)
+    }
+
+    /// The ID of a relationship of the part that holds the story at work to the picture `name`: of
+    /// one that an edit added when `added`.
+    pub(super) fn story_picture_id(&self, name: &str, added: bool) -> Option<String> {
+        let held = self
+            .staged
+            .relationships_by_types(self.story_part(), &["/image"]);
+        let found = held.into_iter().find(|(id, target)| {
+            key(target) == key(name)
+                && !(added && self.staged.had_relationship(self.story_part(), id))
+        });
+        found.map(|(id, _)| id)
+    }
+
+    /// The internal target of the relationship `id` of the part `owner`.
+    pub(crate) fn target_of(&self, owner: &str, id: &str) -> Option<String> {
+        let (_, target, external) = self.staged.relationship(owner, id)?;
+        (!external).then_some(target)
+    }
+
     /// Reads the part `name` from `package`, clean, when the parts do not hold it yet.
     pub(crate) fn read_from(&mut self, package: &Package, name: &str) {
         self.staged.read_from(package, name);
@@ -116,11 +157,6 @@ impl SourceParts {
     /// The XML reader limits used for the parts of this source.
     pub(crate) const fn limits(&self) -> &Limits {
         self.staged.limits()
-    }
-
-    /// The raw bytes of the part `name`, whether stored as bytes or as an XML part.
-    pub(crate) fn bytes(&self, name: &str) -> Option<Arc<[u8]>> {
-        self.staged.bytes(name)
     }
 
     /// Whether the source holds the part `name`: as one of its parts, or as a part of the

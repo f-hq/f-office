@@ -13,8 +13,8 @@ use super::random::{Seeded, is_no_suggestion, random_edit, review_edit};
 use super::review::{ADA, BO, DATE, commenting, marked, replacing, reviewed, sign_in, suggest};
 use super::*;
 use crate::attributions::Claims;
-use crate::content::{MARK_KEY, PARAGRAPH_ID};
-use crate::doc::{BASE_ACTOR, STORIES_ACTOR};
+use crate::content::{MARK_KEY, PARAGRAPH_ID, PARAGRAPH_MARK};
+use crate::doc::{BASE_ACTOR, DRAWINGS_ACTOR, STORIES_ACTOR};
 use crate::stamp::{
     INSERTED, MARK_DELETED, MARK_INSERTED, Stamp, each_revision, revision_of, revision_value,
 };
@@ -92,6 +92,21 @@ impl Shared {
         attempt(&mut other, &edit).unwrap();
         let update = other.take_update().unwrap().unwrap();
         assert_eq!(self.verdict(&update), Some(false), "{edit:?}");
+    }
+
+    /// Checks that the commenter's editor refuses `edit`, which has no form as a suggestion, and
+    /// holds what it held, and that the room refuses the edit when it comes as no suggestion.
+    fn refused_plain(&mut self, edit: impl Fn(&Client) -> Edit) {
+        let before = dump(self.room.clients[1].source());
+        let own = edit(&self.room.clients[1]);
+        assert!(attempt(self.room.client(1), &own).is_err());
+        assert_eq!(dump(self.room.clients[1].source()), before);
+        assert_eq!(self.room.take(1), Vec::<Vec<u8>>::new());
+        let mut other = join(&self.server.export_snapshot().unwrap(), 9);
+        let edit = edit(&other);
+        SourceHost::apply(&mut other, &[edit], None, HistoryMode::New).unwrap();
+        let update = other.take_update().unwrap().unwrap();
+        assert_eq!(self.verdict(&update), Some(false));
     }
 
     /// What the room says of the update of an agent, a commenter with Ada's name, that edits a
@@ -935,12 +950,13 @@ fn an_update_names_the_actor_that_its_operations_are_forged_under() {
     let typed = replacing(&shared.room.clients[0], (0, 0), "x");
     edit(shared.room.client(0), typed);
     shared.send(0);
-    // The first version's two actors, which count as one, Ada's, which the room knows, and the
+    // The first version's three actors, which count as one, Ada's, which the room knows, and the
     // greatest that there is.
     for (actors, named) in [
         (&[BASE_ACTOR][..], BASE_ACTOR),
         (&[STORIES_ACTOR], BASE_ACTOR),
-        (&[STORIES_ACTOR, BASE_ACTOR], BASE_ACTOR),
+        (&[DRAWINGS_ACTOR], BASE_ACTOR),
+        (&[STORIES_ACTOR, BASE_ACTOR, DRAWINGS_ACTOR], BASE_ACTOR),
         (&[1], 1),
         (&[u64::MAX - 1], u64::MAX - 1),
     ] {
@@ -977,7 +993,7 @@ fn forged_under(server: &CollabDoc, actors: &[u64]) -> Vec<u8> {
 /// claims, and nothing of them counts as imported.
 #[test]
 fn no_copy_takes_operations_forged_under_an_actor_of_the_first_version() {
-    for actor in [BASE_ACTOR, STORIES_ACTOR] {
+    for actor in [BASE_ACTOR, STORIES_ACTOR, DRAWINGS_ACTOR] {
         refuses_forged(&mut Shared::of(&reviewed()).server, actor);
         let mut server = Shared::of(&reviewed()).server;
         let update = forged_under(&server, &[actor]);
@@ -1012,7 +1028,7 @@ fn claims_take_nothing_later_as_imported() {
     let mut claims = Claims::of(&doc).unwrap();
     let before = claims.imported().clone();
     assert!(!before.is_empty());
-    for actor in [BASE_ACTOR, STORIES_ACTOR] {
+    for actor in [BASE_ACTOR, STORIES_ACTOR, DRAWINGS_ACTOR] {
         doc.import(&forged_under(&server, &[actor])).unwrap();
         claims.follow(&doc).unwrap();
         assert_eq!(*claims.imported(), before);
@@ -1613,4 +1629,296 @@ fn formatting_of_others_on_deleted_text_stays() {
     let refused = run(shared.room.client(1), Some(&clears), false, true);
     assert_eq!(refused, Some(EditRefusal::NotAllowed));
     shared.room.check();
+}
+
+/// The document of the tests of pictures with the commenter Bo.
+fn with_pictures() -> Shared {
+    Shared::of(&super::objects::file())
+}
+
+/// The first drawing of the paragraph `index` of the body of `client`, with its paragraph.
+fn drawing_of(client: &Client, index: usize) -> (NodeKey, NodeKey) {
+    let source = client.source();
+    let paragraph = body_paragraphs(source)[index];
+    let elements = source.paragraph_elements(paragraph).unwrap();
+    let inline = elements.spans.iter().find_map(|span| span.drawing);
+    let floating = elements.floating.first().map(|object| object.drawing);
+    (inline.or(floating).unwrap(), paragraph)
+}
+
+#[test]
+fn a_commenter_changes_no_picture() {
+    for index in [0, 1] {
+        let count = {
+            let (object, paragraph) = drawing_of(&with_pictures().room.clients[1], index);
+            super::objects::every_edit(object, paragraph).len()
+        };
+        for step in 0..count {
+            let mut shared = with_pictures();
+            let (object, paragraph) = drawing_of(&shared.room.clients[1], index);
+            let edits = super::objects::every_edit(object, paragraph);
+            // An order needs a floating drawing, and a wrap in line one that floats: the edits
+            // that change nothing here are none to refuse.
+            let mut other = join(&shared.server.export_snapshot().unwrap(), 8);
+            let before = dump(other.source());
+            let (object, paragraph) = drawing_of(&other, index);
+            let same = super::objects::every_edit(object, paragraph).swap_remove(step);
+            let made = SourceHost::apply(&mut other, &[same], None, HistoryMode::New);
+            if made.is_err() || dump(other.source()) == before {
+                continue;
+            }
+            // Tracked and direct, the editor and the room both refuse it.
+            shared.refused(|client| {
+                let (object, paragraph) = drawing_of(client, index);
+                super::objects::every_edit(object, paragraph).swap_remove(step)
+            });
+            let update = other.take_update().unwrap().unwrap();
+            assert_eq!(shared.verdict(&update), Some(false), "{:?}", edits[step]);
+        }
+    }
+}
+
+#[test]
+fn a_commenter_inserts_no_picture_also_not_by_a_paste() {
+    let mut shared = with_pictures();
+    shared.refused_plain(|client| super::objects::picture(client.source().start().unwrap(), 4));
+    shared.refused(pasted);
+    // The host gets no picture to store that the room refused.
+    let copied = {
+        let mut other = Room::new(&document(&["other"], None), &[1]);
+        let at = other.clients[0].source().start().unwrap();
+        edit(other.client(0), super::objects::picture(at, 5));
+        let (object, _) = drawing_of(&other.clients[0], 0);
+        other.clients[0].source().copy_object(object).unwrap()
+    };
+    shared.refused(|client| Edit::Paste {
+        range: EditRange::caret(client.source().start().unwrap()),
+        fragment: copied.clone(),
+        format: f_office::transaction::PasteFormat::KeepSource,
+    });
+    assert_eq!(shared.room.client(1).take_new_media(), []);
+}
+
+/// The edit that pastes the first picture of the body of `client` at its start.
+fn pasted(client: &Client) -> Edit {
+    let (object, _) = drawing_of(client, 0);
+    Edit::Paste {
+        range: EditRange::caret(client.source().start().unwrap()),
+        fragment: client.source().copy_object(object).unwrap(),
+        format: f_office::transaction::PasteFormat::KeepSource,
+    }
+}
+
+#[test]
+fn a_commenter_suggests_around_a_picture() {
+    let mut shared = with_pictures();
+    // Text beside a picture, a paragraph split and joined with a floating one in it.
+    for index in [0, 1] {
+        let place = |shared: &Shared, at| {
+            let source = shared.room.clients[1].source();
+            typing(source, body_paragraphs(source)[index], at)
+        };
+        let range = EditRange::caret(place(&shared, 1));
+        let text = "typed".to_owned();
+        shared.passes(Edit::ReplaceText { range, text });
+        let at = place(&shared, 2);
+        shared.passes(Edit::SplitParagraph { at });
+        let undone = SourceHost::undo(shared.room.client(1));
+        assert!(matches!(undone, Ok(Some(_))), "{undone:?}");
+        assert_eq!(shared.send(1), Some(true));
+    }
+    shared.room.check();
+    // The deletion of text with a picture in it would delete the picture.
+    shared.refused_plain(|client| Edit::ReplaceText {
+        range: range(client, (0, 0), (0, 9)),
+        text: String::new(),
+    });
+}
+
+#[test]
+fn an_editor_who_becomes_a_commenter_takes_no_suggested_picture_back() {
+    let mut shared = with_pictures();
+    SourceHost::set_commenting(shared.room.client(1), false);
+    let paste = pasted(&shared.room.clients[1]);
+    suggest(shared.room.client(1), paste);
+    assert_eq!(shared.send(1), Some(false));
+    SourceHost::set_commenting(shared.room.client(1), true);
+    shared.refused(|client| Edit::DeleteObject {
+        object: drawing_of(client, 0).0,
+    });
+}
+
+/// A paragraph that the commenter suggests takes the floating picture of the one that it splits,
+/// and no second copy of it.
+#[test]
+fn a_forged_second_picture_in_a_suggested_paragraph_does_not_pass() {
+    let mut shared = with_pictures();
+    for doubled in [false, true] {
+        let verdict = shared.forged(|doc| {
+            let (id, held, _) = held_drawing(doc, true);
+            let (key, value) = held.split_once('\n').unwrap();
+            let maps = doc.get_map(BODY_PARAGRAPHS);
+            let own = maps.ensure_mergeable_map(&id).unwrap();
+            let new = maps.ensure_mergeable_map("77.0").unwrap();
+            // The paragraph's mark, before that of the paragraph that holds the picture.
+            let text = doc.get_text(BODY).to_string();
+            let mut marks = text.char_indices().filter(|(_, ch)| *ch == PARAGRAPH_MARK);
+            let first = marks.next().unwrap().0;
+            let at = text[..first].chars().count() + 1;
+            let body = doc.get_text(BODY);
+            body.insert(at, &PARAGRAPH_MARK.to_string()).unwrap();
+            body.mark(at..at + 1, PARAGRAPH_ID, "77.0").unwrap();
+            new.insert(MARK_INSERTED, stamp("Bo", &bo(), Some("<w:ins/>")))
+                .unwrap();
+            new.insert(key, value).unwrap();
+            if !doubled {
+                own.delete(key).unwrap();
+            }
+        });
+        assert_eq!(verdict, Some(!doubled), "doubled: {doubled}");
+    }
+}
+
+/// The value of the mark or the property `key` that `doc` holds of a drawing, with its place: the
+/// character of the body, or the paragraph's ID.
+fn held_drawing(doc: &LoroDoc, floating: bool) -> (String, String, usize) {
+    if floating {
+        let mut found = None;
+        doc.get_map(BODY_PARAGRAPHS).for_each(|id, paragraph| {
+            if let loro::ValueOrContainer::Container(loro::Container::Map(map)) = paragraph {
+                for (key, value) in crate::store::string_values(&map) {
+                    if crate::drawing::is_floating(&key) {
+                        found = Some((id.to_owned(), format!("{key}\n{value}"), 0));
+                    }
+                }
+            }
+        });
+        return found.unwrap();
+    }
+    let mut at = 0;
+    for item in doc.get_text(BODY).to_delta() {
+        let loro::TextDelta::Insert { insert, attributes } = item else {
+            continue;
+        };
+        if let Some(value) = attributes.unwrap_or_default().get(crate::content::OBJECT) {
+            let value = crate::store::string_of(Some(value)).unwrap();
+            return (String::new(), value, at);
+        }
+        at += insert.chars().count();
+    }
+    panic!("the body holds no picture");
+}
+
+#[test]
+fn forged_operations_on_a_picture_in_its_line_do_not_pass() {
+    use crate::content::OBJECT;
+    let stamped = stamp("Bo", &bo(), None);
+    let mut shared = with_pictures();
+    let mut refuses = |said: &str, forge: &dyn Fn(&LoroDoc, &str, usize)| {
+        let verdict = shared.forged(|doc| {
+            let (_, value, at) = held_drawing(doc, false);
+            forge(doc, &value, at);
+        });
+        assert_eq!(verdict, Some(false), "{said}");
+    };
+    let mark = |doc: &LoroDoc, at: usize, key: &str, value: &str| {
+        doc.get_text(BODY).mark(at..at + 1, key, value).unwrap();
+    };
+    for part in [
+        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture",
+    ] {
+        refuses(part, &|doc, _, at| mark(doc, at, &format!("o/{part}"), "1"));
+        // A part beside text that no picture stands for is no part of a suggestion either.
+        refuses(part, &|doc, _, _| {
+            let text = doc.get_text(BODY);
+            text.insert(0, "x").unwrap();
+            mark(doc, 0, INSERTED, &stamped);
+            mark(doc, 0, &format!("o/{part}"), "1");
+        });
+    }
+    refuses("another picture", &|doc, value, at| {
+        mark(doc, at, OBJECT, &value.replace("cx=", "cy="));
+    });
+    refuses("the same picture written again", &|doc, value, at| {
+        mark(doc, at, OBJECT, value);
+    });
+    refuses("no picture", &|doc, _, at| {
+        doc.get_text(BODY).unmark(at..at + 1, OBJECT).unwrap();
+    });
+    refuses("a suggested deletion", &|doc, _, at| {
+        mark(doc, at, crate::stamp::DELETED, &stamped);
+    });
+    refuses("a deletion", &|doc, _, at| {
+        doc.get_text(BODY).delete(at, 1).unwrap();
+    });
+    refuses("a suggested insertion", &|doc, value, _| {
+        doc.get_text(BODY).insert(0, "\u{fffc}").unwrap();
+        mark(doc, 0, INSERTED, &stamped);
+        mark(doc, 0, OBJECT, value);
+    });
+    refuses(
+        "a change that another operation wins over",
+        &|doc, value, at| {
+            mark(doc, at, OBJECT, &value.replace("cx=", "cy="));
+            mark(doc, at, OBJECT, value);
+        },
+    );
+}
+
+#[test]
+fn forged_operations_on_a_floating_picture_do_not_pass() {
+    let mut shared = with_pictures();
+    let mut refuses = |said: &str, forge: &dyn Fn(&loro::LoroMap, &loro::LoroMap, &str, &str)| {
+        let verdict = shared.forged(|doc| {
+            let (id, held, _) = held_drawing(doc, true);
+            let (key, value) = held.split_once('\n').unwrap();
+            let maps = doc.get_map(BODY_PARAGRAPHS);
+            let own = maps.ensure_mergeable_map(&id).unwrap();
+            let other = crate::store::paragraph_ids(&doc.get_text(BODY))
+                .into_iter()
+                .find(|other| *other != id)
+                .unwrap();
+            let other = maps.ensure_mergeable_map(&other).unwrap();
+            forge(&own, &other, key, value);
+        });
+        assert_eq!(verdict, Some(false), "{said}");
+    };
+    for part in [
+        "size", "reach", "turn", "crop", "alt", "order", "place", "wrap", "picture",
+    ] {
+        refuses(part, &|own, _, key, _| {
+            own.insert(&format!("{key}/{part}"), "1").unwrap();
+        });
+    }
+    for name in ["ins", "del"] {
+        let stamped = stamp("Bo", &bo(), None);
+        refuses(name, &|own, _, key, _| {
+            own.insert(&format!("{key}/{name}"), stamped.as_str())
+                .unwrap();
+        });
+    }
+    refuses("another drawing", &|own, _, key, value| {
+        own.insert(key, value.replace("cx=", "cy=")).unwrap();
+    });
+    refuses("a new drawing", &|own, _, _, value| {
+        own.insert("d:77.1", value).unwrap();
+    });
+    refuses("no drawing", &|own, _, key, _| own.delete(key).unwrap());
+    refuses("another paragraph", &|own, other, key, value| {
+        own.delete(key).unwrap();
+        other.insert(key, value).unwrap();
+    });
+    refuses("two paragraphs", &|_, other, key, value| {
+        other.insert(key, value).unwrap();
+    });
+    refuses(
+        "a change that another operation wins over",
+        &|own, _, key, value| {
+            own.insert(key, value.replace("cx=", "cy=")).unwrap();
+            own.insert(key, value).unwrap();
+        },
+    );
+    refuses("a value of another form", &|own, _, key, _| {
+        own.insert(key, 1).unwrap();
+    });
 }

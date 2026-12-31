@@ -185,10 +185,7 @@ impl<'d> Work<'d> {
         )
         .map_err(|fault| refusal(fault.fault))?;
         for unit in units {
-            let parent = self.part.parent(unit.node).ok_or(Refusal::NotEditable)?;
-            let index = index_in_parent(&self.part, unit.node).ok_or(Refusal::NotEditable)?;
-            self.part
-                .replace_children(parent, index..index + 1, &unit.xml)?;
+            self.write_again(unit.node, &unit.xml)?;
         }
         Ok(())
     }

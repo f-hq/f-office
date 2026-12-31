@@ -24,13 +24,15 @@ use loro::{ContainerID, ContainerTrait, Index, LoroDoc, LoroText};
 
 use crate::CollabError;
 use crate::comments::Comments;
-use crate::content::{BlockContent, BlockKind, Marks, complete, paragraph_of};
+use crate::content::{BlockContent, BlockKind, Marks, Paragraph, complete, paragraph_of};
 use crate::definitions::{self, BaseDefinitions, Writing};
 use crate::delta::CollabDelta;
 use crate::diff::diff;
+use crate::drawing::is_floating;
 use crate::engine::{
-    EngineBlock, block_node, engine_blocks, format_edits, property_edit, text_edits,
+    EngineBlock, block_node, engine_blocks, format_edits, object_edits, property_edit, text_edits,
 };
+use crate::media::{FirstPictures, Media};
 use crate::stamp::Pen;
 use crate::store::{COMMENTS, STORIES, Story, TABLES, signed, stored_chars};
 use crate::stories::{margin_ids, named_story};
@@ -189,6 +191,12 @@ fn content_types(name: &str) -> bool {
     name == "[Content_Types].xml"
 }
 
+/// Whether the part `name` is the file of a picture, whose bytes the shared document names.
+fn picture_part(name: &str) -> bool {
+    let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+    folder.rsplit('/').next() == Some("media")
+}
+
 /// Whether the part `name` is the styles part, the numbering part or the settings part of
 /// `source`, whose definitions and switch of Track Changes the shared document holds.
 fn defining_part(source: &SourceDocument, name: &str) -> bool {
@@ -216,7 +224,7 @@ fn has_deleted_mark(source: &SourceDocument, node: NodeKey) -> bool {
 fn keeps_blocks(edit: &Edit) -> bool {
     match edit {
         Edit::ReplaceText { range, .. } => range.start.paragraph == range.end.paragraph,
-        Edit::InsertObject { .. } | Edit::SetRevisions { .. } => true,
+        Edit::InsertObject { .. } | Edit::SetRevisions { .. } | Edit::RemoveFloating { .. } => true,
         _ => false,
     }
 }
@@ -328,6 +336,20 @@ impl Work {
     }
 }
 
+/// What is left of the blocks of a story once their text is that of the shared document.
+#[derive(Default)]
+struct Pass<'w> {
+    /// The edits of the formatting, the tracked changes and the drawings in the text.
+    format: Vec<Edit>,
+    /// The tables with their IDs.
+    tables: Vec<(NodeKey, String)>,
+    /// The keys of the stories of new objects.
+    stories: Vec<String>,
+    /// The paragraphs that hold floating drawings, or are to hold some, as they are to be.
+    floating: Vec<(NodeKey, &'w Paragraph)>,
+    entries: Vec<Entry>,
+}
+
 /// The bridge of one copy (**Collaboration bridge**).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Bridge {
@@ -365,6 +387,13 @@ pub(crate) struct Bridge {
     pub(crate) comments: Comments,
     /// The definitions and the switch of Track Changes of the first version.
     pub(crate) base: BaseDefinitions,
+    /// The IDs of the floating drawings in the shared document by their elements.
+    pub(crate) floating: HashMap<NodeKey, String>,
+    /// The pictures of the first version, which keep the IDs of the file: none while the bridge
+    /// writes the first version for the forms that know no floating drawing.
+    pub(crate) pictures: Option<FirstPictures>,
+    /// The pictures of the copy.
+    pub(crate) media: Media,
 }
 
 impl Bridge {
@@ -402,19 +431,22 @@ impl Bridge {
     /// edits of an agent that wrote a new file do: each block that both share keeps its IDs,
     /// and the characters of the others change one by one. `comments` are the comments of the
     /// shared document by their IDs in the file that the agent read, `read` the file with its
-    /// bridge, none for one without stories besides the body, and `first` the bridge of the first
-    /// version. The new stories come after it
+    /// bridge, none for one without stories besides the body, `first` the bridge of the first
+    /// version and `pictures` those of its pictures that the file names as it does. The new stories come after it
     /// ([`Self::write_born`]).
     pub(crate) fn rewrite(
         doc: &LoroDoc,
         source: &SourceDocument,
         (comments, read, first): (Comments, Option<&(SourceDocument, Self)>, &Self),
+        pictures: FirstPictures,
         pen: &mut Pen<'_>,
     ) -> Result<Self, CollabError> {
         let mut bridge = Self {
             comments,
             margin_ids: first.margin_ids.clone(),
             first_section: first.first_section.clone(),
+            media: first.media.clone(),
+            pictures: Some(pictures),
             ..Self::default()
         };
         if let Some((was, known)) = read {
@@ -499,7 +531,7 @@ impl Bridge {
     /// # Errors
     ///
     /// Returns [`CollabError::NotShared`] for a commit that changed what the shared document
-    /// does not hold: a part other than relationships, the content types, those of the headers,
+    /// does not hold: a part other than relationships, the content types, the files of pictures, those of the headers,
     /// the footers and the notes, the styles, the numbering, the settings and those of the
     /// comments, a comment of
     /// the first version that a shared document of the first form does not hold, or any commit
@@ -518,6 +550,7 @@ impl Bridge {
             relationships(part)
                 || content_types(part)
                 || source.is_story_part(part)
+                || picture_part(part)
                 || defining_part(source, part)
                 || (!self.plain && comment_part(part))
         };
@@ -707,6 +740,30 @@ impl Bridge {
         Ok(())
     }
 
+    /// The engine's blocks `nodes` of `source`, whose new stories and floating drawings take a name
+    /// from `pen`, with those stories.
+    fn read_named(
+        &mut self,
+        source: &SourceDocument,
+        nodes: &[Block],
+        pen: &mut Pen<'_>,
+    ) -> Result<(Vec<EngineBlock>, Vec<StoryKey>), CollabError> {
+        let mut unknown = Vec::new();
+        loop {
+            let reading = self.reading();
+            let table_id = |node: NodeKey| self.table_of.get(&node).cloned();
+            let blocks = engine_blocks(source, nodes, &table_id, &reading)?;
+            let (stories, drawings) = (reading.unknown.take(), reading.unnamed.take());
+            if stories.is_empty() && drawings.is_empty() {
+                return Ok((blocks, unknown));
+            }
+            // A new floating drawing may hold text boxes, which the next reading finds.
+            self.name_drawings(&drawings, pen);
+            self.name_stories(&stories, pen);
+            unknown.extend(stories);
+        }
+    }
+
     /// Writes the engine's blocks `nodes`, which stand between blocks of the kinds `around`,
     /// into `story` over its blocks `stored` from the character `start`, writes each table
     /// among them that the shared document does not hold yet, and gives their entries.
@@ -719,17 +776,7 @@ impl Bridge {
         around: (Option<BlockKind>, Option<BlockKind>),
         pen: &mut Pen<'_>,
     ) -> Result<Vec<Entry>, CollabError> {
-        let read = |bridge: &Self| {
-            let reading = bridge.reading();
-            let table_id = |node: NodeKey| bridge.table_of.get(&node).cloned();
-            let blocks = engine_blocks(source, nodes, &table_id, &reading)?;
-            Ok::<_, CollabError>((blocks, reading.unknown.take()))
-        };
-        let (mut engine, unknown) = read(self)?;
-        if !unknown.is_empty() {
-            self.name_stories(&unknown, pen);
-            engine = read(self)?.0;
-        }
+        let (engine, unknown) = self.read_named(source, nodes, pen)?;
         let held = held(&engine, around);
         let new: Vec<BlockContent> = engine
             .iter()
@@ -867,6 +914,7 @@ impl Bridge {
     /// Forgets the tables, the cells and the stories that are no longer in the document.
     fn prune(&mut self, source: &SourceDocument) {
         self.prune_stories(source);
+        self.floating.retain(|node, _| attached(source, *node));
         let gone: Vec<String> = self
             .tables
             .iter()
@@ -1166,7 +1214,7 @@ impl Bridge {
             &|node| self.table_of.get(&node).cloned(),
             &self.reading(),
         )?;
-        let edits = text_edits(&old, wanted)?;
+        let edits = text_edits(&old, wanted, &self.media)?;
         if !edits.is_empty() {
             commits.push(host.transact(&edits)?);
         }
@@ -1184,28 +1232,20 @@ impl Bridge {
         let region = after
             .get(first..first + wanted.len())
             .ok_or(CollabError::Diverged)?;
-        let mut format = Vec::new();
-        let mut tables = Vec::new();
-        let mut stories = Vec::new();
-        let mut entries = Vec::with_capacity(wanted.len());
-        for (block, content) in region.iter().zip(wanted) {
-            match (*block, content) {
-                (Block::Paragraph(node), BlockContent::Paragraph(paragraph)) => {
-                    stories.extend(self.adopt(host.source(), node, paragraph)?);
-                    let elements = host.source().paragraph_elements(node)?;
-                    let engine = paragraph_of(&elements, &self.reading());
-                    format.extend(format_edits(node, &engine, paragraph)?);
-                }
-                (Block::Table(node), BlockContent::Table(Some(id))) => {
-                    tables.push((node, id.clone()));
-                }
-                _ => return Err(CollabError::Diverged),
-            }
-            let node = block_node(*block).ok_or(CollabError::Diverged)?;
-            entries.push(Entry::of(node, content));
-        }
+        let Pass {
+            format,
+            tables,
+            mut stories,
+            floating,
+            entries,
+        } = self.compare(host.source(), region, wanted)?;
         if !format.is_empty() {
             commits.push(host.transact(&format)?);
+        }
+        // The edits of the tracked changes of a range reach the floating drawings in it too, so that
+        // these come last, read again.
+        for (node, wanted) in floating {
+            stories.extend(self.sync_floating(host, (node, wanted), commits)?);
         }
         for (node, id) in tables {
             if self.table_of.get(&node) != Some(&id) {
@@ -1218,6 +1258,40 @@ impl Bridge {
             self.sync_named(doc, host, &id, (commits, synced))?;
         }
         Ok(entries)
+    }
+
+    /// What is left to make the blocks `region` of `source`, whose text is that of `wanted`, hold
+    /// `wanted`.
+    fn compare<'w>(
+        &mut self,
+        source: &SourceDocument,
+        region: &[Block],
+        wanted: &'w [BlockContent],
+    ) -> Result<Pass<'w>, CollabError> {
+        let mut pass = Pass::default();
+        for (block, content) in region.iter().zip(wanted) {
+            match (*block, content) {
+                (Block::Paragraph(node), BlockContent::Paragraph(paragraph)) => {
+                    pass.stories.extend(self.adopt(source, node, paragraph)?);
+                    let elements = source.paragraph_elements(node)?;
+                    let engine = paragraph_of(source, &elements, &self.reading());
+                    pass.format.extend(format_edits(node, &engine, paragraph)?);
+                    let pair = (&engine, paragraph);
+                    let objects = object_edits(&elements, pair, &self.media);
+                    pass.format.extend(objects);
+                    let holds = !elements.floating.is_empty()
+                        || paragraph.properties.keys().any(|key| is_floating(key));
+                    pass.floating.extend(holds.then_some((node, paragraph)));
+                }
+                (Block::Table(node), BlockContent::Table(Some(id))) => {
+                    pass.tables.push((node, id.clone()));
+                }
+                _ => return Err(CollabError::Diverged),
+            }
+            let node = block_node(*block).ok_or(CollabError::Diverged)?;
+            pass.entries.push(Entry::of(node, content));
+        }
+        Ok(pass)
     }
 
     /// Makes the engine's table `node` hold the shared table `id`: its rows, its grid, its

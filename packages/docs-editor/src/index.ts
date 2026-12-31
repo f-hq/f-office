@@ -21,6 +21,7 @@ export type {
   DocsEditorFormat,
   DocsEditorHostState,
   DocsEditorLocalPresence,
+  DocsEditorMedia,
   DocsEditorMenu,
   DocsEditorMenuItem,
   DocsEditorOptions,

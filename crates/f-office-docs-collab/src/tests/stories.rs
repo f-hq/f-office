@@ -65,6 +65,7 @@ pub(super) fn with_stories(docx: &[u8]) -> Vec<u8> {
     let edit = Edit::InsertEndnote { at: last(&source) };
     make(&mut source, edit, "The end.");
     let edit = Edit::InsertObject {
+        files: Vec::new(),
         at: last(&source),
         xml: text_box("Boxed"),
     };
@@ -380,7 +381,14 @@ fn a_new_text_box_comes_with_its_text() {
     let client = room.client(0);
     let at = range(client, (0, 3), (0, 3)).start;
     let xml = text_box("New box");
-    edit(client, Edit::InsertObject { at, xml });
+    edit(
+        client,
+        Edit::InsertObject {
+            at,
+            xml,
+            files: Vec::new(),
+        },
+    );
     room.sync();
     room.check();
     type_in(&mut room, 0, 1, " a");
@@ -405,6 +413,7 @@ fn second_form(docx: &[u8]) -> Vec<u8> {
 fn copies_of_an_earlier_form_make_the_same_stories() {
     let state = second_form(&file());
     let mut room = Room {
+        files: Vec::new(),
         clients: vec![join(&state, 1), join(&state, 2)],
     };
     assert_eq!(

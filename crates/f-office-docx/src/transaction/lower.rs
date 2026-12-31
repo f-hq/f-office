@@ -14,6 +14,7 @@ pub(super) mod format;
 pub(super) mod lists;
 mod merge_look;
 pub(crate) mod numbers;
+mod object_parts;
 mod objects;
 pub(crate) mod order;
 pub(crate) mod people;
@@ -139,6 +140,10 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::ReorderObject { .. }
             | Edit::SetAltText { .. }
             | Edit::ReplacePicture { .. }
+            | Edit::InsertFloating { .. }
+            | Edit::RemoveFloating { .. }
+            | Edit::SetPictureFiles { .. }
+            | Edit::SetObjectPart { .. }
     )
 }
 
@@ -671,6 +676,10 @@ impl<'d> Work<'d> {
             | Edit::SetGridColumns { .. }
             | Edit::SetRowGrid { .. }
             | Edit::InsertObject { .. } => self.elements(edit),
+            Edit::InsertFloating { .. }
+            | Edit::RemoveFloating { .. }
+            | Edit::SetPictureFiles { .. }
+            | Edit::SetObjectPart { .. } => self.shared_object(edit).map(|()| None),
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
             Edit::AcceptRevisions { range, scope } | Edit::RejectRevisions { range, scope } => {
                 let accept = matches!(edit, Edit::AcceptRevisions { .. });

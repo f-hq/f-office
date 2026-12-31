@@ -455,6 +455,7 @@ pub(super) const FIRST_FORM_REVIEWED: &[u8] = include_bytes!("data/form-1-review
 /// The room of Ada and Bo on the shared document of the snapshot `snapshot`.
 pub(super) fn room_of(snapshot: &[u8]) -> Room {
     let mut room = Room {
+        files: Vec::new(),
         clients: vec![join(snapshot, 1), join(snapshot, 2)],
     };
     sign_in(room.client(0), "Ada", Some(ADA));
@@ -474,7 +475,7 @@ fn a_shared_document_of_the_first_form_takes_suggestions_and_comments() {
     room.check();
     assert!(form(&room.clients[0]).contains("I64(1)"));
     type_at(room.client(0), 0, 0, "a ");
-    assert!(form(&room.clients[0]).contains("I64(4)"));
+    assert!(form(&room.clients[0]).contains("I64(5)"));
     let change = replacing(room.client(0), (0, 1), "b");
     suggest(room.client(0), change);
     let comment = commenting(room.client(1), (0, 3), "Mine");
@@ -484,7 +485,7 @@ fn a_shared_document_of_the_first_form_takes_suggestions_and_comments() {
     assert!(
         room.clients
             .iter()
-            .all(|client| form(client).contains("I64(4)"))
+            .all(|client| form(client).contains("I64(5)"))
     );
     assert_eq!(changes(&room.clients[1]).len(), 2);
     assert_eq!(room.clients[0].source().comment_threads().len(), 1);

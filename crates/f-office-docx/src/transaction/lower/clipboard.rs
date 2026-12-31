@@ -17,10 +17,11 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use f_office_paint::ImageFormat;
+use f_office_units::Length;
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{check_unlocked, elements_within, index_in_parent, is_marker, w_child};
-use super::super::objects::{ObjectParts, paragraph_of};
+use super::super::objects::{ObjectParts, child, extent, paragraph_of};
 use super::super::stories::{box_contents, story_of};
 use super::super::{BlockChange, EditPosition, EditRange, Refusal, SourceDocument, StoryKey};
 use super::lists::{ABSTRACT_LIST_IDS, LIST_IDS, ListIds};
@@ -109,8 +110,8 @@ struct ParsedFragment {
     numbering_xml: Option<String>,
     /// External hyperlink relationships `(old_rid, url)`.
     external_rels: Vec<(String, String)>,
-    /// Embedded picture media `(old_rid, extension, content_type, bytes)`.
-    media: Vec<(String, String, String, Vec<u8>)>,
+    /// The files of its pictures `(old_rid, extension, bytes)`.
+    media: Vec<(String, String, Vec<u8>)>,
     /// The texts of the copied notes, each a fragment of its own.
     notes: Vec<CopiedNote>,
 }
@@ -844,7 +845,7 @@ impl Work<'_> {
     fn merge_rels_and_media(
         &mut self,
         external_rels: &[(String, String)],
-        media: &[(String, String, String, Vec<u8>)],
+        media: &[(String, String, Vec<u8>)],
     ) -> Result<HashMap<String, String>, Refusal> {
         let mut rel_map = HashMap::new();
         for (old_rid, target_url) in external_rels {
@@ -853,11 +854,8 @@ impl Work<'_> {
                 .add_story_relationship("hyperlink", target_url, true)?;
             rel_map.insert(old_rid.clone(), new_rid);
         }
-        for (old_rid, ext, content_type, bytes) in media {
-            let part_name = self.add_media(bytes, ext, content_type)?;
-            let new_rid = self
-                .parts
-                .add_story_relationship("image", &part_name, false)?;
+        for (old_rid, extension, bytes) in media {
+            let new_rid = self.picture_relationship(bytes, extension, false)?;
             rel_map.insert(old_rid.clone(), new_rid);
         }
         Ok(rel_map)
@@ -875,6 +873,16 @@ impl Work<'_> {
         while let Some(node) = stack.pop() {
             self.rewrite_one_staged_node(node, num_map, rel_map)?;
             stack.extend(self.part.children(node));
+        }
+        Ok(())
+    }
+
+    /// Makes the pasted picture element `node` name its file by `id`, or no file where the fragment
+    /// brings none: the ID that it had names another file here.
+    fn name_pasted_file(&mut self, node: NodeKey, id: Option<&String>) -> Result<(), Refusal> {
+        match id {
+            Some(id) => self.part.set_attribute(node, Some(R), "embed", id)?,
+            None => self.part.remove_attribute(node, Some(R), "embed")?,
         }
         Ok(())
     }
@@ -906,9 +914,8 @@ impl Work<'_> {
                 .part
                 .attribute(node, Some(R), "embed")
                 .map(str::to_owned)
-            && let Some(new) = rel_map.get(&old)
         {
-            self.part.set_attribute(node, Some(R), "embed", new)?;
+            self.name_pasted_file(node, rel_map.get(&old))?;
         } else if self.part.is(node, WP, "docPr") || self.part.is(node, PIC, "cNvPr") {
             let id = (self.numbers.take_drawing())
                 .ok_or(Refusal::NoFreeNumber)?
@@ -1201,7 +1208,7 @@ fn serialize_media_items(parts: &super::super::SourceParts, ids: &BTreeSet<Strin
         let Some((_, target, false)) = parts.story_relationship(id) else {
             continue;
         };
-        let Some(bytes) = parts.bytes(&target) else {
+        let Some(bytes) = parts.file(&target) else {
             continue;
         };
         let (ext, content_type) = media_extension_and_type(&target, &bytes);
@@ -1221,8 +1228,14 @@ fn serialize_media_items(parts: &super::super::SourceParts, ids: &BTreeSet<Strin
     }
 }
 
+/// Whether `bytes` start as a WebP file does: a RIFF container of the form `WEBP`.
+fn is_webp(bytes: &[u8]) -> bool {
+    let mut names = bytes.chunks(size_of::<u32>());
+    names.next() == Some(b"RIFF") && names.nth(1) == Some(b"WEBP")
+}
+
 /// Determines the file extension and MIME content type of an embedded media part.
-fn media_extension_and_type(part_name: &str, bytes: &[u8]) -> (String, &'static str) {
+pub(super) fn media_extension_and_type(part_name: &str, bytes: &[u8]) -> (String, &'static str) {
     let ext = part_name
         .rsplit('.')
         .next()
@@ -1237,6 +1250,7 @@ fn media_extension_and_type(part_name: &str, bytes: &[u8]) -> (String, &'static 
         ImageFormat::Emf => ("emf".to_owned(), "image/x-emf"),
         ImageFormat::Wmf => ("wmf".to_owned(), "image/x-wmf"),
         ImageFormat::Svg => ("svg".to_owned(), "image/svg+xml"),
+        ImageFormat::Unknown if is_webp(bytes) => ("webp".to_owned(), "image/webp"),
         ImageFormat::EffectPicture | ImageFormat::Unknown => match ext.as_deref() {
             Some("svg") => ("svg".to_owned(), "image/svg+xml"),
             Some("png") => ("png".to_owned(), "image/png"),
@@ -1430,7 +1444,7 @@ fn read_external_rels(part: &XmlPart, rels_node: NodeKey, out: &mut Vec<(String,
 fn read_media_list(
     part: &XmlPart,
     list_node: NodeKey,
-    out: &mut Vec<(String, String, String, Vec<u8>)>,
+    out: &mut Vec<(String, String, Vec<u8>)>,
 ) -> Result<(), Refusal> {
     for child in part.children(list_node) {
         if !part.is(child, CLIPBOARD_NS, "media") {
@@ -1445,10 +1459,6 @@ fn read_media_list(
             .filter(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric()))
             .ok_or(Refusal::InvalidValue)?
             .to_owned();
-        let content_type = part
-            .attribute(child, None, "contentType")
-            .ok_or(Refusal::InvalidValue)?
-            .to_owned();
         let mut encoded = String::new();
         for text_node in part.children(child) {
             if let Some(text) = part.text(text_node) {
@@ -1456,7 +1466,7 @@ fn read_media_list(
             }
         }
         let bytes = decode_base64(&encoded).ok_or(Refusal::InvalidValue)?;
-        out.push((id, ext, content_type, bytes));
+        out.push((id, ext, bytes));
     }
     Ok(())
 }
@@ -1564,7 +1574,7 @@ fn render_paragraph_children_html(
             continue;
         }
         if part.is(child, W, "r") {
-            render_run_node_html(part, child, out);
+            render_run_node_html(part, source_parts, child, out);
         } else if part.is(child, W, "hyperlink") {
             let href = part
                 .attribute(child, Some(R), "id")
@@ -1584,13 +1594,18 @@ fn render_paragraph_children_html(
 }
 
 /// Renders a single `w:r` element to HTML using its direct `<w:rPr>` flags.
-fn render_run_node_html(part: &XmlPart, run: NodeKey, out: &mut String) {
+fn render_run_node_html(
+    part: &XmlPart,
+    source_parts: &super::super::SourceParts,
+    run: NodeKey,
+    out: &mut String,
+) {
     let tags = run_html_tags(part, w_child(part, run, "rPr"));
     for tag in &tags {
         let _ = write!(out, "<{tag}>");
     }
     for child in part.children(run) {
-        render_run_child_html(part, child, out);
+        render_run_child_html(part, source_parts, child, out);
     }
     for tag in tags.iter().rev() {
         let _ = write!(out, "</{tag}>");
@@ -1598,7 +1613,12 @@ fn render_run_node_html(part: &XmlPart, run: NodeKey, out: &mut String) {
 }
 
 /// Renders one content child of a `w:r` element into HTML.
-fn render_run_child_html(part: &XmlPart, child: NodeKey, out: &mut String) {
+fn render_run_child_html(
+    part: &XmlPart,
+    source_parts: &super::super::SourceParts,
+    child: NodeKey,
+    out: &mut String,
+) {
     if part.is(child, W, "t") {
         for text_node in part.children(child) {
             if let Some(text) = part.text(text_node) {
@@ -1609,7 +1629,58 @@ fn render_run_child_html(part: &XmlPart, child: NodeKey, out: &mut String) {
         out.push('\t');
     } else if part.is(child, W, "br") || part.is(child, W, "cr") {
         out.push_str("<br>");
+    } else if part.is(child, W, "drawing") || part.is(child, MC, "AlternateContent") {
+        render_picture_html(part, source_parts, child, out);
     }
+}
+
+/// The content types of the pictures that a browser shows.
+const SHOWN_TYPES: [&str; 5] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/svg+xml",
+];
+
+/// Renders the picture that the element `object` of a run is or holds as an `<img>` with its
+/// bytes in it: none for a picture that a browser does not show, or that the package lacks.
+fn render_picture_html(
+    part: &XmlPart,
+    source_parts: &super::super::SourceParts,
+    object: NodeKey,
+    out: &mut String,
+) {
+    let mut found = elements_within(part, object);
+    let Some(blip) = found.find(|node| part.is(*node, A, "blip")) else {
+        return;
+    };
+    let file = part
+        .attribute(blip, Some(R), "embed")
+        .and_then(|id| source_parts.story_relationship(id))
+        .filter(|(_, _, external)| !external)
+        .and_then(|(_, target, _)| Some((source_parts.file(&target)?, target)));
+    let Some((bytes, target)) = file else {
+        return;
+    };
+    let (_, content_type) = media_extension_and_type(&target, &bytes);
+    if !SHOWN_TYPES.contains(&content_type) {
+        return;
+    }
+    let holder = elements_within(part, object)
+        .find(|node| part.is(*node, WP, "inline") || part.is(*node, WP, "anchor"));
+    let own = holder.map(|holder| (extent(part, holder), child(part, holder, (WP, "docPr"))));
+    let ((width, height), named) = own.unwrap_or_default();
+    let alt = named.and_then(|named| part.attribute(named, None, "descr"));
+    let points = |side| Length::from_emus(side).map_or(0.0, Length::points_f64);
+    let _ = write!(
+        out,
+        r#"<img src="data:{content_type};base64,{}" style="width:{}pt;height:{}pt" alt="{}">"#,
+        BASE64.encode(&bytes),
+        points(width),
+        points(height),
+        escaped(alt.unwrap_or_default())
+    );
 }
 
 /// Active semantic HTML tags for a `w:rPr` element.

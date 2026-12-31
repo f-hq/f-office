@@ -463,6 +463,7 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
         &mut source,
         &[Edit::InsertObject {
             at: EditPosition::new(paragraph, 1, Affinity::Before),
+            files: Vec::new(),
             xml: r#"<w:br w:type="page"/>"#.to_owned(),
         }],
     )
@@ -492,6 +493,7 @@ fn an_object_goes_in_a_run_of_its_own_with_the_properties_of_its_place() {
             &mut source,
             &[Edit::InsertObject {
                 at: EditPosition::new(paragraph, 0, Affinity::Before),
+                files: Vec::new(),
                 xml: markup.to_owned(),
             }],
         );

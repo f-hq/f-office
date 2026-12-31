@@ -7,7 +7,9 @@ use f_office::transaction::{
 };
 use f_office::{Alignment, Underline};
 
-use super::super::random::{Seeded, definition_edits, place, random_edit, review_edit, span};
+use super::super::random::{
+    Seeded, definition_edits, object_edit, place, random_edit, review_edit, span,
+};
 
 /// The kind of an edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub(super) enum Kind {
     Review,
     /// The review of one listed change.
     Card,
+    /// Pictures and shapes, which a commenter never changes.
+    Object,
 }
 
 /// An edit that its kind and its seed give on each copy of one document.
@@ -48,6 +52,15 @@ impl Plan {
         Self { kind, seed }
     }
 
+    /// A random plan of a document with pictures.
+    pub(super) fn with_pictures(seeded: &mut Seeded) -> Self {
+        if seeded.chance(70) {
+            return Self::random(seeded);
+        }
+        let (kind, seed) = (Kind::Object, seeded.next());
+        Self { kind, seed }
+    }
+
     /// A random plan of what a commenter may do anywhere: text or formatting.
     pub(super) fn suggestion(seeded: &mut Seeded) -> Self {
         let kind = [Kind::Text, Kind::Format][seeded.below(2)];
@@ -65,6 +78,7 @@ impl Plan {
             Kind::Definitions => definition_edits(seeded, source),
             Kind::Review => review_edit(seeded, source).into_iter().collect(),
             Kind::Card => card_edit(seeded, source, name).into_iter().collect(),
+            Kind::Object => object_edit(seeded, source).into_iter().collect(),
         }
     }
 }

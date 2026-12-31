@@ -7,10 +7,13 @@
 use std::collections::BTreeMap;
 
 use f_office::LinkTarget;
-use f_office::transaction::{ParagraphElements, PropertyElement, StoryKey, TextSpan};
+use f_office::transaction::{
+    NodeKey, ParagraphElements, PropertyElement, SourceDocument, StoryKey, TextSpan,
+};
 
+use crate::drawing::{FLOATING_DELETED, FLOATING_INSERTED, FLOATING_KEY, HeldObject, declared};
 use crate::stamp::{DELETED, INSERTED, Stamp, revision_value};
-use crate::stories::{Reading, keyed_object, without_own_margins};
+use crate::stories::{Reading, keyed_object, object_parts, without_own_margins};
 
 /// The keys and values of the marks of one character, or of the properties of a paragraph.
 pub(crate) type Marks = BTreeMap<String, String>;
@@ -26,6 +29,23 @@ pub(crate) const LINK: &str = "k";
 
 /// The key of the mark of the element that a character stands for, such as a picture.
 pub(crate) const OBJECT: &str = "o";
+
+/// The character of a text that stands for an object, such as a drawing or the mark of a note.
+pub(crate) const OBJECT_CHARACTER: char = '\u{FFFC}';
+
+/// The elements that stand in the text as another character.
+const CHARACTERS: [(&str, char); 4] = [("tab", '\t'), ("ptab", '\t'), ("br", '\n'), ("cr", '\n')];
+
+/// Whether the character `ch` stands for the object of the value `value`: a tab, a line break or
+/// the object replacement character, as the engine gives it. The mark of two equal objects beside
+/// each other also reaches the text that another person typed between them, which stands for none.
+pub(crate) fn stands_for(ch: char, value: &str) -> bool {
+    let markup = object_parts(value).1.trim_start_matches('<');
+    let name = markup.split([' ', '/', '>']).next().unwrap_or("");
+    let own = name.split_once(':').map_or(name, |(_, own)| own);
+    let known = CHARACTERS.iter().find(|(element, _)| *element == own);
+    ch == known.map_or(OBJECT_CHARACTER, |(_, known)| *known)
+}
 
 /// The key of the mark of a paragraph mark that names its paragraph.
 pub(crate) const PARAGRAPH_ID: &str = "pid";
@@ -164,10 +184,10 @@ impl BlockContent {
                     .runs
                     .iter()
                     .flat_map(|run| {
-                        let object = run.marks.get(OBJECT);
+                        let object = run.marks.get(OBJECT).cloned().map(HeldObject::new);
                         run.chars
                             .iter()
-                            .map(move |ch| Item::Char(*ch, object.cloned()))
+                            .map(move |ch| Item::Char(*ch, object.clone()))
                     })
                     .collect();
                 items.push(Item::End);
@@ -183,7 +203,7 @@ impl BlockContent {
 /// a paragraph, which every paragraph of the engine has, or a table by its ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
-    Char(char, Option<String>),
+    Char(char, Option<HeldObject>),
     End,
     Table(Option<String>),
 }
@@ -282,12 +302,26 @@ fn is_note_mark(span: &TextSpan) -> bool {
     name.is_some_and(|name| NOTE_MARKS.contains(&name))
 }
 
-/// The value of the mark of the character that the span `span` holds for an object of the markup
-/// `markup`: its stories by their keys and the markup without them, or the whole markup while a
-/// story has no key, which `reading` then keeps.
-fn object_value(span: &TextSpan, markup: &str, reading: &Reading<'_>) -> String {
-    let Some(shell) = span.shell.as_deref().filter(|_| !reading.first) else {
-        return markup.to_owned();
+/// The value of an object of the markup `markup` with the stories `stories`, which is or holds
+/// the drawing `drawing` of `source`: its stories by their keys and the markup `shell` without
+/// them, or the whole markup while a story has no key, which `reading` then keeps; its pictures
+/// by their names.
+fn object_value(
+    (source, drawing): (&SourceDocument, Option<NodeKey>),
+    (markup, stories, shell): (&str, &[StoryKey], Option<&str>),
+    reading: &Reading<'_>,
+) -> String {
+    let named = |markup: &str| match (drawing, reading.pictures) {
+        (Some(drawing), Some(first)) => {
+            let markup = declared(markup, &own_scope(source, drawing));
+            reading
+                .media
+                .shared_markup((source, first), drawing, &markup)
+        }
+        _ => markup.to_owned(),
+    };
+    let Some(shell) = shell.filter(|_| !reading.first) else {
+        return named(markup);
     };
     let key = |story: &StoryKey| {
         let known = story
@@ -298,15 +332,38 @@ fn object_value(span: &TextSpan, markup: &str, reading: &Reading<'_>) -> String 
         }
         known
     };
-    let keys: Vec<Option<String>> = span.stories.iter().map(key).collect();
+    let keys: Vec<Option<String>> = stories.iter().map(key).collect();
     match keys.into_iter().collect::<Option<Vec<String>>>() {
-        Some(keys) => keyed_object(&keys, shell),
+        Some(keys) => keyed_object(&keys, &named(shell)),
         None => markup.to_owned(),
     }
 }
 
-/// The marks of the characters of the text span `span`, as `reading` reads them.
-fn span_marks(span: &TextSpan, chars: &[char], reading: &Reading<'_>) -> Marks {
+/// The namespaces of the prefixes at the element `node` of `source` that the root element of its
+/// part does not declare: a copy has the same root elements.
+fn own_scope(source: &SourceDocument, node: NodeKey) -> Vec<(String, String)> {
+    let part = source.part_of(node);
+    let Ok(root) = part.root_element() else {
+        return Vec::new();
+    };
+    let everywhere = part.namespaces_in_scope(root);
+    let mut own = part.namespaces_in_scope(node);
+    own.retain(|(prefix, uri)| {
+        !prefix.is_empty()
+            && !everywhere
+                .iter()
+                .any(|known| (&known.0, &known.1) == (prefix, uri))
+    });
+    own
+}
+
+/// The marks of the characters of the text span `span` of `source`, as `reading` reads them.
+fn span_marks(
+    source: &SourceDocument,
+    span: &TextSpan,
+    chars: &[char],
+    reading: &Reading<'_>,
+) -> Marks {
     let plain = reading.plain;
     let mut marks: Marks = span
         .run
@@ -327,7 +384,15 @@ fn span_marks(span: &TextSpan, chars: &[char], reading: &Reading<'_>) -> Marks {
     if let (Some(markup), [ch]) = (&span.object, chars)
         && !plain_object(markup, *ch)
     {
-        marks.insert(OBJECT.to_owned(), object_value(span, markup, reading));
+        let object = (
+            markup.as_str(),
+            span.stories.as_slice(),
+            span.shell.as_deref(),
+        );
+        marks.insert(
+            OBJECT.to_owned(),
+            object_value((source, span.drawing), object, reading),
+        );
     }
     marks
 }
@@ -357,13 +422,62 @@ fn property_keys(
         .collect()
 }
 
-/// The paragraph that the elements `elements` of the source give, as `reading` reads them.
-pub(crate) fn paragraph_of(elements: &ParagraphElements, reading: &Reading<'_>) -> Paragraph {
+/// The floating drawings of the elements `elements` of `source` as properties of their paragraph,
+/// each with the tracked changes that inserted and deleted it. One without an ID yet is left out,
+/// and `reading` keeps it.
+fn floating_keys(
+    source: &SourceDocument,
+    elements: &ParagraphElements,
+    reading: &Reading<'_>,
+) -> Marks {
+    let mut found = Marks::new();
+    if reading.pictures.is_none() {
+        return found;
+    }
+    for object in &elements.floating {
+        let key = reading.floating.get(&object.drawing);
+        let key = key.map(|id| format!("{FLOATING_KEY}{id}"));
+        // Two copies that let one drawing float at the same time leave it twice with one ID.
+        let Some(key) = key.filter(|key| !found.contains_key(key)) else {
+            reading.unnamed.borrow_mut().push(object.drawing);
+            continue;
+        };
+        for (name, mark) in [
+            (FLOATING_INSERTED, &object.inserted),
+            (FLOATING_DELETED, &object.deleted),
+        ] {
+            if let Some(mark) = mark.as_ref().filter(|_| !reading.plain) {
+                found.insert(
+                    format!("{key}{name}"),
+                    revision_value(&Stamp::shown(mark), None),
+                );
+            }
+        }
+        let markup = (
+            object.xml.as_str(),
+            object.stories.as_slice(),
+            object.shell.as_deref(),
+        );
+        let value = object_value((source, Some(object.drawing)), markup, reading);
+        found.insert(key, value);
+    }
+    found
+}
+
+/// The paragraph that the elements `elements` of `source` give, as `reading` reads them.
+pub(crate) fn paragraph_of(
+    source: &SourceDocument,
+    elements: &ParagraphElements,
+    reading: &Reading<'_>,
+) -> Paragraph {
     let mut paragraph = Paragraph {
         id: None,
         runs: Vec::new(),
         properties: property_keys(&elements.properties, &elements.mark, reading),
     };
+    paragraph
+        .properties
+        .extend(floating_keys(source, elements, reading));
     let text = elements.text.as_str();
     let mut at = 0;
     for span in &elements.spans {
@@ -379,7 +493,7 @@ pub(crate) fn paragraph_of(elements: &ParagraphElements, reading: &Reading<'_>) 
         let start = span.range.start.max(at);
         if let Some(piece) = text.get(start..span.range.end) {
             let chars: Vec<char> = piece.chars().collect();
-            let marks = span_marks(span, &chars, reading);
+            let marks = span_marks(source, span, &chars, reading);
             paragraph.push(chars, marks);
         }
         at = at.max(span.range.end);
@@ -394,7 +508,23 @@ pub(crate) fn paragraph_of(elements: &ParagraphElements, reading: &Reading<'_>) 
 mod tests {
     use f_office::LinkTarget;
 
-    use super::{link_of, link_value, plain_object};
+    use super::{link_of, link_value, plain_object, stands_for};
+
+    #[test]
+    fn a_letter_between_two_objects_stands_for_none() {
+        let note = "footnote:3\u{1f}<w:footnoteReference/>";
+        for (ch, value, wanted) in [
+            ('\u{FFFC}', "<w:drawing><wp:inline/></w:drawing>", true),
+            ('\u{FFFC}', note, true),
+            ('\n', r#"<w:br w:type="page"/>"#, true),
+            ('\t', "<w:ptab/>", true),
+            ('\t', "<w:drawing/>", false),
+            ('a', note, false),
+            ('\u{FFFC}', "<w:cr/>", false),
+        ] {
+            assert_eq!(stands_for(ch, value), wanted, "{ch:?} {value}");
+        }
+    }
 
     #[test]
     fn a_link_mark_keeps_its_target_and_its_tip() {

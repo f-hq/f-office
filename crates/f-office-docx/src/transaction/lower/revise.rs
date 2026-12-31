@@ -67,7 +67,7 @@ impl Work<'_> {
 
     /// Wraps the runs `stretch`, which no tracked change holds, in an insertion by `inserted`
     /// and in a deletion by `deleted`, which stands within the insertion.
-    fn mark_stretch(
+    pub(super) fn mark_stretch(
         &mut self,
         stretch: &[NodeKey],
         inserted: Option<&RevisionMark>,

@@ -17,6 +17,7 @@ use crate::bridge::{Bridge, EngineHost};
 use crate::delta::CollabDelta;
 use crate::doc::{AgentBatch, BatchId, CollabDoc, FORM_ORIGIN};
 use crate::marked::{MarkedHistory, Place};
+use crate::media::{MediaFile, MediaName};
 use crate::stamp::{Attribution, public_name};
 
 /// The most undos in a row that skip steps that changed nothing before an undo gives up.
@@ -249,10 +250,53 @@ impl<H: SourceHost> CollabHost<H> {
         self.followed(taken)
     }
 
-    /// Whether updates of other copies wait for the end of a composition.
+    /// The pictures that a drawing of the source shows a gray one for, since this copy lacks their
+    /// bytes: the host fetches them by their hashes and gives them to [`Self::add_media`].
+    #[must_use]
+    pub fn missing_media(&self) -> Vec<MediaName> {
+        self.doc.media().wanted()
+    }
+
+    /// Takes the bytes of the pictures `files`, which the host fetched, and gives the commit that
+    /// shows them in the source, if a drawing waited for one. The bytes are of the pictures whose
+    /// hashes they have. While the source shows the composition of an input method, they wait for
+    /// the next call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::failure`] once the source no longer follows the shared document, and the
+    /// engine's refusals.
+    pub fn add_media<'f>(
+        &mut self,
+        files: impl IntoIterator<Item = &'f [u8]>,
+    ) -> Result<Option<Commit>, CollabError> {
+        self.check_follows()?;
+        for file in files {
+            self.doc.add_media(file);
+        }
+        self.show_media()
+    }
+
+    /// Shows the pictures that came and that a drawing waits for, once the source shows no
+    /// composition.
+    fn show_media(&mut self) -> Result<Option<Commit>, CollabError> {
+        if self.composing || !self.doc.media().take_arrived() {
+            return Ok(None);
+        }
+        let shown = self.bridge.show_pictures(&mut Engine::new(&mut self.host));
+        self.followed(shown)
+    }
+
+    /// The pictures that this copy brought into the shared document since the last call, for the
+    /// host to store by their hashes, so that the other copies can fetch them.
+    pub fn take_new_media(&mut self) -> Vec<MediaFile> {
+        self.doc.take_new_media()
+    }
+
+    /// Whether updates of other copies, or pictures that came, wait for the end of a composition.
     #[must_use]
     pub fn holds_updates(&self) -> bool {
-        !self.held.is_empty()
+        !self.held.is_empty() || self.doc.media().has_arrived()
     }
 
     /// Takes the updates of other copies that waited for a composition, once the source shows
@@ -276,6 +320,7 @@ impl<H: SourceHost> CollabHost<H> {
                 .and_then(|deltas| self.follow(&deltas));
             commits.extend(self.followed(taken)?);
         }
+        commits.extend(self.show_media()?);
         Ok(joined(commits))
     }
 
@@ -617,12 +662,14 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         let commit = self.own_edit(|host| host.apply(edits, selection, HistoryMode::New))?;
         self.composing = false;
         let place = edits.iter().any(takes_text).then(|| self.place());
+        let media = self.doc.media().fresh();
         let Err(error) = self.write_own(&commit, mode) else {
             if let Some(place) = place {
                 self.marked.note(self.doc.loro(), place);
             }
             return self.with_following(commit);
         };
+        self.doc.media().forget_since(media);
         // The source takes the edit back. The shared document took nothing of a change that it
         // does not hold or that a commenter may not make, and after any other error it may hold
         // a part of the edit.

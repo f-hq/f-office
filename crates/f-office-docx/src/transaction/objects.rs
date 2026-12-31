@@ -2,14 +2,42 @@
 //! markup of a drawing (`w:drawing`) says of its size, its turn, its wrap, its crop, its order
 //! and its alternative text, and the choices that the edits of a drawing take.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use f_office_units::scale::FULL_TURN;
 use f_office_units::{Edges, Length};
 use f_office_xml::{NodeKey, XmlPart};
 
 use super::EditPosition;
-use super::markup::w_child;
+use super::markup::{index_in_parent, w_child};
 use crate::ns::{A, C, PIC, W, WP, WPG, WPS};
 use crate::on_off;
+
+/// The file of a picture that the markup of an object names by the ID of a relationship
+/// (**Object file**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ObjectFile {
+    /// The ID that the markup names it by (`r:embed`).
+    pub id: String,
+    /// The extension of its name, such as `png`.
+    pub extension: String,
+    /// Its bytes.
+    pub data: Arc<[u8]>,
+}
+
+impl ObjectFile {
+    /// The file `data` of the extension `extension` that markup names by `id`.
+    #[must_use]
+    pub const fn new(id: String, extension: String, data: Arc<[u8]>) -> Self {
+        Self {
+            id,
+            extension,
+            data,
+        }
+    }
+}
 
 /// What a drawing shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,4 +370,62 @@ pub(super) fn holds_more(part: &XmlPart, run: NodeKey, node: NodeKey) -> bool {
     let properties = w_child(part, run, "rPr");
     part.children(run)
         .any(|child| child != node && Some(child) != properties && part.name(child).is_some())
+}
+
+/// The drawings within `nodes`, in their order, without those in the text of another.
+fn outer_drawings(part: &XmlPart, nodes: &[NodeKey]) -> Vec<NodeKey> {
+    let mut found = Vec::new();
+    let mut stack: Vec<NodeKey> = nodes.iter().rev().copied().collect();
+    while let Some(node) = stack.pop() {
+        if part.is(node, W, "drawing") {
+            found.push(node);
+            continue;
+        }
+        let from = stack.len();
+        stack.extend(part.children(node));
+        if let Some(added) = stack.get_mut(from..) {
+            added.reverse();
+        }
+    }
+    found
+}
+
+/// Puts `markup` in place of the children `range` of `parent`. The drawings in them that stand in
+/// `markup` unchanged stay the elements that they are, so that a selection of one and the stories
+/// of its text boxes stay.
+pub(super) fn replace_keeping_drawings(
+    part: &mut XmlPart,
+    parent: NodeKey,
+    range: Range<usize>,
+    markup: &str,
+) -> Result<(), f_office_xml::Error> {
+    let replaced: Vec<NodeKey> = part
+        .children(parent)
+        .skip(range.start)
+        .take(range.len())
+        .collect();
+    let old = outer_drawings(part, &replaced);
+    if old.is_empty() || markup.is_empty() {
+        return part.replace_children(parent, range, markup).map(drop);
+    }
+    let written = part.replace_children(parent, range.end..range.end, markup)?;
+    let new = outer_drawings(part, &written);
+    let mut next = 0;
+    for old in old {
+        let bytes = part.node_bytes(old);
+        let mut left = new.iter().enumerate().skip(next);
+        let Some((at, new)) = left.find(|(_, new)| part.node_bytes(**new) == bytes) else {
+            // It is gone, or it changed.
+            continue;
+        };
+        next = at + 1;
+        let new = *new;
+        if let Some(holder) = part.parent(new)
+            && let Some(at) = index_in_parent(part, new)
+        {
+            part.replace_children(holder, at..at + 1, "")?;
+            part.move_node(old, holder, at)?;
+        }
+    }
+    part.replace_children(parent, range, "").map(drop)
 }

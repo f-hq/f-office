@@ -4,7 +4,7 @@
 //! document, exchange its updates and write its checkpoints without a second module.
 
 use f_office::transaction::{PersonEntry, WordAccount};
-use f_office_docs_collab::{AgentBatch, Attribution, BatchId, CollabDoc};
+use f_office_docs_collab::{AgentBatch, Attribution, BatchId, CollabDoc, MediaFile, MediaName};
 use wasm_bindgen::prelude::*;
 
 use crate::docs_bindings::js;
@@ -184,6 +184,36 @@ impl JsSharedDocument {
         self.0.export_docx().map_err(js)
     }
 
+    /// The pictures that the document names and whose bytes this copy lacks
+    /// ([`CollabDoc::missing_media`]): a JSON array of objects with the keys `sha256`,
+    /// `content_type` and `size`. The host gives their bytes to [`Self::add_media`] before
+    /// [`Self::export_docx`], which else writes a gray picture in the place of each.
+    ///
+    /// # Errors
+    ///
+    /// Throws when the list cannot be written.
+    #[wasm_bindgen(js_name = missingMedia)]
+    pub fn missing_media(&self) -> Result<String, JsError> {
+        let missing = self.0.missing_media();
+        let named: Vec<NamedMedia<'_>> = missing.iter().map(NamedMedia::of).collect();
+        serde_json::to_string(&named).map_err(js)
+    }
+
+    /// Takes the bytes `bytes` of a picture that the document names, by the hash that they have.
+    #[wasm_bindgen(js_name = addMedia)]
+    pub fn add_media(&mut self, bytes: &[u8]) {
+        self.0.add_media(bytes);
+    }
+
+    /// The pictures that this copy brought into the document since the last call, such as those of
+    /// an agent's file ([`Self::merge_agent_docx`]), for the host to store by their hashes before
+    /// it sends the update ([`CollabDoc::take_new_media`]).
+    #[wasm_bindgen(js_name = takeNewMedia)]
+    pub fn take_new_media(&mut self) -> Vec<JsMediaFile> {
+        let new = self.0.take_new_media().into_iter();
+        new.map(JsMediaFile).collect()
+    }
+
     /// The current version (the **shared version**), which an agent names as the version that
     /// it read.
     #[must_use]
@@ -261,6 +291,54 @@ impl JsSharedDocument {
     }
 }
 
+/// One picture of [`JsSharedDocument::missing_media`], as JavaScript reads it.
+#[derive(serde::Serialize)]
+struct NamedMedia<'a> {
+    sha256: &'a str,
+    content_type: &'static str,
+    size: u64,
+}
+
+impl<'a> NamedMedia<'a> {
+    /// The picture of the name `name`.
+    fn of(name: &'a MediaName) -> Self {
+        Self {
+            sha256: &name.sha256,
+            content_type: name.content_type(),
+            size: name.size,
+        }
+    }
+}
+
+/// A picture that a copy brought into the shared document, for JavaScript, as [`MediaFile`] says.
+#[wasm_bindgen(js_name = MediaFile)]
+#[derive(Debug)]
+pub struct JsMediaFile(MediaFile);
+
+#[wasm_bindgen(js_class = MediaFile)]
+impl JsMediaFile {
+    /// The SHA-256 of its bytes in lowercase hexadecimal digits, by which the document names it.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn sha256(&self) -> String {
+        self.0.name.sha256.clone()
+    }
+
+    /// Its media type, such as `image/png`.
+    #[wasm_bindgen(getter, js_name = contentType)]
+    #[must_use]
+    pub fn content_type(&self) -> String {
+        self.0.name.content_type().to_owned()
+    }
+
+    /// Its bytes.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.data.to_vec()
+    }
+}
+
 /// One person of [`JsSharedDocument::imported_authors`], as JavaScript reads it.
 #[derive(serde::Serialize)]
 struct ImportedAuthor<'a> {
@@ -322,7 +400,9 @@ impl JsAgentBatch {
 
 #[cfg(test)]
 mod tests {
-    use f_office::transaction::{Affinity, Block, Edit, EditPosition, EditRange, HistoryMode};
+    use f_office::transaction::{
+        Affinity, Block, Edit, EditPosition, EditRange, HistoryMode, ImageFile, Inline,
+    };
     use f_office::{BlankDocument, Limits, Options, PreparedDocument, blank_document};
 
     use f_office_docs_collab::CollabDoc;
@@ -331,17 +411,21 @@ mod tests {
 
     /// The file `docx` with `text` typed at the start of its first paragraph.
     fn typed(docx: &[u8], text: &str) -> Vec<u8> {
+        edited(docx, |at| Edit::ReplaceText {
+            range: EditRange::caret(at),
+            text: text.to_owned(),
+        })
+    }
+
+    /// The file `docx` with the edit that `edit` gives for the start of its first paragraph.
+    fn edited(docx: &[u8], edit: impl FnOnce(EditPosition) -> Edit) -> Vec<u8> {
         let mut source = PreparedDocument::open(docx, &Options::default())
             .and_then(|prepared| prepared.source_document())
             .unwrap();
         let Some(Block::Paragraph(paragraph)) = source.body_blocks().first().copied() else {
             panic!("the blank document starts with no paragraph");
         };
-        let at = EditRange::caret(EditPosition::new(paragraph, 0, Affinity::After));
-        let edit = Edit::ReplaceText {
-            range: at,
-            text: text.to_owned(),
-        };
+        let edit = edit(EditPosition::new(paragraph, 0, Affinity::After));
         source.apply(&[edit], None, HistoryMode::New).unwrap();
         source.write_package(docx, &Limits::default()).unwrap()
     }
@@ -433,6 +517,39 @@ mod tests {
             .unwrap()
             .export_docx()
             .unwrap()
+    }
+
+    #[test]
+    fn a_picture_of_an_agents_file_goes_to_the_store_and_into_the_room_s_file() {
+        let blank = blank_document(&BlankDocument::default()).unwrap();
+        let mut first = JsSharedDocument::from_docx(&blank).unwrap();
+        let mut second = JsSharedDocument::load(&first.snapshot().unwrap(), &blank).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0".to_vec();
+        let read = first.version();
+        let size = f_office::Length::from_points(72).unwrap();
+        let image = ImageFile::new(f_office::ImageFormat::Png, png.clone(), (size, size)).unwrap();
+        let docx = edited(&blank, |at| Edit::InsertPicture {
+            at,
+            picture: Inline::new(image, "a dot".to_owned()),
+        });
+        let batch = first.merge_agent_docx(&read, &docx, None, None).unwrap();
+        let new = first.take_new_media();
+        assert_eq!(new.len(), 1);
+        assert_eq!(
+            (new[0].bytes(), new[0].content_type()),
+            (png.clone(), "image/png".to_owned())
+        );
+        assert_eq!(first.missing_media().unwrap(), "[]");
+        assert!(second.apply(&batch.update()).unwrap());
+        let wanted = format!(
+            r#"[{{"sha256":"{}","content_type":"image/png","size":{}}}]"#,
+            new[0].sha256(),
+            png.len()
+        );
+        assert_eq!(second.missing_media().unwrap(), wanted);
+        second.add_media(&png);
+        assert_eq!(second.missing_media().unwrap(), "[]");
+        assert_eq!(second.export_docx().unwrap(), first.export_docx().unwrap());
     }
 
     #[test]

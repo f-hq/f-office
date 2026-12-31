@@ -494,6 +494,8 @@ pub(super) enum Body<'a> {
     Json(String),
     /// The bytes of a Word document.
     Docx(&'a [u8]),
+    /// The bytes of a picture of a media type.
+    Picture(&'static str, &'a [u8]),
 }
 
 /// One HTTP request of the API.
@@ -560,6 +562,7 @@ pub(super) fn send(request: &Request<'_>) -> Result<Reply, AuthError> {
         Body::Empty => (None, &[]),
         Body::Json(json) => (Some("application/json"), json.as_bytes()),
         Body::Docx(bytes) => (Some(DOCX_MIME), bytes),
+        Body::Picture(kind, bytes) => (Some(kind), bytes),
     };
     let response = http::send(&HttpRequest {
         method: request.method.clone(),

@@ -91,6 +91,25 @@ room.onmessage = (event) => void editor.applyCollabUpdate(new Uint8Array(event.d
 
 An update of another copy lays out only the paragraphs that it changes, and the reader's selection and scroll position stay at their text. Undo takes back only the reader's own edits. `getCollabStateVector` gives what the copy holds, so that the room can send the operations that it lacks after a reconnect, and `leaveCollab` keeps the document's last version for the reader to edit alone.
 
+The shared document never holds the bytes of a picture that somebody inserts: it names the picture by the SHA-256 of its bytes. Give the editor a place to keep them, such as a bucket of your server that only the people of the document can read. Until the bytes come, an editor shows a gray box, and it asks again when a request fails:
+
+```ts
+const editor = await createDocsEditor(document.getElementById("editor")!, {
+  uploadMedia: async ({ sha256, contentType, bytes }) => {
+    const headers = { "Content-Type": contentType };
+    const answer = await fetch(`/media/${sha256}`, { method: "PUT", headers, body: bytes });
+    if (!answer.ok) throw new Error(`the picture was not stored: ${answer.status}`);
+  },
+  fetchMedia: async (sha256) => {
+    const answer = await fetch(`/media/${sha256}`);
+    if (!answer.ok) throw new Error(`no such picture: ${answer.status}`);
+    return new Uint8Array(await answer.arrayBuffer());
+  },
+});
+```
+
+While a picture is on its way to your server, `takeCollabUpdate` gives `null`, and `onCollabChange` says when the update can go, so that no other editor asks for a picture that is not there yet. After 10 seconds or a failure the update goes without it, and the editor goes on trying to store the picture.
+
 ## React and Next.js
 
 Start the editor in an effect, and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file.

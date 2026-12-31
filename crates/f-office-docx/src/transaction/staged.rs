@@ -145,6 +145,8 @@ pub(crate) struct StagedPackage {
     /// The keys of the names of every part of the package as read, which a new part's name
     /// must not take.
     package: Arc<BTreeSet<String>>,
+    /// The package as read, for the parts that no edit reads as a part of the stage.
+    source: Option<Arc<Package>>,
     /// The parts of the package as read that edits removed, by the keys of their names.
     removed: Arc<BTreeMap<String, String>>,
     /// The number of the last XML part that a copy of the stage read, which the keys of the
@@ -194,6 +196,7 @@ impl StagedPackage {
             limits,
             parts: Arc::new(BTreeMap::new()),
             package: Arc::new(BTreeSet::new()),
+            source: None,
             removed: Arc::new(BTreeMap::new()),
             numbers: Arc::default(),
             touched: Vec::new(),
@@ -205,6 +208,52 @@ impl StagedPackage {
     pub(crate) fn with_names<'n>(mut self, names: impl IntoIterator<Item = &'n str>) -> Self {
         self.package = Arc::new(names.into_iter().map(key).collect());
         self
+    }
+
+    /// The stage, which reads the files of pictures from `package` when an edit needs them.
+    pub(crate) fn with_package(mut self, package: &Package) -> Self {
+        self.source = Some(Arc::new(package.clone()));
+        self
+    }
+
+    /// The bytes of the part `name`: as the stage holds it, or as the package holds it when no
+    /// edit read or removed it.
+    pub(crate) fn file(&self, name: &str) -> Option<Arc<[u8]>> {
+        if let Some(bytes) = self.bytes(name) {
+            return Some(bytes);
+        }
+        let source = self.source.as_ref().filter(|_| self.holds(name))?;
+        source.read_part(name).ok()?.map(Arc::from)
+    }
+
+    /// Whether the package as read had the relationship `id` of the part `source`.
+    pub(crate) fn had_relationship(&self, source: &str, id: &str) -> bool {
+        let read = self
+            .source
+            .as_ref()
+            .and_then(|package| package.relationships(source).ok());
+        read.is_some_and(|read| read.relationships.iter().any(|one| one.id == id))
+    }
+
+    /// The name of a file of the package among those of pictures (`media`) with the bytes
+    /// `bytes`, if it holds one.
+    pub(crate) fn media_of(&self, bytes: &[u8]) -> Option<String> {
+        let is_media = |name: &str| key(name).contains("media/");
+        let staged = self.parts.values().find(|entry| {
+            let same = matches!(&entry.part, Stored::Bytes(held) if **held == *bytes);
+            same && is_media(&entry.name)
+        });
+        if let Some(entry) = staged {
+            return Some(entry.name.clone());
+        }
+        let source = self.source.as_ref()?;
+        let length = u64::try_from(bytes.len()).ok();
+        source
+            .part_names()
+            .filter(|name| is_media(name) && source.part_size(name) == length)
+            .filter(|name| !self.parts.contains_key(&key(name)) && self.holds(name))
+            .find(|name| source.read_part(name).ok().flatten().as_deref() == Some(bytes))
+            .map(str::to_owned)
     }
 
     /// The stage with the relationship types that start with `types`, as the package's own

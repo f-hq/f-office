@@ -294,6 +294,25 @@ export interface DocsEditorCallbacks {
     readonly userIds: readonly string[];
     readonly authors?: readonly string[];
   }) => void;
+  /** Stores a picture that the person put into the live room's document where `fetchMedia` of the
+   * room's other editors finds it by its `sha256`. The room's document holds the picture's hash,
+   * type and size alone. `takeCollabUpdate` gives the update that names the picture once the
+   * promise ends, or after 10 seconds, and `onCollabChange` says so. A promise that fails is tried
+   * again later. Without this callback the other editors show a gray box in the picture's place. */
+  readonly uploadMedia?: (picture: DocsEditorMedia) => Promise<void>;
+  /** Gives the bytes of the picture `sha256` of the live room's document, which another editor
+   * stored. The editor asks once for each picture that it lacks, shows a gray box until the bytes
+   * come, checks them against the hash, and asks again later when the promise fails. */
+  readonly fetchMedia?: (sha256: string) => Promise<Uint8Array>;
+}
+
+/** A picture that the person put into the live room's document. */
+export interface DocsEditorMedia {
+  /** The SHA-256 of its bytes in lowercase hex, by which the room's document names it. */
+  readonly sha256: string;
+  /** Its media type, such as `image/png`. */
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
 }
 
 /** The host state that the page may change while the editor runs. */

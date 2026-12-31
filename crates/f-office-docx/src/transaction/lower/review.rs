@@ -244,8 +244,21 @@ fn matches_target(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
 /// Whether the subtree rooted at `node` contains any revision matching `ctx.targets` or an
 /// orphaned comment anchor whose reference is dropped.
 fn subtree_matches(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> bool {
+    any_match(part, node, ctx, |_| false)
+}
+
+/// [`subtree_matches`] without the elements that `leaves_out` names and what they hold.
+fn any_match(
+    part: &XmlPart,
+    node: NodeKey,
+    ctx: ReviewCtx<'_>,
+    leaves_out: impl Fn(NodeKey) -> bool,
+) -> bool {
     let mut stack = vec![node];
     while let Some(cur) = stack.pop() {
+        if leaves_out(cur) {
+            continue;
+        }
         if (is_revision(part, cur) && matches_target(part, cur, ctx.targets))
             || is_dropped_comment_anchor(part, cur, ctx)
         {
@@ -335,7 +348,10 @@ fn try_rewrite_node(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> Option
     if is_revision(part, node) && matches_target(part, node, ctx.targets) {
         return Some(rewrite_revision(part, node, ctx));
     }
-    if (part.is(node, W, "ins") || part.is(node, W, "moveTo")) && subtree_matches(part, node, ctx) {
+    // A change in the text of a text box alone is one of that text: the drawing around it stays.
+    if (part.is(node, W, "ins") || part.is(node, W, "moveTo"))
+        && any_match(part, node, ctx, |inner| part.is(inner, W, "txbxContent"))
+    {
         return Some(rewrite_element(part, node, ctx));
     }
     None

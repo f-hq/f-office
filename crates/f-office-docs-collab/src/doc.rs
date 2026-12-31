@@ -8,15 +8,15 @@
 //! there. A copy that joins, and the export of a file, open the first version, find its IDs so,
 //! and make it hold the current version with the few edits that lead there.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use f_office::transaction::{PersonEntry, SourceDocument};
 use f_office::{Limits, MarkupMode, Options, PreparedDocument};
 use loro::{
-    CommitOptions, EncodedBlobMode, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue,
-    Subscription, ValueOrContainer, VersionVector,
+    CommitOptions, Container, EncodedBlobMode, ExportMode, Frontiers, IdSpan, LoroDoc, LoroValue,
+    Subscription, TextDelta, ValueOrContainer, VersionVector,
 };
 
 use crate::CollabError;
@@ -24,10 +24,13 @@ use crate::attributions::{Claims, Past, take_strays};
 use crate::bridge::{Bridge, ENGINE_ORIGIN};
 use crate::commenter::is_commenter_update;
 use crate::comments::Comments;
+use crate::content::Marks;
 use crate::definitions::{self, Writing};
 use crate::delta::{CollabDelta, deltas_of};
+use crate::drawing::is_drawing_key;
+use crate::media::{Media, MediaFile, MediaName, kept_pictures, names_in};
 use crate::stamp::{Attribution, Pen};
-use crate::store::{META, configure};
+use crate::store::{META, configure, stories, string_of, string_values};
 
 /// The form of the shared document that this version writes for a new document: with the
 /// tracked changes and the comments of the document.
@@ -45,6 +48,14 @@ const DEFINED_SCHEMA: i64 = 3;
 /// change that it writes then raises the form, so that a version that does not read them opens
 /// it no more.
 const STORIES_SCHEMA: i64 = 4;
+/// The form of a shared document whose drawings are of the form of [`crate::drawing`]: it holds
+/// the floating ones, names a picture by its bytes, and keeps each part of a drawing that an edit
+/// changed beside it. Every copy of this version adds the floating drawings of the first version
+/// to a shared document of an earlier form itself, as the actor [`DRAWINGS_ACTOR`], and the first
+/// change that it writes raises the form, as with [`STORIES_SCHEMA`].
+const DRAWINGS_SCHEMA: i64 = 5;
+/// The key that says that a shared document holds the floating drawings of its first version.
+const DRAWINGS_KEY: &str = "drawings";
 /// The key that says that a shared document holds the stories besides the body.
 const STORIES_KEY: &str = "stories";
 /// The key that names a shared document that began in the first form.
@@ -70,10 +81,14 @@ pub(crate) const BASE_ACTOR: u64 = 0;
 /// next of a count, since a shared document of an earlier form may hold operations of those.
 pub(crate) const STORIES_ACTOR: u64 = 0x464F_5354_4F52_4945;
 
+/// The actor of the operations of the floating drawings of a document's first version, which come
+/// after those of [`STORIES_ACTOR`]: a number that no room gives a copy, as that one.
+pub(crate) const DRAWINGS_ACTOR: u64 = 0x464F_4452_4157_494E;
+
 /// Whether `actor` is one of the actors of a document's first version, whose operations no copy
 /// makes of its own.
 pub(crate) const fn is_first_actor(actor: u64) -> bool {
-    matches!(actor, BASE_ACTOR | STORIES_ACTOR)
+    matches!(actor, BASE_ACTOR | STORIES_ACTOR | DRAWINGS_ACTOR)
 }
 
 /// Checks that the update `update` adds no operation of an actor of the first version to a copy
@@ -152,6 +167,8 @@ pub struct CollabDoc {
     claims: Option<Claims>,
     /// What the undos of this copy read of the document's past ([`Self::settle_undo`]).
     past: Option<Past>,
+    /// The pictures of this copy.
+    media: Media,
 }
 
 impl std::fmt::Debug for CollabDoc {
@@ -178,7 +195,7 @@ impl CollabDoc {
         let doc = LoroDoc::new();
         let actor = doc.peer_id();
         write_first(&doc, &source, docx, false)?;
-        doc.get_map(META).insert(SCHEMA_KEY, STORIES_SCHEMA)?;
+        doc.get_map(META).insert(SCHEMA_KEY, DRAWINGS_SCHEMA)?;
         doc.commit_with(CommitOptions::new().origin(FORM_ORIGIN));
         doc.set_peer_id(actor)?;
         Ok(Self::around(doc))
@@ -207,12 +224,12 @@ impl CollabDoc {
         };
         if !matches!(
             schema,
-            FIRST_SCHEMA | SCHEMA | DEFINED_SCHEMA | STORIES_SCHEMA
+            FIRST_SCHEMA | SCHEMA | DEFINED_SCHEMA | STORIES_SCHEMA | DRAWINGS_SCHEMA
         ) {
             return Err(CollabError::Schema(schema));
         }
-        if doc.get_map(META).get(STORIES_KEY).is_none() {
-            add_stories(&doc)?;
+        if doc.get_map(META).get(DRAWINGS_KEY).is_none() {
+            complete_first(&doc)?;
         }
         Ok(Self::around(doc))
     }
@@ -243,6 +260,7 @@ impl CollabDoc {
             waiting: Vec::new(),
             claims: None,
             past: None,
+            media: Media::default(),
         }
     }
 
@@ -365,7 +383,8 @@ impl CollabDoc {
 
     /// The DOCX file of the current version: the first version's package, whose parts the
     /// shared document does not hold keep their bytes, with the main part of the current
-    /// version.
+    /// version. A picture of [`Self::missing_media`] is a gray one in it, which every copy that
+    /// reads the file again takes for the picture that it stands for.
     ///
     /// # Errors
     ///
@@ -379,6 +398,60 @@ impl CollabDoc {
             .map_err(|error| CollabError::File(error.to_string()))
     }
 
+    /// The pictures that the shared document names and that this copy lacks the bytes of, for
+    /// a host that fetches them by their hashes and gives them to [`Self::add_media`] before it
+    /// exports a file: a file written without them shows a gray picture in their place.
+    #[must_use]
+    pub fn missing_media(&self) -> Vec<MediaName> {
+        let mut found = BTreeSet::new();
+        let mut take = |values: Marks| {
+            let drawings = values.iter().filter(|(key, _)| is_drawing_key(key));
+            found.extend(drawings.flat_map(|(_, value)| names_in(value)));
+        };
+        for story in stories(&self.doc) {
+            for item in story.text.to_delta() {
+                if let TextDelta::Insert {
+                    attributes: Some(attributes),
+                    ..
+                } = item
+                {
+                    let values = attributes.iter();
+                    take(
+                        values
+                            .filter_map(|(key, value)| Some((key.clone(), string_of(Some(value))?)))
+                            .collect(),
+                    );
+                }
+            }
+            story.paragraphs.for_each(|_, paragraph| {
+                if let ValueOrContainer::Container(Container::Map(paragraph)) = paragraph {
+                    take(string_values(&paragraph));
+                }
+            });
+        }
+        found.retain(|name| self.media.bytes(name).is_none());
+        found.into_iter().collect()
+    }
+
+    /// Takes the bytes `bytes` of a picture that the shared document names, and gives whether a
+    /// drawing of this copy waited for them. The bytes are of the picture whose hash they have,
+    /// whatever the host asked for.
+    pub fn add_media(&mut self, bytes: &[u8]) -> bool {
+        self.media.add(bytes)
+    }
+
+    /// The pictures that this copy brought into the shared document since the last call, such as
+    /// one that an agent's file holds ([`Self::merge_agent_docx`]), for the host to store by
+    /// their hashes before it hands the update over.
+    pub fn take_new_media(&mut self) -> Vec<MediaFile> {
+        self.media.take_fresh()
+    }
+
+    /// The pictures of this copy.
+    pub(crate) const fn media(&self) -> &Media {
+        &self.media
+    }
+
     /// The source of the version that `doc`, this document or a fork of it, holds, made from
     /// the first version `base`, and its bridge.
     fn current(&self, doc: &LoroDoc, base: &[u8]) -> Result<(SourceDocument, Bridge), CollabError> {
@@ -389,6 +462,7 @@ impl CollabDoc {
             // hold, stay in the file as they are.
             source = open_in(base, MarkupMode::NoMarkup)?;
             bridge = base_bridge(&source, base, true)?.0;
+            bridge.media = self.media.clone();
             bridge.plain = true;
         }
         bridge.apply(doc, &[CollabDelta::Document], &mut source)?;
@@ -403,6 +477,7 @@ impl CollabDoc {
     ) -> Result<Bridge, CollabError> {
         let began_first = began_first(&self.doc);
         let (mut bridge, revised) = base_bridge(source, base, began_first)?;
+        bridge.media = self.media.clone();
         if began_first {
             bridge.plain = revised;
             bridge.comments.leave_out(source);
@@ -420,13 +495,14 @@ impl CollabDoc {
 
     /// Raises the shared document to the form that what it holds needs, so that a version that
     /// does not read that form opens it no more: a change of this copy comes with the stories
-    /// besides the body, which every copy of this version holds. No undo takes the form back.
+    /// besides the body and the floating drawings, which every copy of this version holds. No
+    /// undo takes the form back.
     pub(crate) fn raise_schema(&self) -> Result<(), CollabError> {
-        let Some(form) = self.schema().filter(|form| *form < STORIES_SCHEMA) else {
+        let Some(form) = self.schema().filter(|form| *form < DRAWINGS_SCHEMA) else {
             return Ok(());
         };
         let meta = self.doc.get_map(META);
-        meta.insert(SCHEMA_KEY, STORIES_SCHEMA)?;
+        meta.insert(SCHEMA_KEY, DRAWINGS_SCHEMA)?;
         if form == FIRST_SCHEMA {
             meta.insert(RAISED_KEY, true)?;
         }
@@ -556,6 +632,7 @@ impl CollabDoc {
         back.set_actor(self.actor())?;
         back.next_id = self.next_id;
         back.handed = self.handed.clone();
+        back.media = self.media.clone();
         for update in std::mem::take(&mut self.waiting) {
             back.apply_update(&update)?;
         }
@@ -608,13 +685,16 @@ impl CollabDoc {
         let source = open_source(docx)?;
         let actor = fork.peer_id();
         let base = self.base_docx()?;
-        let known = self.bridge(&open_source(&base)?, &base)?;
+        let first = open_source(&base)?;
+        let known = self.bridge(&first, &base)?;
         let switched_on =
             source.tracks_revisions() && !definitions::shared_tracking(&fork, &known.base);
         if known.plain && (switched_on || is_revised(&source, docx)?) {
             return Err(CollabError::NotShared);
         }
-        let has_stories = !fork.get_map(crate::store::STORIES).is_empty();
+        let has_stories = !fork.get_map(crate::store::STORIES).is_empty()
+            || !first.drawings().is_empty()
+            || !source.drawings().is_empty();
         let read = if has_stories || (!known.plain && has_comments(&fork, &source)) {
             Some(self.current(&fork, &base)?)
         } else {
@@ -633,7 +713,9 @@ impl CollabDoc {
         let mut pen = Pen::new(actor, &mut next, None, agent.clone());
         pen.learn(&fork);
         let read = (comments, read.as_ref(), &known);
-        let mut bridge = Bridge::rewrite(&fork, &source, read, &mut pen)?;
+        let pictures = known.pictures.as_ref();
+        let pictures = pictures.map_or_default(|held| kept_pictures(held, &first, &source));
+        let mut bridge = Bridge::rewrite(&fork, &source, read, pictures, &mut pen)?;
         fork.commit_with(CommitOptions::new().origin(AGENT_ORIGIN));
         let written = fork.oplog_vv().get(&actor).copied().unwrap_or(0);
         // The new stories come after the batch, so that its undo leaves them their text.
@@ -769,7 +851,7 @@ fn open_in(docx: &[u8], mode: MarkupMode) -> Result<SourceDocument, CollabError>
 }
 
 /// Whether the own values of the document `after` differ from those of `before` as a rise of
-/// its form makes them differ, or not at all: to the form of the stories besides the body from an
+/// its form makes them differ, or not at all: to the form of the floating drawings from an
 /// earlier one.
 pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
     let [old, new] = [before, after].map(|doc| doc.get_map(META).get_deep_value());
@@ -781,8 +863,8 @@ pub(crate) fn is_raise(before: &LoroDoc, after: &LoroDoc) -> bool {
         _ => return *new == *old,
     };
     let mut raised = (*old).clone();
-    if form < STORIES_SCHEMA {
-        raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(STORIES_SCHEMA));
+    if form < DRAWINGS_SCHEMA {
+        raised.insert(SCHEMA_KEY.to_owned(), LoroValue::I64(DRAWINGS_SCHEMA));
         if form == FIRST_SCHEMA {
             raised.insert(RAISED_KEY.to_owned(), LoroValue::Bool(true));
         }
@@ -798,10 +880,11 @@ fn began_first(doc: &LoroDoc) -> bool {
         || matches!(meta.get(SCHEMA_KEY), Some(ValueOrContainer::Value(form)) if form == first)
 }
 
-/// Makes the shared document `doc` of an earlier form hold the stories besides the body of its
-/// first version, with the operations that every copy makes of them: they come right after the
-/// first version, so that what copies wrote since stands beside them.
-fn add_stories(doc: &LoroDoc) -> Result<(), CollabError> {
+/// Makes the shared document `doc` of an earlier form hold what it lacks of its first version,
+/// the stories besides the body and the floating drawings, with the operations that every copy
+/// makes of them: they come right after the first version, so that what copies wrote since stands
+/// beside them.
+fn complete_first(doc: &LoroDoc) -> Result<(), CollabError> {
     let base = match doc.get_map(META).get(BASE_KEY) {
         Some(ValueOrContainer::Value(LoroValue::Binary(bytes))) => bytes.to_vec(),
         _ => return Err(CollabError::Malformed),
@@ -809,7 +892,10 @@ fn add_stories(doc: &LoroDoc) -> Result<(), CollabError> {
     let first = LoroDoc::new();
     write_first(&first, &open_source(&base)?, &base, began_first(doc))?;
     let mut known = first.oplog_vv();
-    known.remove(&STORIES_ACTOR);
+    known.remove(&DRAWINGS_ACTOR);
+    if doc.get_map(META).get(STORIES_KEY).is_none() {
+        known.remove(&STORIES_ACTOR);
+    }
     doc.import_with(&first.export(ExportMode::updates(&known))?, FORM_ORIGIN)
         .map_err(|_| CollabError::Malformed)?;
     Ok(())
@@ -860,8 +946,8 @@ fn base_bridge(
     write_first(&LoroDoc::new(), source, docx, began_first)
 }
 
-/// Writes the first version as [`write_base`] does, and then its stories besides the body as the
-/// actor [`STORIES_ACTOR`], for a shared document that began in the first form when
+/// Writes the first version as [`write_base`] does, then its stories besides the body as the
+/// actor [`STORIES_ACTOR`] and its floating drawings as the actor [`DRAWINGS_ACTOR`], for a shared document that began in the first form when
 /// `began_first`, which holds no tracked change of its first version.
 fn write_first(
     doc: &LoroDoc,
@@ -875,8 +961,14 @@ fn write_first(
     let mut pen = Pen::new(STORIES_ACTOR, &mut next, None, Attribution::unverified());
     bridge.plain = began_first && revised;
     bridge.write_first_stories(doc, source, &mut pen)?;
-    bridge.plain = false;
     doc.get_map(META).insert(STORIES_KEY, true)?;
+    doc.commit_with(CommitOptions::new().origin(FORM_ORIGIN));
+    doc.set_peer_id(DRAWINGS_ACTOR)?;
+    let mut next = 0;
+    let mut pen = Pen::new(DRAWINGS_ACTOR, &mut next, None, Attribution::unverified());
+    bridge.write_first_drawings(doc, source, &mut pen)?;
+    bridge.plain = false;
+    doc.get_map(META).insert(DRAWINGS_KEY, true)?;
     doc.commit_with(CommitOptions::new().origin(FORM_ORIGIN));
     Ok((bridge, revised))
 }

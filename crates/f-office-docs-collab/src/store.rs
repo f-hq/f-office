@@ -19,9 +19,10 @@ use loro::{
 use crate::CollabError;
 use crate::content::{
     BlockContent, LINK, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_MARK, Paragraph, TABLE_ID,
-    TABLE_MARK,
+    TABLE_MARK, stands_for,
 };
 use crate::diff::{Change, HEAVY, LIGHT, aligned, diff, differing_stretches};
+use crate::drawing::{self, changes, is_drawing_key, is_floating, is_object_part};
 use crate::stamp::{DELETED, INSERTED, MARK_INSERTED, Pen, shown_value};
 use crate::table::CELLS;
 
@@ -64,9 +65,10 @@ pub(crate) const STORY_PARAGRAPHS: &str = "paragraphs";
 /// of a link, an object, a paragraph's ID, a table's ID and a tracked change never grow.
 pub(crate) fn configure(doc: &LoroDoc) {
     let mut styles = StyleConfigMap::new();
-    for key in [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED] {
+    let own = [LINK, OBJECT, PARAGRAPH_ID, TABLE_ID, INSERTED, DELETED].map(str::to_owned);
+    for key in own.into_iter().chain(drawing::mark_part_keys()) {
         styles.insert(
-            key.into(),
+            key.as_str().into(),
             StyleConfig {
                 expand: ExpandType::None,
             },
@@ -145,7 +147,16 @@ impl Story {
                         }
                         blocks.push(BlockContent::Table(string_of(attributes.get(TABLE_ID))));
                     }
-                    _ => paragraph.push([ch], run_marks.clone()),
+                    _ => {
+                        let mut marks = run_marks.clone();
+                        if marks
+                            .get(OBJECT)
+                            .is_some_and(|value| !stands_for(ch, value))
+                        {
+                            marks.remove(OBJECT);
+                        }
+                        paragraph.push([ch], marks);
+                    }
                 }
             }
         }
@@ -214,7 +225,7 @@ impl Story {
             if let (BlockContent::Paragraph(stored), BlockContent::Paragraph(wanted)) =
                 (block, source)
                 && let Some(id) = &stored.id
-                && self.properties(id) != wanted.properties
+                && !same_values(&self.properties(id), &wanted.properties)
             {
                 let id = self.own_id(id, end - 1, pen)?;
                 self.write_properties(&id, &wanted.properties, pen)?;
@@ -246,13 +257,23 @@ impl Story {
                 .iter()
                 .zip(&stored)
                 .enumerate()
-                .map(|(index, (target, (_, attributes)))| {
+                .map(|(index, (target, (ch, attributes)))| {
                     let held = || {
                         let value = attributes.get(key)?;
                         let is_fresh = fresh.iter().any(|range| range.contains(&index));
                         let is_marked = target.as_ref().is_some_and(Option::is_some);
                         if is_marked && is_fresh && pen.is_namesake(key, value) {
                             return None;
+                        }
+                        if key == OBJECT {
+                            if !stands_for(*ch, value) {
+                                return None;
+                            }
+                            let shown = shown_values(attributes).remove(OBJECT)?;
+                            let wanted = target.iter().flatten().next();
+                            // The markup of a drawing may write the same in another order.
+                            let same = wanted.filter(|wanted| drawing::same(&shown, wanted));
+                            return Some(same.cloned().unwrap_or(shown));
                         }
                         shown_value(key, value)
                     };
@@ -261,18 +282,41 @@ impl Story {
                 .collect();
             for (from, to) in differing_stretches(&current, &target) {
                 let range = start + from..start + to;
-                match target.get(from).cloned().flatten().flatten() {
+                let value = target.get(from).cloned().flatten().flatten();
+                let held = stored.get(from..to).unwrap_or_default();
+                // A new object may also stand where a part of an old one beside it still reaches.
+                let is_held =
+                    |(_, held): &(char, Marks)| held.keys().any(|key| is_drawing_key(key));
+                if key == OBJECT && held.iter().any(is_held) {
+                    for (at, (_, held)) in range.zip(held) {
+                        self.write_object(at, held, value.as_deref())?;
+                    }
+                    continue;
+                }
+                match value {
                     Some(value) => {
-                        let text: String = stored
-                            .get(from..to)
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|(ch, _)| *ch)
-                            .collect();
+                        let text: String = held.iter().map(|(ch, _)| *ch).collect();
                         self.text.mark(range, key, pen.sign(key, &value, &text))?;
                     }
                     None => self.text.unmark(range, key)?,
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the object of the character `at` of the text, whose marks are `held`, that of the
+    /// value `wanted`, or none: of a drawing that stays, only the parts that differ change.
+    fn write_object(
+        &self,
+        at: usize,
+        held: &Marks,
+        wanted: Option<&str>,
+    ) -> Result<(), CollabError> {
+        for (key, value) in changes(OBJECT, held, wanted) {
+            match value {
+                Some(value) => self.text.mark(at..at + 1, &key, value)?,
+                None => self.text.unmark(at..at + 1, &key)?,
             }
         }
         Ok(())
@@ -410,7 +454,7 @@ fn wanted_marks(new: &[BlockContent]) -> Vec<Option<&Marks>> {
 }
 
 /// The keys of the marks that the characters hold, `stored` as the text holds them, or are to
-/// hold, `wanted`, other than the IDs, in the order of their first use.
+/// hold, `wanted`, other than the IDs and the parts of drawings, in the order of their first use.
 fn written_keys<'a>(stored: &'a [(char, Marks)], wanted: &[Option<&'a Marks>]) -> Vec<&'a str> {
     let mut keys: Vec<&str> = Vec::new();
     for ((_, attributes), marks) in stored.iter().zip(wanted) {
@@ -418,7 +462,7 @@ fn written_keys<'a>(stored: &'a [(char, Marks)], wanted: &[Option<&'a Marks>]) -
             .keys()
             .filter(|key| !matches!(key.as_str(), PARAGRAPH_ID | TABLE_ID));
         for key in held.chain(marks.iter().flat_map(|marks| marks.keys())) {
-            if !keys.contains(&key.as_str()) {
+            if !is_object_part(key) && !keys.contains(&key.as_str()) {
                 keys.push(key.as_str());
             }
         }
@@ -583,12 +627,25 @@ pub(crate) fn signed(value: usize) -> isize {
     isize::try_from(value).unwrap_or(isize::MAX)
 }
 
-/// The values `stored` as the edit engine holds them.
+/// The values `stored` as the edit engine holds them, each floating drawing with its parts.
 pub(crate) fn shown_values(stored: &Marks) -> Marks {
-    stored
+    let mut shown = stored
         .iter()
         .filter_map(|(key, value)| Some((key.clone(), shown_value(key, value)?)))
-        .collect()
+        .collect();
+    drawing::fold(&mut shown);
+    shown
+}
+
+/// Whether the values `held` are the values `wanted`, a drawing by what its markup says.
+fn same_values(held: &Marks, wanted: &Marks) -> bool {
+    held.len() == wanted.len()
+        && held
+            .iter()
+            .zip(wanted)
+            .all(|((key, held), (name, wanted))| {
+                key == name && (held == wanted || (is_floating(key) && drawing::same(held, wanted)))
+            })
 }
 
 /// Makes the strings of `map` those of `wanted`, each value that changes signed by `pen`. A
@@ -598,13 +655,23 @@ pub(crate) fn write_values(
     wanted: &Marks,
     pen: &mut Pen<'_>,
 ) -> Result<(), CollabError> {
-    let stored = shown_values(&string_values(map));
-    for (key, value) in wanted {
+    let held = string_values(map);
+    let stored = shown_values(&held);
+    let drawings = stored.keys().filter(|key| !wanted.contains_key(*key));
+    for key in wanted.keys().chain(drawings).filter(|key| is_floating(key)) {
+        for (key, value) in changes(key, &held, wanted.get(key).map(String::as_str)) {
+            match value {
+                Some(value) => map.insert(&key, value)?,
+                None => map.delete(&key)?,
+            }
+        }
+    }
+    for (key, value) in wanted.iter().filter(|(key, _)| !is_floating(key)) {
         if stored.get(key) != Some(value) {
             map.insert(key, pen.sign(key, value, ""))?;
         }
     }
-    for key in stored.keys() {
+    for key in stored.keys().filter(|key| !is_floating(key)) {
         if !wanted.contains_key(key) {
             map.delete(key)?;
         }
@@ -615,14 +682,16 @@ pub(crate) fn write_values(
 /// The marks of a run's characters among the marks `attributes` of a piece of a text, as the
 /// edit engine holds them.
 fn run_marks<'a>(attributes: impl IntoIterator<Item = (&'a String, &'a LoroValue)>) -> Marks {
-    attributes
+    let mut marks = attributes
         .into_iter()
         .filter(|(key, _)| !matches!(key.as_str(), PARAGRAPH_ID | TABLE_ID))
         .filter_map(|(key, value)| match value {
             LoroValue::String(value) => Some((key.clone(), shown_value(key, value)?)),
             _ => None,
         })
-        .collect()
+        .collect();
+    drawing::fold(&mut marks);
+    marks
 }
 
 /// The string of `value`, if it is one.

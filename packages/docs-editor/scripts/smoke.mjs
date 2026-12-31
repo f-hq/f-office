@@ -416,6 +416,9 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(given.onFormatChange, undefined, "no format work for a page that does not hear it");
     assert.equal(given.onPresenceChange, undefined, "no presence work for a page that does not hear it");
     assert.equal(typeof given.onFollowChange, "function");
+    for (const name of ["uploadMedia", "fetchMedia"]) {
+      assert.equal(given[name], undefined, "no store of pictures that the page does not have");
+    }
   });
 
   await check("the callbacks get typed actions and changes", async () => {
@@ -486,6 +489,26 @@ export function destroy_editor() { calls.push(["destroy_editor"]); }
     assert.equal(await editor.addFonts([new Uint8Array([1]), new Uint8Array([2])]), 2);
     await editor.insertImage(new Uint8Array([1, 2]), "logo.png");
     assert.deepEqual(fake.calls.at(-1), ["insert_image", 2, "logo.png"]);
+  });
+
+  await check("the page stores and gives the pictures of the live room", async () => {
+    const stored = new Map();
+    editor.setHostState({
+      uploadMedia: async (picture) => {
+        if (picture.bytes.length === 0) throw new Error("offline");
+        stored.set(picture.sha256, picture);
+      },
+      fetchMedia: async (sha256) => stored.get(sha256)?.bytes ?? Promise.reject(new Error("none")),
+    });
+    const [name, fields] = fake.calls.at(-1);
+    assert.equal(name, "set_host_state");
+    const picture = { sha256: "ab", contentType: "image/png", bytes: new Uint8Array([1, 2]) };
+    await fields.uploadMedia(picture);
+    assert.deepEqual(await fields.fetchMedia("ab"), picture.bytes);
+    await assert.rejects(fields.fetchMedia("cd"));
+    await assert.rejects(fields.fetchMedia(3));
+    await assert.rejects(fields.uploadMedia({ ...picture, bytes: new Uint8Array() }));
+    await assert.rejects(fields.uploadMedia({ sha256: "ab" }));
   });
 
   await check("the handle carries the presence of the live room both ways", async () => {

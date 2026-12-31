@@ -51,6 +51,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use f_office_docs_collab::{MediaFile, MediaName};
 use futures::channel::oneshot;
 use gpui::{App, Context, Entity, RenderImage, SharedString, Task, WeakEntity, Window};
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
@@ -62,10 +63,10 @@ use super::message::{
     CUSTOM_TYPE, FormatValue, RENAME_TYPE, action_message, chrome_fields, format_fields,
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
-use super::web_photos;
 use super::web_presence::{following_object, local_presence_object};
 use super::web_roster::needed_object;
 use super::{AppHost, HostedView, Replacement, log_error};
+use super::{web_media, web_photos};
 use crate::chrome::command::theme_of_name;
 use crate::chrome::command_table::TopMenu;
 use crate::chrome::measure::unit_of_name;
@@ -112,6 +113,8 @@ struct PageCallbacks {
     follow_change: Option<Function>,
     collab_change: Option<Function>,
     collaborators_needed: Option<Function>,
+    upload_media: Option<Function>,
+    fetch_media: Option<Function>,
 }
 
 impl PageCallbacks {
@@ -130,6 +133,8 @@ impl PageCallbacks {
             ("onFollowChange", &mut self.follow_change),
             ("onCollabChange", &mut self.collab_change),
             ("onCollaboratorsNeeded", &mut self.collaborators_needed),
+            ("uploadMedia", &mut self.upload_media),
+            ("fetchMedia", &mut self.fetch_media),
         ] {
             if let Ok(callback) = field(state, name).dyn_into::<Function>() {
                 *slot = Some(callback);
@@ -687,6 +692,33 @@ impl AppHost for WebHost {
             _ => return false,
         }
         true
+    }
+
+    fn store_media(
+        &mut self,
+        file: &MediaFile,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Result<(), String>>> {
+        let upload = self.callbacks.upload_media.clone()?;
+        let picture = web_media::media_object(file);
+        Some(cx.spawn(async move |_, _| {
+            web_media::answer_of(&upload, "uploadMedia", &picture)
+                .await
+                .map(drop)
+        }))
+    }
+
+    fn fetch_media(
+        &mut self,
+        name: &MediaName,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Option<Vec<u8>>>> {
+        let fetch = self.callbacks.fetch_media.clone()?;
+        let sha256 = JsValue::from_str(&name.sha256);
+        Some(cx.spawn(async move |_, _| {
+            let answer = web_media::answer_of(&fetch, "fetchMedia", &sha256).await;
+            answer.ok().and_then(|bytes| web_media::bytes_of(&bytes))
+        }))
     }
 
     fn load_photo(

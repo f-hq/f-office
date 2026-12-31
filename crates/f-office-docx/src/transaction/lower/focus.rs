@@ -86,7 +86,9 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::InsertFootnote { at }
         | Edit::InsertEndnote { at } => (At::Text(*at), None),
         Edit::MergeParagraphs { first, second } => two(*first, *second),
-        Edit::SetMarkProperties { paragraph, .. } => one(*paragraph),
+        Edit::SetMarkProperties { paragraph, .. } | Edit::InsertFloating { paragraph, .. } => {
+            one(*paragraph)
+        }
         Edit::CopyFormatting { to, .. } => ends(to),
         Edit::InsertRows { cell, .. }
         | Edit::InsertColumns { cell, .. }
@@ -107,7 +109,11 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::ReorderObject { object, .. }
         | Edit::SetAltText { object, .. }
         | Edit::ReplacePicture { object, .. }
-        | Edit::DeleteObject { object } => one(*object),
+        | Edit::DeleteObject { object }
+        | Edit::RemoveFloating { object }
+        | Edit::SetPictureFiles { object, .. }
+        | Edit::SetObjectPart { object, .. } => one(*object),
+
         Edit::SetCellProperties { cells, .. } => two(*cells.first()?, *cells.last()?),
         Edit::SetPropertyElement { owner: of, .. }
         | Edit::SetPropertyRevision { owner: of, .. } => return owner(of),

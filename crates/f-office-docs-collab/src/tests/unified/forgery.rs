@@ -7,7 +7,8 @@ use loro::{Container, LoroDoc, LoroMap, LoroText, LoroValue, TextDelta, ValueOrC
 use super::super::random::Seeded;
 use super::super::review::DATE;
 use crate::Attribution;
-use crate::content::PARAGRAPH_ID;
+use crate::content::{OBJECT, PARAGRAPH_ID};
+use crate::drawing::is_floating;
 use crate::stamp::{
     DELETED, INSERTED, MARK_INSERTED, PARAGRAPH_REVISION, RUN_REVISION, Stamp, is_revision_key,
     revision_value,
@@ -16,6 +17,9 @@ use crate::store::{DEFINITIONS, META, SETTINGS, Story, stories, string_values};
 
 /// The count of the kinds of forgery.
 pub(super) const KINDS: usize = 20;
+
+/// The count of the kinds of forgery of a picture, after the others.
+pub(super) const PICTURES: usize = 6;
 
 /// A look of characters and a place of a paragraph that no document of the tests holds, so that
 /// each forgery changes something.
@@ -162,7 +166,7 @@ fn write_root(kind: usize, seeded: &mut Seeded, doc: &LoroDoc) {
             settings.insert("track_revisions", !on).unwrap();
         }
         _ => {
-            let form = [0, 3, 5, 9][seeded.below(4)];
+            let form = [0, 3, 4, 9][seeded.below(4)];
             doc.get_map(META).insert("schema", form).unwrap();
         }
     }
@@ -178,6 +182,38 @@ fn claim_text(seeded: &mut Seeded, text: &LoroText, by: &Attribution, typed: boo
         text.insert(range.start, "forged").unwrap();
     } else {
         text.mark(range, INSERTED, signed(by, None)).unwrap();
+    }
+    true
+}
+
+/// Changes a picture of one of the stories `all` in the way `kind`; false where they have none of
+/// the kind that it changes.
+fn forge_picture(kind: usize, seeded: &mut Seeded, all: &[Story], by: &Attribution) -> bool {
+    let part = ["size", "place", "alt", "picture", "order"][seeded.below(5)];
+    let inline = all
+        .iter()
+        .find_map(|story| Some((&story.text, marked(&story.text, OBJECT)?)));
+    let mut floating = Vec::new();
+    for story in all {
+        story.paragraphs.for_each(|_, held| {
+            if let ValueOrContainer::Container(Container::Map(map)) = held {
+                let values = string_values(&map).into_iter();
+                let own = values.filter(|(key, _)| is_floating(key));
+                floating.extend(own.map(|(key, value)| (map.clone(), key, value)));
+            }
+        });
+    }
+    let held = floating.get(seeded.below(floating.len().max(1)));
+    match (kind, inline, held) {
+        (0, Some((text, range)), _) => text.mark(range, &format!("o/{part}"), "1").unwrap(),
+        (1, Some((text, range)), _) => text.unmark(range, OBJECT).unwrap(),
+        (2, Some((text, range)), _) => {
+            text.mark(range, OBJECT, "<w:drawing/>").unwrap();
+        }
+        (3, _, Some((map, key, _))) => map.insert(&format!("{key}/{part}"), "1").unwrap(),
+        (4, _, Some((map, key, _))) => map.delete(key).unwrap(),
+        (5, _, Some((map, key, _))) => map.insert(&format!("{key}/del"), signed(by, None)).unwrap(),
+        _ => return false,
     }
     true
 }
@@ -217,7 +253,8 @@ pub(super) fn forge(kind: usize, seeded: &mut Seeded, doc: &LoroDoc, by: &Attrib
         }
         17 => claim_text(seeded, text, by, true),
         18 => claim_text(seeded, text, by, false),
-        _ => paragraph(seeded, story).is_some_and(|map| {
+        20.. => forge_picture(kind - KINDS, seeded, &all, by),
+        19 => paragraph(seeded, story).is_some_and(|map| {
             let value = signed(by, Some("<w:ins/>"));
             map.insert(MARK_INSERTED, value).unwrap();
             true

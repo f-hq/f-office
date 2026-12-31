@@ -12,8 +12,8 @@
 
 use f_office::LinkTarget;
 use f_office::transaction::{
-    Affinity, Block, Edit, EditPosition, EditRange, NewTable, NodeKey, PropertyOwner,
-    SourceDocument,
+    Affinity, Block, Edit, EditPosition, EditRange, NewTable, NodeKey, ObjectPart,
+    ParagraphElements, PropertyOwner, SourceDocument,
 };
 
 use crate::CollabError;
@@ -22,6 +22,8 @@ use crate::content::{
     items_of, link_of, paragraph_of,
 };
 use crate::diff::{Change, diff, differing_stretches};
+use crate::drawing::changed_parts;
+use crate::media::Media;
 use crate::stamp::{DELETED, INSERTED, is_revision_key, revision_of};
 use crate::stories::{Reading, object_parts};
 
@@ -36,6 +38,8 @@ pub(crate) struct EngineBlock {
     pub(crate) content: BlockContent,
     /// Whether a tracked change deleted some of its text.
     deleted: bool,
+    /// Its floating drawings that a tracked change deleted.
+    deleted_floating: Vec<NodeKey>,
 }
 
 /// The element of the block `block`.
@@ -62,13 +66,20 @@ pub(crate) fn engine_blocks(
                 Ok(EngineBlock {
                     node,
                     deleted: elements.spans.iter().any(|span| span.deleted.is_some()),
-                    content: BlockContent::Paragraph(paragraph_of(&elements, reading)),
+                    deleted_floating: elements
+                        .floating
+                        .iter()
+                        .filter(|object| object.deleted.is_some())
+                        .map(|object| object.drawing)
+                        .collect(),
+                    content: BlockContent::Paragraph(paragraph_of(source, &elements, reading)),
                 })
             }
             Block::Table(node) => Ok(EngineBlock {
                 node,
                 content: BlockContent::Table(table_id(node)),
                 deleted: false,
+                deleted_floating: Vec::new(),
             }),
             _ => Err(CollabError::NotShared),
         })
@@ -182,10 +193,12 @@ impl<'a> Stretch<'a> {
 /// form that the engine holds, each story's paragraphs with their ends and with a paragraph
 /// after each table. A new table comes as a table of one cell, which takes its grid after. The
 /// tracked changes of a paragraph with deleted text go first when its text changes, since no
-/// edit writes text next to deleted text, and the formatting edits set them again.
+/// edit writes text next to deleted text, and the formatting edits set them again. A new drawing
+/// brings its pictures from `media`.
 pub(crate) fn text_edits(
     old: &[EngineBlock],
     new: &[BlockContent],
+    media: &Media,
 ) -> Result<Vec<Edit>, CollabError> {
     let old_items: Vec<Item> = old.iter().flat_map(|block| block.content.items()).collect();
     let new_items = items_of(new);
@@ -196,11 +209,16 @@ pub(crate) fn text_edits(
         let inserted = new_items.get(change.insert.clone()).unwrap_or_default();
         change_edits(&stretch, (change.old, change.delete), inserted, &mut edits)?;
     }
+    for edit in &mut edits {
+        if let Edit::InsertObject { xml, files, .. } = edit {
+            *files = media.files_of(xml);
+        }
+    }
     Ok(edits)
 }
 
-/// The edits that take away the tracked changes of the paragraphs with deleted text that
-/// `changes` touch.
+/// The edits that take away the tracked changes of the paragraphs with deleted text or a deleted
+/// floating drawing that `changes` touch.
 fn freeing_edits(stretch: &Stretch<'_>, changes: &[Change]) -> Result<Vec<Edit>, CollabError> {
     let mut edits = Vec::new();
     let mut next = 0;
@@ -211,6 +229,9 @@ fn freeing_edits(stretch: &Stretch<'_>, changes: &[Change]) -> Result<Vec<Edit>,
             Err(_) => stretch.blocks.len().saturating_sub(1),
         };
         for index in first.max(next)..=last {
+            // A drawing takes no place in a range: it comes again with the floating ones.
+            let floating = stretch.block(index)?.deleted_floating.iter();
+            edits.extend(floating.map(|object| Edit::RemoveFloating { object: *object }));
             if stretch.block(index)?.deleted {
                 edits.push(set_revisions(
                     EditRange::new(
@@ -553,11 +574,12 @@ fn insert(at: EditPosition, items: &[Item], edits: &mut Vec<Edit>) {
     for item in items {
         match item {
             Item::Char(ch, None) => text.push(*ch),
-            Item::Char(_, Some(markup)) => {
+            Item::Char(_, Some(object)) => {
                 flush(&mut text, edits);
                 edits.push(Edit::InsertObject {
                     at,
-                    xml: object_parts(markup).1.to_owned(),
+                    xml: object_parts(&object.value).1.to_owned(),
+                    files: Vec::new(),
                 });
             }
             Item::End => {
@@ -737,6 +759,48 @@ fn hyperlink(range: EditRange, target: LinkTarget, tooltip: Option<String>) -> E
         style: None,
         tooltip,
     }
+}
+
+/// The edits that give the drawing `drawing` the parts `parts`, whose pictures come from
+/// `media`.
+pub(crate) fn part_edits(
+    drawing: NodeKey,
+    parts: Vec<(ObjectPart, String)>,
+    media: &Media,
+) -> Vec<Edit> {
+    parts
+        .into_iter()
+        .map(|(part, value)| Edit::SetObjectPart {
+            object: drawing,
+            part,
+            files: media.files_of(&value),
+            value,
+        })
+        .collect()
+}
+
+/// The edits that make the drawings in the text of the paragraph of the elements `elements`,
+/// which holds `engine`, those of `wanted`, whose objects are the same but for their parts.
+pub(crate) fn object_edits(
+    elements: &ParagraphElements,
+    (engine, wanted): (&Paragraph, &Paragraph),
+    media: &Media,
+) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    let places = byte_places(engine);
+    let marks = engine.char_marks().into_iter().zip(wanted.char_marks());
+    for (at, (held, wanted)) in places.into_iter().zip(marks) {
+        let (Some(held), Some(wanted)) = (held.get(OBJECT), wanted.get(OBJECT)) else {
+            continue;
+        };
+        let drawing = elements.spans.iter().find(|span| span.range.start == at);
+        if let Some(drawing) = drawing.and_then(|span| span.drawing)
+            && let Some(parts) = changed_parts(held, wanted)
+        {
+            edits.extend(part_edits(drawing, parts, media));
+        }
+    }
+    edits
 }
 
 /// The runs of equal values of `values` that hold a value, with where each starts and ends.

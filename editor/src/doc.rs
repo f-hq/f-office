@@ -24,7 +24,7 @@ use f_office::transaction::{
 };
 use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
-use f_office_docs_collab::{Attribution, CollabDoc, CollabError};
+use f_office_docs_collab::{Attribution, CollabDoc, CollabError, CollabHost, MediaFile, MediaName};
 use f_office_docx::blank::{BlankDocument, PageSize};
 use f_office_docx::{
     ArtPictures, DirtyPage, EditableLayoutEngine, IncrementalEditUpdate, Options, ReflowReason,
@@ -262,6 +262,9 @@ pub struct DocSession {
     /// Why the engine could not lay out the last transaction of a command, which the session
     /// then refused, until a later transaction is laid out.
     layout_error: Option<String>,
+    /// Whether the session's update of the live room waits for its pictures
+    /// ([`Self::hold_room_updates`]).
+    holds_room_updates: bool,
     /// The authors of the tracked changes and the comments that the opened file held.
     file_authors: BTreeSet<String>,
     /// The ID of the account that Word recorded in the opened file's people part for each
@@ -417,6 +420,7 @@ impl DocSession {
             outline_waits,
             has_notes,
             layout_error: None,
+            holds_room_updates: false,
             file_authors,
             word_accounts,
             body_text,
@@ -921,14 +925,17 @@ impl DocSession {
     }
 
     /// The session's operations in the live room since the last take, as one update for the
-    /// room: the person's edits, undos and redos; none when it made none, or when the document
-    /// is in no room.
+    /// room: the person's edits, undos and redos; none when it made none, while they wait for
+    /// their pictures ([`Self::hold_room_updates`]), or when the document is in no room.
     ///
     /// # Errors
     ///
     /// Returns an error when the document no longer follows the shared document and must join
     /// the room again, or the shared document cannot write the update.
     pub fn take_room_update(&mut self) -> Result<Option<Vec<u8>>> {
+        if self.holds_room_updates {
+            return Ok(None);
+        }
         let Some(room) = self.session.host_mut().room_mut() else {
             return Ok(None);
         };
@@ -948,6 +955,47 @@ impl DocSession {
     /// shared document, or the document no longer follows the shared document and must join
     /// the room again.
     pub fn apply_room_update(&mut self, update: &[u8]) -> Result<bool> {
+        self.take_from_room(|room| room.apply_update(update))
+    }
+
+    /// Shows the picture of the bytes `bytes`, which the live room's store gave, where the document
+    /// shows a gray one for it. Bytes that come while the input method composes wait for the
+    /// composition's end. Gives whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the document is in no live room, or no longer follows the shared
+    /// document and must join the room again.
+    pub fn add_room_media(&mut self, bytes: &[u8]) -> Result<bool> {
+        self.take_from_room(|room| room.add_media([bytes]))
+    }
+
+    /// The pictures that the session brought into the live room since the last call, for the host
+    /// to store by their hashes: none for a document in no room.
+    pub fn take_new_media(&mut self) -> Vec<MediaFile> {
+        let room = self.session.host_mut().room_mut();
+        room.map_or_else(Vec::new, CollabHost::take_new_media)
+    }
+
+    /// The pictures that the document shows gray ones for until [`Self::add_room_media`] takes
+    /// their bytes: none for a document in no room.
+    #[must_use]
+    pub fn missing_media(&self) -> Vec<MediaName> {
+        let room = self.session.host().room();
+        room.map_or_else(Vec::new, CollabHost::missing_media)
+    }
+
+    /// Holds the session's update back while `on`, as while the host stores a picture that it
+    /// names ([`Self::take_room_update`]), and gives whether that changed.
+    pub fn hold_room_updates(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.holds_room_updates, on) != on
+    }
+
+    /// Makes the document hold what `take` takes from the live room, and gives whether it changed.
+    fn take_from_room(
+        &mut self,
+        take: impl FnOnce(&mut CollabHost<LayoutHost>) -> Result<Option<Commit>, CollabError>,
+    ) -> Result<bool> {
         let t0 = Instant::now();
         let before = self.source().version();
         let room = self
@@ -955,7 +1003,7 @@ impl DocSession {
             .host_mut()
             .room_mut()
             .context("the document is in no live room")?;
-        let taken = room.apply_update(update);
+        let taken = take(room);
         let Some(commit) = Self::room_taken(taken)? else {
             return Ok(false);
         };

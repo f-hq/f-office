@@ -105,7 +105,7 @@ impl Work<'_> {
     }
 
     /// Records that the paragraph of the drawing `object` changed, with its text as it was.
-    fn object_changed(&mut self, object: NodeKey) -> Result<(), Refusal> {
+    pub(super) fn object_changed(&mut self, object: NodeKey) -> Result<(), Refusal> {
         let node = paragraph_of(&self.part, object).ok_or(Refusal::NoSuchParagraph)?;
         self.changes.record(BlockChange::Changed { node });
         Ok(())
@@ -347,7 +347,7 @@ impl Work<'_> {
     }
 
     /// The element of its run that holds the drawing `object` ([`object_unit`]).
-    fn object_unit(&self, object: NodeKey) -> NodeKey {
+    pub(super) fn object_unit(&self, object: NodeKey) -> NodeKey {
         object_unit(&self.part, object)
     }
 
@@ -689,7 +689,7 @@ impl Work<'_> {
     }
 
     /// Records that the drawing of `parts` names the relationships of its picture no more.
-    fn release_picture(&mut self, parts: ObjectParts) {
+    pub(super) fn release_picture(&mut self, parts: ObjectParts) {
         let named: Vec<String> = parts
             .fill(&self.part)
             .into_iter()

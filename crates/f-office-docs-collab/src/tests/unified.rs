@@ -22,6 +22,7 @@ use f_office::{Limits, MarkupMode};
 use f_office_docs::editor::{EditRefusal, SourceHost};
 use loro::{ExportMode, ID, LoroDoc, LoroValue};
 
+use super::objects::with_pictures;
 use super::random::{Seeded, claims_of, is_no_suggestion};
 use super::review::{DATE, FIRST_FORM, reviewed, sign_in};
 use super::stories::with_stories;
@@ -127,6 +128,8 @@ struct Session {
     batches: Vec<BatchId>,
     next_actor: u64,
     tally: Tally,
+    /// Whether the document has pictures, which its people edit too.
+    pictures: bool,
 }
 
 /// The file of a session: one that nobody reviewed, one with a Word user's changes and
@@ -156,11 +159,15 @@ fn first_file(kind: usize) -> Vec<u8> {
 
 /// The shared document of a session: that of a first file, or one of the first form, which
 /// rises with its first tracked change.
-fn first_state(kind: usize) -> Vec<u8> {
+fn first_state(kind: usize, pictures: bool) -> Vec<u8> {
     if kind == 3 {
         return FIRST_FORM.to_vec();
     }
-    let doc = CollabDoc::from_docx(&first_file(kind)).unwrap();
+    let mut file = first_file(kind);
+    if pictures {
+        file = with_pictures(&file);
+    }
+    let doc = CollabDoc::from_docx(&file).unwrap();
     doc.export_snapshot().unwrap()
 }
 
@@ -210,9 +217,10 @@ fn taken<T>(done: Result<T, CollabError>) -> Result<(), EditRefusal> {
 }
 
 impl Session {
-    fn new(seed: u64) -> Self {
-        let state = first_state(usize::try_from(seed % 4).unwrap());
+    fn new(seed: u64, pictures: bool) -> Self {
+        let state = first_state(usize::try_from(seed % 4).unwrap(), pictures);
         let mut room = Room {
+            files: Vec::new(),
             clients: Vec::new(),
         };
         for (actor, person) in (1..).zip(&PEOPLE) {
@@ -231,6 +239,37 @@ impl Session {
             batches: Vec::new(),
             next_actor: 100,
             tally: Tally::new(),
+            pictures,
+        }
+    }
+
+    /// A random plan of a person or an agent.
+    fn plan(&mut self) -> Plan {
+        if self.pictures {
+            Plan::with_pictures(&mut self.seeded)
+        } else {
+            Plan::random(&mut self.seeded)
+        }
+    }
+
+    /// Gives the room's own copy the pictures that the copies stored, and takes those of the
+    /// agents whose files it merged.
+    fn store_pictures(&mut self) {
+        let new = self.server.take_new_media();
+        self.room
+            .files
+            .extend(new.into_iter().map(|file| file.data));
+        if !self.server.missing_media().is_empty() {
+            for file in &self.room.files {
+                self.server.add_media(file);
+            }
+        }
+    }
+
+    /// Gives `doc`, a copy of the room's document, the pictures that the room stores.
+    fn give_pictures(&self, doc: &mut CollabDoc) {
+        for file in &self.room.files {
+            doc.add_media(file);
         }
     }
 
@@ -332,6 +371,7 @@ impl Session {
                 return;
             }
             self.server.apply_update(&update).unwrap();
+            self.store_pictures();
             self.broadcast(Some(from), &update);
         }
     }
@@ -366,7 +406,7 @@ impl Session {
     /// change that is more than a suggestion.
     fn edit(&mut self, copy: usize) {
         let person = &PEOPLE[copy];
-        let plan = Plan::random(&mut self.seeded);
+        let plan = self.plan();
         let tracked = person.comments || self.seeded.chance(50);
         let current = self.is_current(copy);
         let client = self.room.client(copy);
@@ -408,13 +448,29 @@ impl Session {
         let mut other = joined(&self.server.export_snapshot().unwrap(), 99, person);
         SourceHost::set_commenting(&mut other, false);
         let edits = plan.edits(other.source(), person.name);
-        assert_eq!(unnamed(&edits), unnamed(refused), "the copies are the same");
-        run(&mut other, &edits, true).unwrap();
-        let update = other.take_update().unwrap().unwrap();
+        let named = plan.kind == Kind::Object;
+        if !named {
+            assert_eq!(unnamed(&edits), unnamed(refused), "the copies are the same");
+        }
+        let done = run(&mut other, &edits, true);
+        let update = other.take_update().unwrap();
+        if named && update.is_none() {
+            // The files and the numbers of the pictures are of the copy alone, so that the same plan
+            // may choose another picture there.
+            return;
+        }
+        done.unwrap();
+        let update = update.unwrap();
         assert!(
             !self.judge(&update, &who, said),
             "only the editor refuses {said}"
         );
+        if plan.kind == Kind::Object {
+            // The rejection of a suggested picture leaves the text as it was, but no picture is a
+            // commenter's to change.
+            self.count("picture refused");
+            return;
+        }
         let old = self.without(&who);
         let new = without(&after(&self.server, &update), &who, &self.imported);
         if let (Some(old), Some(new)) = (old, new) {
@@ -460,6 +516,9 @@ impl Session {
             let update = self.queues[copy].remove(at).unwrap();
             self.room.client(copy).apply_update(&update).unwrap();
         }
+        if self.pictures && self.seeded.chance(60) {
+            self.room.fetch(copy);
+        }
     }
 
     /// Makes copy `copy` show its tracked changes, or hide them, or show the original.
@@ -498,6 +557,7 @@ impl Session {
             self.merge_in_the_room(&job);
         } else if self.seeded.chance(50) {
             let batch = merge(&mut self.server, &job);
+            self.store_pictures();
             self.broadcast(None, &batch.change.update);
             self.count("editor's agent in the room");
         } else if self.is_known(0, &job.version) {
@@ -531,7 +591,7 @@ impl Session {
             let plan = if comments && self.seeded.chance(90) {
                 Plan::suggestion(&mut self.seeded)
             } else {
-                Plan::random(&mut self.seeded)
+                self.plan()
             };
             let edits = plan.edits(&source, name);
             let _ = source.apply(&edits, None, HistoryMode::New);
@@ -572,7 +632,8 @@ impl Session {
     /// suggestion that it takes.
     fn forge(&mut self) {
         let by = Attribution::user("user-mallory");
-        let kind = self.seeded.below(forgery::KINDS);
+        let kinds = forgery::KINDS + if self.pictures { forgery::PICTURES } else { 0 };
+        let kind = self.seeded.below(kinds);
         let doc = LoroDoc::new();
         configure(&doc);
         doc.import(&self.server.export_snapshot().unwrap()).unwrap();
@@ -598,7 +659,11 @@ impl Session {
         let verdict = self.server.check_commenter_update(&update, &by);
         assert_eq!(verdict, Ok(Some(false)), "the forgery {kind} passes");
         assert_eq!(self.server.export_version(), version);
-        self.count("forged");
+        self.count(if kind < forgery::KINDS {
+            "forged"
+        } else {
+            "picture forged"
+        });
     }
 
     /// Gives every copy the updates on their way to it, and checks that each holds the
@@ -606,6 +671,9 @@ impl Session {
     /// commenter who takes everything back leaves the file byte for byte. Gives the file.
     fn checkpoint(&mut self) -> Vec<u8> {
         self.offline = [false; COPIES];
+        self.store_pictures();
+        let missing = self.server.missing_media();
+        assert!(missing.is_empty(), "no one stored {missing:?}");
         let state = held(&self.server);
         let docx = self.server.export_docx().unwrap();
         for copy in 0..COPIES {
@@ -613,6 +681,8 @@ impl Session {
             for update in self.queues[copy].drain(..) {
                 client.apply_update(&update).unwrap();
             }
+            self.room.fetch(copy);
+            let client = &self.room.clients[copy];
             let versions = [client.doc(), &self.server].map(|doc| doc.loro().oplog_vv());
             assert!(
                 versions[0] == versions[1],
@@ -627,6 +697,19 @@ impl Session {
         docx
     }
 
+    /// A new copy of `person` of the room's document `state`, which shows the room's file `docx`.
+    fn new_copy(&self, state: &[u8], person: &Person, docx: &[u8]) -> Client {
+        let mut client = joined(state, 98, person);
+        let files = self.room.files.iter().map(|file| &**file);
+        client.add_media(files).unwrap();
+        assert_eq!(
+            super::dump(client.source()),
+            super::dump(&open_source(docx).unwrap()),
+            "a copy that joins shows the room's file"
+        );
+        client
+    }
+
     /// Checks that a new commenter whose suggestions, formatting and comments all pass, and who
     /// then takes them back, leaves the file `docx` of the room byte for byte.
     fn check_withdrawal(&mut self, docx: &[u8]) {
@@ -638,7 +721,8 @@ impl Session {
         let who = person.attribution();
         let state = self.server.export_snapshot().unwrap();
         let mut room = CollabDoc::load(&state).unwrap();
-        let mut client = joined(&state, 98, &person);
+        self.give_pictures(&mut room);
+        let mut client = self.new_copy(&state, &person, docx);
         let mut take = |client: &mut Client, said: &str| {
             if let Some(update) = client.take_update().unwrap() {
                 let verdict = room.check_commenter_update(&update, &who);
@@ -806,29 +890,36 @@ fn commenters_agent() -> Attribution {
     Attribution::agent("user-cy", "connector")
 }
 
-/// Runs the session of seed `seed`, checks each of its checkpoints and gives what it did.
-fn run_session(seed: u64) -> Tally {
-    let mut session = Session::new(seed);
+/// Runs the session of seed `seed`, of a document with pictures where `pictures`, checks each of
+/// its checkpoints and gives what it did.
+fn run_session(seed: u64, pictures: bool) -> Tally {
+    let mut session = Session::new(seed, pictures);
     for step in 1..=STEPS {
         session.step();
         if step % CHECKPOINT == 0 {
             let docx = session.checkpoint();
-            super::random::keep_checkpoint("unified", seed, step, &docx);
+            let kind = if pictures { "all" } else { "unified" };
+            super::random::keep_checkpoint(kind, seed, step, &docx);
         }
     }
     session.tally
 }
 
 /// Runs the sessions of the seeds below `count` at the same time, on [`THREADS`] threads, and
-/// gives what they did.
-fn run_all(count: u64) -> Tally {
+/// gives what they did; their documents have pictures where `pictures`.
+fn run_all(count: u64, pictures: bool) -> Tally {
     let done: Vec<(u64, Option<Tally>)> = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..THREADS)
             .map(|part| {
                 scope.spawn(move || {
                     (part..count)
                         .step_by(usize::try_from(THREADS).unwrap())
-                        .map(|seed| (seed, std::panic::catch_unwind(|| run_session(seed)).ok()))
+                        .map(|seed| {
+                            (
+                                seed,
+                                std::panic::catch_unwind(|| run_session(seed, pictures)).ok(),
+                            )
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -857,8 +948,19 @@ fn run_all(count: u64) -> Tally {
 
 #[test]
 fn unified_sessions_end_with_one_document_and_no_wrong_verdict() {
-    let whole = run_all(SESSIONS);
+    let whole = run_all(SESSIONS, false);
     for reached in REACHED {
+        assert!(
+            whole.contains_key(reached),
+            "no session {reached}: {whole:?}"
+        );
+    }
+}
+
+#[test]
+fn unified_sessions_with_pictures_end_with_one_document_and_no_wrong_verdict() {
+    let whole = run_all(SESSIONS, true);
+    for reached in REACHED.iter().chain(&["picture refused", "picture forged"]) {
         assert!(
             whole.contains_key(reached),
             "no session {reached}: {whole:?}"
@@ -869,5 +971,20 @@ fn unified_sessions_end_with_one_document_and_no_wrong_verdict() {
 #[test]
 #[ignore = "takes minutes: run it after a change of the crate"]
 fn many_unified_sessions_end_with_one_document_and_no_wrong_verdict() {
-    println!("{:?}", run_all(640));
+    println!("{:?}", run_all(640, false));
+}
+
+#[test]
+#[ignore = "takes minutes: run it after a change of the crate"]
+fn many_unified_sessions_with_pictures_end_with_one_document_and_no_wrong_verdict() {
+    println!("{:?}", run_all(640, true));
+}
+
+/// A suggestion or its review beside a picture or a text box made another element of it, so that
+/// the copy wrote it as a new one, which the room refuses from a commenter.
+#[test]
+fn a_review_beside_a_picture_writes_no_picture() {
+    for seed in [124, 397, 417] {
+        run_session(seed, true);
+    }
 }

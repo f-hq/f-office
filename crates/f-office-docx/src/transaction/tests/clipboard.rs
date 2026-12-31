@@ -424,7 +424,8 @@ fn picture_and_hyperlink_copy_and_paste_transfer_media_and_remap_ids_cleanly() {
             && fragment.ooxml.contains("<fo:rel ")
     );
 
-    // Paste TWICE into a blank target document: distinct media files, distinct rIds, distinct wp:docPr/@id!
+    // Paste twice into a blank target document: distinct wp:docPr/@id, and one file of the picture
+    // that both name.
     let dst_pkg = word_package("<w:p/>", |b| b);
     let applied = apply_checked(&dst_pkg, |dst| {
         let p = all_paragraphs(dst)[0];
@@ -451,13 +452,11 @@ fn picture_and_hyperlink_copy_and_paste_transfer_media_and_remap_ids_cleanly() {
             pkg.read_part("word/media/image1.png").unwrap(),
             pkg.read_part("word/media/image2.png").unwrap(),
         ),
-        (Some(sample_png()), Some(sample_png()))
+        (Some(sample_png()), None)
     );
     let rels = part_text(&applied.bytes, "word/_rels/document.xml.rels").unwrap();
     assert!(
-        rels.contains("https://example.org/docs")
-            && rels.contains("media/image1.png")
-            && rels.contains("media/image2.png"),
+        rels.contains("https://example.org/docs") && rels.matches("media/image1.png").count() == 1,
         "{rels}"
     );
 }

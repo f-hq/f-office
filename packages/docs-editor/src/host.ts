@@ -15,6 +15,7 @@ import type {
   DocsEditorFormat,
   DocsEditorHostState,
   DocsEditorLocalPresence,
+  DocsEditorMedia,
   DocsEditorPageState,
   DocsEditorPlainActionType,
   DocsEditorPresence,
@@ -406,7 +407,18 @@ export const CALLBACK_NAMES = [
   "onFollowChange",
   "onCollabChange",
   "onCollaboratorsNeeded",
+  "uploadMedia",
+  "fetchMedia",
 ] as const satisfies readonly (keyof DocsEditorCallbacks)[];
+
+/** The picture of the editor's `uploadMedia` message `value`, or null when it does not read. */
+export function mediaOf(value: unknown): DocsEditorMedia | null {
+  if (!isRecord(value)) return null;
+  const { sha256, contentType, bytes } = value;
+  return typeof sha256 === "string" && typeof contentType === "string" && bytes instanceof Uint8Array
+    ? { sha256, contentType, bytes }
+    : null;
+}
 
 /** The callbacks that `source` holds; the others are left out. */
 export function callbacksOf(source: DocsEditorCallbacks): DocsEditorCallbacks {

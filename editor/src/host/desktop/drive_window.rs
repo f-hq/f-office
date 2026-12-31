@@ -372,6 +372,14 @@ impl DesktopHost {
         crate::chrome::schedule_refresh_native_menus(cx);
     }
 
+    /// The site, the session and the handle of the window's Drive file; none for another window and
+    /// for a person who is signed out.
+    pub(super) fn drive_file(&self, cx: &App) -> Option<(AppOrigin, SessionToken, CloudHandle)> {
+        let handle = self.drive.as_ref()?.file.handle.clone();
+        let (origin, token) = account::drive_session(cx)?;
+        Some((origin, token, handle))
+    }
+
     /// Starts the loop that asks the site every [`DRIVE_CHECK_INTERVAL`] whether the window's
     /// Drive file changed, and joins the file's live room.
     pub(super) fn start_drive_checks(

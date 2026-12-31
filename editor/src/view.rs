@@ -21,6 +21,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use f_office_docs::TextRange;
+use f_office_docs_collab::{MediaFile, MediaName};
 use f_office_docx::transaction::VersionId;
 use f_office_docx::{MarkupMode, TextStory};
 use f_office_fonts::FontDb;
@@ -738,9 +739,48 @@ impl EditorView {
         update: &[u8],
         cx: &mut Context<Self>,
     ) -> anyhow::Result<bool> {
+        self.take_from_room(|doc| doc.apply_room_update(update), cx)
+    }
+
+    /// Shows the picture of the bytes `bytes`, which the live room's store gave, where the document
+    /// shows a gray one for it ([`DocSession::add_room_media`]). Gives whether the document
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSession::add_room_media`]; the view then stays as it was.
+    pub fn add_room_media(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        self.take_from_room(|doc| doc.add_room_media(bytes), cx)
+    }
+
+    /// The pictures that the person brought into the live room since the last call
+    /// ([`DocSession::take_new_media`]).
+    pub fn take_new_media(&mut self) -> Vec<MediaFile> {
+        self.doc.take_new_media()
+    }
+
+    /// The pictures that the document shows gray ones for ([`DocSession::missing_media`]).
+    #[must_use]
+    pub fn missing_media(&self) -> Vec<MediaName> {
+        self.doc.missing_media()
+    }
+
+    /// Holds the person's update of the live room back while `on`
+    /// ([`DocSession::hold_room_updates`]), and gives whether that changed.
+    pub fn hold_room_updates(&mut self, on: bool) -> bool {
+        self.doc.hold_room_updates(on)
+    }
+
+    /// Runs `take`, which makes the document hold what came from the live room, and shows the
+    /// pages that it changed, if it says that it changed some.
+    fn take_from_room(
+        &mut self,
+        take: impl FnOnce(&mut DocSession) -> anyhow::Result<bool>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
         let earlier = Arc::clone(self.doc.flat_text());
         let scroll_anchor = self.scroll_anchor();
-        if !self.doc.apply_room_update(update)? {
+        if !take(&mut self.doc)? {
             return Ok(false);
         }
         let laid_at = self.take_layouts(cx);

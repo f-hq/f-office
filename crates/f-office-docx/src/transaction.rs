@@ -17,6 +17,8 @@ mod history;
 pub(crate) mod lower;
 mod markup;
 mod navigation;
+mod object_files;
+mod object_markup;
 pub(crate) mod objects;
 mod parts;
 mod positions;
@@ -42,8 +44,8 @@ pub use crate::sources::StoryKey;
 
 pub use crate::text_source::{Affinity, TextSourceMap};
 pub use elements::{
-    Block, CellElements, GridSlot, ParagraphElements, PropertyElement, PropertyOwner, RevisionMark,
-    RowElements, SpanLink, TableElements, TextSpan, VerticalMerge,
+    Block, CellElements, FloatingObject, GridSlot, ParagraphElements, PropertyElement,
+    PropertyOwner, RevisionMark, RowElements, SpanLink, TableElements, TextSpan, VerticalMerge,
 };
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use formatting::{is_formatting, recorded_formatting};
@@ -57,8 +59,10 @@ pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
 pub use lower::shared_definitions::DefinitionKey;
 pub use lower::table::{CellAlignment, CellBorderSides, CellProperty, NewTable};
+pub use object_files::PictureFile;
+pub use object_markup::{ObjectMarkup, ObjectPart};
 pub use objects::{
-    ObjectKind, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject,
+    ObjectFile, ObjectKind, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject,
 };
 pub use parts::ChangedPart;
 pub use positions::PositionMap;
@@ -771,6 +775,50 @@ pub enum Edit {
         at: EditPosition,
         /// The element as XML text.
         xml: String,
+        /// The files of the pictures that the markup names.
+        files: Vec<ObjectFile>,
+    },
+    /// Inserts a run of its own at the start of `paragraph` that holds the floating drawing
+    /// `xml`, which takes no place in the text ([`FloatingObject`]), as content that `inserted`
+    /// inserted and `deleted` deleted. The edit is no tracked change of its own.
+    InsertFloating {
+        /// The paragraph that holds the drawing.
+        paragraph: NodeKey,
+        /// The drawing as XML text.
+        xml: String,
+        /// The files of the pictures that the markup names.
+        files: Vec<ObjectFile>,
+        /// Who inserted it.
+        inserted: Option<RevisionMark>,
+        /// Who deleted it.
+        deleted: Option<RevisionMark>,
+    },
+    /// Takes the floating drawing `object` out with the run that it leaves empty, also one that
+    /// a tracked change deleted. The edit is no tracked change.
+    RemoveFloating {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+    },
+    /// Shows other files in place of those of the pictures of the drawing `object`, such as the
+    /// file of a picture that came after its drawing. The edit is no tracked change.
+    SetPictureFiles {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The files, each by the ID with which the drawing names the file that gives way.
+        files: Vec<ObjectFile>,
+    },
+    /// Gives the drawing `object` the value `value` of the part `part`
+    /// ([`ObjectMarkup::value`]), as another copy of the document with the same drawing has it.
+    /// The edit is no tracked change.
+    SetObjectPart {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The part.
+        part: ObjectPart,
+        /// Its value.
+        value: String,
+        /// The files of the pictures that the value names.
+        files: Vec<ObjectFile>,
     },
 }
 

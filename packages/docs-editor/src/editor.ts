@@ -18,6 +18,7 @@ import {
   formatOf,
   inOwnBuffer,
   localPresenceOf,
+  mediaOf,
   mimeTypeOf,
   neededOf,
   pageStateOf,
@@ -286,12 +287,29 @@ class EditorHandle implements DocsEditor {
       callbacks["onPresenceChange"] = this.#presenceChange;
       this.#hearsPresence = true;
     }
+    // The editor stores and asks for pictures only with a host that keeps them.
+    if (this.#callbacks.uploadMedia !== undefined) callbacks["uploadMedia"] = this.#uploadMedia;
+    if (this.#callbacks.fetchMedia !== undefined) callbacks["fetchMedia"] = this.#fetchMedia;
     return callbacks;
   }
 
   readonly #formatChange = (value: unknown): void => {
     const format = formatOf(value);
     if (format !== null) this.#callbacks.onFormatChange?.(format);
+  };
+
+  readonly #uploadMedia = async (value: unknown): Promise<void> => {
+    const picture = mediaOf(value);
+    const upload = this.#callbacks.uploadMedia;
+    if (picture === null || upload === undefined) throw new Error("no host stores the picture");
+    await upload(picture);
+  };
+
+  readonly #fetchMedia = async (value: unknown): Promise<Uint8Array> => {
+    const fetchMedia = this.#callbacks.fetchMedia;
+    if (typeof value !== "string" || fetchMedia === undefined)
+      throw new Error("no host gives the picture");
+    return fetchMedia(value);
   };
 
   readonly #presenceChange = (value: unknown): void => {
@@ -360,6 +378,8 @@ class EditorHandle implements DocsEditor {
       fields["onPresenceChange"] = this.#presenceChange;
       this.#hearsPresence = true;
     }
+    if (callbacks.uploadMedia !== undefined) fields["uploadMedia"] = this.#uploadMedia;
+    if (callbacks.fetchMedia !== undefined) fields["fetchMedia"] = this.#fetchMedia;
     if (Object.keys(fields).length > 0) this.#glue.set_host_state(fields);
   }
 

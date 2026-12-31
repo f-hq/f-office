@@ -49,6 +49,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use f_office_docs_collab::{MediaFile, MediaName};
 use f_office_docx::transaction::VersionId;
 use f_office_fonts::FontDb;
 use gpui::{
@@ -2664,6 +2665,37 @@ impl AppHost for DesktopHost {
 
     fn hears_fonts_needed(&self) -> bool {
         false
+    }
+
+    fn room_update_ready(&mut self, view: &Entity<EditorView>, cx: &mut Context<HostedView<Self>>) {
+        self.shared_edited(view, cx);
+    }
+
+    fn store_media(
+        &mut self,
+        file: &MediaFile,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Result<(), String>>> {
+        let (origin, token, handle) = self.drive_file(cx)?;
+        let file = file.clone();
+        Some(cx.background_executor().spawn(async move {
+            let name = (file.name.sha256.as_str(), file.name.content_type());
+            drive::save_picture(&origin, &token, &handle, name, &file.data)
+                .map_err(|error| error.to_string())
+        }))
+    }
+
+    fn fetch_media(
+        &mut self,
+        name: &MediaName,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Option<Vec<u8>>>> {
+        let (origin, token, handle) = self.drive_file(cx)?;
+        let sha256 = name.sha256.clone();
+        Some(
+            cx.background_executor()
+                .spawn(async move { drive::fetch_picture(&origin, &token, &handle, &sha256).ok() }),
+        )
     }
 
     fn load_photo(

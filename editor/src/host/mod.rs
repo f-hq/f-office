@@ -10,8 +10,11 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod desktop;
 pub mod message;
+mod room_media;
 #[cfg(target_family = "wasm")]
 pub mod web;
+#[cfg(target_family = "wasm")]
+mod web_media;
 #[cfg(target_family = "wasm")]
 mod web_photos;
 #[cfg(target_family = "wasm")]
@@ -26,6 +29,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use f_office_docs_collab::{MediaFile, MediaName};
 use f_office_docx::transaction::VersionId;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
@@ -57,6 +61,7 @@ use crate::presence::LocalPresence;
 use crate::roster::{Collaborator, Roster, account_of};
 use crate::view::EditorView;
 use crate::viewport::Viewport;
+use room_media::RoomMedia;
 
 /// The least time between two messages of the reader's presence to the live room, in
 /// milliseconds: at most 20 a second while the person types or moves the caret, as the
@@ -421,6 +426,46 @@ pub trait AppHost: DocHost + 'static {
         let _ = (user_ids, authors);
     }
 
+    /// Hears that the person's operations of the live room, which waited for their pictures, can
+    /// be taken now ([`EditorView::take_room_update`]).
+    fn room_update_ready(&mut self, view: &Entity<EditorView>, cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+        let _ = (view, cx);
+        self.collab_changed();
+    }
+
+    /// Stores the picture `file`, which the person brought into the live room's document, by its
+    /// hash, where [`Self::fetch_media`] of every other copy finds it. The editor tries again
+    /// when it fails. None when the host stores none.
+    fn store_media(
+        &mut self,
+        file: &MediaFile,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Result<(), String>>>
+    where
+        Self: Sized,
+    {
+        let _ = (file, cx);
+        None
+    }
+
+    /// Gives the bytes of the picture `name` of the live room's document, which another copy
+    /// stored: none in the task when they are not there yet, and the editor asks again later.
+    /// None when the host gives none.
+    fn fetch_media(
+        &mut self,
+        name: &MediaName,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> Option<Task<Option<Vec<u8>>>>
+    where
+        Self: Sized,
+    {
+        let _ = (name, cx);
+        None
+    }
+
     /// Loads the photo at the address `url` for an avatar, and gives no other site a credential of the
     /// person's: none when the host loads none, refuses the address or fails, and the avatar keeps its
     /// initial. The editor asks for each address once for one document.
@@ -613,6 +658,8 @@ pub struct HostedView<H: AppHost> {
     asked_authors: BTreeSet<String>,
     /// The photos of the accounts that the review's cards show.
     photos: PhotoBook,
+    /// The pictures of the live room's document on their way between it and the host.
+    media: RoomMedia,
     /// How many times another file took the place of the open one.
     file: u64,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
@@ -697,6 +744,7 @@ impl<H: AppHost> HostedView<H> {
             }
             this.ask_collaborators(cx);
             this.ask_photos(cx);
+            this.ask_media(cx);
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
@@ -766,6 +814,7 @@ impl<H: AppHost> HostedView<H> {
             asked_people: BTreeSet::new(),
             asked_authors: BTreeSet::new(),
             photos: PhotoBook::default(),
+            media: RoomMedia::default(),
             file: 0,
             _subscriptions: [events, edits],
         }
@@ -808,6 +857,7 @@ impl<H: AppHost> HostedView<H> {
     ) {
         self.asked_people.clear();
         self.asked_authors.clear();
+        self.media.reset();
         if replacement == Replacement::AnotherFile {
             self.file += 1;
             self.photos = PhotoBook::default();

@@ -9,8 +9,9 @@ use f_office_xml::NodeKey;
 use super::super::markup::elements;
 use super::super::objects::properties;
 use super::super::{
-    Edit, EditPosition, HistoryMode, ImageFile, ObjectKind, ObjectOrder, ObjectPlace,
-    ObjectProperties, ObjectWrap, Refusal, SourceDocument,
+    Edit, EditPosition, EditRange, HeaderPages, HistoryMode, ImageFile, ObjectFile, ObjectKind,
+    ObjectMarkup, ObjectOrder, ObjectPart, ObjectPlace, ObjectProperties, ObjectWrap, PasteFormat,
+    Refusal, RevisionMark, SourceDocument,
 };
 use super::package::{
     Applied, all_paragraphs, apply_checked, apply_checked_by, body, open, part_text, word_package,
@@ -577,4 +578,317 @@ fn a_drawing_of_a_header_is_edited_in_its_part() {
             .unwrap_err(),
         Refusal::NoSuchParagraph
     );
+}
+
+/// The markup of the only drawing of `source`.
+fn markup_of(source: &SourceDocument) -> String {
+    let drawing = drawings(source)[0];
+    String::from_utf8(source.main().node_bytes(drawing)).unwrap()
+}
+
+/// The parts of the only drawing of `source`.
+fn parts_of(source: &SourceDocument) -> ObjectMarkup {
+    ObjectMarkup::of(&markup_of(source)).unwrap()
+}
+
+/// The edits of a drawing that change its parts alone, by the names of the parts.
+fn part_edits(object: NodeKey, paragraph: NodeKey) -> Vec<(Edit, Vec<ObjectPart>)> {
+    use ObjectPart::{Crop, Description, Place, Reach, Size, Turn, Wrap};
+    let (width, height) = (inches(150), inches(75));
+    let whole = Edges {
+        left: 10_000,
+        ..Edges::default()
+    };
+    let to = ObjectPlace::OnPage {
+        paragraph,
+        left: inches(10),
+        top: inches(-20),
+    };
+    let wrap = |wrap| Edit::SetObjectWrap {
+        object,
+        wrap,
+        at: None,
+    };
+    let rotation = 45 * 60_000;
+    let text = "a \"b\" & <c>".to_owned();
+    vec![
+        (
+            Edit::ResizeObject {
+                object,
+                width,
+                height,
+            },
+            vec![Size],
+        ),
+        (Edit::RotateObject { object, rotation }, vec![Reach, Turn]),
+        (Edit::SetAltText { object, text }, vec![Description]),
+        (
+            Edit::CropPicture {
+                object,
+                crop: whole,
+                width: inches(200),
+                height: inches(100),
+            },
+            vec![Crop],
+        ),
+        (Edit::MoveObject { object, to }, vec![Place]),
+        (wrap(ObjectWrap::Tight), vec![Wrap]),
+        (wrap(ObjectWrap::Behind), vec![Wrap]),
+        (wrap(ObjectWrap::TopAndBottom), vec![Wrap]),
+    ]
+}
+
+#[test]
+fn an_edit_changes_its_own_parts_and_another_copy_takes_them_as_they_are() {
+    let paragraph = format!(
+        "<w:p><w:r><w:t>one</w:t></w:r><w:r>{}</w:r></w:p>",
+        anchor(1, 5, r#"<wp:wrapSquare wrapText="bothSides"/>"#)
+    );
+    let original = package(&paragraph);
+    let source = open(&original);
+    let count = part_edits(drawings(&source)[0], all_paragraphs(&source)[0]).len();
+    for index in 0..count {
+        let (mut one, mut other) = (open(&original), open(&original));
+        let before = parts_of(&one);
+        let object = drawings(&one)[0];
+        let (edit, parts) = part_edits(object, all_paragraphs(&one)[0]).swap_remove(index);
+        one.apply(&[edit], None, HistoryMode::New).unwrap();
+        let after = parts_of(&one);
+        assert_eq!(after.shell(), before.shell());
+        let changed: Vec<ObjectPart> = ObjectPart::ALL
+            .into_iter()
+            .filter(|part| before.value(*part) != after.value(*part))
+            .collect();
+        assert_eq!(changed, parts);
+        let object = drawings(&other)[0];
+        let edits: Vec<Edit> = changed
+            .into_iter()
+            .map(|part| Edit::SetObjectPart {
+                object,
+                part,
+                value: after.value(part).to_owned(),
+                files: Vec::new(),
+            })
+            .collect();
+        other.apply(&edits, None, HistoryMode::Outside).unwrap();
+        assert_eq!(parts_of(&other), after);
+        assert_eq!(drawings(&other)[0], object, "the drawing keeps its key");
+        assert_eq!(seen(&other, 0), seen(&one, 0));
+        // And back.
+        let edits: Vec<Edit> = parts
+            .into_iter()
+            .map(|part| Edit::SetObjectPart {
+                object,
+                part,
+                value: before.value(part).to_owned(),
+                files: Vec::new(),
+            })
+            .collect();
+        other.apply(&edits, None, HistoryMode::Outside).unwrap();
+        assert_eq!(parts_of(&other), before);
+    }
+}
+
+#[test]
+fn a_part_of_another_form_changes_nothing() {
+    let paragraph = format!("<w:p><w:r>{}</w:r></w:p>", inline(1));
+    let mut source = open(&package(&paragraph));
+    let before = markup_of(&source);
+    let object = drawings(&source)[0];
+    for (part, value) in [
+        (ObjectPart::Size, "junk"),
+        (ObjectPart::Size, ""),
+        (ObjectPart::Size, "<wp:docPr id=\"1\"/>"),
+        (ObjectPart::Picture, ""),
+        (ObjectPart::Picture, "<a:off/>"),
+        (ObjectPart::Crop, "<a:srcRect"),
+        (ObjectPart::Wrap, " a=\"1\" <"),
+    ] {
+        let edit = Edit::SetObjectPart {
+            object,
+            part,
+            value: value.to_owned(),
+            files: Vec::new(),
+        };
+        let refused = source.apply(&[edit], None, HistoryMode::Outside);
+        assert!(refused.is_err(), "{part:?} {value:?}");
+        assert_eq!(markup_of(&source), before);
+    }
+}
+
+#[test]
+fn a_floating_drawing_comes_with_its_file_and_its_tracked_changes_and_goes() {
+    let original = package("<w:p><w:r><w:t>one</w:t></w:r></w:p>");
+    let mut source = open(&original);
+    let paragraph = all_paragraphs(&source)[0];
+    let data: std::sync::Arc<[u8]> = std::sync::Arc::from([png(), vec![7]].concat());
+    let xml = anchor(1, 5, "<wp:wrapNone/>").replace("rIdPicture", "own");
+    let insert = |deleted: Option<RevisionMark>| Edit::InsertFloating {
+        paragraph,
+        xml: xml.clone(),
+        files: vec![ObjectFile::new(
+            "own".to_owned(),
+            "png".to_owned(),
+            data.clone(),
+        )],
+        inserted: None,
+        deleted,
+    };
+    let mark = RevisionMark::new("Ada", None);
+    source
+        .apply(&[insert(Some(mark.clone()))], None, HistoryMode::Outside)
+        .unwrap();
+    let elements = source.paragraph_elements(paragraph).unwrap();
+    assert_eq!(elements.text, "one");
+    assert_eq!(elements.floating.len(), 1);
+    assert_eq!(elements.floating[0].deleted, Some(mark));
+    let object = elements.floating[0].drawing;
+    let files = source.picture_files(object);
+    assert!(files[0].added);
+    assert_eq!(source.picture_bytes(&files[0].part), Some(data));
+    source
+        .apply(
+            &[Edit::RemoveFloating { object }],
+            None,
+            HistoryMode::Outside,
+        )
+        .unwrap();
+    let left = source.paragraph_elements(paragraph).unwrap();
+    assert_eq!(left.floating, []);
+    assert!(!body(&source).contains("w:del"));
+}
+
+#[test]
+fn a_suggestion_beside_a_drawing_leaves_the_drawing_the_element_that_it_is() {
+    let paragraph = format!(
+        "<w:p><w:r><w:t>one</w:t>{}{}<w:t>two</w:t></w:r></w:p>",
+        inline(1),
+        anchor(2, 5, "<wp:wrapNone/>")
+    );
+    let mut source = open(&package(&paragraph));
+    source.set_revision_author(Some("Ada".to_owned()));
+    source.set_own_tracking(true);
+    let before = drawings(&source);
+    let paragraph = all_paragraphs(&source)[0];
+    let at = |offset, affinity| EditPosition::new(paragraph, offset, affinity);
+    let picture = '\u{fffc}'.len_utf8();
+    for (from, to) in [(0, 1), (4 + picture, 6 + picture)] {
+        let range = EditRange::new(at(from, Affinity::After), at(to, Affinity::Before));
+        let text = "x".to_owned();
+        let edit = Edit::ReplaceText { range, text };
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+        assert!(body(&source).contains("w:del"));
+        assert_eq!(drawings(&source), before);
+    }
+}
+
+#[test]
+fn a_review_beside_a_drawing_and_in_its_text_leaves_it_the_element_that_it_is() {
+    let change = |local: &str, author: &str, id: u32, inner: &str| {
+        format!(r#"<w:{local} w:id="{id}" w:author="{author}">{inner}</w:{local}>"#)
+    };
+    let boxed = change("ins", "Bo", 9, "<w:r><w:t>new</w:t></w:r>");
+    let shape = inline(1).replace(
+        "</pic:spPr>",
+        &format!(
+            "</pic:spPr><w:txbxContent><w:p>{boxed}<w:r><w:t>old</w:t></w:r></w:p></w:txbxContent>"
+        ),
+    );
+    let cut = change("del", "Bo", 8, "<w:r><w:delText>b</w:delText></w:r>");
+    let paragraph = change(
+        "ins",
+        "Ada",
+        7,
+        &format!("<w:r><w:t>a</w:t>{shape}</w:r>{cut}"),
+    );
+    let mut source = open(&package(&format!("<w:p>{paragraph}</w:p>")));
+    let before = drawings(&source);
+    let review = Edit::ReviewAll {
+        author: Some("Bo".to_owned()),
+        accept: false,
+    };
+    source.apply(&[review], None, HistoryMode::New).unwrap();
+    assert!(!body(&source).contains(r#"w:author="Bo""#));
+    assert_eq!(drawings(&source), before);
+}
+
+#[test]
+fn markup_in_a_line_of_text_is_no_floating_drawing() {
+    let mut source = open(&package("<w:p><w:r><w:t>one</w:t></w:r></w:p>"));
+    let inline = Edit::InsertFloating {
+        paragraph: all_paragraphs(&source)[0],
+        xml: inline(1),
+        files: Vec::new(),
+        inserted: None,
+        deleted: None,
+    };
+    let refused = source.apply(&[inline], None, HistoryMode::Outside);
+    assert_eq!(refused.unwrap_err(), Refusal::InvalidValue);
+}
+
+#[test]
+fn a_picture_of_the_file_goes_into_another_document_and_another_story() {
+    let paragraph = format!("<w:p><w:r>{}</w:r></w:p>", inline(1));
+    let source = open(&package(&paragraph));
+    let object = drawings(&source)[0];
+    let range = EditRange::new(
+        EditPosition::new(all_paragraphs(&source)[0], 0, Affinity::After),
+        EditPosition::new(all_paragraphs(&source)[0], 3, Affinity::Before),
+    );
+    for copied in [source.copy_object(object), source.copy(range)] {
+        let copied = copied.unwrap();
+        assert!(copied.html.contains(r#"<img src="data:image/png;base64,"#));
+        assert!(
+            copied
+                .html
+                .contains(r#"style="width:144pt;height:72pt" alt="old""#)
+        );
+        let paste = |at| Edit::Paste {
+            range: EditRange::caret(at),
+            fragment: copied.clone(),
+            format: PasteFormat::KeepSource,
+        };
+        let shown = |source: &SourceDocument| -> Vec<Vec<u8>> {
+            let files = source.drawings().into_iter();
+            files
+                .flat_map(|drawing| source.picture_files(drawing))
+                .map(|file| source.picture_bytes(&file.part).unwrap().to_vec())
+                .collect()
+        };
+        // Another document, whose ID of that name is another picture's.
+        let other = word_package("<w:p><w:r><w:t>one</w:t></w:r></w:p>", |builder| {
+            builder
+                .relationship(
+                    "word/document.xml",
+                    "rIdPicture",
+                    "image",
+                    "media/other.png",
+                )
+                .part("word/media/other.png", b"other".to_vec())
+        });
+        let mut other = open(&other);
+        let at = EditPosition::new(all_paragraphs(&other)[0], 0, Affinity::After);
+        other.apply(&[paste(at)], None, HistoryMode::New).unwrap();
+        assert_eq!(shown(&other), [png()]);
+        // A header of the same document, whose relationships are its own, and the body, which
+        // names the file as before.
+        let mut same = open(&package(&paragraph));
+        let at = EditPosition::new(all_paragraphs(&same)[0], 0, Affinity::After);
+        let header = Edit::InsertHeader {
+            at,
+            pages: HeaderPages::Default,
+        };
+        let made = same.apply(&[header], None, HistoryMode::New).unwrap();
+        let at = made.selection.unwrap().end;
+        same.apply(&[paste(at)], None, HistoryMode::New).unwrap();
+        let at = EditPosition::new(all_paragraphs(&same)[0], 0, Affinity::After);
+        same.apply(&[paste(at)], None, HistoryMode::New).unwrap();
+        assert_eq!(shown(&same), [png(), png(), png()]);
+        assert_eq!(body(&same).matches(r#"r:embed="rIdPicture""#).count(), 2);
+        assert!(
+            same.changed_parts()
+                .iter()
+                .all(|part| !part.name.contains("media"))
+        );
+    }
 }

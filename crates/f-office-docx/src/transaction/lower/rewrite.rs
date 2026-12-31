@@ -10,6 +10,8 @@ use std::ops::Range;
 
 use f_office_xml::{AttributeSpan, Error as XmlError, NodeId, NodeKey, XmlPart};
 
+use super::super::objects::replace_keeping_drawings;
+
 /// Where a rewrite writes in its part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -291,7 +293,7 @@ fn write_children(
         }
     }
     for change in groups.into_iter().rev() {
-        part.replace_children(parent, change.children, &change.xml)
+        replace_keeping_drawings(part, parent, change.children, &change.xml)
             .map_err(RewriteFault::of(change.edit))?;
     }
     Ok(())

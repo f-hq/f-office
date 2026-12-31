@@ -4,6 +4,7 @@
 mod cases;
 mod commenter;
 mod definitions;
+mod objects;
 mod random;
 mod regressions;
 mod review;
@@ -11,20 +12,23 @@ mod stories;
 mod unified;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use f_office::transaction::{
     Affinity, Block, Commit, DefinitionKey, Edit, EditPosition, EditRange, HistoryMode, NewTable,
-    NodeKey, PropertyElement, Refusal, RunProperty, SourceDocument, StoryKey, ThreadComment,
+    NodeKey, ObjectMarkup, PropertyElement, Refusal, RunProperty, SourceDocument, StoryKey,
+    ThreadComment,
 };
 use f_office::{BlankDocument, Limits, Target, blank_document};
 use f_office_docs::editor::SourceHost;
 
 use loro::LoroValue;
 
-use crate::content::{Paragraph, paragraph_of};
+use crate::content::{NOTE_SEPARATOR, Paragraph, paragraph_of};
 use crate::doc::open_source;
+use crate::drawing::undeclared;
+use crate::media::{FirstPictures, Media};
 use crate::stories::Reading;
 use crate::{Attribution, CollabDoc, CollabError, CollabHost};
 
@@ -242,6 +246,8 @@ pub(super) fn enter(client: &mut Client, paragraph: usize, at: usize) {
 /// The copies of one document in a room, each with its own actor.
 pub(super) struct Room {
     pub(super) clients: Vec<Client>,
+    /// The pictures that the copies handed to the room.
+    pub(super) files: Vec<std::sync::Arc<[u8]>>,
 }
 
 impl Room {
@@ -253,7 +259,10 @@ impl Room {
             .export_snapshot()
             .unwrap();
         let clients = actors.iter().map(|&actor| join(&snapshot, actor)).collect();
-        Self { clients }
+        Self {
+            clients,
+            files: Vec::new(),
+        }
     }
 
     /// The copy `index`.
@@ -263,6 +272,8 @@ impl Room {
 
     /// The updates that copy `index` made since the last call.
     pub(super) fn take(&mut self, index: usize) -> Vec<Vec<u8>> {
+        let new = self.clients[index].take_new_media();
+        self.files.extend(new.into_iter().map(|file| file.data));
         self.clients[index]
             .take_update()
             .unwrap()
@@ -274,6 +285,15 @@ impl Room {
     pub(super) fn deliver(&mut self, index: usize, updates: &[Vec<u8>]) {
         for update in updates {
             self.clients[index].apply_update(update).unwrap();
+        }
+        self.fetch(index);
+    }
+
+    /// Gives copy `index` the pictures that it lacks and that the room has.
+    pub(super) fn fetch(&mut self, index: usize) {
+        if !self.clients[index].missing_media().is_empty() {
+            let files = self.files.iter().map(|file| &**file);
+            self.clients[index].add_media(files).unwrap();
         }
     }
 
@@ -438,20 +458,66 @@ pub(super) fn dump_comments(source: &SourceDocument) -> String {
 /// The content of the paragraph `node` of `source`, whose stories have one name.
 pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph {
     let elements = source.paragraph_elements(node).unwrap();
-    let names = elements
-        .spans
-        .iter()
-        .flat_map(|span| &span.stories)
+    let stories = elements.spans.iter().flat_map(|span| &span.stories);
+    let boxes = elements.floating.iter().flat_map(|object| &object.stories);
+    let names = stories
+        .chain(boxes)
         .filter_map(|story| Some((story.element()?, "story".to_owned())))
         .collect();
-    let reading = Reading {
-        plain: false,
-        first: false,
-        stories: &names,
-        margins: &BTreeSet::new(),
-        unknown: RefCell::default(),
+    let read_with = |floating: &HashMap<NodeKey, String>| {
+        let reading = Reading {
+            plain: false,
+            first: false,
+            stories: &names,
+            margins: &BTreeSet::new(),
+            unknown: RefCell::default(),
+            floating,
+            unnamed: RefCell::default(),
+            pictures: Some(&FirstPictures::new()),
+            media: &Media::default(),
+        };
+        let mut paragraph = paragraph_of(source, &elements, &reading);
+        for run in &mut paragraph.runs {
+            run.marks.values_mut().for_each(in_one_order);
+        }
+        paragraph.properties.values_mut().for_each(in_one_order);
+        paragraph
     };
-    paragraph_of(&elements, &reading)
+    // The IDs of the floating drawings are of the copy alone: here each has its place in the
+    // order of what they say.
+    let mut said: Vec<(String, NodeKey)> = elements
+        .floating
+        .iter()
+        .map(|object| {
+            let one = HashMap::from([(object.drawing, "1".to_owned())]);
+            (format!("{:?}", read_with(&one).properties), object.drawing)
+        })
+        .collect();
+    said.sort();
+    let order = said.into_iter().enumerate();
+    read_with(
+        &order
+            .map(|(at, (_, drawing))| (drawing, at.to_string()))
+            .collect(),
+    )
+}
+
+/// Writes the attributes of the markup of a drawing that `value` holds in one order, without the
+/// drawing's number, which each copy gives its own, and the declarations of namespaces.
+fn in_one_order(value: &mut String) {
+    let (keys, markup) = match value.split_once(NOTE_SEPARATOR) {
+        Some((keys, markup)) => (format!("{keys}{NOTE_SEPARATOR}"), markup),
+        None => (String::new(), value.as_str()),
+    };
+    if let Some(read) = ObjectMarkup::of(markup) {
+        let markup = undeclared(&read.markup());
+        let (start, named) = markup.split_once("docPr").unwrap();
+        let number = named
+            .split_once(" id=\"")
+            .and_then(|(_, rest)| rest.split_once('"'));
+        let named = named.replace(&format!(" id=\"{}\"", number.unwrap_or_default().0), "");
+        *value = format!("{keys}{start}docPr{named}");
+    }
 }
 
 /// The stories of `source` in an order that every copy of one document gives: the body, the

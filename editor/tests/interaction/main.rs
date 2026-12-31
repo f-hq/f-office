@@ -23,6 +23,7 @@ mod pointer_shapes;
 mod presence;
 mod refusals;
 mod review_cards;
+mod room_pictures;
 mod room_presence;
 mod shell_sync;
 mod stateful_fuzzer;

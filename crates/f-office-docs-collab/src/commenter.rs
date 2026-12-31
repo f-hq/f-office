@@ -1,6 +1,7 @@
 //! Whether an update is one that a commenter may send (**Commenter update**). A commenter
 //! suggests, also formatting, and comments, and changes nothing else: with every tracked change of theirs
 //! rejected, the document reads as before, character by character and property by property.
+//! Pictures and shapes are no text: a commenter changes none, also not as a suggestion.
 //!
 //! The room does not trust the editor that wrote the update, so the check reads what the update
 //! makes of the room's own document: what each text, each paragraph, the comments and the form
@@ -15,8 +16,8 @@ use f_office::transaction::{ChangeScope, is_formatting, recorded_formatting};
 use loro::cursor::{Cursor, PosType, Side};
 use loro::event::Diff;
 use loro::{
-    Container, ContainerID, JsonOpContent, JsonTextOp, LoroDoc, LoroMap, LoroText, LoroValue,
-    TextDelta, ValueOrContainer, VersionVector,
+    Container, ContainerID, JsonMapOp, JsonOpContent, JsonTextOp, LoroDoc, LoroMap, LoroText,
+    LoroValue, TextDelta, ValueOrContainer, VersionVector,
 };
 
 use crate::CollabError;
@@ -26,9 +27,11 @@ use crate::comments::{
 };
 use crate::content::{
     LINK, MARK_KEY, Marks, OBJECT, PARAGRAPH_ID, PARAGRAPH_KEY, PARAGRAPH_MARK, TABLE_ID,
+    stands_for,
 };
 use crate::delta::{keys_of, path_keys};
 use crate::doc::{is_first_actor, is_raise};
+use crate::drawing::{is_drawing_key, is_floating_key};
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
     RUN_REVISION, Stamp, is_revision_key, revision_of,
@@ -37,7 +40,7 @@ use crate::store::{
     BODY, BODY_PARAGRAPHS, COMMENTS, META, STORIES, STORY_PARAGRAPHS, STORY_TEXT, Story, TABLES,
     map_at, paragraph_ids, stories, string_of,
 };
-use crate::stories::named_story;
+use crate::stories::{named_story, object_parts};
 use crate::table::CELLS;
 
 /// The elements that a character of a suggestion may stand for: a tab and a line break.
@@ -88,7 +91,7 @@ impl Look {
             .iter()
             .map(|(key, value)| (key, string_of(Some(value))));
         Self::of(values, RUN_REVISION, |key| {
-            (!NO_LOOK.contains(&key)).then_some(key)
+            (!NO_LOOK.contains(&key) && !is_drawing_key(key)).then_some(key)
         })
     }
 
@@ -135,6 +138,41 @@ fn brings(
     new.iter()
         .filter(|(name, xml)| old.get(*name) != Some(xml))
         .all(|(name, xml)| is_formatting(scope, &[(name, xml)]))
+}
+
+/// Whether the mark `value` of a character says that it stands for a picture, a shape or another
+/// graphic.
+fn is_graphic(value: Option<&LoroValue>) -> bool {
+    const GRAPHICS: [&str; 4] = ["drawing", "pict", "object", "AlternateContent"];
+    string_of(value).is_some_and(|value| {
+        let markup = object_parts(&value).1.trim_start_matches('<');
+        let name = markup.split([' ', '/', '>']).next().unwrap_or("");
+        GRAPHICS.contains(&name.rsplit(':').next().unwrap_or(name))
+    })
+}
+
+/// The floating drawings among the properties `held` of a paragraph, with all that the shared
+/// document says of them.
+fn floating_of(held: &Marks) -> Vec<(String, String)> {
+    let own = held.iter().filter(|(key, _)| is_floating_key(key));
+    own.map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// The properties `held` of a paragraph without its floating drawings, which
+/// [`Check::blocks_left`] compares.
+fn without_floating(mut held: Marks) -> Marks {
+    held.retain(|key, _| !is_floating_key(key));
+    held
+}
+
+/// A block that the edit engine reads of a story once the commenter's suggestions are rejected.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Left {
+    table: bool,
+    /// The floating drawings of a paragraph and of those that it takes in, in one order: one that
+    /// two of them hold is there twice.
+    floating: Vec<(String, String)>,
 }
 
 /// The marks of one character.
@@ -324,6 +362,17 @@ fn is_written(stamp: &Stamp) -> bool {
     !stamp.author_name.trim().is_empty() && is_text(&stamp.author_name) && is_text(&stamp.date)
 }
 
+/// The marks `marks` of the character `ch` without those of an object beside it, which reach text
+/// that is typed between two equal ones ([`stands_for`]).
+fn own_marks(ch: char, marks: &Attributes) -> Attributes {
+    let mut own = marks.clone();
+    let object = string_of(marks.get(OBJECT));
+    if object.is_some_and(|value| !stands_for(ch, &value)) {
+        own.retain(|key, _| !is_drawing_key(key));
+    }
+    own
+}
+
 /// The characters `range` of `text` with their marks.
 fn chars_of(text: &LoroText, range: Range<usize>) -> Result<Vec<(char, Attributes)>, CollabError> {
     let mut found = Vec::with_capacity(range.len());
@@ -337,7 +386,7 @@ fn chars_of(text: &LoroText, range: Range<usize>) -> Result<Vec<(char, Attribute
                 .into_iter()
                 .filter(|(_, value)| *value != LoroValue::Null)
                 .collect();
-            found.extend(insert.chars().map(|ch| (ch, marks.clone())));
+            found.extend(insert.chars().map(|ch| (ch, own_marks(ch, &marks))));
         }
     }
     Ok(found)
@@ -500,9 +549,9 @@ impl Check<'_> {
             }
         }
         let moves = |item: &TextDelta| !matches!(item, TextDelta::Retain { .. });
-        if touched.text.iter().any(moves) {
+        if !paragraphs.is_empty() || touched.text.iter().any(moves) {
             let old = before.as_ref();
-            let old = old.map_or_else(|| vec![false], |story| self.blocks_left(story));
+            let old = old.map_or_else(|| vec![Left::default()], |story| self.blocks_left(story));
             if old != self.blocks_left(&after) {
                 return Ok(false);
             }
@@ -544,7 +593,8 @@ impl Check<'_> {
         };
         let others = [MARK_INSERTED, MARK_DELETED, SECTION_KEY];
         held.is_empty()
-            || (!others.iter().any(|key| held.contains_key(*key))
+            || (!held.keys().any(|key| is_floating_key(key))
+                && !others.iter().any(|key| held.contains_key(*key))
                 && is_own(MARK_REVISION)
                 && is_own(PARAGRAPH_REVISION)
                 && self.formats_paragraph(&Marks::new(), held))
@@ -588,11 +638,21 @@ impl Check<'_> {
     }
 
     /// The blocks that the edit engine reads of `story` once the commenter's suggestions are
-    /// rejected, each as whether it is a table ([`complete`](crate::content::complete)): a mark
-    /// that they suggested joins its paragraph to the next one, and their text alone leaves an
-    /// empty paragraph where no mark ends it.
-    fn blocks_left(&self, story: &Story) -> Vec<bool> {
-        let mut blocks = Vec::new();
+    /// rejected ([`complete`](crate::content::complete)): a mark that they suggested joins its
+    /// paragraph to the next one, which takes in its floating drawings, and their text alone
+    /// leaves an empty paragraph where no mark ends it.
+    fn blocks_left(&self, story: &Story) -> Vec<Left> {
+        let mut blocks: Vec<Left> = Vec::new();
+        let is_table = |blocks: &[Left]| blocks.last().map(|block| block.table);
+        let paragraph = |floating: &mut Vec<(String, String)>| {
+            let mut floating = std::mem::take(floating);
+            floating.sort_unstable();
+            Left {
+                table: false,
+                floating,
+            }
+        };
+        let mut floating = Vec::new();
         // Whether the paragraph that the text goes on with stays: one with text that stands, or
         // one without a mark, also when the commenter suggested all of its text.
         let (mut standing, mut unended) = (false, false);
@@ -602,10 +662,13 @@ impl Check<'_> {
             };
             let marks: Attributes = attributes.unwrap_or_default().into_iter().collect();
             if marks.contains_key(TABLE_ID) {
-                if standing || unended || blocks.last() == Some(&true) {
-                    blocks.push(false);
+                if standing || unended || !floating.is_empty() || is_table(&blocks) == Some(true) {
+                    blocks.push(paragraph(&mut floating));
                 }
-                blocks.push(true);
+                blocks.push(Left {
+                    table: true,
+                    floating: Vec::new(),
+                });
                 (standing, unended) = (false, false);
                 continue;
             }
@@ -619,15 +682,19 @@ impl Check<'_> {
             if count == 0 {
                 continue;
             }
+            let id = string_of(marks.get(PARAGRAPH_ID)).unwrap_or_default();
+            let held = properties(Some(story), &id).unwrap_or_default();
+            floating.extend(floating_of(&held));
             if self.suggests(story, &(PARAGRAPH_MARK, marks)) {
                 unended = false;
             } else {
-                blocks.extend(std::iter::repeat_n(false, count));
+                blocks.push(paragraph(&mut floating));
+                blocks.extend(std::iter::repeat_n(Left::default(), count - 1));
                 (standing, unended) = (false, false);
             }
         }
-        if standing || unended || blocks.last() != Some(&false) {
-            blocks.push(false);
+        if standing || unended || !floating.is_empty() || is_table(&blocks) != Some(false) {
+            blocks.push(paragraph(&mut floating));
         }
         blocks
     }
@@ -665,6 +732,14 @@ impl Check<'_> {
             .iter()
             .filter(|key| **key != DELETED)
             .all(|key| old.get(*key) == new.get(*key));
+        let parts = |marks: &Attributes| -> Attributes {
+            let own = marks.iter().filter(|(key, _)| is_drawing_key(key));
+            own.map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        };
+        let same = same
+            && parts(old) == parts(new)
+            && (old.get(DELETED) == new.get(DELETED) || !is_graphic(old.get(OBJECT)));
         let own = self.owns(INSERTED, old.get(INSERTED));
         let looks = [old, new].map(Look::of_character);
         same && self.deletes(old.get(DELETED), new.get(DELETED), false)
@@ -720,7 +795,8 @@ impl Check<'_> {
         if key == OBJECT {
             return PLAIN_OBJECTS.contains(&(ch, value.as_str()));
         }
-        key != PARAGRAPH_ID
+        !is_drawing_key(key)
+            && key != PARAGRAPH_ID
             && (self.looks.hold(self.before, key, &value)
                 || is_formatting(ChangeScope::Characters, &[(key, &value)]))
     }
@@ -746,6 +822,7 @@ impl Check<'_> {
             }
             let deleted = marks.get(DELETED);
             if marks.contains_key(TABLE_ID)
+                || is_graphic(marks.get(OBJECT))
                 || !self.owns(INSERTED, marks.get(INSERTED))
                 || (deleted.is_some() && !self.owns(DELETED, deleted))
             {
@@ -766,6 +843,7 @@ impl Check<'_> {
         let (Some(old), Some(new)) = (old, new) else {
             return false;
         };
+        let (old, new) = (without_floating(old), without_floating(new));
         let value = |marks: &Marks, key: &str| marks.get(key).map(|value| value.as_str().into());
         let [old_ins, new_ins] = [&old, &new].map(|marks| value(marks, MARK_INSERTED));
         let [old_del, new_del] = [&old, &new].map(|marks| value(marks, MARK_DELETED));
@@ -992,6 +1070,9 @@ fn writes_own_marks(
     seen: &Seen,
 ) -> Result<bool, CollabError> {
     let mut read = HashSet::new();
+    // The floating drawings of the document before, whose values a paragraph that the commenter
+    // splits or joins takes along.
+    let mut drawings: Option<HashSet<(String, String)>> = None;
     for change in changes_since(check.after, from)? {
         if is_first_actor(change.id.peer) {
             return Ok(false);
@@ -1004,11 +1085,22 @@ fn writes_own_marks(
                     ..
                 }) => {
                     let taken = *style_value == LoroValue::Null;
+                    if is_drawing_key(style_key) && !is_plain_object(style_value) {
+                        return Ok(false);
+                    }
                     let is_record = style_key.as_str() == RUN_REVISION;
                     if (is_record || matches!(style_key.as_str(), INSERTED | DELETED))
                         && !taken
                         && !check.signs(Some(style_value), is_record)
                     {
+                        return Ok(false);
+                    }
+                }
+                JsonOpContent::Map(JsonMapOp::Insert { key, value }) if is_floating_key(key) => {
+                    let held = drawings.get_or_insert_with(|| floating_in(check.before));
+                    let is_held = string_of(Some(value))
+                        .is_some_and(|value| held.contains(&(key.clone(), value)));
+                    if !is_held {
                         return Ok(false);
                     }
                 }
@@ -1024,6 +1116,25 @@ fn writes_own_marks(
         }
     }
     Ok(true)
+}
+
+/// Whether `value` is the mark of an object that a commenter's text holds, a tab or a line break.
+fn is_plain_object(value: &LoroValue) -> bool {
+    string_of(Some(value))
+        .is_some_and(|value| PLAIN_OBJECTS.iter().any(|(_, markup)| *markup == value))
+}
+
+/// The values of the floating drawings of `doc` with their keys.
+fn floating_in(doc: &LoroDoc) -> HashSet<(String, String)> {
+    let mut found = HashSet::new();
+    for story in stories(doc) {
+        story.paragraphs.for_each(|_, paragraph| {
+            if let ValueOrContainer::Container(Container::Map(paragraph)) = paragraph {
+                found.extend(floating_of(&crate::store::string_values(&paragraph)));
+            }
+        });
+    }
+    found
 }
 
 /// Whether the container `id`, whose change no event told, is in the document, where it shows

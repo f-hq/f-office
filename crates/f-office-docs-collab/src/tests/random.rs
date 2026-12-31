@@ -20,6 +20,7 @@ use f_office_docs::editor::SourceHost;
 use loro::{ExportMode, ID, LoroDoc};
 use proptest::prelude::*;
 
+use super::objects::{every_edit, picture, with_pictures};
 use super::{Room, agent, document, stories_in_order, tables};
 use crate::doc::open_source;
 use crate::{Attribution, BatchId, CollabDoc, CollabError};
@@ -238,6 +239,41 @@ pub(super) fn random_edit(seeded: &mut Seeded, source: &SourceDocument) -> Optio
     })
 }
 
+/// A random edit of a picture or a shape of `source`: a new picture, one copied to another place,
+/// or a change of one that no tracked change deleted.
+pub(super) fn object_edit(seeded: &mut Seeded, source: &SourceDocument) -> Option<Edit> {
+    let (paragraph, text, at) = place(seeded, source);
+    let at = EditPosition::typing(paragraph, byte(&text, at));
+    let mut drawings = source.drawings();
+    drawings.retain(|drawing| {
+        source
+            .object_properties(*drawing)
+            .is_some_and(|held| !held.deleted)
+    });
+    if drawings.is_empty() || seeded.chance(25) {
+        return Some(picture(at, u8::try_from(seeded.below(6)).unwrap()));
+    }
+    let object = drawings[seeded.below(drawings.len())];
+    if seeded.chance(10) {
+        return Some(Edit::Paste {
+            range: EditRange::caret(at),
+            fragment: source.copy_object(object).ok()?,
+            format: f_office::transaction::PasteFormat::KeepSource,
+        });
+    }
+    if seeded.chance(10) {
+        let to = f_office::transaction::ObjectPlace::InText(at);
+        return Some(Edit::MoveObject { object, to });
+    }
+    let holder = if seeded.chance(30) && paragraph.part() == object.part() {
+        paragraph
+    } else {
+        source.paragraph_around(object)?
+    };
+    let mut edits = every_edit(object, holder);
+    Some(edits.swap_remove(seeded.below(edits.len())))
+}
+
 /// Whether `edit` makes a story, takes one away or changes a section, which is no suggestion that
 /// a commenter makes.
 pub(super) const fn is_no_suggestion(edit: &Edit) -> bool {
@@ -389,6 +425,8 @@ struct Session {
     batches: Vec<BatchId>,
     /// The room's own copy, which reads whom each update names before it takes it.
     server: CollabDoc,
+    /// Whether the document has pictures, which the copies edit too.
+    pictures: bool,
 }
 
 /// Whom the update `update` names on `doc`.
@@ -410,11 +448,14 @@ fn signer(copy: usize) -> Attribution {
 }
 
 impl Session {
-    fn new(seed: u64) -> Self {
-        let docx = document(
+    fn new(seed: u64, pictures: bool) -> Self {
+        let mut docx = document(
             &["first paragraph", "", "third one", "the last"],
             Some((2, 2)),
         );
+        if pictures {
+            docx = with_pictures(&docx);
+        }
         let mut room = Room::new(&docx, &ACTORS);
         for (copy, client) in room.clients.iter_mut().enumerate() {
             SourceHost::set_revision_author(client, Some(NAMES[copy].to_owned()));
@@ -430,6 +471,7 @@ impl Session {
             offline: [false; COPIES],
             agent: None,
             batches: Vec::new(),
+            pictures,
         }
     }
 
@@ -520,7 +562,11 @@ impl Session {
     /// A random edit of copy `copy`.
     fn edit(&mut self, copy: usize) {
         let client = self.room.client(copy);
-        let edits: Vec<Edit> = if self.seeded.chance(6) {
+        let edits: Vec<Edit> = if self.pictures && self.seeded.chance(40) {
+            object_edit(&mut self.seeded, client.source())
+                .into_iter()
+                .collect()
+        } else if self.seeded.chance(6) {
             definition_edits(&mut self.seeded, client.source())
         } else if self.seeded.chance(30) {
             review_edit(&mut self.seeded, client.source())
@@ -565,6 +611,10 @@ impl Session {
             .client(frame.to)
             .apply_update(&frame.update)
             .unwrap();
+        // The pictures that the update names come after it, now or with a later one.
+        if self.pictures && self.seeded.chance(60) {
+            self.room.fetch(frame.to);
+        }
         if self.seeded.chance(10) {
             self.frames.push_back(frame);
         }
@@ -588,7 +638,9 @@ impl Session {
         source.set_revision_author(Some("Helper".to_owned()));
         source.set_own_tracking(self.seeded.chance(50));
         for _ in 0..=self.seeded.below(4) {
-            let edits: Vec<Edit> = if self.seeded.chance(15) {
+            let edits: Vec<Edit> = if self.pictures && self.seeded.chance(40) {
+                object_edit(&mut self.seeded, &source).into_iter().collect()
+            } else if self.seeded.chance(15) {
                 definition_edits(&mut self.seeded, &source)
             } else {
                 random_edit(&mut self.seeded, &source).into_iter().collect()
@@ -627,6 +679,10 @@ impl Session {
         for copy in 0..COPIES {
             self.room.take(copy);
         }
+        for copy in 0..COPIES {
+            self.room.fetch(copy);
+            assert_eq!(self.room.clients[copy].missing_media(), []);
+        }
         self.room.check();
     }
 }
@@ -642,28 +698,31 @@ pub(super) fn keep_checkpoint(room: &str, seed: u64, step: usize, docx: &[u8]) {
     }
 }
 
-/// Runs the session of seed `seed` and checks each of its checkpoints.
-fn run(seed: u64) {
-    let mut session = Session::new(0xC011_AB00 + seed);
+/// Runs the session of seed `seed`, of a document with pictures where `pictures`, and checks each
+/// of its checkpoints.
+fn run(seed: u64, pictures: bool) {
+    let mut session = Session::new(0xC011_AB00 + seed, pictures);
     for step in 1..=STEPS {
         session.step();
         if step % CHECKPOINT == 0 {
             session.checkpoint();
             let docx = session.room.clients[0].doc().export_docx().unwrap();
-            keep_checkpoint("room", seed, step, &docx);
+            let kind = if pictures { "pictures" } else { "room" };
+            keep_checkpoint(kind, seed, step, &docx);
         }
     }
 }
 
-/// Runs the sessions of the seeds below `count` at the same time, on [`THREADS`] threads.
-fn run_all(count: u64) {
+/// Runs the sessions of the seeds below `count` at the same time, on [`THREADS`] threads, of
+/// documents with pictures where `pictures`.
+fn run_all(count: u64, pictures: bool) {
     let failed: Vec<u64> = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..THREADS)
             .map(|part| {
                 scope.spawn(move || {
                     (part..count)
                         .step_by(usize::try_from(THREADS).unwrap())
-                        .filter(|&seed| std::panic::catch_unwind(|| run(seed)).is_err())
+                        .filter(|&seed| std::panic::catch_unwind(|| run(seed, pictures)).is_err())
                         .collect::<Vec<u64>>()
                 })
             })
@@ -678,32 +737,78 @@ fn run_all(count: u64) {
 
 #[test]
 fn random_sessions_end_with_one_document_on_every_copy() {
-    run_all(SESSIONS);
+    run_all(SESSIONS, false);
+}
+
+#[test]
+fn random_sessions_with_pictures_end_with_one_document_on_every_copy() {
+    run_all(SESSIONS, true);
 }
 
 #[test]
 #[ignore = "takes minutes: run it after a change of the crate"]
 fn many_random_sessions_end_with_one_document_on_every_copy() {
-    run_all(960);
+    run_all(960, false);
+}
+
+#[test]
+#[ignore = "takes minutes: run it after a change of the crate"]
+fn many_random_sessions_with_pictures_end_with_one_document_on_every_copy() {
+    run_all(960, true);
 }
 
 /// Text typed within a deletion of another person of the same name took the deletion's mark.
 #[test]
 fn the_session_of_the_seed_418_ends_with_one_document() {
-    run(418);
+    run(418, false);
 }
 
 /// An endnote stood in the text twice, and the copy lost sight of the one that stayed.
 #[test]
 fn the_session_of_the_seed_557_ends_with_one_document() {
-    run(557);
+    run(557, false);
 }
 
 /// A comment lost its place with a cell that an undo took away, and the copy that wrote the cell
 /// again did not show it until the next update.
 #[test]
 fn the_session_of_the_seed_502_ends_with_one_document() {
-    run(502);
+    run(502, false);
+}
+
+/// A range whose tracked changes went and came again took the deletion of a floating picture in
+/// it along.
+#[test]
+fn the_picture_sessions_of_the_seeds_25_and_26_end_with_one_document() {
+    run(25, true);
+    run(26, true);
+}
+
+/// Text typed between two copies of one picture took the mark of the pictures.
+#[test]
+fn the_picture_sessions_of_the_seeds_11_and_30_end_with_one_document() {
+    run(11, true);
+    run(30, true);
+}
+
+/// A new picture beside one that someone turned took the turn.
+#[test]
+fn the_picture_sessions_of_the_seeds_72_and_84_end_with_one_document() {
+    run(72, true);
+    run(84, true);
+}
+
+/// Text came next to a floating picture that a tracked change deleted, where the edit engine
+/// writes none.
+#[test]
+fn the_picture_session_of_the_seed_577_ends_with_one_document() {
+    run(577, true);
+}
+
+/// One drawing stood in the text twice, and both let float took one ID.
+#[test]
+fn the_picture_session_of_the_seed_119_ends_with_one_document() {
+    run(119, true);
 }
 
 proptest! {
@@ -717,9 +822,10 @@ proptest! {
     /// steps that make it fail.
     #[test]
     fn any_steps_of_three_copies_end_with_one_document(
-        steps in prop::collection::vec(any::<u64>(), 1..60)
+        steps in prop::collection::vec(any::<u64>(), 1..60),
+        pictures in any::<bool>(),
     ) {
-        let mut session = Session::new(0);
+        let mut session = Session::new(0, pictures);
         for step in steps {
             session.seeded = Seeded(step);
             session.step();

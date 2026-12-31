@@ -18,7 +18,8 @@ use loro::{LoroDoc, LoroMap};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost, Place};
-use crate::content::{NOTE_SEPARATOR, OBJECT, Paragraph, complete};
+use crate::content::{NOTE_SEPARATOR, OBJECT, OBJECT_CHARACTER, Paragraph, complete};
+use crate::media::{FirstPictures, Media};
 use crate::stamp::Pen;
 use crate::store::{COMMENTS, MARGINS, STORIES, Story, map_at, string_of};
 
@@ -48,6 +49,15 @@ pub(crate) struct Reading<'r> {
     pub(crate) margins: &'r BTreeSet<String>,
     /// The stories that the reading met and that have no key yet.
     pub(crate) unknown: RefCell<Vec<StoryKey>>,
+    /// The IDs of the floating drawings.
+    pub(crate) floating: &'r HashMap<NodeKey, String>,
+    /// The floating drawings that the reading met and that have no ID yet.
+    pub(crate) unnamed: RefCell<Vec<NodeKey>>,
+    /// The pictures of the first version; none while the reading is one of the first version for
+    /// a form that knows no floating drawing and names no picture.
+    pub(crate) pictures: Option<&'r FirstPictures>,
+    /// The pictures of the copy.
+    pub(crate) media: &'r Media,
 }
 
 /// The value of the mark of a character that stands for an object with the markup `shell`, whose
@@ -265,11 +275,15 @@ impl Bridge {
             stories: &self.story_ids,
             margins: &self.margin_ids,
             unknown: RefCell::new(Vec::new()),
+            floating: &self.floating,
+            unnamed: RefCell::new(Vec::new()),
+            pictures: self.pictures.as_ref(),
+            media: &self.media,
         }
     }
 
     /// Knows the engine's story `story` as the shared story `id`.
-    fn know(&mut self, id: &str, story: StoryKey) {
+    pub(crate) fn know(&mut self, id: &str, story: StoryKey) {
         let Some(node) = story.element() else { return };
         if let Some(old) = self.story_ids.insert(node, id.to_owned())
             && old != id
@@ -401,6 +415,7 @@ impl Bridge {
                 self.know(&id, story);
             }
         }
+        self.know_drawings_as_in(source, (was, known));
     }
 
     /// Writes the stories of the first version `source` into the shared document `doc`, whose
@@ -768,9 +783,6 @@ impl Bridge {
         });
     }
 }
-
-/// The character of a text that stands for an object, such as a drawing or the mark of a note.
-const OBJECT_CHARACTER: char = '\u{FFFC}';
 
 /// The shared story `id` of `doc`, if it holds one.
 pub(crate) fn named_story(doc: &LoroDoc, id: &str) -> Option<Story> {

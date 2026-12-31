@@ -516,10 +516,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::chrome::ChromeTarget as _;
-    use crate::contract::SyncStatus;
+    use crate::contract::{EditorCommand, SyncStatus};
     use crate::doc::DocSession;
     use crate::host::desktop::auth::mock_site::{MockSite, USER_ID};
     use crate::host::desktop::auth::{DOCX_MIME, SessionToken};
+    use crate::host::desktop::drive;
     use crate::host::desktop::drive_window::room::tests::{GRACE, TEST_TIMES, settle};
     use crate::host::desktop::drive_window::tests::{
         PLAN, Win, docx, open_from_panel, pass, save_now, shown_text, signed_in_app, sync, text_in,
@@ -756,6 +757,55 @@ mod tests {
             tab.read();
             tab.text().is_some_and(|text| text.contains("More "))
         });
+    }
+
+    #[gpui::test]
+    fn a_picture_of_either_copy_goes_through_the_site_s_store(cx: &mut TestAppContext) {
+        let site = MockSite::start();
+        let (win, grace) = shared_room(cx, &site);
+        let mut tab = SharedTab::join(&site, &grace, PLAN);
+        settle(cx, |_| {
+            tab.read();
+            tab.text().is_some()
+        });
+        let png = |shade: u8| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([shade, 0, 0, 255]))
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .expect("the picture writes");
+            bytes.into_inner()
+        };
+        let insert = |shade| EditorCommand::InsertImage {
+            bytes: png(shade),
+            filename: Some("red.png".to_owned()),
+        };
+        let view = cx.read(|cx| win.hosted.read(cx).view().clone());
+        view.update(cx, |view, cx| view.dispatch(insert(1), cx))
+            .expect("the window inserts a picture");
+        settle(cx, |cx| saved(cx, &win));
+        assert_eq!(site.pictures(PLAN), [png(1)]);
+        settle(cx, |_| {
+            tab.read();
+            tab.doc
+                .as_ref()
+                .is_some_and(|doc| !doc.missing_media().is_empty())
+        });
+        let doc = tab.doc.as_mut().expect("the tab joined");
+        assert!(doc.add_room_media(&png(1)).expect("the tab shows it"));
+        assert!(doc.missing_media().is_empty());
+
+        // The tab's picture comes to the window from the store.
+        doc.dispatch(insert(2)).expect("the tab inserts a picture");
+        let new = doc.take_new_media();
+        assert_eq!(new.len(), 1);
+        let (origin, name) = (site.origin(), &new[0].name);
+        let plan = CloudHandle::parse(PLAN).expect("a handle");
+        let kind = (name.sha256.as_str(), name.content_type());
+        drive::save_picture(&origin, &site.session(), &plan, kind, &new[0].data).expect("stored");
+        tab.type_text("x");
+        settle(cx, |cx| text_in(cx, &win).contains('x'));
+        let missing = |cx: &App| view.read(cx).missing_media().len();
+        settle(cx, |cx| missing(cx) == 0);
     }
 
     #[gpui::test]

@@ -13,6 +13,7 @@ use f_office_xml::{NodeKey, XmlPart};
 
 use super::lower::review::REVISION_LOCALS;
 use super::markup::{body_of, w_child};
+use super::objects::ObjectParts;
 use super::stories::object_shell;
 use super::{EditRange, Refusal, SourceDocument, StoryKey};
 use crate::LinkTarget;
@@ -114,6 +115,8 @@ pub struct TextSpan {
     /// The markup of the element that the span's one character stands for, other than a tab
     /// written as text.
     pub object: Option<String>,
+    /// The drawing (`w:drawing`) that the element is or holds, if any.
+    pub drawing: Option<NodeKey>,
     /// The stories that the element holds or names: the texts of the text boxes of a drawing,
     /// without those in the text of another, or the note of a reference.
     pub stories: Vec<StoryKey>,
@@ -124,6 +127,25 @@ pub struct TextSpan {
     /// Whether a container of runs other than a hyperlink holds it: a content control, a smart
     /// tag, a simple field or custom XML.
     pub contained: bool,
+    /// Who inserted it or moved it here, when a tracked change says so.
+    pub inserted: Option<RevisionMark>,
+    /// Who deleted it or moved it away, when a tracked change says so.
+    pub deleted: Option<RevisionMark>,
+}
+
+/// A drawing that a paragraph holds beside its text, since it floats on its page (**Floating
+/// object**).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FloatingObject {
+    /// The drawing (`w:drawing`).
+    pub drawing: NodeKey,
+    /// The markup of the element of its run that is the drawing or holds it.
+    pub xml: String,
+    /// The texts of its text boxes, without those in the text of another.
+    pub stories: Vec<StoryKey>,
+    /// The markup without the texts of its text boxes, when it has some ([`TextSpan::shell`]).
+    pub shell: Option<String>,
     /// Who inserted it or moved it here, when a tracked change says so.
     pub inserted: Option<RevisionMark>,
     /// Who deleted it or moved it away, when a tracked change says so.
@@ -143,6 +165,8 @@ pub struct ParagraphElements {
     pub mark: Vec<PropertyElement>,
     /// The pieces of its text, in the order of the text, which hold every byte of it.
     pub spans: Vec<TextSpan>,
+    /// The drawings that it holds and that float, in their order.
+    pub floating: Vec<FloatingObject>,
 }
 
 /// How a cell takes part in a vertical merge of a table's cells (`w:vMerge`).
@@ -395,6 +419,22 @@ fn enclosing_revision(part: &XmlPart, node: NodeKey, locals: [&str; 2]) -> Optio
     None
 }
 
+/// The first drawing (`w:drawing`) that the element `node` of `part` is or holds.
+fn drawing_in(part: &XmlPart, node: NodeKey) -> Option<NodeKey> {
+    let mut stack = vec![node];
+    while let Some(at) = stack.pop() {
+        if part.is(at, W, "drawing") {
+            return Some(at);
+        }
+        let from = stack.len();
+        stack.extend(part.children(at));
+        if let Some(added) = stack.get_mut(from..) {
+            added.reverse();
+        }
+    }
+    None
+}
+
 impl SourceDocument {
     /// The blocks of the body, in the order of the text.
     #[must_use]
@@ -449,6 +489,7 @@ impl SourceDocument {
                 run: Self::run_elements(part, piece.run),
                 link,
                 object: None,
+                drawing: None,
                 stories: Vec::new(),
                 shell: None,
                 contained,
@@ -476,6 +517,7 @@ impl SourceDocument {
                 run: Self::run_elements(part, run),
                 link,
                 object,
+                drawing: drawing_in(part, stop.node),
                 stories,
                 shell,
                 contained,
@@ -484,11 +526,38 @@ impl SourceDocument {
             });
         }
         spans.sort_by_key(|span| span.range.start);
+        let floating = walk
+            .stops
+            .iter()
+            .filter(|stop| stop.width == 0)
+            .filter_map(|stop| self.floating_object(part, stop.node))
+            .collect();
         Ok(ParagraphElements {
             text: map.text().to_owned(),
             properties,
             mark: property_elements(part, mark),
             spans,
+            floating,
+        })
+    }
+
+    /// The floating drawing that the element `node` of `part` is or holds, if any.
+    fn floating_object(&self, part: &XmlPart, node: NodeKey) -> Option<FloatingObject> {
+        let drawing = drawing_in(part, node)?;
+        if !ObjectParts::of(part, drawing)?.anchored {
+            return None;
+        }
+        let stories = self.object_stories(node);
+        let shell = (!stories.is_empty())
+            .then(|| object_shell(part, node))
+            .flatten();
+        Some(FloatingObject {
+            drawing,
+            xml: String::from_utf8(part.node_bytes(node)).ok()?,
+            stories,
+            shell,
+            inserted: enclosing_revision(part, node, INSERTED),
+            deleted: enclosing_revision(part, node, DELETED),
         })
     }
 

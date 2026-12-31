@@ -12,6 +12,7 @@ use f_office_xml::{NodeKey, escaped};
 use super::super::markup::{check_unlocked, index_in_parent, w_child, w_name};
 use super::super::query::section_of;
 use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal};
+use super::clipboard::media_extension_and_type;
 use super::order::{RUN, SECTION, w_prefix};
 use super::picture::{self, Drawing, DrawingNamespaces, Inline};
 use super::{MARK_ONLY, Work, check_range, first_key, piece_of};
@@ -360,6 +361,29 @@ impl Work<'_> {
         self.parts.add_bytes(&name, Arc::from(bytes));
         self.parts.ensure_default(extension, content_type)?;
         Ok(name)
+    }
+
+    /// The ID of a relationship of the part at work to a picture of the bytes `bytes`: one that
+    /// the part has, or a new one to a file of those bytes, which the package takes when it
+    /// holds none, with the extension `extension` for bytes that do not say their format. With `added` it is no
+    /// relationship that the package had.
+    pub(super) fn picture_relationship(
+        &mut self,
+        bytes: &[u8],
+        extension: &str,
+        added: bool,
+    ) -> Result<String, Refusal> {
+        let name = if let Some(name) = self.parts.media_of(bytes) {
+            name
+        } else {
+            let (extension, content_type) =
+                media_extension_and_type(&format!(".{extension}"), bytes);
+            self.add_media(bytes, &extension, content_type)?
+        };
+        match self.parts.story_picture_id(&name, added) {
+            Some(id) => Ok(id),
+            None => self.parts.add_story_relationship("image", &name, false),
+        }
     }
 
     /// The hyperlink that holds `node` within its paragraph.

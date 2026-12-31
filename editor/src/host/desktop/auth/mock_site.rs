@@ -97,6 +97,8 @@ struct SiteState {
     roles: HashMap<String, String>,
     /// The number of joins of a room still to refuse as if no such file were there.
     refused_joins: usize,
+    /// The pictures of the files' live rooms, by the file and the hash in their address.
+    pictures: HashMap<String, Vec<u8>>,
 }
 
 impl SiteState {
@@ -233,6 +235,16 @@ impl MockSite {
     pub(crate) fn add_folder(&self, handle: &str, name: &str, parent: Option<&str>) {
         let mut state = self.state.lock().expect("lock");
         state.add(handle, name, "", &[], parent);
+    }
+
+    /// The pictures of the live room of the file `handle`.
+    pub(crate) fn pictures(&self, handle: &str) -> Vec<Vec<u8>> {
+        let state = self.state.lock().expect("lock");
+        let own = format!("{handle}/media/");
+        let held = state.pictures.iter();
+        held.filter(|(address, _)| address.starts_with(&own))
+            .map(|(_, bytes)| bytes.clone())
+            .collect()
     }
 
     /// Changes the file `handle` as someone else does, such as the web app or an agent: its
@@ -685,6 +697,29 @@ fn route(head: &str, body: &[u8], state: &Mutex<SiteState>) -> Answer {
                 name.clone_into(&mut file.name);
             }
             json_answer("200 OK", &file.view(handle))
+        }
+        ("PUT", path) if path.starts_with("/api/files/") && path.contains("/media/") => {
+            let rest = path.trim_start_matches("/api/files/");
+            let handle = rest.split('/').next().unwrap_or_default();
+            if !access || !state.files.contains_key(handle) {
+                return not_found();
+            }
+            state.pictures.insert(rest.to_owned(), body.to_vec());
+            json_answer("201 Created", &json!({ "size": body.len() }))
+        }
+        ("GET", path) if path.starts_with("/api/files/") && path.contains("/media/") => {
+            let picture = state.pictures.get(path.trim_start_matches("/api/files/"));
+            match picture.filter(|_| access) {
+                None => not_found(),
+                Some(bytes) => Answer {
+                    status: "200 OK",
+                    content_type: "image/png".to_owned(),
+                    body: bytes.clone(),
+                    seq: None,
+                    hang_up: false,
+                    changed: None,
+                },
+            }
         }
         ("GET", path) if path.starts_with("/api/files/") => {
             let rest = path.trim_start_matches("/api/files/");

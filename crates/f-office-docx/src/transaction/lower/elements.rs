@@ -7,16 +7,16 @@
 use f_office_xml::NodeKey;
 
 use super::super::elements::{is_revision, revisions_within};
-use super::super::markup::{body_of, check_unlocked, w_child, w_name};
+use super::super::markup::{body_of, check_unlocked, elements_within, w_child, w_name};
 use super::super::stories::box_contents;
 use super::super::{
-    BlockChange, Edit, EditPosition, EditRange, PropertyOwner, Refusal, RevisionMark,
+    BlockChange, Edit, EditPosition, EditRange, ObjectFile, PropertyOwner, Refusal, RevisionMark,
 };
 use super::Work;
 use super::order::{
     CELL, PARAGRAPH, ROW, ROW_PROPERTIES, RUN, TABLE, TABLE_CHILDREN, TABLE_EXCEPTIONS,
 };
-use crate::ns::W;
+use crate::ns::{W, WP};
 use crate::text_source::Affinity;
 
 /// The elements of a run that are no element standing in the text as one character: its text,
@@ -58,9 +58,9 @@ impl Work<'_> {
             } => self
                 .set_row_grid(*row, (*before, *after), cells)
                 .map(|()| None),
-            Edit::InsertObject { at, xml } => {
+            Edit::InsertObject { at, xml, files } => {
                 let at = self.positions.map(*at);
-                self.insert_object(at, xml)
+                self.insert_object(at, xml, files)
                     .map(|after| Some(EditRange::caret(after)))
             }
             _ => Err(Refusal::NoSuchElement),
@@ -289,7 +289,12 @@ impl Work<'_> {
     }
 
     /// Inserts the element `markup` at `at` in a run of its own, and gives the place after it.
-    fn insert_object(&mut self, at: EditPosition, markup: &str) -> Result<EditPosition, Refusal> {
+    fn insert_object(
+        &mut self,
+        at: EditPosition,
+        markup: &str,
+        files: &[ObjectFile],
+    ) -> Result<EditPosition, Refusal> {
         let before = self.text_map(at.paragraph)?.text().len();
         let run = self.insert_own_run(at, &|_| markup.to_owned())?;
         let objects: Vec<NodeKey> = self
@@ -307,6 +312,7 @@ impl Work<'_> {
         }
         for object in objects {
             self.fill_shell(object)?;
+            self.bring_files(object, files)?;
         }
         let width = self
             .text_map(at.paragraph)?
@@ -323,10 +329,23 @@ impl Work<'_> {
         ))
     }
 
-    /// Gives each text box of the new object `object` that holds nothing an empty paragraph, and
-    /// a reference to a note without an ID a new note.
-    fn fill_shell(&mut self, object: NodeKey) -> Result<(), Refusal> {
+    /// Gives each drawing of the new object `object` a number that no other drawing has, each text
+    /// box that holds nothing an empty paragraph, and a reference to a note without an ID a new
+    /// note.
+    pub(super) fn fill_shell(&mut self, object: NodeKey) -> Result<(), Refusal> {
         self.numbers.note_drawing();
+        let own: Vec<NodeKey> = elements_within(&self.part, object)
+            .filter(|node| self.part.is(*node, WP, "docPr"))
+            .collect();
+        for node in own {
+            let held = self.part.attribute(node, None, "id");
+            let held: Option<u64> = held.and_then(|id| id.trim().parse().ok());
+            let id = self.numbers.bring_drawing(held);
+            if id != held {
+                let id = id.ok_or(Refusal::NoFreeNumber)?.to_string();
+                self.part.set_attribute(node, None, "id", &id)?;
+            }
+        }
         for content in box_contents(&self.part, object) {
             if self.part.child_count(content) == 0 {
                 let markup = format!("<{}/>", w_name(&self.part, content, "p")?);

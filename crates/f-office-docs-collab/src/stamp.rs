@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CollabError;
 use crate::content::{MARK_KEY, PARAGRAPH_KEY};
+use crate::drawing::is_floating_revision;
 use crate::store::{
     BODY, BODY_PARAGRAPHS, STORIES, TABLES, map_at, paragraph_ids, stories, string_of,
 };
@@ -222,7 +223,7 @@ pub(crate) fn public_name(name: &str) -> String {
 
 /// Whether the values of the mark or the property `key` are those of tracked changes.
 pub(crate) fn is_revision_key(key: &str) -> bool {
-    if matches!(key, INSERTED | DELETED) {
+    if matches!(key, INSERTED | DELETED) || is_floating_revision(key) {
         return true;
     }
     let name = key
@@ -261,8 +262,8 @@ pub(crate) fn shown_value(key: &str, value: &str) -> Option<String> {
         return Some(value.to_owned());
     }
     let (stamp, xml) = revision_of(value)?;
-    // A character's change has no element, and a property's has one.
-    (xml.is_none() == matches!(key, INSERTED | DELETED))
+    // The change of a character or a drawing has no element, and a property's has one.
+    (xml.is_none() == (matches!(key, INSERTED | DELETED) || is_floating_revision(key)))
         .then(|| revision_value(&stamp.unsigned(), xml))
 }
 

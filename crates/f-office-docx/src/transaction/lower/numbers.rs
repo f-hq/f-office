@@ -28,6 +28,8 @@ const PARAGRAPH_IDS: [(&str, &str); 3] = [(W14, "paraId"), (W15, "paraId"), (W15
 pub(crate) struct NextNumbers {
     /// The largest drawing ID of every part read and of those given since; none before one.
     drawing: Option<u64>,
+    /// The drawing IDs that the parts hold, or that the numbers gave or an edit brought.
+    drawings: Arc<BTreeSet<u64>>,
     /// The largest annotation number of every part read and of those given since; none before
     /// one.
     annotation: Option<u64>,
@@ -47,6 +49,7 @@ impl NextNumbers {
     pub(crate) fn of_parts<'p>(parts: impl IntoIterator<Item = &'p XmlPart>) -> Self {
         let numbers = Self {
             drawing: None,
+            drawings: Arc::default(),
             annotation: None,
             paragraphs: Arc::default(),
             paragraph: 1,
@@ -57,9 +60,11 @@ impl NextNumbers {
     /// The numbers above those of the XML part `part` too.
     pub(crate) fn with_part(mut self, part: &XmlPart) -> Self {
         let paragraphs = Arc::make_mut(&mut self.paragraphs);
+        let drawings = Arc::make_mut(&mut self.drawings);
         for node in elements(part) {
             if let Some(id) = drawing_id(part, node) {
                 self.drawing = self.drawing.max(Some(id));
+                drawings.insert(id);
             }
             if let Some(number) = annotation_number(part, node) {
                 self.annotation = self.annotation.max(Some(number));
@@ -101,7 +106,19 @@ impl NextNumbers {
             .drawing
             .map_or(Some(1), |largest| largest.checked_add(1))?;
         self.drawing = Some(next);
+        Arc::make_mut(&mut self.drawings).insert(next);
         Some(next)
+    }
+
+    /// Takes the drawing ID `id` of a drawing that an edit brings, and gives it back when no
+    /// drawing had it, or else the next one.
+    pub(crate) fn bring_drawing(&mut self, id: Option<u64>) -> Option<u64> {
+        let Some(id) = id.filter(|id| !self.drawings.contains(id)) else {
+            return self.take_drawing();
+        };
+        Arc::make_mut(&mut self.drawings).insert(id);
+        self.drawing = self.drawing.max(Some(id));
+        Some(id)
     }
 
     /// Whether the document holds a drawing, or an edit put one into it.
