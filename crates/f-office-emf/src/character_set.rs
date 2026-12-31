@@ -230,6 +230,20 @@ impl CharacterSet {
         }
     }
 
+    /// The character set to use when decoding 8-bit text for a font's `lfFaceName`. On Word for
+    /// Windows, `ANSI_CHARSET` and `DEFAULT_CHARSET` decode as `SYMBOL_CHARSET` (`U+F000 + byte`)
+    /// when the font names a Windows symbol face (`Symbol`, `Wingdings`, `Wingdings 2`,
+    /// `Wingdings 3`, `Webdings`, case-insensitively).
+    pub(crate) fn for_face(self, charset_value: u8, face: &str) -> Self {
+        if matches!(charset_value, codes::ANSI_CHARSET | codes::DEFAULT_CHARSET)
+            && is_symbol_face(face)
+        {
+            Self::Symbol
+        } else {
+            self
+        }
+    }
+
     /// The text of 8-bit bytes in the set's code page, with the number of bytes of each
     /// character; a set whose page the tables do not hold, which none is, reads as Latin-1.
     pub(crate) fn decode(self, bytes: &[u8]) -> DecodedText {
@@ -248,6 +262,19 @@ impl CharacterSet {
             byte_advances,
         }
     }
+}
+
+/// Whether `face` names one of the Windows symbol fonts whose 8-bit bytes map to `U+F000 + byte`.
+fn is_symbol_face(face: &str) -> bool {
+    [
+        "Symbol",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "Webdings",
+    ]
+    .iter()
+    .any(|name| face.eq_ignore_ascii_case(name))
 }
 
 /// The character of a byte of a symbol font: U+F000 plus the byte.

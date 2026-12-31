@@ -998,7 +998,11 @@ impl Player {
             TextUnits::Narrow(bytes) => {
                 // 8-bit text reads in the code page of the selected font's character set
                 // (MS-WMF 2.3.3.5); it draws nothing without a selected font.
-                let decoded = self.dc.font.as_ref()?.charset.decode(bytes);
+                let font = self.dc.font.as_ref()?;
+                let decoded = font
+                    .charset
+                    .for_face(font.charset_value, &font.face)
+                    .decode(bytes);
                 let advances = advances.map(|list| decoded.advances(&list));
                 (decoded.text, None, advances)
             }

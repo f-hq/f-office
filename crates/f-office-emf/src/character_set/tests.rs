@@ -184,6 +184,27 @@ fn reads_a_symbol_byte_at_f000_and_up() {
     assert_eq!(text, single_bytes(CharacterSet::Symbol, "\u{F041}\u{F0AA}"));
 }
 
+#[test]
+fn ansi_and_default_charset_use_symbol_encoding_for_symbol_faces() {
+    for (face, charset_value, byte, expected) in [
+        ("Symbol", 1, 0xB4, "\u{F0B4}"),
+        ("Symbol", 0, 0xB4, "\u{F0B4}"),
+        ("Symbol", 2, 0xB4, "\u{F0B4}"),
+        ("symbol", 1, 0xB4, "\u{F0B4}"),
+        ("Wingdings", 1, 0x4A, "\u{F04A}"),
+        ("Wingdings 2", 0, 0x50, "\u{F050}"),
+        ("Wingdings 3", 1, 0x61, "\u{F061}"),
+        ("Webdings", 1, 0x68, "\u{F068}"),
+        ("Times New Roman", 1, 0xB4, "\u{00B4}"),
+        ("Symbol", 128, 0xB4, "ｴ"),
+    ] {
+        let decoded = CharacterSet::of(charset_value)
+            .for_face(charset_value, face)
+            .decode(&[byte]);
+        assert_eq!(decoded.text, expected, "{face} charset={charset_value}");
+    }
+}
+
 /// A face name reads as Latin-1, so that 0x80 to 0x9F stay the characters of their numbers.
 #[test]
 fn reads_a_face_name_as_latin1() {
