@@ -8,6 +8,7 @@
 
 use f_office::TextStory;
 use f_office_docs_collab::CollabDoc;
+use f_office_docx::testing::text_box;
 use f_office_editor::contract::{
     Affinity, EditPosition, EditingMode, EditorCommand, HeaderPages, Rect, StoryKey, StoryOffset,
     TextPlace, TextRange, TrackedChange, ZoomLevel,
@@ -20,7 +21,6 @@ use gpui::{
     VisualTestContext, point, px,
 };
 
-use crate::documents::text_box;
 use crate::support::{
     NamedHost, built, dispatch, open, open_shell, open_shell_of, shown_point, typed, with_body,
 };

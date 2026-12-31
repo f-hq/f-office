@@ -1,7 +1,8 @@
 //! Small DOCX packages for the tests of the crates that lay out DOCX files, behind the feature
 //! `testing`, on the package builder of `f-office-opc`: the namespace of WordprocessingML, the
 //! root of a part, the main document and the parts that it names, and the main document, a
-//! paragraph and a table as Word 2013 and later write them, written once. Beside them, the
+//! paragraph and a table as Word 2013 and later write them, and a text box in its line,
+//! written once. Beside them, the
 //! parts that an edit of a package changed and an assert of frozen outcomes, for the tests that
 //! freeze what an edit writes.
 
@@ -108,6 +109,25 @@ pub fn word_2013_document(body: &str) -> String {
 pub fn word_2013_paragraph(id: u32, text: &str) -> String {
     format!(
         r#"<w:p w14:paraId="{id:08X}" w14:textId="{id:08X}" w:rsidR="00A1B2C3" w:rsidRDefault="00A1B2C3"><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+    )
+}
+
+/// A text box in its line, 2 inches by 1 with a thin black outline, that holds one paragraph of
+/// `text`, as the content of a run: Word's shape with the VML box that older readers take, each
+/// declaring its own prefixes so that it fits into any part.
+#[must_use]
+pub fn text_box(text: &str) -> String {
+    let content = format!(
+        r#"<w:txbxContent xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>"#
+    );
+    format!(
+        concat!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><mc:Choice Requires="wps">"#,
+            r#"<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="914400"/><wp:docPr id="70" name="Text Box 70"/>"#,
+            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx>{content}</wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
+            r#"<mc:Fallback><w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:144pt;height:72pt"><v:textbox>{content}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>"#
+        ),
+        content = content
     )
 }
 

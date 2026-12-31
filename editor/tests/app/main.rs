@@ -21,11 +21,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use documents::{built, text_box, typed};
+use documents::{built, typed};
 use f_office::TextStory;
 use f_office::transaction::{Edit, HistoryMode, SourceDocument};
 use f_office_docs::editor::SourceHost;
 use f_office_docs_collab::{Attribution, CollabDoc, CollabHost};
+use f_office_docx::testing::text_box;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};

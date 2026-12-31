@@ -4,28 +4,12 @@
 //! agent, and a shared position.
 
 use f_office::transaction::{HeaderPages, SectionProperty};
+use f_office_docx::testing::text_box;
 use loro::{ExportMode, LoroDoc};
 
 use super::review::{ADA, sign_in};
 use super::*;
 use crate::doc::write_base;
-
-/// The markup of a text box in its line with the text `text`, as Word writes it for both kinds
-/// of readers.
-pub(super) fn text_box(text: &str) -> String {
-    let content = format!(
-        r#"<w:txbxContent xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>"#
-    );
-    format!(
-        concat!(
-            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><mc:Choice Requires="wps">"#,
-            r#"<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="914400"/><wp:docPr id="70" name="Text Box 70"/>"#,
-            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx>{content}</wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"#,
-            r#"<mc:Fallback><w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><v:shape style="width:144pt;height:72pt"><v:textbox>{content}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>"#
-        ),
-        content = content
-    )
-}
 
 /// Types `text` at the end of `story` of `source`.
 fn typed(source: &SourceDocument, story: StoryKey, text: &str) -> Edit {
