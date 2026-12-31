@@ -1260,6 +1260,7 @@ fn storied_docx() -> Vec<u8> {
     let edit = Edit::InsertObject {
         at,
         xml: text_box(BOX_TEXT),
+        files: Vec::new(),
     };
     SourceHost::apply(writer.host_mut(), &[edit], None, HistoryMode::New).expect("the box goes in");
     for (insert, text) in [
