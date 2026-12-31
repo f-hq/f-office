@@ -9229,10 +9229,11 @@ fn the_device_goes_on_across_the_items_of_an_eq_overstrike_as_across_one_text() 
 }
 
 #[test]
-fn a_narrower_item_of_an_eq_overstrike_under_ad_ends_at_the_end_of_the_box() {
+fn a_narrower_item_of_an_eq_overstrike_under_ad_adds_its_own_width_to_the_text_across_the_items() {
     // After `S` and three `a` the box starts at 166 2/3 dots, on dot 167. `C` counts 41 dots from
-    // there and has 42 of its own, but under `\ad` it spreads over the box with its room after it,
-    // and the device ends it at the box's end, 83 dots on, so that `DD` stands on the box's dot.
+    // there and has 42 of its own. Under `\ad` it spreads over the box with its room after it,
+    // adds its own 42 dots to the text across the items and goes back by them, so that `DD` stands
+    // on the box's dot and not one dot left of it.
     let runs = looked_run(20, "", "Saaa") + &eq_overstrike_field(" eq \\o\\ad(C,DD)");
     assert_eq!(dots_on_word_win(&runs, 'S', "CD"), [167, 167]);
     // After `S` and two `a` the box starts on dot 125. The lone letters `C` and `E` add their own
