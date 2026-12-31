@@ -7592,8 +7592,9 @@ fn wrap_through_step_uses_first_item_and_low_multiple_height() {
         15,
     );
     assert!(tall_obj > pt(218) && tall_obj < pt(226));
-    // A leading blank in a smaller font does not override the first non-blank item's step.
-    let leading_blank = through_wrap_step_baseline(
+    // A leading space on a non-blank line sizes the step (M9), while a blanks-only paragraph
+    // uses its paragraph mark (M10), and a raised first run clamps its negative descent to 0 (M12).
+    let leading_space = through_wrap_step_baseline(
         r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
         concat!(
             r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"#,
@@ -7602,13 +7603,23 @@ fn wrap_through_step_uses_first_item_and_low_multiple_height() {
         LETTER_ONE_INCH_SECT,
         15,
     );
-    let no_blank = through_wrap_step_baseline(
+    let no_space = through_wrap_step_baseline(
         r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
         r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>T</w:t></w:r>"#,
         LETTER_ONE_INCH_SECT,
         15,
     );
-    assert_eq!(leading_blank, no_blank);
+    assert!(leading_space < no_space - pt(6));
+    let raised_first = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        concat!(
+            r#"<w:r><w:rPr><w:position w:val="10"/><w:sz w:val="24"/></w:rPr><w:t>R</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#,
+        ),
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    assert!(raised_first > single + pt(2));
 }
 
 #[test]

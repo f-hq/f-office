@@ -721,8 +721,9 @@ impl Layout<'_> {
         box_height - (grown - single).max(Length::ZERO).div_toward_zero(2)
     }
 
-    /// Single-line height of the first non-blank item on `line` (or the blank-line end face /
-    /// paragraph mark when the line holds only blanks or is empty) for [`Self::wrap_step`].
+    /// Single-line height of the first paragraph-content item on `line` (skipping list labels and
+    /// non-sizing glyphs, and using the blank-line end face or paragraph mark when the line holds
+    /// only blanks or is empty) for [`Self::wrap_step`].
     fn first_wrap_item_single(
         &self,
         line: &Line,
@@ -732,20 +733,22 @@ impl Layout<'_> {
             self.shaper
                 .faces()
                 .get(idx)
-                .map(|f| f.raised_ascent() + f.raised_descent())
+                .map(|f| f.raised_ascent().max(Length::ZERO) + f.raised_descent().max(Length::ZERO))
         };
         let only_blanks = line.placed.iter().all(is_blank);
         if only_blanks && let Some(face) = blank_line_end_face(line.end, mark, last) {
             return face_height(face);
         }
         for placed in &line.placed {
-            if !only_blanks && is_blank(placed) {
-                continue;
-            }
             match placed.piece {
-                Piece::Glyph(glyph) => return face_height(glyph.face),
+                Piece::Glyph(glyph) if !glyph.label && glyph.sizing != LineSizing::Nothing => {
+                    return face_height(glyph.face);
+                }
                 Piece::Object {
-                    height, run_face, ..
+                    height,
+                    run_face,
+                    label: false,
+                    ..
                 } => {
                     if height > Length::ZERO {
                         return Some(height);
@@ -759,7 +762,6 @@ impl Layout<'_> {
                 | Piece::Strut(face)
                 | Piece::MathStrut(face)
                 | Piece::Tab(Some(face))
-                | Piece::LabelTab(Some(face))
                 | Piece::PositionTab(Some(face), _)
                 | Piece::LineBreak(Some(face)) => return face_height(face),
                 _ => {}
