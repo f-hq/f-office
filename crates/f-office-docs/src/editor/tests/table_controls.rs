@@ -171,16 +171,30 @@ fn select_part(session: &mut EditorSession, part: TablePart) {
     run(session, EditorCommand::SetSelection(selection));
 }
 
-#[test]
-fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_tables() {
+/// A table of three rows and three columns whose cells each hold "ab".
+fn filled_three_by_three() -> EditorSession {
     let mut session = three_by_three();
     for index in 0..9 {
         select(&mut session, index, 0, 0);
         type_text(&mut session, "ab");
     }
-    let filled = |session: &EditorSession| text(session).matches("ab").count();
+    session
+}
+
+/// How many cells of `session`'s table still hold their "ab".
+fn filled(session: &EditorSession) -> usize {
+    text(session).matches("ab").count()
+}
+
+/// How many cells `session`'s table has.
+fn cells(session: &EditorSession) -> usize {
+    main_xml(session).matches("<w:tc>").count()
+}
+
+#[test]
+fn delete_clears_selected_rows_and_backspace_deletes_them() {
+    let mut session = filled_three_by_three();
     let rows = |session: &EditorSession| main_xml(session).matches("</w:tr>").count();
-    let cells = |session: &EditorSession| main_xml(session).matches("<w:tc>").count();
     select_part(&mut session, TablePart::Rows);
     run(&mut session, EditorCommand::DeleteForward);
     assert_eq!(
@@ -198,6 +212,11 @@ fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_
     run(&mut session, EditorCommand::Undo);
     run(&mut session, EditorCommand::Undo);
     assert_eq!(filled(&session), 9, "each is one step");
+}
+
+#[test]
+fn backspace_deletes_selected_columns_and_tables_and_clears_selected_cells() {
+    let mut session = filled_three_by_three();
     select_part(&mut session, TablePart::Columns);
     run(&mut session, EditorCommand::DeleteBackward);
     assert_eq!(cells(&session), 6, "Backspace deletes the selected column");
@@ -223,11 +242,7 @@ fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_
 
 #[test]
 fn selected_cells_count_the_words_of_their_own_cells_only() {
-    let mut session = three_by_three();
-    for index in 0..9 {
-        select(&mut session, index, 0, 0);
-        type_text(&mut session, "ab");
-    }
+    let mut session = filled_three_by_three();
     let corners = Selection::new(place(&session, 0, 0), place(&session, 4, 1));
     run(&mut session, EditorCommand::SetSelection(corners));
     assert_eq!(
