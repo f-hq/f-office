@@ -7,7 +7,8 @@ use f_office::transaction::{
 
 use super::EditorSession;
 use crate::editor::commands::{
-    CommandOutcome, EditingAccess, EditingMode, EditorCommand, ReviewPanelMode, UiDialog,
+    CommandOutcome, EditingAccess, EditingMode, EditorCommand, PaintFormat, ReviewPanelMode,
+    UiDialog,
 };
 use crate::editor::{EditRefusal, Selection, SourceHost};
 
@@ -141,7 +142,7 @@ impl<H: SourceHost> EditorSession<H> {
             .host
             .set_own_tracking(mode == EditingMode::Suggesting);
         if mode == EditingMode::Viewing {
-            self.view_state.paint_format_active = false;
+            self.view_state.paint_format = PaintFormat::Off;
         }
     }
 

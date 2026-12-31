@@ -323,11 +323,11 @@ fn column_break_horizontal_line_columns_and_paint_format_interaction(cx: &mut Te
         view.dispatch(EditorCommand::TogglePaintFormat, cx).unwrap();
     });
     assert!(view.read_with(cx, |view, _| {
-        view.doc().session().view_state().paint_format_active
+        view.doc().session().view_state().paint_format.is_active()
     }));
     cx.simulate_keystrokes("escape");
     assert!(!view.read_with(cx, |view, _| {
-        view.doc().session().view_state().paint_format_active
+        view.doc().session().view_state().paint_format.is_active()
     }));
 
     // Re-arm and click inside "PlainTarget" -> paints bold + center alignment and disarms.
@@ -337,7 +337,7 @@ fn column_break_horizontal_line_columns_and_paint_format_interaction(cx: &mut Te
     let on_target = crate::support::character_point(&view, cx, 13);
     cx.simulate_click(on_target, Modifiers::none());
     assert!(!view.read_with(cx, |view, _| {
-        view.doc().session().view_state().paint_format_active
+        view.doc().session().view_state().paint_format.is_active()
     }));
     let fmt = view.read_with(cx, |view, _| view.selection_format());
     assert_eq!(fmt.bold, TriState::On);

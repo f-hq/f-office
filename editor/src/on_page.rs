@@ -239,7 +239,7 @@ impl EditorView {
         let free = !event.modifiers.shift
             && event.click_count <= 1
             && session.view_state().editing_mode != EditingMode::Viewing
-            && !session.view_state().paint_format_active
+            && !session.view_state().paint_format.is_active()
             && !session.selection().is_collapsed();
         let inside = |line: &Rect| {
             (line.left..=line.right()).contains(&at.0) && (line.top..=line.bottom()).contains(&at.1)
@@ -360,7 +360,7 @@ impl EditorView {
     pub(crate) fn over_selected_text(&self, at: (f64, f64)) -> bool {
         let session = self.doc.session();
         session.view_state().editing_mode != EditingMode::Viewing
-            && !session.view_state().paint_format_active
+            && !session.view_state().paint_format.is_active()
             && self.viewport.selection_boxes().iter().any(|line| {
                 (line.left..=line.right()).contains(&at.0)
                     && (line.top..=line.bottom()).contains(&at.1)

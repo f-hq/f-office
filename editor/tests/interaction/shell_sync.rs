@@ -261,8 +261,11 @@ fn ctrl_wheel_zoom_escape_paint_format_and_paste_sync_real_shell_immediately(
     });
     cx.run_until_parked();
     assert!(
-        rig.shell
-            .read_with(cx, |shell, cx| shell.state(cx).view.paint_format_active),
+        rig.shell.read_with(cx, |shell, cx| shell
+            .state(cx)
+            .view
+            .paint_format
+            .is_active()),
         "Format Painter must start armed"
     );
     rig.take_shell_notifies();
@@ -273,8 +276,11 @@ fn ctrl_wheel_zoom_escape_paint_format_and_paste_sync_real_shell_immediately(
         "EditorShell must be notified immediately when Escape cancels Format Painter"
     );
     assert!(
-        !rig.shell
-            .read_with(cx, |shell, cx| shell.state(cx).view.paint_format_active),
+        !rig.shell.read_with(cx, |shell, cx| shell
+            .state(cx)
+            .view
+            .paint_format
+            .is_active()),
         "Format Painter must disarm on Escape"
     );
 

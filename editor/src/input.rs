@@ -969,7 +969,7 @@ impl EditorView {
         let time = self.now_ms(cx);
         let handled = self.viewport.pointer(PointerEvent::Up { at, time });
         self.after_pointer(handled, window, cx);
-        if self.doc.session().view_state().paint_format_active
+        if self.doc.session().view_state().paint_format.is_active()
             && self.viewport.text_place_at(at).is_some()
             && self.run_command(EditorCommand::PasteFormatting, cx).is_ok()
         {
@@ -1142,7 +1142,7 @@ impl EditorView {
         if self.cancel_table_drag(cx) || self.stop_following(cx) || self.cancel_text_or_object(cx) {
             return true;
         }
-        if !self.doc.session().view_state().paint_format_active {
+        if !self.doc.session().view_state().paint_format.is_active() {
             return self.leave_story_on_escape(cx);
         }
         let _ = self.dispatch(EditorCommand::CancelPaintFormat, cx);

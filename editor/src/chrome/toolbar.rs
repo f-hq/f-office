@@ -5,8 +5,8 @@
 //! then rank 2 and so on, until the rest fits ([`fit`]). The groups without a rank never move.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, Focusable as _, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, Focusable as _,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -907,6 +907,7 @@ impl EditorShell {
                 self.icon_button("print", Icon::Print, print, state, cx)
                     .into_any_element()
             }
+            // As in Word, a click paints once and a double click paints until it ends.
             Control::PaintFormat => self
                 .command_button(
                     "paint-format",
@@ -914,11 +915,19 @@ impl EditorShell {
                     state,
                     cx,
                 )
-                .selected(state.view.paint_format_active)
-                .child(
-                    Icon::PaintFormat
-                        .element(size::ICON, face_color(state.view.paint_format_active, cx)),
-                )
+                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                    let command = if event.click_count() == 2 {
+                        E::LockPaintFormat
+                    } else {
+                        E::TogglePaintFormat
+                    };
+                    shell.run(Command::Editor(command), window, cx);
+                }))
+                .selected(state.view.paint_format.is_active())
+                .child(Icon::PaintFormat.element(
+                    size::ICON,
+                    face_color(state.view.paint_format.is_active(), cx),
+                ))
                 .into_any_element(),
             Control::Zoom => {
                 let current = state.view.zoom;

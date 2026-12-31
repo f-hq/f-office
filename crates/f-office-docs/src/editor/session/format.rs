@@ -10,7 +10,8 @@ use f_office::{Underline, VerticalAlign};
 
 use super::{EditorSession, Painter, is_empty};
 use crate::editor::commands::{
-    BulletChoice, CommandOutcome, EditorCommand, LineSpacingPreset, NumberingChoice, PaginationFlag,
+    BulletChoice, CommandOutcome, EditorCommand, LineSpacingPreset, NumberingChoice,
+    PaginationFlag, PaintFormat,
 };
 use crate::editor::{EditRefusal, SourceHost, words};
 
@@ -76,6 +77,7 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::CopyFormatting
             | EditorCommand::PasteFormatting
             | EditorCommand::TogglePaintFormat
+            | EditorCommand::LockPaintFormat
             | EditorCommand::CancelPaintFormat
             | EditorCommand::ApplyStyle(_)
             | EditorCommand::Align(_)
@@ -243,22 +245,26 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::ClearFormatting => self.clear_formatting(),
             EditorCommand::CopyFormatting => {
-                self.copy_formatting(false);
+                self.copy_formatting(PaintFormat::Off);
                 Ok(CommandOutcome::ViewUpdated)
             }
             EditorCommand::TogglePaintFormat => {
-                if self.view_state.paint_format_active {
-                    self.view_state.paint_format_active = false;
+                if self.view_state.paint_format.is_active() {
+                    self.view_state.paint_format = PaintFormat::Off;
                 } else {
-                    self.copy_formatting(true);
+                    self.copy_formatting(PaintFormat::Once);
                 }
                 Ok(CommandOutcome::ViewUpdated)
             }
+            EditorCommand::LockPaintFormat => {
+                self.copy_formatting(PaintFormat::Locked);
+                Ok(CommandOutcome::ViewUpdated)
+            }
             EditorCommand::CancelPaintFormat => {
-                if !self.view_state.paint_format_active {
+                if !self.view_state.paint_format.is_active() {
                     return Ok(CommandOutcome::NoOp);
                 }
-                self.view_state.paint_format_active = false;
+                self.view_state.paint_format = PaintFormat::Off;
                 Ok(CommandOutcome::ViewUpdated)
             }
             EditorCommand::PasteFormatting => self.paste_formatting(),
@@ -550,9 +556,9 @@ impl<H: SourceHost> EditorSession<H> {
     }
 
     /// Format Painter's copy of the formatting at the start of the selection, or at the caret
-    /// with the formatting that the caret holds for typed text; `arm` paints the next
-    /// selection once.
-    fn copy_formatting(&mut self, arm: bool) {
+    /// with the formatting that the caret holds for typed text; `paint` says what it
+    /// paints next.
+    fn copy_formatting(&mut self, paint: PaintFormat) {
         let range = self.selection_range();
         let from = if is_empty(range) {
             EditPosition::typing(range.start.paragraph, range.start.offset)
@@ -563,14 +569,14 @@ impl<H: SourceHost> EditorSession<H> {
             from,
             pending: self.pending.clone(),
         });
-        self.view_state.paint_format_active = arm;
+        self.view_state.paint_format = paint;
     }
 
     /// Paints the copied formatting on the paragraphs of the selection and on its characters,
     /// or on the word at the caret; at a caret outside a word the next typed text takes it.
     fn paste_formatting(&mut self) -> Result<CommandOutcome, EditRefusal> {
         let Some(painter) = self.painter.clone() else {
-            self.view_state.paint_format_active = false;
+            self.view_state.paint_format = PaintFormat::Off;
             return Ok(CommandOutcome::NoOp);
         };
         let target = self.character_target(false);
@@ -586,7 +592,9 @@ impl<H: SourceHost> EditorSession<H> {
             });
         }
         let outcome = self.commit_here(&edits)?;
-        self.view_state.paint_format_active = false;
+        if self.view_state.paint_format == PaintFormat::Once {
+            self.view_state.paint_format = PaintFormat::Off;
+        }
         if is_empty(target) {
             self.pending = painter.pending;
         }

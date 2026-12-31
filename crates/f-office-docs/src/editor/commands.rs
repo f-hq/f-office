@@ -284,6 +284,27 @@ impl EditingAccess {
     }
 }
 
+/// Whether Format Painter paints the text that the person selects next (**Paint format**).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PaintFormat {
+    /// It paints nothing.
+    #[default]
+    Off,
+    /// It paints the next selection, and then stops.
+    Once,
+    /// It paints every selection until the person ends it.
+    Locked,
+}
+
+impl PaintFormat {
+    /// Whether it paints the next selection.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
 /// Modal dialog or popover requested by a UI command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiDialog {
@@ -346,8 +367,8 @@ pub struct EditorViewState {
     pub compact_chrome: bool,
     /// Whether the word count status pill is shown while typing.
     pub show_word_count_pill: bool,
-    /// Whether one-shot Format Painter mode is armed (next click/selection applies copied format).
-    pub paint_format_active: bool,
+    /// Whether Format Painter paints the text that the person selects next.
+    pub paint_format: PaintFormat,
     /// Active canvas zoom setting.
     pub zoom: ZoomLevel,
     /// Active UI theme mode.
@@ -373,7 +394,7 @@ impl Default for EditorViewState {
             show_formatting_marks: false,
             compact_chrome: false,
             show_word_count_pill: true,
-            paint_format_active: false,
+            paint_format: PaintFormat::Off,
             zoom: ZoomLevel::Actual,
             theme: ThemeMode::System,
             unit: MeasurementUnit::Inches,
@@ -700,6 +721,9 @@ pub enum EditorCommand {
     PasteFormatting,
     /// Toggle one-shot Format Painter toolbar mode (copies format when turning on, cancels when off).
     TogglePaintFormat,
+    /// Copy the formatting at the selection and paint every next selection with it until
+    /// [`Self::CancelPaintFormat`], as a double click on Word's Format Painter does.
+    LockPaintFormat,
     /// Cancel armed Format Painter mode (`Escape`) without modifying the document.
     CancelPaintFormat,
 
@@ -993,6 +1017,7 @@ command_kinds! {
     ToggleSubscript, SetFontFamily, SetFontSize, GrowFont, ShrinkFont, GrowFontOnePoint,
     ShrinkFontOnePoint, SetTextColor, SetHighlight, ResetCharacterFormatting,
     ResetParagraphFormatting, ClearFormatting, CopyFormatting, PasteFormatting, TogglePaintFormat,
+    LockPaintFormat,
     CancelPaintFormat, ApplyStyle, Align, IncreaseIndent, DecreaseIndent, SetIndents,
     SetLineSpacing, SetCustomSpacing, SetParagraphSpacing, ToggleSpaceBefore, ToggleSpaceAfter,
     TogglePagination, ToggleBulletedList, ToggleNumberedList, ApplyBullets, ApplyNumbering,

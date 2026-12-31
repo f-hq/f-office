@@ -357,10 +357,10 @@ impl<H: SourceHost> EditorSession<H> {
         self.painter.is_some()
     }
 
-    /// Whether Format Painter waits to paint the next selection once.
+    /// Whether Format Painter waits to paint the next selection.
     #[must_use]
     pub const fn is_paint_format_active(&self) -> bool {
-        self.view_state.paint_format_active
+        self.view_state.paint_format.is_active()
     }
 
     /// The matches of Find in the current version, in reading order.

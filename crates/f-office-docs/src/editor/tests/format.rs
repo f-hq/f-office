@@ -486,6 +486,28 @@ fn format_painter_arms_and_cancels_without_an_edit() {
 }
 
 #[test]
+fn a_locked_format_painter_paints_until_it_ends() {
+    let mut session = painter_session();
+    select(&mut session, 0, 2, 2);
+    // The two clicks of a double click.
+    run(&mut session, EditorCommand::TogglePaintFormat);
+    run(&mut session, EditorCommand::LockPaintFormat);
+    for word in [2, 8] {
+        select(&mut session, 1, word, word);
+        run(&mut session, EditorCommand::PasteFormatting);
+        assert!(session.selection_format().bold == TriState::On);
+        assert!(session.is_paint_format_active());
+    }
+    run(&mut session, EditorCommand::Undo);
+    select(&mut session, 1, 8, 8);
+    assert!(!session.selection_format().bold == TriState::On);
+    select(&mut session, 1, 2, 2);
+    assert!(session.selection_format().bold == TriState::On);
+    run(&mut session, EditorCommand::TogglePaintFormat);
+    assert!(!session.is_paint_format_active());
+}
+
+#[test]
 fn format_painter_paints_the_word_and_the_paragraph_in_one_step() {
     let mut session = painter_session();
     select(&mut session, 0, 2, 2);

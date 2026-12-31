@@ -1128,7 +1128,7 @@ fn columns_breaks_horizontal_line_and_paint_format_chrome_state_and_shortcuts(
         );
     });
     let armed = state(&shell, cx);
-    assert!(armed.view.paint_format_active);
+    assert!(armed.view.paint_format.is_active());
     assert!(armed.has_copied_formatting);
     assert_eq!(
         menus::checked(&Command::Editor(EditorCommand::TogglePaintFormat), &armed),
@@ -1141,7 +1141,7 @@ fn columns_breaks_horizontal_line_and_paint_format_chrome_state_and_shortcuts(
             cx,
         );
     });
-    assert!(!state(&shell, cx).view.paint_format_active);
+    assert!(!state(&shell, cx).view.paint_format.is_active());
 
     // Saved DOCX has zero PackageCheck findings.
     let saved = doc.read_with(cx, |doc, _| doc.session.to_docx_bytes().unwrap());

@@ -161,7 +161,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         }
         EditorCommand::TogglePagination(flag) => Some(has_pagination(format, *flag)),
         EditorCommand::SetColumns(columns) => Some(state.page_setup.columns == *columns),
-        EditorCommand::TogglePaintFormat => Some(view.paint_format_active),
+        EditorCommand::TogglePaintFormat => Some(view.paint_format.is_active()),
         EditorCommand::SetEditingMode(mode) => Some(view.editing_mode == *mode),
         EditorCommand::SetMarkupDisplay(markup) => Some(view.markup_display == *markup),
         EditorCommand::ToggleReviewPanel => Some(state.review.shows_panel(view.review_panel)),
