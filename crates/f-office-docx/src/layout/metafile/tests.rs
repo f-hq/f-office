@@ -142,3 +142,200 @@ fn metafile_symbol_text_remaps_pua_and_preserves_glyph_byte_spans() {
     assert_eq!(one_byte_text, "=+-p");
     assert_eq!(one_byte_slices, ["=", "+", "-", "p"]);
 }
+
+fn sample_color_items() -> Vec<f_office_paint::Item> {
+    use f_office_fonts::FontId;
+    use f_office_paint::{
+        FillRule, GlyphRun, GradientItem, GradientStop, Group, GroupPlaces, Image, ImageItem, Item,
+        Join, Opacity, Outline, PathItem, Point, Rect, Rgb,
+    };
+    use f_office_units::Length;
+
+    let white = Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
+    let red = Rgb { r: 255, g: 0, b: 0 };
+    let blue = Rgb {
+        r: 0,
+        g: 100,
+        b: 200,
+    };
+    vec![
+        Item::Rect(Rect {
+            x: Length::ZERO,
+            y: Length::ZERO,
+            width: Length::from_units(10),
+            height: Length::from_units(10),
+            color: white,
+        }),
+        Item::Path(PathItem {
+            commands: Vec::new(),
+            color: red,
+            fill_rule: FillRule::NonZero,
+        }),
+        Item::Glyphs(GlyphRun {
+            font: FontId::from_index(0),
+            size: Length::from_units(10),
+            color: red,
+            text: String::new(),
+            glyphs: Vec::new(),
+            outline: Some(Outline {
+                width: Length::from_units(1),
+                color: blue,
+                join: Join::Miter,
+            }),
+            filled: true,
+            effect: false,
+            turn: None,
+        }),
+        Item::Gradient(GradientItem::new(
+            Vec::new(),
+            FillRule::NonZero,
+            (Point::default(), Point::default()),
+            vec![
+                GradientStop::new(GradientStop::START, white),
+                GradientStop::new(GradientStop::END, blue),
+            ],
+        )),
+        Item::Group(Group {
+            items: vec![Item::Image(ImageItem {
+                x: Length::ZERO,
+                y: Length::ZERO,
+                width: Length::from_units(10),
+                height: Length::from_units(10),
+                clip: None,
+                turn: None,
+                image: Image::new(Vec::new()),
+            })],
+            clip: None,
+            places: GroupPlaces::Own,
+            opacity: Opacity::FULL,
+            mask: None,
+        }),
+    ]
+}
+
+fn item_summary(item: &f_office_paint::Item) -> Option<f_office_paint::Rgb> {
+    use f_office_paint::Item;
+    match item {
+        Item::Rect(rect) => Some(rect.color),
+        Item::Path(path) => Some(path.color),
+        Item::Glyphs(glyphs) => glyphs.outline.as_ref().map(|outline| outline.color),
+        Item::Gradient(gradient) => Some(gradient.stops[1].color),
+        _ => None,
+    }
+}
+
+fn nested_image_color(item: &f_office_paint::Item) -> Option<&f_office_paint::ImageColor> {
+    use f_office_paint::Item;
+    match item {
+        Item::Group(group) => match group.items.first()? {
+            Item::Image(image) => Some(&image.image.color),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn colored_items(color: &f_office_paint::ImageColor) -> Vec<f_office_paint::Item> {
+    let mut items = sample_color_items();
+    for item in &mut items {
+        super::apply_image_color(item, color);
+    }
+    items
+}
+
+#[test]
+fn applies_drawingml_luminance_to_every_metafile_item() {
+    use f_office_paint::{ColorEffect, ImageColor, Rgb};
+
+    let color = ImageColor::from_effects(vec![ColorEffect::Luminance {
+        bright: 0,
+        contrast: -20_000,
+    }]);
+    let items = colored_items(&color);
+    let w = Rgb {
+        r: 229,
+        g: 229,
+        b: 229,
+    };
+    let r = Rgb {
+        r: 229,
+        g: 25,
+        b: 25,
+    };
+    let b = Rgb {
+        r: 25,
+        g: 105,
+        b: 185,
+    };
+    let got: Vec<_> = items.iter().take(4).map(item_summary).collect();
+    assert_eq!(got, vec![Some(w), Some(r), Some(b), Some(b)]);
+    assert_eq!(nested_image_color(&items[4]), Some(&color));
+}
+
+#[test]
+fn applies_drawingml_luminance_to_glyph_fill_and_gradient_start() {
+    use f_office_paint::{ColorEffect, ImageColor, Item, Rgb};
+
+    let color = ImageColor::from_effects(vec![ColorEffect::Luminance {
+        bright: 0,
+        contrast: -20_000,
+    }]);
+    let items = colored_items(&color);
+    let fill = match &items[2] {
+        Item::Glyphs(g) => Some(g.color),
+        _ => None,
+    };
+    let start = match &items[3] {
+        Item::Gradient(g) => Some(g.stops[0].color),
+        _ => None,
+    };
+    assert_eq!(
+        (fill, start),
+        (
+            Some(Rgb {
+                r: 229,
+                g: 25,
+                b: 25
+            }),
+            Some(Rgb {
+                r: 229,
+                g: 229,
+                b: 229
+            }),
+        )
+    );
+}
+
+#[test]
+fn applies_vml_fused_grayscale_luminance_to_metafile_items() {
+    use f_office_paint::{ColorEffect, ImageColor, Item, Rect, Rgb};
+    use f_office_units::Length;
+
+    let color = ImageColor::from_vml_effects(vec![
+        ColorEffect::Gray709,
+        ColorEffect::Luminance {
+            bright: 20_000,
+            contrast: -40_000,
+        },
+    ]);
+    let mut item = Item::Rect(Rect {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_units(10),
+        height: Length::from_units(10),
+        color: Rgb {
+            r: 37,
+            g: 113,
+            b: 211,
+        },
+    });
+    super::apply_image_color(&mut item, &color);
+    assert!(matches!(
+        item,
+        Item::Rect(r) if r.color == Rgb { r: 154, g: 154, b: 154 }
+    ));
+}

@@ -17,8 +17,8 @@ use f_office_drawingml::{Feature as DrawingMlFeature, Warning as DrawingMlWarnin
 use f_office_effects::{MaskFormat, MaskSource};
 use f_office_emf::{Drawing, FontHeight, Frame, Horizontal, Spacing, Text, Vertical};
 use f_office_paint::{
-    Clip, FillRule, Glyph as PaintGlyph, GlyphRun, Group, GroupClip, GroupPlaces, ImageFormat,
-    Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb, Turn,
+    Clip, FillRule, Glyph as PaintGlyph, GlyphRun, Group, GroupClip, GroupPlaces, ImageColor,
+    ImageFormat, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb, Turn,
 };
 use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
@@ -448,8 +448,14 @@ impl Layout<'_> {
         let clip = picture
             .shown(x, top)
             .map(|shown| GroupClip::rect(shown.left, shown.top, shown.width(), shown.height()));
+        let mut items = self.metafile_items(drawings);
+        if picture.color != ImageColor::Original {
+            for item in &mut items {
+                apply_image_color(item, &picture.color);
+            }
+        }
         vec![Item::Group(Group {
-            items: self.metafile_items(drawings),
+            items,
             clip,
             places: GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
@@ -1160,4 +1166,43 @@ fn picture_mask_placement(
         crop: picture.crop,
     };
     Some((covered, placement))
+}
+
+/// Applies `color` to one RGB triple using the same arithmetic as raster image pixels.
+fn apply_color_to_rgb(color: &ImageColor, rgb: Rgb) -> Rgb {
+    let mut pixel = [rgb.r, rgb.g, rgb.b, u8::MAX];
+    color.apply(&mut pixel);
+    Rgb {
+        r: pixel[0],
+        g: pixel[1],
+        b: pixel[2],
+    }
+}
+
+/// Applies a picture's color effect recursively to every painted item emitted by a metafile:
+/// embedded images and tilings carry `color` through both output backends, while solid fills,
+/// strokes, gradient stops, and glyph runs convert their RGB colors directly.
+fn apply_image_color(item: &mut Item, color: &ImageColor) {
+    match item {
+        Item::Image(image_item) => image_item.image.color = color.clone(),
+        Item::Tiling(tiling) => tiling.image.color = color.clone(),
+        Item::Rect(rect) => rect.color = apply_color_to_rgb(color, rect.color),
+        Item::Path(path) => path.color = apply_color_to_rgb(color, path.color),
+        Item::Glyphs(glyphs) => {
+            glyphs.color = apply_color_to_rgb(color, glyphs.color);
+            if let Some(outline) = &mut glyphs.outline {
+                outline.color = apply_color_to_rgb(color, outline.color);
+            }
+        }
+        Item::Gradient(gradient) => {
+            for stop in &mut gradient.stops {
+                stop.color = apply_color_to_rgb(color, stop.color);
+            }
+        }
+        Item::Group(group) => {
+            for child in &mut group.items {
+                apply_image_color(child, color);
+            }
+        }
+    }
 }
