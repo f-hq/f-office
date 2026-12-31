@@ -871,18 +871,17 @@ impl Numbering {
         self.own_level(num_id, self.used_level(num_id, ilvl)?)
     }
 
-    /// The level that a paragraph at `ilvl` counts at: its own, or else in a list of one level the
-    /// nearest shallower one that the list defines. In another list, a paragraph at a level that the
-    /// list does not define has no number and counts nowhere.
+    /// The level that a paragraph at `ilvl` counts at: its own, or in a list of one level the nearest
+    /// shallower one that the list defines. In another list, a paragraph at a level that the list
+    /// does not define counts at that level and shows no number.
     fn used_level(&self, num_id: NonZeroU32, ilvl: usize) -> Option<usize> {
-        let defined = |index: &usize| self.own_level(num_id, *index).is_some();
         let (abstract_id, _) = self.list(num_id)?;
-        let shallowest = if self.definitions.single_level.contains(abstract_id) {
-            0
-        } else {
-            ilvl
-        };
-        (shallowest..=ilvl).rev().find(defined)
+        if !self.definitions.single_level.contains(abstract_id) {
+            return Some(ilvl);
+        }
+        (0..=ilvl)
+            .rev()
+            .find(|index| self.own_level(num_id, *index).is_some())
     }
 
     fn own_level(&self, num_id: NonZeroU32, ilvl: usize) -> Option<&Level> {
@@ -1032,7 +1031,7 @@ impl Numbering {
     /// Counts one more paragraph of this list and level in one text, and returns its label.
     fn count(&mut self, text: Text, num_id: NonZeroU32, ilvl: usize) -> Option<Label> {
         let ilvl = self.used_level(num_id, ilvl)?;
-        let level = self.level(num_id, ilvl)?.clone();
+        let level = self.level(num_id, ilvl).cloned();
         // The first number that this list gives each level, and each level's own.
         let starts: [Option<i64>; LEVELS] = std::array::from_fn(|index| self.start(num_id, index));
         let own: [Option<i64>; LEVELS] = std::array::from_fn(|index| self.own_start(num_id, index));
@@ -1047,7 +1046,7 @@ impl Numbering {
         // The level counts on from its count, or else starts at the start of its last reset
         // or the one that this list gives it.
         let value = slot.count.map_or_else(
-            || slot.reset.or(start).unwrap_or(level.start),
+            || slot.reset.or(start).unwrap_or(0),
             |count| count.saturating_add(1),
         );
         slot.count = Some(value);
@@ -1056,6 +1055,7 @@ impl Numbering {
         for (slot, start) in counters.iter_mut().zip(starts).skip(ilvl + 1) {
             *slot = LevelCount::reset_to(start);
         }
+        let level = level?;
         // The labels show a level's count once a paragraph at it has numbered it, and before
         // that the start of its last reset, or its own start where no paragraph reset it.
         let mut snapshot = [None; LEVELS];
@@ -1796,8 +1796,8 @@ mod tests {
         assert_eq!(label(&mut n, 2, 0).unwrap().text, "5.");
         assert!(label(&mut n, 3, 0).is_none());
         assert!(label(&mut n, 7, 0).is_none());
-        // List 1 defines no level 5, so a paragraph there takes level 2.
-        assert_eq!(n.level(id(1), 5).unwrap().format, Format::Bullet);
+        // List 1 defines no level 5, and it is no list of one level.
+        assert!(n.level(id(1), 5).is_none());
     }
 
     #[test]
@@ -1860,6 +1860,23 @@ mod tests {
         for kind in ["", r#"<w:multiLevelType w:val="hybridMultilevel"/>"#] {
             assert_eq!(labels(kind), some(["1.", "2.", "", "", "3."]));
         }
+    }
+
+    #[test]
+    fn a_paragraph_at_an_undefined_level_counts_there_without_a_number() {
+        let part = r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2.%3)"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#;
+        let doc = Document::parse(part.as_bytes(), &Limits::default()).unwrap();
+        let labels = |levels: &[usize]| -> Vec<String> {
+            let mut n = read_part(&doc);
+            let text = |&ilvl: &usize| label(&mut n, 1, ilvl).map_or_else(String::new, |l| l.text);
+            levels.iter().map(text).collect()
+        };
+        assert_eq!(
+            labels(&[0, 2, 1, 2, 3, 2, 0]),
+            ["1.", "1.0.a)", "", "1.1.a)", "", "1.1.b)", "2."]
+        );
+        // The first paragraph of the list at such a level takes its first number.
+        assert_eq!(labels(&[1, 0, 1, 2]), ["", "2.", "", "2.0.a)"]);
     }
 
     #[test]
