@@ -508,8 +508,8 @@ impl Layout<'_> {
             Vertical::Bottom => text.y - scaled(descent),
             Vertical::WinTop => text.y + scaled(i64::from(metrics.script_top)),
         };
-        let (start, total, placed) =
-            self.place_metafile_glyphs(text, (face, found.font), baseline, (em, per_em));
+        let (start, total, run_text, placed) =
+            self.place_metafile_glyphs(text, &props, (face, found.font), baseline, (em, per_em));
         let Some(placed) = placed else {
             return Vec::new();
         };
@@ -530,7 +530,7 @@ impl Layout<'_> {
             font: found.font,
             size: Length::from_units(em),
             color: text.color,
-            text: text.text.clone(),
+            text: run_text,
             glyphs: placed,
             outline: None,
             filled: true,
@@ -552,19 +552,20 @@ impl Layout<'_> {
     }
 
     /// Places the glyphs of a metafile text line of the em `em` in display list units, in a
-    /// font of `per_em` units to the em, returning `(start_x, total_width, glyphs)`. The glyph
-    /// of each character steps by its own advance at the line's em or by the advance that the
-    /// record gives; a shaped line's glyphs take the face's standard ligatures and step by their
-    /// advances and kerning pairs at the line's step em, the pairs coming from the `kern`
-    /// feature of the face's `GPOS` table alone; and a line in thousandths of the em steps as
-    /// [`thousandths_offsets`] says.
+    /// font of `per_em` units to the em, returning `(start_x, total_width, run_text, glyphs)`.
+    /// The glyph of each character steps by its own advance at the line's em or by the advance
+    /// that the record gives; a shaped line's glyphs take the face's standard ligatures and step
+    /// by their advances and kerning pairs at the line's step em, the pairs coming from the
+    /// `kern` feature of the face's `GPOS` table alone; and a line in thousandths of the em steps
+    /// as [`thousandths_offsets`] says.
     fn place_metafile_glyphs(
         &mut self,
         text: &Text,
+        props: &RunProps,
         (face, font): (FaceIndex, f_office_fonts::FontId),
         baseline: i64,
         (em, per_em): (i64, i64),
-    ) -> (i64, i64, Option<Vec<PaintGlyph>>) {
+    ) -> (i64, i64, String, Option<Vec<PaintGlyph>>) {
         let chars: Vec<(usize, char)> = text.text.char_indices().collect();
         let ids: Vec<u32> = match &text.glyph_indices {
             Some(gids) => gids.iter().map(|&id| u32::from(id)).collect(),
@@ -572,6 +573,21 @@ impl Layout<'_> {
                 .iter()
                 .map(|(_, ch)| self.shaper.glyph(face, *ch).map_or(0, |g| g.id))
                 .collect(),
+        };
+        let (run_text, text_chars) = if text.glyph_indices.is_none()
+            && chars
+                .iter()
+                .any(|(_, ch)| ('\u{F020}'..='\u{F0FF}').contains(ch))
+        {
+            let mapped: String = chars
+                .iter()
+                .zip(&ids)
+                .map(|((_, ch), &id)| self.shaper.metafile_symbol_text(props, *ch, id))
+                .collect();
+            let mapped_chars: Vec<(usize, char)> = mapped.char_indices().collect();
+            (mapped, mapped_chars)
+        } else {
+            (text.text.clone(), chars)
         };
         let clusters = self.metafile_clusters(&text.spacing, font, &ids, (em, per_em));
         let total: i64 = clusters.iter().map(|(_, _, advance)| advance).sum();
@@ -586,8 +602,8 @@ impl Layout<'_> {
             let (text_start, text_end) = if text.glyph_indices.is_some() {
                 (0, 0)
             } else {
-                let Some(span) = char_byte_span(&chars, range) else {
-                    return (start, total, None);
+                let Some(span) = char_byte_span(&text_chars, range) else {
+                    return (start, total, run_text, None);
                 };
                 span
             };
@@ -601,7 +617,7 @@ impl Layout<'_> {
             });
             x += advance;
         }
-        (start, total, Some(placed))
+        (start, total, run_text, Some(placed))
     }
 
     /// Computes glyph `(id, range, advance)` clusters for a metafile text run.

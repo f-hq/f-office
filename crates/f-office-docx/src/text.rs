@@ -5788,6 +5788,18 @@ impl<'a> Shaper<'a> {
             .and_then(SymbolFont::of)
     }
 
+    /// The PDF text character that the target writes for `ch` (with glyph `id`) in metafile text
+    /// drawn with `props`: maps symbol private-use characters (`U+F020..=U+F0FF`) through
+    /// [`ShaperSettings::symbol_text`] using the metafile face's symbol font, leaving characters
+    /// outside that range (such as 1-byte UTF-16 codes in `EMR_EXTTEXTOUTW`) unchanged.
+    pub(crate) fn metafile_symbol_text(&self, props: &RunProps, ch: char, id: u32) -> char {
+        if !('\u{F020}'..='\u{F0FF}').contains(&ch) {
+            return ch;
+        }
+        self.settings
+            .symbol_text(ch, self.any_symbol_font(props), id)
+    }
+
     /// Adds the pair kerning and East Asian punctuation kerning of each glyph and the next one
     /// to the first glyph's advance. The parts of a ligature are skipped, so the ligature kerns
     /// with the glyph after it.

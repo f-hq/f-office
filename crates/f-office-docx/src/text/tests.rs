@@ -5652,6 +5652,47 @@ fn symbol_characters_read_as_the_table_gives_them_where_the_target_says_so() {
 }
 
 #[test]
+fn metafile_symbol_text_maps_pua_codes_without_shifting_one_byte_text() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| p.with_variant(SymbolText::TableOrSymbol));
+    let shaper = super::Shaper::new(&Joining, &theme, &table, &settings);
+    let props_for = |family: &str| RunProps {
+        font_ascii: Some(crate::props::FontRef::Name(family.into())),
+        font_hansi: Some(crate::props::FontRef::Name(family.into())),
+        ..RunProps::default()
+    };
+    let cases = [
+        ("Symbol", '\u{F03D}', '='),
+        ("Symbol", '\u{F02B}', '+'),
+        ("Symbol", '\u{F02D}', '\u{2212}'),
+        ("Symbol", '\u{F028}', '('),
+        ("Symbol", '\u{F029}', ')'),
+        ("Symbol", '\u{F020}', ' '),
+        ("Symbol", '\u{F070}', '\u{F070}'),
+        ("Symbol", 'p', 'p'),
+        ("Symbol", '-', '-'),
+        ("Wingdings", '\u{F0FC}', '\u{2713}'),
+        ("Wingdings", '\u{F0A7}', '\u{25AA}'),
+        ("Wingdings", '\u{F0A8}', '\u{F0A8}'),
+        ("Wingdings", 'J', 'J'),
+        ("Wingdings 2", '\u{F03D}', '\u{F03D}'),
+        ("Webdings", '\u{F02B}', '\u{F02B}'),
+        ("Times New Roman", '\u{F03D}', '\u{F03D}'),
+    ];
+    for (family, ch, expected) in cases {
+        let props = props_for(family);
+        assert_eq!(
+            shaper.metafile_symbol_text(&props, ch, 1),
+            expected,
+            "{family} {ch:?}"
+        );
+    }
+}
+
+#[test]
 fn symbol_font_space_codes_are_non_breaking_symbol_glyphs() {
     let (theme, table) = (
         crate::styles::Theme::default(),
