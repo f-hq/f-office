@@ -3029,6 +3029,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<(Vec<Item>, DrawnParts)> {
         let rule = decisions::chart_plot_rule(&self.context.quirks, chart)?;
+        let chart = &*self.with_date_step(chart, rule, frame);
         if let SpecialLayout::Handled(result) = self.special_chart_group(chart, rule, frame) {
             return result;
         }
@@ -3774,6 +3775,7 @@ impl Layout<'_> {
             let lines = self.label_lines(chart)?;
             let edge = self.plot_side_lines(chart, lines)?.untitled_edge();
             plot.bottom = bottom_for_inner_labels(axis, plot, (full.bottom, edge), frame)?;
+            (plot.left, plot.right) = (full.left, full.right);
         } else if below == BelowLines::Drawn && !labels_below {
             return self.moved_manual_plot(chart, axis, plot, frame);
         }
@@ -5434,7 +5436,13 @@ impl Layout<'_> {
         let axis_drawn = chart.value_axis.line(&self.shaper.theme().shapes).is_some();
         let run = direction.run(plot);
         let span = direction.value_ends(plot);
-        let positions: Vec<Length> = if cross.start_mid == cross.end_mid {
+        let positions: Vec<Length> = if !chart.date_major_ticks.is_empty() {
+            category_tick_offsets(chart, run, count, cross)
+                .into_iter()
+                .filter(|offset| !axis_drawn || *offset > Length::ZERO)
+                .map(|offset| direction.at_in(plot, offset, reversed))
+                .collect()
+        } else if cross.start_mid == cross.end_mid {
             let steps = if cross.both_mid() { count - 1 } else { count };
             if steps <= 0 {
                 return Vec::new();
@@ -5761,15 +5769,7 @@ impl Layout<'_> {
             lines.minor_tick(),
             outward_positive,
         ) {
-            let mut minor_offsets: Vec<Length> = offsets
-                .iter()
-                .zip(offsets.iter().skip(1))
-                .map(|(&a, &b)| a + (b - a).div_toward_zero(2))
-                .collect();
-            if let Some(&last) = offsets.last() {
-                minor_offsets.push(last);
-            }
-            for offset in minor_offsets {
+            for offset in minor_tick_offsets(chart, run, count, &offsets) {
                 let at = direction.at_in(plot, offset, reversed);
                 items.extend(self.run_line(&chart.axis, direction, span, at));
             }
@@ -6532,6 +6532,21 @@ fn styled_props(
     }
 }
 
+/// Boundary offsets along `run` where category minor ticks stand between the major ones at
+/// `major`: on a date axis at [`Columns::date_minor_ticks`], and else in the middle between two
+/// major ones and at the last one.
+fn minor_tick_offsets(chart: &Columns, run: Length, count: i64, major: &[Length]) -> Vec<Length> {
+    if let Some(edges) = &chart.date_minor_ticks {
+        return tick_offsets_of(chart, edges, (run, count, chart.category_cross()));
+    }
+    let between = major.iter().zip(major.iter().skip(1));
+    let mut offsets: Vec<Length> = between
+        .map(|(&a, &b)| a + (b - a).div_toward_zero(2))
+        .collect();
+    offsets.extend(major.last());
+    offsets
+}
+
 /// Endpoints `(start, end)` of an axis tick mark of `form` and one-sided length `length` on an
 /// axis line at `axis`, where `outward_positive` is `true` when the outside of the plot area lies
 /// in the `+` coordinate direction (right or down) and `false` when it lies in the `-` direction
@@ -6544,6 +6559,15 @@ pub(super) fn category_tick_offsets(
     count: i64,
     cross: crate::chart::CategoryCross,
 ) -> Vec<Length> {
+    tick_offsets_of(chart, &chart.date_major_ticks, (run, count, cross))
+}
+
+/// [`category_tick_offsets`] at the boundary indices `edges`, or at every band edge without them.
+fn tick_offsets_of(
+    chart: &Columns,
+    edges: &[usize],
+    (run, count, cross): (Length, i64, crate::chart::CategoryCross),
+) -> Vec<Length> {
     if cross.start_mid != cross.end_mid {
         return (0..count)
             .filter_map(|edge| areas::category_offset(run, count, edge, cross))
@@ -6554,7 +6578,7 @@ pub(super) fn category_tick_offsets(
     } else {
         count
     };
-    if chart.date_major_ticks.is_empty() {
+    if edges.is_empty() {
         let start = i64::try_from(chart.backward_categories)
             .unwrap_or(0)
             .min(steps);
@@ -6562,8 +6586,7 @@ pub(super) fn category_tick_offsets(
             .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
             .collect();
     }
-    chart
-        .date_major_ticks
+    edges
         .iter()
         .filter_map(|&edge| {
             let edge = i64::try_from(edge).ok()?;
@@ -6606,6 +6629,7 @@ mod bubble;
 mod categories;
 mod columns_3d;
 mod data_table;
+mod date_steps;
 mod downward;
 mod error_bars;
 mod inverted;

@@ -258,6 +258,22 @@ fn auto_skip(width: Length, room: Length, count: usize) -> Option<usize> {
     Some(count.div_ceil(most.max(1)).max(1))
 }
 
+/// The interval of labels that the file turns, without one in the file, in a category `width` with
+/// the label win line `line`: 1 where the tick marks of dates already leave labels out.
+fn forced_turned_skip(
+    chart: &Columns,
+    width: Length,
+    line: Length,
+    vertical: bool,
+) -> Option<usize> {
+    if date_tick_stride(chart).is_some() {
+        return Some(1);
+    }
+    // A line turned by 45 degrees takes the square root of two of its height.
+    let room = if vertical { line } else { diagonal(line)? * 2 };
+    auto_skip(width, room, chart.category_names.as_ref()?.len())
+}
+
 /// Whether multi-line upright or turned (45° or 90°) category labels are allowed for `chart`.
 const fn allows_multiline_or_turned(chart: &Columns) -> bool {
     match chart.plot_place {
@@ -268,9 +284,9 @@ const fn allows_multiline_or_turned(chart: &Columns) -> bool {
 }
 
 /// The room that a turned label of `chart` takes beside the next one: its win line `line`, and
-/// for dates in a format without a space [`CHART_FIRST_LABEL_SHARE`] of it.
-fn turned_line(chart: &Columns, line: Length) -> Option<Length> {
-    if chart.axis_forms.category_kind != CategoryKind::UnspacedDates {
+/// for dates [`CHART_FIRST_LABEL_SHARE`] of it.
+pub(super) fn turned_line(chart: &Columns, line: Length) -> Option<Length> {
+    if chart.axis_forms.category_kind == CategoryKind::Other {
         return Some(line);
     }
     let (part, whole) = CHART_FIRST_LABEL_SHARE;
@@ -302,11 +318,19 @@ fn date_tick_stride(chart: &Columns) -> Option<usize> {
         .min()
 }
 
+/// Whether the labels of `chart` are dates of which an interval, that of `skip` labels or of the
+/// tick marks, leaves some out.
+fn leaves_out_dates(chart: &Columns, skip: usize) -> bool {
+    date_tick_stride(chart).is_some()
+        || (skip > 1 && chart.axis_forms.category_kind != CategoryKind::Other)
+}
+
 impl Layout<'_> {
     /// Overhang past `plot.left` or `plot.right` for a `midCat` axis edge where category
     /// `edge_idx` is centered directly on that plot edge: half of its widest wrapped upright
     /// line, half of `lines.line` for vertical labels, or `diagonal(lines.line)` on the right
     /// edge for diagonal labels (diagonal left reach is handled by `CategoryLayout::left_reach`).
+    /// Zero for vertical dates.
     pub(super) fn mid_cat_edge_overhang(
         &mut self,
         chart: &Columns,
@@ -335,6 +359,11 @@ impl Layout<'_> {
             }
             CategoryForm::Diagonal(_) if is_right => diagonal(lines.line),
             CategoryForm::Diagonal(_) => Some(Length::ZERO),
+            CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..)
+                if chart.axis_forms.category_kind != CategoryKind::Other =>
+            {
+                Some(Length::ZERO)
+            }
             CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => {
                 Some(lines.line.div_toward_zero(2))
             }
@@ -384,9 +413,21 @@ impl Layout<'_> {
         self.fit_diagonal_layout(chart, layout, lines, (frame, anchor))
     }
 
+    /// The width of each of the `count` categories of `chart` along a plot area `span` wide.
+    pub(super) fn category_width(chart: &Columns, count: i64, span: Length) -> Option<Length> {
+        let cross = chart.category_cross();
+        if !cross.any_mid() || count <= 1 {
+            return Some(span.div_toward_zero(count.max(1)));
+        }
+        let halves = (count - 1)
+            .checked_mul(2)?
+            .checked_add(i64::from(!cross.start_mid) + i64::from(!cross.end_mid))?;
+        Some(span.checked_mul(2)?.div_toward_zero(halves))
+    }
+
     /// The form of the category labels of `chart` below a plot area `span` wide before turned
     /// labels are cut or wrapped, with the category width and the labels' lines.
-    fn unfitted_form(
+    pub(super) fn unfitted_form(
         &mut self,
         chart: &Columns,
         span: Length,
@@ -404,16 +445,8 @@ impl Layout<'_> {
             return None;
         };
         let lines = self.label_lines(chart)?;
-        let cross = chart.category_cross();
         let count = i64::try_from(names.len()).ok()?.max(1);
-        let width = if cross.any_mid() && count > 1 {
-            let halves = (count - 1)
-                .checked_mul(2)?
-                .checked_add(i64::from(!cross.start_mid) + i64::from(!cross.end_mid))?;
-            span.checked_mul(2)?.div_toward_zero(halves)
-        } else {
-            span.div_toward_zero(count)
-        };
+        let width = Self::category_width(chart, count, span)?;
         let layout = self.category_form(chart, width, lines.line)?;
         Some((layout, width, lines))
     }
@@ -689,27 +722,39 @@ impl Layout<'_> {
             return self.auto_turned_layout(chart, width, line, explicit_skip);
         }
         match self.wrap_upright_rows(chart, slot, base_skip, Overwide::Fail)? {
-            UprightWrap::Fit(mut layout) => {
-                layout.stepped_date = date_stride.is_some();
-                Some(layout)
-            }
+            UprightWrap::Fit(layout) => Some(layout),
             UprightWrap::Wider => self.auto_turned_layout(chart, width, line, explicit_skip),
         }
     }
 
-    /// Whether `slot` is at least [`CHART_FIRST_LABEL_SHARE`] of the width of the first label of
-    /// `chart`'s dates in a format without a space. True for a chart with other categories.
+    /// Whether `slot` gives the dates of `chart` the room in which they stand level
+    /// ([`Self::level_date_room`]). True for a chart with other categories.
     fn first_date_fits(&mut self, chart: &Columns, slot: Length) -> Option<bool> {
-        let first = (chart.category_names.iter().flatten()).find(|name| !name.is_empty());
-        let Some(first) =
-            first.filter(|_| chart.axis_forms.category_kind == CategoryKind::UnspacedDates)
-        else {
-            return Some(true);
+        let names = chart.category_names.as_deref().unwrap_or_default();
+        let room = self.level_date_room(chart, names)?;
+        Some(room.is_none_or(|room| room <= slot))
+    }
+
+    /// The room in which the dates `names` of `chart`, in a format without a space, stand level:
+    /// [`CHART_FIRST_LABEL_SHARE`] of the width of the first of them. `Some(None)` for a chart
+    /// with other categories, and `None` when the text has no width.
+    #[expect(
+        clippy::option_option,
+        reason = "a text without a width is no answer, and other categories are one"
+    )]
+    pub(super) fn level_date_room(
+        &mut self,
+        chart: &Columns,
+        names: &[String],
+    ) -> Option<Option<Length>> {
+        let dates = chart.axis_forms.category_kind == CategoryKind::UnspacedDates;
+        let Some(first) = names.iter().find(|name| dates && !name.is_empty()) else {
+            return Some(None);
         };
         let props = category_props(chart, chart.label_size);
         let width = self.chart_text(&props, first)?.width();
         let (part, whole) = CHART_FIRST_LABEL_SHARE;
-        Some(width.checked_mul(part)? <= slot.checked_mul(whole)?)
+        Some(Some(width.checked_mul(part)?.div_toward_zero(whole)))
     }
 
     /// Turned fallback for automatic category labels when a word overflows its upright slot. A
@@ -742,7 +787,7 @@ impl Layout<'_> {
             upright_widths: Vec::new(),
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
-            stepped_date: date_stride.is_some(),
+            stepped_date: leaves_out_dates(chart, skip),
         })
     }
 
@@ -756,12 +801,18 @@ impl Layout<'_> {
         if date_tick_stride(chart).is_some() {
             return Some(1);
         }
+        let widest = self.widest_word(chart, names)?;
+        auto_skip(width, widest, names.len())
+    }
+
+    /// The width of the widest word of the category labels `names` of `chart`.
+    pub(super) fn widest_word(&mut self, chart: &Columns, names: &[String]) -> Option<Length> {
         let props = category_props(chart, chart.label_size);
         let mut widest = Length::ZERO;
         for word in names.iter().flat_map(|name| name.split_ascii_whitespace()) {
             widest = widest.max(self.chart_text(&props, word)?.width());
         }
-        auto_skip(width, widest, names.len())
+        Some(widest)
     }
 
     /// Explicit horizontal (`rot="0"`) category layout: keeps every drawn label upright (wrapping
@@ -823,7 +874,7 @@ impl Layout<'_> {
             upright_widths: widths,
             upright_shifts: shifts,
             turned_cuts: Vec::new(),
-            stepped_date: false,
+            stepped_date: leaves_out_dates(chart, skip),
         }))
     }
 
@@ -836,12 +887,9 @@ impl Layout<'_> {
         explicit_skip: Option<usize>,
         vertical: bool,
     ) -> Option<CategoryLayout> {
-        let skip = if let Some(skip) = explicit_skip {
-            skip
-        } else {
-            // A line turned by 45 degrees takes the square root of two of its height.
-            let room = if vertical { line } else { diagonal(line)? * 2 };
-            auto_skip(width, room, chart.category_names.as_ref()?.len())?
+        let skip = match explicit_skip {
+            Some(skip) => skip,
+            None => forced_turned_skip(chart, width, line, vertical)?,
         };
         if !allows_multiline_or_turned(chart) {
             return None;
@@ -861,7 +909,7 @@ impl Layout<'_> {
             upright_widths,
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
-            stepped_date: date_tick_stride(chart).is_some(),
+            stepped_date: leaves_out_dates(chart, skip),
         })
     }
 
@@ -883,7 +931,8 @@ impl Layout<'_> {
 
     /// The turned form of the category labels of `chart` in an effective slot `width` wide, for
     /// labels of a win `line` that take `beside` side by side ([`turned_line`]): by 45 degrees, or
-    /// by 90 where the slot width over the square root of two is less than `beside`. `None` when the effective slot is still less than `line`.
+    /// by 90 where the slot width over the square root of two is less than `beside`. `None` when the effective slot is still less than `line`,
+    /// but dates of a given interval are drawn over each other.
     fn turned_form(
         &mut self,
         chart: &Columns,
@@ -892,7 +941,7 @@ impl Layout<'_> {
         skip: usize,
     ) -> Option<CategoryForm> {
         let widths = self.measured_category_widths(chart, skip)?;
-        if width < line {
+        if width < line && chart.axis_forms.category_kind == CategoryKind::Other {
             None
         } else if diagonal(width)? < beside {
             let widest = widths.iter().copied().max().unwrap_or(Length::ZERO);

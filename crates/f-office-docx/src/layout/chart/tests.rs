@@ -7148,6 +7148,9 @@ fn spaces_turned_dates_by_six_fifths_of_their_line() {
             // The square root of two of a line turns names by 45 degrees, and 1.70 lines dates.
             assert_eq!((turned(&names, 15).1, turned(&dates, 15).1), (true, false));
             assert!(turned(&dates, 18).1);
+            // Dates with a space take as much as those without one.
+            let spaced = chart(CategoryKind::SpacedDates, None);
+            assert_eq!((turned(&spaced, 11).0, turned(&spaced, 15).1), (2, false));
         },
     );
 }
@@ -16661,4 +16664,272 @@ fn moves_a_placed_scatter_plot_area_left_until_its_last_x_label_fits() {
     assert!(right < points(426));
     assert_eq!(right - left, points(332));
     assert_eq!((roomy, without), ((points(100), points(300)), ends));
+}
+
+/// A line chart of `dates` in slots of an axis with `steps`, in the format of the first one, over
+/// the plot area that the layout places.
+fn free_dates(dates: Vec<String>, steps: crate::chart::date_axis::FreeSteps) -> Columns {
+    let mut chart = long_last_columns(20, 'm', false);
+    for series in &mut chart.series {
+        series.values = vec![series.values[0]; dates.len()];
+    }
+    chart.categories = dates.len();
+    chart.axis_forms.category_kind = crate::chart::CategoryKind::UnspacedDates;
+    chart.category_names = Some(dates.clone());
+    chart.date_minor_ticks = Some(Vec::new());
+    chart.free_dates = Some(crate::chart::date_axis::FreeDates {
+        names: dates,
+        first: 0,
+        steps,
+    });
+    chart
+}
+
+/// Runs `check` with `chart` after its dates took their interval in the test frame, and with the
+/// number of turned labels that find room there.
+fn with_stepped(chart: &Columns, check: impl Fn(&mut crate::layout::Layout<'_>, &Columns, usize)) {
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let (_, _, plot) = layout.font_line_axes_and_plot(chart, test_frame()).unwrap();
+            let line = layout.label_lines(chart).unwrap().line;
+            let room = line.checked_mul(6).unwrap().div_toward_zero(5);
+            let most = (plot.right - plot.left).units() / room.units();
+            let stepped = layout
+                .with_date_step(chart, super::PlotRule::FontLines, test_frame())
+                .into_owned();
+            check(layout, &stepped, usize::try_from(most).unwrap());
+        },
+    );
+}
+
+#[test]
+fn writes_free_months_at_the_finest_interval_that_finds_room() {
+    use crate::chart::date_axis::FreeSteps;
+
+    let count = 100_usize;
+    let names: Vec<String> = (0..count).map(|at| format!("Jan-{at:04}")).collect();
+    let mut chart = free_dates(names.clone(), FreeSteps::Units);
+    with_stepped(&chart, |_, stepped, most| {
+        let step = count.div_ceil(most);
+        assert!(step > 1, "{most} labels find room");
+        let ticks: Vec<usize> = (0..=count).step_by(step).collect();
+        assert_eq!(stepped.date_major_ticks, ticks);
+        let shown = stepped.category_names.as_ref().unwrap();
+        for (at, name) in shown.iter().enumerate() {
+            let expected = if at % step == 0 { &names[at] } else { "" };
+            assert_eq!(name, expected);
+        }
+        // The major marks stand at the labels, and a minor one at every month.
+        let run = points(1_000);
+        let months = i64::try_from(count).unwrap();
+        let major = super::category_tick_offsets(stepped, run, months, stepped.category_cross());
+        assert_eq!(major.len(), ticks.len());
+        let minor = super::minor_tick_offsets(stepped, run, months, &major);
+        assert_eq!(minor.len(), count + 1);
+    });
+    // Without labels every month finds room.
+    chart.free_dates.as_mut().unwrap().names = vec![String::new(); count];
+    with_stepped(&chart, |_, stepped, _| {
+        assert_eq!(stepped.date_major_ticks, Vec::<usize>::new());
+        assert_eq!(stepped.axis_forms.category_label_skip, Some(1));
+    });
+    // Texts keep their own rule.
+    chart.free_dates = None;
+    chart.axis_forms.category_kind = crate::chart::CategoryKind::Other;
+    with_stepped(&chart, |_, stepped, _| {
+        assert_eq!(stepped.axis_forms.category_label_skip, None);
+        assert_eq!(stepped.date_major_ticks, Vec::<usize>::new());
+    });
+}
+
+#[test]
+fn takes_the_next_calendar_interval_when_one_label_more_finds_no_room() {
+    use crate::chart::date_axis::FreeSteps;
+
+    let chart = |count: usize| {
+        let every = |step: usize| (0..=count).step_by(step).collect::<Vec<_>>();
+        let names = (0..count).map(|at| format!("Jan-{at:04}")).collect();
+        let groups = vec![
+            vec![every(1), every(2), every(7)],
+            vec![every(30), every(60)],
+        ];
+        free_dates(names, FreeSteps::Calendar(groups))
+    };
+    let most = std::cell::Cell::new(0);
+    with_stepped(&chart(100), |_, _, room| most.set(room));
+    let most = most.get();
+    for (count, step, minor) in [
+        (most, 1, 1),
+        (most + 1, 2, 1),
+        (most * 2, 2, 1),
+        (most * 2 + 1, 7, 1),
+        (most * 7, 7, 1),
+        (most * 7 + 1, 30, 30),
+    ] {
+        with_stepped(&chart(count), |_, stepped, _| {
+            let ticks = &stepped.date_major_ticks;
+            assert_eq!(ticks.get(1).copied().unwrap_or(1), step, "{count} days");
+            let marks = stepped.date_minor_ticks.as_ref().unwrap();
+            assert_eq!(marks[1], minor, "{count} days");
+        });
+    }
+}
+
+#[test]
+fn turns_months_by_the_room_of_equal_months() {
+    use super::date_steps::Marks;
+
+    // Three months of 31, 28 and 31 days that the axis touches: each label at every second one
+    // takes two thirds of the width, however many days they have.
+    let marks = Marks {
+        major: vec![0, 59],
+        minor: vec![0, 31, 59],
+    };
+    assert_eq!(marks.label_room(points(90), 80), Some(points(60)));
+    assert_eq!(marks.label_room(points(90), 90), Some(points(60)));
+    // Marks at every slot count no months.
+    let every = Marks {
+        major: vec![0, 2],
+        minor: Vec::new(),
+    };
+    assert_eq!(every.label_room(points(90), 80), None);
+}
+
+#[test]
+fn moves_the_right_edge_for_turned_labels_that_hang_inside() {
+    let mut below = long_last_columns(20, 'm', false);
+    let count = 60;
+    for series in &mut below.series {
+        series.values = vec![series.values[0]; count];
+    }
+    below.categories = count;
+    below.category_names = Some(vec!["Name-1000".to_owned(); count]);
+    below.axis_forms.category_rotation = crate::chart::CategoryRotation::Diagonal;
+    let mut inside = below.clone();
+    for series in &mut inside.series {
+        series.values[0] = series.values[1].map(|value| crate::chart::Decimal {
+            digits: -value.digits,
+            ..value
+        });
+    }
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let mut right = |chart: &Columns| {
+                let axes = layout.font_line_axes_and_plot(chart, test_frame()).unwrap();
+                (axes.0.crossing_at_start(), axes.2.right)
+            };
+            let (at_start, below_right) = right(&below);
+            let (inside_at_start, inside_right) = right(&inside);
+            assert!(at_start && !inside_at_start);
+            assert!(below_right < test_frame().right - crate::params::CHART_PLOT_RIGHT);
+            assert_eq!(inside_right, below_right);
+        },
+    );
+}
+
+#[test]
+fn keeps_the_edges_for_vertical_dates_and_draws_given_ones_over_each_other() {
+    use crate::chart::{CategoryKind, CategoryRotation};
+
+    let mut chart = long_last_columns(20, 'm', false);
+    chart.category_names = Some(vec!["Jan-2020".to_owned(); 60]);
+    chart.categories = 60;
+    chart.axis_forms.category_label_skip = Some(1);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&chart).unwrap();
+            // Half a line for each label.
+            let span = lines.line * 30;
+            assert!(layout.below_form(&chart, span, test_frame()).is_none());
+            chart.axis_forms.category_kind = CategoryKind::UnspacedDates;
+            let dates = layout.below_form(&chart, span, test_frame()).unwrap();
+            assert_eq!(dates.skip, 1);
+            let mut edge = |kind| {
+                chart.axis_forms.category_kind = kind;
+                chart.axis_forms.category_rotation = CategoryRotation::Vertical;
+                let form = layout.below_form(&chart, span, test_frame());
+                layout.mid_cat_edge_overhang(&chart, form.as_ref(), lines, 59, true)
+            };
+            assert_eq!(edge(CategoryKind::UnspacedDates), Some(Length::ZERO));
+            assert!(edge(CategoryKind::Other) > Some(Length::ZERO));
+        },
+    );
+}
+
+#[test]
+fn places_the_labels_and_gridlines_of_free_dates_at_their_interval() {
+    use crate::chart::CategoryRotation;
+    use crate::chart::date_axis::FreeSteps;
+
+    let names = |count: usize| (0..count).map(|at| format!("Jan-{at:04}")).collect();
+    let mut chart = free_dates(names(100), FreeSteps::Units);
+    chart.x_gridlines = Some(ShapeLook::plain(
+        Geometry::Line,
+        None,
+        Some((Rgb { r: 1, g: 2, b: 3 }, points(1))),
+    ));
+    with_stepped(&chart, |layout, stepped, _| {
+        // The turn is decided once, before the labels move the edges.
+        let turn = stepped.axis_forms.category_rotation;
+        assert!(matches!(
+            turn,
+            CategoryRotation::Diagonal | CategoryRotation::Vertical
+        ));
+        let form = layout
+            .below_form(stepped, points(400), test_frame())
+            .unwrap();
+        assert_eq!(form.skip, 1);
+        let plot = test_frame();
+        let lines = layout.category_gridlines(stepped, super::BarDirection::Up, plot);
+        let every = layout.category_gridlines(&chart, super::BarDirection::Up, plot);
+        assert_eq!(every.len(), 101);
+        assert_eq!(lines.len(), stepped.date_major_ticks.len());
+    });
+    // One digit stands level in less than the room of a turned line, so that one more than the
+    // turned labels that find room still leaves no date out.
+    let most = std::cell::Cell::new(0);
+    with_stepped(&chart, |_, _, room| most.set(room));
+    let short = free_dates(vec!["7".to_owned(); most.get() + 1], FreeSteps::Units);
+    with_stepped(&short, |_, stepped, _| {
+        assert_eq!(stepped.axis_forms.category_label_skip, Some(1));
+    });
+    // A plot area that the file places gives its own width.
+    let width = |chart: &Columns| {
+        let ticks = std::cell::Cell::new(0);
+        with_stepped(chart, |_, stepped, _| {
+            ticks.set(stepped.date_major_ticks.len());
+        });
+        ticks.get()
+    };
+    let automatic = width(&chart);
+    chart.plot_place = manual_category_columns(true, "0.60", &["A"]).plot_place;
+    assert!(width(&chart) < automatic);
+}
+
+#[test]
+fn keeps_the_right_edge_for_level_dates_that_leave_others_out() {
+    use crate::chart::CategoryKind;
+
+    let mut chart = long_last_columns(20, 'm', false);
+    chart.category_names = Some(vec!["Jan-20".to_owned(); 7]);
+    chart.categories = 7;
+    chart.axis_forms.category_label_skip = Some(3);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&chart).unwrap();
+            let mut overhang = |kind| {
+                chart.axis_forms.category_kind = kind;
+                let form = layout
+                    .below_form(&chart, points(400), test_frame())
+                    .unwrap();
+                form.right_overhang(points(1), lines, false).unwrap()
+            };
+            assert!(overhang(CategoryKind::Other) > Length::ZERO);
+            assert_eq!(overhang(CategoryKind::UnspacedDates), Length::ZERO);
+        },
+    );
 }

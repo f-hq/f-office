@@ -9833,6 +9833,19 @@ fn steps_auto_daily_date_axis_defaults_omitted_date1904_and_varies_legend() {
         ),
         (Some(2), None, 15, "Jan-25", "Feb-25")
     );
+    // The layout gets every date and every interval of days, months and years to pick from.
+    let free = p450.columns.free_dates.as_ref().unwrap();
+    let super::date_axis::FreeSteps::Calendar(groups) = &free.steps else {
+        panic!("an axis of days takes calendar intervals");
+    };
+    let second: Vec<Vec<Option<usize>>> = (groups.iter())
+        .map(|group| group.iter().map(|ticks| ticks.get(1).copied()).collect())
+        .collect();
+    assert_eq!(second[0], [Some(1), Some(2), Some(7)]);
+    assert_eq!(second[1], [Some(31), Some(59), Some(90)]);
+    assert_eq!(second[2], [Some(365), None, None, None]);
+    assert!(free.names.iter().all(|name| !name.is_empty()));
+    assert_eq!(p450.columns.date_minor_ticks, None);
 }
 
 fn read_2d_chart_test_xml(body: &str) -> Result<super::Part, super::ChartReason> {

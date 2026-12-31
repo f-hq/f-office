@@ -10,9 +10,9 @@ use f_office_xml::{Document, NodeId};
 use super::error_bars::{ErrorBarValue, ErrorBars};
 use super::label_format::{DigitShape, without_languages};
 use super::{
-    Axis, AxisKind, CategoryCache, ChartReason, ChartSeries, Decimal, FormatCode, LabelPlace,
-    LabelPosition, PlotRules, Series, SeriesFill, SeriesLabels, Values, own, plain_written,
-    val_case,
+    Axis, AxisKind, CategoryCache, CategoryKind, ChartReason, ChartSeries, Decimal, FormatCode,
+    LabelPlace, LabelPosition, PlotRules, Series, SeriesFill, SeriesLabels, Values, own,
+    plain_written, val_case,
 };
 use crate::configuration::Region;
 use crate::dates::{DateTime, ShortMonths, days_in_month};
@@ -367,7 +367,45 @@ pub(super) struct ExpandedDateAxis {
     pub(super) label_skip: Option<u32>,
     pub(super) empty_date_slots: Vec<Vec<bool>>,
     pub(super) major_ticks: Vec<usize>,
+    pub(super) free: Option<FreeDates>,
+    pub(super) minor_ticks: Option<Vec<usize>>,
     pub(super) raw_point_labels: Vec<String>,
+}
+
+/// The dates of a date axis whose file gives no interval (`c:majorUnit`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FreeDates {
+    /// The label of every slot, also of those that an interval leaves out.
+    pub(crate) names: Vec<String>,
+    /// The first slot of the axis' own dates.
+    pub(crate) first: usize,
+    /// The intervals that the axis can take.
+    pub(crate) steps: FreeSteps,
+}
+
+/// The intervals that a date axis without one in its file can take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FreeSteps {
+    /// Any number of the axis' base units, for months and years.
+    Units,
+    /// The calendar intervals of an axis of days in groups of days, months and years, each from
+    /// the finest to the coarsest: the slots at whose start each one's tick marks stand, up to
+    /// the end of the axis.
+    Calendar(Vec<Vec<Vec<usize>>>),
+}
+
+impl FreeDates {
+    /// Moves the dates behind `leading` slots without one.
+    pub(super) fn shift(&mut self, leading: usize) {
+        self.first = self.first.saturating_add(leading);
+        self.names
+            .splice(0..0, std::iter::repeat_n(String::new(), leading));
+        if let FreeSteps::Calendar(groups) = &mut self.steps {
+            for tick in groups.iter_mut().flatten().flatten() {
+                *tick = tick.saturating_add(leading);
+            }
+        }
+    }
 }
 
 /// Returns whether the first series carries numeric categories (`<c:cat><c:numRef>` or `<c:numLit>`)
@@ -399,12 +437,18 @@ pub(super) fn is_numeric_date_axis(
             .is_none_or(|(lo, hi)| lo <= hi)
 }
 
-/// Whether `axis` is a serial numeric `<c:dateAx>` over the categories of `series` that writes
-/// its labels in a date format without a space, under `rules`.
-pub(super) fn writes_unspaced_dates(axis: &Axis, series: &[ChartSeries], rules: PlotRules) -> bool {
+/// What the labels of `axis` over the categories of `series` are under `rules`: dates in a format
+/// with or without a space, or none of a serial numeric `<c:dateAx>`.
+pub(super) fn category_kind(axis: &Axis, series: &[ChartSeries], rules: PlotRules) -> CategoryKind {
     let code = effective_date_format_code(axis, series.first().map(|first| &first.categories));
-    is_numeric_date_axis(axis, has_numeric_categories(series), rules)
-        && DateFormat::parse(&code.0, rules.region()).is_some_and(|format| !format.has_space())
+    let format = is_numeric_date_axis(axis, has_numeric_categories(series), rules)
+        .then(|| DateFormat::parse(&code.0, rules.region()))
+        .flatten();
+    match format {
+        None => CategoryKind::Other,
+        Some(format) if format.has_space() => CategoryKind::SpacedDates,
+        Some(_) => CategoryKind::UnspacedDates,
+    }
 }
 
 /// Expands `series` (and `error_bars`) onto the uniform calendar grid of `axis`, returning the
@@ -444,6 +488,27 @@ pub(super) fn expand_date_axis(
             rules,
         )?
     };
+    let free = if axis.major_unit.is_some() || axis.label_skip.is_some() {
+        None
+    } else {
+        let names = if category_names.iter().all(String::is_empty) {
+            category_names.clone()
+        } else {
+            let axis_at = ((min_slot, count), (base_unit, date_1904));
+            format_slot_labels(axis_at.0, axis_at.1, None, &format_code, rules)?
+        };
+        let steps = match base_unit {
+            TimeUnit::Days => {
+                FreeSteps::Calendar(daily_steps((min_slot, max_slot, count), date_1904))
+            }
+            TimeUnit::Months | TimeUnit::Years => FreeSteps::Units,
+        };
+        Some(FreeDates {
+            names,
+            first: 0,
+            steps,
+        })
+    };
     let mut empty_date_slots = Vec::with_capacity(series.len());
     for (idx, one) in series.iter_mut().enumerate() {
         let slots = series_slots
@@ -464,6 +529,8 @@ pub(super) fn expand_date_axis(
         label_skip,
         empty_date_slots,
         major_ticks,
+        free,
+        minor_ticks: (base_unit != TimeUnit::Days).then(Vec::new),
         raw_point_labels,
     })
 }
@@ -537,33 +604,62 @@ fn resolve_slot_bounds(
     Ok((min_slot, max_slot))
 }
 
-/// Automatic `(major_unit, major_time_unit)` for a daily `<c:dateAx>` when `<c:majorUnit>` is
-/// omitted: picks the finest calendar step in Word's sequence (`1d, 2d, 7d, 1mo, 2mo, 3mo, 6mo,
-/// 1yr, 2yr, 5yr, 10yr`) whose major tick count across `[min_slot, max_slot]` stays within
-/// [`CHART_DATE_AUTO_MAX_TICKS`].
-fn auto_daily_major_step(
-    (min_slot, max_slot, count): (i64, i64, usize),
-    date1904: bool,
-) -> Option<(u32, TimeUnit)> {
+/// The intervals that Word gives an axis of days without `c:majorUnit`, from the finest to the
+/// coarsest: 1, 2 and 7 days, 1, 2 and 3 months, and 1, 2, 5 and 10 years.
+fn daily_ladder() -> [(u32, TimeUnit); 10] {
     let week = DAYS_PER_WEEK.unsigned_abs();
-    let half_year = u32::from(MONTHS_PER_YEAR / 2);
-    let quarter_year = half_year / 2;
+    let quarter_year = u32::from(MONTHS_PER_YEAR / 2) / 2;
     let decade = u32::try_from(TENTHS).unwrap_or(1);
     let half_decade = decade / 2;
-    let ladder = [
+    [
         (1, TimeUnit::Days),
         (2, TimeUnit::Days),
         (week, TimeUnit::Days),
         (1, TimeUnit::Months),
         (2, TimeUnit::Months),
         (quarter_year, TimeUnit::Months),
-        (half_year, TimeUnit::Months),
         (1, TimeUnit::Years),
         (2, TimeUnit::Years),
         (half_decade, TimeUnit::Years),
         (decade, TimeUnit::Years),
-    ];
+    ]
+}
+
+/// The slots at whose start the tick marks of each interval of [`daily_ladder`] stand, over
+/// `count` days from `min_slot` to `max_slot`, in one group for each time unit.
+fn daily_steps(bounds: (i64, i64, usize), date1904: bool) -> Vec<Vec<Vec<usize>>> {
+    let edges = |step, unit| match unit {
+        TimeUnit::Days => {
+            let stride = usize::try_from(step).ok()?;
+            Some((0..=bounds.2).step_by(stride).collect())
+        }
+        TimeUnit::Months | TimeUnit::Years => {
+            let (_, edges) = calendar_day_tick_mask(bounds, step, unit, date1904).ok()?;
+            Some(edges)
+        }
+    };
+    let ladder = daily_ladder();
+    ladder
+        .chunk_by(|(_, one), (_, next)| one == next)
+        .map(|group| {
+            group
+                .iter()
+                .filter_map(|&(step, unit)| edges(step, unit))
+                .collect()
+        })
+        .collect()
+}
+
+/// Automatic `(major_unit, major_time_unit)` for a daily `<c:dateAx>` when `<c:majorUnit>` is
+/// omitted and the layout does not pick one by its room ([`FreeDates`]): the finest interval of
+/// [`daily_ladder`] whose major tick count across `[min_slot, max_slot]` stays within
+/// [`CHART_DATE_AUTO_MAX_TICKS`].
+fn auto_daily_major_step(
+    (min_slot, max_slot, count): (i64, i64, usize),
+    date1904: bool,
+) -> Option<(u32, TimeUnit)> {
     let span = max_slot.saturating_sub(min_slot);
+    let ladder = daily_ladder();
     for (step, unit) in ladder {
         let ticks = match unit {
             TimeUnit::Days => usize::try_from(span / i64::from(step) + 1).unwrap_or(usize::MAX),
@@ -580,7 +676,7 @@ fn auto_daily_major_step(
             };
         }
     }
-    Some((decade, TimeUnit::Years))
+    ladder.last().copied()
 }
 
 /// Resolves explicit or automatic `majorUnit` / `majorTimeUnit` into `(label_skip, tick_mask,

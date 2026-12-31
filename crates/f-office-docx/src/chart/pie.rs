@@ -1149,6 +1149,8 @@ pub(super) fn radial_part(
             backward_categories: 0,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
+            date_minor_ticks: None,
+            free_dates: None,
             vary_points: None,
             span_blanks: super::BlankSpan::Gap,
             scatter_cross_between: super::ScatterCrossBetween::default(),

@@ -356,6 +356,12 @@ pub struct Columns {
     /// Major tick boundary slot indices (`0..=categories`) for a stepped serial numeric
     /// `<c:dateAx>`; empty for regular category axes or unstepped date axes.
     pub date_major_ticks: Vec<usize>,
+    /// The boundary slot indices of the minor ticks of a serial numeric `<c:dateAx>`, or none for
+    /// one at every slot. `None` where they stand in the middle between the major ticks.
+    pub(crate) date_minor_ticks: Option<Vec<usize>>,
+    /// The dates of a serial numeric `<c:dateAx>` whose file gives no interval, from which the
+    /// layout picks the interval that finds room. `None` for every other axis.
+    pub(crate) free_dates: Option<date_axis::FreeDates>,
     /// Per-point variation of a single-series bar, 3-D column, line, or scatter chart whose
     /// `<c:varyColors>` is on or omitted (ECMA-376 default `true`).
     pub vary_points: Option<VaryPoints>,
@@ -761,9 +767,11 @@ pub struct AxisForms {
 /// What the category labels of a drawn chart are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CategoryKind {
-    /// Texts, numbers, dates in a format with a space, or none.
+    /// Texts, numbers, or none.
     #[default]
     Other,
+    /// Dates of a date axis (`c:dateAx`) in a format with a space, such as `mmm yyyy`.
+    SpacedDates,
     /// Dates of a date axis (`c:dateAx`) in a format without a space, such as `mmm-yy`, whose
     /// first label decides whether the labels stand level.
     UnspacedDates,
@@ -8168,6 +8176,8 @@ impl Part {
                 backward_categories: resolved.backward_categories,
                 empty_date_slots: resolved.empty_date_slots,
                 date_major_ticks: resolved.date_major_ticks,
+                date_minor_ticks: resolved.date_minor_ticks,
+                free_dates: resolved.free_dates,
                 vary_points: resolved.vary_points,
                 span_blanks,
                 scatter_cross_between,
@@ -8258,6 +8268,8 @@ struct ResolvedSeries {
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
     date_major_ticks: Vec<usize>,
+    date_minor_ticks: Option<Vec<usize>>,
+    free_dates: Option<date_axis::FreeDates>,
     vary_points: Option<VaryPoints>,
 }
 
@@ -8413,6 +8425,8 @@ fn resolve_series_table(
         date_label_skip: cat_labels.date_label_skip,
         empty_date_slots: cat_labels.empty_date_slots,
         date_major_ticks: cat_labels.date_major_ticks,
+        date_minor_ticks: cat_labels.date_minor_ticks,
+        free_dates: cat_labels.free_dates,
         vary_points,
     };
     resolved.apply_forecast_slots(leading_slots, trailing_slots);
@@ -8426,6 +8440,8 @@ struct ResolvedCategoryLabels {
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
     date_major_ticks: Vec<usize>,
+    date_minor_ticks: Option<Vec<usize>>,
+    free_dates: Option<date_axis::FreeDates>,
 }
 
 impl ResolvedSeries {
@@ -8467,6 +8483,9 @@ impl ResolvedSeries {
         }
         for tick in &mut self.date_major_ticks {
             *tick = tick.saturating_add(leading);
+        }
+        if let Some(dates) = &mut self.free_dates {
+            dates.shift(leading);
         }
     }
 }
@@ -8538,6 +8557,8 @@ fn resolve_category_labels(
             date_label_skip: expanded.label_skip,
             empty_date_slots: expanded.empty_date_slots,
             date_major_ticks: expanded.major_ticks,
+            date_minor_ticks: expanded.minor_ticks,
+            free_dates: expanded.free,
         }
     } else {
         let (names, levels) =
@@ -8548,6 +8569,8 @@ fn resolve_category_labels(
             date_label_skip: None,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
+            date_minor_ticks: None,
+            free_dates: None,
         }
     }
 }
@@ -10090,11 +10113,7 @@ fn drawn_axes(
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
     let forms = AxisForms {
-        category_kind: if date_axis::writes_unspaced_dates(&category_axis, series, rules) {
-            CategoryKind::UnspacedDates
-        } else {
-            CategoryKind::Other
-        },
+        category_kind: date_axis::category_kind(&category_axis, series, rules),
         ..axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?
     };
     let allow_extended_scale = rules.draws_style_look() && !group.is_3d();
@@ -11584,6 +11603,8 @@ impl Columns {
             backward_categories: 0,
             empty_date_slots: Vec::new(),
             date_major_ticks: Vec::new(),
+            date_minor_ticks: None,
+            free_dates: None,
             vary_points: None,
             span_blanks: BlankSpan::Gap,
             scatter_cross_between: ScatterCrossBetween::default(),
@@ -11594,7 +11615,7 @@ impl Columns {
 
 mod bubble;
 mod columns_3d;
-mod date_axis;
+pub(crate) mod date_axis;
 mod error_bars;
 pub(crate) mod inversions;
 mod label_format;
