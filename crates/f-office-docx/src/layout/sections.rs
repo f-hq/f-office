@@ -305,6 +305,15 @@ impl Layout<'_> {
         (self.last_line_text_end, self.items.count())
     }
 
+    /// Counts the page being filled as the first of a continuous section that started on it, for a
+    /// column break without a line, which stands there and leaves nothing in
+    /// [`Self::section_cursor`].
+    pub(super) const fn share_page_with_pending(&mut self) {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.numbers.moved = pending.numbers.shared;
+        }
+    }
+
     /// The number of the page after the page being filled, on which the section of `pending`
     /// started, as far as that page is laid out.
     fn pending_number(&self, pending: &PendingFrame) -> i64 {
@@ -838,6 +847,9 @@ mod tests {
         let columns = starts(5).replace("</w:sectPr>", r#"<w:cols w:num="2"/></w:sectPr>"#);
         assert_eq!(next(3, &(text.clone() + &columns)), 6);
         assert_eq!(next(27, &(text.clone() + &columns)), 5);
+        // A column break stands there, also before mode 15, where its line has no height.
+        let moved = NEXT.replace(r#""page""#, r#""column""#);
+        assert_eq!(next(27, &(moved + &columns)), 6);
         // Two sections start on the page: the last start counts, or else the one before it.
         let middle = LINE.replace("</w:pPr>", &format!("{}</w:pPr>", starts(5)));
         assert_eq!(next(3, &(middle.clone() + &text + &starts(8))), 9);
