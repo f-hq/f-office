@@ -796,6 +796,15 @@ fn kept_tail_lines(r: &Resolved) -> usize {
     }
 }
 
+/// Where the paragraph of `lines` needs room from as a link of a chain, when its first line starts at
+/// `y` below its own space before: a lone page break needs none for that space.
+fn link_start(lines: &[Line], (y, space_before): (Length, Length)) -> (Length, Length) {
+    match lines {
+        [line] if line.is_lone_page_break(0, true) => (y - space_before, Length::ZERO),
+        _ => (y, space_before),
+    }
+}
+
 /// The number of its `lines` lines that a paragraph needs on the page of the chain of kept
 /// paragraphs before it. The paragraph after the chain needs the lines that orphan control
 /// keeps together. A paragraph of three lines cannot split under widow control, and one with
@@ -1741,11 +1750,7 @@ impl<'a> Layout<'a> {
         }) {
             return Some((y, true));
         }
-        if let [line] = lines.as_slice()
-            && line.is_lone_page_break(0, true)
-        {
-            y -= std::mem::take(&mut space_before);
-        }
+        (y, space_before) = link_start(&lines, (y, space_before));
         let may_split = !whole && splits_kept(r, lines.len());
         let frame = self.frame(r);
         let dropped = next.is_some_and(|next| drops_after(&Previous::of(&r.props), &next.props));
