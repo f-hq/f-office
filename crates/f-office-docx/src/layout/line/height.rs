@@ -97,6 +97,9 @@ pub(in crate::layout) struct LineBox {
     /// with ([`crate::text::Glyph::fit_face`]) size it beside its own faces, which its
     /// paragraph adds below its last line without moving a line (`Layout::add_fit_room`).
     pub(in crate::layout) fit_room: Length,
+    /// Vertical step by which a blocked line advances past a `wrapTight` or `wrapThrough`
+    /// polygon (`BlockedLines::LineSteps`, [`Layout::wrap_step`]).
+    pub(in crate::layout) wrap_step: Length,
 }
 
 /// A line's height and baseline on a line grid, where it lies in its steps ([`GridPlace`]) and
@@ -645,24 +648,112 @@ impl Layout<'_> {
             ),
         );
         let whole_valid = whole.is_some() && !em_changed;
-        self.assemble_line_box(
-            line,
-            props,
-            (rule, mark.1, spaced, smartart_tall, whole_valid),
-            (
-                ascent, descent, text, excess, m.drop, depth, room, after, border,
-            ),
-            (
-                height,
-                text_height,
-                baseline,
-                rest,
-                (grid_place, steps_band.filter(|_| !em_changed)),
-                fit_room,
-                turned_descent,
-            ),
-        )
-        .holding_marks_room(em_changed)
+        let mut line_box = self
+            .assemble_line_box(
+                line,
+                props,
+                (rule, mark.1, spaced, smartart_tall, whole_valid),
+                (
+                    ascent, descent, text, excess, m.drop, depth, room, after, border,
+                ),
+                (
+                    height,
+                    text_height,
+                    baseline,
+                    rest,
+                    (grid_place, steps_band.filter(|_| !em_changed)),
+                    fit_room,
+                    turned_descent,
+                ),
+            )
+            .holding_marks_room(em_changed);
+        line_box.wrap_step = self.wrap_step(line, mark.0, rule, ascent + descent);
+        line_box
+    }
+
+    /// Vertical step by which a blocked line advances past a `wrapTight` or `wrapThrough`
+    /// polygon (`BlockedLines::LineSteps`).
+    ///
+    /// When a polygon leaves zero horizontal room, Word sizes the stepping line from the first
+    /// item at the start of the line (its face's single-line height, or an inline object's own
+    /// height), falling back to the paragraph mark on an empty line:
+    /// - Exact spacing always steps by its exact height.
+    /// - Off a document line grid, automatic spacing below single scales that single line,
+    ///   automatic spacing at or above single steps by that single line, and at-least spacing
+    ///   steps by `max(single, min)`.
+    /// - On a document line grid of `pitch`, automatic spacing and at-least spacing snap that
+    ///   single line to grid steps `grown` (`times_lines(pitch, n).max(steps)` for `auto > 1x`,
+    ///   `steps` otherwise) and step down to the bottom of the centered first item inside the
+    ///   box: `box_height - (grown - single) / 2`.
+    fn wrap_step(
+        &self,
+        line: &Line,
+        mark: Option<FaceIndex>,
+        rule: LineSpacing,
+        fallback_single: Length,
+    ) -> Length {
+        let single = self
+            .first_wrap_item_single(line, mark)
+            .filter(|&h| h > Length::ZERO)
+            .unwrap_or(fallback_single);
+        if let LineSpacing::Exact(h) = rule {
+            return h;
+        }
+        let Some(pitch) = self.grid_pitch else {
+            return match rule {
+                LineSpacing::Auto(n) if n < LINE => times_lines(single, n),
+                LineSpacing::Auto(_) => single,
+                LineSpacing::AtLeast(min) => single.max(min),
+                LineSpacing::Exact(h) => h,
+            };
+        };
+        let steps = pitch * grid_steps(&self.device, pitch, single).max(1);
+        let (grown, box_height) = match rule {
+            LineSpacing::Auto(n) if n > LINE => {
+                let grown = times_lines(pitch, n).max(steps);
+                (grown, grown)
+            }
+            LineSpacing::Auto(_) => (steps, steps),
+            LineSpacing::AtLeast(min) => (steps, min.max(steps)),
+            LineSpacing::Exact(h) => return h,
+        };
+        box_height - (grown - single).max(Length::ZERO).div_toward_zero(2)
+    }
+
+    /// Single-line height of the first item on `line` (or `mark` when empty) for
+    /// [`Self::wrap_step`].
+    fn first_wrap_item_single(&self, line: &Line, mark: Option<FaceIndex>) -> Option<Length> {
+        let face_height = |idx: FaceIndex| {
+            self.shaper
+                .faces()
+                .get(idx)
+                .map(|f| f.raised_ascent() + f.raised_descent())
+        };
+        for placed in &line.placed {
+            match placed.piece {
+                Piece::Glyph(glyph) => return face_height(glyph.face),
+                Piece::Object {
+                    height, run_face, ..
+                } => {
+                    if height > Length::ZERO {
+                        return Some(height);
+                    }
+                    if let Some(idx) = run_face {
+                        return face_height(idx);
+                    }
+                }
+                Piece::CheckBox { face, .. }
+                | Piece::Rule { face, .. }
+                | Piece::Strut(face)
+                | Piece::MathStrut(face) => return face_height(face),
+                Piece::Tab(Some(face))
+                | Piece::LabelTab(Some(face))
+                | Piece::PositionTab(Some(face), _)
+                | Piece::LineBreak(Some(face)) => return face_height(face),
+                _ => {}
+            }
+        }
+        mark.and_then(face_height)
     }
 
     fn assemble_line_box(
@@ -734,6 +825,7 @@ impl Layout<'_> {
             grid_place,
             steps_band,
             fit_room,
+            wrap_step: height,
         }
     }
 
@@ -2769,6 +2861,7 @@ impl Layout<'_> {
             grid_place: None,
             steps_band: None,
             fit_room: Length::ZERO,
+            wrap_step: height,
         })
     }
 

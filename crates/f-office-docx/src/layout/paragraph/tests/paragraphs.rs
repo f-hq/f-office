@@ -7442,6 +7442,162 @@ fn puts_a_line_below_a_full_width_square_wrap_in_every_mode() {
     }
 }
 
+/// Baseline in half-EMUs of `'T'` placed below a full-width `100 pt` `wrapThrough` rectangle
+/// anchored at the top margin, using `ppr`, `runs`, `sect`, and compatibility mode `compat` on a
+/// target with `BlockedLines::LineSteps`.
+fn through_wrap_step_baseline(ppr: &str, runs: &str, sect: &str, compat: u32) -> i64 {
+    use crate::quirks::BlockedLines;
+    let wrap = concat!(
+        r#"<wp:wrapThrough wrapText="bothSides"><wp:wrapPolygon edited="0">"#,
+        r#"<wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/>"#,
+        r#"<wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/>"#,
+        r#"<wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapThrough>"#,
+    );
+    let anchor = AnchoredShape {
+        across: ("page", 0),
+        down: ("margin", 0),
+        size: (612 * 12_700, 100 * 12_700),
+        wrap,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let body = format!(r"<w:p><w:pPr>{ppr}</w:pPr><w:r>{anchor}</w:r>{runs}</w:p>{sect}");
+    let pass = testing::pass_with(
+        &body,
+        ("", Some(compat)),
+        None,
+        Numbering::default(),
+        testing::on_base_with(|p| p.with_variant(BlockedLines::LineSteps)),
+    );
+    let (_, _, y) = find(&pass.list, 'T');
+    y * DOT
+}
+
+#[test]
+fn docgrid_wrap_through_steps_by_centered_first_item_across_modes_and_spacings() {
+    let pt = |n: i64| Length::from_points(n).unwrap().units();
+    let grid_24 = concat!(
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+        r#"<w:docGrid w:type="lines" w:linePitch="480"/></w:sectPr>"#,
+    );
+    let run_12 = r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#;
+    // Single spacing on a 24 pt grid: stepping by full 24 pt would take 5 steps (ytop = 192 pt,
+    // baseline ~208 pt). Stepping by centered text bottom (24 + single)/2 (~19 pt) takes 6 steps
+    // (ytop ~186 pt, baseline ~202 pt), identically in modes 12, 14, and 15.
+    let m15 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        run_12,
+        grid_24,
+        15,
+    );
+    let m14 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        run_12,
+        grid_24,
+        14,
+    );
+    let m12 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        run_12,
+        grid_24,
+        12,
+    );
+    assert!(
+        m15 < pt(204),
+        "expected < 204 pt, got {}",
+        m15 as f64 / pt(1) as f64
+    );
+    assert_eq!(m15, m14);
+    assert_eq!(m15, m12);
+    // Multiple 1.5x (grown = 36 pt) and atLeast 30 pt (6 pt above 24 pt grid) share the same
+    // step (~25 pt, 5 steps -> ytop ~197 pt, baseline ~219 pt).
+    let mult15 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/>"#,
+        run_12,
+        grid_24,
+        15,
+    );
+    let at_least_30 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="atLeast"/>"#,
+        run_12,
+        grid_24,
+        15,
+    );
+    assert!(mult15 > m15 + pt(8));
+    assert!((mult15 - at_least_30).abs() <= pt(1));
+    // Exact 18 pt keeps stepping by exact 18 pt (6 * 18 = 108 pt -> ytop = 180 pt).
+    let exact18 = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>"#,
+        run_12,
+        grid_24,
+        15,
+    );
+    assert!(exact18 > pt(190) && exact18 < pt(197));
+}
+
+#[test]
+fn wrap_through_step_uses_first_item_and_low_multiple_height() {
+    let pt = |n: i64| Length::from_points(n).unwrap().units();
+    let grid_36 = concat!(
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+        r#"<w:docGrid w:type="lines" w:linePitch="720"/></w:sectPr>"#,
+    );
+    // On a 36 pt grid, swapping which run comes first (10 pt vs 24 pt) changes the step from
+    // `(36 + single_10)/2` to `(36 + single_24)/2`, moving the landing baseline noticeably even
+    // though the line's full metrics are identical.
+    let small_first = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        concat!(
+            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>T</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>Big</w:t></w:r>"#,
+        ),
+        grid_36,
+        15,
+    );
+    let big_first = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        concat!(
+            r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:t>Big</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>T</w:t></w:r>"#,
+        ),
+        grid_36,
+        15,
+    );
+    // Synthetic font height == font size, so 10 pt -> step 23 pt (5 * 23 = 115 pt) and
+    // 24 pt -> step 30 pt (4 * 30 = 120 pt), a 5 pt difference.
+    assert!(big_first > small_first + pt(4));
+    // Off-grid low multiple (auto 160 = 2/3) steps by the scaled height (~9 pt), landing closer
+    // to the 172 pt box bottom than full single-line steps would.
+    let low_mult = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="160" w:lineRule="auto"/>"#,
+        r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#,
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    let single = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#,
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    assert!(low_mult < single - pt(6));
+    // Off-grid line starting with a 30 pt inline object steps by 30 pt (4 * 30 = 120 pt),
+    // smaller than object + descent (~32.6 pt, 4 * 32.6 = 130.4 pt).
+    let tall_obj = through_wrap_step_baseline(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        &format!(
+            r#"{}<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>T</w:t></w:r>"#,
+            inline_rect_run(20, 30)
+        ),
+        LETTER_ONE_INCH_SECT,
+        15,
+    );
+    assert!(tall_obj > pt(218) && tall_obj < pt(226));
+}
+
 #[test]
 fn wrap_square_multi_piece_wide_word_overflow_follows_compat_mode() {
     let pt = |n: i64| Length::from_points(n).unwrap().units();

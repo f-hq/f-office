@@ -3595,7 +3595,7 @@ impl<'a> Layout<'a> {
             let span = floating::LineWrap {
                 top: self.y + room,
                 band: self.wrap_band(size),
-                step: size.step(),
+                step: size.wrap_step,
                 before: self.own_space_before + room,
                 after: wrap_after,
             };
@@ -3632,7 +3632,7 @@ impl<'a> Layout<'a> {
                 let span = floating::LineWrap {
                     top: self.y,
                     band: self.wrap_band(size),
-                    step: size.step(),
+                    step: size.wrap_step,
                     before: self.own_space_before,
                     after: wrap_after,
                 };
@@ -3788,7 +3788,7 @@ impl<'a> Layout<'a> {
                 let span = floating::LineWrap {
                     top: y,
                     band: self.wrap_band(size),
-                    step: size.step(),
+                    step: size.wrap_step,
                     before: space,
                     after: wrap_after,
                 };

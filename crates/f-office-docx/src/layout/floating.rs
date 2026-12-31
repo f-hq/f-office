@@ -83,7 +83,7 @@ impl Layout<'_> {
         let span = LineWrap {
             top: self.y,
             band: self.wrap_band(&size),
-            step: size.step(),
+            step: size.wrap_step,
             before: self.own_space_before,
             after: Length::ZERO,
         };

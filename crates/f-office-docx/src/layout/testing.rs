@@ -1327,5 +1327,6 @@ pub(super) fn plain_line_box(
         grid_place: None,
         steps_band: None,
         fit_room: Length::ZERO,
+        wrap_step: height,
     }
 }
