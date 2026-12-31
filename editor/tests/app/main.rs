@@ -733,6 +733,19 @@ fn states() -> Vec<AppState> {
             },
         },
         AppState {
+            name: "header-open-dark",
+            shows: "The open header in the dark theme: its tag and options in the design \
+                    system's dark colors, its dashed line on the page's white",
+            width: 1280.0,
+            theme: ThemeMode::Dark,
+            embedded: false,
+            act: |cx, app| {
+                open_the_header(cx, app);
+                assert!(matches!(active_story(cx, app), StoryKey::Header(_)));
+                "the caret is in the header".to_owned()
+            },
+        },
+        AppState {
             name: "header-closed",
             shows: "After Close: the caret in the body, the header and the footer under a veil",
             width: 1280.0,

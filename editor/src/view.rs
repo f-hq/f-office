@@ -1562,7 +1562,7 @@ impl Render for EditorView {
         if let Some(drop) = self.text_drop() {
             overlays.caret = Some(Rect { width: 2.0, ..drop });
         }
-        let margin_chrome = self.margin_chrome();
+        let margin_chrome = self.margin_chrome(cx);
         let margin_elements = self.margin_elements(&margin_chrome, cx);
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 

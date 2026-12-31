@@ -6,11 +6,15 @@
 //! elsewhere, the veil lies over the headers and the footers instead. Beside the tag of the
 //! open header or footer stand its options, as Google Docs keeps them on the page: Different
 //! first page, Different odd & even pages, Remove header or footer, and Close.
+//!
+//! The marks take Word's shapes and places and the colors, radii and type of the F-Office
+//! design system: the tags and the options in the window's theme, and the line and the veil,
+//! which lie on the paper that stays white in both themes, as on a light surface.
 
 use f_office_docs::Rect;
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, SharedString, Styled as _, Window, div, fill, px, rgb,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, SharedString, Styled as _, Window, div, fill, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -19,6 +23,7 @@ use gpui_component::checkbox::Checkbox;
 use crate::contract::{EditorCommand, HeaderPages, StoryKey};
 use crate::doc::{MarginLabel, MarginPages, PageMargins, page_of};
 use crate::i18n::{Arg, MessageKey, t, t_fmt};
+use crate::theme::{ChromeTheme, LIGHT, Palette, size};
 use crate::view::EditorView;
 use crate::viewport::paint::window_bounds;
 
@@ -27,30 +32,20 @@ use crate::viewport::paint::window_bounds;
 /// headers and the footers while the body is.
 const VEIL_OPACITY: f32 = 0.5;
 
-/// The gray of the dashed lines and of the tags' borders.
-const LINE_COLOR: u32 = 0x0077_7777;
-
-/// The length of each dash of the lines and of each gap between two, in pixels.
+/// The length of each dash of the lines and of each gap between two, in pixels, as Word's.
 const DASH: f64 = 3.0;
 
-/// The fill of a tag.
-const TAG_FILL: u32 = 0x00e1_e1e1;
-
-/// The color of a tag's text.
-const TAG_TEXT: u32 = 0x0044_4444;
-
-/// The height of a tag and of the row of options beside it, in pixels.
+/// The height of a tag and of the row of options beside it, in pixels, as Word's tag.
 const TAG_HEIGHT: f64 = 20.0;
 
 /// The room between a page's side and the tag next to it, in pixels.
 const TAG_INSET: f64 = 4.0;
 
-/// The size of a tag's text, about 8 points.
-const TAG_TEXT_SIZE: f32 = 11.0;
-
 /// What the margin chrome draws on the pages near the viewport, in the viewport's pixels.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct MarginChrome {
+    /// The design system's colors of the window's theme, which the tags and the options take.
+    palette: &'static Palette,
     /// The boxes under the veil.
     veils: Vec<Rect>,
     /// The dashed lines, each one pixel high across its page.
@@ -96,7 +91,9 @@ impl MarginChrome {
         for &place in &self.veils {
             window.paint_quad(fill(window_bounds(origin, place), veil));
         }
-        let gray = Hsla::from(rgb(LINE_COLOR));
+        // The line lies on the paper, which stays white in both themes, so it takes the muted
+        // ink of the light theme.
+        let ink = LIGHT.muted.hsla();
         for line in &self.lines {
             let mut left = line.left;
             while left < line.right() {
@@ -106,7 +103,7 @@ impl MarginChrome {
                     width: DASH.min(line.right() - left),
                     height: line.height,
                 };
-                window.paint_quad(fill(window_bounds(origin, dash), gray));
+                window.paint_quad(fill(window_bounds(origin, dash), ink));
                 left += 2.0 * DASH;
             }
         }
@@ -115,8 +112,13 @@ impl MarginChrome {
 
 impl EditorView {
     /// What the margin chrome draws now on the pages of the viewport's last frame.
-    pub(crate) fn margin_chrome(&self) -> MarginChrome {
-        let mut chrome = MarginChrome::default();
+    pub(crate) fn margin_chrome(&self, cx: &App) -> MarginChrome {
+        let mut chrome = MarginChrome {
+            palette: ChromeTheme::palette(cx),
+            veils: Vec::new(),
+            lines: Vec::new(),
+            rows: Vec::new(),
+        };
         let Some(frame) = self.viewport.frame() else {
             return chrome;
         };
@@ -199,6 +201,7 @@ impl EditorView {
         chrome: &MarginChrome,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let palette = chrome.palette;
         chrome
             .rows
             .iter()
@@ -209,9 +212,9 @@ impl EditorView {
                     .flex_row()
                     .items_start()
                     .gap(px(6.0))
-                    .child(tag(label_text(row.label, cx)));
+                    .child(tag(label_text(row.label, cx), palette));
                 if let Some(options) = row.options {
-                    left = left.child(self.options_element(options, cx));
+                    left = left.child(self.options_element(options, palette, cx));
                 }
                 let place = row.place;
                 div()
@@ -229,16 +232,22 @@ impl EditorView {
                     .child(left)
                     .children(
                         row.same_as_previous
-                            .then(|| tag(t(cx, MessageKey::EditorStorySameAsPrevious))),
+                            .then(|| tag(t(cx, MessageKey::EditorStorySameAsPrevious), palette)),
                     )
                     .into_any_element()
             })
             .collect()
     }
 
-    /// The options of the open header or footer: its two switches, Remove and Close. A press on
-    /// them stays theirs, and puts no caret into the page under them.
-    fn options_element(&self, options: MarginOptions, cx: &mut Context<Self>) -> AnyElement {
+    /// The options of the open header or footer, on a strip of the design system's panel
+    /// (`palette`): its two switches, Remove and Close, whose controls take the component kit's
+    /// theme. A press on them stays theirs, and puts no caret into the page under them.
+    fn options_element(
+        &self,
+        options: MarginOptions,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let MarginOptions {
             page,
             header,
@@ -297,12 +306,12 @@ impl EditorView {
             .gap(px(10.0))
             .h(px(TAG_HEIGHT as f32))
             .px(px(8.0))
-            .rounded(px(4.0))
-            .bg(Hsla::white())
+            .rounded(px(size::SMALL_RADIUS))
+            .bg(palette.panel.hsla())
             .border_1()
-            .border_color(rgb(LINE_COLOR))
-            .text_size(px(TAG_TEXT_SIZE))
-            .text_color(rgb(TAG_TEXT))
+            .border_color(palette.line.hsla())
+            .text_size(px(size::CAPTION_TEXT))
+            .text_color(palette.ink.hsla())
             .child(switch(
                 "margin-first-page",
                 MessageKey::EditorStoryDifferentFirstPage,
@@ -377,17 +386,19 @@ fn label_text(label: MarginLabel, cx: &Context<EditorView>) -> SharedString {
     }
 }
 
-/// A tag with `text`: gray text on a light gray fill in a gray border, as Word's.
-fn tag(text: SharedString) -> gpui::Div {
+/// A tag with `text` in the shape of Word's tag, in the design system's colors `palette`: muted
+/// text on the bar's fill in a one-pixel line, with the small radius and caption text.
+fn tag(text: SharedString, palette: &Palette) -> gpui::Div {
     div()
         .flex_none()
         .h(px(TAG_HEIGHT as f32))
         .px(px(6.0))
+        .rounded(px(size::SMALL_RADIUS))
         .border_1()
-        .border_color(rgb(LINE_COLOR))
-        .bg(rgb(TAG_FILL))
-        .text_color(rgb(TAG_TEXT))
-        .text_size(px(TAG_TEXT_SIZE))
+        .border_color(palette.line.hsla())
+        .bg(palette.bar.hsla())
+        .text_color(palette.muted.hsla())
+        .text_size(px(size::CAPTION_TEXT))
         .line_height(px((TAG_HEIGHT - 2.0) as f32))
         .whitespace_nowrap()
         .child(text)
