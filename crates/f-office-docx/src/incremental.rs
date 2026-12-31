@@ -155,9 +155,9 @@ pub(crate) fn scan_parsed_font_needs(
     let merged = parsed
         .embedded_fonts
         .as_ref()
-        .map(|embedded| fonts.with_embedded(embedded));
+        .map(|embedded| embedded.merge_into(fonts));
     let db = merged.as_ref().unwrap_or(fonts);
-    let font_choice = FontChoice::of(db, profile);
+    let font_choice = parsed.font_choice(db, profile);
     let shaper_settings = parsed.shaper_settings(profile);
     let shaper = Shaper::new(&font_choice, &parsed.theme, &parsed.table, &shaper_settings);
     let scan = Scan {
@@ -643,11 +643,8 @@ impl IncrementalLayout {
     ) -> Result<LayoutStep, Error> {
         let parsed = &self.prepared.parsed;
         let blocks_total = parsed.body.blocks.len();
-        let effective = parsed
-            .embedded_fonts
-            .as_ref()
-            .map_or_else(|| fonts.clone(), |embedded| fonts.with_embedded(embedded));
-        let font_choice = FontChoice::of(&effective, &self.prepared.profile);
+        let effective = parsed.effective_fonts(fonts);
+        let font_choice = parsed.font_choice(&effective, &self.prepared.profile);
         let html_divs = HtmlDivs::from_cache(
             &self.prepared.package,
             parsed.web_part.clone(),
@@ -771,7 +768,10 @@ impl IncrementalLayout {
                         .get(prev_emitted..)
                         .unwrap_or_default()
                         .to_vec();
-                    let font_choice = FontChoice::of(&effective, &self.prepared.profile);
+                    let font_choice = self
+                        .prepared
+                        .parsed
+                        .font_choice(&effective, &self.prepared.profile);
                     new_pages = font_choice
                         .draw_symbol_stand_ins(DisplayList::new(raw))
                         .into_pages();
@@ -867,7 +867,7 @@ impl IncrementalLayout {
         let raw_comments = std::mem::take(&mut parsed.raw_comments);
         let markup_mode = parsed.reader.effective_markup_mode();
         let laid_out = {
-            let font_choice = FontChoice::of(&effective, &self.prepared.profile);
+            let font_choice = parsed.font_choice(&effective, &self.prepared.profile);
             let laid_out = LaidOut::of(
                 taken,
                 (

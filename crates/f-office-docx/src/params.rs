@@ -6198,6 +6198,63 @@ pub const ODTTF_XOR_BYTES: usize = 32;
 /// - status: limit
 pub const MAX_EMBEDDED_FONT_PARTS: usize = 64;
 
+/// Byte size of an OpenType SFNT offset table header (`sfntVersion`, `numTables`, and the three
+/// search range fields) and of the fixed prefix before the table offset array in a TrueType
+/// Collection (`ttcf`) header.
+///
+/// - unit: bytes
+/// - status: specified
+pub const SFNT_HEADER_BYTES: usize = 12;
+
+/// Byte size of one OpenType SFNT table directory record (`tag`, `checksum`, `offset`, `length`).
+///
+/// - unit: bytes
+/// - status: specified
+pub const SFNT_TABLE_RECORD_BYTES: usize = 16;
+
+/// Byte offset of `ulCodePageRange1` inside an OpenType `OS/2` version 1+ table.
+///
+/// - unit: bytes
+/// - status: specified
+pub const OS2_CODE_PAGE_RANGE_1_OFFSET: usize = 78;
+
+/// Mask for the four usage-permission bits (bits 0..=3) of OpenType `OS/2` `fsType`.
+///
+/// - unit: bitmask
+/// - status: specified
+pub const OS2_FS_TYPE_PERMISSION_MASK: u16 = 0x000F;
+
+/// Value of the `OS/2` `fsType` permission nibble denoting Restricted License Embedding, which
+/// Word for Windows refuses to load from an embedded document font part.
+///
+/// - unit: bitmask
+/// - status: specified
+pub const OS2_FS_TYPE_RESTRICTED: u16 = 0x0002;
+
+/// Windows GDI `w:charset` hex codes paired with their required `OS/2` `ulCodePageRange1` bit.
+/// `01` (`DEFAULT_CHARSET`) is omitted because Windows accepts any code page for it.
+///
+/// - unit: bit number
+/// - status: specified
+pub const CHARSET_CODE_PAGE_BITS: [(u8, u32); 16] = [
+    (0x00, LATIN_CODE_PAGE_BIT),
+    (0x02, 31),
+    (0x80, SHIFT_JIS_CODE_PAGE_BIT),
+    (0x81, WANSUNG_CODE_PAGE_BIT),
+    (0x82, 21),
+    (0x86, GB2312_CODE_PAGE_BIT),
+    (0x88, BIG5_CODE_PAGE_BIT),
+    (0xA1, 3),
+    (0xA2, 4),
+    (0xA3, 8),
+    (0xB1, HEBREW_CODE_PAGE_BIT),
+    (0xB2, ARABIC_CODE_PAGE_BIT),
+    (0xBA, 7),
+    (0xCC, 2),
+    (0xDE, 16),
+    (0xEE, 1),
+];
+
 // Edit limits and revision bounds.
 
 /// Default maximum size of an edit list JSON payload in bytes (`16 MiB`).

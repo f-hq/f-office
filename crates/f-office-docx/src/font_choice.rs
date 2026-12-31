@@ -26,7 +26,11 @@ use f_office_fonts::{
 use f_office_units::scale::THOUSANDTHS;
 
 use crate::character_class::CharacterClass;
-use crate::params::{STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST};
+use crate::embedded_fonts::EmbeddedBindings;
+use crate::params::{
+    STRIKEOUT_WITHOUT_OS2, UNDERLINE_WITHOUT_POST, WEIGHT_CLASS_BOLD, WEIGHT_CLASS_MEDIUM,
+    WEIGHT_CLASS_STEP,
+};
 use crate::profile::Profile;
 use crate::text::{BoldFaces, PanoseClass, StandInLines, TargetFaceSource};
 use crate::{
@@ -137,6 +141,10 @@ pub struct FontChoice<'a> {
     glyph_stand_ins: RefCell<HashMap<GlyphStandInKey, Option<ChosenFace>>>,
     /// Whether `db` contains any document-embedded faces ([`FaceOrigin::Embedded`]).
     has_embedded: bool,
+    /// Explicit `<w:font w:name="..."/>` -> embedded [`FontId`] bindings from `word/fontTable.xml`.
+    /// When non-empty, embedded faces are matched strictly through their declared family name
+    /// (never via the embedded TTF's internal `name` table).
+    embedded_bindings: EmbeddedBindings,
     /// Session-scoped in-memory `fontdb` cache extended on demand as SVGs reference new families
     /// or uncovered characters, sharing loaded font bytes with zero copies.
     svg_fonts: RefCell<SvgFontsCache>,
@@ -675,14 +683,51 @@ impl<'a> FontChoice<'a> {
     /// A font choice of `db` for the target of `profile` with its font environment, with no
     /// answers kept yet.
     pub(crate) fn of(db: &'a FontDb, profile: &Profile) -> Self {
-        Self::with_environment(db, profile.shared_font_environment(), profile)
+        Self::with_environment(
+            db,
+            profile.shared_font_environment(),
+            profile,
+            HashMap::new(),
+        )
+    }
+
+    /// A font choice of `db` for the target of `profile` with explicit `<w:font w:name>`
+    /// document-embedded font bindings from `word/fontTable.xml`.
+    pub(crate) fn with_embedded(
+        db: &'a FontDb,
+        profile: &Profile,
+        embedded_bindings: EmbeddedBindings,
+    ) -> Self {
+        Self::with_environment(
+            db,
+            profile.shared_font_environment(),
+            profile,
+            embedded_bindings,
+        )
     }
 
     /// A font choice of `db` for the target of `profile` with `environment` instead of its
     /// own, with no answers kept yet.
     #[cfg(test)]
     pub(crate) fn new(db: &'a FontDb, environment: &FontEnvironment, profile: &Profile) -> Self {
-        Self::with_environment(db, Arc::new(environment.clone()), profile)
+        Self::with_environment(db, Arc::new(environment.clone()), profile, HashMap::new())
+    }
+
+    /// A font choice of `db` for the target of `profile` with `environment` and explicit
+    /// `<w:font w:name>` embedded bindings.
+    #[cfg(test)]
+    pub(crate) fn new_with_embedded(
+        db: &'a FontDb,
+        environment: &FontEnvironment,
+        profile: &Profile,
+        embedded_bindings: EmbeddedBindings,
+    ) -> Self {
+        Self::with_environment(
+            db,
+            Arc::new(environment.clone()),
+            profile,
+            embedded_bindings,
+        )
     }
 
     /// A font choice of `db` for the target of `profile` with `environment`.
@@ -690,6 +735,7 @@ impl<'a> FontChoice<'a> {
         db: &'a FontDb,
         environment: Arc<FontEnvironment>,
         profile: &Profile,
+        embedded_bindings: EmbeddedBindings,
     ) -> Self {
         let descriptions = if db.descriptions().is_empty() {
             Cow::Borrowed(KNOWN.as_slice())
@@ -724,6 +770,7 @@ impl<'a> FontChoice<'a> {
             has_embedded: db
                 .faces()
                 .any(|(id, _)| db.origin(id) == Some(FaceOrigin::Embedded)),
+            embedded_bindings,
             svg_fonts: RefCell::default(),
         }
     }
@@ -947,11 +994,51 @@ impl<'a> FontChoice<'a> {
             return false;
         }
         if self.db.origin(id) == Some(FaceOrigin::Embedded) {
-            return true;
+            // When explicit `<w:font w:name>` bindings exist, embedded faces are matched strictly
+            // through `choose_embedded` and never exposed under their internal TTF family name.
+            return self.embedded_bindings.is_empty();
         }
         family_permitted
             && self.permits_face(info)
             && !self.shadowed_by_target_file(info, not_loaded)
+    }
+
+    /// Whether the target's font mapper already resolves `name` directly (such as installed
+    /// variable-font named instances like `Bahnschrift SemiLight`, charset aliases like
+    /// `Arial CE`, or GDI font substitutes like `Helvetica` and `Times`), which beat embedded
+    /// faces on Windows.
+    fn is_mapper_name(&self, name: &FamilyName) -> bool {
+        self.environment
+            .mapper_names()
+            .binary_search_by(|probe| probe.cmp_name(name.as_str()))
+            .is_ok()
+    }
+
+    /// Selects the best style-matching embedded face bound to `<w:font w:name="..."/>`, using
+    /// each face's own OpenType weight and italic flags (matching Word's GDI registration of
+    /// embedded fonts under a synthetic family name).
+    fn choose_embedded(
+        &self,
+        name: &FamilyName,
+        bold: bool,
+        italic: bool,
+        not_loaded: &[FontId],
+    ) -> Option<FontId> {
+        if self.is_mapper_name(name) {
+            return None;
+        }
+        let ids = self.embedded_bindings.get(name)?;
+        let target_weight = if bold {
+            WEIGHT_CLASS_BOLD
+        } else {
+            WEIGHT_CLASS_MEDIUM - WEIGHT_CLASS_STEP
+        };
+        ids.iter()
+            .copied()
+            .filter(|id| !not_loaded.contains(id))
+            .filter_map(|id| Some((id, self.db.info(id)?)))
+            .min_by_key(|(_, info)| (info.italic != italic, info.weight.abs_diff(target_weight)))
+            .map(|(id, _)| id)
     }
 
     /// Resolves a non-symbol PostScript font name after `w:altName`.
@@ -1005,8 +1092,11 @@ impl<'a> FontChoice<'a> {
         let mut candidates: Vec<(FontId, &FaceInfo)> = self
             .db
             .faces()
-            .filter(|(_, info)| {
-                f_office_fonts::SymbolFont::of(&info.family).is_none()
+            .filter(|(id, info)| {
+                !(self.has_embedded
+                    && !self.embedded_bindings.is_empty()
+                    && self.db.origin(*id) == Some(FaceOrigin::Embedded))
+                    && f_office_fonts::SymbolFont::of(&info.family).is_none()
                     && !FamilyName::new(info.family.as_str()).is_hidden()
                     && (!east_asian || info.classification.east_asian)
             })
@@ -1096,9 +1186,19 @@ impl<'a> FontChoice<'a> {
         // "Comic Sans" for "Comic Sans MS". PostScript names (including "MT" forms) resolve after
         // `w:altName` in [`Self::choose_postscript`].
         let older = family.strip_suffix(" MS").filter(|name| !name.is_empty());
+        // Installed GDI families (name ID 1/16) and GDI mapper names beat embedded faces, while
+        // embedded faces bound to `<w:font w:name>` beat face full-name matches (e.g.
+        // "Times New Roman Regular", "Times New Roman Bold", "Arial Italic"), stand-ins, and
+        // `w:altName`.
+        let has_bound_embedded =
+            self.embedded_bindings.contains_key(name) && !self.is_mapper_name(name);
         let direct = |target: &FamilyName, id, info: &FaceInfo| {
             self.accepts_face(id, info, family_permitted, not_loaded)
-                && matches_direct_name(target, info)
+                && if has_bound_embedded {
+                    info.family_names.iter().any(|n| target.is(n))
+                } else {
+                    matches_direct_name(target, info)
+                }
         };
         let found = self
             .db
@@ -1111,6 +1211,9 @@ impl<'a> FontChoice<'a> {
                 })
             });
         if let Some(font) = found {
+            return self.chosen_own(font, family, (bold, italic), named);
+        }
+        if let Some(font) = self.choose_embedded(name, bold, italic, not_loaded) {
             return self.chosen_own(font, family, (bold, italic), named);
         }
         // A face of another family in the same typographic family, such as Arial Narrow for

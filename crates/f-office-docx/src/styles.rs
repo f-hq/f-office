@@ -1337,6 +1337,11 @@ impl Theme {
 /// (`w:embedRegular`, `w:embedBold`, `w:embedItalic`, or `w:embedBoldItalic`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EmbeddedFontRef {
+    /// `<w:font w:name="..."/>` family name that owns this embedded face.
+    pub(crate) family: FamilyName,
+    /// Required `OS/2` `ulCodePageRange1` bit for the owning `<w:font>` entry's `w:charset`,
+    /// when `w:charset` names a specific Windows code page (omitted and `01` default are `None`).
+    pub(crate) charset_code_page_bit: Option<u32>,
     /// Relationship ID (`r:id`) in `word/_rels/fontTable.xml.rels`.
     pub(crate) rel_id: String,
     /// Optional obfuscation GUID (`w:fontKey`) for `.odttf` XOR de-obfuscation.
@@ -1887,6 +1892,13 @@ impl FontTable {
                 .child(node, W, "charset")
                 .and_then(|set| doc.attribute(set, Some(W), "val"));
             table.record_symbol_charset(doc, node, &name, charset);
+            read_embedded_refs(
+                doc,
+                node,
+                &name,
+                charset.and_then(charset_code_page_bit),
+                &mut table.embedded,
+            );
             if !seen.insert(name.clone()) {
                 continue;
             }
@@ -1908,7 +1920,6 @@ impl FontTable {
             if let Some(alt) = alternate {
                 table.alternates.insert(name, FamilyName::new(alt));
             }
-            read_embedded_refs(doc, node, &mut table.embedded);
         }
         table
     }
@@ -1982,7 +1993,21 @@ impl FontTable {
     }
 }
 
-fn read_embedded_refs(doc: &Document, node: NodeId, out: &mut Vec<EmbeddedFontRef>) {
+fn charset_code_page_bit(value: &str) -> Option<u32> {
+    let code = u8::try_from(numbers::hex(value)?).ok()?;
+    crate::params::CHARSET_CODE_PAGE_BITS
+        .iter()
+        .find(|&&(charset, _)| charset == code)
+        .map(|&(_, bit)| bit)
+}
+
+fn read_embedded_refs(
+    doc: &Document,
+    node: NodeId,
+    family: &FamilyName,
+    charset_code_page_bit: Option<u32>,
+    out: &mut Vec<EmbeddedFontRef>,
+) {
     for tag in [
         "embedRegular",
         "embedBold",
@@ -2005,6 +2030,8 @@ fn read_embedded_refs(doc: &Document, node: NodeId, out: &mut Vec<EmbeddedFontRe
             .filter(|key| !key.is_empty())
             .map(str::to_owned);
         out.push(EmbeddedFontRef {
+            family: family.clone(),
+            charset_code_page_bit,
             rel_id: rel_id.to_owned(),
             font_key,
         });

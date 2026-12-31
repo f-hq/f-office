@@ -3021,3 +3021,139 @@ fn lazy_font_dir_demand_loads_cjk_and_explicit_svg_font_across_multiple_svgs() {
         "ExtraSvgFace SVG text must lower into non-empty #008800 vector paths, got {path_colors:?}"
     );
 }
+
+#[test]
+fn embedded_bindings_match_declared_family_beat_face_names_and_do_not_leak_internal_name() {
+    use std::collections::HashMap;
+
+    let mut db = FontDb::new();
+    let installed_carlito = db.add_font(CARLITO.to_vec()).unwrap()[0];
+    let embedded_reg = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
+
+    let mut bindings = HashMap::new();
+    bindings.insert(FamilyName::from_static("DeclaredAlias"), vec![embedded_reg]);
+    bindings.insert(FamilyName::from_static("Carlito Bold"), vec![embedded_reg]);
+    bindings.insert(FamilyName::from_static("Carlito"), vec![embedded_reg]);
+
+    let environment = lines_and_names();
+    let choice = FontChoice::new_with_embedded(&db, &environment, &Profile::base(), bindings);
+
+    // 1. `<w:font w:name>` binds case-insensitively even when internal nameID 1 is "Carlito".
+    let alias = choice
+        .face(&FamilyName::from_static("declaredalias"), false, false)
+        .expect("DeclaredAlias should resolve to its bound embedded face");
+    assert_eq!(alias.font, embedded_reg);
+    assert!(!alias.stands_in);
+
+    // 2. Installed GDI family beats embedded faces bound to the same family name.
+    let installed = choice
+        .face(&FamilyName::from_static("Carlito"), false, false)
+        .expect("Installed Carlito should resolve");
+    assert_eq!(installed.font, installed_carlito);
+
+    // 3. Bound embedded face beats face full-name ("Carlito Bold") resolution.
+    let face_name = choice
+        .face(&FamilyName::from_static("Carlito Bold"), false, false)
+        .expect("Carlito Bold with explicit embedded binding should resolve to embedded face");
+    assert_eq!(face_name.font, embedded_reg);
+
+    // 4. Without an installed face for the internal name, explicit bindings never leak it.
+    let mut embedded_only = FontDb::new();
+    let only_emb = embedded_only.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
+    let mut only_bindings = HashMap::new();
+    only_bindings.insert(FamilyName::from_static("AliasOnly"), vec![only_emb]);
+    let isolated = FontChoice::new_with_embedded(
+        &embedded_only,
+        &environment,
+        &Profile::base(),
+        only_bindings,
+    );
+    assert!(
+        isolated
+            .face(&FamilyName::from_static("Carlito"), false, false)
+            .is_none(),
+        "Internal TTF name must not match when explicit bindings bind only AliasOnly"
+    );
+    assert_eq!(
+        isolated
+            .face(&FamilyName::from_static("AliasOnly"), true, true)
+            .map(|face| face.font),
+        Some(only_emb)
+    );
+}
+
+#[test]
+fn embedded_bindings_select_style_by_internal_weight_and_italic_regardless_of_order() {
+    use std::collections::HashMap;
+
+    // Clone CARLITO with OS/2 usWeightClass set to 700 (bold) so the test stays self-contained.
+    let mut carlito_bold = CARLITO.to_vec();
+    let num_tables = usize::from(u16::from_be_bytes([carlito_bold[4], carlito_bold[5]]));
+    for idx in 0..num_tables {
+        let rec = 12 + idx * 16;
+        if &carlito_bold[rec..rec + 4] == b"OS/2" {
+            let offset =
+                u32::from_be_bytes(carlito_bold[rec + 8..rec + 12].try_into().unwrap()) as usize;
+            carlito_bold[offset + 4..offset + 6].copy_from_slice(&700_u16.to_be_bytes());
+            break;
+        }
+    }
+
+    let mut db = FontDb::new();
+    // Put bold first (simulating swapped embedRegular=Bold, embedBold=Regular).
+    let emb_bold = db.add_embedded_font(carlito_bold).unwrap()[0];
+    let emb_reg = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
+
+    let mut bindings = HashMap::new();
+    bindings.insert(
+        FamilyName::from_static("SwappedFamily"),
+        vec![emb_bold, emb_reg],
+    );
+    let choice =
+        FontChoice::new_with_embedded(&db, &FontEnvironment::default(), &Profile::base(), bindings);
+
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("SwappedFamily"), false, false)
+            .map(|f| f.font),
+        Some(emb_reg)
+    );
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("SwappedFamily"), true, false)
+            .map(|f| f.font),
+        Some(emb_bold)
+    );
+}
+
+#[test]
+fn embedded_bindings_yield_to_target_gdi_mapper_names() {
+    use std::collections::HashMap;
+
+    let mut db = FontDb::new();
+    let emb = db.add_embedded_font(CARLITO.to_vec()).unwrap()[0];
+    let mut bindings = HashMap::new();
+    bindings.insert(FamilyName::from_static("Bahnschrift SemiLight"), vec![emb]);
+    bindings.insert(FamilyName::from_static("CustomUninstalled"), vec![emb]);
+
+    let environment = FontEnvironment::default()
+        .with_mapper_names(vec![FamilyName::from_static("Bahnschrift SemiLight")]);
+    let choice = FontChoice::new_with_embedded(&db, &environment, &Profile::base(), bindings);
+
+    assert!(
+        choice
+            .face(
+                &FamilyName::from_static("Bahnschrift SemiLight"),
+                false,
+                false
+            )
+            .is_none(),
+        "GDI mapper names must not be overridden by a document-embedded font"
+    );
+    assert_eq!(
+        choice
+            .face(&FamilyName::from_static("CustomUninstalled"), false, false)
+            .map(|f| f.font),
+        Some(emb)
+    );
+}

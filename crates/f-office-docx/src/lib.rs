@@ -963,13 +963,10 @@ pub fn layout_lines(
 ) -> Result<Warned<LaidOut>, Error> {
     let profile = options.profile().map_err(Error::Configuration)?;
     let parsed = ParsedDocx::parse(package, options, &profile)?;
-    let effective = parsed
-        .embedded_fonts
-        .as_ref()
-        .map_or_else(|| fonts.clone(), |embedded| fonts.with_embedded(embedded));
+    let effective = parsed.effective_fonts(fonts);
     // The fonts that the target lacks are missing for it, also where the caller has them.
     let laid_out = {
-        let font_choice = FontChoice::of(&effective, &profile);
+        let font_choice = parsed.font_choice(&effective, &profile);
         let laid_out = lay_out_parsed(package, parsed, (&font_choice, art), &profile)?;
         // A symbol stand-in face's runs take the face that draws it, which the caller's fonts hold.
         laid_out.map(|laid_out| LaidOut {
@@ -1058,7 +1055,7 @@ pub(crate) struct ParsedDocx {
     pub(crate) styles: Styles,
     pub(crate) theme: styles::Theme,
     pub(crate) table: styles::FontTable,
-    pub(crate) embedded_fonts: Option<f_office_fonts::FontDb>,
+    pub(crate) embedded_fonts: Option<embedded_fonts::EmbeddedFonts>,
     pub(crate) numbering: Rc<Numbering>,
     pub(crate) notes: Rc<body::Notes>,
     pub(crate) endnotes: Rc<body::Notes>,
@@ -1081,6 +1078,28 @@ pub(crate) struct ParsedDocx {
 }
 
 impl ParsedDocx {
+    /// Returns a shallow clone of `fonts` with any document-embedded faces appended.
+    pub(crate) fn effective_fonts(&self, fonts: &f_office_fonts::FontDb) -> f_office_fonts::FontDb {
+        self.embedded_fonts
+            .as_ref()
+            .map_or_else(|| fonts.clone(), |embedded| embedded.merge_into(fonts))
+    }
+
+    /// Builds a [`FontChoice`] over `effective` carrying any `<w:font w:name>` bindings for the
+    /// document's embedded faces.
+    pub(crate) fn font_choice<'a>(
+        &self,
+        effective: &'a f_office_fonts::FontDb,
+        profile: &profile::Profile,
+    ) -> FontChoice<'a> {
+        match self.embedded_fonts.as_ref() {
+            Some(embedded) => {
+                FontChoice::with_embedded(effective, profile, embedded.bindings_in(effective))
+            }
+            None => FontChoice::of(effective, profile),
+        }
+    }
+
     /// The settings of the shaper that lays out the document for `profile`: those of its
     /// settings part, its quirks and its device, with the profile's rule for breaking South East
     /// Asian text, the run defaults of its template, and the machine region that gives text which

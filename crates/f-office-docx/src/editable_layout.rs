@@ -504,7 +504,7 @@ impl EditableLayoutEngine {
     /// face of the fonts draws it. It reads the font choice of the layout and changes no layout.
     #[must_use]
     pub fn drawing_family(&self, family: &str) -> Option<String> {
-        let choice = FontChoice::of(&self.fonts, &self.profile);
+        let choice = self.parsed.font_choice(&self.fonts, &self.profile);
         let name = FamilyName::new(family);
         let face = choice
             .face(&name, false, false)
@@ -518,7 +518,9 @@ impl EditableLayoutEngine {
     /// Compatifont family draws it. It reads the font choice and changes no layout.
     #[must_use]
     pub fn stand_in_family(&self, family: &str) -> Option<String> {
-        FontChoice::of(&self.fonts, &self.profile).stand_in_family(family)
+        self.parsed
+            .font_choice(&self.fonts, &self.profile)
+            .stand_in_family(family)
     }
 
     /// Whether the face that draws text that asks for the family `family`, its own or its
@@ -527,7 +529,7 @@ impl EditableLayoutEngine {
     /// such face yet. It reads the font choice and changes no layout.
     #[must_use]
     pub fn east_asian_family(&self, family: &str) -> Option<bool> {
-        let choice = FontChoice::of(&self.fonts, &self.profile);
+        let choice = self.parsed.font_choice(&self.fonts, &self.profile);
         let face = choice.face(&FamilyName::new(family), false, false)?;
         Some(
             self.fonts
@@ -540,7 +542,7 @@ impl EditableLayoutEngine {
     /// Compatifont/configured stand-in face (excluding loose family-substitute fallbacks).
     #[must_use]
     pub fn has_face_or_stand_in(&self, family: &str) -> bool {
-        let choice = FontChoice::of(&self.fonts, &self.profile);
+        let choice = self.parsed.font_choice(&self.fonts, &self.profile);
         choice
             .face(&FamilyName::new(family), false, false)
             .is_some()
@@ -1057,10 +1059,7 @@ impl EditableLayoutEngine {
     }
 
     fn effective_fonts(&self, fonts: &FontDb) -> FontDb {
-        self.parsed
-            .embedded_fonts
-            .as_ref()
-            .map_or_else(|| fonts.clone(), |embedded| fonts.with_embedded(embedded))
+        self.parsed.effective_fonts(fonts)
     }
 
     /// The paragraph that the serialized `<w:p>` element `para_xml` holds, read as the body
@@ -1282,7 +1281,7 @@ impl EditableLayoutEngine {
         fast: FastMultiPageResult,
         effective: FontDb,
     ) -> Option<IncrementalEditUpdate> {
-        let font_choice = FontChoice::of(&effective, &self.profile);
+        let font_choice = self.parsed.font_choice(&effective, &self.profile);
         let old_last_items_end = slot.multipage_last_items_end()?;
         let old_last_lines_end = slot.lines_range.end;
         let mut dirty_pages = Vec::with_capacity(fast.patches.len());
@@ -1453,7 +1452,7 @@ impl EditableLayoutEngine {
         fast: FastParagraphResult,
         effective: FontDb,
     ) -> Option<IncrementalEditUpdate> {
-        let font_choice = FontChoice::of(&effective, &self.profile);
+        let font_choice = self.parsed.font_choice(&effective, &self.profile);
         let new_items = font_choice.draw_item_stand_ins(fast.items);
         let (new_items_len, items_delta) =
             self.splice_page_items(slot.page, slot.items_range.clone(), new_items)?;
@@ -2426,7 +2425,7 @@ impl EditableLayoutEngine {
                 }
             }
         };
-        let font_choice = FontChoice::of(&effective, &self.profile);
+        let font_choice = self.parsed.font_choice(&effective, &self.profile);
 
         let (upright, turned) = turned_apart(final_pass.lines);
         let turned_empty = turned.is_empty();
@@ -2495,7 +2494,7 @@ impl EditableLayoutEngine {
         ) -> R,
     ) -> (FontDb, EarlierPass, R) {
         let effective = self.effective_fonts(fonts);
-        let font_choice = FontChoice::of(&effective, &self.profile);
+        let font_choice = self.parsed.font_choice(&effective, &self.profile);
         let html_divs = HtmlDivs::from_cache(
             &self.package,
             self.parsed.web_part.clone(),
