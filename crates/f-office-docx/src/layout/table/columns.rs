@@ -985,7 +985,7 @@ fn split_span_preferred(
     consume_pct: bool,
 ) -> (Option<Length>, Option<i64>) {
     match pw {
-        Some(PreferredWidth::Length(w)) if w > Length::ZERO => (Some(w), None),
+        Some(PreferredWidth::Length(w)) if w >= Length::ZERO => (Some(w), None),
         Some(PreferredWidth::Percent(p)) if p > 0 => {
             let take = p.min(*row_rem_pct);
             if consume_pct {
@@ -1067,7 +1067,7 @@ fn record_single_column_cell(
     let sp_col = spacing_for_column(col, ncols, scanned.spacing);
     let is_explicit_dxa = matches!(
         span.cell.width,
-        Some(PreferredWidth::Length(w)) if w > Length::ZERO
+        Some(PreferredWidth::Length(w)) if w >= Length::ZERO
     );
     let is_auto_width = span.cell.width.is_none();
     let base_min = if span.cell.no_wrap && !is_explicit_dxa {
@@ -2967,7 +2967,8 @@ fn scale_pct_around_other_min(
 
 /// The columns of a table whose columns ask for a width and others for none: those that ask for a
 /// width keep it (or their least width where wider), and the others fit to the rest of `target`
-/// (`fit_columns_to_target`, stretched as `stretch` says), where all least widths fit.
+/// (`fit_columns_to_target`, stretched as `stretch` says). Where the rest does not hold the least
+/// widths of the others, they take them, and the columns that ask for a width give way.
 fn fit_explicit_auto_tier(
     specs: &[ColumnSpec],
     target: Length,
@@ -2992,7 +2993,7 @@ fn fit_explicit_auto_tier(
         .filter_map(|&j| specs.get(j).map(|c| c.min))
         .collect();
     if exp_sum + auto_min.iter().copied().sum::<Length>() > target {
-        return None;
+        return fit_beside_least_autos(specs, target, stretch);
     }
     let auto_asked: Vec<Length> = auto_indices
         .iter()
@@ -3010,6 +3011,31 @@ fn fit_explicit_auto_tier(
         }
     }
     Some(out)
+}
+
+/// The columns of [`fit_explicit_auto_tier`] where `target` holds the least widths of all columns
+/// and not the asked widths beside those of the columns that ask for none: these take their least
+/// widths, and the others narrow to the rest.
+fn fit_beside_least_autos(
+    specs: &[ColumnSpec],
+    target: Length,
+    stretch: TwipShares,
+) -> Option<Vec<Length>> {
+    let least: Vec<Length> = specs.iter().map(|c| c.min).collect();
+    if least.iter().copied().sum::<Length>() > target {
+        return None;
+    }
+    let asked: Vec<Length> = specs
+        .iter()
+        .map(|c| {
+            if c.asked.is_auto() {
+                c.min
+            } else {
+                c.effective_asked()
+            }
+        })
+        .collect();
+    Some(fit_columns_to_target(&least, &asked, target, true, stretch))
 }
 
 impl TableGrid<'_> {
