@@ -18,6 +18,14 @@ pub(crate) enum Casing {
     DottedI,
 }
 
+/// The language tags whose capitals have no accents. Other tags of the two languages, such as `fr` and
+/// `fr-CA`, keep them.
+const UNACCENTED_TAGS: [&str; 2] = ["fr-FR", "el-GR"];
+
+/// The language tags whose capital of i has a dot. Other tags of the two languages, such as `tr-CY`
+/// and `az-AZ`, have none.
+const DOTTED_I_TAGS: [&str; 5] = ["tr", "tr-TR", "az", "az-Latn-AZ", "az-Cyrl-AZ"];
+
 /// The letters that lose their accents, after the capital that they take.
 const UNACCENTED: [(char, &str); 26] = [
     ('A', "àáâāăą"),
@@ -53,7 +61,7 @@ const UNACCENTED: [(char, &str); 26] = [
 const SMALL: &str = "µſƛɜɡɤɪɬɱɷɼʂʇᵹᶎẛ";
 
 /// The stretches of small letters that Word leaves small.
-const SMALL_RANGES: [RangeInclusive<char>; 12] = [
+const SMALL_RANGES: [RangeInclusive<char>; 13] = [
     'ȿ'..='ɀ',
     'ɐ'..='ɒ',
     'ɥ'..='ɦ',
@@ -66,6 +74,7 @@ const SMALL_RANGES: [RangeInclusive<char>; 12] = [
     'ỻ'..='ỿ',
     'ἀ'..='ῼ',
     'ⅰ'..='ⅿ',
+    'ⲁ'..='ꟿ',
 ];
 
 impl Casing {
@@ -77,11 +86,10 @@ impl Casing {
         let Some(lang) = lang else {
             return Self::Accented;
         };
-        let primary = lang.split('-').next().unwrap_or(lang);
-        let is = |tags: [&str; 2], tag: &str| tags.iter().any(|one| one.eq_ignore_ascii_case(tag));
-        if is(["fr-FR", "el-GR"], lang) {
+        let is = |tags: &[&str]| tags.iter().any(|tag| tag.eq_ignore_ascii_case(lang));
+        if is(&UNACCENTED_TAGS) {
             Self::Unaccented
-        } else if is(["tr", "az"], primary) {
+        } else if is(&DOTTED_I_TAGS) {
             Self::DottedI
         } else {
             Self::Accented
@@ -142,16 +150,21 @@ mod tests {
 
     #[test]
     fn turkish_and_azerbaijani_have_a_capital_i_with_a_dot() {
-        for lang in ["tr-TR", "tr", "az-Latn-AZ"] {
+        for lang in ["tr-TR", "tr", "TR-tr", "az-Latn-AZ"] {
             assert_eq!(capitals(Some(lang), "i ı é"), "İ I É");
         }
-        assert_eq!(capitals(Some("en-US"), "i ı"), "I I");
+        for lang in ["en-US", "tr-CY", "az-AZ"] {
+            assert_eq!(capitals(Some(lang), "i ı"), "I I");
+        }
     }
 
     #[test]
     fn a_letter_without_one_capital_letter_stays_small() {
-        let same = "ß ŉ ǰ ﬁ µ ſ ა և ἀ ᾳ ὰ ⅳ ɐ ɤ ɼ ẛ";
+        let same = "ß ŉ ǰ ﬁ µ ſ ა և ἀ ᾳ ὰ ⅳ ɐ ɤ ɼ ẛ ⲁ ꜳ";
         assert_eq!(capitals(None, same), same);
-        assert_eq!(capitals(None, "ǆ ǅ ɔ я ա ς ⓐ ḁ ẕ ế"), "Ǆ Ǆ Ɔ Я Ա Σ Ⓐ Ḁ Ẕ Ế");
+        assert_eq!(
+            capitals(None, "ǆ ǅ ɔ я ա ς ⓐ ḁ ẕ ế ａ ⱡ"),
+            "Ǆ Ǆ Ɔ Я Ա Σ Ⓐ Ḁ Ẕ Ế Ａ Ⱡ"
+        );
     }
 }
