@@ -9,7 +9,9 @@
 //! viewport ([`crate::viewport::Viewport`]) takes the pages and the text that each layout
 //! changed, and draws the pages that the viewer core asks for.
 
-use std::cell::Cell;
+mod stories;
+
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -20,7 +22,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
     Affinity, BlockChange, ChangeSet, CommentThread, Commit, EditPosition, EditRange, Fragment,
-    NodeKey, TrackedChange, VersionId,
+    NodeKey, StoryKey, TrackedChange, VersionId,
 };
 use f_office::{Address, Document, MarkupMode, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
@@ -50,6 +52,8 @@ use crate::flat_text::FlatText;
 use crate::perf::EditTiming;
 use crate::roster::Signatures;
 use crate::work::{self, Counter};
+use stories::StoryPlaces;
+pub use stories::{MarginLabel, MarginPages, PageMargins, page_of};
 
 /// The time that one idle slice of the tail reflow may take: it lays out a page at a time, at
 /// least one page, and another only while the time spent and the time of the last page fit in
@@ -272,9 +276,22 @@ pub struct DocSession {
     word_accounts: BTreeMap<String, String>,
     /// The body's story text of the last layout, as the session maps by it.
     body_text: BodyText,
+    /// Where the stories besides the body stand in the pages' text of the last layout, read
+    /// once a place in one of them is needed.
+    story_places: RefCell<Option<Rc<StoryPlaces>>>,
+    /// The page of the last place in a header, a footer or a text box that the session mapped
+    /// from the pages' text: a header shows the same paragraphs on each page that it heads, and
+    /// the caret stays on the page where the person put it.
+    story_page: Cell<Option<usize>>,
+    /// What each page of the last layout that was asked shows of its header and its footer.
+    page_margins: RefCell<HashMap<usize, PageMargins>>,
     /// The body's text as one string of the current version of the source, which the
     /// platform's text input and the page's tests read.
     flat: Arc<FlatText>,
+    /// The text of the active story as one string, with the story and the markup mode that it
+    /// was read in, while the active story is not the body: the platform's text input reads it
+    /// in place of the body's.
+    story_flat: Option<(StoryKey, MarkupMode, Arc<FlatText>)>,
     pub last_layout_ms: f64,
     pub font_face_count: usize,
     /// How long the last writing of the document's file took, in milliseconds.
@@ -424,7 +441,11 @@ impl DocSession {
             file_authors,
             word_accounts,
             body_text,
+            story_places: RefCell::new(None),
+            story_page: Cell::new(None),
+            page_margins: RefCell::new(HashMap::new()),
             flat,
+            story_flat: None,
             last_layout_ms: t0.elapsed().as_secs_f64() * 1000.0,
             font_face_count,
             last_serialize_ms: Cell::new(None),
@@ -678,12 +699,39 @@ impl DocSession {
     }
 
     /// The place of the pages' text that shows `position` of the document's source, in the
-    /// story text of the body of the last layout; none for a position of a paragraph that the
-    /// text does not show.
+    /// story text of the last layout: of the body, or of the story besides it that holds the
+    /// position, on the page of the last place there that the session mapped when the story
+    /// shows it on many pages ([`Self::edit_position_of`]); none for a position of a paragraph
+    /// that the text does not show.
     #[must_use]
     pub fn text_place_of(&self, position: EditPosition) -> Option<TextPlace> {
-        let paragraph = self.body_paragraph_of(position.paragraph)?;
-        place_in(paragraph, &self.paragraph_map(paragraph)?, position)
+        if let Some(paragraph) = self.body_paragraph_of(position.paragraph) {
+            return place_in(paragraph, &self.paragraph_map(paragraph)?, position);
+        }
+        let (story, index) = self.story_paragraph_of(position.paragraph)?;
+        let map = self.story_map(story, index)?;
+        story_place_in(story, index, &map, position)
+    }
+
+    /// The paragraph of the pages' text of the last layout that shows the source's paragraph
+    /// `paragraph` of a story besides the body, on the page of the last place there that the
+    /// session mapped when the story shows it on many pages.
+    fn story_paragraph_of(&self, paragraph: NodeKey) -> Option<(TextStory, usize)> {
+        if let Some(places) = self.story_places.borrow().as_ref() {
+            return places.shown(paragraph, self.story_page.get());
+        }
+        let places = Rc::new(StoryPlaces::of(self.session.host().engine()));
+        let shown = places.shown(paragraph, self.story_page.get());
+        self.story_places.replace(Some(places));
+        shown
+    }
+
+    /// The map between the text of the source's paragraph that the paragraph `index` of the
+    /// story text of `story` shows and the text that the pages show of it.
+    fn story_map(&self, story: TextStory, index: usize) -> Option<ShownMap> {
+        let shown = self.story_paragraphs_in(story, index..index + 1).pop()?;
+        work::count(Counter::ParagraphMapsBuilt, 1);
+        self.source().shown_map(&shown.head, &shown.text)
     }
 
     /// The ranges of the pages' text that show `ranges` of the document's source, in their
@@ -693,7 +741,10 @@ impl DocSession {
     pub fn text_ranges_of(&self, ranges: &[EditRange]) -> Vec<Option<TextRange>> {
         let mut maps: HashMap<usize, Option<ShownMap>> = HashMap::new();
         let mut place = |position: EditPosition| {
-            let paragraph = self.body_paragraph_of(position.paragraph)?;
+            let Some(paragraph) = self.body_paragraph_of(position.paragraph) else {
+                // A range of a story besides the body, such as another person's in a header.
+                return self.text_place_of(position);
+            };
             let map = maps
                 .entry(paragraph)
                 .or_insert_with(|| self.paragraph_map(paragraph))
@@ -723,6 +774,12 @@ impl DocSession {
             .map(|range| {
                 let first = self.body_paragraph_of(range.start.paragraph);
                 let last = self.body_paragraph_of(range.end.paragraph);
+                let story = self.source().story_of(range.start.paragraph);
+                if first.is_none() && story.is_some_and(|story| story != StoryKey::Body) {
+                    // A range of a story besides the body, which a story's paragraphs hold
+                    // whole.
+                    return self.text_range_of(*range);
+                }
                 if first.is_some_and(|first| first >= shown.end)
                     || last.is_some_and(|last| last < shown.start)
                 {
@@ -808,15 +865,21 @@ impl DocSession {
         self.source().shown_map(&shown.head, &shown.text)
     }
 
-    /// The position of the document's source that `place` of the pages' text shows; none for a
-    /// place of a story other than the body, or of a paragraph that the source does not hold,
-    /// such as one that F-Office made itself.
+    /// The position of the document's source that `place` of the pages' text shows, in the body
+    /// or in a story besides it; none for a place of a paragraph that the source does not hold,
+    /// such as one that F-Office made itself. A place in a header, a footer or a text box keeps
+    /// its page, on which [`Self::text_place_of`] then shows that story's positions.
     #[must_use]
     pub fn edit_position_of(&self, place: TextPlace) -> Option<EditPosition> {
-        if place.story != TextStory::Body {
-            return None;
-        }
-        let map = self.paragraph_map(place.at.paragraph)?;
+        let map = if place.story == TextStory::Body {
+            self.paragraph_map(place.at.paragraph)?
+        } else {
+            let map = self.story_map(place.story, place.at.paragraph)?;
+            if let Some(page) = page_of(place.story) {
+                self.story_page.set(Some(page));
+            }
+            map
+        };
         let affinity = if place.line_end {
             Affinity::Before
         } else {
@@ -1074,6 +1137,7 @@ impl DocSession {
         if let Some(flat) = self.flat.followed(before, self.session.source(), &changes) {
             self.flat = Arc::new(flat);
         }
+        self.follow_story_text(!changes.is_empty());
         if !updates.is_empty() {
             self.last_layout_ms = t0.elapsed().as_secs_f64() * 1000.0;
             self.layout_error = None;
@@ -1352,6 +1416,9 @@ impl DocSession {
         changes: &[Arc<ChangeSet>],
         tail_pages: Option<&[usize]>,
     ) {
+        // The stories besides the body and the pages' margins are read again once needed.
+        *self.story_places.get_mut() = None;
+        self.page_margins.get_mut().clear();
         let engine = self.session.host().engine();
         let before = (self.body_text.paragraphs, self.body_text.top_paragraphs);
         let after_paragraphs = engine.text_map().story_paragraph_count(TextStory::Body);
@@ -1586,17 +1653,57 @@ impl DocSession {
         self.flat.offset(position)
     }
 
-    /// Replaces a UTF-8 byte range of [`Self::flat_text`] through the [`EditorSession`], whose
+    /// The text of the active story as one string, which the platform's text input reads: the
+    /// body's ([`Self::flat_text`]), or that of the header, the footer, the note or the text box
+    /// of the caret.
+    #[must_use]
+    pub fn input_text(&self) -> &Arc<FlatText> {
+        self.story_flat
+            .as_ref()
+            .map_or(&self.flat, |(_, _, flat)| flat)
+    }
+
+    /// The position of the active story's text at the UTF-8 byte `byte_offset` of
+    /// [`Self::input_text`]; an offset past the text's end gives the end of its last paragraph.
+    pub fn input_position(&self, byte_offset: usize) -> Option<EditPosition> {
+        self.input_text().position(byte_offset)
+    }
+
+    /// The UTF-8 byte of [`Self::input_text`] at the position `position` of the active story.
+    pub fn input_offset(&self, position: EditPosition) -> usize {
+        self.input_text().offset(position)
+    }
+
+    /// Reads the text of the active story again, when it is not the body, after a change of the
+    /// story, of the version or of the markup mode, or after `changed`, a change of what the
+    /// source shows within one version, as an input method's composition makes.
+    fn follow_story_text(&mut self, changed: bool) {
+        let story = self.session.active_story();
+        if story == StoryKey::Body {
+            self.story_flat = None;
+            return;
+        }
+        let source = self.session.source();
+        let markup = source.markup();
+        let held = self.story_flat.as_ref().is_some_and(|(held, mode, flat)| {
+            *held == story && *mode == markup && flat.version() == source.version()
+        });
+        if !held || changed {
+            self.story_flat = Some((story, markup, Arc::new(FlatText::of_story(source, story))));
+        }
+    }
+
+    /// Replaces a UTF-8 byte range of [`Self::input_text`] through the [`EditorSession`], whose
     /// transactions the engine lays out; returns the byte of the selection's focus after it.
     pub fn replace_byte_range(&mut self, range: Range<usize>, replacement: &str) -> Result<usize> {
-        let len = self.flat.len();
+        let len = self.input_text().len();
         let start = range.start.min(len);
         let end = range.end.max(start).min(len);
         let start_pos = self
-            .flat_offset_to_edit_position(start)
+            .input_position(start)
             .context("start position out of bounds")?;
         let end_pos = self
-            .flat_offset_to_edit_position(end)
+            .input_position(end)
             .context("end position out of bounds")?;
         let selection = Selection::new(start_pos, end_pos);
 
@@ -1617,7 +1724,7 @@ impl DocSession {
             })
             .map_err(|err| anyhow!("replace range refused: {err}"))?;
         }
-        Ok(self.edit_position_to_flat_offset(self.session.selection().focus))
+        Ok(self.input_offset(self.session.selection().focus))
     }
 }
 
@@ -1691,6 +1798,24 @@ const fn body_place(paragraph: usize, offset: u32) -> TextPlace {
 /// paragraph does not hold.
 fn place_in(paragraph: usize, map: &ShownMap, position: EditPosition) -> Option<TextPlace> {
     Some(body_place(paragraph, map.shown_offset(position)?))
+}
+
+/// The place of the pages' text that shows `position` in the paragraph `paragraph` of the story
+/// text of `story`, whose map is `map`, as [`place_in`] gives it in the body's.
+fn story_place_in(
+    story: TextStory,
+    paragraph: usize,
+    map: &ShownMap,
+    position: EditPosition,
+) -> Option<TextPlace> {
+    Some(TextPlace {
+        story,
+        at: StoryOffset {
+            paragraph,
+            offset: map.shown_offset(position)?,
+        },
+        line_end: false,
+    })
 }
 
 /// Converts an RGBA8 `f_office_raster::Pixmap` into a BGRA8 GPUI `RenderImage`.

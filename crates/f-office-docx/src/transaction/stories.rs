@@ -6,11 +6,13 @@
 
 use f_office_xml::{NodeKey, XmlPart};
 
-use super::markup::{body_of, elements, is_paragraph};
+use super::markup::{body_of, elements, is_paragraph, w_child};
 use super::navigation::path;
+use super::query::section_of;
 use super::{Affinity, Block, EditPosition, EditRange, HeaderPages, SourceDocument, SourceParts};
 use crate::body::alternate_branch;
-use crate::ns::{MC, R, REL_ENDNOTES, REL_FOOTNOTES, W};
+use crate::ns::{MC, R, REL_ENDNOTES, REL_FOOTNOTES, REL_SETTINGS, W};
+use crate::on_off::on_unless_off;
 use crate::parts::PartTrees;
 use crate::sources::StoryKey;
 
@@ -121,6 +123,46 @@ pub(super) fn stories_of(part: &XmlPart) -> Vec<StoryKey> {
         }
     }
     found
+}
+
+/// The paragraph of `part`, the main part, that ends the section of the properties `section`;
+/// none for the last section of the body, whose properties stand in no paragraph.
+pub(super) fn section_end(part: &XmlPart, section: NodeKey) -> Option<NodeKey> {
+    part.parent(section)
+        .filter(|properties| part.is(*properties, W, "pPr"))
+        .and_then(|properties| part.parent(properties))
+}
+
+/// Whether the first page of the section of the properties `section` of `part` has a header and
+/// a footer of its own (`w:titlePg`).
+pub(super) fn has_own_first_page(part: &XmlPart, section: NodeKey) -> bool {
+    w_child(part, section, "titlePg")
+        .is_some_and(|node| on_unless_off(part.attribute(node, Some(W), "val")))
+}
+
+/// Whether the settings part `part` gives the even pages headers and footers of their own
+/// (`w:evenAndOddHeaders`).
+pub(super) fn tells_even_pages(part: &XmlPart) -> bool {
+    part.root_element().is_ok_and(|root| {
+        part.children(root).any(|child| {
+            part.is(child, W, "evenAndOddHeaders")
+                && on_unless_off(part.attribute(child, Some(W), "val"))
+        })
+    })
+}
+
+/// The section of the body that a place of the body lies in (**Section place**).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SectionPlace {
+    /// Its index among the sections of the body, from 0.
+    pub index: usize,
+    /// The number of the sections of the body.
+    pub count: usize,
+    /// The paragraph that ends it; none for the last section of the body.
+    pub end: Option<NodeKey>,
+    /// Whether its first page has a header and a footer of its own (`w:titlePg`).
+    pub own_first_page: bool,
 }
 
 /// A header or a footer that a section names itself (**Section margin**).
@@ -366,10 +408,7 @@ impl SourceDocument {
         let part = self.main();
         let mut found = Vec::new();
         for section in sections_of(part) {
-            let end = part
-                .parent(section)
-                .filter(|properties| part.is(*properties, W, "pPr"))
-                .and_then(|properties| part.parent(properties));
+            let end = section_end(part, section);
             for reference in part.children(section) {
                 let header = part.is(reference, W, "headerReference");
                 if !header && !part.is(reference, W, "footerReference") {
@@ -389,6 +428,51 @@ impl SourceDocument {
             }
         }
         found
+    }
+
+    /// The section of the body that the place `at` of the body lies in (**Section place**); none
+    /// for a place of another story, and for a body without the properties of a section.
+    #[must_use]
+    pub fn section_at(&self, at: EditPosition) -> Option<SectionPlace> {
+        let part = self.main();
+        if at.paragraph.part() != 0 {
+            return None;
+        }
+        let section = section_of(part, at.paragraph)?;
+        let sections = sections_of(part);
+        let index = sections.iter().position(|node| *node == section)?;
+        Some(SectionPlace {
+            index,
+            count: sections.len(),
+            end: section_end(part, section),
+            own_first_page: has_own_first_page(part, section),
+        })
+    }
+
+    /// Whether the even pages of every section have headers and footers of their own
+    /// (`w:evenAndOddHeaders` of the settings part).
+    #[must_use]
+    pub fn tells_even_pages(&self) -> bool {
+        self.part_of_type(REL_SETTINGS).is_some_and(tells_even_pages)
+    }
+
+    /// The note whose reference is the character on the side of its affinity of the place `at`
+    /// in the text: the character before it for [`Affinity::Before`], the one after it for
+    /// [`Affinity::After`], as a double click on the reference's mark finds it. None where that
+    /// character is no reference to a note.
+    #[must_use]
+    pub fn note_at(&self, at: EditPosition) -> Option<StoryKey> {
+        let map = self.text(at.paragraph).ok()?;
+        let offset = at.offset as usize;
+        map.walk()
+            .stops
+            .iter()
+            .filter(|stop| stop.width > 0)
+            .filter(|stop| match at.affinity {
+                Affinity::Before => stop.at + stop.width == offset,
+                Affinity::After => stop.at == offset,
+            })
+            .find_map(|stop| self.note_of(stop.node))
     }
 
     /// The note that the reference `reference` in the text names: none for another element, and

@@ -574,9 +574,11 @@ impl Bridge {
             .chain(changes.blocks.iter().copied().map(BlockChange::node))
             .collect();
         self.write_touched(doc, source, &touched, pen)?;
-        if touched
-            .iter()
-            .any(|node| node.part() != 0 || source.is_section(*node))
+        // A change of the settings may turn the even pages' own headers and footers on or off.
+        if defined
+            || touched
+                .iter()
+                .any(|node| node.part() != 0 || source.is_section(*node))
         {
             self.write_margins(doc, source, pen)?;
         }

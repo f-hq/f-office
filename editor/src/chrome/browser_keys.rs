@@ -84,6 +84,30 @@ pub fn dom_keystroke(code: &str, key: &str, modifiers: Modifiers) -> Keystroke {
     }
 }
 
+/// The systems that a key of the command table holds on, when it holds on some only: Word gives
+/// some commands another key on a Mac, such as Insert Endnote, Cmd+Option+E there and
+/// Ctrl+Alt+D on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeySystems {
+    /// A Mac's, macOS and iOS, named `mac:` before the key.
+    Mac,
+    /// Those of Windows and Linux, named `pc:` before the key.
+    Pc,
+}
+
+/// The systems that a key of the command table names before a colon, such as `mac:cmd-alt-e`,
+/// and the key without them; a key without a name holds on every system.
+#[must_use]
+pub fn system_key(key: &str) -> (Option<KeySystems>, &str) {
+    if let Some(key) = key.strip_prefix("mac:") {
+        (Some(KeySystems::Mac), key)
+    } else if let Some(key) = key.strip_prefix("pc:") {
+        (Some(KeySystems::Pc), key)
+    } else {
+        (None, key)
+    }
+}
+
 /// Where the editor's keys run: the system, which reads the `secondary` modifier of a key as
 /// Cmd on a Mac and as Ctrl elsewhere, and whether a browser that keeps its own keys runs the
 /// editor.
@@ -139,11 +163,24 @@ impl KeyHost {
         matches!(self.os, OperatingSystem::Mac | OperatingSystem::Ios)
     }
 
+    /// The key of the command table `key` as the system reads it, without the systems that it
+    /// names ([`system_key`]); none when it names other systems.
+    #[must_use]
+    pub fn system_key(self, key: &str) -> Option<&str> {
+        match system_key(key) {
+            (Some(KeySystems::Mac), key) => self.is_mac().then_some(key),
+            (Some(KeySystems::Pc), key) => (!self.is_mac()).then_some(key),
+            (None, key) => Some(key),
+        }
+    }
+
     /// The keystrokes of a key in GPUI's notation, such as `secondary-shift-r`, read for the
-    /// system; none when the key does not parse or the browser keeps its first keystroke.
+    /// system; none when the key names other systems ([`system_key`]), does not parse, or the
+    /// browser keeps its first keystroke.
     #[must_use]
     pub fn keystrokes(self, key: &str) -> Option<Vec<Keystroke>> {
-        let keystrokes = key
+        let keystrokes = self
+            .system_key(key)?
             .split_whitespace()
             .map(|part| Keystroke::parse_with_os(part, self.os))
             .collect::<Result<Vec<_>, _>>()
@@ -283,6 +320,7 @@ mod tests {
                 .iter()
                 .filter(|row| web.offers_row(row.desktop_only))
                 .flat_map(|row| row.keys.iter().copied())
+                .filter(|key| desktop.system_key(key).is_some())
                 .chain(TopMenu::ALL.iter().map(|menu| menu.key()));
             let mut dropped = Vec::new();
             for key in keys {

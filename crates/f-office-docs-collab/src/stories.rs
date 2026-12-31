@@ -14,7 +14,7 @@ use f_office::transaction::{
     Affinity, Block, Commit, Edit, EditPosition, HeaderPages, NodeKey, PropertyOwner,
     SourceDocument, StoryKey, XmlPart,
 };
-use loro::{LoroDoc, LoroMap};
+use loro::{LoroDoc, LoroMap, LoroValue, ValueOrContainer};
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost, Place};
@@ -174,6 +174,42 @@ const LAST_SECTION_ENTRY: &str = "section";
 /// That markup in `doc`.
 pub(crate) fn shared_section(doc: &LoroDoc) -> Option<String> {
     string_of(doc.get_map(MARGINS).get(LAST_SECTION_ENTRY)?.as_value())
+}
+
+/// The start of the key of the entry of the map of margins that says whether the first page of a
+/// section has a header and a footer of its own, once a copy turned that off or on again while
+/// another copy had given that page one: the key of the section follows it.
+const FIRST_PAGE_SWITCH: &str = "first-page";
+
+/// The entry of the map of margins that says whether the even pages have headers and footers of
+/// their own, once a copy turned that off or on again while another copy had given those pages
+/// one.
+const EVEN_PAGES_SWITCH: &str = "even-pages";
+
+/// The key of the switch of the first page of the section of the key `section`.
+fn first_page_switch(section: &str) -> String {
+    format!("{FIRST_PAGE_SWITCH}{MARGIN_SEPARATOR}{section}")
+}
+
+/// What the switch of the key `key` in the map of margins `shared` says; none before a copy wrote
+/// it.
+fn switch_of(shared: &LoroMap, key: &str) -> Option<bool> {
+    match shared.get(key)? {
+        ValueOrContainer::Value(LoroValue::Bool(on)) => Some(on),
+        _ => None,
+    }
+}
+
+/// The keys of the sections of the switches of the first pages in the map of margins `shared`.
+fn switched_sections(shared: &LoroMap) -> BTreeSet<String> {
+    let prefix = format!("{FIRST_PAGE_SWITCH}{MARGIN_SEPARATOR}");
+    let mut found = BTreeSet::new();
+    shared.for_each(|key, _| {
+        if let Some(section) = key.strip_prefix(&prefix) {
+            found.insert(section.to_owned());
+        }
+    });
+    found
 }
 
 /// The IDs of the relationships by which the sections of `part` name their headers and footers.
@@ -558,6 +594,74 @@ impl Bridge {
                 shared.delete(&entry)?;
             }
         }
+        self.write_switches(&shared, source)
+    }
+
+    /// Writes the switches of the first and the even pages of `source` where they differ from
+    /// what the map of margins `shared` says of them. A section whose first page a copy gave a
+    /// header or a footer, and the even pages once a copy gave them one, take an entry that says
+    /// whether those pages have their own, so that a copy that turns that off, or on again,
+    /// reaches the others while the headers and the footers of those pages stay named. Without
+    /// an entry those pages have their own, as the copy that gave them one made them.
+    fn write_switches(&self, shared: &LoroMap, source: &SourceDocument) -> Result<(), CollabError> {
+        let given: Vec<(String, HeaderPages)> = margin_entries(shared)
+            .iter()
+            .filter_map(|(key, _)| {
+                Margin::parse(key).map(|margin| (margin.section.to_owned(), margin.pages))
+            })
+            .collect();
+        let mut sections = switched_sections(shared);
+        sections.extend(
+            given
+                .iter()
+                .filter(|(_, pages)| *pages == HeaderPages::First)
+                .map(|(section, _)| section.clone()),
+        );
+        for section in sections {
+            let Some(at) = self.place_in_section(source, &section) else {
+                continue;
+            };
+            let own = source
+                .section_at(at)
+                .is_some_and(|place| place.own_first_page);
+            let key = first_page_switch(&section);
+            if switch_of(shared, &key).unwrap_or(true) != own {
+                shared.insert(&key, own)?;
+            }
+        }
+        let said = switch_of(shared, EVEN_PAGES_SWITCH);
+        let even_given = given.iter().any(|(_, pages)| *pages == HeaderPages::Even);
+        let own = source.tells_even_pages();
+        if (even_given || said.is_some()) && said.unwrap_or(true) != own {
+            shared.insert(EVEN_PAGES_SWITCH, own)?;
+        }
+        Ok(())
+    }
+
+    /// Makes the first and the even pages of the engine's document have headers and footers of
+    /// their own as the switches of the map of margins `shared` say, once a copy wrote them.
+    fn sync_switches(
+        &self,
+        shared: &LoroMap,
+        host: &mut dyn EngineHost,
+        commits: &mut Vec<Commit>,
+    ) -> Result<(), CollabError> {
+        for section in switched_sections(shared) {
+            let on = switch_of(shared, &first_page_switch(&section));
+            let at = self.place_in_section(host.source(), &section);
+            let (Some(on), Some(at)) = (on, at) else {
+                continue;
+            };
+            let held = host.source().section_at(at);
+            if held.is_some_and(|place| place.own_first_page != on) {
+                commits.push(host.transact(&[Edit::SetOwnFirstPage { at, on }])?);
+            }
+        }
+        if let Some(on) = switch_of(shared, EVEN_PAGES_SWITCH)
+            && host.source().tells_even_pages() != on
+        {
+            commits.push(host.transact(&[Edit::SetEvenAndOddHeaders { on }])?);
+        }
         Ok(())
     }
 
@@ -632,13 +736,15 @@ impl Bridge {
         let of_first_page = |margin: Margin<'_>| {
             margin.section == LAST_SECTION && margin.pages == HeaderPages::First
         };
-        let own_page = wanted
-            .iter()
-            .any(|key| Margin::parse(key).is_some_and(of_first_page));
+        // Where a switch says whether the first page has its own, the switch sets it below.
+        let own_page = switch_of(&shared, &first_page_switch(LAST_SECTION)).is_some()
+            || wanted
+                .iter()
+                .any(|key| Margin::parse(key).is_some_and(of_first_page));
         self.sync_section(doc, host, own_page, commits)?;
         let made = |bridge: &Self| bridge.stories.keys().any(|id| Margin::parse(id).is_some());
         if wanted.is_empty() && !made(self) {
-            return Ok(());
+            return self.sync_switches(&shared, host, commits);
         }
         let mut named = BTreeSet::new();
         for margin in host.source().section_margins() {
@@ -649,14 +755,23 @@ impl Bridge {
             named.extend(id.filter(|id| Margin::parse(id).is_some()));
         }
         // One that the section names and does not show, since its properties that came from
-        // another copy do not tell the first or the even pages apart, is given again.
+        // another copy do not tell the first or the even pages apart, is given again; one whose
+        // pages a switch turned off stays as it is.
         named.retain(|key: &String| {
             let shown = Margin::parse(key).is_some_and(|margin| {
                 let at = self.place_in_section(host.source(), margin.section);
                 let shown = |at| (host.source()).shown_margin(at, margin.pages, margin.header);
                 at.and_then(shown).is_some()
             });
-            shown || !wanted.contains(key)
+            let off = Margin::parse(key).is_some_and(|margin| {
+                let switch = match margin.pages {
+                    HeaderPages::First => first_page_switch(margin.section),
+                    HeaderPages::Even => EVEN_PAGES_SWITCH.to_owned(),
+                    _ => return false,
+                };
+                switch_of(&shared, &switch) == Some(false)
+            });
+            shown || off || !wanted.contains(key)
         });
         for (key, gives) in named
             .difference(&wanted)
@@ -681,7 +796,8 @@ impl Bridge {
                 self.sync_named(doc, host, key, (commits, synced))?;
             }
         }
-        Ok(())
+        // A margin given again turns its pages on, which a switch may turn off.
+        self.sync_switches(&shared, host, commits)
     }
 
     /// A place of the body in the section of the key `section`.

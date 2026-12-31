@@ -256,3 +256,77 @@ fn a_selection_in_a_header_holds_the_paragraphs_between_its_ends() {
     assert!(session.selection_holds(within));
     assert!(!session.selection_holds(body));
 }
+
+/// Different First Page and Different Odd & Even turn on and off from within a header, each as
+/// one step that the undo takes back, and the caret stays where it is.
+#[test]
+fn the_switches_of_the_first_and_the_even_pages_turn_on_and_off_from_a_header() {
+    let mut session = session("Body text");
+    run(
+        &mut session,
+        [EditorCommand::InsertHeader(HeaderPages::Default)],
+    );
+    let header = session.active_story();
+    let first = |session: &EditorSession| {
+        let start = session.source().start().unwrap();
+        session.source().section_at(start).unwrap().own_first_page
+    };
+    run(&mut session, [EditorCommand::SetOwnFirstPage(true)]);
+    assert!(first(&session));
+    assert_eq!(session.active_story(), header);
+    run(&mut session, [EditorCommand::SetEvenAndOddHeaders(true)]);
+    assert!(session.source().tells_even_pages());
+    run(
+        &mut session,
+        [
+            EditorCommand::SetOwnFirstPage(false),
+            EditorCommand::SetEvenAndOddHeaders(false),
+        ],
+    );
+    assert!(!first(&session) && !session.source().tells_even_pages());
+    run(&mut session, [EditorCommand::Undo]);
+    assert!(session.source().tells_even_pages());
+    // A switch that is so already changes nothing and makes no step.
+    let revision = session.revision();
+    for command in [
+        EditorCommand::SetOwnFirstPage(false),
+        EditorCommand::SetEvenAndOddHeaders(true),
+    ] {
+        assert_eq!(session.dispatch(command), Ok(CommandOutcome::NoOp));
+    }
+    assert_eq!(
+        (session.revision(), session.active_story()),
+        (revision, header)
+    );
+}
+
+/// Remove Header takes the header from its section and puts the caret back into the body, where
+/// it stood before the header opened; with no header shown, it changes nothing.
+#[test]
+fn remove_header_takes_the_shown_header_and_goes_back_to_the_body() {
+    let mut session = session("Body text");
+    let caret = session.selection();
+    run(
+        &mut session,
+        [
+            EditorCommand::InsertHeader(HeaderPages::Default),
+            typed("Head"),
+            EditorCommand::RemoveHeader(HeaderPages::Default),
+        ],
+    );
+    assert_eq!(session.active_story(), StoryKey::Body);
+    assert_eq!(session.selection().focus.offset, caret.focus.offset);
+    let start = session.source().start().unwrap();
+    let shown = session
+        .source()
+        .shown_margin(start, HeaderPages::Default, true);
+    assert_eq!(shown, None);
+    assert_eq!(
+        session.dispatch(EditorCommand::RemoveHeader(HeaderPages::Default)),
+        Ok(CommandOutcome::NoOp)
+    );
+    assert_eq!(
+        session.dispatch(EditorCommand::RemoveFooter(HeaderPages::First)),
+        Ok(CommandOutcome::NoOp)
+    );
+}

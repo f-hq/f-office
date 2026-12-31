@@ -374,6 +374,49 @@ fn a_new_header_stays_through_a_page_setup() {
     assert_eq!(header(&room.clients[1]), Some(held));
 }
 
+/// A copy that turns off Different First Page, or Different Odd & Even, where another copy gave
+/// those pages a header, turns it off in every copy, and the header stays named; turned on again,
+/// every copy shows that header again.
+#[test]
+fn a_switch_of_the_first_or_the_even_pages_reaches_every_copy() {
+    for pages in [HeaderPages::First, HeaderPages::Even] {
+        let mut room = Room::new(&document(&["one", "two"], None), &[1, 2]);
+        let client = room.client(0);
+        let at = last(client);
+        edit(client, Edit::InsertHeader { at, pages });
+        room.sync();
+        room.check();
+        let switch = |on: bool, client: &Client| {
+            if pages == HeaderPages::First {
+                Edit::SetOwnFirstPage {
+                    at: last(client),
+                    on,
+                }
+            } else {
+                Edit::SetEvenAndOddHeaders { on }
+            }
+        };
+        let shown = |client: &Client| client.source().shown_margin(last(client), pages, true);
+        for on in [false, true, false] {
+            let client = room.client(1);
+            let made = switch(on, client);
+            edit(client, made);
+            room.sync();
+            room.check();
+            for copy in 0..2 {
+                let source = room.clients[copy].source();
+                assert_eq!(shown(&room.clients[copy]).is_some(), on, "{pages:?} {on} {copy}");
+                assert!(source.section_margins().iter().any(|margin| margin.pages == pages));
+            }
+        }
+        // A copy that comes later takes the switch as it stands.
+        let state = room.clients[0].doc().export_snapshot().unwrap();
+        let joined = join(&state, 3);
+        assert_eq!(dump(joined.source()), dump(room.clients[0].source()));
+        assert_eq!(shown(&joined), None, "{pages:?}");
+    }
+}
+
 /// A new text box comes to the other copies with its text, which they then edit.
 #[test]
 fn a_new_text_box_comes_with_its_text() {

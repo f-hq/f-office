@@ -487,6 +487,28 @@ impl EditorView {
         )
     }
 
+    /// The selection's anchor and focus, UTF-8 byte offsets of the active story's text
+    /// ([`DocSession::input_text`]), which the platform's text input reads.
+    pub(crate) fn input_selection(&self) -> (usize, usize) {
+        let selection = self.doc.session().selection();
+        (
+            self.doc.input_offset(selection.anchor),
+            self.doc.input_offset(selection.focus),
+        )
+    }
+
+    /// Selects from `anchor` to `head`, UTF-8 byte offsets of the active story's text, in the
+    /// session and in the viewer core, as the platform's text input asks.
+    pub(crate) fn set_input_selection(&mut self, anchor: usize, head: usize) {
+        if let (Some(anchor), Some(focus)) = (
+            self.doc.input_position(anchor),
+            self.doc.input_position(head),
+        ) {
+            self.set_session_selection(Selection::new(anchor, focus));
+            self.selection_to_core();
+        }
+    }
+
     /// The selection as an ordered UTF-8 byte range of the session's body text.
     #[must_use]
     pub fn selection_range(&self) -> Range<usize> {
@@ -583,7 +605,10 @@ impl EditorView {
             return Rc::clone(&read.items);
         }
         let colors = session.host().engine().author_colors();
-        let (threads, changes) = (session.comment_threads(), session.tracked_changes());
+        let (threads, changes) = (
+            session.comment_threads(),
+            session.tracked_changes_of_stories(),
+        );
         let signed = self.doc.signatures(&changes, &threads);
         let emptied = self.emptied_comments(&threads);
         let items = Rc::new(ReviewItems {
@@ -1537,6 +1562,8 @@ impl Render for EditorView {
         if let Some(drop) = self.text_drop() {
             overlays.caret = Some(Rect { width: 2.0, ..drop });
         }
+        let margin_chrome = self.margin_chrome();
+        let margin_elements = self.margin_elements(&margin_chrome, cx);
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
         let page_colors = PageColors::of(ChromeTheme::palette(cx));
@@ -1631,6 +1658,7 @@ impl Render for EditorView {
                                 }
                                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                                     paint_pages(window, bounds, &pages, page_colors, paper_only);
+                                    margin_chrome.paint(window, bounds.origin);
                                     let colors = OverlayColors::light();
                                     overlays.paint(window, bounds.origin, colors);
                                     if let Some(object) = &object {
@@ -1644,6 +1672,7 @@ impl Render for EditorView {
                         )
                         .size_full(),
                     )
+                    .children(margin_elements)
                     .children(remote.flags)
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.

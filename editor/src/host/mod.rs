@@ -30,14 +30,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use f_office_docs_collab::{MediaFile, MediaName};
-use f_office_docx::transaction::VersionId;
+use f_office_docx::transaction::{StoryKey, VersionId};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ParentElement as _, Pixels, Point, Render, RenderImage, SharedString, Styled as _,
     Subscription, Task, Window, WindowHandle, canvas, div,
 };
 
-use crate::chrome::command::{Indents, Margins, Rgb, Twips, first_line_twips};
+use crate::chrome::command::{Command, Indents, Margins, Rgb, Twips, first_line_twips};
+use crate::chrome::command_table;
 use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
@@ -47,10 +48,11 @@ use crate::chrome::{
     RecentDocument, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
+use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorViewState,
-    HostAction, HostCapabilities, MeasurementUnit, NullHost, ObjectAction, PageSetup,
-    SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
+    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, ObjectAction,
+    PageSetup, SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -1355,6 +1357,21 @@ fn page_status(view: &EditorView) -> PageStatus {
     }
 }
 
+/// The commands of the command table that Word turns off in the story of the caret of
+/// `session`, such as Footnote in a header; none in the body.
+fn turned_off(session: &EditorSession<SessionHost>) -> Vec<EditorCommand> {
+    if session.active_story() == StoryKey::Body {
+        return Vec::new();
+    }
+    command_table::rows()
+        .iter()
+        .filter_map(|row| match &row.command {
+            Command::Editor(command) if session.is_turned_off(command) => Some(command.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The box in the window that holds the selection's boxes, or the caret's box.
 fn selection_bounds(view: &EditorView) -> Option<Bounds<Pixels>> {
     let origin = view.canvas_bounds().origin;
@@ -1459,6 +1476,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             selection: Some(session.selection()),
             find_seed,
             in_table,
+            turned_off: turned_off(session),
             cell_size: in_table.then(|| view.focus_cell_size()).flatten(),
             can_undo: session.can_undo(),
             can_redo: session.can_redo(),

@@ -34,7 +34,8 @@ use crate::chrome::command_table::RunCommand;
 use crate::clipboard::{self, PasteKind};
 use crate::contract::{
     EditingMode, EditorCommand, Fragment, HitKind, HostAction, ObjectAction, ObjectKind,
-    ObjectOrder, ObjectProperties, ObjectWrap, TableEdit, TrackedChange, TrackedChangeKind,
+    ObjectOrder, ObjectProperties, ObjectWrap, StoryKey, TableEdit, TrackedChange,
+    TrackedChangeKind,
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
@@ -43,6 +44,7 @@ use crate::viewport::paint::{viewport_point, window_bounds};
 use crate::viewport::{GESTURE_PAUSE_MS, SCROLL_SETTLE_MS};
 
 mod pictures;
+mod stories;
 
 /// The pause between two moves that a held press sends to the viewer core, about one frame at
 /// 60 Hz, so that a press held still near the viewport's edge scrolls on.
@@ -119,6 +121,11 @@ pub enum PageMenuItem {
     SendMenu,
     /// The wraps of the selected object, in a menu of their own.
     WrapMenu,
+    /// Puts the caret back after the reference of the footnote that holds it, as Word's Go to
+    /// Footnote does in a footnote.
+    GoToFootnote,
+    /// Puts the caret back after the reference of the endnote that holds it.
+    GoToEndnote,
 }
 
 impl PageMenuItem {
@@ -171,6 +178,8 @@ impl PageMenuItem {
             Self::MoveWithText(false) => MessageKey::EditorObjectFixPosition,
             Self::EditAltText => MessageKey::EditorObjectEditAltText,
             Self::Crop => MessageKey::EditorObjectCrop,
+            Self::GoToFootnote => MessageKey::EditorStoryGoToFootnote,
+            Self::GoToEndnote => MessageKey::EditorStoryGoToEndnote,
         }
     }
 
@@ -530,8 +539,8 @@ impl EditorView {
     pub(crate) fn platform_text(&self) -> PlatformText<'_> {
         let composition = self.doc.session().ime_composition().map(|composition| {
             let range = composition.range;
-            let start = self.flat_offset(range.start);
-            let end = self.flat_offset(range.end).max(start);
+            let start = self.doc.input_offset(range.start);
+            let end = self.doc.input_offset(range.end).max(start);
             let length = end - start;
             let cursor = composition.cursor_utf8.unwrap_or(length).min(length);
             Composed {
@@ -540,7 +549,7 @@ impl EditorView {
             }
         });
         PlatformText {
-            text: self.doc.flat_text(),
+            text: self.doc.input_text(),
             composition,
         }
     }
@@ -548,7 +557,7 @@ impl EditorView {
     /// The viewer core's place in the pages' text of the byte offset `offset` of the platform
     /// text.
     fn place_of_offset(&self, offset: usize) -> Option<TextPlace> {
-        let position = self.doc.flat_offset_to_edit_position(offset)?;
+        let position = self.doc.input_position(offset)?;
         self.doc.text_place_of(position)
     }
 
@@ -556,7 +565,7 @@ impl EditorView {
     /// pages' text.
     fn offset_of_place(&self, place: TextPlace) -> Option<usize> {
         let position = self.doc.edit_position_of(place)?;
-        Some(self.flat_offset(position))
+        Some(self.doc.input_offset(position))
     }
 
     /// The place in the platform text, a UTF-8 byte offset, under the window point `at`, by the
@@ -646,6 +655,10 @@ impl EditorView {
         self.presses += 1;
         self.press = Some((self.presses, at));
         self.send_moves_while_pressed(self.presses, cx);
+        if event.click_count == 2 && !event.modifiers.shift && self.open_story_at(at, cx) {
+            window.notify_text_selection_changed(&self.focus_handle);
+            return;
+        }
         self.after_pointer(handled, window, cx);
     }
 
@@ -752,8 +765,8 @@ impl EditorView {
 
     /// The items of the editor page menu now, in their groups: for a selected picture or shape
     /// its own ([`Self::object_menu`]), and else the clipboard's, in a tracked change its
-    /// review's, the link's and a new comment, in a
-    /// table cell the table's inserts, its deletes and Table properties, and the format's, each
+    /// review's, the link's and a new comment, in a table cell the table's inserts, its deletes
+    /// and Table properties, in a note Go to footnote or Go to endnote, and the format's, each
     /// with whether it is enabled. Over a link, the link's items are Open link, Copy link, Edit
     /// link and Remove link, as on the link chip; elsewhere Insert link. Cut and Copy need a
     /// selection.
@@ -811,6 +824,11 @@ impl EditorView {
                 (PageMenuItem::DeleteTable, true),
             ]);
             groups.push(vec![(PageMenuItem::TableProperties, true)]);
+        }
+        match session.active_story() {
+            StoryKey::Footnote(_) => groups.push(vec![(PageMenuItem::GoToFootnote, true)]),
+            StoryKey::Endnote(_) => groups.push(vec![(PageMenuItem::GoToEndnote, true)]),
+            _ => {}
         }
         groups.push(vec![(PageMenuItem::ClearFormatting, true)]);
         groups
@@ -882,6 +900,7 @@ impl EditorView {
             PageMenuItem::DeleteColumn => EditorCommand::EditTable(TableEdit::DeleteColumn),
             PageMenuItem::DeleteTable => EditorCommand::EditTable(TableEdit::DeleteTable),
             PageMenuItem::TableProperties => EditorCommand::OpenTableProperties,
+            PageMenuItem::GoToFootnote | PageMenuItem::GoToEndnote => EditorCommand::LeaveStory,
         };
         if self.dispatch(command, cx).is_ok() {
             window.notify_text_input_changed(&self.focus_handle);
@@ -1117,13 +1136,14 @@ impl EditorView {
     }
 
     /// Ends what Escape ends: a table line drag, which leaves its line where it was, or else the
-    /// paint format. Whether it ended one.
+    /// paint format, or else the header, the footer or the text box of the caret, which puts the
+    /// caret back into the body. Whether it ended one.
     fn cancel_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
         if self.cancel_table_drag(cx) || self.stop_following(cx) || self.cancel_text_or_object(cx) {
             return true;
         }
         if !self.doc.session().view_state().paint_format_active {
-            return false;
+            return self.leave_story_on_escape(cx);
         }
         let _ = self.dispatch(EditorCommand::CancelPaintFormat, cx);
         true
@@ -1344,7 +1364,7 @@ impl EntityInputHandler for EditorView {
         let (range, reversed) = match &platform.composition {
             Some(composed) => (composed.cursor..composed.cursor, false),
             None => {
-                let (anchor, focus) = self.flat_selection();
+                let (anchor, focus) = self.input_selection();
                 (anchor.min(focus)..anchor.max(focus), focus < anchor)
             }
         };
@@ -1425,7 +1445,7 @@ impl EntityInputHandler for EditorView {
             && let Some(range) = range_utf16
         {
             let range = self.platform_text().utf8_range(range);
-            self.set_flat_selection(range.start, range.end);
+            self.set_input_selection(range.start, range.end);
         }
         let command = if new_text.is_empty() {
             EditorCommand::ImeCancel
@@ -1501,7 +1521,9 @@ impl EntityInputHandler for EditorView {
         self.begin_input();
         self.commit_composition(window, cx);
         let range = self.platform_text().utf8_range(range_utf16);
-        self.set_selection(range.start, range.end, cx);
+        self.set_input_selection(range.start, range.end);
+        self.caret_visible = true;
+        cx.notify();
     }
 
     fn text_length_utf16(
@@ -1509,7 +1531,7 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.doc.flat_text().len_utf16())
+        Some(self.doc.input_text().len_utf16())
     }
 }
 

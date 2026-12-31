@@ -21,7 +21,9 @@ use crate::text::OBJECT_REPLACEMENT;
 use crate::text_source::Affinity;
 use crate::transaction::navigation::path;
 use crate::transaction::query::section_of;
-use crate::transaction::stories::{box_contents, holder, sections_of, story_of};
+use crate::transaction::stories::{
+    box_contents, has_own_first_page, holder, sections_of, story_of,
+};
 use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal, RevisionMark};
 
 /// The pages of a section that a header or a footer of its own stands on (`w:type`,
@@ -173,6 +175,12 @@ impl Work<'_> {
                 self.remove_margin(at.paragraph, *pages, margin)?;
                 return Ok(EditRange::caret(at));
             }
+            Edit::SetOwnFirstPage { at, on } => {
+                let at = self.positions.map(*at);
+                let section = self.section_of(at.paragraph)?;
+                self.set_own_first_page(section, *on)?;
+                return Ok(EditRange::caret(at));
+            }
             Edit::InsertFootnote { at } => {
                 let at = self.positions.map(*at);
                 self.insert_note(at, &FOOTNOTE)
@@ -199,8 +207,8 @@ impl Work<'_> {
         let section = self.section_of(paragraph)?;
         match pages {
             HeaderPages::Default => {}
-            HeaderPages::First => self.start_with_own_page(section)?,
-            HeaderPages::Even => self.tell_even_pages()?,
+            HeaderPages::First => self.set_own_first_page(section, true)?,
+            HeaderPages::Even => self.set_even_pages(true)?,
         }
         // An edit from outside gives the section the one that another copy gave it, whatever the
         // sections before it show here.
@@ -280,9 +288,7 @@ impl Work<'_> {
 
     /// Whether the first page of the section `section` has a header and a footer of its own.
     fn has_own_first_page(&self, section: NodeKey) -> bool {
-        w_child(&self.part, section, "titlePg").is_some_and(|node| {
-            crate::on_off::on_unless_off(self.part.attribute(node, Some(W), "val"))
-        })
+        has_own_first_page(&self.part, section)
     }
 
     /// The caret at the start of the header or the footer `margin` that the section `section`
@@ -391,10 +397,11 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Gives the first page of the section `section` a header and a footer of its own.
-    fn start_with_own_page(&mut self, section: NodeKey) -> Result<(), Refusal> {
-        if !self.has_own_first_page(section) {
-            self.set_toggle(section, SECTION, "titlePg", Some(true))?;
+    /// Gives the first page of the section `section` a header and a footer of its own, as Word
+    /// writes it (`<w:titlePg/>`), or takes that from it, which leaves no `w:titlePg`.
+    fn set_own_first_page(&mut self, section: NodeKey, on: bool) -> Result<(), Refusal> {
+        if self.has_own_first_page(section) != on {
+            self.set_toggle(section, SECTION, "titlePg", on.then_some(true))?;
             self.changes.record(BlockChange::Changed { node: section });
         }
         Ok(())

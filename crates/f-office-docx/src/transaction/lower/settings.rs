@@ -9,6 +9,7 @@ use super::Work;
 use crate::kinds;
 use crate::ns::{REL_SETTINGS, W};
 use crate::on_off::on_unless_off;
+use crate::transaction::stories::tells_even_pages;
 
 /// The elements of the settings (`CT_Settings`) up to the settings of the notes, in the order of
 /// the schema of the transitional conformance.
@@ -240,39 +241,40 @@ impl Work<'_> {
 
     /// Whether the even pages have headers and footers of their own.
     pub(super) fn tells_even_pages(&self) -> bool {
-        let part = self
-            .parts
+        self.parts
             .part_by_type(REL_SETTINGS)
-            .and_then(|name| self.parts.xml(&name));
-        part.is_some_and(|part| {
-            part.root_element().is_ok_and(|root| {
-                part.children(root).any(|child| {
-                    part.is(child, W, "evenAndOddHeaders")
-                        && on_unless_off(part.attribute(child, Some(W), "val"))
-                })
-            })
-        })
+            .and_then(|name| self.parts.xml(&name))
+            .is_some_and(tells_even_pages)
     }
 
-    /// Gives the even pages headers and footers of their own (`w:evenAndOddHeaders`).
-    pub(super) fn tell_even_pages(&mut self) -> Result<(), Refusal> {
+    /// Gives the even pages headers and footers of their own, as Word writes it
+    /// (`<w:evenAndOddHeaders/>`), or takes that from them, which leaves no `w:evenAndOddHeaders`;
+    /// makes the settings part to turn it on when the source has none.
+    pub(super) fn set_even_pages(&mut self, on: bool) -> Result<(), Refusal> {
+        if self.tells_even_pages() == on {
+            return Ok(());
+        }
         let name = self.settings_name()?;
         let part = self.parts.xml(&name).ok_or(Refusal::NoSuchPart)?;
         let root = part.root_element()?;
         let found = part
             .children(root)
             .enumerate()
-            .find(|(_, child)| part.is(*child, W, "evenAndOddHeaders"));
+            .find(|(_, child)| part.is(*child, W, "evenAndOddHeaders"))
+            .map(|(index, _)| index);
         let range = match found {
-            Some((_, node)) if on_unless_off(part.attribute(node, Some(W), "val")) => return Ok(()),
-            Some((index, _)) => index..index + 1,
+            Some(index) => index..index + 1,
             None => {
                 let index = place_of(part, root, "evenAndOddHeaders");
                 index..index
             }
         };
-        let namespace = self.parts.namespace(W);
-        let markup = setting_markup((part, root), "evenAndOddHeaders", "", namespace);
+        let markup = if on {
+            let namespace = self.parts.namespace(W);
+            setting_markup((part, root), "evenAndOddHeaders", "", namespace)
+        } else {
+            String::new()
+        };
         let part = self.parts.xml_mut(&name).ok_or(Refusal::NoSuchPart)?;
         part.replace_children(root, range, &markup)?;
         Ok(())

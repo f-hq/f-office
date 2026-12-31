@@ -97,10 +97,12 @@ fn can_decrease_indent(format: &SelectionFormat) -> bool {
     format.list_kind.is_some() || format.indent_start_twips.is_none_or(|left| left > 0)
 }
 
-/// Whether the state allows a command: Cut without a selection, and a table command or a
-/// setting of the border pen outside a table, show as off, as in Word.
+/// Whether the state allows a command: Cut without a selection, a table command or a setting of
+/// the border pen outside a table, and a command that Word turns off in the story of the caret,
+/// such as Footnote in a header, show as off, as in Word.
 pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
     match command {
+        Command::Editor(command) if state.turned_off.contains(command) => false,
         Command::Editor(EditorCommand::Undo) => state.can_undo,
         Command::Editor(EditorCommand::Redo) => state.can_redo,
         Command::Editor(

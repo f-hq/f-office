@@ -22,6 +22,10 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::LeaveStory
             | EditorCommand::InsertHeader(_)
             | EditorCommand::InsertFooter(_)
+            | EditorCommand::RemoveHeader(_)
+            | EditorCommand::RemoveFooter(_)
+            | EditorCommand::SetOwnFirstPage(_)
+            | EditorCommand::SetEvenAndOddHeaders(_)
             | EditorCommand::InsertFootnote
             | EditorCommand::InsertEndnote
     )
@@ -75,6 +79,22 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::InsertHeader(pages) => self.open_margin(pages, true),
             EditorCommand::InsertFooter(pages) => self.open_margin(pages, false),
+            EditorCommand::RemoveHeader(pages) => self.remove_margin(pages, true),
+            EditorCommand::RemoveFooter(pages) => self.remove_margin(pages, false),
+            EditorCommand::SetOwnFirstPage(on) => {
+                let at = self.place_in_body();
+                let section = self.source().section_at(at);
+                if section.is_some_and(|section| section.own_first_page == on) {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                self.commit_here(&[Edit::SetOwnFirstPage { at, on }])
+            }
+            EditorCommand::SetEvenAndOddHeaders(on) => {
+                if self.source().tells_even_pages() == on {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                self.commit_here(&[Edit::SetEvenAndOddHeaders { on }])
+            }
             EditorCommand::InsertFootnote => {
                 let at = self.selection_range().end;
                 self.make_story(Edit::InsertFootnote { at })
@@ -104,6 +124,48 @@ impl<H: SourceHost> EditorSession<H> {
             return Ok(self.go_to(open));
         }
         self.make_story(edit)
+    }
+
+    /// Takes the header, or the footer, that the section of the caret shows on the pages `pages`
+    /// from each section that names it there, so that no page shows it any more. The caret goes
+    /// back into the body first when it stands in that one. A section that shows none changes
+    /// nothing.
+    fn remove_margin(
+        &mut self,
+        pages: HeaderPages,
+        header: bool,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        let source = self.source();
+        let Some(shown) = source
+            .shown_margin(self.place_in_body(), pages, header)
+            .and_then(|start| source.story_of(start.paragraph))
+        else {
+            return Ok(CommandOutcome::NoOp);
+        };
+        let edits: Vec<Edit> = source
+            .section_margins()
+            .into_iter()
+            .filter(|margin| margin.story == shown && margin.pages == pages)
+            .filter_map(|margin| {
+                let at = match margin.end {
+                    Some(end) => EditPosition::new(end, 0, Affinity::After),
+                    None => source.whole()?.end,
+                };
+                Some(if header {
+                    Edit::RemoveHeader { at, pages }
+                } else {
+                    Edit::RemoveFooter { at, pages }
+                })
+            })
+            .collect();
+        if edits.is_empty() {
+            return Ok(CommandOutcome::NoOp);
+        }
+        if self.active_story() == shown {
+            let back = self.place_in_body();
+            self.go_to(back);
+        }
+        self.commit_here(&edits)
     }
 
     /// Makes a story with `edit` and puts the caret in it.

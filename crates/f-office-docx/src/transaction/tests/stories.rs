@@ -500,6 +500,53 @@ fn a_new_header_adds_its_part_its_reference_and_its_style() {
     }
 }
 
+/// Different First Page and Different Odd & Even turn off as Word's switches do: the section
+/// loses `w:titlePg` and the settings `w:evenAndOddHeaders`, and the headers of those pages stay
+/// named, so that turning the switch on again shows them. The section of a place says so.
+#[test]
+fn the_switches_of_the_first_and_the_even_pages_turn_off_and_keep_their_headers() {
+    let original = word_package("<w:p><w:r><w:t>one</w:t></w:r></w:p>", |builder| builder);
+    for (pages, name) in [(HeaderPages::First, "first"), (HeaderPages::Even, "even")] {
+        let given = apply_checked(&original, |source| {
+            vec![margin(false, source.start().unwrap(), pages)]
+        });
+        let switch = |source: &SourceDocument, on: bool| {
+            let at = source.start().unwrap();
+            if pages == HeaderPages::First {
+                Edit::SetOwnFirstPage { at, on }
+            } else {
+                Edit::SetEvenAndOddHeaders { on }
+            }
+        };
+        let start = given.source.start().unwrap();
+        let place = given.source.section_at(start).unwrap();
+        assert_eq!((place.index, place.count, place.end), (0, 1, None));
+        assert_eq!(place.own_first_page, pages == HeaderPages::First);
+        assert_eq!(given.source.tells_even_pages(), pages == HeaderPages::Even);
+        let off = apply_checked(&given.bytes, |source| vec![switch(source, false)]);
+        let section = super::package::section(&off.source);
+        assert!(!section.contains("titlePg"), "{section}");
+        let reference = format!(r#"<w:headerReference w:type="{name}" r:id="#);
+        assert!(section.contains(&reference), "{section}");
+        let settings = part_text(&off.bytes, "word/settings.xml").unwrap_or_default();
+        assert!(!settings.contains("evenAndOddHeaders"), "{settings}");
+        let start = off.source.start().unwrap();
+        assert!(!off.source.section_at(start).unwrap().own_first_page);
+        assert!(!off.source.tells_even_pages());
+        assert_eq!(off.source.shown_margin(start, pages, true), None);
+        assert!(off.source.section_margins().iter().any(|m| m.pages == pages));
+        // Turned on again, the section shows the header that it kept.
+        let on = apply_checked(&off.bytes, |source| vec![switch(source, true)]);
+        check_margin_markup(&on.source, &on.bytes, ("header", name));
+        let start = on.source.start().unwrap();
+        assert!(on.source.shown_margin(start, pages, true).is_some());
+        assert_eq!(on.source.stories().len(), 2);
+        // A switch that is already so changes nothing.
+        let same = apply_checked(&on.bytes, |source| vec![switch(source, true)]);
+        assert_eq!(same.bytes, on.bytes);
+    }
+}
+
 /// A section without a header of its own shows that of the section before it, which the edit
 /// opens.
 #[test]
@@ -564,6 +611,12 @@ fn a_new_note_has_word_s_parts_and_its_caret_after_the_mark() {
         assert!(story.is_note());
         let place = source.note_place(story).unwrap();
         assert_eq!((place.paragraph, place.offset), (source.paragraphs()[0], 6));
+        // The reference is the character after its start and before its end, and no other.
+        let paragraph = source.paragraphs()[0];
+        let at = |offset, affinity| source.note_at(EditPosition::new(paragraph, offset, affinity));
+        assert_eq!(at(3, Affinity::After), Some(story));
+        assert_eq!(at(6, Affinity::Before), Some(story));
+        assert_eq!((at(3, Affinity::Before), at(6, Affinity::After)), (None, None));
         check_note_markup(&bytes, kind);
         // Typed text goes on in the note.
         let on = apply_checked(&bytes, |source| {

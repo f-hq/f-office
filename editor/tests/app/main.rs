@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use documents::{built, typed};
+use documents::{built, text_box, typed};
+use f_office::TextStory;
 use f_office::transaction::{Edit, HistoryMode, SourceDocument};
 use f_office_docs::editor::SourceHost;
 use f_office_docs_collab::{Attribution, CollabDoc, CollabHost};
@@ -30,8 +31,9 @@ use f_office_editor::chrome::command_table::TopMenu;
 use f_office_editor::chrome::{ChromeConfig, ChromeState, EditorShell};
 use f_office_editor::contract::{
     Affinity, Alignment, BuiltInStyle, ChangeScope, DocHost, EditPosition, EditRange, EditingMode,
-    EditorCommand, EditorSession, HostAction, HostCapabilities, LineSpacing, MarkupDisplay, Rect,
-    Selection, SyncStatus, ThemeMode, UiDialog,
+    EditorCommand, EditorSession, HeaderPages, HostAction, HostCapabilities, LineSpacing,
+    MarkupDisplay, Rect, Selection, StoryKey, StoryOffset, SyncStatus, TextPlace, TextRange,
+    ThemeMode, UiDialog,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{
@@ -44,7 +46,8 @@ use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Keystroke,
-    RenderImage, SharedString, Task, Window, WindowHandle, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, RenderImage,
+    SharedString, Task, Window, WindowHandle, point, px, size,
 };
 use headless::{app, capture, click};
 use image::RgbaImage;
@@ -714,6 +717,97 @@ fn states() -> Vec<AppState> {
                 "the panel closed with the last open card".to_owned()
             },
         },
+        AppState {
+            name: "header-open",
+            shows: "A double click in the top margin: the header open, with its dashed lines, \
+                    tags and options, the body under a veil",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                open_the_header(cx, app);
+                let off = state(cx, app).turned_off;
+                assert!(off.contains(&EditorCommand::InsertFootnote));
+                assert!(off.contains(&EditorCommand::InsertPageBreak));
+                "the caret is in the header; notes and breaks are off".to_owned()
+            },
+        },
+        AppState {
+            name: "header-closed",
+            shows: "After Close: the caret in the body, the header and the footer under a veil",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                open_the_header(cx, app);
+                run(cx, app, EditorCommand::LeaveStory);
+                assert_eq!(active_story(cx, app), StoryKey::Body);
+                assert!(state(cx, app).turned_off.is_empty());
+                "the caret is back in the body, and every command is on".to_owned()
+            },
+        },
+        AppState {
+            name: "footnote-open",
+            shows: "A double click on a reference: the caret in its footnote, typing there",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                open_the_note(cx, app);
+                caret_to_story_end(cx, app);
+                run(cx, app, typed(" Ask the team."));
+                let off = state(cx, app).turned_off;
+                assert!(off.contains(&EditorCommand::InsertFootnote));
+                "the caret is in the note, and a note in it is off".to_owned()
+            },
+        },
+        AppState {
+            name: "text-box-open",
+            shows: "A click in a text box: the caret in its words",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                open_storied_file(cx, app);
+                let story = TextStory::TextBox { page: 0, number: 0 };
+                let (x, y) = story_point(cx, app, story, (BOX_TEXT, 3));
+                click(cx, app.handle, x, y);
+                settle(cx, app.handle);
+                assert!(
+                    matches!(active_story(cx, app), StoryKey::TextBox(_)),
+                    "the caret is in the box"
+                );
+                "the caret is in the text box".to_owned()
+            },
+        },
+        AppState {
+            name: "review-in-footnote",
+            shows: "A suggestion in a footnote: its card in the review panel",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                suggest_in_the_note(cx, app);
+                let shown = state(cx, app);
+                assert_eq!(shown.review.changes.len(), 1, "the note's change has a card");
+                assert!(shown.review.shows_panel(shown.view.review_panel));
+                "one card, of the change in the note".to_owned()
+            },
+        },
+        AppState {
+            name: "review-in-footnote-accepted",
+            shows: "After Accept all: the note keeps the words, and no card is left",
+            width: 1280.0,
+            theme: ThemeMode::Light,
+            embedded: false,
+            act: |cx, app| {
+                suggest_in_the_note(cx, app);
+                run(cx, app, EditorCommand::AcceptAllChanges(None));
+                let shown = state(cx, app);
+                assert!(shown.review.changes.is_empty(), "no change is left");
+                "the change in the note is accepted".to_owned()
+            },
+        },
     ]
 }
 
@@ -1109,6 +1203,205 @@ fn reviewed_docx() -> Vec<u8> {
     select(&mut writer, "week");
     writer.dispatch(typed("month")).expect("the text goes in");
     writer.to_docx_bytes().expect("the file writes")
+}
+
+/// The header's text of the scenes of the stories.
+const HEADER_TEXT: &str = "Quarterly plan, draft";
+
+/// The footer's text of the scenes of the stories.
+const FOOTER_TEXT: &str = "Team plan, December";
+
+/// The footnote's text of the scenes of the stories.
+const NOTE_TEXT: &str = "The goals come from the last review.";
+
+/// The text box's text of the scenes of the stories.
+const BOX_TEXT: &str = "Words in a box";
+
+/// The file of the sheet with a footnote after "quarter", a text box at the end of the first
+/// item, a header and a footer, each with a text of its own.
+fn storied_docx() -> Vec<u8> {
+    let mut writer = EditorSession::from_docx_bytes(&document()).expect("the file opens");
+    let run = |writer: &mut EditorSession, command: EditorCommand| {
+        writer
+            .dispatch(command)
+            .unwrap_or_else(|refusal| panic!("the session runs the command: {refusal}"));
+    };
+    let [_, body, first, ..] = writer.source().paragraphs()[..] else {
+        panic!("the file has its paragraphs");
+    };
+    let quarter = PARAGRAPHS[1].find("quarter").expect("the text is there") + "quarter".len();
+    let at = EditPosition::new(body, quarter, Affinity::After);
+    run(&mut writer, EditorCommand::SetSelection(Selection::caret(at)));
+    run(&mut writer, EditorCommand::InsertFootnote);
+    run(&mut writer, typed(NOTE_TEXT));
+    run(&mut writer, EditorCommand::LeaveStory);
+    let at = EditPosition::new(first, PARAGRAPHS[2].len(), Affinity::After);
+    let edit = Edit::InsertObject {
+        at,
+        xml: text_box(BOX_TEXT),
+    };
+    SourceHost::apply(writer.host_mut(), &[edit], None, HistoryMode::New)
+        .expect("the box goes in");
+    for (insert, text) in [
+        (EditorCommand::InsertHeader(HeaderPages::Default), HEADER_TEXT),
+        (EditorCommand::InsertFooter(HeaderPages::Default), FOOTER_TEXT),
+    ] {
+        run(&mut writer, insert);
+        run(&mut writer, typed(text));
+        run(&mut writer, EditorCommand::LeaveStory);
+    }
+    writer.to_docx_bytes().expect("the file writes")
+}
+
+/// Opens the file of [`storied_docx`] in place of the open one, as the hosts do.
+fn open_storied_file(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let docx = storied_docx();
+    let doc = DocSession::open_docx_bytes(app.fonts.clone(), app.face_count, &docx, Some(0))
+        .expect("the file opens");
+    replace_file(cx, app, doc);
+    settle(cx, app.handle);
+}
+
+/// The window point `(x, y)` points from the first page's top left corner, or from its bottom
+/// left corner `-y` points up for a negative `y`.
+fn on_first_page(cx: &mut HeadlessAppContext, app: &OpenApp, (x, y): (f64, f64)) -> (f32, f32) {
+    settle(cx, app.handle);
+    cx.read_entity(&app.view, |view, _| {
+        let viewport = view.viewport();
+        let page = viewport.page_box(0).expect("the first page shows");
+        let unit = Rect {
+            left: 0.0,
+            top: 0.0,
+            width: 1.0,
+            height: 1.0,
+        };
+        let scale = viewport
+            .page_rect_in_viewport(0, unit)
+            .expect("the first page shows")
+            .height;
+        let origin = view.canvas_bounds().origin;
+        let top = if y < 0.0 { page.bottom() } else { page.top };
+        (
+            f32::from(origin.x) + (page.left + x * scale) as f32,
+            f32::from(origin.y) + (top + y * scale) as f32,
+        )
+    })
+}
+
+/// A double click of the main button at (`x`, `y`) in the window, as the platform counts its
+/// two presses.
+fn double_click(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, (x, y): (f32, f32)) {
+    let position = point(px(x), px(y));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        for click_count in 1..=2 {
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::none(),
+                click_count,
+            };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        }
+    })
+    .expect("the window takes the clicks");
+    settle(cx, handle);
+}
+
+/// The story of the caret.
+fn active_story(cx: &mut HeadlessAppContext, app: &OpenApp) -> StoryKey {
+    cx.read_entity(&app.view, |view, _| view.session().active_story())
+}
+
+/// Opens the header of the file of [`storied_docx`] with a double click in the first page's top
+/// margin, as in Word.
+fn open_the_header(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    open_storied_file(cx, app);
+    let at = on_first_page(cx, app, (300.0, 40.0));
+    double_click(cx, app.handle, at);
+    assert!(
+        matches!(active_story(cx, app), StoryKey::Header(_)),
+        "the caret is in the header"
+    );
+}
+
+/// The window point in the middle of the character of the pages' text `story` that starts
+/// `at` bytes into its first paragraph that holds `text`.
+fn story_point(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    story: TextStory,
+    (text, at): (&str, usize),
+) -> (f32, f32) {
+    settle(cx, app.handle);
+    cx.read_entity(&app.view, |view, _| {
+        let paragraphs = view.doc().story_text(story);
+        let (paragraph, start) = paragraphs
+            .iter()
+            .enumerate()
+            .find_map(|(index, shown)| Some((index, shown.text.find(text)?)))
+            .unwrap_or_else(|| panic!("the pages show {text:?}"));
+        let start = start + at;
+        let shown = &paragraphs[paragraph].text;
+        let end = start + shown[start..].chars().next().map_or(0, char::len_utf8);
+        let place = |offset: usize| TextPlace {
+            story,
+            at: StoryOffset {
+                paragraph,
+                offset: u32::try_from(offset).expect("a short paragraph"),
+            },
+            line_end: false,
+        };
+        let range = TextRange::between(place(start), place(end)).expect("one story");
+        let found = *view
+            .viewport()
+            .range_boxes(range)
+            .first()
+            .expect("the character lies on a page near the viewport");
+        let origin = view.canvas_bounds().origin;
+        (
+            f32::from(origin.x) + (found.left + found.width / 2.0) as f32,
+            f32::from(origin.y) + (found.top + found.height / 2.0) as f32,
+        )
+    })
+}
+
+/// Opens the footnote of the file of [`storied_docx`] with a double click on its reference.
+fn open_the_note(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    open_storied_file(cx, app);
+    let reference = story_point(cx, app, TextStory::Body, ("quarter1", "quarter".len()));
+    double_click(cx, app.handle, reference);
+    assert!(
+        matches!(active_story(cx, app), StoryKey::Footnote(_)),
+        "the caret is in the note"
+    );
+}
+
+/// Puts the caret at the end of its story.
+fn caret_to_story_end(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    let end = cx.read_entity(&app.view, |view, _| {
+        let session = view.session();
+        let range = session.source().story_range(session.active_story());
+        range.expect("the caret's story has its text").end
+    });
+    run(cx, app, EditorCommand::SetSelection(Selection::caret(end)));
+}
+
+/// Opens the footnote as [`open_the_note`] does and suggests words at its end.
+fn suggest_in_the_note(cx: &mut HeadlessAppContext, app: &OpenApp) {
+    open_the_note(cx, app);
+    caret_to_story_end(cx, app);
+    run(cx, app, EditorCommand::SetEditingMode(EditingMode::Suggesting));
+    run(cx, app, typed(" Ask the team."));
+    run(cx, app, EditorCommand::SetEditingMode(EditingMode::Editing));
 }
 
 /// Opens the file of [`reviewed_docx`] in place of the open one, as the hosts do.

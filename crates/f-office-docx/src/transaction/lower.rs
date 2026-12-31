@@ -123,6 +123,8 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::InsertFooter { .. }
             | Edit::RemoveHeader { .. }
             | Edit::RemoveFooter { .. }
+            | Edit::SetOwnFirstPage { .. }
+            | Edit::SetEvenAndOddHeaders { .. }
             | Edit::AcceptRevisions { .. }
             | Edit::RejectRevisions { .. }
             | Edit::ReviewAll { .. }
@@ -651,8 +653,10 @@ impl<'d> Work<'d> {
             | Edit::InsertFooter { .. }
             | Edit::RemoveHeader { .. }
             | Edit::RemoveFooter { .. }
+            | Edit::SetOwnFirstPage { .. }
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. } => self.make_story(edit).map(Some),
+            Edit::SetEvenAndOddHeaders { on } => self.set_even_pages(*on).map(|()| None),
             Edit::ResizeObject { .. }
             | Edit::RotateObject { .. }
             | Edit::MoveObject { .. }

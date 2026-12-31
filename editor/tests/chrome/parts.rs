@@ -124,6 +124,7 @@ impl ChromeTarget for SessionDoc {
                 .source()
                 .cell_of(session.selection().focus.paragraph)
                 .is_some(),
+            turned_off: Vec::new(),
             can_undo: session.can_undo(),
             can_redo: session.can_redo(),
             has_copied_formatting: session.has_copied_formatting(),

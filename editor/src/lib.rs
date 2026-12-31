@@ -46,6 +46,7 @@ pub mod host;
 pub mod i18n;
 mod input;
 pub mod latency;
+mod margin_chrome;
 mod objects;
 mod on_page;
 pub mod overlays;

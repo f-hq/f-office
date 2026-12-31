@@ -6,10 +6,10 @@
 
 pub use f_office::transaction::{
     Affinity, BreakKind, BuiltInStyle, CellBorderSides, ChangeScope, CommentThread, EditPosition,
-    EditRange, FindQuery, FirstLine, FormatChange, Fragment, ListKind, NodeKey, ObjectKind,
-    ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PageOrientation, PageSetup,
-    PasteFormat, PlacedObject, Refusal, SelectionFormat, SourceDocument, TabStop, TabStopKind,
-    ThreadComment, TrackedChange, TrackedChangeKind, TriState, WordCount,
+    EditRange, FindQuery, FirstLine, FormatChange, Fragment, HeaderPages, ListKind, NodeKey,
+    ObjectKind, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PageOrientation,
+    PageSetup, PasteFormat, PlacedObject, Refusal, SelectionFormat, SourceDocument, StoryKey,
+    TabStop, TabStopKind, ThreadComment, TrackedChange, TrackedChangeKind, TriState, WordCount,
 };
 pub use f_office::{
     Alignment, BorderStyle, DashStyle, HighlightColor, LineSpacing, LineStyle, VerticalAlign,

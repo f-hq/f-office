@@ -82,7 +82,7 @@ pub use query::review::{
     ChangeScope, CommentThread, ThreadComment, TrackedChange, TrackedChangeKind,
 };
 pub use query::{FindQuery, PageSetup, WordCount};
-pub use stories::SectionMargin;
+pub use stories::{SectionMargin, SectionPlace};
 
 /// A place in the text of a paragraph of a document's source (**Edit position**): the
 /// paragraph's own `w:p` element, the byte of its text ([`TextSourceMap::text`]) and the side
@@ -571,6 +571,25 @@ pub enum Edit {
         at: EditPosition,
         /// The pages.
         pages: HeaderPages,
+    },
+    /// Gives the first page of the section of `at` a header and a footer of their own, or takes
+    /// that from it, as Word's Different First Page does (`w:titlePg`). The headers and the
+    /// footers that the section names for its first page stay, so that turning it on again
+    /// shows them. The edit is no tracked change.
+    SetOwnFirstPage {
+        /// A place of the body in the section.
+        at: EditPosition,
+        /// Whether the first page has a header and a footer of its own.
+        on: bool,
+    },
+    /// Gives the even pages of every section headers and footers of their own, or takes that
+    /// from them, as Word's Different Odd & Even Pages does (`w:evenAndOddHeaders` of the
+    /// settings part). The headers and the footers that the sections name for their even pages
+    /// stay. Makes the settings part to turn it on when the source has none. The edit is no
+    /// tracked change.
+    SetEvenAndOddHeaders {
+        /// Whether the even pages have headers and footers of their own.
+        on: bool,
     },
     /// Inserts a footnote with its reference at `at`, as Word's Insert Footnote does, with the
     /// caret in it after its mark and a space. A place outside the body and its tables is

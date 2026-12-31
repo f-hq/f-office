@@ -11,7 +11,7 @@ use gpui::{
 use gpui_base::actions::{Cancel, Confirm};
 
 use super::ChromeConfig;
-use super::browser_keys::KeyHost;
+use super::browser_keys::{KeyHost, system_key};
 use super::command::{
     ALIGNMENTS, BORDER_ITEMS, BORDER_STYLES, BORDER_WIDTHS, BULLETS, COLUMN_COUNTS, Command,
     LINE_SPACINGS, MENU_STYLES, NUMBERINGS, PAGINATION_FLAGS, alignment_name, border_command,
@@ -27,8 +27,8 @@ use super::palette::STANDARD_COLORS;
 use super::{dialogs, find_bar, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    Alignment, BuiltInStyle, EditingMode, EditorCommand, HostAction, MarkupDisplay, TableEdit,
-    ThemeMode, ZoomLevel,
+    Alignment, BuiltInStyle, EditingMode, EditorCommand, HeaderPages, HostAction, MarkupDisplay,
+    TableEdit, ThemeMode, ZoomLevel,
 };
 use crate::host::message::kind_name;
 use crate::i18n::{MessageKey, t};
@@ -176,7 +176,8 @@ pub struct CommandRow {
     /// Its name in the menus, the tooltips and the dialogs.
     pub label: SharedString,
     /// Its keys in GPUI's notation, the first one shown in the menus; `secondary` is Ctrl, or
-    /// Cmd on macOS.
+    /// Cmd on macOS, and `mac:` or `pc:` before a key holds it on a Mac only or on Windows and
+    /// Linux only.
     pub keys: &'static [&'static str],
     /// Its place in the menus, if it has one.
     pub place: Option<MenuPlace>,
@@ -224,6 +225,7 @@ pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
         "Theme" => Some(MessageKey::CommonTheme),
         "Measurement units" => Some(MessageKey::EditorMenuMeasurementUnits),
         "Break" => Some(MessageKey::EditorMenuBreak),
+        "Headers & footers" => Some(MessageKey::EditorMenuHeadersFooters),
         "Text" => Some(MessageKey::EditorMenuText),
         "Size" => Some(MessageKey::EditorMenuSize),
         "Paragraph styles" => Some(MessageKey::EditorMenuParagraphStyles),
@@ -312,6 +314,10 @@ pub fn localized_command_label(
             E::InsertHorizontalLine => t(cx, MessageKey::EditorCmdHorizontalLine),
             E::InsertPageBreak => t(cx, MessageKey::EditorCmdPageBreak),
             E::InsertColumnBreak => t(cx, MessageKey::EditorCmdColumnBreak),
+            E::InsertHeader(_) => t(cx, MessageKey::EditorCmdHeader),
+            E::InsertFooter(_) => t(cx, MessageKey::EditorCmdFooter),
+            E::InsertFootnote => t(cx, MessageKey::EditorCmdFootnote),
+            E::InsertEndnote => t(cx, MessageKey::EditorCmdEndnote),
             E::ToggleBold => t(cx, MessageKey::EditorCmdBold),
             E::ToggleItalic => t(cx, MessageKey::EditorCmdItalic),
             E::ToggleUnderline => t(cx, MessageKey::EditorCmdUnderline),
@@ -843,6 +849,34 @@ fn build_rows() -> Vec<CommandRow> {
         "Column break",
         &["secondary-shift-enter"],
     );
+    // Google Docs' Headers & footers submenu, and Word's notes with Word's keys: Ctrl+Alt+F and
+    // Ctrl+Alt+D, on a Mac Cmd+Option+F and Cmd+Option+E.
+    r.at(Insert, &["Headers & footers"], 0, 0);
+    r.editor(
+        "insertHeader",
+        E::InsertHeader(HeaderPages::Default),
+        "Header",
+        &[],
+    );
+    r.editor(
+        "insertFooter",
+        E::InsertFooter(HeaderPages::Default),
+        "Footer",
+        &[],
+    );
+    r.at(Insert, &[], 0, 0);
+    r.editor(
+        "insertFootnote",
+        E::InsertFootnote,
+        "Footnote",
+        &["secondary-alt-f"],
+    );
+    r.editor(
+        "insertEndnote",
+        E::InsertEndnote,
+        "Endnote",
+        &["pc:secondary-alt-d", "mac:secondary-alt-e"],
+    );
     r.at(Insert, &[], 1, 0);
     r.editor(
         "comment",
@@ -1115,12 +1149,14 @@ fn build_rows() -> Vec<CommandRow> {
 
 /// The keystrokes of a key in GPUI's notation, such as `secondary-shift-m`, to compare two keys;
 /// `secondary` reads as Ctrl, as on Windows, so that two keys that are one on a platform are one
-/// here.
+/// here, and a key of some systems only ([`super::browser_keys::system_key`]) is compared as a
+/// key of every system.
 ///
 /// # Errors
 ///
 /// A keystroke of the key does not parse.
 pub fn parse_key(key: &str) -> Result<Vec<Keystroke>, String> {
+    let (_, key) = system_key(key);
     let keystrokes = key
         .split_whitespace()
         .map(|part| Keystroke::parse_with_os(part, OperatingSystem::Windows))
@@ -1368,16 +1404,17 @@ mod tests {
 
         use gpui::{Keystroke, OperatingSystem};
 
-        use super::{CONTEXT, context_key_specs};
+        use super::{CONTEXT, KeyHost, context_key_specs};
 
-        let parse_for = |key: &str, os: OperatingSystem| -> Vec<Keystroke> {
+        let parse_for = |key: &str, os: OperatingSystem| -> Option<Vec<Keystroke>> {
+            let key = KeyHost { os, browser: false }.system_key(key)?;
             let strokes = key
                 .split_whitespace()
                 .map(|part| Keystroke::parse_with_os(part, os))
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap_or_else(|err| panic!("key {key:?} failed to parse on {os:?}: {err}"));
             assert!(!strokes.is_empty(), "empty key on {os:?}");
-            strokes
+            Some(strokes)
         };
 
         for os in [
@@ -1388,7 +1425,9 @@ mod tests {
             let mut by_context: HashMap<Option<&'static str>, HashMap<Vec<Keystroke>, String>> =
                 HashMap::new();
             let mut register = |context: Option<&'static str>, key: &str, owner: String| {
-                let strokes = parse_for(key, os);
+                let Some(strokes) = parse_for(key, os) else {
+                    return;
+                };
                 let bucket = by_context.entry(context).or_default();
                 if let Some(prev) = bucket.insert(strokes, owner.clone()) {
                     panic!(

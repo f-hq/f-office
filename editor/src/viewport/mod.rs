@@ -749,6 +749,15 @@ impl Viewport {
         self.viewer.text_place_at(point.page, (point.x, point.y))
     }
 
+    /// The place of `story` nearest to the viewport point `at`, on the page under it; none
+    /// when that page shows no line of the story.
+    #[must_use]
+    pub fn text_place_at_in_story(&self, at: (f64, f64), story: TextStory) -> Option<TextPlace> {
+        let point = self.page_point_at(at)?;
+        self.viewer
+            .text_place_at_in_story(point.page, (point.x, point.y), story)
+    }
+
     /// The selection's anchor and focus, the same place for the caret.
     #[must_use]
     pub const fn selection(&self) -> Option<(TextPlace, TextPlace)> {

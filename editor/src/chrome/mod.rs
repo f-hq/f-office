@@ -444,6 +444,10 @@ pub struct ChromeState {
     /// Whether the selection's focus lies in a cell of a table that the editor can change, which
     /// the table commands need.
     pub in_table: bool,
+    /// The commands of the menus and the toolbar that Word turns off in the story of the caret,
+    /// such as Footnote and Page break in a header, which their controls show off; none in the
+    /// body.
+    pub turned_off: Vec<EditorCommand>,
     /// Another number when another file took the place of the open one.
     pub file: u64,
     /// The size of the table cell at the selection's focus; none outside a table, and before
@@ -517,7 +521,8 @@ pub struct ChromeState {
 pub struct ReviewItems {
     /// The comment threads, in the order of the comments part.
     pub threads: Vec<CommentThread>,
-    /// The tracked changes of the body, in reading order.
+    /// The tracked changes of every story, the body's first, in reading order: a card of a
+    /// header, a footer, a note or a text box takes the caret into its story.
     pub changes: Vec<TrackedChange>,
     /// The name that the person's comments and changes carry.
     pub author: Option<String>,
@@ -611,7 +616,10 @@ impl ReviewItems {
     /// The comment threads and the tracked changes of the session's current version, with the
     /// name of its writer and the cards in reading order.
     pub fn of<H: SourceHost>(session: &EditorSession<H>) -> ReviewItems {
-        let items = (session.comment_threads(), session.tracked_changes());
+        let items = (
+            session.comment_threads(),
+            session.tracked_changes_of_stories(),
+        );
         ReviewItems::new(session.source(), items, Signatures::default())
     }
 
@@ -2012,6 +2020,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         selection: None,
         find_seed: None,
         in_table: false,
+        turned_off: Vec::new(),
         file: 0,
         cell_size: None,
         can_undo: false,

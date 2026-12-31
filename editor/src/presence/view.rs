@@ -4,8 +4,10 @@
 //! document comes.
 
 use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::sync::Arc;
 
+use f_office::transaction::StoryKey;
 use f_office_docs::{Rect, TextPlace, TextRange};
 use f_office_docx::TextStory;
 use gpui::{
@@ -317,12 +319,26 @@ impl EditorView {
     }
 
     /// The text place of the focus of `selection`, on its side at a wrap; none for a byte past
-    /// the text's end.
+    /// the text's end. A focus in a story besides the body, such as a header or a note, stands
+    /// where its shared position names, and the body's bytes of the selection do not hold it.
     fn focus_place(&self, selection: &SharedSelection) -> Option<TextPlace> {
+        let place = match self.story_position(selection.focus_cursor.as_ref()) {
+            Some(position) => self.doc.text_place_of(position)?,
+            None => self.body_place(selection.focus)?,
+        };
         Some(TextPlace {
             line_end: selection.focus_line_end,
-            ..self.body_place(selection.focus)?
+            ..place
         })
+    }
+
+    /// The position that the shared position `shared` names in the document's copy of the room's
+    /// shared document, when it lies in a story besides the body; none in the body, whose places
+    /// the bytes of its flat text keep.
+    fn story_position(&self, shared: Option<&SharedPosition>) -> Option<EditPosition> {
+        let position = self.doc.resolve_position(shared?.bytes())?;
+        let story = self.doc.source().story_of(position.paragraph)?;
+        (story != StoryKey::Body).then_some(position)
     }
 
     /// The caret box in the viewport of the focus of `selection`, on a page near the viewport
@@ -458,7 +474,18 @@ impl EditorView {
         let (ranges, colors): (Vec<EditRange>, Vec<u32>) = shown
             .iter()
             .filter_map(|caret| {
-                let range = caret.selection.range();
+                let selection = &caret.selection;
+                let anchor = self.story_position(selection.anchor_cursor.as_ref());
+                let focus = self.story_position(selection.focus_cursor.as_ref());
+                if let (Some(anchor), Some(focus)) = (anchor, focus) {
+                    // A selection of a story besides the body, which one story holds whole.
+                    let (start, end) = match self.doc.source().order(anchor, focus) {
+                        Ordering::Greater => (focus, anchor),
+                        _ => (anchor, focus),
+                    };
+                    return (start != end).then_some((EditRange::new(start, end), caret.color_rgb));
+                }
+                let range = selection.range();
                 if range.is_empty() || range.end > text_len {
                     return None;
                 }

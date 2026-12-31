@@ -83,6 +83,7 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::InsertFooter { at, .. }
         | Edit::RemoveHeader { at, .. }
         | Edit::RemoveFooter { at, .. }
+        | Edit::SetOwnFirstPage { at, .. }
         | Edit::InsertFootnote { at }
         | Edit::InsertEndnote { at } => (At::Text(*at), None),
         Edit::MergeParagraphs { first, second } => two(*first, *second),
@@ -120,6 +121,7 @@ fn places(edit: &Edit) -> Option<Places> {
         Edit::AddStyle { .. }
         | Edit::SetDefinition { .. }
         | Edit::SetTrackRevisions { .. }
+        | Edit::SetEvenAndOddHeaders { .. }
         | Edit::ReviewAll { .. }
         | Edit::ReplyToComment { .. }
         | Edit::ResolveComment { .. }
@@ -140,6 +142,7 @@ const fn needs_body(edit: &Edit) -> bool {
             | Edit::InsertFooter { .. }
             | Edit::RemoveHeader { .. }
             | Edit::RemoveFooter { .. }
+            | Edit::SetOwnFirstPage { .. }
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. }
             | Edit::InsertBreak {

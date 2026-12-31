@@ -9,7 +9,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use f_office::transaction::{
-    Affinity, BlockChange, ChangeSet, EditPosition, NodeKey, SourceDocument, VersionId, WordCount,
+    Affinity, BlockChange, ChangeSet, EditPosition, NodeKey, SourceDocument, StoryKey, VersionId,
+    WordCount,
 };
 
 use crate::work::{self, Counter};
@@ -56,6 +57,19 @@ impl FlatText {
     #[must_use]
     pub fn of(source: &SourceDocument) -> Self {
         Self::with(source, &source.paragraphs(), |_| None)
+    }
+
+    /// The flat text of the story `story` of the current version of `source`, a header, a
+    /// footer, a note or the text of a text box, as [`Self::of`] gives the body's.
+    #[must_use]
+    pub fn of_story(source: &SourceDocument, story: StoryKey) -> Self {
+        Self::with(source, &source.story_paragraphs(story), |_| None)
+    }
+
+    /// The version of the source that it holds.
+    #[must_use]
+    pub const fn version(&self) -> VersionId {
+        self.version
     }
 
     /// The flat text of the current version of `source`, whose paragraphs are `keys`: each

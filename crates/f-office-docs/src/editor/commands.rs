@@ -583,6 +583,19 @@ pub enum EditorCommand {
     InsertHeader(HeaderPages),
     /// Opens the footer that the section of the caret shows on the pages, or gives it a new one.
     InsertFooter(HeaderPages),
+    /// Takes the header that the section of the caret shows on the pages from the section that
+    /// names it, as Word's Remove Header does, and puts the caret back into the body when it
+    /// stood in that header.
+    RemoveHeader(HeaderPages),
+    /// Takes the footer that the section of the caret shows on the pages from the section that
+    /// names it, as [`EditorCommand::RemoveHeader`] takes the header.
+    RemoveFooter(HeaderPages),
+    /// Gives the first page of the section of the caret a header and a footer of its own, or
+    /// takes that from it, as Word's Different First Page does.
+    SetOwnFirstPage(bool),
+    /// Gives the even pages of every section headers and footers of their own, or takes that
+    /// from them, as Word's Different Odd & Even Pages does.
+    SetEvenAndOddHeaders(bool),
     /// Inserts a footnote at the end of the selection, with the caret in it.
     InsertFootnote,
     /// Inserts an endnote at the end of the selection, with the caret in it.
@@ -971,8 +984,9 @@ command_kinds! {
     InsertPageBreak, InsertColumnBreak, InsertHorizontalLine, InsertTable, InsertImage, EditTable,
     ResizeTableColumn, ResizeTableRow, SetCellSize, SetCellBorders, ApplyBorderPen, InsertTab,
     OutdentTab, InsertTabCharacter,
-    SelectAll, SetSelection, EnterStory, LeaveStory, InsertHeader, InsertFooter, InsertFootnote,
-    InsertEndnote, ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
+    SelectAll, SetSelection, EnterStory, LeaveStory, InsertHeader, InsertFooter, RemoveHeader,
+    RemoveFooter, SetOwnFirstPage, SetEvenAndOddHeaders, InsertFootnote, InsertEndnote,
+    ImePreedit, ImeCommit, ImeCancel, Copy, Cut, Paste, PasteTextOnly,
     PasteMerged, SetPasteFormat, TogglePasteOptions, MoveSelection, EditObject, CopyObject, ChangeSelectedObject,
     OpenAltText,
     ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, ToggleSuperscript,
