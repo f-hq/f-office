@@ -53,7 +53,7 @@ impl EditorShell {
             .gap_2()
             .child(
                 div()
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorObjectAltTextNote)),
             )
             .child(Input::new(&self.dialogs.alt_text.text))

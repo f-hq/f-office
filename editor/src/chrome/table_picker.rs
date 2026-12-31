@@ -207,10 +207,10 @@ impl Render for TablePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
         let (sel_cols, sel_rows) = self.size();
-        let active_bg = palette.primary.hsla().opacity(0.18);
-        let active_border = palette.primary.hsla();
-        let idle_bg = palette.background.hsla();
-        let idle_border = palette.border.hsla();
+        let active_bg = palette.active.hsla();
+        let active_border = palette.accent.hsla();
+        let idle_bg = palette.panel.hsla();
+        let idle_border = palette.line.hsla();
 
         let mut grid = div()
             .id("insert-table-grid")
@@ -286,7 +286,7 @@ impl Render for TablePicker {
                     .debug_selector(|| "insert-table-size".to_owned())
                     .text_size(px(size::TEXT))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.foreground.hsla())
+                    .text_color(palette.ink.hsla())
                     .child(self.label()),
             )
     }

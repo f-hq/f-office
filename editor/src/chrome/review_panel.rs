@@ -788,7 +788,7 @@ impl EditorShell {
             .pl(px(12.0))
             .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(palette.muted_foreground.hsla())
+            .text_color(palette.muted.hsla())
             .child(t(cx, MessageKey::EditorCmdReviewPanel))
             .child(named("review-close".to_owned(), close));
         let lists = div()
@@ -966,7 +966,7 @@ impl EditorShell {
         card(cx)
             .id("review-draft")
             .debug_selector(|| "review-draft".to_owned())
-            .border_color(palette.ring.hsla())
+            .border_color(palette.accent.hsla())
             .on_action(cx.listener(|shell, _: &Escape, window, cx| {
                 shell.cancel_comment(window, cx);
             }))
@@ -1023,16 +1023,16 @@ impl EditorShell {
             .id(("review-thread", index))
             .debug_selector(move || format!("review-thread-{index}"))
             .border_color(if open {
-                palette.ring.hsla()
+                palette.accent.hsla()
             } else {
-                palette.border.hsla()
+                palette.line.hsla()
             });
         body = body.child(self.render_comments(thread, resolve, allowed, colors, cx));
         if colors.state.review.text_deleted(thread) {
             body = body.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorReviewAnchorDeleted)),
             );
         }
@@ -1127,7 +1127,7 @@ impl EditorShell {
             list = list.child(row).child(
                 div()
                     .text_size(px(13.0))
-                    .text_color(palette.foreground.hsla())
+                    .text_color(palette.ink.hsla())
                     .child(SharedString::from(comment.text.clone())),
             );
         }
@@ -1145,7 +1145,7 @@ impl EditorShell {
                 div()
                     .debug_selector(move || name)
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(said),
             );
         }
@@ -1206,15 +1206,15 @@ impl EditorShell {
             .id(("review-change", index))
             .debug_selector(move || format!("review-change-{index}"))
             .border_color(if open {
-                palette.ring.hsla()
+                palette.accent.hsla()
             } else {
-                palette.border.hsla()
+                palette.line.hsla()
             })
             .child(row)
             .child(
                 div()
                     .text_size(px(13.0))
-                    .text_color(palette.foreground.hsla())
+                    .text_color(palette.ink.hsla())
                     .child(change_words(change, with, cx)),
             );
         for reply in replies {
@@ -1258,7 +1258,7 @@ impl EditorShell {
             div()
                 .pl(px(12.0))
                 .text_size(px(12.0))
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(words)
                 .into_any_element()
         } else {
@@ -1349,7 +1349,7 @@ impl EditorShell {
                 card(cx)
                     .id(("review-resolved-thread", index))
                     .debug_selector(move || format!("review-resolved-{index}"))
-                    .border_color(palette.border.hsla())
+                    .border_color(palette.line.hsla())
                     .opacity(0.8)
                     .child(self.render_comments(found, reopen, allowed, colors, cx)),
             );
@@ -1499,7 +1499,7 @@ fn card(cx: &App) -> gpui::Div {
         .p(px(12.0))
         .rounded(px(CARD_RADIUS))
         .border_1()
-        .bg(palette.popover.hsla())
+        .bg(palette.panel.hsla())
         .shadow_md()
 }
 
@@ -1594,7 +1594,7 @@ fn author_row(
         .children(details.map(|detail| {
             div()
                 .text_size(px(11.0))
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(detail)
         }));
     div()
@@ -1608,7 +1608,7 @@ fn author_row(
 
 /// The mark beside a verified name: a small check and the word.
 fn verified_mark(key: &str, cx: &App) -> gpui::Div {
-    let color = ChromeTheme::palette(cx).muted_foreground.hsla();
+    let color = ChromeTheme::palette(cx).muted.hsla();
     let name = format!("review-verified-{key}");
     div()
         .debug_selector(move || name)
@@ -1641,7 +1641,7 @@ fn list_label(id: &'static str, label: SharedString, cx: &App) -> Button {
                     .text_ellipsis()
                     .child(label),
             )
-            .child(Icon::ChevronDown.element(12.0, palette.muted_foreground.hsla())),
+            .child(Icon::ChevronDown.element(12.0, palette.muted.hsla())),
     )
 }
 
@@ -1651,7 +1651,7 @@ fn field(state: &Entity<TextareaState>, cx: &App) -> AnyElement {
     div()
         .rounded(px(18.0))
         .border_1()
-        .border_color(palette.input.hsla())
+        .border_color(palette.muted.hsla())
         .px(px(12.0))
         .py(px(6.0))
         .child(
@@ -1681,7 +1681,7 @@ fn icon_action(id: impl Into<ElementId>, icon: Icon, tooltip: SharedString, cx: 
         .h(px(28.0))
         .w(px(28.0))
         .tooltip(tooltip)
-        .child(icon.element(16.0, palette.foreground.hsla()))
+        .child(icon.element(16.0, palette.ink.hsla()))
 }
 
 #[cfg(test)]

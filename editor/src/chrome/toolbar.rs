@@ -611,9 +611,9 @@ fn swatch(
         .bg(color)
         .border_1()
         .border_color(if current {
-            palette.foreground.hsla()
+            palette.ink.hsla()
         } else {
-            palette.border.hsla()
+            palette.line.hsla()
         })
         .cursor_pointer()
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
@@ -783,9 +783,9 @@ impl EditorShell {
     ) -> Button {
         let palette = ChromeTheme::palette(cx);
         let color = if enabled(&command, state) {
-            palette.foreground.hsla()
+            palette.ink.hsla()
         } else {
-            palette.muted_foreground.hsla().opacity(0.6)
+            palette.muted.hsla().opacity(0.6)
         };
         self.command_button(id, command, state, cx)
             .child(icon.element(size::ICON, color))
@@ -799,7 +799,7 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .w(px(ARROW))
             .tooltip(tooltip)
-            .child(Icon::ChevronDown.element(12.0, palette.foreground.hsla()))
+            .child(Icon::ChevronDown.element(12.0, palette.ink.hsla()))
     }
 
     /// A list button: a label and an arrow that opens a menu. A label too long for the button
@@ -828,7 +828,7 @@ impl EditorShell {
                             .text_ellipsis()
                             .child(text),
                     )
-                    .child(Icon::ChevronDown.element(12.0, palette.foreground.hsla())),
+                    .child(Icon::ChevronDown.element(12.0, palette.ink.hsla())),
             )
     }
 
@@ -837,7 +837,7 @@ impl EditorShell {
     fn render_mode(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
         use EditorCommand as E;
         let palette = ChromeTheme::palette(cx);
-        let fg = palette.foreground.hsla();
+        let fg = palette.ink.hsla();
         let current = state.view.editing_mode;
         let access = state.access;
         let document = self.target.focus.clone();
@@ -851,7 +851,7 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .w(px(Control::Mode.width()))
             .when(current == EditingMode::Suggesting, |button| {
-                button.bg(palette.suggesting.hsla())
+                button.bg(palette.active.hsla())
             })
             .tooltip(mode_label_for(current, cx))
             .child(
@@ -891,7 +891,7 @@ impl EditorShell {
     ) -> AnyElement {
         use EditorCommand as E;
         let palette = ChromeTheme::palette(cx);
-        let fg = palette.foreground.hsla();
+        let fg = palette.ink.hsla();
         let format = &state.format;
         let document = self.target.focus.clone();
         match control {
@@ -1261,7 +1261,7 @@ impl EditorShell {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(letter("A", palette.foreground.hsla()).font_weight(FontWeight::BOLD))
+                    .child(letter("A", palette.ink.hsla()).font_weight(FontWeight::BOLD))
                     .child(div().h(px(3.0)).w(px(14.0)).bg(bar)),
             );
         let shell = cx.entity().downgrade();
@@ -1285,7 +1285,7 @@ impl EditorShell {
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let current = state.format.highlight;
-        let bar = current.map_or(palette.border.hsla(), highlight_hsla);
+        let bar = current.map_or(palette.line.hsla(), highlight_hsla);
         let trigger = Button::new("highlight")
             .ghost()
             .p_0()
@@ -1297,7 +1297,7 @@ impl EditorShell {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(Icon::Highlight.element(14.0, palette.foreground.hsla()))
+                    .child(Icon::Highlight.element(14.0, palette.ink.hsla()))
                     .child(div().h(px(3.0)).w(px(14.0)).bg(bar)),
             );
         let shell = cx.entity().downgrade();
@@ -1319,7 +1319,7 @@ impl EditorShell {
         let main = self
             .command_button("borders", Command::Editor(border_command(item)), state, cx)
             .tooltip(border_item_label_for(item, cx))
-            .child(Icon::Borders.element(size::ICON, palette.foreground.hsla()));
+            .child(Icon::Borders.element(size::ICON, palette.ink.hsla()));
         let (entries, depth) = entries_under(self, TopMenu::Format, "Borders", state, cx);
         let document = self.target.focus.clone();
         let arrow = self
@@ -1367,7 +1367,7 @@ impl EditorShell {
     /// The border color: a borders grid over a bar of its color, which opens Word's palette.
     fn render_pen_color(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let fg = palette.foreground.hsla();
+        let fg = palette.ink.hsla();
         let color = state.view.border_pen.color.map(Rgb::from_bytes);
         let trigger = Button::new("pen-color")
             .ghost()
@@ -1417,7 +1417,7 @@ impl EditorShell {
 
     fn render_align(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let fg = palette.foreground.hsla();
+        let fg = palette.ink.hsla();
         let current = state.format.alignment;
         let alignments: Vec<Alignment> = ALIGNMENTS
             .into_iter()
@@ -1443,7 +1443,7 @@ impl EditorShell {
         let shell = cx.entity().downgrade();
         self.popover("align-options", Popup::Align, trigger, cx, move |_, cx| {
             let palette = ChromeTheme::palette(cx);
-            let fg = palette.foreground.hsla();
+            let fg = palette.ink.hsla();
             div()
                 .debug_selector(|| "align-options".to_owned())
                 .flex()
@@ -1495,7 +1495,7 @@ impl EditorShell {
         let main = self
             .command_button(id, Command::Editor(command), state, cx)
             .selected(pressed)
-            .child(icon.element(size::ICON, palette.foreground.hsla()));
+            .child(icon.element(size::ICON, palette.ink.hsla()));
         let (entries, depth) = entries_under(self, TopMenu::Format, library, state, cx);
         if entries.is_empty() {
             return main.into_any_element();
@@ -1576,7 +1576,7 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .w(px(size::BUTTON))
             .tooltip(t(cx, MessageKey::CommonMore))
-            .child(Icon::MoreVertical.element(size::ICON, palette.foreground.hsla()));
+            .child(Icon::MoreVertical.element(size::ICON, palette.ink.hsla()));
         let opened = cx.entity().downgrade();
         let shell = cx.entity().downgrade();
         Popover::new("toolbar-overflow")
@@ -1603,7 +1603,7 @@ impl EditorShell {
     fn render_overflow(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state(cx);
         let rtl = is_rtl(cx);
-        let border = ChromeTheme::palette(cx).border.hsla();
+        let border = ChromeTheme::palette(cx).line.hsla();
         let mut collapsed = self.collapsed_groups(window, cx);
         collapsed.sort_by_key(|group| ToolbarGroup::ALL.iter().position(|other| other == group));
         let panel = div()
@@ -1639,7 +1639,7 @@ impl EditorShell {
             .map(|(group, _)| group)
             .filter(|group| !collapsed.contains(group))
             .collect();
-        let border = palette.border.hsla();
+        let border = palette.line.hsla();
         let row = div()
             .id("toolbar")
             .debug_selector(|| "toolbar".to_owned())
@@ -1657,7 +1657,7 @@ impl EditorShell {
         .mb(px(SPACE_BELOW))
         .px(px(PADDING))
         .rounded(px(size::RADIUS * 2.0))
-        .bg(palette.secondary.hsla())
+        .bg(palette.hover.hsla())
         .overflow_hidden();
         let (right_end, groups): (Vec<ToolbarGroup>, Vec<ToolbarGroup>) = shown
             .into_iter()
@@ -1848,7 +1848,7 @@ fn font_row(
     stand_in: Option<&SharedString>,
     cx: &App,
 ) -> Div {
-    let muted = ChromeTheme::palette(cx).muted_foreground.hsla();
+    let muted = ChromeTheme::palette(cx).muted.hsla();
     div()
         .flex()
         .flex_row()
@@ -1925,7 +1925,7 @@ fn color_palette(
             .px_1()
             .cursor_pointer()
             .rounded(px(size::RADIUS_CONTROL))
-            .hover(|style| style.bg(palette.accent.hsla()))
+            .hover(|style| style.bg(palette.hover.hsla()))
             .child(div().size(px(14.0)).bg(hsla(super::palette::AUTOMATIC)))
             .child(t(cx, MessageKey::EditorBorderAutomatic))
             .on_click(move |_, window, cx| pick(window, cx))
@@ -2027,7 +2027,7 @@ fn highlight_palette(
             .px_1()
             .cursor_pointer()
             .rounded(px(size::RADIUS_CONTROL))
-            .hover(|style| style.bg(palette.accent.hsla()))
+            .hover(|style| style.bg(palette.hover.hsla()))
             .child(t(cx, MessageKey::EditorToolbarNoColor))
             .on_click(move |_, window, cx| pick(window, cx))
     };

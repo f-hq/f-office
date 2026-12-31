@@ -245,11 +245,11 @@ impl EditorShell {
                 .py_1()
                 .rounded(px(size::RADIUS_CONTROL))
                 .border_1()
-                .border_color(palette.border.hsla())
-                .bg(palette.popover.hsla())
+                .border_color(palette.line.hsla())
+                .bg(palette.panel.hsla())
                 .shadow_md()
                 .text_size(px(size::TEXT - 1.0))
-                .text_color(palette.foreground.hsla())
+                .text_color(palette.ink.hsla())
                 .child(LiveRegion::new("undo-toast-said", message))
                 .child(
                     div()
@@ -287,8 +287,8 @@ impl EditorShell {
                         .py_2()
                         .rounded(px(size::RADIUS_CONTROL))
                         .shadow_lg()
-                        .bg(palette.foreground.hsla())
-                        .text_color(palette.background.hsla())
+                        .bg(palette.ink.hsla())
+                        .text_color(palette.panel.hsla())
                         .child(message),
                 )
                 .into_any_element(),

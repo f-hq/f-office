@@ -764,12 +764,12 @@ impl EditorShell {
                             .px_2()
                             .py_1()
                             .rounded(px(size::RADIUS))
-                            .bg(palette.popover.hsla())
+                            .bg(palette.panel.hsla())
                             .border_1()
-                            .border_color(palette.border.hsla())
+                            .border_color(palette.line.hsla())
                             .shadow_sm()
                             .text_size(px(size::TEXT_SMALL))
-                            .text_color(palette.foreground.hsla())
+                            .text_color(palette.ink.hsla())
                             .whitespace_nowrap()
                             .child(hovered.handle.localized_label(cx)),
                     ),
@@ -786,7 +786,7 @@ impl EditorShell {
     ) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
         let geometry = self.ruler_view(&state.ruler, cx);
-        let numbers = ruler_numbers(&geometry, Axis::Horizontal, palette.muted_foreground.hsla());
+        let numbers = ruler_numbers(&geometry, Axis::Horizontal, palette.muted.hsla());
         let menu = self.rulers.tab_menu.as_ref().map(|tab_menu| {
             deferred(
                 anchored()
@@ -806,7 +806,7 @@ impl EditorShell {
             .flex_row()
             .flex_none()
             .h(px(size::RULER))
-            .bg(palette.background.hsla())
+            .bg(palette.bar.hsla())
             .child(div().w(px(size::RULER)).flex_none())
             .child(
                 div()
@@ -821,7 +821,7 @@ impl EditorShell {
                     .children(menu)
                     .children(self.render_ruler_tooltip(Axis::Horizontal, cx)),
             )
-            .child(divider(palette.border.hsla()))
+            .child(divider(palette.line.hsla()))
     }
 
     pub(super) fn render_vertical_ruler(
@@ -832,7 +832,7 @@ impl EditorShell {
     ) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
         let geometry = self.ruler_view(&state.ruler, cx);
-        let numbers = ruler_numbers(&geometry, Axis::Vertical, palette.muted_foreground.hsla());
+        let numbers = ruler_numbers(&geometry, Axis::Vertical, palette.muted.hsla());
         div()
             .id("vertical-ruler")
             .debug_selector(|| "ruler-vertical".to_owned())
@@ -841,9 +841,9 @@ impl EditorShell {
             .w(px(size::RULER))
             .h_full()
             .overflow_hidden()
-            .bg(palette.background.hsla())
+            .bg(palette.bar.hsla())
             .border_r_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(self.ruler_canvas(Axis::Vertical, geometry, cx))
             .children(numbers)
             .children(self.render_ruler_tooltip(Axis::Vertical, cx))
@@ -864,7 +864,7 @@ impl EditorShell {
             },
         )?;
         let palette = *ChromeTheme::palette(cx);
-        let color = palette.foreground.hsla().opacity(0.6);
+        let color = palette.ink.hsla().opacity(0.6);
         let vertical_line = !matches!(handle, Handle::TopMargin | Handle::BottomMargin);
         let offset = if vertical_line {
             preview.x_of(place)
@@ -993,7 +993,7 @@ fn paint_horizontal(
 ) {
     let height = f32::from(bounds.size.height);
     let x = |twips: Twips| bounds.origin.x + px(geometry.x_of(twips));
-    let tick = palette.muted_foreground.hsla();
+    let tick = palette.muted.hsla();
     let marks = geometry.marks();
     let (origin, length) = extent(geometry, Axis::Horizontal);
     for n in marks.steps(origin, length) {
@@ -1011,7 +1011,7 @@ fn paint_horizontal(
             tick,
         );
     }
-    let marker = palette.primary.hsla();
+    let marker = palette.accent.hsla();
     if let Some(indents) = geometry.indents {
         let half = px(5.0);
         let first_line = x(Twips(
@@ -1097,7 +1097,7 @@ fn paint_vertical(
 ) {
     let width = f32::from(bounds.size.width);
     let y = |twips: Twips| bounds.origin.y + px(geometry.y_of(twips));
-    let tick = palette.muted_foreground.hsla();
+    let tick = palette.muted.hsla();
     let marks = geometry.marks();
     let (origin, length) = extent(geometry, Axis::Vertical);
     for n in marks.steps(origin, length) {

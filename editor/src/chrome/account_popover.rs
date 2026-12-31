@@ -406,7 +406,7 @@ impl EditorShell {
                         .px(px(10.0))
                         .rounded(ButtonRounded::Size(px(size::BUTTON / 2.0)))
                         .border_1()
-                        .border_color(palette.border.hsla())
+                        .border_color(palette.line.hsla())
                         .tooltip(label.clone())
                         .on_click(cx.listener(|shell, _, window, cx| {
                             if shell.account_popover.popover.is_open() {
@@ -428,8 +428,8 @@ impl EditorShell {
                                 .gap(px(6.0))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.foreground.hsla())
-                                .child(Icon::Person.element(14.0, palette.muted_foreground.hsla()))
+                                .text_color(palette.ink.hsla())
+                                .child(Icon::Person.element(14.0, palette.muted.hsla()))
                                 .child(label),
                         ),
                 )
@@ -482,7 +482,7 @@ impl EditorShell {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .text_size(px(size::TEXT))
             .child(content);
         let card = if rtl {
@@ -526,7 +526,7 @@ impl EditorShell {
             who = who.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .text_ellipsis()
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -542,7 +542,7 @@ impl EditorShell {
             .px_3()
             .py_3()
             .border_b_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(avatar(profile, AVATAR_LARGE, cx))
             .child(who);
         let sign_out = tagged(
@@ -625,7 +625,7 @@ impl EditorShell {
                 ),
             )
             .child(buttons)
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
     }
 
     /// Nobody is signed in: what signing in gives, and Sign in.
@@ -668,7 +668,7 @@ fn title(cx: &App) -> gpui::Div {
 fn note(text: SharedString, cx: &App) -> gpui::Div {
     div()
         .text_size(px(12.5))
-        .text_color(ChromeTheme::palette(cx).muted_foreground.hsla())
+        .text_color(ChromeTheme::palette(cx).muted.hsla())
         .child(text)
 }
 
@@ -683,8 +683,8 @@ fn avatar(profile: &AccountProfile, side: f32, cx: &App) -> gpui::Div {
         .justify_center()
         .size(px(side))
         .rounded(px(side / 2.0))
-        .bg(palette.primary.hsla())
-        .text_color(palette.primary_foreground.hsla())
+        .bg(palette.action.hsla())
+        .text_color(palette.action_ink.hsla())
         .text_size(px(side * 0.4))
         .font_weight(FontWeight::SEMIBOLD)
         .child(profile.initial())

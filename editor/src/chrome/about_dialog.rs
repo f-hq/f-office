@@ -23,7 +23,7 @@ use super::header::mark_image;
 use super::icons::Icon;
 use super::{EditorShell, PopoverFocus, surface, tagged};
 use crate::i18n::{MessageKey, t};
-use crate::theme::{ChromeTheme, Token, size};
+use crate::theme::{ChromeTheme, size};
 
 /// Custom desktop menu item id for `Check for updates…`.
 pub const CHECK_FOR_UPDATES_ITEM_ID: &str = "checkForUpdates";
@@ -272,37 +272,19 @@ impl AboutDialogState {
 
 fn status_accent_color(status: &UpdateStatus, cx: &App) -> Hsla {
     let palette = ChromeTheme::palette(cx);
-    let dark = ChromeTheme::global(cx).dark;
     match status {
-        UpdateStatus::ReadyToRestart { .. } | UpdateStatus::UpToDate => {
-            if dark {
-                Token::solid(0x4ade80).hsla()
-            } else {
-                Token::solid(0x16a34a).hsla()
-            }
-        }
+        UpdateStatus::ReadyToRestart { .. } | UpdateStatus::UpToDate => palette.positive.hsla(),
         UpdateStatus::Available { .. }
         | UpdateStatus::Checking
-        | UpdateStatus::Downloading { .. } => palette.primary.hsla(),
-        UpdateStatus::Error { .. } => palette.destructive.hsla(),
-        UpdateStatus::Idle | UpdateStatus::ManagedByPackageManager { .. } => {
-            palette.muted_foreground.hsla()
-        }
+        | UpdateStatus::Downloading { .. } => palette.accent.hsla(),
+        UpdateStatus::Error { .. } => palette.negative.hsla(),
+        UpdateStatus::Idle | UpdateStatus::ManagedByPackageManager { .. } => palette.muted.hsla(),
     }
 }
 
 fn preview_badge_colors(cx: &App) -> (Hsla, Hsla) {
-    if ChromeTheme::global(cx).dark {
-        (
-            Token::solid(0xf59e0b).hsla().opacity(0.20),
-            Token::solid(0xfbbf24).hsla(),
-        )
-    } else {
-        (
-            Token::solid(0xf59e0b).hsla().opacity(0.16),
-            Token::solid(0xb45309).hsla(),
-        )
-    }
+    let palette = ChromeTheme::palette(cx);
+    (palette.warm_fill.hsla(), palette.warm.hsla())
 }
 
 fn status_headline(status: &UpdateStatus) -> SharedString {
@@ -447,14 +429,14 @@ impl EditorShell {
             .gap(px(12.0))
             .pt(px(10.0))
             .border_t_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(
                 div()
                     .debug_selector(|| "about-app-tagline".to_owned())
                     .flex_1()
                     .min_w_0()
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(ABOUT_TAGLINE),
             )
             .child(
@@ -492,7 +474,7 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .text_size(px(size::TEXT))
             .child(header)
             .child(tabs)
@@ -553,7 +535,7 @@ impl EditorShell {
                 div()
                     .min_w_0()
                     .text_size(px(12.0))
-                    .text_color(ChromeTheme::palette(cx).foreground.hsla())
+                    .text_color(ChromeTheme::palette(cx).ink.hsla())
                     .child(detail),
             )
     }
@@ -610,9 +592,9 @@ impl EditorShell {
                     .items_center()
                     .justify_center()
                     .rounded(px(10.0))
-                    .bg(palette.muted.hsla())
+                    .bg(palette.hover.hsla())
                     .border_1()
-                    .border_color(palette.border.hsla())
+                    .border_color(palette.line.hsla())
                     .child(img(mark_image()).size(px(26.0))),
             )
             .child(
@@ -628,7 +610,7 @@ impl EditorShell {
                             .debug_selector(|| "about-app-version".to_owned())
                             .min_w_0()
                             .text_size(px(12.5))
-                            .text_color(palette.muted_foreground.hsla())
+                            .text_color(palette.muted.hsla())
                             .child(format!("Version {}", snapshot.current_version)),
                     ),
             );
@@ -644,7 +626,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_about_dialog(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted_foreground.hsla())),
+                .child(Icon::Close.element(14.0, palette.muted.hsla())),
         ));
 
         div()
@@ -683,17 +665,17 @@ impl EditorShell {
                             FontWeight::MEDIUM
                         })
                         .text_color(if selected {
-                            palette.foreground.hsla()
+                            palette.ink.hsla()
                         } else {
-                            palette.muted_foreground.hsla()
+                            palette.muted.hsla()
                         })
                         .child(label),
                 );
             if selected {
                 btn = btn
-                    .bg(palette.background.hsla())
+                    .bg(palette.bg.hsla())
                     .border_1()
-                    .border_color(palette.border.hsla());
+                    .border_color(palette.line.hsla());
             }
             tagged(id, btn)
         };
@@ -706,7 +688,7 @@ impl EditorShell {
             .gap(px(4.0))
             .p(px(3.0))
             .rounded(px(8.0))
-            .bg(palette.muted.hsla())
+            .bg(palette.hover.hsla())
             .child(tab(
                 "about-tab-about",
                 "About & Updates",
@@ -830,7 +812,7 @@ impl EditorShell {
                                 .gap(px(5.0))
                                 .child(
                                     if copied { Icon::Check } else { Icon::Copy }
-                                        .element(13.0, palette.foreground.hsla()),
+                                        .element(13.0, palette.ink.hsla()),
                                 )
                                 .child(if copied {
                                     "Copied"
@@ -850,9 +832,9 @@ impl EditorShell {
             .gap(px(10.0))
             .p_3()
             .rounded(px(10.0))
-            .bg(palette.muted.hsla().opacity(0.45))
+            .bg(palette.hover.hsla().opacity(0.45))
             .border_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(
                 div()
                     .flex()
@@ -870,7 +852,7 @@ impl EditorShell {
                     .debug_selector(|| "about-update-error".to_owned())
                     .min_w_0()
                     .text_size(px(12.0))
-                    .text_color(palette.destructive.hsla())
+                    .text_color(palette.negative.hsla())
                     .child(message.clone()),
             );
         }
@@ -887,9 +869,9 @@ impl EditorShell {
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(6.0))
-                    .bg(palette.background.hsla())
+                    .bg(palette.bg.hsla())
                     .border_1()
-                    .border_color(palette.border.hsla())
+                    .border_color(palette.line.hsla())
                     .font_family(mono)
                     .text_size(px(12.0))
                     .child(upgrade_command.clone()),
@@ -902,7 +884,7 @@ impl EditorShell {
             .child(
                 div()
                     .text_size(px(11.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(snapshot.mode.description()),
             );
 
@@ -937,17 +919,17 @@ impl EditorShell {
                             FontWeight::MEDIUM
                         })
                         .text_color(if selected {
-                            palette.foreground.hsla()
+                            palette.ink.hsla()
                         } else {
-                            palette.muted_foreground.hsla()
+                            palette.muted.hsla()
                         })
                         .child(mode.label()),
                 );
             if selected {
                 btn = btn
-                    .bg(palette.background.hsla())
+                    .bg(palette.bg.hsla())
                     .border_1()
-                    .border_color(palette.border.hsla());
+                    .border_color(palette.line.hsla());
             }
             div()
                 .flex_1()
@@ -964,7 +946,7 @@ impl EditorShell {
                 div()
                     .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child("Update mode"),
             )
             .child(
@@ -977,9 +959,9 @@ impl EditorShell {
                     .gap(px(2.0))
                     .p(px(2.0))
                     .rounded(px(8.0))
-                    .bg(palette.muted.hsla())
+                    .bg(palette.hover.hsla())
                     .border_1()
-                    .border_color(palette.border.hsla())
+                    .border_color(palette.line.hsla())
                     .child(segment("about-mode-automatic", UpdateMode::Automatic, cx))
                     .child(segment("about-mode-notify", UpdateMode::NotifyOnly, cx))
                     .child(segment("about-mode-off", UpdateMode::Off, cx)),
@@ -1023,8 +1005,8 @@ impl EditorShell {
                     .px(px(8.0))
                     .py(px(2.0))
                     .rounded_full()
-                    .bg(palette.primary.hsla().opacity(0.14))
-                    .text_color(palette.primary.hsla())
+                    .bg(palette.accent.hsla().opacity(0.14))
+                    .text_color(palette.accent.hsla())
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .child(summary.clone()),
@@ -1049,9 +1031,9 @@ impl EditorShell {
                     .p_3()
                     .rounded(px(8.0))
                     .border_1()
-                    .border_color(palette.border.hsla())
+                    .border_color(palette.line.hsla())
                     .text_size(px(12.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child("Release notes are not available for this build."),
             );
         } else {
@@ -1082,7 +1064,7 @@ impl EditorShell {
             version_row = version_row.child(
                 div()
                     .text_size(px(11.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(date.clone()),
             );
         }
@@ -1097,9 +1079,9 @@ impl EditorShell {
                 .px_3()
                 .py_2()
                 .rounded(px(8.0))
-                .bg(palette.muted.hsla().opacity(0.35))
+                .bg(palette.hover.hsla().opacity(0.35))
                 .border_1()
-                .border_color(palette.border.hsla())
+                .border_color(palette.line.hsla())
                 .child(
                     div()
                         .text_size(px(12.5))
@@ -1110,7 +1092,7 @@ impl EditorShell {
                 card = card.child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(highlight.detail.clone()),
                 );
             }
@@ -1122,7 +1104,7 @@ impl EditorShell {
                 div()
                     .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child("Also fixed"),
             );
             for item in &release.also_fixed {
@@ -1136,7 +1118,7 @@ impl EditorShell {
                         .child(
                             div()
                                 .text_size(px(12.0))
-                                .text_color(palette.muted_foreground.hsla())
+                                .text_color(palette.muted.hsla())
                                 .child("•"),
                         )
                         .child(
@@ -1144,7 +1126,7 @@ impl EditorShell {
                                 .flex_1()
                                 .min_w_0()
                                 .text_size(px(12.0))
-                                .text_color(palette.muted_foreground.hsla())
+                                .text_color(palette.muted.hsla())
                                 .child(item.clone()),
                         ),
                 );

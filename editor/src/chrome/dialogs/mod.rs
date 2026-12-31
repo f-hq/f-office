@@ -221,7 +221,7 @@ fn labeled(label: impl Into<SharedString>, control: impl gpui::IntoElement, cx: 
             div()
                 .w(px(108.0))
                 .flex_none()
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(label.into()),
         )
         .child(control)
@@ -252,7 +252,7 @@ fn choice_list<T: Copy + PartialEq + 'static>(
                 .justify_between()
                 .w_full()
                 .child(div().overflow_hidden().whitespace_nowrap().child(shown))
-                .child(Icon::ChevronDown.element(12.0, palette.foreground.hsla())),
+                .child(Icon::ChevronDown.element(12.0, palette.ink.hsla())),
         )
         .dropdown_menu(move |mut menu, _, _| {
             for (choice, label) in &choices {
@@ -416,7 +416,7 @@ impl EditorShell {
             div()
                 .id("dialog-message")
                 .debug_selector(|| "dialog-message".to_owned())
-                .text_color(palette.destructive.hsla())
+                .text_color(palette.negative.hsla())
                 .child(message)
         });
         div()
@@ -460,7 +460,7 @@ impl EditorShell {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .text_color(palette.foreground.hsla())
+                    .text_color(palette.ink.hsla())
                     .text_size(px(size::TEXT))
                     .child(
                         div()

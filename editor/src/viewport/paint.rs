@@ -35,9 +35,9 @@ impl PageColors {
     #[must_use]
     pub fn of(palette: &Palette) -> Self {
         Self {
-            back: palette.background.hsla(),
+            back: palette.bg.hsla(),
             paper: rgb(PAPER).into(),
-            page_line: palette.page_line.hsla(),
+            page_line: palette.line.hsla(),
         }
     }
 }

@@ -308,7 +308,7 @@ impl EditorShell {
             .p_0()
             .size(px(size::HEADER_BUTTON))
             .rounded(ButtonRounded::Size(px(size::HEADER_BUTTON / 2.0)))
-            .child(icon.element(size::HEADER_ICON, palette.muted_foreground.hsla()))
+            .child(icon.element(size::HEADER_ICON, palette.muted.hsla()))
     }
 
     /// A compact 28-pixel ghost icon button for the unified desktop title bar.
@@ -319,7 +319,7 @@ impl EditorShell {
             .p_0()
             .size(px(size::BUTTON))
             .rounded(ButtonRounded::Size(px(6.0)))
-            .child(icon.element(size::UNIFIED_ICON, palette.muted_foreground.hsla()))
+            .child(icon.element(size::UNIFIED_ICON, palette.muted.hsla()))
     }
 
     /// A compact 28-pixel action button in the unified title bar with an action-aware shortcut
@@ -343,7 +343,7 @@ impl EditorShell {
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.run(command.clone(), window, cx);
             }))
-            .child(icon.element(size::UNIFIED_ICON, palette.muted_foreground.hsla()))
+            .child(icon.element(size::UNIFIED_ICON, palette.muted.hsla()))
     }
 
     /// The header's area: either the unified desktop title bar (with an optional slim menu bar
@@ -423,9 +423,7 @@ impl EditorShell {
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run(cmd.clone(), window, cx);
                 }))
-                .child(
-                    Icon::CloudUpload.element(size::UNIFIED_ICON, palette.muted_foreground.hsla()),
-                );
+                .child(Icon::CloudUpload.element(size::UNIFIED_ICON, palette.muted.hsla()));
             left = left.child(tagged("titlebar-save-to-drive", btn));
         }
 
@@ -524,8 +522,8 @@ impl EditorShell {
 
         let title_bar = TitleBar::new()
             .h(px(size::UNIFIED_TITLEBAR))
-            .bg(palette.background.hsla())
-            .border_color(palette.border.hsla())
+            .bg(palette.bar.hsla())
+            .border_color(palette.line.hsla())
             .on_close_window(move |_, window, cx| {
                 if (request_close)(window, cx) {
                     window.remove_window();
@@ -540,7 +538,7 @@ impl EditorShell {
             .flex_col()
             .flex_none()
             .w_full()
-            .bg(palette.background.hsla())
+            .bg(palette.bar.hsla())
             .child(title_bar);
 
         if self.config().menu_bar && !state.view.compact_chrome {
@@ -552,7 +550,7 @@ impl EditorShell {
                 .items_center()
                 .h(px(size::MENU_ROW))
                 .px(px(size::HEADER_PADDING - TEXT_INSET))
-                .bg(palette.background.hsla());
+                .bg(palette.bar.hsla());
             let menu_row = if rtl {
                 menu_row.flex_row_reverse()
             } else {
@@ -598,7 +596,7 @@ impl EditorShell {
                 .child(state.title.clone())
                 .into_any_element();
         }
-        let border = palette.border.hsla();
+        let border = palette.line.hsla();
         let title = title
             .rounded(px(6.0))
             .border_1()
@@ -640,9 +638,9 @@ impl EditorShell {
         let label = t(cx, MessageKey::EditorHeaderAutoSave);
         let tooltip = t(cx, MessageKey::EditorHeaderAutoSaveTooltip);
         let label_color = if enabled {
-            palette.foreground.hsla()
+            palette.ink.hsla()
         } else {
-            palette.muted_foreground.hsla()
+            palette.muted.hsla()
         };
         let row = div()
             .id("header-autosave")
@@ -727,7 +725,7 @@ impl EditorShell {
         .h(px(size::HEADER))
         .px(px(size::HEADER_PADDING))
         .gap(px(size::HEADER_GAP))
-        .bg(palette.background.hsla())
+        .bg(palette.bar.hsla())
         .child(if header {
             self.render_mark(cx)
         } else {
@@ -791,7 +789,7 @@ impl EditorShell {
                 .child(state.title.clone())
                 .into_any_element();
         }
-        let border = palette.border.hsla();
+        let border = palette.line.hsla();
         let title = title
             .rounded(px(size::RADIUS_CONTROL - 2.0))
             .border_1()
@@ -941,7 +939,7 @@ impl EditorShell {
                 .tooltip(t(cx, MessageKey::EditorHeaderAgents))
                 .child(inner);
             if compact {
-                btn.border_1().border_color(palette.border.hsla())
+                btn.border_1().border_color(palette.line.hsla())
             } else {
                 btn
             }
@@ -963,7 +961,7 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let accent = match pill {
             UpdatePillKind::ReadyToRestart => agent_live_dot_color(cx),
-            UpdatePillKind::Available => palette.primary.hsla(),
+            UpdatePillKind::Available => palette.accent.hsla(),
         };
         let label = pill.label();
         let btn = Button::new("header-update-pill")
@@ -971,9 +969,9 @@ impl EditorShell {
             .h(px(size::BUTTON))
             .px(px(10.0))
             .rounded(ButtonRounded::Size(px(size::BUTTON / 2.0)))
-            .bg(palette.muted.hsla().opacity(0.65))
+            .bg(palette.hover.hsla().opacity(0.65))
             .border_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .tooltip(label)
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.open_about_dialog(AboutDialogView::About, window, cx);
@@ -986,7 +984,7 @@ impl EditorShell {
                     .gap(px(6.0))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.foreground.hsla())
+                    .text_color(palette.ink.hsla())
                     .child(dot(accent).size(px(7.0)))
                     .child(label),
             );
@@ -1008,7 +1006,7 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let muted = palette.muted_foreground.hsla();
+        let muted = palette.muted.hsla();
         let icon_size = if compact {
             size::UNIFIED_SYNC_ICON
         } else {
@@ -1032,7 +1030,7 @@ impl EditorShell {
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .child(Icon::CloudError.element(icon_size, palette.destructive.hsla()))
+                        .child(Icon::CloudError.element(icon_size, palette.negative.hsla()))
                         .child(t(cx, MessageKey::EditorHeaderNotSavedRetry)),
                     cx,
                 )
@@ -1103,7 +1101,7 @@ impl EditorShell {
             .child(icon.element(icon_size, muted))
             .child(text);
         if clickable_local {
-            let hover_bg = palette.muted.hsla();
+            let hover_bg = palette.hover.hsla();
             let cmd = Command::Custom(SharedString::new_static(SAVE_TO_DRIVE_ITEM_ID));
             badge = badge
                 .rounded(px(6.0))

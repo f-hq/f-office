@@ -88,8 +88,8 @@ impl EditorShell {
         .py(px(2.0))
         .rounded_full()
         .border_1()
-        .border_color(palette.border.hsla())
-        .bg(palette.card.hsla())
+        .border_color(palette.line.hsla())
+        .bg(palette.panel.hsla())
         .shadow_sm()
         .text_size(px(size::TEXT - 1.0));
         if paging {
@@ -118,13 +118,7 @@ impl EditorShell {
                 ));
         }
         if paging && zooming {
-            pill = pill.child(
-                div()
-                    .mx_1()
-                    .w(px(1.0))
-                    .h(px(16.0))
-                    .bg(palette.border.hsla()),
-            );
+            pill = pill.child(div().mx_1().w(px(1.0)).h(px(16.0)).bg(palette.line.hsla()));
         }
         if zooming {
             pill = pill
@@ -162,9 +156,9 @@ impl EditorShell {
             .map(Command::Editor)
             .filter(|command| self.available(command, cx));
         let color = if command.is_some() {
-            palette.foreground.hsla()
+            palette.ink.hsla()
         } else {
-            palette.muted_foreground.hsla().opacity(0.6)
+            palette.muted.hsla().opacity(0.6)
         };
         let button = Button::new(id)
             .ghost()

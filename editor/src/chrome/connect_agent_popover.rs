@@ -28,7 +28,7 @@ use super::dialogs;
 use super::icons::Icon;
 use super::{AgentPopoverInfo, ConnectedAgentInfo, EditorShell, PopoverFocus, surface, tagged};
 use crate::i18n::{Catalog, MessageKey, t};
-use crate::theme::{ChromeTheme, Token, size};
+use crate::theme::{ChromeTheme, size};
 
 /// Preferred popover width in logical pixels (wide enough for the 3-paragraph MCP prompt
 /// without cramped wrapping, clamped against narrow window viewports).
@@ -54,13 +54,9 @@ pub(super) fn popover_width_for(viewport_width: f32) -> f32 {
 /// First line of the unified copyable agent instruction block.
 const INSTRUCTIONS_BEFORE: &str = "Add this local stdio MCP server, named f-office:";
 
-/// Crisp green live status dot color (high-contrast in both Light and Dark themes).
+/// The color of the dot that shows a live agent.
 pub(super) fn agent_live_dot_color(cx: &App) -> Hsla {
-    if ChromeTheme::global(cx).dark {
-        Token::solid(0x4ade80).hsla()
-    } else {
-        Token::solid(0x16a34a).hsla()
-    }
+    ChromeTheme::palette(cx).positive.hsla()
 }
 
 /// State of the top-right Connect Agent popover.
@@ -292,7 +288,7 @@ impl EditorShell {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .text_size(px(size::TEXT))
             .child(header)
             .child(body);
@@ -336,7 +332,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_connect_agent_popover(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted_foreground.hsla())),
+                .child(Icon::Close.element(14.0, palette.muted.hsla())),
         );
 
         let header = div()
@@ -346,7 +342,7 @@ impl EditorShell {
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(palette.border.hsla());
+            .border_color(palette.line.hsla());
         if rtl {
             header.flex_row_reverse().child(title).child(close_btn)
         } else {
@@ -369,7 +365,7 @@ impl EditorShell {
 
         let subtitle = div()
             .text_size(px(12.5))
-            .text_color(palette.muted_foreground.hsla())
+            .text_color(palette.muted.hsla())
             .child("Copy this into your agent.");
 
         let snippet_box = div()
@@ -377,9 +373,9 @@ impl EditorShell {
             .px(px(10.0))
             .py(px(9.0))
             .rounded(px(8.0))
-            .bg(palette.muted.hsla())
+            .bg(palette.hover.hsla())
             .border_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(
                 Textarea::new(&instructions_input)
                     .readonly(true)
@@ -389,7 +385,7 @@ impl EditorShell {
                     .w_full()
                     .font_family(mono_font)
                     .text_size(px(12.0))
-                    .text_color(palette.foreground.hsla()),
+                    .text_color(palette.ink.hsla()),
             );
 
         let copy_btn = tagged(
@@ -413,7 +409,7 @@ impl EditorShell {
                         .font_weight(FontWeight::MEDIUM)
                         .child(
                             if copied { Icon::Check } else { Icon::Copy }
-                                .element(13.0, palette.primary_foreground.hsla()),
+                                .element(13.0, palette.action_ink.hsla()),
                         )
                         .child(if copied {
                             SharedString::from("Copied")
@@ -450,7 +446,7 @@ impl EditorShell {
         let dot_color = if connected {
             agent_live_dot_color(cx)
         } else {
-            palette.muted_foreground.hsla().opacity(0.55)
+            palette.muted.hsla().opacity(0.55)
         };
         let label = if connected {
             "Your agent is connected."
@@ -462,15 +458,15 @@ impl EditorShell {
             .debug_selector(|| "agent-connection-status".to_owned())
             .pt(px(8.0))
             .border_t_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .flex()
             .items_center()
             .gap(px(7.0))
             .text_size(px(12.0))
             .text_color(if connected {
-                palette.foreground.hsla()
+                palette.ink.hsla()
             } else {
-                palette.muted_foreground.hsla()
+                palette.muted.hsla()
             });
         let row = if rtl {
             row.flex_row_reverse()
@@ -514,7 +510,7 @@ impl EditorShell {
                 name_row = name_row.child(
                     div()
                         .text_size(px(11.5))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(format!("v{}", agent.version)),
                 );
             }
@@ -530,9 +526,9 @@ impl EditorShell {
                     div()
                         .text_size(px(11.5))
                         .text_color(if agent.active {
-                            palette.primary.hsla()
+                            palette.accent.hsla()
                         } else {
-                            palette.muted_foreground.hsla()
+                            palette.muted.hsla()
                         })
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -549,9 +545,9 @@ impl EditorShell {
                 .px(px(10.0))
                 .py(px(7.0))
                 .rounded(px(8.0))
-                .bg(palette.secondary.hsla().opacity(0.65))
+                .bg(palette.hover.hsla().opacity(0.65))
                 .border_1()
-                .border_color(palette.border.hsla());
+                .border_color(palette.line.hsla());
             let row = if rtl {
                 row.flex_row_reverse()
             } else {

@@ -49,11 +49,7 @@ impl EditorShell {
                     .flex()
                     .flex_row()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_color(palette.muted_foreground.hsla())
-                            .child(label),
-                    )
+                    .child(div().text_color(palette.muted.hsla()).child(label))
                     .child(div().child(grouped(value))),
             );
         }

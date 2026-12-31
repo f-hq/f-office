@@ -252,7 +252,7 @@ impl EditorShell {
             div()
                 .w(px(56.0))
                 .flex_none()
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(text)
         };
         let popover = surface(cx)
@@ -279,7 +279,7 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap_2()
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .child(
                 div()
                     .flex()

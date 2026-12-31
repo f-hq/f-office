@@ -182,8 +182,7 @@ impl EditorShell {
         let dark = is_dark(self.state(cx).view.theme, window.appearance());
         let face = avatar_face(avatar, side, dark);
         let face = if following {
-            face.border(px(RING))
-                .border_color(palette.foreground.hsla())
+            face.border(px(RING)).border_color(palette.ink.hsla())
         } else {
             face
         };
@@ -253,14 +252,14 @@ impl EditorShell {
             card = card.child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(SharedString::from(email.clone())),
             );
         }
         card.child(
             div()
                 .text_size(px(12.0))
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(SharedString::from(format!("{role} · {doing}"))),
         )
         .child(
@@ -307,7 +306,7 @@ impl EditorShell {
             .min_w(px(side))
             .px(px(if everyone { 10.0 } else { 0.0 }))
             .rounded(ButtonRounded::Size(px(side / 2.0)))
-            .bg(palette.secondary.hsla())
+            .bg(palette.hover.hsla())
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .label(label);
@@ -365,7 +364,7 @@ impl EditorShell {
                     .h(px(LIST_ROW))
                     .px(px(12.0))
                     .rounded(px(6.0))
-                    .hover(|style| style.bg(palette.accent.hsla()))
+                    .hover(|style| style.bg(palette.hover.hsla()))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_presence_action(PresenceAction::Jump(jump.clone()), window, cx);
                     }))
@@ -388,7 +387,7 @@ impl EditorShell {
                     row = row.child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(palette.muted_foreground.hsla())
+                            .text_color(palette.muted.hsla())
                             .child(idle.clone()),
                     );
                 }

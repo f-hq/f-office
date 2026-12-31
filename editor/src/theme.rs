@@ -1,5 +1,6 @@
-//! The editor's design tokens in light and dark, the same colors as the viewer's tokens of
-//! `@f-office/docs-react`, and their place in the component kit's theme.
+//! The design tokens of the F-Office design system (`docs/design-system/`) in light and dark, and
+//! their place in the component kit's theme. A dark window leaves the pages' paper and ink as
+//! they are.
 //!
 //! The editor's window follows the theme that the user chose: Light, Dark, or System, which
 //! follows the system's appearance and changes with it.
@@ -38,105 +39,97 @@ impl Token {
     }
 }
 
-/// The colors of one theme, named as the viewer's tokens name them.
+/// The colors of one theme, named and valued as `docs/design-system/tokens.json` names them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
-    /// The window's background, around the pages.
-    pub background: Token,
     /// Text and icons.
-    pub foreground: Token,
-    /// Raised surfaces: the header, the toolbar and the rulers' text column.
-    pub card: Token,
-    /// Menus and popovers.
-    pub popover: Token,
-    /// The main ink: primary buttons, the pressed state, links and focus.
-    pub primary: Token,
-    /// Text on the main ink.
-    pub primary_foreground: Token,
-    /// Quiet buttons.
-    pub secondary: Token,
-    /// Quiet surfaces: the rulers' margin zones.
+    pub ink: Token,
+    /// Secondary text and icons.
     pub muted: Token,
-    /// Secondary text: the rulers' numbers and the sync indicator.
-    pub muted_foreground: Token,
-    /// The hover of a control.
+    /// A selected action, a link and the focus ring.
     pub accent: Token,
-    /// Lines between rows and around controls.
-    pub border: Token,
-    /// The border of a text field.
-    pub input: Token,
-    /// The focus ring.
-    pub ring: Token,
-    /// A drop target.
-    pub drop: Token,
-    /// The line around a page.
-    pub page_line: Token,
-    /// An error.
-    pub destructive: Token,
-    /// The soft fill of an agent's state.
-    pub agent_soft: Token,
-    /// The line of an agent's state.
-    pub agent_line: Token,
-    /// The mark of an edit on the page.
-    pub paper_edit: Token,
-    /// The mark of a find match on the page.
-    pub paper_match: Token,
-    /// The mark of the current find match on the page.
-    pub paper_match_current: Token,
-    /// The fill of the mode button while Suggesting is on.
-    pub suggesting: Token,
+    /// The fill of a selected or pressed control.
+    pub active: Token,
+    /// The fill of a control under the pointer.
+    pub hover: Token,
+    /// Tool surfaces: the toolbar, menus, popovers, dialogs and panes.
+    pub panel: Token,
+    /// The quiet surface behind the title, the menu bar and the toolbar.
+    pub bar: Token,
+    /// The window's background, around the pages.
+    pub bg: Token,
+    /// Lines between groups and around surfaces.
+    pub line: Token,
+    /// A success.
+    pub positive: Token,
+    /// An error, or an action that destroys.
+    pub negative: Token,
+    /// The accent line of a large icon.
+    pub tone: Token,
+    /// The accent fill of a large icon.
+    pub wash: Token,
+    /// The second accent line of a large icon.
+    pub warm: Token,
+    /// The second accent fill of a large icon.
+    pub warm_fill: Token,
+    /// The outline of a large icon.
+    pub outline: Token,
+    /// The paper inside a large icon. The pages of a document are white in both themes.
+    pub paper: Token,
+    /// The fill of a primary button.
+    pub action: Token,
+    /// Text on a primary button.
+    pub action_ink: Token,
+    /// The fill of a primary button under the pointer.
+    pub action_hover: Token,
 }
 
 /// The light theme.
 pub const LIGHT: Palette = Palette {
-    background: Token::solid(0xfafaf9),
-    foreground: Token::solid(0x0f0e0d),
-    card: Token::solid(0xffffff),
-    popover: Token::solid(0xffffff),
-    primary: Token::solid(0x0f0e0d),
-    primary_foreground: Token::solid(0xfafaf9),
-    secondary: Token::solid(0xf1f0ef),
-    muted: Token::solid(0xf1f0ef),
-    muted_foreground: Token::solid(0x6a6967),
-    accent: Token::translucent(0x0f0e0d, 0.07),
-    border: Token::solid(0xdfdedc),
-    input: Token::solid(0xdfdedc),
-    ring: Token::solid(0x0f0e0d),
-    drop: Token::solid(0xf4f3f2),
-    page_line: Token::solid(0xdfdedc),
-    destructive: Token::solid(0x991b1b),
-    agent_soft: Token::translucent(0x0f0e0d, 0.10),
-    agent_line: Token::translucent(0x0f0e0d, 0.32),
-    paper_edit: Token::translucent(0xb23a22, 0.14),
-    paper_match: Token::translucent(0xfde293, 0.75),
-    paper_match_current: Token::translucent(0xf9ab00, 0.55),
-    suggesting: Token::solid(0xd3e3fd),
+    ink: Token::solid(0x252a32),
+    muted: Token::solid(0x505863),
+    accent: Token::solid(0x205cbf),
+    active: Token::solid(0xe1edff),
+    hover: Token::solid(0xe9eef6),
+    panel: Token::solid(0xffffff),
+    bar: Token::solid(0xf2f4f8),
+    bg: Token::solid(0xe9edf3),
+    line: Token::solid(0xd6dae1),
+    positive: Token::solid(0x197858),
+    negative: Token::solid(0xad4146),
+    tone: Token::solid(0x245fb9),
+    wash: Token::solid(0xdae9fc),
+    warm: Token::solid(0xaa5b20),
+    warm_fill: Token::solid(0xffe2b7),
+    outline: Token::solid(0x384454),
+    paper: Token::solid(0xffffff),
+    action: Token::solid(0x205cbf),
+    action_ink: Token::solid(0xffffff),
+    action_hover: Token::solid(0x194895),
 };
 
 /// The dark theme.
 pub const DARK: Palette = Palette {
-    background: Token::solid(0x0f0e0d),
-    foreground: Token::solid(0xfafaf9),
-    card: Token::solid(0x1a1918),
-    popover: Token::solid(0x1a1918),
-    primary: Token::solid(0xfafaf9),
-    primary_foreground: Token::solid(0x0f0e0d),
-    secondary: Token::solid(0x242322),
-    muted: Token::solid(0x242322),
-    muted_foreground: Token::solid(0xa3a2a0),
-    accent: Token::translucent(0xfafaf9, 0.09),
-    border: Token::solid(0x32312f),
-    input: Token::solid(0x32312f),
-    ring: Token::solid(0xfafaf9),
-    drop: Token::solid(0x1f1e1d),
-    page_line: Token::solid(0x3c3b39),
-    destructive: Token::solid(0xfca5a5),
-    agent_soft: Token::translucent(0xfafaf9, 0.10),
-    agent_line: Token::translucent(0xfafaf9, 0.32),
-    paper_edit: Token::translucent(0xb23a22, 0.14),
-    paper_match: Token::translucent(0xfde293, 0.75),
-    paper_match_current: Token::translucent(0xf9ab00, 0.55),
-    suggesting: Token::translucent(0xa8c7fa, 0.24),
+    ink: Token::solid(0xf2f5fc),
+    muted: Token::solid(0xb9c5d8),
+    accent: Token::solid(0x92bbff),
+    active: Token::solid(0x294468),
+    hover: Token::solid(0x353e4e),
+    panel: Token::solid(0x292f39),
+    bar: Token::solid(0x20242b),
+    bg: Token::solid(0x191d24),
+    line: Token::solid(0x444b57),
+    positive: Token::solid(0x69d9b1),
+    negative: Token::solid(0xff9797),
+    tone: Token::solid(0x92befa),
+    wash: Token::solid(0x254068),
+    warm: Token::solid(0xffba7d),
+    warm_fill: Token::solid(0x683d27),
+    outline: Token::solid(0xdae4ee),
+    paper: Token::solid(0x292f39),
+    action: Token::solid(0x92bbff),
+    action_ink: Token::solid(0x102444),
+    action_hover: Token::solid(0xb4d0ff),
 };
 
 /// Family name of the embedded 19-glyph Mac keycap symbol fallback font
@@ -337,49 +330,52 @@ pub fn apply(mode: ThemeMode, appearance: WindowAppearance, cx: &mut App) {
 fn paint_kit(theme: &mut Theme, palette: &Palette) {
     let p = palette;
     let colors = &mut theme.colors;
-    colors.background = p.background.hsla();
-    colors.foreground = p.foreground.hsla();
-    colors.border = p.border.hsla();
-    colors.input = p.input.hsla();
-    colors.ring = p.ring.hsla();
-    colors.caret = p.primary.hsla();
-    colors.selection = p.agent_line.hsla();
-    colors.primary = p.primary.hsla();
-    colors.primary_hover = p.primary.hsla().opacity(0.9);
-    colors.primary_active = p.primary.hsla().opacity(0.8);
-    colors.primary_foreground = p.primary_foreground.hsla();
-    colors.secondary = p.secondary.hsla();
-    colors.secondary_hover = p.accent.hsla();
-    colors.secondary_active = p.agent_soft.hsla();
-    colors.secondary_foreground = p.foreground.hsla();
-    colors.muted = p.muted.hsla();
-    colors.muted_foreground = p.muted_foreground.hsla();
-    colors.accent = p.accent.hsla();
-    colors.accent_foreground = p.foreground.hsla();
-    colors.popover = p.popover.hsla();
-    colors.popover_foreground = p.foreground.hsla();
-    colors.list_active = p.agent_soft.hsla();
-    colors.list_active_border = p.agent_line.hsla();
-    colors.list_hover = p.accent.hsla();
-    colors.link = p.primary.hsla();
-    colors.link_hover = p.primary.hsla();
-    colors.link_active = p.primary.hsla();
-    colors.danger = p.destructive.hsla();
-    colors.drop_target = p.drop.hsla();
-    colors.title_bar = p.card.hsla();
-    colors.title_bar_border = p.border.hsla();
-    colors.button_primary = p.primary.hsla();
-    colors.button_primary_hover = p.primary.hsla().opacity(0.9);
-    colors.button_primary_active = p.primary.hsla().opacity(0.8);
-    colors.button_primary_foreground = p.primary_foreground.hsla();
+    colors.background = p.panel.hsla();
+    colors.foreground = p.ink.hsla();
+    colors.border = p.line.hsla();
+    colors.input = p.muted.hsla();
+    colors.ring = p.accent.hsla();
+    colors.caret = p.ink.hsla();
+    colors.selection = p.accent.hsla().opacity(TEXT_SELECTION);
+    colors.primary = p.action.hsla();
+    colors.primary_hover = p.action_hover.hsla();
+    colors.primary_active = p.action_hover.hsla();
+    colors.primary_foreground = p.action_ink.hsla();
+    colors.secondary = p.panel.hsla();
+    colors.secondary_hover = p.hover.hsla();
+    colors.secondary_active = p.active.hsla();
+    colors.secondary_foreground = p.ink.hsla();
+    colors.muted = p.hover.hsla();
+    colors.muted_foreground = p.muted.hsla();
+    colors.accent = p.hover.hsla();
+    colors.accent_foreground = p.ink.hsla();
+    colors.popover = p.panel.hsla();
+    colors.popover_foreground = p.ink.hsla();
+    colors.list_active = p.active.hsla();
+    colors.list_active_border = p.accent.hsla();
+    colors.list_hover = p.hover.hsla();
+    colors.link = p.accent.hsla();
+    colors.link_hover = p.accent.hsla();
+    colors.link_active = p.accent.hsla();
+    colors.danger = p.negative.hsla();
+    colors.drop_target = p.active.hsla();
+    colors.title_bar = p.bar.hsla();
+    colors.title_bar_border = p.line.hsla();
+    colors.button_primary = p.action.hsla();
+    colors.button_primary_hover = p.action_hover.hsla();
+    colors.button_primary_active = p.action_hover.hsla();
+    colors.button_primary_foreground = p.action_ink.hsla();
     theme.radius = px(size::RADIUS_CONTROL);
     theme.radius_lg = px(size::RADIUS);
     theme.font_size = px(size::TEXT);
 }
 
+/// The opacity of the accent behind the selected text of a field.
+const TEXT_SELECTION: f32 = 0.28;
+
 #[cfg(test)]
 mod tests {
-    use super::{DARK, LIGHT, is_dark};
+    use super::is_dark;
     use crate::contract::ThemeMode;
     use gpui::WindowAppearance;
 
@@ -390,14 +386,5 @@ mod tests {
         assert!(!is_dark(ThemeMode::System, WindowAppearance::Light));
         assert!(!is_dark(ThemeMode::Light, WindowAppearance::Dark));
         assert!(is_dark(ThemeMode::Dark, WindowAppearance::Light));
-    }
-
-    #[test]
-    fn the_tokens_are_those_of_the_viewer() {
-        let light = LIGHT.primary.hsla();
-        let dark = DARK.primary.hsla();
-        assert_ne!(light, dark);
-        let accent = LIGHT.accent.hsla();
-        assert!((accent.a - 0.07).abs() < 1e-6);
     }
 }

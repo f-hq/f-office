@@ -82,8 +82,8 @@ impl EditorShell {
         .py_1()
         .rounded_full()
         .border_1()
-        .border_color(palette.border.hsla())
-        .bg(palette.card.hsla())
+        .border_color(palette.line.hsla())
+        .bg(palette.panel.hsla())
         .shadow_sm()
         .whitespace_nowrap()
         .text_size(px(size::TEXT - 1.0))
@@ -91,7 +91,7 @@ impl EditorShell {
         if clickable {
             pill = pill
                 .cursor_pointer()
-                .hover(|style| style.bg(palette.accent.hsla()))
+                .hover(|style| style.bg(palette.hover.hsla()))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run(open.clone(), window, cx);
                 }));

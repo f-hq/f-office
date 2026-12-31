@@ -47,7 +47,7 @@ impl EditorShell {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(palette.primary.hsla())
+                    .text_color(palette.accent.hsla())
                     .underline()
                     .cursor_pointer()
                     .child(url)

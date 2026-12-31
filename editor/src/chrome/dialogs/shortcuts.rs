@@ -215,7 +215,7 @@ impl EditorShell {
         if sections.is_empty() {
             list = list.child(
                 div()
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorDialogShortcutsEmpty)),
             );
         }

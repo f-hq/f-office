@@ -312,7 +312,7 @@ impl EditorShell {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .text_size(px(size::TEXT))
             .child(header)
             .child(
@@ -357,9 +357,9 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let palette = ChromeTheme::palette(cx);
-        let active_bg = palette.secondary.hsla();
-        let active_fg = palette.foreground.hsla();
-        let inactive_fg = palette.muted_foreground.hsla();
+        let active_bg = palette.hover.hsla();
+        let active_fg = palette.ink.hsla();
+        let inactive_fg = palette.muted.hsla();
 
         let tab_button = |id: &'static str,
                           selector: &'static str,
@@ -399,9 +399,9 @@ impl EditorShell {
                     .px(px(5.0))
                     .py(px(1.0))
                     .rounded_full()
-                    .bg(palette.muted.hsla())
+                    .bg(palette.hover.hsla())
                     .text_size(px(11.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(recent_count.to_string()),
             );
         }
@@ -482,7 +482,7 @@ impl EditorShell {
                     .h(px(26.0))
                     .px_2()
                     .text_size(px(12.0))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .label(t(cx, MessageKey::EditorDocumentsClearRecent))
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.clear_recent_documents(cx);
@@ -500,7 +500,7 @@ impl EditorShell {
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.close_documents_panel(window, cx);
                 }))
-                .child(Icon::Close.element(14.0, palette.muted_foreground.hsla())),
+                .child(Icon::Close.element(14.0, palette.muted.hsla())),
         ));
 
         let bar = div()
@@ -511,7 +511,7 @@ impl EditorShell {
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(tabs)
             .child(actions);
         if rtl {
@@ -531,7 +531,7 @@ impl EditorShell {
             .px_3()
             .py_2()
             .border_t_1()
-            .border_color(palette.border.hsla());
+            .border_color(palette.line.hsla());
         row = if rtl {
             row.flex_row_reverse()
         } else {
@@ -562,7 +562,7 @@ impl EditorShell {
                             .gap(px(5.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(13.0))
-                            .child(Icon::Plus.element(14.0, palette.primary_foreground.hsla()))
+                            .child(Icon::Plus.element(14.0, palette.action_ink.hsla()))
                             .child(t(cx, MessageKey::EditorDocumentsNewDocument)),
                     ),
             ));
@@ -592,7 +592,7 @@ impl EditorShell {
                             .gap(px(5.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(13.0))
-                            .child(Icon::FolderOpen.element(14.0, palette.muted_foreground.hsla()))
+                            .child(Icon::FolderOpen.element(14.0, palette.muted.hsla()))
                             .child(t(cx, MessageKey::CommonOpenEllipsis)),
                     ),
             ));
@@ -611,9 +611,9 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let palette = ChromeTheme::palette(cx);
-        let hover_bg = palette.accent.hsla();
-        let current_bg = palette.agent_soft.hsla();
-        let current_border = palette.agent_line.hsla();
+        let hover_bg = palette.hover.hsla();
+        let current_bg = palette.active.hsla();
+        let current_border = palette.accent.hsla();
 
         let mut title_line = div().flex().items_center().gap(px(6.0)).min_w_0();
         title_line = if rtl {
@@ -625,7 +625,7 @@ impl EditorShell {
             div()
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(13.0))
-                .text_color(palette.foreground.hsla())
+                .text_color(palette.ink.hsla())
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -645,7 +645,7 @@ impl EditorShell {
                     .border_color(current_border)
                     .text_size(px(10.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.primary.hsla())
+                    .text_color(palette.accent.hsla())
                     .child(t(cx, MessageKey::EditorDocumentsCurrent)),
             );
         }
@@ -663,7 +663,7 @@ impl EditorShell {
             text_col = text_col.child(
                 div()
                     .text_size(px(11.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -681,7 +681,7 @@ impl EditorShell {
             right_col = right_col.child(
                 div()
                     .text_size(px(11.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .whitespace_nowrap()
                     .child(spec.modified_label),
             );
@@ -741,19 +741,19 @@ impl EditorShell {
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .child(Icon::Folder.element(24.0, palette.muted_foreground.hsla().opacity(0.65)))
+                .child(Icon::Folder.element(24.0, palette.muted.hsla().opacity(0.65)))
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(13.0))
-                        .text_color(palette.foreground.hsla())
+                        .text_color(palette.ink.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptyTitle)),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_center()
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptySubtitle)),
                 )
                 .into_any_element();
@@ -773,9 +773,9 @@ impl EditorShell {
             let open_path = doc.path.clone();
             let remove_path = doc.path.clone();
             let icon_color = if doc.is_current {
-                palette.primary.hsla()
+                palette.accent.hsla()
             } else {
-                palette.muted_foreground.hsla()
+                palette.muted.hsla()
             };
             let remove_btn = div()
                 .flex_none()
@@ -794,7 +794,7 @@ impl EditorShell {
                             cx.stop_propagation();
                             shell.remove_recent_document(remove_path.as_ref(), cx);
                         }))
-                        .child(Icon::Close.element(12.0, palette.muted_foreground.hsla())),
+                        .child(Icon::Close.element(12.0, palette.muted.hsla())),
                 )
                 .into_any_element();
 
@@ -873,9 +873,9 @@ impl EditorShell {
             .child(up_icon.element(
                 14.0,
                 if can_go_up {
-                    palette.foreground.hsla()
+                    palette.ink.hsla()
                 } else {
-                    palette.muted_foreground.hsla().opacity(0.45)
+                    palette.muted.hsla().opacity(0.45)
                 },
             ));
         if let Some(parent) = parent_path {
@@ -908,18 +908,17 @@ impl EditorShell {
                         .flex_none()
                         .px(px(3.0))
                         .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child("…"),
                 )
-                .child(sep_icon.element(11.0, palette.muted_foreground.hsla().opacity(0.7)));
+                .child(sep_icon.element(11.0, palette.muted.hsla().opacity(0.7)));
         }
 
         for (offset, crumb) in visible_crumbs.iter().enumerate() {
             let crumb_idx = start + offset;
             let is_last = offset + 1 == visible_crumbs.len();
             if offset > 0 {
-                trail = trail
-                    .child(sep_icon.element(11.0, palette.muted_foreground.hsla().opacity(0.7)));
+                trail = trail.child(sep_icon.element(11.0, palette.muted.hsla().opacity(0.7)));
             }
             if is_last {
                 trail = trail.child(
@@ -929,7 +928,7 @@ impl EditorShell {
                         .px(px(4.0))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.foreground.hsla())
+                        .text_color(palette.ink.hsla())
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
@@ -937,7 +936,7 @@ impl EditorShell {
                 );
             } else {
                 let target_path = crumb.path.clone();
-                let hover_bg = palette.accent.hsla();
+                let hover_bg = palette.hover.hsla();
                 trail = trail.child(
                     div()
                         .id(("documents-crumb", crumb_idx))
@@ -947,7 +946,7 @@ impl EditorShell {
                         .py(px(2.0))
                         .rounded(px(4.0))
                         .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover_bg))
                         .on_click(cx.listener(move |shell, _, window, cx| {
@@ -967,7 +966,7 @@ impl EditorShell {
             .px_1()
             .pb(px(6.0))
             .border_b_1()
-            .border_color(palette.border.hsla())
+            .border_color(palette.line.hsla())
             .child(tagged("documents-folder-up", up_btn))
             .child(trail);
         if rtl {
@@ -996,12 +995,12 @@ impl EditorShell {
                 .items_center()
                 .justify_center()
                 .gap(px(4.0))
-                .child(Icon::Folder.element(22.0, palette.destructive.hsla().opacity(0.8)))
+                .child(Icon::Folder.element(22.0, palette.negative.hsla().opacity(0.8)))
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_center()
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(error.clone()),
                 )
                 .into_any_element();
@@ -1018,11 +1017,11 @@ impl EditorShell {
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .child(Icon::Folder.element(24.0, palette.muted_foreground.hsla().opacity(0.65)))
+                .child(Icon::Folder.element(24.0, palette.muted.hsla().opacity(0.65)))
                 .child(
                     div()
                         .text_size(px(12.5))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsFolderEmpty)),
                 )
                 .into_any_element();
@@ -1077,14 +1076,14 @@ impl EditorShell {
                     Icon::ChevronRight
                 };
                 let chevron = drill_icon
-                    .element(14.0, palette.muted_foreground.hsla().opacity(0.75))
+                    .element(14.0, palette.muted.hsla().opacity(0.75))
                     .into_any_element();
                 self.render_explorer_row(
                     ExplorerRowSpec {
                         id: ("folder-entry-row", index),
                         selector: format!("documents-folder-row-{kind_idx}"),
                         icon: Icon::Folder,
-                        icon_color: palette.muted_foreground.hsla(),
+                        icon_color: palette.muted.hsla(),
                         title: entry.name.clone(),
                         subtitle: None,
                         modified_label: SharedString::default(),
@@ -1100,9 +1099,9 @@ impl EditorShell {
             }
             FolderEntryKind::Document => {
                 let icon_color = if entry.is_current {
-                    palette.primary.hsla()
+                    palette.accent.hsla()
                 } else {
-                    palette.muted_foreground.hsla()
+                    palette.muted.hsla()
                 };
                 self.render_explorer_row(
                     ExplorerRowSpec {
@@ -1147,14 +1146,12 @@ impl EditorShell {
                 .items_center()
                 .justify_center()
                 .gap(px(8.0))
-                .child(
-                    Icon::CloudSaved.element(24.0, palette.muted_foreground.hsla().opacity(0.65)),
-                )
+                .child(Icon::CloudSaved.element(24.0, palette.muted.hsla().opacity(0.65)))
                 .child(
                     div()
                         .text_size(px(12.5))
                         .text_center()
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsDriveSignIn)),
                 )
                 .child(tagged(
@@ -1209,7 +1206,7 @@ impl EditorShell {
             .on_click(cx.listener(|shell, _, window, cx| {
                 (shell.target.account_action)(AccountAction::RefreshDrive, window, cx);
             }))
-            .child(Icon::CloudSaving.element(14.0, palette.muted_foreground.hsla()));
+            .child(Icon::CloudSaving.element(14.0, palette.muted.hsla()));
         tools = tools.child(tagged("documents-drive-refresh", refresh));
         let mut pane = div()
             .id("documents-drive-pane")
@@ -1225,7 +1222,7 @@ impl EditorShell {
                     .debug_selector(|| "documents-drive-loading".to_owned())
                     .px_2()
                     .text_size(px(11.5))
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorDocumentsDriveLoading)),
             );
         }

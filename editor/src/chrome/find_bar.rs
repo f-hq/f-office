@@ -253,7 +253,7 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
-        let fg = palette.foreground.hsla();
+        let fg = palette.ink.hsla();
         let any = state.find.matches > 0;
         let note = self.find_note(cx);
         let find_row = div()
@@ -261,7 +261,7 @@ impl EditorShell {
             .flex_row()
             .items_center()
             .gap_1()
-            .child(Icon::Search.element(16.0, palette.muted_foreground.hsla()))
+            .child(Icon::Search.element(16.0, palette.muted.hsla()))
             .child(
                 div()
                     .id("find-field")
@@ -275,7 +275,7 @@ impl EditorShell {
                     .id("find-count")
                     .debug_selector(|| "find-count".to_owned())
                     .flex_none()
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .text_size(px(12.0))
                     .child(note)
             }))

@@ -216,7 +216,7 @@ impl EditorShell {
         if has_search && rows.is_empty() {
             list = list.child(
                 div()
-                    .text_color(palette.muted_foreground.hsla())
+                    .text_color(palette.muted.hsla())
                     .child(t(cx, MessageKey::EditorDialogMenuSearchNoMatch)),
             );
         }
@@ -244,7 +244,7 @@ impl EditorShell {
                     shell.run_menu_search_row(Some(index), window, cx);
                 }));
             if index == selected {
-                item = item.bg(palette.accent.hsla());
+                item = item.bg(palette.hover.hsla());
             }
             list = list.child(item);
         }

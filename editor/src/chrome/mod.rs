@@ -1745,10 +1745,10 @@ impl Render for EditorShell {
             .bg(if config.paper_only {
                 gpui::rgb(0x00ff_ffff).into()
             } else {
-                palette.background.hsla()
+                palette.bg.hsla()
             })
             .font_family(cx.theme().font_family.clone())
-            .text_color(palette.foreground.hsla())
+            .text_color(palette.ink.hsla())
             .text_size(gpui::px(theme::size::TEXT));
         root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks_for(cx));
         if !config.paper_only && draws_header {
@@ -1866,9 +1866,9 @@ fn toolbar_top_margin_for(config: &ChromeConfig, state: &ChromeState) -> f32 {
 fn surface(cx: &App) -> gpui::Div {
     let palette = ChromeTheme::palette(cx);
     div()
-        .bg(palette.popover.hsla())
+        .bg(palette.panel.hsla())
         .border_1()
-        .border_color(palette.border.hsla())
+        .border_color(palette.line.hsla())
         .rounded(px(theme::size::RADIUS))
         .shadow_lg()
 }
@@ -1891,9 +1891,9 @@ fn icon_button(
 ) -> Button {
     let palette = ChromeTheme::palette(cx);
     let color = if on {
-        palette.foreground.hsla()
+        palette.ink.hsla()
     } else {
-        palette.muted_foreground.hsla().opacity(0.6)
+        palette.muted.hsla().opacity(0.6)
     };
     Button::new(id)
         .ghost()

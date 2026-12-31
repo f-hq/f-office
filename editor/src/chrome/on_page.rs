@@ -113,16 +113,11 @@ fn radio(on: bool, cx: &App) -> gpui::Div {
         .flex_none()
         .rounded_full()
         .border_1()
-        .border_color(palette.muted_foreground.hsla())
+        .border_color(palette.muted.hsla())
         .flex()
         .items_center()
         .justify_center()
-        .children(on.then(|| {
-            div()
-                .size(px(8.0))
-                .rounded_full()
-                .bg(palette.primary.hsla())
-        }))
+        .children(on.then(|| div().size(px(8.0)).rounded_full().bg(palette.accent.hsla())))
 }
 
 impl EditorShell {
@@ -178,7 +173,7 @@ impl EditorShell {
     /// styles and a new comment beside them.
     fn render_mini_toolbar(&mut self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let rule = || div().w(px(1.0)).h(px(56.0)).bg(palette.border.hsla());
+        let rule = || div().w(px(1.0)).h(px(56.0)).bg(palette.line.hsla());
         let mut rows = div().flex().flex_col().gap_1();
         for row in MINI_ROWS {
             let mut line = div().flex().flex_row().items_center().gap(px(2.0));
@@ -231,7 +226,7 @@ impl EditorShell {
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .child(icon.element(size::ICON, palette.foreground.hsla()))
+                        .child(icon.element(size::ICON, palette.ink.hsla()))
                         .child(t(cx, key)),
                 )
                 .on_click(cx.listener(move |shell, _, window, cx| {
@@ -294,9 +289,9 @@ impl EditorShell {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when_open(open, palette.accent.hsla())
+            .when_open(open, palette.hover.hsla())
             .tooltip_text(t(cx, MessageKey::EditorObjectLayoutOptions))
-            .child(Icon::WrapSquare.element(18.0, palette.foreground.hsla()))
+            .child(Icon::WrapSquare.element(18.0, palette.ink.hsla()))
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.on_page.layout_open = !shell.on_page.layout_open;
                 cx.notify();
@@ -317,7 +312,7 @@ impl EditorShell {
         let heading = |key: MessageKey| {
             div()
                 .text_size(px(12.0))
-                .text_color(palette.muted_foreground.hsla())
+                .text_color(palette.muted.hsla())
                 .child(t(cx, key))
         };
         let choice = |wrap: ObjectWrap| {
@@ -328,7 +323,7 @@ impl EditorShell {
                 .size(px(WRAP_SIDE))
                 .tooltip(t(cx, key))
                 .selected(own.wrap == wrap)
-                .child(icon.element(26.0, palette.foreground.hsla()))
+                .child(icon.element(26.0, palette.ink.hsla()))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run(Command::Editor(wrap_command(wrap)), window, cx);
                 }))
@@ -337,9 +332,9 @@ impl EditorShell {
         let row = |with_text: bool, key: MessageKey, id: &'static str| {
             let on = own.moves_with_text == with_text && floats;
             let ink = if floats {
-                palette.foreground.hsla()
+                palette.ink.hsla()
             } else {
-                palette.muted_foreground.hsla().opacity(0.6)
+                palette.muted.hsla().opacity(0.6)
             };
             div()
                 .id(id)
@@ -378,7 +373,7 @@ impl EditorShell {
             .child(
                 div()
                     .text_size(px(15.0))
-                    .text_color(palette.primary.hsla())
+                    .text_color(palette.accent.hsla())
                     .child(t(cx, MessageKey::EditorObjectLayoutOptions)),
             )
             .child(close);
@@ -418,7 +413,7 @@ impl EditorShell {
     /// The Paste Options button below the end of the pasted text, and its open list.
     fn render_paste_options(&self, paste: PasteOptionsPlace, cx: &mut Context<Self>) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
-        let ink = palette.foreground.hsla();
+        let ink = palette.ink.hsla();
         let button = surface(cx)
             .id("paste-options")
             .debug_selector(|| "paste-options".to_owned())
@@ -429,7 +424,7 @@ impl EditorShell {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .when_open(paste.open, palette.accent.hsla())
+            .when_open(paste.open, palette.hover.hsla())
             .tooltip_text(t(cx, MessageKey::EditorPasteOptions))
             .child(Icon::Clipboard.element(16.0, ink))
             .child(div().text_size(px(12.0)).child("(Ctrl)"))
@@ -440,9 +435,9 @@ impl EditorShell {
             }));
         let row = |format: PasteFormat, key: MessageKey, icon: Icon, id: &'static str| {
             let shown = if paste.format == format {
-                palette.accent.hsla()
+                palette.hover.hsla()
             } else {
-                palette.popover.hsla()
+                palette.panel.hsla()
             };
             div()
                 .id(id)
@@ -455,7 +450,7 @@ impl EditorShell {
                 .py_1()
                 .rounded(px(size::RADIUS))
                 .bg(shown)
-                .hover(|row| row.bg(palette.accent.hsla()))
+                .hover(|row| row.bg(palette.hover.hsla()))
                 .cursor_pointer()
                 .child(icon.element(20.0, ink))
                 .child(t(cx, key))
@@ -476,7 +471,7 @@ impl EditorShell {
                     div()
                         .px_2()
                         .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
+                        .text_color(palette.muted.hsla())
                         .child(t(cx, MessageKey::EditorPasteOptions)),
                 )
                 .child(row(
