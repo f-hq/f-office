@@ -459,11 +459,3 @@ pub(crate) const fn takes_no_face(ch: char) -> bool {
         Some(InvisibleKind::Format | InvisibleKind::Selector | InvisibleKind::FreeSelector)
     )
 }
-
-pub(super) fn upper(ch: char, caps: bool) -> Vec<char> {
-    if caps {
-        ch.to_uppercase().collect()
-    } else {
-        vec![ch]
-    }
-}

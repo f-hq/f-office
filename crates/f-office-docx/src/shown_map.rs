@@ -11,6 +11,7 @@ use std::ops::Range;
 use f_office_xml::{NodeKey, XmlPart};
 
 use crate::source_span::ParagraphSpans;
+use crate::text::capitals::Casing;
 use crate::text::{OBJECT_REPLACEMENT, invisible_kind};
 use crate::text_blocks::AddressStep;
 use crate::text_map::ParagraphHead;
@@ -441,18 +442,14 @@ impl Join<'_> {
         self.shown.get(at as usize..)?.chars().next()
     }
 
-    /// The bytes of the shown text from `at` that the capital of `source` takes, when they
-    /// hold it and it differs from `source`.
+    /// The bytes of the shown character at `at`, when it is the capital of `source` in some
+    /// language and differs from `source`.
     fn capital(&self, source: char, at: u32) -> Option<u32> {
-        let mut rest = self.shown.get(at as usize..)?.chars();
-        let mut len = 0;
-        for capital in source.to_uppercase() {
-            if rest.next()? != capital {
-                return None;
-            }
-            len += char_len(capital);
-        }
-        source.to_uppercase().ne([source]).then_some(len)
+        let shown = self.shown_char(at)?;
+        let capital = Casing::ALL
+            .iter()
+            .any(|casing| casing.capital(source) == shown);
+        (capital && shown != source).then(|| char_len(shown))
     }
 
     /// Adds the shown bytes `shown` with the source's bytes `source`, which are the same bytes

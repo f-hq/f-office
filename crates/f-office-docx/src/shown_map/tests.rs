@@ -210,54 +210,23 @@ fn puts_the_list_label_before_the_start_of_the_text() {
     round_trips(&map, &text, label);
 }
 
-/// A run that shows capitals shows each letter as its capital, which may take more letters
-/// than the source's: a place between two of them is the place after the source's letter.
+/// A run that shows capitals shows each letter as its capital, which can take fewer bytes than the
+/// source's letter.
 #[test]
 fn meets_the_capitals_of_a_run_with_its_letters() {
     let (mut engine, _, _) = open(concat!(
-        r#"<w:p><w:r><w:rPr><w:caps/></w:rPr><w:t>straße</w:t></w:r>"#,
+        r#"<w:p><w:r><w:rPr><w:caps/><w:lang w:val="fr-FR"/></w:rPr><w:t>été</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:caps/></w:rPr><w:t>ß</w:t></w:r>"#,
         r#"<w:r><w:t xml:space="preserve"> ok</w:t></w:r></w:p>"#,
     ));
     let (map, text, body) = map_of(&mut engine, 0);
     let p = body[0];
-    assert_eq!(text, "STRASSE ok");
-    for (shown, source) in [(4, 4), (5, 6), (6, 6), (8, 8)] {
-        let position = map.edit_position(shown, Affinity::After);
-        assert_eq!(
-            position,
-            at(p, source, Affinity::After),
-            "shown byte {shown}"
-        );
-    }
-    for (source, shown) in [(4, 4), (6, 6), (9, 9)] {
-        let offset = map.shown_offset(at(p, source, Affinity::After));
-        assert_eq!(offset, Some(shown), "source byte {source}");
-    }
-    for (source, shown) in [(1, 1), (2, 2), (6, 6), (7, 7)] {
-        let offset = map.shown_offset(at(p, source, Affinity::Before));
-        assert_eq!(
-            offset,
-            Some(shown),
-            "source byte {source} on the side before"
-        );
-    }
-    round_trips_past(&map, &text, (5, 6));
-}
-
-/// Checks that each byte of `text` that starts a character maps to a position of the source that
-/// maps back to it, on both sides, except the byte `inside`, between the capitals that one letter
-/// of the source gives, which maps back to `after`, the place after them.
-fn round_trips_past(map: &ShownMap, text: &str, (inside, after): (u32, u32)) {
-    for (byte, _) in text.char_indices().chain([(text.len(), ' ')]) {
-        let shown = u32::try_from(byte).unwrap();
-        let back = if shown == inside { after } else { shown };
+    assert_eq!(text, "ETEß ok");
+    for (shown, source) in [(1, 2), (2, 3), (3, 5), (5, 7), (7, 9)] {
         for affinity in [Affinity::Before, Affinity::After] {
-            let position = map.edit_position(shown, affinity);
-            assert_eq!(
-                map.shown_offset(position),
-                Some(back),
-                "byte {shown} on the side {affinity:?} maps back through {position:?}"
-            );
+            let position = at(p, source, affinity);
+            assert_eq!(map.edit_position(shown, affinity), position, "byte {shown}");
+            assert_eq!(map.shown_offset(position), Some(shown), "byte {source}");
         }
     }
 }

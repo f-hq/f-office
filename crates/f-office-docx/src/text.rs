@@ -942,6 +942,7 @@ const ARABIC_ALEF: char = '\u{627}';
 
 mod accent;
 mod bar;
+pub(crate) mod capitals;
 mod decisions;
 mod face;
 pub(crate) use face::{DrawnEmphasis, EmphasisStyle};
@@ -1041,7 +1042,7 @@ pub use radical::{RadicalElement, RadicalLengths, RadicalUnits};
 pub(crate) use script::mirror;
 use script::{
     FaceSlot, HintLanguage, HintedLatin, HintedSet, SymbolFont, complex_script, face_slot,
-    font_side, mirrored, numeric_at, symbol_stand_in, takes_east_asian_face, upper,
+    font_side, mirrored, numeric_at, symbol_stand_in, takes_east_asian_face,
 };
 pub(crate) use shadow::legacy_offset;
 
@@ -4369,6 +4370,7 @@ impl<'a> Shaper<'a> {
         }
         let caps = props.caps.unwrap_or(false);
         let small_caps = !caps && props.small_caps.unwrap_or(false);
+        let casing = capitals::Casing::of(props.lang.as_deref());
         let faces = self.faces_of(props, text, small_caps);
         let all_complex = props.uses_complex_formatting();
         let right_to_left = props.rtl.unwrap_or(false);
@@ -4440,15 +4442,18 @@ impl<'a> Shaper<'a> {
             let small =
                 small_caps && small_in_caps(original, props.small_caps_form.unwrap_or_default());
             let unit_flags = (unit_brackets, unit_east_asia);
-            for ch in upper(original, caps || small) {
-                self.emit_unshaped_char(
-                    &faces,
-                    props,
-                    (ch, small, all_complex, numeric, right_to_left, unit_flags),
-                    (symbol_font, measure, start),
-                    out,
-                );
-            }
+            let ch = if caps || small {
+                casing.capital(original)
+            } else {
+                original
+            };
+            self.emit_unshaped_char(
+                &faces,
+                props,
+                (ch, small, all_complex, numeric, right_to_left, unit_flags),
+                (symbol_font, measure, start),
+                out,
+            );
         }
         CharOffsets::record_opt(char_offsets.as_mut(), chars.len(), out.len());
         format_characters.mark(out);
