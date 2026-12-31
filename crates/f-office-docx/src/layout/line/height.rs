@@ -721,19 +721,45 @@ impl Layout<'_> {
         box_height - (grown - single).max(Length::ZERO).div_toward_zero(2)
     }
 
-    /// Single-line height of the first paragraph-content item on `line` (skipping list labels and
-    /// non-sizing glyphs, and using the blank-line end face or paragraph mark when the line holds
-    /// only blanks or is empty) for [`Self::wrap_step`].
+    /// Tallest ascent above the baseline contributed by synthetic list labels on `line`.
+    fn wrap_label_ascent(&self, line: &Line) -> Length {
+        let mut ascent = Length::ZERO;
+        for placed in &line.placed {
+            match placed.piece {
+                Piece::Glyph(g) if g.label && g.sizing != LineSizing::Nothing => {
+                    if let Some(f) = self.shaper.faces().get(g.face) {
+                        ascent = ascent.max(f.raised_ascent().max(Length::ZERO));
+                    }
+                }
+                Piece::Object {
+                    height,
+                    raised,
+                    label: true,
+                    ..
+                } if height > Length::ZERO => {
+                    ascent = ascent.max((height + raised).max(Length::ZERO));
+                }
+                _ => {}
+            }
+        }
+        ascent
+    }
+
+    /// Single-line height of the first paragraph-content item on `line` (combined with any list
+    /// label's ascent above the baseline, skipping non-sizing glyphs, and using the blank-line
+    /// end face or paragraph mark when the line holds only blanks or is empty) for
+    /// [`Self::wrap_step`].
     fn first_wrap_item_single(
         &self,
         line: &Line,
         (mark, last): (Option<FaceIndex>, bool),
     ) -> Option<Length> {
+        let label_ascent = self.wrap_label_ascent(line);
         let face_height = |idx: FaceIndex| {
-            self.shaper
-                .faces()
-                .get(idx)
-                .map(|f| f.raised_ascent().max(Length::ZERO) + f.raised_descent().max(Length::ZERO))
+            self.shaper.faces().get(idx).map(|f| {
+                label_ascent.max(f.raised_ascent().max(Length::ZERO))
+                    + f.raised_descent().max(Length::ZERO)
+            })
         };
         let only_blanks = line.placed.iter().all(is_blank);
         if only_blanks && let Some(face) = blank_line_end_face(line.end, mark, last) {
@@ -751,7 +777,7 @@ impl Layout<'_> {
                     ..
                 } => {
                     if height > Length::ZERO {
-                        return Some(height);
+                        return Some(label_ascent.max(height));
                     }
                     if let Some(idx) = run_face {
                         return face_height(idx);
