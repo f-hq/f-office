@@ -435,7 +435,7 @@ impl Layout<'_> {
         items.extend(self.gridlines(chart, (&axis, right), plot));
         items.extend(self.category_gridlines(chart, right, plot));
         items.extend(self.plot_area_border(chart, plot));
-        items.extend(self.bars(chart, (gap, overlap), (&axis, right), (plot, crossing)));
+        items.extend(self.bars(chart, (gap, overlap), (&axis, right), plot));
         items.extend(self.bar_error_bars(chart, (gap, overlap), (&axis, right), plot));
         items.extend(self.value_axis(chart, (&axis, right), plot));
         items.extend(self.chart_upright(&chart.axis, (plot.top, plot.bottom), crossing));
@@ -567,7 +567,7 @@ impl Layout<'_> {
         };
         let set = chart.scale.major_unit.is_some();
         let axis = self.spaced_steps(axis, &props, (plot.right - plot.left, set))?;
-        let crossing = self.place(&axis, BarDirection::Right.values(plot), axis.crossing)?;
+        let crossing = axis.along(BarDirection::Right.values(plot), axis.crossing)?;
         let label_anchor = if labels_at_right {
             plot.right
         } else {

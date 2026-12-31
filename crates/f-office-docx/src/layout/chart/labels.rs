@@ -25,6 +25,7 @@ use super::{
     Across, BarDirection, Clusters, LabelLines, ONE, ValueAxis, category_props, chart_props,
     marker_size, share, styled_props,
 };
+use crate::character_class::CharacterClass;
 use crate::chart::{
     Columns, DataLabelAlign, DataLabelAnchor, DataLabelPosition, DataLabelText, DataLabelTextAlign,
     DataLabelTurn, Decimal, LabelFormat, LabelPiece, LineLook, PointLabelLayout,
@@ -886,7 +887,7 @@ impl Layout<'_> {
             let face = *self.shaper.faces().get(glyph.face)?;
             heights = Some(TextHeights::of(&face).joined(heights));
             roomy = Some(TextHeights::with_east_asian_room(&face).joined(roomy));
-            east_asian |= face.east_asian_side().is_some();
+            east_asian |= takes_room(face.east_asian_side(), glyph.ch);
             let size = self.device.snap(face.size);
             if glyph.part
                 && let Some(run) = runs
@@ -2282,6 +2283,12 @@ impl TextHeights {
     }
 }
 
+/// Whether the letter `ch` gives its line the room `side` of the face that draws it: only an East
+/// Asian letter does, and not a Latin one in the same face.
+pub(super) fn takes_room(side: Option<Length>, ch: char) -> bool {
+    side.is_some() && CharacterClass::EastAsianFont.contains(ch)
+}
+
 /// A chart text shaped in one or more font faces ([`Layout::chart_text`]).
 pub(super) struct ChartText {
     /// Contiguous face runs in visual order (one run for single-face text).
@@ -2294,8 +2301,8 @@ pub(super) struct ChartText {
     /// The heights of a text that holds Arabic or Hebrew letters, from the faces that draw it,
     /// or `None` for a text on the lines of its run's face.
     pub(super) heights: Option<TextHeights>,
-    /// The heights of a text of which a font made for East Asian text draws a part, from the
-    /// faces that draw it with that font's room, or `None` for another text.
+    /// The heights of a text of which a font made for East Asian text draws East Asian letters,
+    /// from the faces that draw it with that font's room, or `None` for another text.
     pub(super) east_asian: Option<TextHeights>,
 }
 
@@ -2323,6 +2330,17 @@ impl ChartText {
         }
         self.heights
             .map_or(Length::ZERO, |heights| heights.top - lines.top)
+    }
+
+    /// How far the baseline of a category label turned by 90 degrees lies below the middle of its
+    /// line, as the letters stand: the top of the line of `lines` on the dots of `device`, less
+    /// half of the line. A text in East Asian letters has the line of the faces that draw it.
+    pub(super) fn turned_below(&self, lines: super::LabelLines, device: &Device) -> Length {
+        let lower = match self.east_asian {
+            Some(_) => self.legend_lower(lines, device),
+            None => Length::ZERO,
+        };
+        lines.dot_top - lines.line.div_toward_zero(2) + lower
     }
 
     /// The blank before the first glyph and the sum of the advances: the width by which a

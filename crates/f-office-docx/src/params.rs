@@ -1424,6 +1424,12 @@ pub const CHART_LABEL_OFFSET_MOST: i64 = 1_000;
 /// - unit: points
 /// - status: measured
 pub const CHART_LABEL_OFFSET_LEAST: Length = points(3);
+/// How much higher a category label turned by 45 degrees stands than its line box says: a
+/// twentieth of a point.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_SLANTED_LABEL_RISE: Length = twips(1);
 /// The part of its length by which the last category label that its flow (`vert`) turns by 90
 /// degrees counts right of its category's middle: 15 parts in 16. The right edge of an
 /// automatic plot area leaves room for it.

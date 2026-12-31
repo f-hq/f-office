@@ -26,7 +26,7 @@ use crate::chart::{
 use crate::layout::Layout;
 use crate::params::{
     CHART_FIRST_LABEL_SHARE, CHART_FLOW_LABEL_REACH, CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD,
-    CHART_TURNED_LABEL_CUT_SHARE,
+    CHART_SLANTED_LABEL_RISE, CHART_TURNED_LABEL_CUT_SHARE,
 };
 use crate::props::RunProps;
 
@@ -1399,13 +1399,18 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let shaped = self.chart_text(&category_props(chart, chart.label_size), name)?;
         let half = lines.line.div_toward_zero(2);
+        // No rule is known for a label in East Asian letters, which stands too high here.
+        let (top, rise) = match shaped.east_asian {
+            Some(_) => (lines.top, Length::ZERO),
+            None => (lines.dot_top, CHART_SLANTED_LABEL_RISE),
+        };
         let end_middle = bottom + lines.category_start()? + diagonal(half)?;
         // From the end's middle down the glyphs to the baseline, then back along the text.
-        let to_baseline = diagonal(lines.top - half)?;
+        let to_baseline = diagonal(top - half)?;
         let along = diagonal(width)?;
         let start = (
             middle + to_baseline - along,
-            end_middle + to_baseline + along,
+            end_middle + to_baseline + along - rise,
         );
         let part = diagonal_part()?;
         let turn = Turn {
@@ -1432,18 +1437,15 @@ impl Layout<'_> {
         (middle, bottom, lines): (Length, Length, LabelLines),
     ) -> Option<Vec<Item>> {
         let shaped = self.category_text(chart, &category_props(chart, chart.label_size), name)?;
-        let half = lines.line.div_toward_zero(2);
+        let below = shaped.turned_below(lines, &self.device);
         if let Some(letters) = DownwardLetters::of(chart) {
-            let start = (
-                middle - (lines.top - half),
-                bottom + lines.category_start()?,
-            );
+            let start = (middle - below, bottom + lines.category_start()?);
             let mut items = Vec::new();
             self.push_downward_items(shaped, start, (letters, color), &mut items)?;
             return Some(items);
         }
         let start = (
-            middle + lines.top - half,
+            middle + below,
             bottom + lines.category_start()? + shaped.width(),
         );
         shaped.into_turned_items(start, (UPWARD, color), |reached| {
@@ -1465,12 +1467,7 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let count = i64::try_from(rows.lines.len()).ok()?;
         let props = category_props(chart, chart.label_size);
-        let half = lines.line.div_toward_zero(2);
         let letters = DownwardLetters::of(chart);
-        let base_x = match letters {
-            Some(_) => middle - (lines.top - half),
-            None => middle + lines.top - half,
-        };
         let top = bottom + lines.category_start()?;
         let widest = rows.widest - rows.tail;
         let mut items = Vec::with_capacity(rows.lines.len());
@@ -1480,15 +1477,16 @@ impl Layout<'_> {
                 .single_line
                 .checked_mul(row.checked_mul(2)? - (count - 1))?
                 .div_toward_zero(2);
+            let below = shaped.turned_below(lines, &self.device);
             if let Some(letters) = letters {
                 let start = (
-                    base_x - across,
+                    middle - below - across,
                     top + (widest - pre_width).div_toward_zero(2),
                 );
                 self.push_downward_items(shaped, start, (letters, color), &mut items)?;
                 continue;
             }
-            let x = base_x + across;
+            let x = middle + below + across;
             let y = top + rows.tail + (widest + pre_width).div_toward_zero(2);
             shaped.push_turned_items(
                 (x, y),

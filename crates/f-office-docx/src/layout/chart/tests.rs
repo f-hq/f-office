@@ -2755,6 +2755,197 @@ fn paints_the_axis_line_across_before_the_series_lines_where_the_target_does() {
     }
 }
 
+/// The items of `chart` on font lines, with its axes painted before its lines.
+fn placed_items(chart: &Columns) -> Vec<Item> {
+    let mut out = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartAxisOrder::BeforeLines)
+        },
+        |layout| out = layout.columns(chart, test_frame()).map(|(items, _)| items),
+    );
+    out.unwrap()
+}
+
+/// `chart` with values on both sides of zero, gridlines, tick marks and lines of the axes, each in
+/// a color of its own: the gridlines have the blue 1, the axis across 2, the value axis 3 and a
+/// second value axis 4.
+fn with_colored_axes(mut chart: Columns, second: bool) -> Columns {
+    use crate::chart::{AxisTicks, TickMark};
+    let line = |b| {
+        let color = Rgb { r: 9, g: 9, b };
+        ShapeLook::plain(Geometry::Line, None, Some((color, points(1))))
+    };
+    let ticks = AxisTicks {
+        major: TickMark::Outside,
+        minor: TickMark::None,
+    };
+    for series in &mut chart.series {
+        series.values = ["3", "-5", "1", "8", "-4"]
+            .map(|v| Some(decimal(v)))
+            .to_vec();
+    }
+    chart.gridlines = Some(line(1));
+    (chart.axis, chart.value_axis) = (line(2), line(3));
+    (chart.ticks.category, chart.ticks.value) = (ticks, ticks);
+    if second {
+        chart.secondary_axis = Some(Box::new(crate::chart::SecondaryValueAxis {
+            scale: SetScale::default(),
+            format: crate::chart::LabelFormat::all_digits(),
+            label_size: half_points(18),
+            font: FontRef::MinorLatin,
+            style: crate::chart::AxisTextStyle::default(),
+            label_fill: None,
+            line: line(4),
+            ticks,
+            labels_hidden: false,
+            display_units: None,
+            title: None,
+            unit_label: None,
+            gridlines: None,
+            category_crossing: crate::chart::CategoryCrossing::AutoZero,
+        }));
+    }
+    chart
+}
+
+/// The kind of each item of a chart of [`with_colored_axes`] in painting order, each run of one
+/// kind once: the blue of an axis or 0 for another item but the gridlines and the text.
+fn painting_order(chart: &Columns) -> Vec<u8> {
+    let mut kinds: Vec<u8> = (placed_items(chart).iter())
+        .filter_map(|item| match item {
+            Item::Rect(rect) if (rect.color.r, rect.color.g) == (9, 9) => Some(rect.color.b),
+            Item::Glyphs(_) => None,
+            _ => Some(0),
+        })
+        .filter(|&kind| kind != 1)
+        .collect();
+    kinds.dedup();
+    kinds
+}
+
+#[test]
+fn paints_each_axis_with_its_tick_marks_before_the_lines() {
+    let lines = |secondary| ChartGroup::Lines {
+        looks: vec![plain_look()],
+        stacking: crate::chart::BarStacking::Clustered,
+        extras: None,
+        secondary,
+    };
+    let alone = with_colored_axes(five_points(lines(None)), false);
+    assert_eq!(painting_order(&alone), [3, 2, 0]);
+    // A second value axis comes first.
+    let mut two = five_points(lines(Some((1, crate::chart::BarStacking::Clustered))));
+    two.series.push(two.series[0].clone());
+    if let ChartGroup::Lines { looks, .. } = &mut two.group {
+        looks.push(plain_look());
+    }
+    assert_eq!(painting_order(&with_colored_axes(two, true)), [4, 3, 2, 0]);
+    let points = with_colored_axes(
+        five_points(ChartGroup::Scatter {
+            looks: vec![plain_look()],
+            x_values: quarter_x_values(),
+            x_scale: SetScale::default(),
+        }),
+        false,
+    );
+    assert_eq!(painting_order(&points), [3, 2, 0]);
+    // Columns lie under the axes.
+    let columns = with_colored_axes(
+        five_points(ChartGroup::Columns {
+            gap: 150,
+            overlap: 0,
+            stacking: crate::chart::BarStacking::Clustered,
+        }),
+        false,
+    );
+    assert_eq!(painting_order(&columns), [0, 3, 2]);
+}
+
+#[test]
+fn places_an_axis_at_its_exact_value_and_the_bars_on_the_dots() {
+    let device = crate::grid::Device::per_inch(600).unwrap();
+    for horizontal in [false, true] {
+        let group = if horizontal {
+            ChartGroup::Bars {
+                gap: 150,
+                overlap: 0,
+                stacking: crate::chart::BarStacking::Clustered,
+            }
+        } else {
+            ChartGroup::Columns {
+                gap: 150,
+                overlap: 0,
+                stacking: crate::chart::BarStacking::Clustered,
+            }
+        };
+        let names = ["A", "B", "C", "D", "E"].map(str::to_owned).to_vec();
+        let chart = Columns {
+            category_names: Some(names),
+            ..with_colored_axes(five_points(group), false)
+        };
+        let items = placed_items(&chart);
+        let rects = |r, b| {
+            (items.iter())
+                .filter_map(move |item| match item {
+                    Item::Rect(rect) if (rect.color.r, rect.color.b) == (r, b) => Some(rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Where a line lies along the values, and where a bar starts and ends.
+        let middle = |rect: &f_office_paint::Rect| {
+            if horizontal {
+                rect.x + rect.width.div_toward_zero(2)
+            } else {
+                rect.y + rect.height.div_toward_zero(2)
+            }
+        };
+        let axis = middle(rects(9, 2)[0]);
+        let grid: Vec<Length> = rects(9, 1).into_iter().map(middle).collect();
+        let ends = (grid.iter().min().unwrap(), grid.iter().max().unwrap());
+        assert!(*ends.0 < axis && axis < *ends.1);
+        assert_ne!(axis, device.snap(axis), "the axis lies off the dots");
+        let bars: Vec<Length> = (rects(0, 0).into_iter())
+            .flat_map(|rect| {
+                if horizontal {
+                    [rect.x, rect.x + rect.width]
+                } else {
+                    [rect.y, rect.y + rect.height]
+                }
+            })
+            .collect();
+        assert_eq!(bars.len(), 10);
+        let near = |at: &Length| *at == device.snap(axis);
+        assert_eq!(bars.iter().filter(|at| near(at)).count(), 5);
+    }
+}
+
+#[test]
+fn places_the_value_axis_of_points_at_its_exact_x_value() {
+    let device = crate::grid::Device::per_inch(600).unwrap();
+    let x_values = vec![
+        ["-5", "-2", "1", "3", "8"]
+            .map(|x| Some(decimal(x)))
+            .to_vec(),
+    ];
+    let chart = five_points(ChartGroup::Scatter {
+        looks: vec![plain_look()],
+        x_values,
+        x_scale: SetScale::default(),
+    });
+    let items = placed_items(&with_colored_axes(chart, false));
+    let axis = items.iter().find_map(|item| match item {
+        Item::Rect(rect) if (rect.color.r, rect.color.b) == (9, 3) => Some(rect),
+        _ => None,
+    });
+    let axis = axis.unwrap();
+    let middle = axis.x + axis.width.div_toward_zero(2);
+    assert!(middle > points(100), "the axis lies inside the plot area");
+    assert_ne!(middle, device.snap(middle));
+}
+
 /// A point `x` and `y` tenths of a point from the page's corner.
 fn tenths(x: i64, y: i64) -> f_office_paint::Point {
     f_office_paint::Point {
@@ -6943,6 +7134,23 @@ fn stands_a_label_in_east_asian_letters_by_the_faces_that_draw_it() {
         text(points(12), points(4)).legend_lower(lines, &device),
         points(1)
     );
+    // Turned, the baseline lies 12 pt below the top of its own line of 16 pt.
+    assert_eq!(
+        text(points(12), points(4)).turned_below(lines, &device),
+        points(4)
+    );
+    let latin = ChartText {
+        east_asian: None,
+        ..text(points(12), points(4))
+    };
+    assert_eq!(latin.turned_below(lines, &device), points(3));
+}
+
+#[test]
+fn gives_the_room_of_an_east_asian_face_only_to_its_letters() {
+    let room = super::labels::takes_room;
+    assert!(room(Some(points(1)), '\u{4E2D}'));
+    assert!(!room(Some(points(1)), 'M') && !room(None, '\u{4E2D}'));
 }
 
 #[test]
@@ -16314,6 +16522,7 @@ fn draws_downward_category_labels_from_the_axis_and_moves_them_by_their_offset()
     };
     let mut upward = manual_category_columns(true, "0.60", &["Harbour", "Quay", "Mill", "Weir"]);
     upward.axis_forms.category_rotation = CategoryRotation::Vertical;
+    upward.label_size = half_points(19);
     let mut downward = upward.clone();
     downward.axis_forms.category_rotation = CategoryRotation::Downward;
     let mut far = downward.clone();
@@ -16339,9 +16548,50 @@ fn draws_downward_category_labels_from_the_axis_and_moves_them_by_their_offset()
             assert_eq!(down_turn, Some(super::categories::DOWNWARD));
             let middle = plot.left + (plot.right - plot.left).div_toward_zero(8);
             assert_eq!(up_x - middle, middle - down_x);
+            // The top of the line lies on a dot, unlike the exact one.
+            assert_ne!(lines.dot_top, lines.top);
+            assert_eq!(up_x - middle, lines.dot_top - lines.line.div_toward_zero(2));
             assert_eq!(down_y, plot.bottom + lines.category_start().unwrap());
             let step = lines.line.div_toward_zero(4).max(points(3));
             assert_eq!((far_x, far_y), (down_x, down_y + step * 2));
+        },
+    );
+}
+
+#[test]
+fn places_slanted_labels_by_the_top_on_the_dots_and_a_twentieth_of_a_point_higher() {
+    use super::categories::diagonal;
+    use crate::chart::CategoryRotation;
+
+    let plot = Edges {
+        left: points(43),
+        top: points(15),
+        right: points(414),
+        bottom: points(166),
+    };
+    let mut chart = manual_category_columns(true, "0.60", &["Harbour", "Quay", "Mill", "Weir"]);
+    chart.axis_forms.category_rotation = CategoryRotation::Diagonal;
+    chart.label_size = half_points(19);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let lines = layout.label_lines(&chart).unwrap();
+            assert_ne!(lines.dot_top, lines.top);
+            let items = layout
+                .category_labels(&chart, (plot, plot.bottom, test_frame(), false), lines)
+                .unwrap();
+            let Some(Item::Glyphs(run)) = items.first() else {
+                panic!("no glyphs");
+            };
+            // Along the slant, x and y change by the same length, so that their sum does not
+            // depend on the width of the text.
+            let start = run.glyphs[0].x + run.glyphs[0].y;
+            let middle = plot.left + (plot.right - plot.left).div_toward_zero(8);
+            let half = lines.line.div_toward_zero(2);
+            let end = plot.bottom + lines.category_start().unwrap() + diagonal(half).unwrap();
+            let below = diagonal(lines.dot_top - half).unwrap();
+            let rise = points(1).div_toward_zero(20);
+            assert_eq!(start, middle + end + below + below - rise);
         },
     );
 }

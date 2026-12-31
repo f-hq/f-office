@@ -194,7 +194,7 @@ impl Layout<'_> {
     pub(super) fn areas(
         &self,
         chart: &Columns,
-        (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
+        (axis, plot): (&ValueAxis, Edges<Length>),
         (series_start, stacking, cross, outlines, drop_lines): (
             usize,
             BarStacking,
@@ -203,6 +203,7 @@ impl Layout<'_> {
             Option<&ShapeLook>,
         ),
     ) -> Option<Vec<Item>> {
+        let crossing = self.place(axis, BarDirection::Up.values(plot), axis.crossing)?;
         let count = i64::try_from(chart.categories).ok()?;
         let reversed = chart.axis_forms.is_reversed();
         let xs: Vec<Length> = (0..count)

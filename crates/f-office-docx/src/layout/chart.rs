@@ -978,6 +978,25 @@ pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
         && (chart.axis_forms.high_labels || turns_away_at_end(chart, axis))
 }
 
+/// The place across the page of the value axis of `chart` in its plot area `plot`: where the x
+/// axis `x_axis` of a chart of points crosses it, or its place among the bands.
+fn resolve_value_axis_at(
+    chart: &Columns,
+    direction: BarDirection,
+    plot: Edges<Length>,
+    x_axis: Option<&ValueAxis>,
+) -> Length {
+    if let Some(x_ax) = x_axis
+        && direction == BarDirection::Up
+        && !x_ax.crossing_at_start()
+        && let Some(x) = x_ax.along((plot.left, plot.right), x_ax.crossing)
+    {
+        x
+    } else {
+        value_axis_at(chart, plot, direction)
+    }
+}
+
 /// Exact position of the primary value axis line along the category run of `plot`.
 fn value_axis_at(chart: &Columns, plot: Edges<Length>, direction: BarDirection) -> Length {
     use crate::chart::ValueCrossing;
@@ -3048,29 +3067,30 @@ impl Layout<'_> {
             return None;
         }
         let up = BarDirection::Up;
-        let mut items = self.plot_area_fill(chart, plot);
-        items.extend(self.secondary_gridlines(chart, secondary.as_ref(), plot));
-        items.extend(self.minor_gridlines(chart, (&axis, up), plot));
-        items.extend(self.gridlines(chart, (&axis, up), plot));
-        match &across {
-            Across::Values(x_axis, _) => {
-                items.extend(self.x_minor_gridlines(chart, x_axis, plot));
-                items.extend(self.x_gridlines(chart, x_axis, plot));
-            }
-            Across::Bands => items.extend(self.category_gridlines(chart, up, plot)),
-        }
-        items.extend(self.plot_area_border(chart, plot));
-        let crossing = self.place(&axis, up.values(plot), axis.crossing)?;
+        let mut items =
+            self.plot_area_and_gridlines(chart, (&axis, secondary.as_ref(), &across), plot);
+        // The axis across lies at the exact place of its value, and only the gridlines and the bars
+        // on the device's dots.
+        let crossing = axis.along(up.values(plot), axis.crossing)?;
+        let ticks_up =
+            turns_away_at_end(chart, &axis) || (axis.reversed && !axis.crossing_at_start());
+        let ticks = self.ticks_across(chart, across, plot, (crossing, ticks_up));
+        let mut axis_line = self.chart_rule(&chart.axis, (plot.left, plot.right), crossing);
+        // quirk: ChartAxisOrder::BeforeLines (src/quirks.rs)
+        let late_ticks = if decisions::chart_axis_before_lines(&self.context.quirks) {
+            axis_line.extend(ticks);
+            Vec::new()
+        } else {
+            ticks
+        };
         let (group, data_labels) = self.group_and_axes(
             chart,
             (&axis, secondary.as_ref(), across),
             (plot, frame),
-            crossing,
+            axis_line,
         )?;
         items.extend(group);
-        let ticks_up =
-            turns_away_at_end(chart, &axis) || (axis.reversed && !axis.crossing_at_start());
-        items.extend(self.ticks_across(chart, across, plot, (crossing, ticks_up)));
+        items.extend(late_ticks);
         let (tl_strokes, tl_labels) = self.chart_trendlines(
             chart,
             (&axis, secondary.as_ref(), across),
@@ -3099,6 +3119,30 @@ impl Layout<'_> {
                 units: UnitParts::ALL,
             },
         ))
+    }
+
+    /// The plot area `plot` of the column chart `chart` with its fill, its gridlines on both axes
+    /// and its border, which its series cover.
+    fn plot_area_and_gridlines(
+        &mut self,
+        chart: &Columns,
+        (axis, secondary, across): (&ValueAxis, Option<&ValueAxis>, &Across<'_>),
+        plot: Edges<Length>,
+    ) -> Vec<Item> {
+        let up = BarDirection::Up;
+        let mut items = self.plot_area_fill(chart, plot);
+        items.extend(self.secondary_gridlines(chart, secondary, plot));
+        items.extend(self.minor_gridlines(chart, (axis, up), plot));
+        items.extend(self.gridlines(chart, (axis, up), plot));
+        match across {
+            Across::Values(x_axis, _) => {
+                items.extend(self.x_minor_gridlines(chart, x_axis, plot));
+                items.extend(self.x_gridlines(chart, x_axis, plot));
+            }
+            Across::Bands => items.extend(self.category_gridlines(chart, up, plot)),
+        }
+        items.extend(self.plot_area_border(chart, plot));
+        items
     }
 
     /// Dispatches chart groups that have their own plot layout (`Pie`, `Doughnut`, `Bars`,
@@ -3197,10 +3241,10 @@ impl Layout<'_> {
     }
 
     /// The items of the chart group of `chart` in its plot area `plot` and of its axes' lines,
-    /// the axis across at `crossing`, in painting order, and the data labels of a column chart
-    /// on a target that draws them. A column chart paints its bars, the value axis and the axis
-    /// across; a chart of lines or of scatter points paints its series' lines and markers in
-    /// the place of the bars, or after the axis across on a target that paints it first
+    /// the axis across being `axis_line`, in painting order, and the data labels of a column
+    /// chart on a target that draws them. A column chart paints its bars, the value axis and the
+    /// axis across; a chart of lines or of scatter points paints its series' lines and markers in
+    /// the place of the bars, or after all the axes on a target that paints those first
     /// ([`decisions::chart_axis_before_lines`]); a combination chart paints its columns before
     /// its lines.
     fn group_and_axes(
@@ -3208,14 +3252,13 @@ impl Layout<'_> {
         chart: &Columns,
         (axis, secondary, across): (&ValueAxis, Option<&ValueAxis>, Across<'_>),
         (plot, frame): (Edges<Length>, Edges<Length>),
-        crossing: Length,
+        axis_line: Vec<Item>,
     ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
-        let axis_line = self.chart_rule(&chart.axis, (plot.left, plot.right), crossing);
         let mut items = Vec::new();
         match &chart.group {
             ChartGroup::Columns { gap, overlap, .. } => {
                 let up = (axis, BarDirection::Up);
-                items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
+                items.extend(self.bars(chart, (*gap, *overlap), up, plot));
                 items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3237,18 +3280,10 @@ impl Layout<'_> {
                 let mut lines = self.line_error_bars(chart, (axis, secondary, across), plot);
                 lines.extend(self.series_lines(chart, looks, (axis, secondary, across), plot)?);
                 if let Some(extras) = extras.as_deref() {
-                    self.append_line_extras(chart, extras, (axis, plot, crossing), &mut lines)?;
+                    self.append_line_extras(chart, extras, (axis, plot), &mut lines)?;
                 }
-                self.append_lines_and_axes(
-                    chart,
-                    (axis, None),
-                    plot,
-                    (lines, axis_line),
-                    &mut items,
-                );
-                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
-                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
-                }
+                let drawn = (axis, None, secondary);
+                self.append_lines_and_axes(chart, drawn, plot, (lines, axis_line), &mut items);
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
                     self.line_data_labels(chart, looks, (axis, secondary), (plot, frame))
@@ -3264,7 +3299,7 @@ impl Layout<'_> {
                 let cross = crate::chart::CategoryCross::symmetric(*mid_cat);
                 let areas = self.areas(
                     chart,
-                    (axis, plot, crossing),
+                    (axis, plot),
                     (0, *stacking, cross, outlines, drop_lines.as_deref()),
                 )?;
                 items.extend(areas);
@@ -3311,13 +3346,8 @@ impl Layout<'_> {
                     Across::Bands => None,
                 };
                 let lines = self.series_lines(chart, looks, (axis, None, across), plot)?;
-                self.append_lines_and_axes(
-                    chart,
-                    (axis, x_axis),
-                    plot,
-                    (lines, axis_line),
-                    &mut items,
-                );
+                let drawn = (axis, x_axis, None);
+                self.append_lines_and_axes(chart, drawn, plot, (lines, axis_line), &mut items);
                 let context = self.context;
                 let data_labels = x_axis.and_then(|x_ax| {
                     decisions::chart_data_labels(&context.quirks, || {
@@ -3335,13 +3365,13 @@ impl Layout<'_> {
                 let Across::Values(x_axis, _) = across else {
                     return None;
                 };
-                items.extend(axis_line);
                 items.extend(self.value_axis_at_x(
                     chart,
                     (axis, BarDirection::Up),
                     plot,
                     Some(&x_axis),
                 ));
+                items.extend(axis_line);
                 items.extend(self.bubbles(chart, bubble, (axis, &x_axis), (plot, frame))?);
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3376,15 +3406,12 @@ impl Layout<'_> {
         (plot, frame, axis_line): (Edges<Length>, Edges<Length>, Vec<Item>),
     ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
         let (bar_axis, second_axis) = combo_axes(chart, (axis, secondary));
-        let bar_crossing = self.place(bar_axis, (plot.bottom, plot.top), bar_axis.crossing)?;
         let up = (bar_axis, BarDirection::Up);
         let mut items = Vec::new();
         match second {
             crate::chart::ComboSecond::Lines { looks, extras, .. } => {
                 let line_axis = second_axis;
-                let line_crossing =
-                    self.place(line_axis, (plot.bottom, plot.top), line_axis.crossing)?;
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, plot));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -3400,23 +3427,10 @@ impl Layout<'_> {
                 let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
                 lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
                 if let Some(extras) = extras.as_deref() {
-                    self.append_line_extras(
-                        chart,
-                        extras,
-                        (line_axis, plot, line_crossing),
-                        &mut lines,
-                    )?;
+                    self.append_line_extras(chart, extras, (line_axis, plot), &mut lines)?;
                 }
-                self.append_lines_and_axes(
-                    chart,
-                    (axis, None),
-                    plot,
-                    (lines, axis_line),
-                    &mut items,
-                );
-                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
-                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
-                }
+                let drawn = (axis, None, secondary);
+                self.append_lines_and_axes(chart, drawn, plot, (lines, axis_line), &mut items);
                 Some((items, data_labels))
             }
             crate::chart::ComboSecond::Areas {
@@ -3426,19 +3440,15 @@ impl Layout<'_> {
                 ..
             } => {
                 let area_axis = second_axis;
-                let area_crossing =
-                    self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
                 let cross = chart.category_cross();
                 items.extend(self.areas(
                     chart,
-                    (area_axis, plot, area_crossing),
+                    (area_axis, plot),
                     (bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
                 )?);
-                items.extend(self.bars(chart, (gap, overlap), up, (plot, bar_crossing)));
+                items.extend(self.bars(chart, (gap, overlap), up, plot));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
-                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
-                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
-                }
+                items.extend(self.second_axis(chart, secondary, plot));
                 items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
                 items.extend(axis_line);
                 let context = self.context;
@@ -3457,24 +3467,40 @@ impl Layout<'_> {
         }
     }
 
-    /// Appends `lines` and `axis_line` in target order, followed by the value axis.
+    /// Appends the series' `lines`, the value axis `axis`, the `secondary` value axis and the axis
+    /// across, `axis_line`, in the target's order: the secondary value axis, the value axis and
+    /// the axis across under the lines, or the lines first. The value axis of a scatter chart
+    /// stands where its x axis `x_axis` is crossed.
     fn append_lines_and_axes(
         &mut self,
         chart: &Columns,
-        (axis, x_axis): (&ValueAxis, Option<&ValueAxis>),
+        (axis, x_axis, secondary): (&ValueAxis, Option<&ValueAxis>, Option<&ValueAxis>),
         plot: Edges<Length>,
         (lines, axis_line): (Vec<Item>, Vec<Item>),
         items: &mut Vec<Item>,
     ) {
+        let value_axis = self.value_axis_at_x(chart, (axis, BarDirection::Up), plot, x_axis);
+        let second_axis = self.second_axis(chart, secondary, plot);
         // quirk: ChartAxisOrder::BeforeLines (src/quirks.rs)
-        if decisions::chart_axis_before_lines(&self.context.quirks) {
-            items.extend(axis_line);
-            items.extend(lines);
-            items.extend(self.value_axis_at_x(chart, (axis, BarDirection::Up), plot, x_axis));
+        let ordered = if decisions::chart_axis_before_lines(&self.context.quirks) {
+            [second_axis, value_axis, axis_line, lines]
         } else {
-            items.extend(lines);
-            items.extend(self.value_axis_at_x(chart, (axis, BarDirection::Up), plot, x_axis));
-            items.extend(axis_line);
+            [lines, value_axis, axis_line, second_axis]
+        };
+        items.extend(ordered.into_iter().flatten());
+    }
+
+    /// The line and the tick marks of the secondary value axis of `chart`, drawn as the axis
+    /// `secondary`, or nothing without one.
+    fn second_axis(
+        &mut self,
+        chart: &Columns,
+        secondary: Option<&ValueAxis>,
+        plot: Edges<Length>,
+    ) -> Vec<Item> {
+        match (chart.secondary_axis.as_deref(), secondary) {
+            (Some(own), Some(axis)) => self.secondary_value_axis(own, axis, plot),
+            _ => Vec::new(),
         }
     }
 
@@ -4472,7 +4498,7 @@ impl Layout<'_> {
     }
 
     /// Where `value` lies on the value axis `axis` drawn from `from` to `to`
-    /// ([`ValueAxis::along`]), as the axis' gridlines and its crossing and a scatter chart's
+    /// ([`ValueAxis::along`]), as the axis' gridlines, the bars at its crossing and a scatter chart's
     /// points lie: at the axis' end for its lowest and highest values, and centered on the
     /// layout device between them.
     fn place(
@@ -4507,7 +4533,7 @@ impl Layout<'_> {
 
     /// The bars of the chart in its plot area `plot`, which run in the direction `direction`
     /// ([`BarDirection`]) and lie along its run as [`Clusters`] places them. A clustered bar runs
-    /// from the category axis at `crossing` to its value; a stacked or 100%-stacked bar runs
+    /// from the axis' crossing, there on the layout device ([`Self::place`]), to its value; a stacked or 100%-stacked bar runs
     /// between its cumulative endpoints ([`bars::stacked_segments`]). A bar in a color has its
     /// value endpoints and its edges along the run on the layout device; a bar of a gradient has
     /// them at their exact places, with the gradient over its own box. When any bar series carries
@@ -4521,7 +4547,7 @@ impl Layout<'_> {
         chart: &Columns,
         (gap, overlap): (i64, i64),
         (axis, direction): (&ValueAxis, BarDirection),
-        (plot, crossing): (Edges<Length>, Length),
+        plot: Edges<Length>,
     ) -> Vec<Item> {
         let theme = &self.shaper.theme().shapes;
         let (Some(clusters), Some(spans)) = (
@@ -4546,7 +4572,7 @@ impl Layout<'_> {
             any_outlined |= self.push_series_bars(
                 chart,
                 (&clusters, &spans),
-                (axis, direction, plot, crossing),
+                (axis, direction, plot),
                 (index, one, outline, chart.axis_forms.is_reversed()),
                 theme,
                 (&mut items, &mut bevels),
@@ -4725,7 +4751,7 @@ impl Layout<'_> {
         &self,
         chart: &Columns,
         (clusters, spans): (&Clusters, &bars::BarSpans),
-        (axis, direction, plot, crossing): (&ValueAxis, BarDirection, Edges<Length>, Length),
+        (axis, direction, plot): (&ValueAxis, BarDirection, Edges<Length>),
         (index, one, outline, reversed): (
             i64,
             &crate::chart::Series,
@@ -4759,7 +4785,7 @@ impl Layout<'_> {
             let exact = inversion.is_some() || matches!(paint, Some(BarPaint::Gradient(_)));
             let Some((run, values)) = self.bar_bounds(
                 (clusters, spans),
-                (axis, direction, plot, crossing),
+                (axis, direction, plot),
                 (index, category, value),
                 (exact, reversed),
             ) else {
@@ -4796,7 +4822,7 @@ impl Layout<'_> {
     fn bar_bounds(
         &self,
         (clusters, spans): (&Clusters, &bars::BarSpans),
-        (axis, direction, plot, crossing): (&ValueAxis, BarDirection, Edges<Length>, Length),
+        (axis, direction, plot): (&ValueAxis, BarDirection, Edges<Length>),
         (index, category, value): (i64, i64, Decimal),
         (exact, reversed): (bool, bool),
     ) -> Option<((Length, Length), (Length, Length))> {
@@ -4808,7 +4834,7 @@ impl Layout<'_> {
         let span = direction.values(plot);
         let snap = |at: Length| if exact { at } else { self.device.snap(at) };
         let from_px = if from_val == axis.crossing && !exact {
-            crossing
+            self.place(axis, span, from_val)?
         } else {
             snap(axis.along(span, from_val)?)
         };
@@ -5115,11 +5141,11 @@ impl Layout<'_> {
         &self,
         chart: &Columns,
         extras: &LineExtras,
-        (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
+        (axis, plot): (&ValueAxis, Edges<Length>),
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let stacked = bars::stacked_line_values(chart)?;
-        self.append_drop_and_hi_low(chart, &stacked, extras, (axis, plot, crossing), items)?;
+        self.append_drop_and_hi_low(chart, &stacked, extras, (axis, plot), items)?;
         if let Some(ud) = &extras.up_down_bars {
             self.append_up_down_bars(chart, &stacked, ud, (axis, plot), items)?;
         }
@@ -5131,9 +5157,10 @@ impl Layout<'_> {
         chart: &Columns,
         stacked: &[Vec<Option<Decimal>>],
         extras: &LineExtras,
-        (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
+        (axis, plot): (&ValueAxis, Edges<Length>),
         items: &mut Vec<Item>,
     ) -> Option<()> {
+        let crossing = self.place(axis, (plot.bottom, plot.top), axis.crossing)?;
         let mut drop_items = Vec::new();
         let mut hi_low_items = Vec::new();
         for cat in 0..chart.categories {
@@ -5595,7 +5622,7 @@ impl Layout<'_> {
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
         let reversed = base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);
-        let axis_at = self.resolve_value_axis_at(chart, direction, plot, x_axis);
+        let axis_at = resolve_value_axis_at(chart, direction, plot, x_axis);
         let mut items = self.run_line(
             &chart.value_axis,
             direction,
@@ -5638,24 +5665,6 @@ impl Layout<'_> {
             );
         }
         items
-    }
-
-    fn resolve_value_axis_at(
-        &self,
-        chart: &Columns,
-        direction: BarDirection,
-        plot: Edges<Length>,
-        x_axis: Option<&ValueAxis>,
-    ) -> Length {
-        if let Some(x_ax) = x_axis
-            && direction == BarDirection::Up
-            && !x_ax.crossing_at_start()
-            && let Some(x) = self.place(x_ax, (plot.left, plot.right), x_ax.crossing)
-        {
-            x
-        } else {
-            value_axis_at(chart, plot, direction)
-        }
     }
 
     fn append_value_ticks(

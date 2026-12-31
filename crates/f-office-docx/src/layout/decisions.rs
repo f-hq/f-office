@@ -3971,7 +3971,7 @@ pub(in crate::layout) enum ChartUnits {
     LeftOut,
 }
 
-/// Whether a chart of lines or of scatter points paints the line of its axis across the bottom
+/// Whether a chart of lines or of scatter points paints the lines and the tick marks of its axes
 /// before its series' lines and markers (`ChartAxisOrder::BeforeLines`), rather than after
 /// them as a column chart does.
 pub(in crate::layout) const fn chart_axis_before_lines(quirks: &Quirks) -> bool {
