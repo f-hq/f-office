@@ -27,6 +27,7 @@ use super::page_items::BodyPlaces;
 use super::paragraph::{HeldBorders, NewPageSpace, ParagraphChunkState, Previous, drops_after};
 use super::sections::SectionIndex;
 use super::shift_list::{Moved, Shift, ShiftList};
+use super::style_refs::StoryShown;
 use super::table::{CellAlone, CellItems, CellSlot, RowStart};
 use super::{
     BodyEastAsian, BodyTop, HeaderStyles, Layout, LineStory, Pass, PlacedLine, Resolved, Rest,
@@ -101,6 +102,9 @@ struct SlotFlowState {
     y_rest: i64,
     y_twips: Option<TwipsRest>,
     previous: Option<Previous>,
+    /// The paragraph before the end of a continuous section above, where the paragraph enters;
+    /// none where it leaves.
+    section_previous: Option<Previous>,
     alone_break: super::paragraph::BreakPrevious,
     after_break: bool,
     new_page_space: NewPageSpace,
@@ -132,8 +136,32 @@ struct SlotPlacement {
     /// Whether the paragraph begins with an explicit page break that emits zero items on
     /// `start_page` and places all drawn items on `page = start_page + 1`.
     breaks_before_items: bool,
-    /// Whether the paragraph had resolved `w:pageBreakBefore` when this slot was recorded.
-    page_break_before: bool,
+    /// The page break before the paragraph when this slot was recorded.
+    own_break: OwnBreak,
+}
+
+/// The page break before a paragraph (`w:pageBreakBefore`) in its layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnBreak {
+    /// The paragraph has none.
+    None,
+    /// It started no page, as before a paragraph at the top of a page without lines, such as
+    /// the first of the document.
+    StartsNoPage,
+    /// It started the page that the paragraph stands on.
+    StartsPage,
+}
+
+impl OwnBreak {
+    /// The break of a paragraph with one when `page_break_before`, which moved wholly to the
+    /// next page when `moved_wholly`.
+    const fn of(page_break_before: bool, moved_wholly: bool) -> Self {
+        match (page_break_before, moved_wholly) {
+            (false, _) => Self::None,
+            (true, false) => Self::StartsNoPage,
+            (true, true) => Self::StartsPage,
+        }
+    }
 }
 
 /// Starting vertical cursor state entering one page slice of a plain multi-page paragraph.
@@ -247,6 +275,9 @@ pub(crate) struct ParagraphSlot {
     /// break across pages, which a layout of it alone must keep; `None` when the layout did
     /// not resolve the paragraph's properties, so that it lays out alone never.
     keeps: Option<PageKeeps>,
+    /// What a header or footer can show of the paragraph's text, which an edit on the fast path
+    /// must keep, since that path lays out no header or footer.
+    story_shown: Option<Box<StoryShown>>,
     /// Whether the next paragraph drops this paragraph's space after (contextual spacing or
     /// automatic spacing in the same list), so the fast path uses `Length::ZERO` for
     /// `following_after`.
@@ -1303,7 +1334,6 @@ fn props_bailout(
 ) -> Option<FastPathBailout> {
     let either = |holds: fn(&crate::props::ParaProps) -> bool| holds(direct) || holds(resolved);
     let starts_page = either(|props| props.flags().page_break_before);
-    let breaks_away = !at_page_top || resolved.space_before() != Length::ZERO;
     [
         (
             either(|props| props.borders.is_some()),
@@ -1321,7 +1351,10 @@ fn props_bailout(
             either(|props| props.suppress_line_numbers == Some(true)),
             FastPathBailout::SuppressLineNumbers,
         ),
-        (starts_page && breaks_away, FastPathBailout::PageBreakBefore),
+        (
+            starts_page && !at_page_top,
+            FastPathBailout::PageBreakBefore,
+        ),
     ]
     .into_iter()
     .find_map(|(holds, bailout)| holds.then_some(bailout))
@@ -1634,7 +1667,8 @@ impl Layout<'_> {
         if resolved.props.div.as_ref().map(|d| d.value) != slot.div.map(|d| d.id) {
             return Err(FastPathBailout::Div);
         }
-        if resolved.props.flags().page_break_before != slot.placement.page_break_before {
+        if resolved.props.flags().page_break_before != (slot.placement.own_break != OwnBreak::None)
+        {
             return Err(FastPathBailout::PageBreakBeforeChanged);
         }
         if Some(PageKeeps::of(&resolved.props)) != slot.keeps {
@@ -1648,8 +1682,11 @@ impl Layout<'_> {
         ) {
             return Err(bailout);
         }
-        if self.story_styles().show(para) {
+        if self.story_shown(para) != slot.story_shown {
             return Err(FastPathBailout::StoryText);
+        }
+        if slot.placement.own_break == OwnBreak::StartsPage {
+            self.top_after_own_break(resolved);
         }
         self.following_after = slot.drops_after.then_some(Length::ZERO);
         let (done, _) = self.flow_step(&group, Rest(&[]), &mut pstate, None, 1);
@@ -1782,7 +1819,8 @@ impl Layout<'_> {
             return Err(FastPathBailout::Div);
         }
         if *resolved.props != mp.props
-            || resolved.props.flags().page_break_before != slot.placement.page_break_before
+            || resolved.props.flags().page_break_before
+                != (slot.placement.own_break != OwnBreak::None)
             || Some(PageKeeps::of(&resolved.props)) != slot.keeps
         {
             return Err(FastPathBailout::HeightChanged);
@@ -2189,6 +2227,8 @@ impl Layout<'_> {
             self.y_twips = slot.before.y_twips;
         }
         self.previous.clone_from(&slot.before.previous);
+        self.section_previous
+            .clone_from(&slot.before.section_previous);
         self.alone_break.clone_from(&slot.before.alone_break);
         self.after_break = slot.before.after_break;
         self.new_page_space = slot.before.new_page_space;
@@ -3272,8 +3312,12 @@ impl Layout<'_> {
             lines_vertical_bounds_on_page(para_lines, slot_local_page, fallback_top, self.y);
         let lines_start = snap.lines_start;
         let line_count = self.line_count_on(snap.line_count, slot_local_page);
+        let page_break_before = pstate
+            .resolved_at(local_i)
+            .is_some_and(|r| r.props.flags().page_break_before);
+        let own_break = OwnBreak::of(page_break_before, moved_wholly);
         let before = build_before_state(
-            moved_wholly,
+            (moved_wholly, own_break),
             self.moved_first_space.clone(),
             (y_start, line_count),
             snap,
@@ -3282,9 +3326,7 @@ impl Layout<'_> {
         let placement = SlotPlacement {
             at_page_top,
             breaks_before_items,
-            page_break_before: pstate
-                .resolved_at(local_i)
-                .is_some_and(|r| r.props.flags().page_break_before),
+            own_break,
         };
         let keeps = pstate.resolved_at(local_i).map(|r| PageKeeps::of(&r.props));
         let drops_after = pstate
@@ -3308,6 +3350,7 @@ impl Layout<'_> {
             visual_bottom,
             fast_bailout,
             keeps,
+            story_shown: self.story_shown(para),
             drops_after,
             div,
         };
@@ -3614,6 +3657,7 @@ impl Layout<'_> {
             y_rest: self.y_rest,
             y_twips: self.y_twips,
             previous: self.previous.clone(),
+            section_previous: None,
             alone_break: self.alone_break.clone(),
             after_break: self.after_break,
             new_page_space: self.new_page_space,
@@ -3700,11 +3744,6 @@ impl Layout<'_> {
         .into_iter()
         .find_map(|(holds, bailout)| holds.then_some(bailout))
         .or_else(|| paragraph_bailout(para, resolved, at_page_top, has_bookmark_refs))
-        .or_else(|| {
-            self.story_styles()
-                .show(para)
-                .then_some(FastPathBailout::StoryText)
-        })
         .or_else(|| self.context_bailout())
         .or_else(|| {
             ((at_page_top || breaks_before_items)
@@ -3746,20 +3785,29 @@ fn resolved_section_origin(
 }
 
 fn build_before_state(
-    moved_wholly: bool,
+    (moved_wholly, own_break): (bool, OwnBreak),
     moved_dropped_space: super::paragraph::BreakPrevious,
     (y_start, line_count): (Length, i64),
     snap: PreParagraphSnap,
 ) -> SlotFlowState {
     let earlier_tab = snap.numbering_before.has_earlier_tab();
     if moved_wholly {
+        // A paragraph that started its page itself takes the space above it there from the
+        // paragraph before the break (`Layout::top_after_own_break`).
+        let starts_own_page = own_break == OwnBreak::StartsPage;
+        let (previous, section_previous) = if starts_own_page {
+            (snap.previous_before, snap.section_previous_before)
+        } else {
+            (None, None)
+        };
         SlotFlowState {
             y: y_start,
             y_rest: 0,
             y_twips: None,
-            previous: None,
+            previous,
+            section_previous,
             alone_break: moved_dropped_space,
-            after_break: true,
+            after_break: !starts_own_page,
             new_page_space: NewPageSpace::Goes,
             started: true,
             earlier_tab,
@@ -3771,6 +3819,7 @@ fn build_before_state(
             y_rest: snap.y_rest_start,
             y_twips: snap.y_twips_start,
             previous: snap.previous_before,
+            section_previous: snap.section_previous_before,
             alone_break: snap.alone_break_before,
             after_break: snap.after_break_before,
             new_page_space: snap.new_page_space_before,

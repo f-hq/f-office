@@ -5320,7 +5320,7 @@ fn line_place(
     frame: &Frame,
     (narrowed, normal): (Option<floating::NarrowedPiece>, (Length, Length)),
     ((index, count, paragraph), first): ((usize, usize, crate::body::ParagraphId), bool),
-    language: Option<crate::item_sources::LanguageId>,
+    resolved: &Resolved,
     (bidi, stays_on_page, before_rule, center_group_width): (bool, bool, bool, Option<Length>),
 ) -> LinePlace {
     let (start, width) = narrowed.map_or(normal, |piece| (piece.start, piece.width));

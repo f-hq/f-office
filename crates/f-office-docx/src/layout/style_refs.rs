@@ -248,6 +248,16 @@ impl StoryStyles {
     }
 }
 
+/// What a header or footer can show of a paragraph of the body besides its number, kept from one
+/// layout of the paragraph to the next ([`Layout::story_shown`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StoryShown {
+    /// The paragraph's style.
+    style: Option<String>,
+    /// The text that a `STYLEREF` field of each of the **story styles** takes from it.
+    texts: Vec<Option<String>>,
+}
+
 /// What a header or footer can show of a paragraph ([`StoryStyles::shown`]).
 #[derive(Debug, PartialEq)]
 enum Shown<'s> {
@@ -355,22 +365,44 @@ impl Layout<'_> {
         // The record is taken out while the text of the paragraph's computed fields is
         // computed, which reads the layout, and put back after.
         if let Some(mut record) = self.output.styled.take() {
-            let default = self.styles.default_paragraph_style();
-            let dates = || {
-                let (_, run) = self
-                    .styles
-                    .paragraph(paragraph.props.style.as_deref(), None);
-                run.lang.as_deref().map(crate::dates::DateLanguage::of_tag)
-            };
             record.note(paragraph, page, || Styled {
-                style: (paragraph.props.style.as_deref().or(default)).map(str::to_owned),
                 number,
                 pattern: label
                     .and_then(|label| label.reference.reference(ReferenceKind::Pattern, None)),
-                ..styled(paragraph, |content| self.field_text(content, dates()))
+                ..self.styled_text(paragraph)
             });
             self.output.styled = Some(record);
         }
+    }
+
+    /// The text of `paragraph` by style, without its number, a paragraph that names no style
+    /// with the default one.
+    fn styled_text(&self, paragraph: &Paragraph) -> Styled {
+        let default = self.styles.default_paragraph_style();
+        let dates = || {
+            let (_, run) = self
+                .styles
+                .paragraph(paragraph.props.style.as_deref(), None);
+            run.lang.as_deref().map(crate::dates::DateLanguage::of_tag)
+        };
+        Styled {
+            style: (paragraph.props.style.as_deref().or(default)).map(str::to_owned),
+            ..styled(paragraph, |content| self.field_text(content, dates()))
+        }
+    }
+
+    /// What a header or footer can show of `paragraph` besides its number; none when it can
+    /// show nothing of it ([`StoryStyles::show`]).
+    pub(super) fn story_shown(&self, paragraph: &Paragraph) -> Option<Box<StoryShown>> {
+        let keys = self.story_styles();
+        keys.show(paragraph).then(|| {
+            let styled = self.styled_text(paragraph);
+            let text_of = |id: &String| styled.text_of(id).map(str::to_owned);
+            Box::new(StoryShown {
+                texts: keys.texts.iter().map(text_of).collect(),
+                style: styled.style,
+            })
+        })
     }
 
     /// Gives the headers and footers of a reflow's pages the shown styled text `shown`, the

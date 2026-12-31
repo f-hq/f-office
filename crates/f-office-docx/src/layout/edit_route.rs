@@ -15,7 +15,7 @@ use crate::body::Content;
 pub enum ContentKind {
     /// A field: its begin, code, separator or end, or a field result such as a page number.
     Field,
-    /// A form field's check box or drop-down list.
+    /// The entries of a form field's drop-down list.
     FormField,
     /// A bookmark of a document whose fields refer to bookmarks.
     Bookmark,
@@ -39,8 +39,9 @@ pub enum ContentKind {
 
 impl ContentKind {
     /// The kind of `content`, which the fast path does not lay out; `None` for the content that
-    /// it lays out: text, tabs, line and page breaks, note references and the edges of
-    /// hyperlinks, which show nothing and change nothing past their paragraph.
+    /// it lays out: text, tabs, line and page breaks, note references, a form field's check box,
+    /// and the marks of fields, of drop-down lists and of the edges of hyperlinks, which show
+    /// nothing and change nothing past their paragraph.
     pub(crate) const fn of(content: &Content) -> Option<Self> {
         match content {
             Content::Text(_)
@@ -50,6 +51,9 @@ impl ContentKind {
             | Content::FootnoteReference(..)
             | Content::EndnoteReference(..)
             | Content::HyperlinkEdge
+            | Content::FieldMark
+            | Content::CheckBox(_)
+            | Content::DropDownMark(_)
             | Content::ControlEdge
             | Content::Object { .. }
             | Content::Drawing(_)
@@ -67,9 +71,7 @@ impl ContentKind {
             | Content::MathPhantom(_)
             | Content::Scripts(_) => None,
             Content::Bookmark(_) => Some(Self::Bookmark),
-            Content::CheckBox(_) | Content::DropDown(_) | Content::DropDownMark(_) => {
-                Some(Self::FormField)
-            }
+            Content::DropDown(_) => Some(Self::FormField),
             Content::ClearingBreak | Content::ColumnBreak => Some(Self::Break),
             Content::PositionTab { .. } | Content::Advance(_) => Some(Self::PositionTab),
             Content::RemovedEdge
@@ -88,7 +90,6 @@ impl ContentKind {
             | Content::FieldCode(_)
             | Content::FieldSeparate
             | Content::FieldEnd
-            | Content::FieldMark
             | Content::PageNumber
             | Content::PageCount
             | Content::Date(_)
@@ -137,7 +138,7 @@ pub enum FastPathBailout {
     SuppressLineNumbers,
     /// The paragraph belongs to an HTML division (`w:divId`).
     Div,
-    /// The paragraph starts a new page away from a page's top or with space before.
+    /// The paragraph has a page break before it and does not stand at a page's top.
     PageBreakBefore,
     /// The edit changed whether the paragraph starts a new page.
     PageBreakBeforeChanged,
@@ -148,9 +149,9 @@ pub enum FastPathBailout {
     NonFastContent(ContentKind),
     /// The paragraph holds a page break after content of its own.
     PageBreak,
-    /// A header or footer can show the paragraph's text or number: its style, the style of its
-    /// mark or of one of its runs is one that a `STYLEREF` field of a header or footer names,
-    /// or it is the heading of a chapter number.
+    /// The edit changed text that a header or footer can show: text of a style that a `STYLEREF`
+    /// field of a header or footer names, or a paragraph that became or was the heading of a
+    /// chapter number. In a table cell, any edit of a paragraph with such text.
     StoryText,
     /// The paragraph runs over more than one page.
     MultiPage,
