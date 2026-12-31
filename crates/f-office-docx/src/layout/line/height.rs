@@ -2601,10 +2601,17 @@ impl Layout<'_> {
             LineSpacing::Auto(n) if n >= LINE && excess <= Length::ZERO => drop,
             _ => Length::ZERO,
         };
+        // A line of at-least spacing in the steps of a grid ends its text as a single line does.
+        let foot_rule = match rule {
+            LineSpacing::AtLeast(_) if grid_centered && excess <= Length::ZERO => {
+                LineSpacing::Auto(LINE)
+            }
+            _ => rule,
+        };
         let text_bottom = reaching_below(
             text_end(
                 (ascent, descent, self.low_multiple_box(rule, height)),
-                rule,
+                foot_rule,
                 excess,
                 baseline,
                 self.object_alone_no_descent(line, rule),
@@ -2629,8 +2636,8 @@ impl Layout<'_> {
     }
 
     /// Where the text of a line ends below its top, from `text_bottom` without a grid: on a
-    /// document grid, the grid places the baseline of a line of text of automatic spacing below
-    /// the text's ascent, and the text ends its descent below that baseline. When
+    /// document grid, the grid places the baseline of a line of text of automatic or at-least
+    /// spacing below the text's ascent, and the text ends its descent below that baseline. When
     /// [`grid_parts_line`] rounded the drawn `baseline` to whole device dots (`grid_centered`),
     /// the page-foot text bottom uses the unrounded centered bottom inside the grid steps
     /// (`single + (grown - single) / 2`) rather than the dot-rounded drawn baseline plus descent.
@@ -2658,23 +2665,42 @@ impl Layout<'_> {
         if let Some((_, obj_descent)) = self.grid_object_alone_box(line, rule, descent, depth) {
             return baseline + obj_descent + self.foot_border_room(last);
         }
-        if excess <= Length::ZERO
-            && let LineSpacing::Auto(n) = rule
-        {
-            let bottom = if grid_centered {
-                if n == LINE {
-                    let single = text_height + end_drop;
-                    single + (height - single).div_toward_zero(2)
-                } else {
-                    text + (height - text).div_toward_zero(2) + end_drop
-                }
-            } else {
-                baseline + descent
-            };
-            text_bottom.max(bottom + self.foot_border_room(last))
-        } else {
-            text_bottom
+        if excess > Length::ZERO {
+            return text_bottom;
         }
+        let bottom = match rule {
+            _ if !grid_centered => baseline + descent,
+            LineSpacing::Auto(n) if n != LINE => {
+                text + (height - text).div_toward_zero(2) + end_drop
+            }
+            LineSpacing::AtLeast(min) => {
+                self.at_least_grid_bottom(min, (height, text_height + end_drop, text))
+            }
+            _ => {
+                let single = text_height + end_drop;
+                single + (height - single).div_toward_zero(2)
+            }
+        };
+        text_bottom.max(bottom + self.foot_border_room(last))
+    }
+
+    /// Where the text of a line of at-least spacing `min` ends below its top on a document line
+    /// grid, as [`Self::on_grid_at_least`] places it: in the middle of the steps that its single
+    /// line needs, with what the line's `height` has more than them above the steps. The single
+    /// line is `single` high, or its `text` where the minimum sets its height.
+    fn at_least_grid_bottom(
+        &self,
+        min: Length,
+        (height, single, text): (Length, Length, Length),
+    ) -> Length {
+        let single = if min > text && single >= min {
+            text
+        } else {
+            single
+        };
+        let pitch = self.grid_pitch.unwrap_or(Length::ZERO);
+        let steps = pitch * grid_steps(&self.device, pitch, single);
+        height - (steps - single) + (steps - single).div_toward_zero(2)
     }
 
     /// The box of height `height` of a line of automatic spacing below single spacing off a

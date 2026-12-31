@@ -3982,15 +3982,16 @@ fn grid_parts_rounded_foot_fit_uses_unrounded_centered_text_bottom() {
     // rounds to whole device dots, whereas the page-bottom fit check uses the unrounded centered
     // text bottom inside the grid steps: `single + (grown - single) / 2`.
     // Fake font at 300 DPI: 12 pt -> 240 twips single; 11.5 pt -> 230 twips single.
-    let fits = |sz_hp: u32, line_auto: u32, pitch: u32, remaining: u32| -> bool {
+    let fits = |sz_hp: u32, (line, rule): (u32, &str), pitch: u32, remaining: u32| -> bool {
         let page_h = 2880 + 1000 + remaining;
         let body = format!(
             concat!(
                 r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="1000" w:lineRule="exact"/></w:pPr><w:r><w:t>S</w:t></w:r></w:p>"#,
-                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line_auto}" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="{sz_hp}"/></w:rPr><w:t>X</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="{rule}"/></w:pPr><w:r><w:rPr><w:sz w:val="{sz_hp}"/></w:rPr><w:t>X</w:t></w:r></w:p>"#,
                 r#"<w:sectPr><w:pgSz w:w="12240" w:h="{page_h}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:docGrid w:type="lines" w:linePitch="{pitch}"/></w:sectPr>"#,
             ),
-            line_auto = line_auto,
+            line = line,
+            rule = rule,
             sz_hp = sz_hp,
             page_h = page_h,
             pitch = pitch,
@@ -4001,19 +4002,27 @@ fn grid_parts_rounded_foot_fit_uses_unrounded_centered_text_bottom() {
     };
     let cases = [
         // Positive dot-rounding residual: 12 pt on 275 tw -> exact (275+240)/2 = 257.5 tw.
-        (24, 240, 275, 257, 258),
+        (24, (240, "auto"), 275, 257, 258),
         // Negative dot-rounding residual: 11.5 pt on 270 tw -> exact (270+230)/2 = 250.0 tw.
-        (23, 240, 270, 249, 250),
+        (23, (240, "auto"), 270, 249, 250),
         // Multiple spacing Auto(480): 12 pt on 275 tw -> exact (550+240)/2 = 395.0 tw.
-        (24, 480, 275, 394, 395),
+        (24, (480, "auto"), 275, 394, 395),
+        // At least 100 tw, below the text, and 260 tw, between the text and the step: as single.
+        (24, (100, "atLeast"), 275, 257, 258),
+        (24, (260, "atLeast"), 275, 257, 258),
+        // At least 400 tw, taller than the step: 125 tw above the step, then as single.
+        (24, (400, "atLeast"), 275, 382, 383),
     ];
     let got: Vec<_> = cases
         .into_iter()
-        .map(|(sz, auto, pitch, spill, fit)| {
-            (fits(sz, auto, pitch, spill), fits(sz, auto, pitch, fit))
+        .map(|(sz, spacing, pitch, spill, fit)| {
+            (
+                fits(sz, spacing, pitch, spill),
+                fits(sz, spacing, pitch, fit),
+            )
         })
         .collect();
-    assert_eq!(got, vec![(false, true); 3]);
+    assert_eq!(got, vec![(false, true); 6]);
 }
 
 /// Lays out `body` on a 600-DPI dot-aligned East Asian device (`zh-CN`, 12 pt full-em glyphs)
