@@ -183,8 +183,16 @@ fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_
     let cells = |session: &EditorSession| main_xml(session).matches("<w:tc>").count();
     select_part(&mut session, TablePart::Rows);
     run(&mut session, EditorCommand::DeleteForward);
-    assert_eq!((filled(&session), rows(&session)), (6, 3), "the row's cells are empty");
-    assert_eq!(session.selection().cells, Some(TablePart::Rows), "and stay selected");
+    assert_eq!(
+        (filled(&session), rows(&session)),
+        (6, 3),
+        "the row's cells are empty"
+    );
+    assert_eq!(
+        session.selection().cells,
+        Some(TablePart::Rows),
+        "and stay selected"
+    );
     run(&mut session, EditorCommand::DeleteBackward);
     assert_eq!(rows(&session), 2, "Backspace deletes the selected row");
     run(&mut session, EditorCommand::Undo);
@@ -196,7 +204,10 @@ fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_
     run(&mut session, EditorCommand::Undo);
     select_part(&mut session, TablePart::Table);
     run(&mut session, EditorCommand::DeleteBackward);
-    assert!(!main_xml(&session).contains("<w:tbl>"), "and the selected table");
+    assert!(
+        !main_xml(&session).contains("<w:tbl>"),
+        "and the selected table"
+    );
     run(&mut session, EditorCommand::Undo);
     let two = Selection::new(place(&session, 3, 0), place(&session, 4, 0));
     run(&mut session, EditorCommand::SetSelection(two));
@@ -207,5 +218,29 @@ fn delete_clears_selected_cells_and_backspace_deletes_selected_rows_columns_and_
         (filled(&session), cells(&session)),
         (7, 9),
         "Backspace on other cells deletes their text"
+    );
+}
+
+#[test]
+fn selected_cells_count_the_words_of_their_own_cells_only() {
+    let mut session = three_by_three();
+    for index in 0..9 {
+        select(&mut session, index, 0, 0);
+        type_text(&mut session, "ab");
+    }
+    let corners = Selection::new(place(&session, 0, 0), place(&session, 4, 1));
+    run(&mut session, EditorCommand::SetSelection(corners));
+    assert_eq!(
+        session.word_count().words,
+        5,
+        "a range counts each cell between its ends"
+    );
+    let block = session.table_part_selection(TablePart::Cells).unwrap();
+    run(&mut session, EditorCommand::SetSelection(block));
+    let counts = session.word_count();
+    assert_eq!(
+        (counts.words, counts.chars_no_spaces, counts.paragraphs),
+        (4, 8, 4),
+        "the block of two rows and two columns leaves out the third cell of the first row"
     );
 }

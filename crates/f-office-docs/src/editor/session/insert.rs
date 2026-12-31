@@ -346,10 +346,7 @@ impl<H: SourceHost> EditorSession<H> {
 
     /// The block of table cells of the selection: of the part `part` of its table, or else of
     /// the part that a selection of whole cells takes, or else its cells.
-    pub(super) fn selected_block(
-        &self,
-        part: Option<TablePart>,
-    ) -> Result<CellBlock, EditRefusal> {
+    pub(super) fn selected_block(&self, part: Option<TablePart>) -> Result<CellBlock, EditRefusal> {
         let (first, last) = self.selected_cells()?;
         let part = part.or(self.selection().cells).unwrap_or_default();
         Ok(self.source().cell_block(first, last, part)?)

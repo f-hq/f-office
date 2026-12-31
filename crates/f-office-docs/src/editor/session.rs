@@ -441,13 +441,23 @@ impl<H: SourceHost> EditorSession<H> {
         shown
     }
 
-    /// The counts of the selection's words and characters, or of the whole body at a caret,
-    /// which reads the text of every paragraph of the body.
+    /// The counts of the words and characters of the selected ranges, or of the whole body at a
+    /// caret, which reads the text of every paragraph of the body. Selected table cells count
+    /// the text of those cells only, as Word counts them, and not the cells between them in
+    /// reading order that lie outside the selected block.
     #[must_use]
     pub fn word_count(&self) -> WordCount {
+        let source = self.source();
+        let block = (self.document.selection.cells).and_then(|_| self.selected_cell_block());
+        let ranges: Vec<EditRange> = match block {
+            Some(block) => (block.cells.iter())
+                .filter_map(|cell| source.cell_contents(*cell))
+                .collect(),
+            None => self.selection_ranges(),
+        };
         let mut counts = WordCount::default();
-        for range in self.selection_ranges() {
-            let more = self.source().word_count(Some(range));
+        for range in ranges {
+            let more = source.word_count(Some(range));
             counts.pages = more.pages;
             counts.words += more.words;
             counts.chars_no_spaces += more.chars_no_spaces;
