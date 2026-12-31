@@ -603,25 +603,13 @@ impl<'d> Work<'d> {
 
     /// Makes one edit and gives the selection after it: none when it moves no text.
     fn lower(&mut self, edit: &Edit) -> Result<Option<EditRange>, Refusal> {
-        let caret = |at: Result<EditPosition, Refusal>| at.map(|at| Some(EditRange::caret(at)));
         match edit {
-            Edit::ReplaceText { range, text } => {
-                let range = self.positions.map_range(*range);
-                if self.tracks() {
-                    caret(self.replace_tracked(range, text))
-                } else {
-                    caret(self.replace(range, text))
-                }
+            Edit::ReplaceText { .. }
+            | Edit::ReplaceParagraphs { .. }
+            | Edit::SplitParagraph { .. }
+            | Edit::MergeParagraphs { .. } => {
+                (self.edit_text(edit)).map(|at| Some(EditRange::caret(at)))
             }
-            Edit::ReplaceParagraphs { range, paragraphs } => {
-                let range = self.positions.map_range(*range);
-                caret(self.replace_paragraphs(range, paragraphs))
-            }
-            Edit::SplitParagraph { at } => {
-                let at = self.positions.map(*at);
-                caret(self.split(at))
-            }
-            Edit::MergeParagraphs { first, second } => caret(self.merge(*first, *second)),
             Edit::SetRunProperties { .. }
             | Edit::ClearRunProperties { .. }
             | Edit::SetParagraphProperties { .. }
@@ -707,6 +695,30 @@ impl<'d> Work<'d> {
                 self.set_revisions(range, inserted.as_ref(), deleted.as_ref())
                     .map(|()| None)
             }
+        }
+    }
+
+    /// Makes one edit of the text and its paragraphs, and gives the caret after it.
+    fn edit_text(&mut self, edit: &Edit) -> Result<EditPosition, Refusal> {
+        match edit {
+            Edit::ReplaceText { range, text } => {
+                let range = self.positions.map_range(*range);
+                if self.tracks() {
+                    self.replace_tracked(range, text)
+                } else {
+                    self.replace(range, text)
+                }
+            }
+            Edit::ReplaceParagraphs { range, paragraphs } => {
+                let range = self.positions.map_range(*range);
+                self.replace_paragraphs(range, paragraphs)
+            }
+            Edit::SplitParagraph { at } => {
+                let at = self.positions.map(*at);
+                self.split(at)
+            }
+            Edit::MergeParagraphs { first, second } => self.merge(*first, *second),
+            _ => Err(Refusal::NoSuchParagraph),
         }
     }
 

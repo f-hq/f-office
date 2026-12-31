@@ -536,6 +536,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::Redo => self.redo(),
             EditorCommand::SaveNow => self.request_save(),
             EditorCommand::InsertText(text) => self.type_text(&text, typing),
+            cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
             cmd => self.dispatch_kind(cmd),
         }
     }
@@ -543,7 +544,6 @@ impl<H: SourceHost> EditorSession<H> {
     /// Runs `cmd` in the part of the session that has the commands of its kind.
     fn dispatch_kind(&mut self, cmd: EditorCommand) -> Result<CommandOutcome, EditRefusal> {
         match cmd {
-            cmd if clipboard::handles(&cmd) => self.dispatch_clipboard(cmd),
             cmd if objects::handles(&cmd) => self.dispatch_object(cmd),
             cmd if find::handles(&cmd) => self.dispatch_find(cmd),
             cmd if text::handles(&cmd) => self.dispatch_text(cmd),
