@@ -1134,6 +1134,7 @@ impl Layout<'_> {
         let mut story = self.text_box_story(drawing, None, None, false);
         if let Some(fit) = story.numbers.fit_page {
             story.numbers.page = fit.number;
+            story.numbers.page_format = Some(fit.format);
             story.numbers.pages = decisions::fitted_page_count(
                 &self.context.quirks,
                 fit.laid_out,

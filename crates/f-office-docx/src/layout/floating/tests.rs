@@ -3967,6 +3967,49 @@ fn a_section_that_takes_the_footer_from_the_section_before_keeps_its_box_width_u
 }
 
 #[test]
+fn an_inherited_footer_box_formats_its_fit_page_in_the_fit_sections_number_format() {
+    let section = |fmt: Option<&str>, start: u32| {
+        let fmt_attr = fmt.map_or(String::new(), |f| format!(r#" w:fmt="{f}""#));
+        format!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/><w:pgNumType{fmt_attr} w:start="{start}"/></w:sectPr>"#
+        )
+    };
+    let footer = fitted_field_footer("PAGE");
+    let run = |first_fmt, second_fmt, fit| {
+        let body = format!(
+            "{}<w:p><w:pPr>{}</w:pPr></w:p>{}{}",
+            page_lines(1),
+            section(first_fmt, 1),
+            page_lines(1),
+            section(second_fmt, 2)
+        );
+        let quirks = Profile::base().with_variant(fit).quirks();
+        footer_box_wraps(&lay_out_with_section_footers(
+            &body,
+            (Some(15), quirks),
+            &footer,
+            |s| s == 1,
+        ))
+    };
+    // Section 1 fits in decimal ("1", narrow); section 2 inherits the footer in numberInDash
+    // ("- 2 -", wider), so under Keep the box stays narrow and wraps, while Refit widens it.
+    assert_eq!(
+        run(None, Some("numberInDash"), InheritedStoryFit::Keep),
+        [false, true]
+    );
+    assert_eq!(
+        run(None, Some("numberInDash"), InheritedStoryFit::Refit),
+        [false, false]
+    );
+    // Reverse: section 1 fits in numberInDash ("- 1 -", wide); section 2 inherits in decimal
+    // ("2", narrow) and never wraps under Keep.
+    assert_eq!(
+        run(Some("numberInDash"), None, InheritedStoryFit::Keep),
+        [false, false]
+    );
+}
+
+#[test]
 fn header_wraps_clamp_to_page_and_skip_story_text_before_mode_15() {
     use crate::layout::testing::{NORMAL, lay_out_with_header};
     let pt = Length::UNITS_PER_POINT;

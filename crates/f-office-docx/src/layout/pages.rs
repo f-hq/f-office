@@ -1509,10 +1509,15 @@ impl<'a> Layout<'a> {
                 || FitPage {
                     number: self.page_number(index),
                     laid_out: self.laid_out(index),
+                    format: self.section_of(section).page_number_format,
                 },
-                |page| FitPage {
-                    number: self.page_info(page).number,
-                    laid_out: self.laid_out(page),
+                |page| {
+                    let info = self.page_info(page);
+                    FitPage {
+                        number: info.number,
+                        laid_out: self.laid_out(page),
+                        format: self.section_of(info.section).page_number_format,
+                    }
                 },
             )
     }
@@ -1573,6 +1578,7 @@ impl<'a> Layout<'a> {
                 (page_kind == kind).then(|| FitPage {
                     number,
                     laid_out: f_office_units::count_factor(page).saturating_add(1),
+                    format: self.section_of(origin.section).page_number_format,
                 })
             })
     }

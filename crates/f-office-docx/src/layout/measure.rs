@@ -5610,7 +5610,11 @@ impl<'a> Layout<'a> {
             (number, self.context.earlier.page_count.unwrap_or(number))
         });
         if *content == Content::PageNumber {
-            self.chapter_prefix().unwrap_or_default() + &self.section.page_number(number)
+            let formatted = self.story_page_format().map_or_else(
+                || self.section.page_number(number),
+                |format| crate::numbering::format_number(number, format),
+            );
+            self.chapter_prefix().unwrap_or_default() + &formatted
         } else {
             count.to_string()
         }

@@ -1421,6 +1421,10 @@ struct FitPage {
     number: i64,
     /// The number of pages laid out up to and with it, counted from the document's first page.
     laid_out: i64,
+    /// The page-number format (`w:pgNumType w:fmt`) of the fit page's section, so an inherited
+    /// header or footer text box formats `PAGE` as its fit page did even when a later section
+    /// changes `w:pgNumType w:fmt`.
+    format: crate::numbering::Format,
 }
 
 /// The numbers that the fields of a story show.
@@ -1428,6 +1432,9 @@ struct FitPage {
 struct StoryNumbers {
     /// The page number, which `PAGE` shows.
     page: i64,
+    /// Optional page-number format override for `PAGE` when laying out a header or footer text
+    /// box on its fit page from an earlier section; `None` uses `self.section.page_number_format`.
+    page_format: Option<crate::numbering::Format>,
     /// The page count, which `NUMPAGES` shows.
     pages: i64,
     /// For a header or footer story (and any text box or frame laid out inside it), the page on
@@ -1447,6 +1454,7 @@ impl StoryNumbers {
     const fn on_page(page: i64, pages: i64) -> Self {
         Self {
             page,
+            page_format: None,
             pages,
             fit_page: None,
             note: None,
@@ -1644,6 +1652,14 @@ impl Layout<'_> {
         self.story
             .as_ref()
             .map(|story| (story.numbers.page, story.numbers.pages))
+    }
+
+    /// The page-number format override of the story when fitting an inherited header or footer
+    /// text box on its fit page; `None` uses the current section's format.
+    fn story_page_format(&self) -> Option<crate::numbering::Format> {
+        self.story
+            .as_ref()
+            .and_then(|story| story.numbers.page_format)
     }
 
     /// The label of the footnote that this layout fills, if it fills one.
