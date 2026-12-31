@@ -32,7 +32,7 @@ const RGBA_BYTES_PER_PIXEL: u64 = 4;
 pub fn decode(image: &Image) -> Result<RgbaImage, ImageFault> {
     let (bytes, format) = image.load_bytes_with_format().ok_or(ImageFault::Data)?;
     let mut pixels = decode_inks(&bytes, format, MAX_DECODED_BYTES, image.inks)?.into_rgba8();
-    image.color.apply(pixels.as_mut());
+    image.color.apply_for_format(format, pixels.as_mut());
     Ok(pixels)
 }
 

@@ -2,10 +2,25 @@
 
 use std::sync::Arc;
 
-use crate::Rgb;
+use crate::{ImageFormat, Rgb};
 
 /// Whole percentage in DrawingML (`ST_FixedPercentage`): 100,000 = 100%.
 const PERCENT_WHOLE: i32 = 100_000;
+
+/// Per-channel matching tolerance for `ColorEffect::ColorChange` on JPEG images (both DrawingML
+/// `useA="0"`/`"1"` and VML `chromakey`).
+const JPEG_COLOR_CHANGE_TOLERANCE: u8 = 16;
+
+/// Per-channel `abs_diff` matching tolerance for `ColorEffect::ColorChange`:
+/// JPEG uses `16` across both DrawingML and VML; PNG and TIFF use `1` for DrawingML with
+/// `useA="1"` and `0` otherwise; BMP, GIF, and other formats require an exact match.
+const fn color_change_tolerance(format: ImageFormat, is_vml: bool, use_alpha: bool) -> u8 {
+    match format {
+        ImageFormat::Jpeg => JPEG_COLOR_CHANGE_TOLERANCE,
+        ImageFormat::Png | ImageFormat::Tiff if !is_vml && use_alpha => 1,
+        _ => 0,
+    }
+}
 
 /// One per-pixel color effect applied to straight RGBA pixels of a decoded image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,8 +53,7 @@ pub enum ColorEffect {
         light: Rgb,
     },
     /// Replaces pixels matching `from` with `to` (and sets alpha to `to_alpha` when `use_alpha`
-    /// is true; with `use_alpha`, matching allows a channel difference of at most 1, whereas
-    /// without `use_alpha` matching is exact on RGB and keeps source alpha).
+    /// is true; matching tolerance depends on the image format and mode).
     ColorChange {
         /// Source color to match.
         from: Rgb,
@@ -104,15 +118,21 @@ impl ImageColor {
 
     /// Applies this conversion to straight RGBA pixels.
     pub fn apply(&self, rgba: &mut [u8]) {
+        self.apply_for_format(ImageFormat::Png, rgba);
+    }
+
+    /// Applies this conversion to straight RGBA pixels using the `ColorChange` matching
+    /// tolerance of `format`.
+    pub(crate) fn apply_for_format(&self, format: ImageFormat, rgba: &mut [u8]) {
         match self {
             Self::Original => {}
-            Self::Gray709 => apply_effect(ColorEffect::Gray709, rgba),
+            Self::Gray709 => apply_effect(ColorEffect::Gray709, format, rgba),
             Self::Effects(effects) => {
                 for &effect in effects.iter() {
-                    apply_effect(effect, rgba);
+                    apply_effect(effect, format, rgba);
                 }
             }
-            Self::VmlEffects(effects) => apply_vml_effects(effects, rgba),
+            Self::VmlEffects(effects) => apply_vml_effects(effects, format, rgba),
         }
     }
 }
@@ -228,7 +248,7 @@ fn duotone_lut(dark: Rgb, light: Rgb) -> [[u8; 3]; 256] {
     lut
 }
 
-fn apply_vml_effects(effects: &[ColorEffect], rgba: &mut [u8]) {
+fn apply_vml_effects(effects: &[ColorEffect], format: ImageFormat, rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
     if let [
         ColorEffect::Gray709,
@@ -238,16 +258,16 @@ fn apply_vml_effects(effects: &[ColorEffect], rgba: &mut [u8]) {
     {
         apply_vml_gray_luminance(pixels, *bright, *contrast);
         for &effect in rest {
-            apply_vml_effect(effect, pixels);
+            apply_vml_effect(effect, format, pixels);
         }
         return;
     }
     for &effect in effects {
-        apply_vml_effect(effect, pixels);
+        apply_vml_effect(effect, format, pixels);
     }
 }
 
-fn apply_vml_effect(effect: ColorEffect, pixels: &mut [[u8; 4]]) {
+fn apply_vml_effect(effect: ColorEffect, format: ImageFormat, pixels: &mut [[u8; 4]]) {
     match effect {
         ColorEffect::Gray709 => {
             for pixel in pixels {
@@ -267,7 +287,10 @@ fn apply_vml_effect(effect: ColorEffect, pixels: &mut [[u8; 4]]) {
             to,
             to_alpha,
             use_alpha,
-        } => apply_color_change(pixels, from, to, to_alpha, use_alpha),
+        } => {
+            let tol = color_change_tolerance(format, true, use_alpha);
+            apply_color_change(pixels, from, to, to_alpha, use_alpha, tol);
+        }
     }
 }
 
@@ -316,7 +339,7 @@ fn apply_vml_gray_luminance(pixels: &mut [[u8; 4]], bright: i32, contrast: i32) 
 }
 
 /// Applies one [`ColorEffect`] in place to straight RGBA pixels.
-fn apply_effect(effect: ColorEffect, rgba: &mut [u8]) {
+fn apply_effect(effect: ColorEffect, format: ImageFormat, rgba: &mut [u8]) {
     let pixels = rgba.as_chunks_mut::<4>().0;
     match effect {
         ColorEffect::Gray709 => apply_gray(pixels),
@@ -330,7 +353,10 @@ fn apply_effect(effect: ColorEffect, rgba: &mut [u8]) {
             to,
             to_alpha,
             use_alpha,
-        } => apply_color_change(pixels, from, to, to_alpha, use_alpha),
+        } => {
+            let tol = color_change_tolerance(format, false, use_alpha);
+            apply_color_change(pixels, from, to, to_alpha, use_alpha, tol);
+        }
     }
 }
 
@@ -378,8 +404,14 @@ fn apply_duotone(pixels: &mut [[u8; 4]], dark: Rgb, light: Rgb) {
     }
 }
 
-fn apply_color_change(pixels: &mut [[u8; 4]], from: Rgb, to: Rgb, to_alpha: u8, use_alpha: bool) {
-    let tol = u8::from(use_alpha);
+fn apply_color_change(
+    pixels: &mut [[u8; 4]],
+    from: Rgb,
+    to: Rgb,
+    to_alpha: u8,
+    use_alpha: bool,
+    tol: u8,
+) {
     for pixel in pixels {
         if pixel[0].abs_diff(from.r) <= tol
             && pixel[1].abs_diff(from.g) <= tol
@@ -494,5 +526,57 @@ mod tests {
         let mut fused_px = [0, 0, 10, 255, 168, 148, 178, 180];
         vml_fused.apply(&mut fused_px);
         assert_eq!(fused_px, [205, 205, 205, 255, 252, 252, 252, 180]);
+    }
+
+    #[test]
+    fn color_change_tolerance_matches_format_and_mode() {
+        use crate::ImageFormat;
+
+        let make = |use_alpha| ColorEffect::ColorChange {
+            from: Rgb {
+                r: 128,
+                g: 128,
+                b: 128,
+            },
+            to: Rgb {
+                r: 0,
+                g: 200,
+                b: 50,
+            },
+            to_alpha: 0,
+            use_alpha,
+        };
+        let dml_a1 = ImageColor::from_effects(vec![make(true)]);
+        let dml_a0 = ImageColor::from_effects(vec![make(false)]);
+        let vml_ck = ImageColor::from_vml_effects(vec![make(true)]);
+
+        let check = |color: &ImageColor, format, use_alpha, expected_tol: u8| {
+            let mut inside = [128 - expected_tol, 128 + expected_tol, 128, 255];
+            color.apply_for_format(format, &mut inside);
+            assert_eq!(
+                inside,
+                [0, 200, 50, if use_alpha { 0 } else { 255 }],
+                "{format:?} tol={expected_tol} use_alpha={use_alpha} inside"
+            );
+            let mut outside = [127 - expected_tol, 128, 128, 255];
+            let orig = outside;
+            color.apply_for_format(format, &mut outside);
+            assert_eq!(
+                outside, orig,
+                "{format:?} tol={expected_tol} use_alpha={use_alpha} outside"
+            );
+        };
+
+        for (format, tol_a1, tol_a0, tol_vml) in [
+            (ImageFormat::Jpeg, 16, 16, 16),
+            (ImageFormat::Png, 1, 0, 0),
+            (ImageFormat::Tiff, 1, 0, 0),
+            (ImageFormat::Bmp, 0, 0, 0),
+            (ImageFormat::Gif, 0, 0, 0),
+        ] {
+            check(&dml_a1, format, true, tol_a1);
+            check(&dml_a0, format, false, tol_a0);
+            check(&vml_ck, format, true, tol_vml);
+        }
     }
 }
