@@ -346,8 +346,8 @@ impl Bridge {
     }
 
     /// Makes the engine's document hold what else follows from what this copy wrote: the twins of
-    /// the stories that it wrote, and the comments of the cells that it brought back. Gives the
-    /// commits.
+    /// the stories and of the tables that it wrote, and the comments of the cells that it brought
+    /// back. Gives the commits.
     pub(crate) fn sync_written(
         &mut self,
         doc: &LoroDoc,
@@ -357,6 +357,7 @@ impl Bridge {
         for id in std::mem::take(&mut self.stale) {
             self.sync_named(doc, host, &id, (&mut commits, &mut synced))?;
         }
+        self.sync_stale_tables(doc, host, (&mut commits, &mut synced))?;
         let commented = !doc.get_map(COMMENTS).is_empty();
         if std::mem::take(&mut self.revived) && commented && !self.plain {
             self.sync_comments(doc, host, &mut commits)?;

@@ -234,7 +234,8 @@ fn keeps_blocks(edit: &Edit) -> bool {
 #[derive(Default)]
 struct Dirty {
     body: HashSet<NodeKey>,
-    tables: BTreeSet<String>,
+    /// The tables whose own elements changed, each by the engine's table that holds them.
+    tables: BTreeMap<String, NodeKey>,
     cells: BTreeMap<(String, CellKey), NodeKey>,
     stories: BTreeSet<(String, StoryKey)>,
 }
@@ -354,8 +355,14 @@ struct Pass<'w> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Bridge {
     body: Vec<Entry>,
-    tables: HashMap<String, Known>,
+    /// The engine's tables by the IDs of the shared tables that they hold: one for an ID, or
+    /// several (**twins**) after several copies brought the character of one table back, which
+    /// then stands in the text more than once.
+    tables: HashMap<String, Vec<Known>>,
     table_of: HashMap<NodeKey, String>,
+    /// The IDs of the tables with twins that this copy wrote, whose twins the engine does not
+    /// hold so yet.
+    pub(crate) stale_tables: BTreeSet<String>,
     cells: HashMap<NodeKey, (String, CellKey)>,
     /// The engine's stories besides the body by their keys in the shared document: one for a
     /// key, or several (**twins**) after several copies brought the character of one note back,
@@ -610,11 +617,8 @@ impl Bridge {
             self.classify(source, *node, &body_nodes, &mut dirty);
         }
         self.write_body(doc, source, &nodes, &dirty.body, pen)?;
-        for id in &dirty.tables {
-            let Some(known) = self.tables.get(id).cloned() else {
-                continue;
-            };
-            if !attached(source, known.node) {
+        for (id, node) in &dirty.tables {
+            if !attached(source, *node) {
                 continue;
             }
             let cells: BTreeSet<CellKey> = dirty
@@ -623,10 +627,10 @@ impl Bridge {
                 .filter(|(table, _)| table == id)
                 .map(|(_, key)| key.clone())
                 .collect();
-            self.write_table_of((doc, source), known.node, id, Some(&cells), pen)?;
+            self.write_table_of((doc, source), *node, id, Some(&cells), pen)?;
         }
         for ((id, key), cell) in &dirty.cells {
-            if !dirty.tables.contains(id) && attached(source, *cell) {
+            if !dirty.tables.contains_key(id) && attached(source, *cell) {
                 self.write_cell((doc, source), id, key, *cell, pen)?;
             }
         }
@@ -672,7 +676,7 @@ impl Bridge {
                 return;
             }
             if let Some(id) = self.table_of.get(&current) {
-                dirty.tables.insert(id.clone());
+                dirty.tables.insert(id.clone(), current);
                 return;
             }
             if let Some((id, key)) = self.cells.get(&current) {
@@ -830,14 +834,13 @@ impl Bridge {
         let tables = doc.get_map(TABLES);
         let engine = engine_table(source, node, self.plain)?;
         let known = self
-            .tables
-            .get(id)
-            .filter(|known| known.node == node)
+            .known(id, node)
             .map_or_default(|known| known.ids.clone());
         let shared = shared_table(&tables, id);
         let table = table_ids(&engine, &known, shared.as_ref(), &mut || pen.id());
         let returned = write_table(&tables, id, &engine, &table, pen)?;
         self.remember(node, id, &known, &table);
+        self.written(id);
         for cell in engine.rows.iter().flat_map(|row| &row.cells) {
             let Some(key) = table.cells.get(&cell.node) else {
                 continue;
@@ -861,8 +864,15 @@ impl Bridge {
         pen: &mut Pen<'_>,
     ) -> Result<(), CollabError> {
         let tables = doc.get_map(TABLES);
-        if let Some(known) = self.tables.get(id) {
-            let engine = engine_table(source, known.node, self.plain)?;
+        self.written(id);
+        // The twin that holds the cell, which a cell that the bridge does not know yet takes
+        // from the table's first engine table.
+        let holder = self.tables.get(id).and_then(|all| {
+            let holds = all.iter().find(|known| known.ids.cells.contains_key(&cell));
+            holds.or_else(|| all.first()).map(|known| known.node)
+        });
+        if let Some(node) = holder {
+            let engine = engine_table(source, node, self.plain)?;
             if let Some(found) = engine
                 .rows
                 .iter()
@@ -887,14 +897,29 @@ impl Bridge {
         Ok(())
     }
 
-    /// Knows the engine's table `node` as the shared table `id` with the IDs `table`, and
-    /// forgets the cells of the IDs `before` that it no longer holds.
+    /// What the bridge knows of the engine's table `node` as the shared table `id`.
+    fn known(&self, id: &str, node: NodeKey) -> Option<&Known> {
+        self.tables.get(id)?.iter().find(|known| known.node == node)
+    }
+
+    /// Notes that this copy wrote the shared table `id`, whose twins then follow what it wrote.
+    fn written(&mut self, id: &str) {
+        if self.tables.get(id).is_some_and(|all| all.len() > 1) {
+            self.stale_tables.insert(id.to_owned());
+        }
+    }
+
+    /// Knows the engine's table `node` as the shared table `id` with the IDs `table`, beside the
+    /// twins that it may have, and forgets the cells of the IDs `before` that it no longer holds.
     fn remember(&mut self, node: NodeKey, id: &str, before: &TableIds, table: &TableIds) {
         // The table was known by another ID: that ID and its cells no longer name it.
-        if let Some(other) = self.table_of.get(&node).filter(|other| *other != id).cloned()
-            && self.tables.get(&other).is_some_and(|known| known.node == node)
+        if let Some(other) = self
+            .table_of
+            .get(&node)
+            .filter(|other| *other != id)
+            .cloned()
         {
-            self.forget_table(&other);
+            self.forget_node(&other, node);
         }
         for cell in before.cells.keys() {
             if !table.cells.contains_key(cell) {
@@ -904,43 +929,56 @@ impl Bridge {
         for (cell, key) in &table.cells {
             self.cells.insert(*cell, (id.to_owned(), key.clone()));
         }
-        if let Some(old) = self.tables.get(id).map(|known| known.node)
-            && old != node
-        {
-            self.table_of.remove(&old);
-        }
         self.table_of.insert(node, id.to_owned());
-        self.tables.insert(
-            id.to_owned(),
-            Known {
-                node,
-                ids: table.clone(),
-            },
-        );
+        let known = Known {
+            node,
+            ids: table.clone(),
+        };
+        let all = self.tables.entry(id.to_owned()).or_default();
+        match all.iter_mut().find(|other| other.node == node) {
+            Some(other) => *other = known,
+            None => all.push(known),
+        }
     }
 
     /// Forgets the tables, the cells and the stories that are no longer in the document.
     fn prune(&mut self, source: &SourceDocument) {
         self.prune_stories(source);
         self.floating.retain(|node, _| attached(source, *node));
-        let gone: Vec<String> = self
+        let gone: Vec<(String, NodeKey)> = self
             .tables
             .iter()
-            .filter(|(_, known)| !attached(source, known.node))
-            .map(|(id, _)| id.clone())
+            .flat_map(|(id, all)| all.iter().map(move |known| (id, known.node)))
+            .filter(|(_, node)| !attached(source, *node))
+            .map(|(id, node)| (id.clone(), node))
             .collect();
-        for id in gone {
-            self.forget_table(&id);
+        for (id, node) in gone {
+            self.forget_node(&id, node);
         }
     }
 
-    /// Forgets the table `id` and its cells.
-    fn forget_table(&mut self, id: &str) {
-        if let Some(known) = self.tables.remove(id) {
-            self.table_of.remove(&known.node);
-            for cell in known.ids.cells.keys() {
-                self.cells.remove(cell);
-            }
+    /// Forgets the engine's table `node` as one that holds the shared table `id`, and its cells.
+    fn forget_node(&mut self, id: &str, node: NodeKey) {
+        let Some(all) = self.tables.get_mut(id) else {
+            return;
+        };
+        let (gone, kept): (Vec<Known>, Vec<Known>) =
+            all.drain(..).partition(|known| known.node == node);
+        if kept.is_empty() {
+            self.tables.remove(id);
+        } else {
+            *all = kept;
+        }
+        for known in &gone {
+            self.forget_known(known);
+        }
+    }
+
+    /// Forgets the engine's table of `known` and its cells.
+    fn forget_known(&mut self, known: &Known) {
+        self.table_of.remove(&known.node);
+        for cell in known.ids.cells.keys() {
+            self.cells.remove(cell);
         }
     }
 
@@ -957,7 +995,7 @@ impl Bridge {
     ) -> Result<(), CollabError> {
         done.1.insert(id.to_owned());
         let holder = self.holding(host.source(), node);
-        self.forget_table(id);
+        self.forget_node(id, node);
         match holder {
             Some(Holding::Cell(table, key, cell)) => {
                 return self.sync_cell(doc, host, (&table, &key, cell), done);
@@ -1038,16 +1076,7 @@ impl Bridge {
         (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
     ) -> Result<(), CollabError> {
         for id in &work.tables {
-            let Some(known) = self.tables.get(id).cloned() else {
-                continue;
-            };
-            if synced.contains(id) || !attached(host.source(), known.node) {
-                continue;
-            }
-            // The table's shared entry went while this copy held its content: the table takes
-            // the one cell that a new read of the shared document gives it.
-            if live_table(doc, id).is_none() && !known.ids.cells.is_empty() {
-                self.replace_gone_table(doc, host, (id, known.node), (commits, synced))?;
+            if synced.contains(id) {
                 continue;
             }
             let cells: BTreeSet<CellKey> = work
@@ -1057,17 +1086,64 @@ impl Bridge {
                 .map(|(_, key)| key.clone())
                 .collect();
             let cells = (!work.all).then_some(&cells);
-            self.sync_table(doc, host, (id, known.node, cells), (commits, synced))?;
+            self.sync_known_table(doc, host, (id, cells), (commits, synced))?;
         }
         for (id, key) in &work.cells {
             if work.tables.contains(id) || synced.contains(id) {
                 continue;
             }
-            let Some(cell) = self.cell_node(id, key) else {
-                continue;
-            };
-            if attached(host.source(), cell) {
-                self.sync_cell(doc, host, (id, key, cell), (commits, synced))?;
+            for cell in self.cell_nodes(id, key) {
+                if attached(host.source(), cell) {
+                    self.sync_cell(doc, host, (id, key, cell), (commits, synced))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the engine's tables of the shared table `id`, which the bridge knows, hold it, with
+    /// the stories of the cells `cells`, or of every cell without `cells`.
+    fn sync_known_table(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        (id, cells): (&str, Option<&BTreeSet<CellKey>>),
+        (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        let Some(twins) = self.tables.get(id).cloned() else {
+            return Ok(());
+        };
+        if live_table(doc, id).is_some() {
+            let first = twins
+                .iter()
+                .find(|known| attached(host.source(), known.node));
+            if let Some(known) = first {
+                self.sync_table(doc, host, (id, known.node, cells), (commits, synced))?;
+            }
+            return Ok(());
+        }
+        // The table's shared entry went while this copy held its content: each of its engine's
+        // tables takes the one cell that a new read of the shared document gives it.
+        for known in twins {
+            if attached(host.source(), known.node) && !known.ids.cells.is_empty() {
+                self.replace_gone_table(doc, host, (id, known.node), (commits, synced))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the twins of the tables that this copy wrote hold what it wrote.
+    pub(crate) fn sync_stale_tables(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        for id in std::mem::take(&mut self.stale_tables) {
+            let mut twins = self.tables.get(&id).into_iter().flatten();
+            let first = twins.find(|known| attached(host.source(), known.node));
+            if let Some(node) = first.map(|known| known.node) {
+                self.sync_table(doc, host, (&id, node, None), (commits, synced))?;
             }
         }
         Ok(())
@@ -1102,15 +1178,17 @@ impl Bridge {
         Ok(())
     }
 
-    /// The engine's cell of the key `key` of the table `id`.
-    fn cell_node(&self, id: &str, key: &CellKey) -> Option<NodeKey> {
-        self.tables
-            .get(id)?
-            .ids
-            .cells
-            .iter()
-            .find(|(_, other)| *other == key)
-            .map(|(node, _)| *node)
+    /// The engine's cells of the key `key` of the table `id`, one in each of its twins.
+    fn cell_nodes(&self, id: &str, key: &CellKey) -> Vec<NodeKey> {
+        let twins = self.tables.get(id).into_iter().flatten();
+        twins
+            .filter_map(|known| {
+                let mut cells = known.ids.cells.iter();
+                cells
+                    .find(|(_, other)| *other == key)
+                    .map(|(node, _)| *node)
+            })
+            .collect()
     }
 
     /// Makes the blocks of the engine's body around the characters that `work` names hold the
@@ -1360,10 +1438,36 @@ impl Bridge {
         Ok(pass)
     }
 
+    /// Makes the engine's table `node` and each of its twins hold the shared table `id`, as
+    /// [`Bridge::sync_twin`] says.
+    fn sync_table(
+        &mut self,
+        doc: &LoroDoc,
+        host: &mut dyn EngineHost,
+        (id, node, cells): (&str, NodeKey, Option<&BTreeSet<CellKey>>),
+        (commits, synced): (&mut Vec<Commit>, &mut HashSet<String>),
+    ) -> Result<(), CollabError> {
+        self.sync_twin(doc, host, (id, node, cells), (commits, synced))?;
+        let twins: Vec<NodeKey> = self
+            .tables
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|known| known.node)
+            .filter(|twin| *twin != node)
+            .collect();
+        for twin in twins {
+            if attached(host.source(), twin) {
+                self.sync_twin(doc, host, (id, twin, cells), (commits, synced))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Makes the engine's table `node` hold the shared table `id`: its rows, its grid, its
     /// properties, then the story of each cell that is new or among `cells`, or of every cell
     /// without `cells`.
-    fn sync_table(
+    fn sync_twin(
         &mut self,
         doc: &LoroDoc,
         host: &mut dyn EngineHost,
@@ -1372,9 +1476,7 @@ impl Bridge {
     ) -> Result<(), CollabError> {
         synced.insert(id.to_owned());
         let known = self
-            .tables
-            .get(id)
-            .filter(|known| known.node == node)
+            .known(id, node)
             .map_or_default(|known| known.ids.clone());
         let Some(shared) = live_table(doc, id) else {
             self.remember(node, id, &known, &known);
@@ -1583,7 +1685,8 @@ impl Bridge {
             return None;
         }
         let key = CellKey::parse(key)?;
-        let cell = self.cell_node(id, &key)?;
+        let mut cells = self.cell_nodes(id, &key).into_iter();
+        let cell = cells.find(|cell| attached(source, *cell))?;
         let story = cell_story(&doc.get_map(TABLES), id, &key)?;
         let blocks = source.cell_blocks(cell).ok()?;
         entries_of(&story, &blocks).ok().map(Cow::Owned)

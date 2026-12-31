@@ -2,9 +2,13 @@
 //! types in; the edits of Word's table controls of one copy (merged cells, distributed and
 //! fitted columns, a resized and a moved table) while another types in a cell; and a table and
 //! rows that a person suggests, which every copy shows marked and which an acceptance keeps and
-//! a rejection takes away.
+//! a rejection takes away; and a table that stands twice, whose twins every copy keeps equal.
 
 use f_office::transaction::TableFit;
+use loro::{LoroText, LoroValue, TextDelta};
+
+use crate::content::{TABLE_ID, TABLE_MARK};
+use crate::store::BODY;
 
 use super::review::{room as review_room, suggest};
 use super::*;
@@ -192,4 +196,55 @@ fn suggested_rows_reach_every_copy_and_an_acceptance_keeps_them() {
         3
     );
     assert_eq!(source.tracked_changes(), []);
+}
+
+/// The ID that the first table's character of the text `text` holds.
+fn first_table_id(text: &LoroText) -> LoroValue {
+    let found = text.to_delta().into_iter().find_map(|item| match item {
+        TextDelta::Insert { insert, attributes } if insert.contains(TABLE_MARK) => {
+            attributes.and_then(|marks| marks.get(TABLE_ID).cloned())
+        }
+        _ => None,
+    });
+    found.unwrap()
+}
+
+#[test]
+fn an_edit_of_a_table_that_stands_twice_reaches_both_twins() {
+    let mut room = Room::new(&document(&["one"], Some((1, 2))), &[1, 2]);
+    // The character of the table stands once more at the start of the body, as after several
+    // copies brought it back.
+    let other = room.clients[0].doc().loro().fork();
+    let known = other.oplog_vv();
+    let body = other.get_text(BODY);
+    let id = first_table_id(&body);
+    body.insert(0, &TABLE_MARK.to_string()).unwrap();
+    body.mark(0..1, TABLE_ID, id).unwrap();
+    other.commit();
+    let update = other.export(loro::ExportMode::updates(&known)).unwrap();
+    for copy in 0..2 {
+        room.deliver(copy, std::slice::from_ref(&update));
+    }
+    room.check();
+    assert_eq!(tables(room.clients[1].source()).len(), 2, "both twins show");
+    // Each copy types in another twin; every twin of every copy takes both texts.
+    for (copy, twin, text) in [(0, 0, "first "), (1, 1, "second ")] {
+        let source = room.clients[copy].source();
+        let paragraph = cell_paragraph(source, tables(source)[twin], (0, 1));
+        let change = typed(&room.clients[copy], paragraph, text);
+        edit(room.client(copy), change);
+        room.sync();
+        room.check();
+        for (index, client) in room.clients.iter().enumerate() {
+            let source = client.source();
+            for table in tables(source) {
+                let paragraph = cell_paragraph(source, table, (0, 1));
+                let held = source.text(paragraph).unwrap().text().to_owned();
+                assert!(
+                    held.starts_with(text),
+                    "copy {index} after {text:?}: {held:?}"
+                );
+            }
+        }
+    }
 }

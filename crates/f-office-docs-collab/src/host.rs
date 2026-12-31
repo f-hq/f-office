@@ -577,7 +577,10 @@ impl<H: SourceHost> CollabHost<H> {
     /// The commit `commit` of an edit of the person, with the changes of the source that follow
     /// from what it wrote into the shared document ([`Bridge::sync_written`]).
     fn with_following(&mut self, commit: Commit) -> Result<Commit, CollabError> {
-        if self.bridge.stale.is_empty() && !self.bridge.revived {
+        if self.bridge.stale.is_empty()
+            && self.bridge.stale_tables.is_empty()
+            && !self.bridge.revived
+        {
             return Ok(commit);
         }
         let selection = commit.selection;
