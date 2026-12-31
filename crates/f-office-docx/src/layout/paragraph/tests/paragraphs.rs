@@ -7383,12 +7383,15 @@ fn wrap_anchor_with(x_pt: i64, width_pt: i64, height_pt: i64, wrap: &str) -> Str
     )
 }
 
-fn inline_rect_run(width_pt: i64, height_pt: i64) -> String {
+fn inline_rect_emu(cx: i64, cy: i64) -> String {
     use crate::ns::{A, WP, WPS};
-    let (cx, cy) = (width_pt * 12_700, height_pt * 12_700);
     format!(
         r#"<w:r><w:drawing><wp:inline xmlns:wp="{WP}"><wp:extent cx="{cx}" cy="{cy}"/><a:graphic xmlns:a="{A}"><a:graphicData><wps:wsp xmlns:wps="{WPS}"><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="cccccc"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
     )
+}
+
+fn inline_rect_run(width_pt: i64, height_pt: i64) -> String {
+    inline_rect_emu(width_pt * 12_700, height_pt * 12_700)
 }
 
 fn wide_word_beside_wrap(
@@ -8872,4 +8875,48 @@ fn pre_mode15_inline_shape_dropped_before_handles_breaks_and_continuations() {
         shape_top_y(&list, 1, f_office_paint::Rgb::from_hex("0000C0").unwrap())
     };
     assert_eq!(measure_hr(400), measure_hr(0));
+}
+
+#[test]
+fn tall_object_alone_uses_held_dots_baseline() {
+    use f_office_paint::Item;
+    let obj_baseline = |top_tw: i64, cy_emu: i64, line_twips: i64, after: i64, extra: &str| {
+        let obj = inline_rect_emu(72 * 12_700, cy_emu).replace(
+            "<w:r>",
+            r#"<w:r><w:rPr><w:sz w:val="24"/><w:u w:val="single"/></w:rPr>"#,
+        );
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after}" w:line="{line_twips}" w:lineRule="auto"/><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr>{obj}{extra}</w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="{top_tw}" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>"#
+        );
+        let target = crate::layout::testing::target_at(600, |p| {
+            p.with_variant(crate::quirks::UnderlinedObjectRoom::FontDescent)
+                .with_variant(crate::quirks::TopHalves::FixedPoint)
+                .with_variant(crate::quirks::MultipleBaseline::DescentAboveExtraOneDot)
+        });
+        let pass = testing::pass_with(&body, ("", Some(15)), None, Numbering::default(), target);
+        pass.list.pages()[0]
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Rect(rect) if rect.height < Length::from_points(5).unwrap() => {
+                    Some(rect.y.units())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let txt = r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>X</w:t></w:r>"#;
+    let alone_259 = obj_baseline(614, 560_070, 259, 160, "");
+    let alone_240_spaced = obj_baseline(614, 560_070, 240, 160, "");
+    let with_text_259 = obj_baseline(614, 560_070, 259, 160, txt);
+    let alone_480_1134 = obj_baseline(1134, 2_592_070, 480, 200, "");
+    let one_dot = Length::UNITS_PER_INCH / 600;
+    // 256 (top_dot(614)) + 368 (44.10 pt = 367.5 dots) + 10 (12 pt underline offset) = 634 dots
+    // (snap(255.833 + 367.5) + 10 would be 633).
+    assert_eq!(alone_259, 634 * one_dot);
+    assert_eq!(alone_259, alone_240_spaced);
+    assert_eq!(alone_259, with_text_259);
+    // 472 (top_dot(1134) under FixedPoint) + 1701 (204.10 pt) + 10 (underline offset) = 2183 dots
+    // (WholeDots::Held with descent_part would add +1 dot to 2184).
+    assert_eq!(alone_480_1134, 2183 * one_dot);
 }

@@ -2982,10 +2982,12 @@ impl Layout<'_> {
     /// automatic spacing whose height an inline object taller than its text sets (`excess`),
     /// which the rules of a single line's box do not place ([`Self::tall_object_box`]): a line
     /// that the paragraph's space after follows (`spaced`), or of automatic spacing above single
-    /// spacing, on a line that holds text, without a line grid or an object of a lowered run
-    /// (`depth`), outside SmartArt: from the line's exact `baseline` below its top, the object's
-    /// height, as the target's `TallObjectAscent` says ([`decisions::tall_object_ascent`]).
-    /// `None` for another line.
+    /// spacing, whether beside text or standing alone, without a line grid or an object of a
+    /// lowered run (`depth`), outside SmartArt: from the line's exact `baseline` below its top,
+    /// the object's height, as the target's `TallObjectAscent` says
+    /// ([`decisions::tall_object_ascent`]). A tall inline object standing alone has no text
+    /// descent below it, so it uses [`WholeDots::Offset`] (the ascent part only, without the
+    /// descent-part adjustment). `None` for another line.
     fn tall_object_dots(
         &self,
         line: &Line,
@@ -2993,13 +2995,16 @@ impl Layout<'_> {
         (excess, spaced, depth): (Length, bool, Length),
         baseline: Length,
     ) -> Option<WholeDots> {
-        decisions::tall_object_ascent(&self.device, baseline, || {
+        let dots = decisions::tall_object_ascent(&self.device, baseline, || {
             matches!(rule, LineSpacing::Auto(n) if n > LINE || (n == LINE && spaced))
                 && excess > Length::ZERO
                 && depth <= Length::ZERO
                 && self.grid_pitch.is_none()
                 && !self.smartart_text()
-                && Self::keeps_text_below_object(line)
+        })?;
+        Some(match (Self::keeps_text_below_object(line), dots) {
+            (false, WholeDots::Held(ascent)) => WholeDots::Offset(ascent),
+            (_, dots) => dots,
         })
     }
 
