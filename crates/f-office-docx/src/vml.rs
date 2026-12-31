@@ -29,7 +29,7 @@ use crate::floating::{
 use crate::ns::{self, O, R, V, W, W10};
 use crate::on_off::vml_true_false;
 use crate::params::{
-    HORIZONTAL_RULE_WHOLE_SHARE, VML_ARC_SIZE, VML_ROOM_PIXELS_PER_INCH,
+    HORIZONTAL_RULE_WHOLE_SHARE, VML_ARC_SIZE, VML_GROUP_COORDINATES, VML_ROOM_PIXELS_PER_INCH,
     VML_ROUND_RECT_TYPE_ADJUST, VML_SHADOW_COLOR, VML_SHADOW_OFFSET, VML_STROKE_WEIGHT,
     VML_TEXT_BOX_INSETS, VML_TEXT_PATH_ALPHA_STEPS, VML_WRAP_DISTANCE,
 };
@@ -659,11 +659,38 @@ fn path_attribute<'d>(doc: &'d Document, nodes: [NodeId; 2], name: &str) -> Opti
     })
 }
 
-/// Two whole numbers split by `,`, such as `coordsize` or `limo`, or `None`.
-fn pair(text: &str) -> Option<(i64, i64)> {
-    match shape_type::numbers(text)?.as_slice() {
-        [Some(across), Some(down)] => Some((*across, *down)),
-        _ => None,
+/// Two whole numbers split by `,` or whitespace (such as `coordorigin`, `coordsize`, or `limo`),
+/// substituting `defaults` for any omitted axis (for example `",237"`, `"-381"`, `"200,"`, `""`,
+/// or `"200 300"`), or `None` when a present token does not parse or more than two values appear.
+fn pair_or(text: &str, defaults: (i64, i64)) -> Option<(i64, i64)> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(defaults);
+    }
+    if let Some((left, right)) = trimmed.split_once(',') {
+        if right.contains(',') {
+            return None;
+        }
+        let across = parse_optional_int(left, defaults.0)?;
+        let down = parse_optional_int(right, defaults.1)?;
+        return Some((across, down));
+    }
+    let mut parts = trimmed.split_ascii_whitespace();
+    let across = parts.next()?.parse().ok()?;
+    let down = match parts.next() {
+        Some(second) => second.parse().ok()?,
+        None => defaults.1,
+    };
+    parts.next().is_none().then_some((across, down))
+}
+
+/// Parses an optional whole-number coordinate slot, substituting `default` when blank.
+fn parse_optional_int(text: &str, default: i64) -> Option<i64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        Some(default)
+    } else {
+        trimmed.parse().ok()
     }
 }
 
@@ -702,13 +729,17 @@ fn equations(doc: &Document, nodes: [NodeId; 2]) -> Vec<&str> {
         })
 }
 
-/// The coordinate space `(width, height)` of a VML shape (`coordsize`), defaulting an omitted
-/// attribute or a zero axis to [`COORDINATES`] (`21600`), matching Word for Windows.
+/// The coordinate space `(width, height)` of a VML shape (`coordsize`): an omitted attribute
+/// defaults to [`COORDINATES`] (`21600`), an omitted axis inside a present attribute (such as `""`,
+/// `",10800"`, or `"10800"`) defaults to [`VML_GROUP_COORDINATES`] (`1000`), and an explicit `0`
+/// axis falls back to [`COORDINATES`] (`21600`), matching Word for Windows.
 fn shape_coord_size(doc: &Document, nodes: [NodeId; 2]) -> Option<(i64, i64)> {
     let (cw, ch) = nodes
         .into_iter()
         .find_map(|node| doc.attribute(node, None, "coordsize"))
-        .map_or(Some((COORDINATES, COORDINATES)), pair)?;
+        .map_or(Some((COORDINATES, COORDINATES)), |text| {
+            pair_or(text, (VML_GROUP_COORDINATES, VML_GROUP_COORDINATES))
+        })?;
     Some((
         if cw == 0 { COORDINATES } else { cw },
         if ch == 0 { COORDINATES } else { ch },
@@ -727,7 +758,7 @@ fn evaluate_text_rect(doc: &Document, shape: NodeId, kind: NodeId, rect: &str) -
     let edges = shape_type::text_rect(preset, rect, &values, &adjust, size)?;
     let limo = match path_attribute(doc, [shape, kind], "limo") {
         None => None,
-        Some(text) => Some(pair(text)?),
+        Some(text) => Some(pair_or(text, (0, 0))?),
     };
     Some(TextRect { edges, size, limo })
 }
@@ -2021,11 +2052,11 @@ fn custom_path_geometry(
     let origin = nodes
         .into_iter()
         .find_map(|node| doc.attribute(node, None, "coordorigin"))
-        .map_or(Some((0, 0)), pair)?;
+        .map_or(Some((0, 0)), |text| pair_or(text, (0, 0)))?;
     let (cw, ch) = shape_coord_size(doc, nodes)?;
     let (values, adjust) = evaluate_shape_formulas(doc, shape, kind, (cw, ch))?;
     let parsed = vml_path::parse_with(text, origin, &values, &adjust)?;
-    let limo = path_attribute(doc, nodes, "limo").and_then(pair);
+    let limo = path_attribute(doc, nodes, "limo").and_then(|text| pair_or(text, (0, 0)));
     let stretch = LimoStretch::new((cw, ch), limo, box_size);
     let paths = parsed
         .into_iter()

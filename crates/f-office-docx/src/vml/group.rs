@@ -16,7 +16,7 @@ use f_office_xml::{Document, NodeId};
 use super::{
     DOWN, FLIP, SHAPES, UNREAD, across, apply_floating_rotation, apply_frame_fill_rotation,
     attach_frame_fill, curve_geometry, drawn, floating_rotation, image_data, look,
-    look_with_geometry, pair, picture, polyline_geometry, position, rotation_of, size, text_box,
+    look_with_geometry, pair_or, picture, polyline_geometry, position, rotation_of, size, text_box,
     wrap, wrap_distances,
 };
 use crate::body::{Content, InlineDrawing};
@@ -416,12 +416,13 @@ fn checked_length(units: i64) -> Option<Length> {
 
 fn group_origin(doc: &Document, group: NodeId) -> Option<(i64, i64)> {
     doc.attribute(group, None, "coordorigin")
-        .map_or(Some((0, 0)), pair)
+        .map_or(Some((0, 0)), |text| pair_or(text, (0, 0)))
 }
 
 fn group_size(doc: &Document, group: NodeId) -> Option<(i64, i64)> {
+    let default = (VML_GROUP_COORDINATES, VML_GROUP_COORDINATES);
     doc.attribute(group, None, "coordsize")
-        .map_or(Some((VML_GROUP_COORDINATES, VML_GROUP_COORDINATES)), pair)
+        .map_or(Some(default), |text| pair_or(text, default))
 }
 
 /// Parses a child CSS coordinate (`left`, `top`, `width`, `height`) or `v:line` endpoint inside a

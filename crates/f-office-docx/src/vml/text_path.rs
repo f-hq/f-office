@@ -9,7 +9,7 @@ use f_office_vml::shape_type;
 use f_office_xml::{Document, NodeId};
 
 use super::{
-    adjust_values, equations, fill_is_on, fill_opacity, on_unless_off, outlined, pair,
+    adjust_values, equations, fill_is_on, fill_opacity, on_unless_off, outlined, pair_or,
     path_attribute, shape_coord_size, vml_path_string, vml_stroke_weight,
 };
 use crate::floating::{TextPath, TextPathAlign, TextPathFit, TextPathRails};
@@ -167,7 +167,7 @@ fn inline_rails(doc: &Document, shape: NodeId) -> Option<TextPathRails> {
     let text = vml_path_string(doc, shape)?;
     let origin = doc
         .attribute(shape, None, "coordorigin")
-        .map_or(Some((0, 0)), pair)?;
+        .map_or(Some((0, 0)), |text| pair_or(text, (0, 0)))?;
     let (width, height) = shape_coord_size(doc, [shape, shape])?;
     let subpaths = vml_path::parse_with(text, origin, &[], &[])?;
     let steps: Vec<Step> = subpaths
@@ -209,7 +209,7 @@ fn rails(doc: &Document, shape: NodeId, kind: NodeId) -> Option<TextPathRails> {
     let origin = nodes
         .into_iter()
         .find_map(|node| doc.attribute(node, None, "coordorigin"))
-        .map_or(Some((0, 0)), pair)?;
+        .map_or(Some((0, 0)), |text| pair_or(text, (0, 0)))?;
     let (width, height) = shape_coord_size(doc, nodes)?;
     let mut adjust = adjust_values(doc, shape, kind)?;
     held(doc, kind, &mut adjust);
@@ -240,10 +240,13 @@ fn held(doc: &Document, kind: NodeId, adjust: &mut [i64]) {
                 .and_then(|place| place.strip_prefix('#'))
                 .and_then(|index| index.parse::<usize>().ok());
             if let Some(index) = index
-                && let Some((low, high)) = doc.attribute(handle, None, range).and_then(pair)
+                && let Some([Some(low), Some(high)]) = doc
+                    .attribute(handle, None, range)
+                    .and_then(shape_type::numbers)
+                    .as_deref()
                 && let Some(value) = adjust.get_mut(index)
             {
-                *value = (*value).clamp(low.min(high), low.max(high));
+                *value = (*value).clamp((*low).min(*high), (*low).max(*high));
             }
         }
     }

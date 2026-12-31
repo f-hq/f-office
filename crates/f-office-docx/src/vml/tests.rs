@@ -2503,3 +2503,87 @@ fn inline_vml_rotation_swaps_placement_box_in_45_to_135_quadrants() {
     let across = pt(201).div_round(4);
     assert_eq!((r90.width, r90.height), (across, pt(120)));
 }
+
+#[test]
+fn parses_partial_empty_and_space_separated_vml_coord_pairs() {
+    let cases = [
+        (",237", (0, 0), Some((0, 237))),
+        ("200,", (0, 0), Some((200, 0))),
+        ("-381", (0, 0), Some((-381, 0))),
+        (",", (0, 0), Some((0, 0))),
+        ("", (0, 0), Some((0, 0))),
+        ("200 300", (0, 0), Some((200, 300))),
+        (" , 500 ", (1000, 1000), Some((1000, 500))),
+        ("500,", (1000, 1000), Some((500, 1000))),
+        ("500", (1000, 1000), Some((500, 1000))),
+        ("", (1000, 1000), Some((1000, 1000))),
+        ("1,2,3", (0, 0), None),
+        ("1 2 3", (0, 0), None),
+        ("abc", (0, 0), None),
+    ];
+    for (input, defaults, expected) in cases {
+        assert_eq!(super::pair_or(input, defaults), expected, "input={input:?}");
+    }
+}
+
+#[test]
+fn maps_floating_vml_groups_with_partial_coordorigin_and_coordsize() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let cases = [
+        (",200", "1000,1000", "left:200;top:400;width:500;height:500"),
+        ("200,", "1000,1000", "left:400;top:200;width:500;height:500"),
+        ("-200", "1000,1000", "left:0;top:200;width:500;height:500"),
+        (
+            "200 300",
+            "1000,1000",
+            "left:400;top:500;width:500;height:500",
+        ),
+        ("", "1000,1000", "left:200;top:200;width:500;height:500"),
+        (",", ",500", "left:200;top:100;width:500;height:250"),
+        ("0,0", "500", "left:100;top:200;width:250;height:500"),
+        ("0,0", "500 2000", "left:100;top:400;width:250;height:1000"),
+    ];
+    for (origin, size, rect) in cases {
+        let xml = format!(
+            r#"<v:group style="position:absolute;width:120pt;height:60pt" coordorigin="{origin}" coordsize="{size}"><v:rect style="position:absolute;{rect}"/></v:group>"#
+        );
+        let (group, warnings) = read_floating_with_warnings(&xml);
+        assert!(
+            warnings.is_empty(),
+            "origin={origin:?} size={size:?}: {warnings:?}"
+        );
+        let (left, top, child) = &group.parts[0];
+        assert_eq!(
+            (*left, *top, child.width, child.height),
+            (pt(24), pt(12), pt(60), pt(30)),
+            "origin={origin:?} size={size:?}"
+        );
+    }
+}
+
+#[test]
+fn maps_inline_vml_group_and_shape_with_partial_coord_pairs() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let inline_doc = parse(
+        r#"<v:group style="width:120pt;height:40pt" coordorigin=",200" coordsize="1000,1000"><v:rect style="position:absolute;left:200;top:400;width:500;height:500"/></v:group>"#,
+    );
+    let mut reader = PartReader::new(&inline_doc);
+    let Some(Content::Drawing(inline)) = super::read(&mut reader, inline_doc.root().unwrap())
+    else {
+        panic!("expected inline drawing");
+    };
+    let mut warnings = crate::Warnings::new();
+    reader.finish(&mut warnings);
+    assert!(warnings.is_empty());
+    let (left, top, child) = &inline.shape.parts[0];
+    assert_eq!(
+        (*left, *top, child.width, child.height),
+        (pt(24), pt(8), pt(60), pt(20))
+    );
+
+    let (shape, shape_warnings) = read_floating_with_warnings(
+        r#"<v:shape style="position:absolute;width:100pt;height:60pt" coordorigin=",200" coordsize="" path="m250,450l750,450l750,950l250,950xe"><v:path limo="500"/></v:shape>"#,
+    );
+    assert!(shape_warnings.is_empty(), "{shape_warnings:?}");
+    assert!(shape.look.is_some());
+}
