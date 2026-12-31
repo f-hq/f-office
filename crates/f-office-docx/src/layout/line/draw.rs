@@ -6324,15 +6324,15 @@ struct GuideSteps {
 /// Where the device puts the items of an overstrike (`EQ \o`) of more than one item, which the
 /// layout puts on the box's dot plus a lead from both widths of each item in their own nearest
 /// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box in whole dots from its
-/// start: each width as the dot nearest to the box's exact start plus the width, less the box's
-/// dot. The first item goes to the box's dot plus its lead from those widths. After each item, the
-/// device goes on as across one text of the items so far, to the nearest whole dots of their
-/// widths' sum, then back by the item's lead and its width from the box's start, and on by the
-/// next item's lead. Where an item's two widths differ, or the parts of a dot that the device
-/// leaves out of the items before add up to more than half a dot, the items after it land away
-/// from their places in the box. After an item spread over the box, the device goes on to the
-/// box's end as it counts it, so that the item moves the items after it only by the parts of a
-/// dot that it adds to the text across the items.
+/// start: each width as the dot nearest to the box's exact start plus the width, less the dot
+/// nearest to that start, whichever dot the steps put the box on. The first item goes to the box's
+/// dot plus its lead from those widths. After each item, the device goes on as across one text of
+/// the items so far, to the nearest whole dots of their widths' sum, then back by the item's lead
+/// and its width from the box's start, and on by the next item's lead. Where an item's two widths
+/// differ, or the parts of a dot that the device leaves out of the items before add up to more than
+/// half a dot, the items after it land away from their places in the box. After an item spread over
+/// the box, the device goes on to the box's end as it counts it, so that the item moves the items
+/// after it only by the parts of a dot that it adds to the text across the items.
 #[derive(Clone, Copy, Debug, Default)]
 struct ItemSteps {
     /// The first item, from its marker after the box's first glyph, until that glyph is placed.
@@ -6923,7 +6923,7 @@ impl EdgeGlyphs {
         else {
             return;
         };
-        let counted = |width| device.snap(start + width) - at;
+        let counted = |width| device.snap(start + width) - device.snap(start);
         let (own, widest) = (counted(item.width), counted(item.widest));
         let room = device.count(widest - own, crate::grid::Rounding::HalfUp);
         let lead = device.dots(item.lead_dots(room));
