@@ -405,8 +405,17 @@ fn a_switch_of_the_first_or_the_even_pages_reaches_every_copy() {
             room.check();
             for copy in 0..2 {
                 let source = room.clients[copy].source();
-                assert_eq!(shown(&room.clients[copy]).is_some(), on, "{pages:?} {on} {copy}");
-                assert!(source.section_margins().iter().any(|margin| margin.pages == pages));
+                assert_eq!(
+                    shown(&room.clients[copy]).is_some(),
+                    on,
+                    "{pages:?} {on} {copy}"
+                );
+                assert!(
+                    source
+                        .section_margins()
+                        .iter()
+                        .any(|margin| margin.pages == pages)
+                );
             }
         }
         // A copy that comes later takes the switch as it stands.

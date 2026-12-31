@@ -534,7 +534,12 @@ fn the_switches_of_the_first_and_the_even_pages_turn_off_and_keep_their_headers(
         assert!(!off.source.section_at(start).unwrap().own_first_page);
         assert!(!off.source.tells_even_pages());
         assert_eq!(off.source.shown_margin(start, pages, true), None);
-        assert!(off.source.section_margins().iter().any(|m| m.pages == pages));
+        assert!(
+            off.source
+                .section_margins()
+                .iter()
+                .any(|m| m.pages == pages)
+        );
         // Turned on again, the section shows the header that it kept.
         let on = apply_checked(&off.bytes, |source| vec![switch(source, true)]);
         check_margin_markup(&on.source, &on.bytes, ("header", name));
@@ -616,7 +621,10 @@ fn a_new_note_has_word_s_parts_and_its_caret_after_the_mark() {
         let at = |offset, affinity| source.note_at(EditPosition::new(paragraph, offset, affinity));
         assert_eq!(at(3, Affinity::After), Some(story));
         assert_eq!(at(6, Affinity::Before), Some(story));
-        assert_eq!((at(3, Affinity::Before), at(6, Affinity::After)), (None, None));
+        assert_eq!(
+            (at(3, Affinity::Before), at(6, Affinity::After)),
+            (None, None)
+        );
         check_note_markup(&bytes, kind);
         // Typed text goes on in the note.
         let on = apply_checked(&bytes, |source| {

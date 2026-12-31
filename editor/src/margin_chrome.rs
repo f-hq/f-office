@@ -258,9 +258,11 @@ impl EditorView {
             )
         };
         let run = |command: EditorCommand| {
-            cx.listener(move |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx| {
-                let _ = view.dispatch(command.clone(), cx);
-            })
+            cx.listener(
+                move |view: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx| {
+                    let _ = view.dispatch(command.clone(), cx);
+                },
+            )
         };
         let switch = |id: &'static str, label: MessageKey, on: bool, command: EditorCommand| {
             named(

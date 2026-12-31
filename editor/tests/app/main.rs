@@ -46,8 +46,8 @@ use f_office_editor::view::EditorView;
 use f_office_fonts::FontDb;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, HeadlessAppContext, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, RenderImage,
-    SharedString, Task, Window, WindowHandle, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, RenderImage, SharedString,
+    Task, Window, WindowHandle, point, px, size,
 };
 use headless::{app, capture, click};
 use image::RgbaImage;
@@ -789,7 +789,11 @@ fn states() -> Vec<AppState> {
             act: |cx, app| {
                 suggest_in_the_note(cx, app);
                 let shown = state(cx, app);
-                assert_eq!(shown.review.changes.len(), 1, "the note's change has a card");
+                assert_eq!(
+                    shown.review.changes.len(),
+                    1,
+                    "the note's change has a card"
+                );
                 assert!(shown.review.shows_panel(shown.view.review_panel));
                 "one card, of the change in the note".to_owned()
             },
@@ -1231,7 +1235,10 @@ fn storied_docx() -> Vec<u8> {
     };
     let quarter = PARAGRAPHS[1].find("quarter").expect("the text is there") + "quarter".len();
     let at = EditPosition::new(body, quarter, Affinity::After);
-    run(&mut writer, EditorCommand::SetSelection(Selection::caret(at)));
+    run(
+        &mut writer,
+        EditorCommand::SetSelection(Selection::caret(at)),
+    );
     run(&mut writer, EditorCommand::InsertFootnote);
     run(&mut writer, typed(NOTE_TEXT));
     run(&mut writer, EditorCommand::LeaveStory);
@@ -1240,11 +1247,16 @@ fn storied_docx() -> Vec<u8> {
         at,
         xml: text_box(BOX_TEXT),
     };
-    SourceHost::apply(writer.host_mut(), &[edit], None, HistoryMode::New)
-        .expect("the box goes in");
+    SourceHost::apply(writer.host_mut(), &[edit], None, HistoryMode::New).expect("the box goes in");
     for (insert, text) in [
-        (EditorCommand::InsertHeader(HeaderPages::Default), HEADER_TEXT),
-        (EditorCommand::InsertFooter(HeaderPages::Default), FOOTER_TEXT),
+        (
+            EditorCommand::InsertHeader(HeaderPages::Default),
+            HEADER_TEXT,
+        ),
+        (
+            EditorCommand::InsertFooter(HeaderPages::Default),
+            FOOTER_TEXT,
+        ),
     ] {
         run(&mut writer, insert);
         run(&mut writer, typed(text));
@@ -1399,7 +1411,11 @@ fn caret_to_story_end(cx: &mut HeadlessAppContext, app: &OpenApp) {
 fn suggest_in_the_note(cx: &mut HeadlessAppContext, app: &OpenApp) {
     open_the_note(cx, app);
     caret_to_story_end(cx, app);
-    run(cx, app, EditorCommand::SetEditingMode(EditingMode::Suggesting));
+    run(
+        cx,
+        app,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
     run(cx, app, typed(" Ask the team."));
     run(cx, app, EditorCommand::SetEditingMode(EditingMode::Editing));
 }

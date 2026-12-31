@@ -7,9 +7,7 @@
 
 use std::collections::HashMap;
 
-use f_office::transaction::{
-    Affinity, EditPosition, HeaderPages, NodeKey, SectionPlace, StoryKey,
-};
+use f_office::transaction::{Affinity, EditPosition, HeaderPages, NodeKey, SectionPlace, StoryKey};
 use f_office_docx::{EditableLayoutEngine, TextLine, TextStory};
 
 use super::{DocSession, body_place};

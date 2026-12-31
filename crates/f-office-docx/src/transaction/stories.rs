@@ -453,7 +453,8 @@ impl SourceDocument {
     /// (`w:evenAndOddHeaders` of the settings part).
     #[must_use]
     pub fn tells_even_pages(&self) -> bool {
-        self.part_of_type(REL_SETTINGS).is_some_and(tells_even_pages)
+        self.part_of_type(REL_SETTINGS)
+            .is_some_and(tells_even_pages)
     }
 
     /// The note whose reference is the character on the side of its affinity of the place `at`

@@ -13,9 +13,9 @@ use f_office_editor::chrome::command::first_line_twips;
 use f_office_editor::chrome::{EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Affinity, Alignment, DocHost, EditPosition, EditRange, EditorCommand, EditorSession,
-    Fragment, HostAction, HostCapabilities, MeasurementUnit, NodeKey, NullHost, Selection,
-    SourceDocument, StoryOffset, SyncStatus, TextPlace, TextRange, ThemeMode, TriState, ZoomLevel,
+    Affinity, Alignment, DocHost, EditPosition, EditRange, EditorCommand, EditorSession, Fragment,
+    HostAction, HostCapabilities, MeasurementUnit, NodeKey, NullHost, Selection, SourceDocument,
+    StoryOffset, SyncStatus, TextPlace, TextRange, ThemeMode, TriState, ZoomLevel,
 };
 use f_office_editor::doc::{DocSession, load_test_fonts};
 use f_office_editor::host::{

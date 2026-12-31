@@ -21,10 +21,10 @@ use gpui::{
 };
 
 use crate::documents::text_box;
-use crate::window::open_session;
 use crate::support::{
     NamedHost, built, dispatch, open, open_shell, open_shell_of, shown_point, typed, with_body,
 };
+use crate::window::open_session;
 
 /// The body's text of the test documents.
 const BODY: &str = "The body of the page.";
@@ -123,18 +123,25 @@ fn changes(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Tracked
 /// A double click in the top margin opens the page's header with its dashed line and its tag,
 /// a second one in the margin keeps it, and Escape closes it into the body.
 #[gpui::test]
-fn a_double_click_in_the_top_margin_opens_the_header_and_escape_closes_it(
-    cx: &mut TestAppContext,
-) {
+fn a_double_click_in_the_top_margin_opens_the_header_and_escape_closes_it(cx: &mut TestAppContext) {
     let (rig, cx) = open_shell(cx, &with_header());
     let view = &rig.view;
     assert_eq!(active(view, cx), StoryKey::Body);
-    assert!(cx.debug_bounds("margin-row-0").is_none(), "no tag in the body");
+    assert!(
+        cx.debug_bounds("margin-row-0").is_none(),
+        "no tag in the body"
+    );
 
     double_click_on_first_page(view, cx, (200.0, 40.0));
     assert!(matches!(active(view, cx), StoryKey::Header(_)));
-    assert!(cx.debug_bounds("margin-row-0").is_some(), "the header's tag");
-    assert!(cx.debug_bounds("margin-row-1").is_some(), "the footer's tag");
+    assert!(
+        cx.debug_bounds("margin-row-0").is_some(),
+        "the header's tag"
+    );
+    assert!(
+        cx.debug_bounds("margin-row-1").is_some(),
+        "the footer's tag"
+    );
     assert!(cx.debug_bounds("margin-options").is_some());
 
     double_click_on_first_page(view, cx, (200.0, 40.0));
@@ -335,7 +342,11 @@ fn the_review_panel_decides_a_change_in_a_footnote(cx: &mut TestAppContext) {
         EditorCommand::SetEditingMode(EditingMode::Suggesting),
     );
     cx.simulate_input(" More");
-    dispatch(view, cx, EditorCommand::SetEditingMode(EditingMode::Editing));
+    dispatch(
+        view,
+        cx,
+        EditorCommand::SetEditingMode(EditingMode::Editing),
+    );
     dispatch(view, cx, EditorCommand::LeaveStory);
     assert_eq!(active(view, cx), StoryKey::Body);
     assert_eq!(changes(view, cx).len(), 1);
@@ -344,7 +355,9 @@ fn the_review_panel_decides_a_change_in_a_footnote(cx: &mut TestAppContext) {
         "the body holds no change"
     );
 
-    let card = cx.debug_bounds("review-change-0").expect("the change's card");
+    let card = cx
+        .debug_bounds("review-change-0")
+        .expect("the change's card");
     cx.simulate_click(card.center(), Modifiers::none());
     cx.run_until_parked();
     assert!(matches!(active(view, cx), StoryKey::Footnote(_)));

@@ -191,7 +191,9 @@ impl EditorView {
         let session = self.doc.session();
         let source = session.source();
         session.active_story() == StoryKey::Body
-            && source.section_at(session.selection().focus).map(|place| place.index)
+            && source
+                .section_at(session.selection().focus)
+                .map(|place| place.index)
                 == source.section_at(at).map(|place| place.index)
     }
 
