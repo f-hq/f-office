@@ -68,7 +68,7 @@ struct PendingNumbers {
     /// The number where nothing of the section fits there, so that the next page is its first.
     moved: i64,
     /// What is on the page where the section starts ([`Layout::section_cursor`]).
-    from: (Length, usize, usize),
+    from: (Length, usize),
 }
 
 impl PendingFrame {
@@ -298,15 +298,11 @@ impl Layout<'_> {
         })
     }
 
-    /// What the page being filled holds: where the text of its last line ends, the column and the
-    /// count of the items. The space before a paragraph that then moves to the next page changes
-    /// none of them, though it moves the cursor.
-    fn section_cursor(&self) -> (Length, usize, usize) {
-        (
-            self.last_line_text_end,
-            self.column_index,
-            self.items.count(),
-        )
+    /// What the page being filled holds: where the text of its last line ends and the count of the
+    /// items. The space before a paragraph that then moves to the next page changes neither, though
+    /// it moves the cursor, and so do the columns in which nothing fits.
+    fn section_cursor(&self) -> (Length, usize) {
+        (self.last_line_text_end, self.items.count())
     }
 
     /// The number of the page after the page being filled, on which the section of `pending`
@@ -838,6 +834,10 @@ mod tests {
         assert_eq!(next(27, &(text.clone() + &starts(5))), 5);
         let spaced = text.replacen("<w:spacing ", r#"<w:spacing w:before="960" "#, 1);
         assert_eq!(next(25, &(spaced + &starts(5))), 5);
+        // Nor in a second column.
+        let columns = starts(5).replace("</w:sectPr>", r#"<w:cols w:num="2"/></w:sectPr>"#);
+        assert_eq!(next(3, &(text.clone() + &columns)), 6);
+        assert_eq!(next(27, &(text.clone() + &columns)), 5);
         // Two sections start on the page: the last start counts, or else the one before it.
         let middle = LINE.replace("</w:pPr>", &format!("{}</w:pPr>", starts(5)));
         assert_eq!(next(3, &(middle.clone() + &text + &starts(8))), 9);
