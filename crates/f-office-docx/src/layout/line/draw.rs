@@ -616,10 +616,11 @@ impl Layout<'_> {
     }
 
     /// Handles tabs, inline objects, rules, and non-glyph gaps for `placed` at `(index, x)`,
-    /// returning `Some(glyph)` when the piece is a drawn glyph that the caller should emit.
+    /// before the piece `next`, returning `Some(glyph)` when the piece is a drawn glyph that the
+    /// caller should emit.
     fn emit_piece_prefix(
         &mut self,
-        (index, placed, x): (usize, &Placed, Length),
+        (index, placed, x, next): (usize, &Placed, Length, Option<&Piece>),
         origin: &Origin,
         (edge_steps, steps, objects): (&mut EdgeGlyphs, &mut Steps, &mut grid::TextObjects),
         (run, drawn, line_marks): (
@@ -628,7 +629,7 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
-        edge_steps.step_guide(&self.device, &placed.piece, x);
+        edge_steps.step_guide(&self.device, (&placed.piece, next), x);
         if Self::ends_equation_at(placed, edge_steps) {
             edge_steps.note_equation_start();
             edge_steps.end_equation(&self.device, x);
@@ -1956,8 +1957,9 @@ impl Layout<'_> {
             &mut rules::LineMarks,
         ),
     ) -> Option<crate::text::Glyph> {
+        let next = line.placed.get(index + 1).map(|after| &after.piece);
         if let Some(glyph) = self.emit_piece_prefix(
-            (index, placed, x),
+            (index, placed, x, next),
             origin,
             (edge_steps, steps, objects),
             (run, drawn, line_marks),
@@ -6020,6 +6022,8 @@ struct EdgeGlyphs {
     rows: RowSteps,
     /// The phonetic guide or the fitted text that the steps stand in, if any.
     guide: Option<GuideSteps>,
+    /// Where the device puts the items of the overstrike that the steps stand in.
+    items: ItemSteps,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
     /// Where a run whose last glyph no glyph of another run follows ends its fills and lines.
@@ -6315,6 +6319,26 @@ struct GuideSteps {
     counted: Option<Length>,
     /// What a shift inside the piece does to the text that the PDF writes.
     shifts: ShiftsInside,
+}
+
+/// Where the device puts the items of an overstrike (`EQ \o`) of more than one item, which the
+/// layout puts on the box's dot plus a lead from both widths of each item in their own nearest
+/// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box in whole dots from its
+/// start: each width as the dot nearest to the box's exact start plus the width, less the box's
+/// dot. The first item goes to the box's dot plus its lead from those widths. After each item, the
+/// device goes on by the item's width in its own nearest whole dots, then back by the item's lead
+/// and its width from the box's start, and on by the next item's lead, so that where an item's
+/// two widths differ, the items after it land that many dots away from their places in the box.
+#[derive(Clone, Copy, Debug, Default)]
+struct ItemSteps {
+    /// The first item, from its marker after the box's first glyph, until that glyph is placed.
+    first: Option<crate::lines::OverstrikeItem>,
+    /// The next item, from its marker where the item before it ends, until its first glyph.
+    next: Option<crate::lines::OverstrikeItem>,
+    /// Where the device goes back to after the item placed last, before the next item's lead.
+    after: Option<Length>,
+    /// How far right of the layout's steps the device puts the glyphs of the item placed last.
+    moved: Length,
 }
 
 /// What a shift inside a piece that the steps of its line go across ([`GuideSteps`]) does to the
@@ -6774,43 +6798,40 @@ impl EdgeGlyphs {
         Some(at + guide.dots(device, end - start + counted))
     }
 
-    /// Keeps the place of the first glyph of a phonetic guide, once the steps placed it.
-    const fn note_guide_start(&mut self) {
-        if let Some(GuideSteps {
+    /// Keeps the place of the first glyph of a phonetic guide, once the steps placed it, and
+    /// moves the first item of an overstrike where the device puts it ([`ItemSteps`]).
+    fn note_guide_start(&mut self, device: &Device) {
+        let Some(GuideSteps {
             first: first @ None,
             before,
             ..
         }) = &mut self.guide
-        {
-            *first = self.edge.last_placed();
-            *before = before.or_started(self.edge);
+        else {
+            return;
+        };
+        *first = self.edge.last_placed();
+        *before = before.or_started(self.edge);
+        if let Some(item) = self.items.first.take() {
+            self.move_item(device, item, None);
         }
     }
 
-    /// Tells the steps about the piece `piece` at the exact place `x`, before anything else does,
-    /// where it starts, goes on in or ends a phonetic guide or a `w:fitText` span
-    /// ([`GuideSteps`]).
-    fn step_guide(&mut self, device: &Device, piece: &Piece, x: Length) {
+    /// Tells the steps about the piece `piece` before the piece `next` at the exact place `x`,
+    /// before anything else does, where it starts, goes on in or ends a phonetic guide, an
+    /// overstrike or a `w:fitText` span ([`GuideSteps`]).
+    fn step_guide(&mut self, device: &Device, (piece, next): (&Piece, Option<&Piece>), x: Length) {
         use crate::text::PhoneticGuide;
         let letter = match piece {
             Piece::Glyph(glyph) => self.step_part(glyph),
+            Piece::ScriptPart(part) if self.at_item_mark(*part) => return,
             Piece::Shift(_) => return,
             _ => PhoneticGuide::Outside,
         };
         match letter {
             PhoneticGuide::Outside => self.end_guide(device, x),
-            PhoneticGuide::OverstrikeStart => self.start_guide(device, x, ShiftsInside::GoOn),
+            PhoneticGuide::OverstrikeStart => self.start_overstrike(device, x, next),
             PhoneticGuide::Base => self.start_guide(device, x, ShiftsInside::Restart),
-            PhoneticGuide::Guide => {
-                if let Some(GuideSteps {
-                    first: Some((exact, at)),
-                    ..
-                }) = self.guide
-                {
-                    self.edge.tab();
-                    self.edge.with_stop_nudge(at - exact);
-                }
-            }
+            PhoneticGuide::Guide => self.start_guide_text(device),
             PhoneticGuide::Letter => {}
         }
         if let (Some(guide), Piece::Glyph(glyph)) = (&mut self.guide, piece)
@@ -6839,6 +6860,67 @@ impl EdgeGlyphs {
         }
     }
 
+    /// Starts an overstrike at the exact place `x`, whose first glyph comes before the piece
+    /// `next`: in a box of more than one item, the marker of its first item.
+    fn start_overstrike(&mut self, device: &Device, x: Length, next: Option<&Piece>) {
+        self.start_guide(device, x, ShiftsInside::GoOn);
+        if let Some(Piece::ScriptPart(crate::lines::ScriptPart::FirstItem(item))) = next {
+            self.items.first = Some(*item);
+        }
+    }
+
+    /// Starts the steps anew at the first letter of a guide text, or at the first glyph of a later
+    /// item of an overstrike, on the dots of the guide's base text or of the box, and moves the
+    /// glyphs of such an item where the device puts them ([`ItemSteps`]).
+    fn start_guide_text(&mut self, device: &Device) {
+        if let Some(GuideSteps {
+            first: Some((exact, at)),
+            ..
+        }) = self.guide
+        {
+            self.edge.tab();
+            self.edge.with_stop_nudge(at - exact);
+            if let (Some(item), Some(after)) = (self.items.next.take(), self.items.after) {
+                self.move_item(device, item, Some(after));
+            }
+        }
+    }
+
+    /// Takes the marker `part` of an item of an overstrike: the next item, which the marker of an
+    /// item tells where the item before it ends. `false` for another marker.
+    const fn at_item_mark(&mut self, part: crate::lines::ScriptPart) -> bool {
+        match part {
+            crate::lines::ScriptPart::FirstItem(_) => true,
+            crate::lines::ScriptPart::NextItem(item) => {
+                self.items.next = Some(item);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the glyphs of the item `item` of the overstrike that the steps stand in from the
+    /// layout's place, the box's dot plus the item's lead in the layout, to where the device puts
+    /// them: the box's dot, or for a later item `after`, where the device goes back to after the
+    /// item before, plus the item's lead from the box's start. Keeps where the device goes back to
+    /// after this item.
+    fn move_item(&mut self, device: &Device, item: crate::lines::OverstrikeItem, after: Option<Length>) {
+        let Some(GuideSteps {
+            first: Some((start, at)),
+            ..
+        }) = self.guide
+        else {
+            return;
+        };
+        let counted = |width| device.snap(start + width) - at;
+        let (own, widest) = (counted(item.width), counted(item.widest));
+        let room = device.count(widest - own, crate::grid::Rounding::HalfUp);
+        let lead = device.dots(item.lead_dots(room));
+        let place = after.unwrap_or(at) + lead;
+        self.items.moved = place - at - item.lead;
+        self.items.after = Some(place + device.snap(item.width) - lead - own);
+    }
+
     /// Where `glyph` stands in a phonetic guide or a `w:fitText` span outside one, whose first
     /// glyph the steps treat as that of a guide's base text and the others as its letters. Keeps
     /// the span for the next glyph.
@@ -6858,6 +6940,7 @@ impl EdgeGlyphs {
     /// ([`crate::grid::EdgeSteps::over_piece`]). The share of a justified line after the guide
     /// steps on its own, as after other text.
     fn end_guide(&mut self, device: &Device, end: Length) {
+        self.items = ItemSteps::default();
         if let Some(guide) = self.guide.take()
             && let Some(first) = guide.first
         {
@@ -6934,7 +7017,10 @@ impl EdgeGlyphs {
                 let _ = self.script_bases.pop();
                 self.script_shift = ScriptShiftState::None;
             }
-            crate::lines::ScriptPart::Lead(_) | crate::lines::ScriptPart::Row(_) => {}
+            crate::lines::ScriptPart::Lead(_)
+            | crate::lines::ScriptPart::Row(_)
+            | crate::lines::ScriptPart::FirstItem(_)
+            | crate::lines::ScriptPart::NextItem(_) => {}
         }
     }
 
@@ -7012,12 +7098,13 @@ impl EdgeGlyphs {
             }
             let place = self.edge.place(device, numbers, x, advance + stretch);
             self.note_row_start();
-            self.note_guide_start();
+            self.note_guide_start(device);
             if extra != crate::grid::GlyphExtra::NONE {
                 self.edge.after_extra(extra);
             }
             place + self.last_glyph_move(device, numbers, last, (x, advance + stretch))
         } + self.shift
+            + self.items.moved
             + self
                 .narrowing
                 .map_or(Length::ZERO, |narrowing| narrowing.before(index));

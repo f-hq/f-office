@@ -9,7 +9,7 @@ use f_office_units::Length;
 use super::rubies;
 use crate::body::{OverstrikeAlign, OverstrikeMark, RubyAlign};
 use crate::grid::Dot;
-use crate::lines::{Piece, advance, is_trailing_space_char};
+use crate::lines::{OverstrikeItem, Piece, ScriptPart, advance, is_trailing_space_char};
 use crate::text::{PhoneticGuide, SpaceKind};
 
 /// An overstrike box whose end is still to come: its alignment and the piece-index start of
@@ -135,7 +135,9 @@ fn place(
 /// item a shift back to the box's start plus its own lead, and the item. Each item spreads over
 /// the widest item's width as the narrower text of a phonetic guide with the alignment
 /// [`guide_align`] spreads over the wider one ([`rubies::spread`]). The box's first glyph starts
-/// the piece that the device's steps go across, and each later item starts on its dots.
+/// the piece that the device's steps go across, and each later item starts on its dots. In a box
+/// of more than one item, a marker right after the box's first glyph tells the device the first
+/// item, and a marker before each shift back the next item ([`OverstrikeItem`]).
 fn build_placed(
     slices: &[&[Piece]],
     (align, dot): (OverstrikeAlign, Dot),
@@ -151,6 +153,7 @@ fn build_placed(
         Vec::with_capacity(slices.iter().map(|s| s.len() * 2).sum::<usize>() + slices.len() + 2);
     let mut item_starts = Vec::with_capacity(slices.len());
     let mut pen = Length::ZERO;
+    let marked = slices.iter().filter(|slice| !slice.is_empty()).count() > 1;
     for (slice, &item_width) in slices.iter().zip(&widths) {
         if slice.is_empty() {
             continue;
@@ -163,9 +166,19 @@ fn build_placed(
             guide_align(align, letters),
         );
         let item = rubies::spaced(slice, gap);
+        let told = OverstrikeItem {
+            width: item.iter().map(advance).sum(),
+            widest: total_width,
+            lead,
+            align,
+        };
         if placed.is_empty() {
             rubies::lay(&item, (lead, Length::ZERO), (&mut placed, &mut pen));
+            if marked {
+                mark_first_item(&mut placed, told);
+            }
         } else {
+            placed.push(Piece::ScriptPart(ScriptPart::NextItem(told)));
             placed.push(Piece::Shift(lead - pen));
             pen = lead;
             item_starts.push(placed.len());
@@ -181,6 +194,16 @@ fn build_placed(
     }
     mark_parts(&mut placed, &item_starts);
     placed
+}
+
+/// Puts the marker of the first item `item` of an overstrike box of more than one item right
+/// after the box's first glyph in `placed`, inside the box, where a line never breaks.
+fn mark_first_item(placed: &mut Vec<Piece>, item: OverstrikeItem) {
+    let at = placed
+        .iter()
+        .position(|piece| matches!(piece, Piece::Glyph(_)))
+        .map_or(placed.len(), |first| first + 1);
+    placed.insert(at, Piece::ScriptPart(ScriptPart::FirstItem(item)));
 }
 
 /// Marks the glyphs of a placed overstrike box for the device's steps: its first glyph as the

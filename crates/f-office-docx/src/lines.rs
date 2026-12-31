@@ -38,6 +38,41 @@ pub enum ScriptPart {
     End,
     /// A border of the two rows of two lines in one (`w:eastAsianLayout w:combine="1"`).
     Row(RowBorder),
+    /// Right after the first glyph of an overstrike (`EQ \o`) of more than one item: its first
+    /// item.
+    FirstItem(OverstrikeItem),
+    /// Where an item of an overstrike ends, before the shift back to the next item: that next
+    /// item.
+    NextItem(OverstrikeItem),
+}
+
+/// An item of an overstrike (`EQ \o`), as the marker of the item tells the device, which puts
+/// the item on the dots of the box ([`ScriptPart::FirstItem`], [`ScriptPart::NextItem`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverstrikeItem {
+    /// The item's width, with the room between its letters.
+    pub width: Length,
+    /// The width of the widest item, which is the box's width.
+    pub widest: Length,
+    /// The room before the item in whole dots, as the layout counted it from both widths in
+    /// their own nearest whole dots.
+    pub lead: Length,
+    /// Where the item stands in the room that the widest item leaves it.
+    pub align: crate::body::OverstrikeAlign,
+}
+
+impl OverstrikeItem {
+    /// The room before the item in whole dots, where the widest item leaves it `room` dots: none
+    /// at the left, and with the item's letters spread over the room, half of it cut to whole
+    /// dots in the middle, and all of it at the right.
+    #[must_use]
+    pub const fn lead_dots(&self, room: i64) -> i64 {
+        match self.align {
+            crate::body::OverstrikeAlign::Left | crate::body::OverstrikeAlign::Distribute => 0,
+            crate::body::OverstrikeAlign::Center => room.div_euclid(2),
+            crate::body::OverstrikeAlign::Right => room,
+        }
+    }
 }
 
 /// Where a marker stands among the two rows of two lines in one. A [`Piece::Shift`] follows

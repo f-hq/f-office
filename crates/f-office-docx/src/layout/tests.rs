@@ -9197,6 +9197,28 @@ fn an_eq_overstrike_box_starts_at_the_dot_nearest_its_exact_place() {
 }
 
 #[test]
+fn the_later_items_of_an_eq_overstrike_go_on_from_the_dots_of_the_items_before() {
+    // The fake face's letters are 41 2/3 dots wide at 10 pt. After `S` and one `a` the box starts
+    // at 83 1/3 dots, on dot 83, and after `S` and three at 166 2/3, on dot 167. Each item's width
+    // and the box's width of 125 dots count from the box's exact start, `C` as 42 and 41 dots and
+    // `EE` as 84 and 83, which leaves `C` 83 and 84 dots of room and `EE` 41 and 42. After each
+    // item the device goes on by the item's own nearest dots, 42 for `C`, and back by its lead
+    // and counted width, so that `DDD` lands 0 and 1 dots right of the box's start and `EE` after
+    // its lead from there. The text after the box goes on 125 dots after its start.
+    let field = |code: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#
+        )
+    };
+    for (count, dots) in [(1, [124, 83, 103, 208]), (3, [209, 168, 189, 292])] {
+        let runs = looked_run(20, "", &format!("S{}", "a".repeat(count)))
+            + &field(" eq \\o\\ac(C,DDD,EE)")
+            + &looked_run(20, "", "X");
+        assert_eq!(dots_on_word_win(&runs, 'S', "CDEX"), dots, "{count}");
+    }
+}
+
+#[test]
 fn eq_overstrike_distribute_spreads_multi_char_items() {
     let ad3 = eq_overstrike_xs(" eq \\o\\ad(XYZ,ABCDEF)", false);
     assert_eq!(eq_char_x(&ad3, 'X'), eq_char_x(&ad3, 'A'));
