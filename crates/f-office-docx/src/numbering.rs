@@ -403,6 +403,9 @@ struct Instance {
 #[derive(Clone, Debug, Default)]
 struct ListDefinitions {
     abstracts: HashMap<String, HashMap<usize, Level>>,
+    /// The definitions that are lists of one level (`w:multiLevelType w:val="singleLevel"`), whose
+    /// paragraphs at another level count at the nearest shallower one.
+    single_level: HashSet<String>,
     instances: HashMap<NonZeroU32, Instance>,
     /// The picture bullets (`w:numPicBullet`), keyed by `w:numPicBulletId`.
     pictures: HashMap<String, PictureBullet>,
@@ -566,6 +569,11 @@ impl ListDefinitions {
             .filter(|n| doc.is(*n, W, "lvl"))
             .filter_map(|n| read_level(reader, n))
             .collect();
+        if child_val(doc, node, "multiLevelType") == Some("singleLevel") {
+            self.single_level.insert(id.to_owned());
+        } else {
+            self.single_level.remove(id);
+        }
         self.abstracts.insert(id.to_owned(), levels);
     }
 
@@ -822,6 +830,10 @@ impl Numbering {
         now.built_in_for_undefined == before.built_in_for_undefined
             && (now.part == before.part || before.instances.is_empty() && !asked)
             && kept(&now.abstracts, &before.abstracts)
+            && before
+                .abstracts
+                .keys()
+                .all(|id| now.single_level.contains(id) == before.single_level.contains(id))
             && kept(&now.instances, &before.instances)
             && kept(&now.pictures, &before.pictures)
             && missed
@@ -859,12 +871,18 @@ impl Numbering {
         self.own_level(num_id, self.used_level(num_id, ilvl)?)
     }
 
-    /// The level that a paragraph at `ilvl` counts at: its own, or else the nearest shallower
-    /// one that the list defines.
+    /// The level that a paragraph at `ilvl` counts at: its own, or else in a list of one level the
+    /// nearest shallower one that the list defines. In another list, a paragraph at a level that the
+    /// list does not define has no number and counts nowhere.
     fn used_level(&self, num_id: NonZeroU32, ilvl: usize) -> Option<usize> {
-        (0..=ilvl)
-            .rev()
-            .find(|index| self.own_level(num_id, *index).is_some())
+        let defined = |index: &usize| self.own_level(num_id, *index).is_some();
+        let (abstract_id, _) = self.list(num_id)?;
+        let shallowest = if self.definitions.single_level.contains(abstract_id) {
+            0
+        } else {
+            ilvl
+        };
+        (shallowest..=ilvl).rev().find(defined)
     }
 
     fn own_level(&self, num_id: NonZeroU32, ilvl: usize) -> Option<&Level> {
@@ -1821,18 +1839,27 @@ mod tests {
     }
 
     #[test]
-    fn counts_a_paragraph_at_an_undefined_level_at_the_nearest_shallower_one() {
-        let doc = Document::parse(
-            r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#.as_bytes(),
-            &Limits::default(),
-        )
-        .unwrap();
-        let mut n = read_part(&doc);
-        let labels: Vec<String> = [0, 0, 1, 1, 0]
-            .into_iter()
-            .map(|ilvl| label(&mut n, 1, ilvl).unwrap().text)
-            .collect();
-        assert_eq!(labels, ["1.", "2.", "3.", "4.", "5."]);
+    fn counts_a_paragraph_at_an_undefined_level_only_in_a_list_of_one_level() {
+        let labels = |kind: &str| -> Vec<Option<String>> {
+            let part = format!(
+                r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">{kind}<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+            );
+            let doc = Document::parse(part.as_bytes(), &Limits::default()).unwrap();
+            let mut n = read_part(&doc);
+            [0, 0, 1, 1, 0]
+                .into_iter()
+                .map(|ilvl| label(&mut n, 1, ilvl).map(|label| label.text))
+                .collect()
+        };
+        let some = |texts: [&str; 5]| -> Vec<Option<String>> {
+            let shown = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+            texts.into_iter().map(shown).collect()
+        };
+        let one = labels(r#"<w:multiLevelType w:val="singleLevel"/>"#);
+        assert_eq!(one, some(["1.", "2.", "3.", "4.", "5."]));
+        for kind in ["", r#"<w:multiLevelType w:val="hybridMultilevel"/>"#] {
+            assert_eq!(labels(kind), some(["1.", "2.", "", "", "3."]));
+        }
     }
 
     #[test]
