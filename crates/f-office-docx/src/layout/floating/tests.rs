@@ -2829,45 +2829,8 @@ fn shape_layout_like_ww8_suppresses_vml_stroke_wrap_padding_before_mode_15() {
             ),
             pict = pict,
         );
-        let doc = crate::layout::testing::parse(&body_xml);
-        let mode_rules =
-            crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(Some(i64::from(mode))));
-        let mut reader = crate::reader::PartReader::new(&doc);
-        let body = crate::body::Body::read(
-            &mut reader,
-            doc.root().unwrap(),
-            (crate::reader::settings::ReaderSettings::base(), mode_rules),
-        );
-        let styles_doc = crate::layout::testing::parse(&format!(
-            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
-        ));
-        let styles = Styles::read(
-            &mut crate::reader::PartReader::new(&styles_doc),
-            styles_doc.root().unwrap(),
-        );
-        let settings = Settings {
-            mode_rules,
-            shape_layout_like_ww8: if ww8 {
-                crate::styles::ShapeLayoutLikeWw8::On
-            } else {
-                crate::styles::ShapeLayoutLikeWw8::Off
-            },
-            ..Settings::default()
-        };
-        let theme = Theme::default();
-        let table = FontTable::default();
-        let sections =
-            crate::layout::testing::sections_of(&body, &crate::layout::Stories::default());
-        let context = base_context(&styles, &settings);
-        let stories = context.for_stories();
-        let list = Layout::new(
-            (&context, &stories),
-            &sections,
-            Shaper::new(&Fake, &theme, &table, &ShaperSettings::base()),
-        )
-        .run_with_wraps(&body)
-        .list;
-        find(&list, 'Z').2
+        let laid_out = lay_out_with_mode(&body_xml, i64::from(mode), ww8);
+        find(&laid_out, 'Z').2
     };
     let line = r#"<v:line style="position:absolute" from="0pt,20pt" to="400pt,20pt" strokeweight="2.52pt"><w10:wrap type="topAndBottom"/></v:line>"#;
     let rect = r#"<v:rect style="position:absolute;margin-top:20pt;width:400pt;height:20pt" strokeweight="4pt"><w10:wrap type="topAndBottom"/></v:rect>"#;
@@ -5043,6 +5006,45 @@ fn advances_drawings_after_column_breaks_and_mixed_breaks() {
     assert!(near(rx, col1_x) && near(bx, col1_x) && near(gx, col2_x));
 }
 
+fn lay_out_with_mode(body_xml: &str, mode: i64, ww8: bool) -> DisplayList {
+    let doc = crate::layout::testing::parse(body_xml);
+    let mode_rules = crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(Some(mode)));
+    let mut reader = crate::reader::PartReader::new(&doc);
+    let body = crate::body::Body::read(
+        &mut reader,
+        doc.root().unwrap(),
+        (crate::reader::settings::ReaderSettings::base(), mode_rules),
+    );
+    let styles_doc = crate::layout::testing::parse(&format!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+    ));
+    let styles = Styles::read(
+        &mut crate::reader::PartReader::new(&styles_doc),
+        styles_doc.root().unwrap(),
+    );
+    let settings = Settings {
+        mode_rules,
+        shape_layout_like_ww8: if ww8 {
+            crate::styles::ShapeLayoutLikeWw8::On
+        } else {
+            crate::styles::ShapeLayoutLikeWw8::Off
+        },
+        ..Settings::default()
+    };
+    let theme = Theme::default();
+    let table_fonts = FontTable::default();
+    let sections = crate::layout::testing::sections_of(&body, &crate::layout::Stories::default());
+    let context = base_context(&styles, &settings);
+    let stories = context.for_stories();
+    Layout::new(
+        (&context, &stories),
+        &sections,
+        Shaper::new(&Fake, &theme, &table_fonts, &ShaperSettings::base()),
+    )
+    .run_with_wraps(&body)
+    .list
+}
+
 fn last_on_page_two(mode: i64, blocker: &str, last_after: u32) -> bool {
     let empties =
         "<w:p><w:pPr><w:spacing w:after=\"240\" w:line=\"240\" w:lineRule=\"exact\"/></w:pPr></w:p>"
@@ -5082,37 +5084,7 @@ fn last_on_page_two(mode: i64, blocker: &str, last_after: u32) -> bool {
     let body_xml = format!(
         r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">{first}{table}{empties}{last}<w:p><w:r><w:t>END</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body>"#
     );
-    let doc = crate::layout::testing::parse(&body_xml);
-    let mode_rules = crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(Some(mode)));
-    let mut reader = crate::reader::PartReader::new(&doc);
-    let body = crate::body::Body::read(
-        &mut reader,
-        doc.root().unwrap(),
-        (crate::reader::settings::ReaderSettings::base(), mode_rules),
-    );
-    let styles_doc = crate::layout::testing::parse(&format!(
-        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
-    ));
-    let styles = Styles::read(
-        &mut crate::reader::PartReader::new(&styles_doc),
-        styles_doc.root().unwrap(),
-    );
-    let settings = Settings {
-        mode_rules,
-        ..Settings::default()
-    };
-    let theme = Theme::default();
-    let table_fonts = FontTable::default();
-    let sections = crate::layout::testing::sections_of(&body, &crate::layout::Stories::default());
-    let context = base_context(&styles, &settings);
-    let stories = context.for_stories();
-    let laid_out = Layout::new(
-        (&context, &stories),
-        &sections,
-        Shaper::new(&Fake, &theme, &table_fonts, &ShaperSettings::base()),
-    )
-    .run_with_wraps(&body)
-    .list;
+    let laid_out = lay_out_with_mode(&body_xml, mode, false);
     laid_out.pages().get(1).is_some_and(|p| {
         p.items()
             .iter()
