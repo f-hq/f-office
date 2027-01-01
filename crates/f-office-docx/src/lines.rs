@@ -757,11 +757,6 @@ impl Line {
             .any(|p| !is_space(&p.piece) && run_rtl(&p.piece) == Some(false))
     }
 
-    /// Whether the line holds nothing but trailing spaces, or nothing.
-    fn holds_only_spaces(&self) -> bool {
-        self.placed.iter().all(|p| is_trailing_space(&p.piece))
-    }
-
     /// Whether the line holds text of a run with `w:rtl`: a glyph of such a run that is
     /// not a space.
     #[must_use]
@@ -1347,7 +1342,7 @@ pub enum TrailSpaces {
     Wrap,
 }
 
-/// Where the spaces that end a paragraph go when they run past the line's width
+/// Where trailing spaces go when they run past the line's width
 /// ([`Breaker::wraps_end_space`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EndSpacesAfterOverrun {
@@ -2542,6 +2537,7 @@ fn break_pieces_once(
         indent_fit: IndentFit::Fits,
         split_word: None,
         leading_operator_extra: Length::ZERO,
+        space_state: LineSpaceState::default(),
     };
     let mut i = 0;
     while i < pieces.len() {
@@ -2710,6 +2706,87 @@ struct Breaker<'a> {
     indent_fit: IndentFit,
     /// Cached suffix metrics for an overlong word currently being split across lines.
     split_word: Option<SplitWordCache>,
+    /// Incremental space and content state of the line currently being built.
+    space_state: LineSpaceState,
+}
+
+/// Summary of the non-trailing-space pieces placed on the line currently being built.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum LineContent {
+    /// The line holds nothing, or only trailing spaces.
+    #[default]
+    OnlySpaces,
+    /// The last non-trailing-space piece on the line is an inline object.
+    EndsWithObject,
+    /// The line holds a non-trailing-space piece other than an inline object last.
+    Other,
+}
+
+/// Incremental space and content state of the line currently being built, avoiding repeated scans
+/// across long runs of spaces.
+#[derive(Clone, Copy, Default)]
+struct LineSpaceState {
+    content: LineContent,
+    has_ltr_text: bool,
+    trailing_space_width: Length,
+    trailing_stretch: TrailingStretchSpaces,
+}
+
+impl LineSpaceState {
+    fn record(&mut self, piece: &Piece, advance: Length) {
+        if is_trailing_space(piece) {
+            self.trailing_space_width += advance;
+        } else {
+            self.content = if matches!(piece, Piece::Object { .. }) {
+                LineContent::EndsWithObject
+            } else {
+                LineContent::Other
+            };
+            self.trailing_space_width = Length::ZERO;
+        }
+        if !is_space(piece) && run_rtl(piece) == Some(false) {
+            self.has_ltr_text = true;
+        }
+        self.trailing_stretch.push(piece, advance);
+    }
+
+    fn record_border_pad(&mut self) {
+        self.content = LineContent::Other;
+        self.trailing_space_width = Length::ZERO;
+        self.trailing_stretch = TrailingStretchSpaces::default();
+    }
+
+    const fn holds_only_spaces(self) -> bool {
+        matches!(self.content, LineContent::OnlySpaces)
+    }
+}
+
+/// Running totals of the contiguous plain or equation-operator spaces at the end of the line
+/// currently being built, matching the trailing slice used by [`Breaker::fit_ending`].
+#[derive(Clone, Copy, Default)]
+struct TrailingStretchSpaces {
+    width: Length,
+    stretched: usize,
+    count: usize,
+    all_rtl: bool,
+}
+
+impl TrailingStretchSpaces {
+    fn push(&mut self, piece: &Piece, advance: Length) {
+        if is_space(piece) || is_operator_space(piece) {
+            self.width += advance;
+            self.stretched += usize::from(stretches_plain(piece));
+            let rtl = run_rtl(piece) == Some(true);
+            self.all_rtl = if self.count == 0 {
+                rtl
+            } else {
+                self.all_rtl && rtl
+            };
+            self.count += 1;
+        } else {
+            *self = Self::default();
+        }
+    }
 }
 
 /// Cached suffix metrics for an overlong word being split across multiple lines by `place_split`.
@@ -3166,6 +3243,7 @@ impl Breaker<'_> {
         self.forced_break = None;
         self.relation_mark = None;
         self.rank_mark = None;
+        self.space_state = LineSpaceState::default();
     }
 
     /// Places the tab `piece` at `i`. A tab right after text at a stop at or past the line's end
@@ -3932,8 +4010,7 @@ impl Breaker<'_> {
         if let Some(end) = self.place_label(pieces, i) {
             return end;
         }
-        let (base_end, had_joined_space) = word_end_with_joined(pieces, i, self.frame, false);
-        let base_end = self.end_spaces_apart(pieces, i, base_end);
+        let (base_end, had_joined_space) = self.next_word_end(pieces, i);
         let end = self.line_cap_ea_symbol_end(pieces, i, base_end);
         let word = pieces.get(i..end).unwrap_or(&[]);
         let ends = self.fitted_end_spaces(word, pieces.get(end));
@@ -4063,15 +4140,9 @@ impl Breaker<'_> {
                 .unwrap_or(Length::ZERO),
         );
         let after_overflowing_object = self.frame.breaking.overflow_spaces == OverflowSpaces::Keep
-            && self
-                .line
-                .placed
-                .iter()
-                .rev()
-                .find(|p| !is_trailing_space(&p.piece))
-                .is_some_and(|p| matches!(p.piece, Piece::Object { .. }));
-        let lone =
-            self.frame.breaking.lone_spaces == LoneSpaces::Stay && self.line.holds_only_spaces();
+            && self.space_state.content == LineContent::EndsWithObject;
+        let lone = self.frame.breaking.lone_spaces == LoneSpaces::Stay
+            && self.space_state.holds_only_spaces();
         self.x <= self.width() + room || after_overflowing_object || lone
     }
 
@@ -4169,24 +4240,37 @@ impl Breaker<'_> {
             && word.iter().all(is_trailing_space)
     }
 
+    /// Whether the piece at `start` is a trailing space that stands as a one-piece word on its
+    /// own ([`EndSpacesAfterOverrun::NewLine`], or [`LoneSpaces::Apart`] on a line that holds
+    /// only spaces).
+    fn space_stands_apart(&self, pieces: &[Piece], start: usize) -> bool {
+        pieces.get(start).is_some_and(is_trailing_space)
+            && (self.frame.breaking.end_spaces_after_overrun == EndSpacesAfterOverrun::NewLine
+                || (self.frame.breaking.lone_spaces == LoneSpaces::Apart
+                    && self.space_state.holds_only_spaces()))
+    }
+
+    /// The end of the candidate word starting at `i`, together with whether a joined space run
+    /// was crossed. Short-circuits single trailing spaces that stand apart before walking the
+    /// remaining space run.
+    fn next_word_end(&self, pieces: &[Piece], i: usize) -> (usize, bool) {
+        if self.space_stands_apart(pieces, i) {
+            (i + 1, false)
+        } else {
+            let (end, had_joined_space) = word_end_with_joined(pieces, i, self.frame, false);
+            (self.end_spaces_apart(pieces, i, end), had_joined_space)
+        }
+    }
+
     /// The end of the word of `pieces` that starts at `start` and runs to `end` with the spaces
     /// after it. Where trailing spaces that run past the line's width wrap to the next line
-    /// ([`EndSpacesAfterOverrun::NewLine`]), the line tests each trailing space as a word of its
-    /// own: the word before them ends before them, and each trailing space ends after itself,
-    /// while interior joined spaces stay attached to their word. Where the spaces of a line that
-    /// holds only spaces are apart ([`LoneSpaces::Apart`]), each space that comes to such a line
-    /// ends after itself too.
+    /// ([`EndSpacesAfterOverrun::NewLine`]), the word before trailing spaces ends before them,
+    /// while interior joined spaces stay attached to their word.
     fn end_spaces_apart(&self, pieces: &[Piece], start: usize, end: usize) -> usize {
-        let lone = self.frame.breaking.lone_spaces == LoneSpaces::Apart
-            && self.line.holds_only_spaces()
-            && pieces.get(start).is_some_and(is_trailing_space);
-        if lone && start + 1 < end {
-            start + 1
-        } else if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
-            end
-        } else if pieces.get(start).is_some_and(is_trailing_space) {
-            (start + 1).min(end)
-        } else if let Some(last_non_space) = pieces
+        if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine {
+            return end;
+        }
+        if let Some(last_non_space) = pieces
             .get(start..end)
             .and_then(|word| word.iter().rposition(|p| !is_trailing_space(p)))
             && start + last_non_space + 1 < end
@@ -4205,7 +4289,7 @@ impl Breaker<'_> {
         if self.frame.breaking.end_spaces_after_overrun != EndSpacesAfterOverrun::NewLine
             || word.is_empty()
             || !word.iter().all(is_trailing_space)
-            || self.line.holds_only_spaces()
+            || self.space_state.holds_only_spaces()
         {
             return false;
         }
@@ -4220,8 +4304,7 @@ impl Breaker<'_> {
 
     /// The spaces at the end of `word` that count in its fit ([`Frame::end_space_fit`]).
     fn fitted_end_spaces(&self, word: &[Piece], next: Option<&Piece>) -> EndSpaces {
-        if self.frame.end_space_fit == EndSpaceFit::WithoutSpaces
-            || !self.line.holds_left_to_right_text()
+        if self.frame.end_space_fit == EndSpaceFit::WithoutSpaces || !self.space_state.has_ltr_text
         {
             return EndSpaces::default();
         }
@@ -4682,27 +4765,35 @@ impl Breaker<'_> {
             Length::ZERO
         };
         let cap = halves.total_em.div_toward_zero(2) + auto_long.div_toward_zero(2);
-        let stretch = self.stretch();
-        let compressed = if self.stands_without_gaps(compression, stretch) {
-            cap
+        let compressed = if cap <= Length::ZERO {
+            Length::ZERO
         } else {
-            compression.over_with_auto(
-                halves,
-                (
-                    auto_long,
-                    auto_long_count,
-                    auto_short,
-                    auto_short_count,
-                    line_em,
-                ),
-                stretch,
-            )
+            let stretch = self.stretch();
+            if self.stands_without_gaps(compression, stretch) {
+                cap
+            } else {
+                compression.over_with_auto(
+                    halves,
+                    (
+                        auto_long,
+                        auto_long_count,
+                        auto_short,
+                        auto_short_count,
+                        line_em,
+                    ),
+                    stretch,
+                )
+            }
         };
         let mut over = trimmed + compressed.min(cap);
         if compression.cap == ShrinkCap::Line {
             over += ea_space_cap;
-            self.line_cap_reach(word, reach_em, place)
-                .map_or(over, |reach| over.min(reach))
+            if over <= Length::ZERO {
+                Length::ZERO
+            } else {
+                self.line_cap_reach(word, reach_em, place)
+                    .map_or(over, |reach| over.min(reach))
+            }
         } else {
             over
         }
@@ -4783,14 +4874,7 @@ impl Breaker<'_> {
     /// piece's advance for a single non-hanging glyph.
     fn line_cap_reach(&self, word: &[Piece], reach_em: Length, place: WordPlace) -> Option<Length> {
         let keep_trailing_spaces = place == WordPlace::BeforeHang;
-        let trailing_spaces: Length = self
-            .line
-            .placed
-            .iter()
-            .rev()
-            .take_while(|p| is_trailing_space(&p.piece))
-            .map(|p| p.advance)
-            .sum();
+        let trailing_spaces = self.space_state.trailing_space_width;
         if trailing_spaces > Length::ZERO {
             return ShrinkCap::reach_visible(word, keep_trailing_spaces)
                 .map(|visible| trailing_spaces + visible);
@@ -5027,15 +5111,13 @@ impl Breaker<'_> {
         // and the spaces right before it only when they stretch. The space of an operator
         // right before a term of an equation hangs where the line would end without the term,
         // so it counts in the room that the line leaves then, but as no space of the line.
-        let last: Vec<&Placed> = self
-            .line
-            .placed
-            .iter()
-            .rev()
-            .take_while(|p| self.stretching && (is_space(&p.piece) || is_operator_space(&p.piece)))
-            .collect();
-        let space: Length = last.iter().map(|p| p.advance).sum();
-        let last_space_count = last.iter().filter(|p| stretches_plain(&p.piece)).count();
+        let trailing = if self.stretching {
+            self.space_state.trailing_stretch
+        } else {
+            TrailingStretchSpaces::default()
+        };
+        let space = trailing.width;
+        let last_space_count = trailing.stretched;
         let end = self.x + self.counted + word;
         let kept = self.frame.thai_keeps_spaces && self.thai != ThaiText::None;
         let over = if kept {
@@ -5044,7 +5126,7 @@ impl Breaker<'_> {
             self.frame
                 .shrink
                 .of_natural(self.first_line_indent() + end)
-                .unwrap_or_else(|| self.shrink_over(&last, (space, word), last_space_count, ends))
+                .unwrap_or_else(|| self.shrink_over(trailing, word, ends))
         };
         let over = self
             .space_over_beside_gaps()
@@ -5133,21 +5215,18 @@ impl Breaker<'_> {
     }
 
     /// How far the line may run past its width because its spaces shrink ([`Shrink::over`]),
-    /// for `word` after the spaces `last`, `last_count` of them spaces of width `space`, with
-    /// the spaces `ends` at its end that count in its fit. Where the line counts right-to-left
-    /// spaces beside text of a run without `w:rtl` ([`EndSpaceFit::WithRightToLeftSpaces`]),
-    /// they are spaces of the line: those at the word's end shrink as its other spaces, and
-    /// those right before the word, of runs with `w:rtl` or between right-to-left letters, stay
-    /// written text of the line without the word, so that they leave it no room and are among
-    /// its gaps.
+    /// for `word` after the trailing spaces `trailing`, with the spaces `ends` at its end that
+    /// count in its fit. Where the line counts right-to-left spaces beside text of a run without
+    /// `w:rtl` ([`EndSpaceFit::WithRightToLeftSpaces`]), they are spaces of the line: those at the
+    /// word's end shrink as its other spaces, and those right before the word, of runs with `w:rtl`
+    /// or between right-to-left letters, stay written text of the line without the word, so that
+    /// they leave it no room and are among its gaps.
     fn shrink_over(
         &self,
-        last: &[&Placed],
-        (space, word): (Length, Length),
-        last_count: usize,
+        trailing: TrailingStretchSpaces,
+        word: Length,
         ends: EndSpaces,
     ) -> Length {
-        let rtl_before = last.iter().all(|p| run_rtl(&p.piece) == Some(true));
         let letters_before = self.frame.end_space_fit.between_letters(&self.line)
             && ends.starts_right_to_left
             && self
@@ -5159,13 +5238,13 @@ impl Breaker<'_> {
                 .and_then(|p| run_glyph(&p.piece))
                 .is_some_and(|glyph| right_to_left(glyph.ch));
         let kept_before = self.frame.end_space_fit != EndSpaceFit::WithoutSpaces
-            && (rtl_before || letters_before)
-            && !last.is_empty()
-            && self.line.holds_left_to_right_text();
+            && (trailing.all_rtl || letters_before)
+            && trailing.count > 0
+            && self.space_state.has_ltr_text;
         let (space, hanging) = if kept_before {
             (Length::ZERO, 0)
         } else {
-            (space, last_count)
+            (trailing.width, trailing.stretched)
         };
         let joints = if self.frame.shrink.joints == JointGaps::default() {
             JointCounts::default()
@@ -5319,7 +5398,13 @@ impl Breaker<'_> {
     /// it. Where the spaces after a piece that overflows the line stay ([`OverflowSpaces::Keep`]),
     /// the trailing spaces of a word stay after its last glyph too, whatever their fit.
     fn place_split(&mut self, start: usize, word: &[Piece]) -> usize {
-        let keeps_spaces = self.frame.breaking.overflow_spaces == OverflowSpaces::Keep;
+        let trailing_spaces_start = (self.frame.breaking.overflow_spaces == OverflowSpaces::Keep)
+            .then(|| {
+                word.iter()
+                    .rposition(|p| !is_trailing_space(p))
+                    .map(|last| last + 1)
+            })
+            .flatten();
         let mut placed = 0;
         while placed < word.len() {
             let end = cluster_end(word, placed);
@@ -5338,13 +5423,7 @@ impl Breaker<'_> {
             };
             let pad = border_extra(self.active_border, cluster);
             let rounding = self.split_rounding(cluster.iter().map(fit_rounding).sum());
-            let kept_spaces = keeps_spaces
-                && word
-                    .get(..placed)
-                    .is_some_and(|done| !done.iter().all(is_trailing_space))
-                && word
-                    .get(placed..)
-                    .is_some_and(|rest| rest.iter().all(is_trailing_space));
+            let kept_spaces = trailing_spaces_start.is_some_and(|at| placed >= at);
             if placed > 0
                 && !kept_spaces
                 && !ends_within(
@@ -5390,6 +5469,7 @@ impl Breaker<'_> {
         if let Some(sources) = &mut self.placed_sources {
             sources.push(source_idx);
         }
+        self.space_state.record_border_pad();
         self.x += pad;
     }
 
@@ -5443,6 +5523,7 @@ impl Breaker<'_> {
             tab: None,
         });
         self.record_placed_source(source);
+        self.space_state.record(piece, advance);
         self.x += advance;
         if is_thai(piece) {
             self.thai = ThaiText::OnLine;
@@ -11333,6 +11414,43 @@ mod tests {
             texts(&break_lines(&glyphs("一二三  ，後"), &wide)),
             ["一二", "三  ，", "後"]
         );
+    }
+
+    #[test]
+    fn long_runs_of_spaces_under_new_line_and_place_split_are_linear() {
+        const SPACES: usize = 100_000;
+        let run = " ".repeat(SPACES);
+        let counts = |lines: &[Line]| lines.iter().map(|l| l.placed.len()).collect::<Vec<_>>();
+
+        let mut f = Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::of(
+                crate::props::EastAsianScript::Simplified,
+            )),
+            overflow_punct: super::OverflowPunct::Hang,
+            ..line_cap_frame(102)
+        };
+        f.breaking.end_spaces_after_overrun = super::EndSpacesAfterOverrun::NewLine;
+        f.breaking.overflow_spaces = super::OverflowSpaces::Keep;
+
+        // 100,000 spaces at paragraph end and in paragraph middle wrap onto line 2 in O(n).
+        let at_end = break_lines(&glyphs(&format!("漢漢漢漢漢漢漢漢漢漢{run}")), &f);
+        let in_middle = break_lines(&glyphs(&format!("漢漢漢漢漢漢漢漢漢漢{run}後")), &f);
+        assert_eq!(counts(&at_end), [10, SPACES]);
+        assert_eq!(counts(&in_middle), [10, SPACES, 1]);
+
+        // 100,000 lone spaces under `LoneSpaces::Apart` wrap at 11 spaces per full 100-unit line.
+        let mut apart_frame = frame(100);
+        apart_frame.breaking.lone_spaces = super::LoneSpaces::Apart;
+        assert_eq!(
+            break_lines(&glyphs(&run), &apart_frame).len(),
+            SPACES.div_ceil(11)
+        );
+
+        // Overlong word with 100,000 trailing spaces split under `OverflowSpaces::Keep`.
+        let mut split_frame = frame(30);
+        split_frame.breaking.overflow_spaces = super::OverflowSpaces::Keep;
+        let split = break_lines(&glyphs(&format!("abcdef{run}")), &split_frame);
+        assert_eq!(counts(&split), [3, 3 + SPACES]);
     }
 
     #[test]
