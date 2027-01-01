@@ -127,7 +127,7 @@ impl Work<'_> {
 
     /// The children of the cell `cell` that hold its content: all of them but its properties
     /// (`w:tcPr`) and the text between elements.
-    fn cell_content(&self, cell: NodeKey) -> Vec<NodeKey> {
+    pub(super) fn cell_content(&self, cell: NodeKey) -> Vec<NodeKey> {
         (self.part.children(cell))
             .filter(|child| self.part.name(*child).is_some() && !self.part.is(*child, W, "tcPr"))
             .collect()
@@ -135,7 +135,7 @@ impl Work<'_> {
 
     /// The one paragraph of the cell `cell` when its content is that paragraph alone and the
     /// paragraph holds nothing but its own properties.
-    fn empty_paragraph_of(&self, cell: NodeKey) -> Option<NodeKey> {
+    pub(super) fn empty_paragraph_of(&self, cell: NodeKey) -> Option<NodeKey> {
         let content = self.cell_content(cell);
         let [paragraph] = content.as_slice() else {
             return None;
@@ -161,7 +161,7 @@ impl Work<'_> {
     }
 
     /// Adds an empty paragraph at the end of the cell `cell`.
-    fn add_empty_paragraph(&mut self, cell: NodeKey) -> Result<(), Refusal> {
+    pub(super) fn add_empty_paragraph(&mut self, cell: NodeKey) -> Result<(), Refusal> {
         let markup = format!("<{}/>", w_name(&self.part, cell, "p")?);
         let count = self.part.child_count(cell);
         self.part.replace_children(cell, count..count, &markup)?;

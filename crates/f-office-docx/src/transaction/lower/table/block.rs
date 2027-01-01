@@ -50,7 +50,7 @@ pub struct CellBlock {
 /// The rows of the vertical merge of the cell `cell` of the row `row` of `grid`: from the row
 /// of the cell that starts the merge to the row of its last cell that continues it. A cell in no
 /// merge is in its own row only.
-fn merge_rows(grid: &[GridRow], row: usize, cell: &GridCell) -> (usize, usize) {
+pub(super) fn merge_rows(grid: &[GridRow], row: usize, cell: &GridCell) -> (usize, usize) {
     let in_column = |index: usize| {
         grid.get(index)
             .and_then(|other| other.starting_at(cell.start))

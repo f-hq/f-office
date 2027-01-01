@@ -61,7 +61,8 @@ pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
 pub use lower::shared_definitions::DefinitionKey;
 pub use lower::table::{
-    CellAlignment, CellBlock, CellBorderSides, CellProperty, NewTable, TableFit, TablePart,
+    CellAlignment, CellBlock, CellBorderSides, CellDeletion, CellProperty, CellTextDirection,
+    NewTable, TableFit, TablePart,
 };
 pub use markup_text::MarkupText;
 pub use object_files::PictureFile;
@@ -440,6 +441,75 @@ pub enum Edit {
         first: NodeKey,
         /// The cell of the opposite corner, or an element within it.
         last: NodeKey,
+    },
+    /// Splits the cells of the block of cells from the cell `first` to the cell `last`, grown
+    /// until every cell that it touches lies in it whole, as Word's Split Cells does: each cell,
+    /// or the one cell that the block's cells merge into first when `merge` and the block has
+    /// more cells than one ([`Edit::MergeCells`]), becomes `columns` cells across and `rows`
+    /// cells down. The new cells across share the cell's width equally, the twips that the share
+    /// leaves going one each to the first of them, and the other rows' cells keep their widths,
+    /// so that the table's grid (`w:tblGrid`) gains the lines of the new cells and the cells
+    /// across them span more of its columns. A cell of one row becomes `rows` rows, the new rows
+    /// below it, with the other cells of its row merged down over them (`w:vMerge`); a vertically
+    /// merged cell keeps its rows, which its new cells share, and `rows` must divide their
+    /// number. The content of the cell goes into the new cells in the order of the text, one
+    /// block each, the last taking the rest, and each new cell has the properties of the cell it
+    /// comes from and the width of its columns (`w:tcW` in twips). A count of none, more rows
+    /// than one where the block's cells have rows of different numbers, a table that would have
+    /// more columns or rows than an edit makes, and a block with a cell within a content control
+    /// are refused. The caret goes to the start of the first new cell.
+    SplitCells {
+        /// A cell of a corner of the block, or an element within it.
+        first: NodeKey,
+        /// The cell of the opposite corner, or an element within it.
+        last: NodeKey,
+        /// The cells across that each cell becomes.
+        columns: usize,
+        /// The cells down that each cell becomes.
+        rows: usize,
+        /// Whether the block's cells merge into one cell first.
+        merge: bool,
+    },
+    /// Deletes the block of cells from the cell `first` to the cell `last`, grown until every
+    /// cell that it touches lies in it whole, as Word's Delete Cells does with the choice
+    /// `deletion` ([`CellDeletion`]): the cells go and the cells on their right move left, or
+    /// the cells below them move up, or their whole rows ([`Edit::DeleteRows`]) or whole
+    /// columns ([`Edit::DeleteColumns`]) go. A cell that moves keeps its width, and the table's
+    /// grid takes the new places of the cells; a vertical merge that a move breaks ends where
+    /// its cells stop meeting. The caret goes to the start of the cell that takes the block's
+    /// first place, or of the nearest cell that stays.
+    DeleteCells {
+        /// A cell of a corner of the block, or an element within it.
+        first: NodeKey,
+        /// The cell of the opposite corner, or an element within it.
+        last: NodeKey,
+        /// What goes and what moves.
+        deletion: CellDeletion,
+    },
+    /// Splits the table that holds the cell `cell` above the cell's row, as Word's Split Table
+    /// (Ctrl+Shift+Enter) does: the rows from the cell's row down move, with their elements, to
+    /// a new table after an empty paragraph, with a copy of the table's properties (`w:tblPr`)
+    /// and grid (`w:tblGrid`). A vertical merge across the split ends above it and starts again
+    /// below it. In the table's first row, an empty paragraph goes before the table, which stays
+    /// whole. A split between rows within one content control is refused. The caret goes to the
+    /// new paragraph.
+    SplitTable {
+        /// The cell, or an element within it.
+        cell: NodeKey,
+    },
+    /// Makes the rows from the row of the cell `first` to the row of the cell `last` repeat at
+    /// the top of each page that the table goes on to (`w:tblHeader`) when `repeat`, as Word's
+    /// Repeat Header Rows does, or stop repeating, with the header rows below them, since only
+    /// the rows at a table's top repeat. Refused unless each row above them repeats, as Word
+    /// offers the command only in the table's first row and below its header rows. The caret
+    /// goes to the start of the first row.
+    SetHeaderRows {
+        /// A cell of the first row, or an element within it.
+        first: NodeKey,
+        /// A cell of the last row, or an element within it.
+        last: NodeKey,
+        /// Whether the rows repeat.
+        repeat: bool,
     },
     /// Gives each column of the grid of the block of cells from the cell `first` to the cell
     /// `last`, grown until every cell that it touches lies in it whole, one width, as Word's

@@ -94,11 +94,15 @@ fn places(edit: &Edit) -> Option<Places> {
         Edit::CopyFormatting { to, .. } => ends(to),
         Edit::InsertRows { cell, .. }
         | Edit::InsertColumns { cell, .. }
+        | Edit::SplitTable { cell }
         | Edit::ResizeTableColumn { cell, .. }
         | Edit::ResizeTableRow { cell, .. } => one(*cell),
         Edit::DeleteRows { first, last }
         | Edit::DeleteColumns { first, last }
         | Edit::MergeCells { first, last }
+        | Edit::SplitCells { first, last, .. }
+        | Edit::DeleteCells { first, last, .. }
+        | Edit::SetHeaderRows { first, last, .. }
         | Edit::DistributeColumns { first, last }
         | Edit::SetCellSize { first, last, .. }
         | Edit::SetCellBorders { first, last, .. } => two(*first, *last),

@@ -48,8 +48,8 @@ use super::markup::{
 };
 use super::shown::{Display, showing_all};
 use super::{
-    BlockChange, ChangeSet, Edit, EditDefinitions, EditPosition, EditRange, PositionMap, Refusal,
-    SourceParts, TextChange,
+    BlockChange, CellDeletion, ChangeSet, Edit, EditDefinitions, EditPosition, EditRange,
+    PositionMap, Refusal, SourceParts, TextChange,
 };
 use crate::ns::{W, W14, XML};
 use crate::revisions::MarkupMode;
@@ -182,6 +182,10 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::InsertRows { .. }
             | Edit::DeleteRows { .. }
             | Edit::DeleteTable { .. }
+            | Edit::DeleteCells {
+                deletion: CellDeletion::EntireRows,
+                ..
+            }
             | Edit::FinishMove { .. }
     )
 }
@@ -652,7 +656,11 @@ impl<'d> Work<'d> {
             | Edit::DeleteColumns { .. }
             | Edit::DeleteTable { .. }
             | Edit::SetCellProperties { .. }
-            | Edit::MergeCells { .. } => self.table(edit).map(Some),
+            | Edit::MergeCells { .. }
+            | Edit::SplitCells { .. }
+            | Edit::DeleteCells { .. }
+            | Edit::SplitTable { .. }
+            | Edit::SetHeaderRows { .. } => self.table(edit).map(Some),
             Edit::ResizeTableColumn { .. }
             | Edit::ResizeTableRow { .. }
             | Edit::SetCellSize { .. }

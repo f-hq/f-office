@@ -12,11 +12,15 @@
 
 mod block;
 mod borders;
+mod cell_split;
+mod cells;
 mod deleted;
 mod fit;
 mod merge;
 mod place;
+mod regrid;
 mod resize;
+mod split;
 
 use std::fmt::Write as _;
 
@@ -24,6 +28,7 @@ use f_office_xml::{NodeKey, escaped};
 
 pub use block::{CellBlock, TablePart};
 pub use borders::CellBorderSides;
+pub use cells::CellDeletion;
 pub use fit::TableFit;
 
 use super::super::elements::{property_elements, property_elements_without};
@@ -107,6 +112,40 @@ pub enum CellProperty {
     VerticalAlignment(Option<CellAlignment>),
     /// The preferred width in twips (`w:tcW`).
     Width(Option<u32>),
+    /// The direction of the text (`w:textDirection`), as Word's Text Direction sets it; none
+    /// is upright from left to right.
+    TextDirection(Option<CellTextDirection>),
+}
+
+/// A turned direction of a cell's text (`w:textDirection` of the cell's properties, with the
+/// names of `ST_TextDirection` of ECMA-376 Part 1), as the choices of Word's Text Direction
+/// set it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CellTextDirection {
+    /// Turned a quarter to the right: the text reads from top to bottom, and the lines stack
+    /// from right to left (`tbRl`).
+    TopToBottom,
+    /// Turned a quarter to the left: the text reads from bottom to top, and the lines stack
+    /// from left to right (`btLr`).
+    BottomToTop,
+    /// Turned a quarter to the right with East Asian glyphs standing upright (`tbRlV`).
+    EastAsianTopToBottom,
+    /// Upright lines from left to right with East Asian glyphs turned a quarter to the left
+    /// (`lrTbV`).
+    EastAsianHorizontal,
+}
+
+impl CellTextDirection {
+    /// The direction's name in `ST_TextDirection`.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::TopToBottom => "tbRl",
+            Self::BottomToTop => "btLr",
+            Self::EastAsianTopToBottom => "tbRlV",
+            Self::EastAsianHorizontal => "lrTbV",
+        }
+    }
 }
 
 /// How a cell takes part in a vertical merge (`w:vMerge`).
@@ -367,6 +406,24 @@ impl Work<'_> {
                 return self.set_cell_properties(cells, properties);
             }
             Edit::MergeCells { first, last } => self.merge_cells(*first, *last)?,
+            Edit::SplitCells {
+                first,
+                last,
+                columns,
+                rows,
+                merge,
+            } => self.split_cells((*first, *last), (*columns, *rows), *merge)?,
+            Edit::DeleteCells {
+                first,
+                last,
+                deletion,
+            } => self.delete_cells((*first, *last), *deletion)?,
+            Edit::SplitTable { cell } => self.split_table(*cell)?,
+            Edit::SetHeaderRows {
+                first,
+                last,
+                repeat,
+            } => self.set_header_rows((*first, *last), *repeat)?,
             _ => return Err(Refusal::NoSuchElement),
         };
         Ok(EditRange::caret(EditPosition::new(
@@ -1421,6 +1478,10 @@ impl Work<'_> {
                         }
                         None => self.remove_children(own, &["tcW"])?,
                     },
+                    CellProperty::TextDirection(direction) => {
+                        let name = direction.map(CellTextDirection::name);
+                        self.set_value(own, CELL, "textDirection", name)?;
+                    }
                 }
             }
             self.remove_if_empty(own)?;
