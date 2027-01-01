@@ -579,6 +579,85 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
 }
 
 #[test]
+fn places_object_enlarged_text_lines_on_document_grid_from_single_extent() {
+    // Fake font at 12 pt (sz=24): ascent = 9.6 pt (40 dots at 300 dpi), descent = 2.4 pt
+    // (10 dots), single = 12.0 pt (50 dots). Every grid step is at 300 dpi (4.8 twips/dot).
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let measure = |pitch_twips: u32, line: u32, rule: &str, height_twips: i64, pos: i32| {
+        let pos_xml = if pos != 0 {
+            format!(r#"<w:position w:val="{pos}"/>"#)
+        } else {
+            String::new()
+        };
+        let obj = inline_box_run(
+            &format!(r#"{pos_xml}<w:sz w:val="24"/>"#),
+            254_000,
+            height_twips * 635,
+        );
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="{rule}"/></w:pPr>"#,
+                r#"{obj}"#,
+                r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>b</w:t></w:r></w:p>"#,
+                r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="{pitch_twips}"/></w:sectPr>"#,
+            ),
+            line = line,
+            rule = rule,
+            obj = obj,
+            pitch_twips = pitch_twips,
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        (at(&list, 'a').1, at(&list, 'b').1)
+    };
+
+    // 1. Lowered inline object beside text on pitch = 320 twips (16 pt): height = 360 twips
+    //    (18 pt), pos = -14 (-7 pt) -> above = 11 pt, depth = 7 pt, single extent = 18 pt -> 2
+    //    steps (32 pt). Auto(240), Auto(360), Auto(480), Auto(180), and AtLeast(480) (24 pt <=
+    //    32 pt) all place both line `a` and the following line `b` identically.
+    let lowered_single = measure(320, 240, "auto", 360, -14);
+    for (line, rule) in [
+        (360, "auto"),
+        (480, "auto"),
+        (180, "auto"),
+        (480, "atLeast"),
+    ] {
+        assert_eq!(measure(320, line, rule, 360, -14), lowered_single);
+    }
+
+    // 2. AtLeast(720) (36 pt > 32 pt) adds the 4 pt (16.67 -> 17 dots at 300 dpi) excess above
+    //    the grid-padded baseline without inflating to a third grid step.
+    let lowered_tall_min = measure(320, 720, "atLeast", 360, -14);
+    assert_eq!(
+        (
+            lowered_tall_min.0 - lowered_single.0,
+            lowered_tall_min.1 - lowered_single.1
+        ),
+        (17, 17)
+    );
+
+    // 3. Tall unshifted inline object beside text on pitch = 360 twips (18 pt): height = 320
+    //    twips (16 pt), single extent = 16 + 2.4 = 18.4 pt -> 2 steps (36 pt). Multiple spacings
+    //    1.25x, 1.5x, and 2.0x all match single spacing instead of inflating by (m - 1) * single.
+    let tall_single = measure(360, 240, "auto", 320, 0);
+    for line in [300, 360, 480] {
+        assert_eq!(measure(360, line, "auto", 320, 0), tall_single);
+    }
+
+    // 4. Tall unshifted inline object fitting inside 1 wide grid step (pitch = 440 twips = 22 pt,
+    //    height = 300 twips = 15 pt -> single extent 17.4 pt <= 22 pt): Auto(360) takes 1.5 * 22
+    //    = 33 pt (137.5 -> 138 dots) and Auto(480) takes 2.0 * 22 = 44 pt (183.3 -> 183 dots,
+    //    +45 dots).
+    let wide_15 = measure(440, 360, "auto", 300, 0);
+    let wide_20 = measure(440, 480, "auto", 300, 0);
+    assert_eq!(wide_20.1 - wide_15.1, 45);
+
+    // 5. Exact(400) (20 pt) ignores the document grid and stays shorter than 2 grid steps (32 pt).
+    assert!(measure(320, 400, "exact", 360, -14).1 < lowered_single.1);
+}
+
+#[test]
 fn centers_at_least_grid_text_between_its_exact_top_and_bottom_dots() {
     // At 300 dpi on pitch = 312 twips (65 dots), a line of at least `min` without space after,
     // whose minimum is taller than its one grid step. The text's exact top lies at
