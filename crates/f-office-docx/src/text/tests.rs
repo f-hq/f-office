@@ -11169,6 +11169,25 @@ fn decomposed_thai_sara_am_writes_its_nikhahit_as_an_extra_glyph() {
 }
 
 #[test]
+fn decomposed_indic_split_vowels_mark_extra_glyphs() {
+    // Bengali `কো` (3 glyphs for 2 chars), Tamil `கொ` (3 glyphs for 2 chars), and Sinhala `කෝ`
+    // (4 glyphs for 2 chars) all mark their extra middle glyph(s) as `Decomposed` rather than
+    // duplicating the trailing vowel sign.
+    assert_eq!(
+        super::decomposed_cluster_offsets(&['\u{0995}', '\u{09CB}'], 3),
+        (1, 0)
+    );
+    assert_eq!(
+        super::decomposed_cluster_offsets(&['\u{0B95}', '\u{0BCA}'], 3),
+        (1, 0)
+    );
+    assert_eq!(
+        super::decomposed_cluster_offsets(&['\u{0D9A}', '\u{0DDD}'], 4),
+        (2, 0)
+    );
+}
+
+#[test]
 fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning() {
     struct PropPunctFonts;
 

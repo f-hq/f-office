@@ -1202,7 +1202,8 @@ fn prepare_groups<'a, W: Write>(
         let mut glyphs = Vec::with_capacity(places.len());
         let mut any_actual = false;
         let multi = places.len() > 1;
-        for (idx, (orig, upright_g)) in places.iter().zip(shown_slice).enumerate() {
+        let glyph_texts = text::cluster_glyph_texts(group_text, shown_slice, &shown.glyphs);
+        for ((orig, upright_g), glyph_text) in places.iter().zip(shown_slice).zip(&glyph_texts) {
             let adv = state
                 .fonts
                 .db()
@@ -1213,12 +1214,12 @@ fn prepare_groups<'a, W: Write>(
                 })?;
             let used = state.fonts.get_or_register(run.font, &mut state.pdf)?;
             let width_1000 = f32::from(adv) / used.units_per_em() * 1000.0;
-            let glyph_text = if multi {
-                if idx == 0 { group_text } else { "" }
+            let slot = if multi || glyph_text.is_empty() {
+                crate::fonts::TextSlot::Provisional
             } else {
-                group_text
+                crate::fonts::TextSlot::Standalone
             };
-            let mapped = used.record_glyph(orig.id, glyph_text)?;
+            let mapped = used.record_glyph(orig.id, glyph_text.as_ref(), slot)?;
             if mapped.needs_actual_text {
                 any_actual = true;
             }

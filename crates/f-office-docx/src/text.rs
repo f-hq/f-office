@@ -1670,14 +1670,18 @@ fn retain_shaped_stretches(stretches: &mut Vec<Stretch>, chars: &[char], after: 
 }
 
 /// Returns `(decomposed_extra, base_ligature_extra)` for a cluster of `group` shaped into
-/// `glyph_count` glyphs. An Arabic or Thai cluster with more glyphs than characters has
+/// `glyph_count` glyphs. A complex-script cluster (Arabic, Thai, or Indic split-vowel scripts
+/// such as Bengali, Tamil, Malayalam, Oriya, and Sinhala) with more glyphs than characters has
 /// `glyph_count - group.len()` extra glyphs after `g_0`: the detached mark glyphs of an Arabic
-/// ligature, or the NIKHAHIT that a Thai SARA AM draws before its tone mark and its SARA AA. An
-/// Arabic cluster with `1 < glyph_count < group.len()` that ends on a base letter absorbs its
-/// medial combining-mark characters into `g_0`.
+/// ligature, the NIKHAHIT of a Thai SARA AM, or the middle glyph of a split vowel. An Arabic
+/// cluster with `1 < glyph_count < group.len()` that ends on a base letter absorbs its medial
+/// combining-mark characters into `g_0`.
 fn decomposed_cluster_offsets(group: &[char], glyph_count: usize) -> (usize, usize) {
     let script = group.first().and_then(|&ch| ShapedScript::of(ch));
-    if !matches!(script, Some(ShapedScript::Arabic | ShapedScript::Thai)) {
+    if matches!(
+        script,
+        None | Some(ShapedScript::Latin | ShapedScript::Emoji)
+    ) {
         return (0, 0);
     }
     if glyph_count > group.len() {

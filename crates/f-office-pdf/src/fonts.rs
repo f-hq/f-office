@@ -69,14 +69,32 @@ struct GlyphCodes {
     of_glyph: HashMap<u16, Vec<u16>>,
 }
 
+/// Whether a glyph's recorded `/ToUnicode` text is locked by a standalone single-glyph
+/// occurrence or provisional inside a multi-glyph or empty-text `/ActualText` span.
+///
+/// For CFF/OTF fonts (`CIDFontType0`), each glyph in the subset has exactly one CID equal to its
+/// subset glyph index (`own = false`). Marking cluster-split and empty-text entries as
+/// [`Self::Provisional`] lets a later standalone occurrence claim the glyph's single `/ToUnicode`
+/// slot without breaking the earlier `/ActualText` span or corrupting CFF glyph indices.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextSlot {
+    /// Standalone single-glyph occurrence.
+    Standalone,
+    /// Glyph inside a multi-glyph or empty-text group already wrapped in `/ActualText`.
+    Provisional,
+}
+
 /// One code of a font: the glyph that it draws and the text that it writes.
 struct GlyphCode {
     /// The glyph's ID in the font file, for its width in `/W`.
     glyph: u16,
     /// The glyph's ID in the subset, for `/CIDToGIDMap`.
     subset: u16,
-    /// The text, or `None` for code 0 until a glyph writes a text with it.
+    /// The text, or `None` until a glyph writes a non-empty text with it.
     text: Option<String>,
+    /// Whether `text` is provisional and may be upgraded by a later [`TextSlot::Standalone`]
+    /// occurrence on a CFF font.
+    provisional: bool,
 }
 
 impl GlyphCodes {
@@ -87,17 +105,34 @@ impl GlyphCodes {
                 glyph: 0,
                 subset: 0,
                 text: None,
+                provisional: true,
             }],
             of_glyph: HashMap::from([(0, vec![0])]),
         }
     }
 
-    /// The code that draws `glyph`, the subset's glyph `subset`, with `text`. A code of the glyph
-    /// that writes `text`, or no text yet, serves. Otherwise a new code, when `own` lets a glyph
-    /// have more than one code or the glyph has none, while the 16-bit codes last; otherwise the
-    /// glyph's first code, whose text then needs `/ActualText`. `None` when a new glyph finds no
-    /// code left.
-    fn code(&mut self, (glyph, subset): (u16, u16), text: &str, own: bool) -> Option<MappedGlyph> {
+    /// The code that draws `glyph`, the subset's glyph `subset`, with `text`.
+    ///
+    /// When `own` is true (TrueType fonts with `/CIDToGIDMap`), each `(glyph, text)` pair gets its
+    /// own CID while 16-bit codes last. When `own` is false (CFF/OTF fonts, where every CID must
+    /// equal its subset glyph index), each glyph keeps a single CID and [`TextSlot::Standalone`]
+    /// occurrences may upgrade a [`TextSlot::Provisional`] or empty `/ToUnicode` entry so clusters
+    /// never poison standalone glyphs.
+    fn code(
+        &mut self,
+        (glyph, subset): (u16, u16),
+        text: &str,
+        own: bool,
+        slot: TextSlot,
+    ) -> Option<MappedGlyph> {
+        if own {
+            return self.code_with_own((glyph, subset), text);
+        }
+        self.code_single((glyph, subset), text, slot)
+    }
+
+    /// TrueType path (`own = true`): allocates a dedicated CID per `(glyph, text)` pair.
+    fn code_with_own(&mut self, (glyph, subset): (u16, u16), text: &str) -> Option<MappedGlyph> {
         if let Some(cid) = self.serving(glyph, text) {
             return Some(MappedGlyph {
                 cid,
@@ -108,14 +143,39 @@ impl GlyphCodes {
             .of_glyph
             .get(&glyph)
             .and_then(|codes| codes.first().copied());
-        let added = if own || first.is_none() {
-            self.add((glyph, subset), text)
-        } else {
-            None
-        };
+        let added = self.add((glyph, subset), Some(text.to_owned()), false);
         added.or(first).map(|cid| MappedGlyph {
             cid,
             needs_actual_text: added.is_none(),
+        })
+    }
+
+    /// CFF/OTF path (`own = false`): strictly one CID per glyph (`cid == subset`), upgrading
+    /// empty or provisional cluster entries when a standalone occurrence arrives.
+    fn code_single(
+        &mut self,
+        (glyph, subset): (u16, u16),
+        text: &str,
+        slot: TextSlot,
+    ) -> Option<MappedGlyph> {
+        let Some(cid) = self
+            .of_glyph
+            .get(&glyph)
+            .and_then(|codes| codes.first().copied())
+        else {
+            let stored = (!text.is_empty()).then(|| text.to_owned());
+            let provisional = stored.is_none() || slot == TextSlot::Provisional;
+            let cid = self.add((glyph, subset), stored, provisional)?;
+            return Some(MappedGlyph {
+                cid,
+                needs_actual_text: false,
+            });
+        };
+        let entry = self.entries.get_mut(usize::from(cid))?;
+        let needs_actual_text = update_single_entry(entry, text, slot);
+        Some(MappedGlyph {
+            cid,
+            needs_actual_text,
         })
     }
 
@@ -130,17 +190,24 @@ impl GlyphCodes {
         })?;
         if let Some(code) = entries.get_mut(usize::from(cid)) {
             code.text.get_or_insert_with(|| text.to_owned());
+            code.provisional = false;
         }
         Some(cid)
     }
 
     /// A new code that draws `glyph` with `text`, or `None` when the 16-bit codes are used up.
-    fn add(&mut self, (glyph, subset): (u16, u16), text: &str) -> Option<u16> {
+    fn add(
+        &mut self,
+        (glyph, subset): (u16, u16),
+        text: Option<String>,
+        provisional: bool,
+    ) -> Option<u16> {
         let cid = u16::try_from(self.entries.len()).ok()?;
         self.entries.push(GlyphCode {
             glyph,
             subset,
-            text: Some(text.to_owned()),
+            text,
+            provisional,
         });
         self.of_glyph.entry(glyph).or_default().push(cid);
         Some(cid)
@@ -258,19 +325,48 @@ impl UsedFont {
     }
 
     /// Adds `orig_gid` to the subset and gives the code that draws it with `text` in
-    /// `/ToUnicode`: a code of its own for each text of the glyph. A CFF font program draws for
-    /// each code the glyph of the same number, so a glyph of a CFF font keeps one code, and a
-    /// second text of it needs `/ActualText`.
-    pub(crate) fn record_glyph(&mut self, orig_gid: u32, text: &str) -> Result<MappedGlyph, Error> {
+    /// `/ToUnicode`: a code of its own for each text of the glyph on TrueType fonts. A CFF font
+    /// program draws for each code the glyph of the same number, so a glyph of a CFF font keeps
+    /// one code, and a second text of it needs `/ActualText` while [`TextSlot::Standalone`]
+    /// occurrences may upgrade a [`TextSlot::Provisional`] cluster entry.
+    pub(crate) fn record_glyph(
+        &mut self,
+        orig_gid: u32,
+        text: &str,
+        slot: TextSlot,
+    ) -> Result<MappedGlyph, Error> {
         let glyph = u16::try_from(orig_gid).map_err(|_| Error::UnknownGlyph {
             font: self.id,
             glyph: orig_gid,
         })?;
         let subset = self.remapper.remap(glyph);
-        self.codes
-            .code((glyph, subset), text, !self.is_cff)
-            .ok_or_else(|| Error::Write("a font of the PDF needs more than 65,536 codes".into()))
+        let mapped = self
+            .codes
+            .code((glyph, subset), text, !self.is_cff, slot)
+            .ok_or_else(|| Error::Write("a font of the PDF needs more than 65,536 codes".into()))?;
+        debug_assert!(!self.is_cff || mapped.cid == subset);
+        Ok(mapped)
     }
+}
+
+/// Reconciles one occurrence of a CFF glyph with its existing single [`GlyphCode`] entry,
+/// returning whether the occurrence needs an `/ActualText` span.
+fn update_single_entry(entry: &mut GlyphCode, text: &str, slot: TextSlot) -> bool {
+    if text.is_empty() {
+        return entry.text.is_some();
+    }
+    if entry.text.as_deref() == Some(text) {
+        if slot == TextSlot::Standalone {
+            entry.provisional = false;
+        }
+        return false;
+    }
+    if entry.text.is_none() || (entry.provisional && slot == TextSlot::Standalone) {
+        entry.text = Some(text.to_owned());
+        entry.provisional = slot == TextSlot::Provisional;
+        return false;
+    }
+    true
 }
 
 /// Emits one subsetted font (`FontFile`, `FontDescriptor`, `ToUnicode` `CMap`, `CIDFont`,

@@ -3142,4 +3142,373 @@ fn keeps_in_page_vertices_of_off_page_group_clips_at_their_half_emus() {
     assert!(reads_as(clip[1], top.units()), "{clip:?} vs {top:?}");
 }
 
+/// Renders page 0 of `pdf` at 1x scale via `hayro` and returns raw RGBA bytes for pixel-identity
+/// verification.
+fn render_rgba(pdf: &[u8]) -> Vec<u8> {
+    let doc = Pdf::new(pdf.to_vec()).unwrap();
+    let cache = hayro::RenderCache::new();
+    let pixmap = hayro::render(
+        &doc.pages()[0],
+        &cache,
+        &InterpreterSettings::default(),
+        &hayro::RenderSettings::default(),
+        &hayro::PixmapSettings::default(),
+    );
+    pixmap.data_as_u8_slice().to_vec()
+}
+
+/// Builds the CFF table bytes for [`synthetic_cff_font`]: 6 glyphs (`.notdef` + `'a'`..`'e'`),
+/// each with a distinct rectangular Type 2 `CharString` so any CID-to-GID mismatch changes rendered
+/// pixels immediately.
+fn synthetic_cff_table() -> Vec<u8> {
+    fn index(items: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&u16::try_from(items.len()).unwrap().to_be_bytes());
+        if items.is_empty() {
+            return out;
+        }
+        out.push(2);
+        let mut offset = 1_u16;
+        out.extend_from_slice(&offset.to_be_bytes());
+        for item in items {
+            offset += u16::try_from(item.len()).unwrap();
+            out.extend_from_slice(&offset.to_be_bytes());
+        }
+        for item in items {
+            out.extend_from_slice(item);
+        }
+        out
+    }
+    fn cff_int(val: i32) -> Vec<u8> {
+        if (-107..=107).contains(&val) {
+            vec![u8::try_from(val + 139).unwrap()]
+        } else {
+            let mut v = vec![28];
+            v.extend_from_slice(&i16::try_from(val).unwrap().to_be_bytes());
+            v
+        }
+    }
+    fn rect_cs(x: i32, y: i32, w: i32, h: i32) -> Vec<u8> {
+        [
+            cff_int(x),
+            cff_int(y),
+            vec![21],
+            cff_int(w),
+            vec![6],
+            cff_int(h),
+            vec![7],
+            cff_int(-w),
+            vec![6, 14],
+        ]
+        .concat()
+    }
+    let cs = [
+        rect_cs(50, 50, 400, 600),
+        rect_cs(50, 0, 120, 700),
+        rect_cs(330, 0, 120, 700),
+        rect_cs(50, 550, 400, 150),
+        rect_cs(50, 0, 400, 150),
+        rect_cs(120, 150, 260, 400),
+    ];
+    let cs_refs: Vec<&[u8]> = cs.iter().map(Vec::as_slice).collect();
+    let charstrings = index(&cs_refs);
+    let charset: Vec<u8> = [0_u8]
+        .into_iter()
+        .chain(
+            [66_u16, 67, 68, 69, 70]
+                .into_iter()
+                .flat_map(u16::to_be_bytes),
+        )
+        .collect();
+    let private_dict = [cff_int(500), vec![20], cff_int(500), vec![21]].concat();
+    let (name_idx, string_idx, subr_idx) = (index(&[b"TestCFF"]), index(&[]), index(&[]));
+    let top_dict = |charset_off: i32, cs_off: i32, priv_off: i32| -> Vec<u8> {
+        let i5 = |v: i32| [vec![29], v.to_be_bytes().to_vec()].concat();
+        [
+            i5(charset_off),
+            vec![15],
+            i5(cs_off),
+            vec![17],
+            i5(i32::try_from(private_dict.len()).unwrap()),
+            i5(priv_off),
+            vec![18],
+        ]
+        .concat()
+    };
+    let dummy_top = index(&[&top_dict(0, 0, 0)]);
+    let charset_off =
+        i32::try_from(4 + name_idx.len() + dummy_top.len() + string_idx.len() + subr_idx.len())
+            .unwrap();
+    let cs_off = charset_off + i32::try_from(charset.len()).unwrap();
+    let priv_off = cs_off + i32::try_from(charstrings.len()).unwrap();
+    let top_idx = index(&[&top_dict(charset_off, cs_off, priv_off)]);
+    [
+        &[1_u8, 0, 4, 1][..],
+        &name_idx,
+        &top_idx,
+        &string_idx,
+        &subr_idx,
+        &charset,
+        &charstrings,
+        &private_dict,
+    ]
+    .concat()
+}
+
+/// Builds a minimal valid OpenType CFF (`OTTO`) font in memory mapping `'a'`..`'e'` to GIDs 1..=5.
+fn synthetic_cff_font() -> (FontDb, FontId) {
+    let cff = synthetic_cff_table();
+    let mut head = vec![0_u8; 54];
+    head[0..4].copy_from_slice(&[0, 1, 0, 0]);
+    head[12..16].copy_from_slice(&0x5F0F_3CF5_u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+    head[40..42].copy_from_slice(&500_i16.to_be_bytes());
+    head[42..44].copy_from_slice(&700_i16.to_be_bytes());
+    let mut hhea = vec![0_u8; 36];
+    hhea[0..4].copy_from_slice(&[0, 1, 0, 0]);
+    hhea[4..6].copy_from_slice(&800_i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-200_i16).to_be_bytes());
+    hhea[34..36].copy_from_slice(&6_u16.to_be_bytes());
+    let hmtx: Vec<u8> = (0..6)
+        .flat_map(|_| [500_u16.to_be_bytes(), 0_u16.to_be_bytes()].concat())
+        .collect();
+    let maxp = [0, 0, 0x50, 0, 0, 6];
+    let mut os2 = vec![0_u8; 78];
+    os2[0..2].copy_from_slice(&1_u16.to_be_bytes());
+    os2[68..70].copy_from_slice(&800_i16.to_be_bytes());
+    os2[70..72].copy_from_slice(&(-200_i16).to_be_bytes());
+    let post = [
+        0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0,
+    ];
+    let cmap: Vec<u8> = [
+        0_u16,
+        1,
+        3,
+        1,
+        0,
+        12,
+        4,
+        32,
+        0,
+        4,
+        4,
+        1,
+        0,
+        0x0065,
+        0xFFFF,
+        0,
+        0x0061,
+        0xFFFF,
+        (-96_i16).cast_unsigned(),
+        1,
+        0,
+        0,
+    ]
+    .into_iter()
+    .flat_map(u16::to_be_bytes)
+    .collect();
+    let name_bytes: Vec<u8> = "TestCFF"
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let name: Vec<u8> = [
+        0_u16,
+        1,
+        18,
+        3,
+        1,
+        0x0409,
+        1,
+        u16::try_from(name_bytes.len()).unwrap(),
+        0,
+    ]
+    .into_iter()
+    .flat_map(u16::to_be_bytes)
+    .chain(name_bytes)
+    .collect();
+    let tables: [(&[u8; 4], &[u8]); 9] = [
+        (b"CFF ", &cff),
+        (b"OS/2", &os2),
+        (b"cmap", &cmap),
+        (b"head", &head),
+        (b"hhea", &hhea),
+        (b"hmtx", &hmtx),
+        (b"maxp", &maxp),
+        (b"name", &name),
+        (b"post", &post),
+    ];
+    let mut sfnt = [b"OTTO".as_slice(), &[0, 9, 0, 128, 0, 3, 0, 16]].concat();
+    let mut offset = 12 + tables.len() * 16;
+    for (tag, data) in &tables {
+        sfnt.extend_from_slice(*tag);
+        sfnt.extend_from_slice(&0_u32.to_be_bytes());
+        sfnt.extend_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+        sfnt.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in &tables {
+        sfnt.extend_from_slice(data);
+        sfnt.resize((sfnt.len() + 3) & !3, 0);
+    }
+    let mut db = FontDb::new();
+    let id = db.add_font(sfnt).unwrap()[0];
+    (db, id)
+}
+
+/// Builds one 18 pt [`GlyphRun`] whose glyphs all share the full text range of `text`.
+fn cluster_run(font: FontId, size_pt: i64, text: &str, glyphs: &[(u32, i64)], y: i64) -> Item {
+    let end = u32::try_from(text.len()).unwrap();
+    Item::Glyphs(GlyphRun {
+        font,
+        size: Length::from_units(size_pt * POINT),
+        color: Rgb::BLACK,
+        text: text.to_owned(),
+        glyphs: glyphs
+            .iter()
+            .map(|&(id, x)| Glyph {
+                id,
+                x: Length::from_units(x * POINT),
+                y: Length::from_units(y * POINT),
+                text_start: 0,
+                text_end: end,
+            })
+            .collect(),
+        outline: None,
+        filled: true,
+        effect: false,
+        turn: None,
+    })
+}
+
+#[test]
+fn truetype_multi_glyph_clusters_map_logical_tounicode_for_indic_and_rtl() {
+    let (fonts, font) = carlito().unwrap();
+    let (ga, gb, gc) = (
+        fonts.glyph_id(font, 'a').unwrap(),
+        fonts.glyph_id(font, 'b').unwrap(),
+        fonts.glyph_id(font, 'c').unwrap(),
+    );
+    let cluster =
+        |text: &str, glyphs: &[(u32, i64)], y: i64| cluster_run(font, 12, text, glyphs, y);
+    let items = vec![
+        cluster("ਕਿ", &[(ga, 72), (gb, 80)], 80),
+        cluster("ਕ", &[(gb, 72)], 100),
+        cluster("কো", &[(ga, 72), (gb, 80), (gc, 88)], 120),
+        cluster("\u{0628}\u{0651}\u{064e}", &[(ga, 72), (gb, 80)], 140),
+        cluster("\u{05e9}\u{05b8}\u{05c1}", &[(ga, 72), (gb, 80)], 160),
+    ];
+    let pdf = write_pdf(&DisplayList::new(vec![page(300, 220, items)]), &fonts).unwrap();
+    let texts: Vec<String> = read(&pdf)[0].shown.iter().map(|g| g.text.clone()).collect();
+    assert_eq!(
+        texts,
+        [
+            "ਕ",
+            "ਿ",
+            "ਕ",
+            "ক",
+            " ",
+            "ো",
+            "\u{064e}\u{0651}",
+            "\u{0628}",
+            "\u{05c1}\u{05b8}",
+            "\u{05e9}",
+        ]
+    );
+    assert_eq!(glyph_maps(&pdf).len(), 1);
+    let single_items = vec![
+        cluster("a", &[(ga, 72)], 80),
+        cluster("b", &[(gb, 80)], 80),
+        cluster("b", &[(gb, 72)], 100),
+        cluster("a", &[(ga, 72)], 120),
+        cluster("b", &[(gb, 80)], 120),
+        cluster("c", &[(gc, 88)], 120),
+        cluster("a", &[(ga, 72)], 140),
+        cluster("b", &[(gb, 80)], 140),
+        cluster("a", &[(ga, 72)], 160),
+        cluster("b", &[(gb, 80)], 160),
+    ];
+    let single_pdf = write_pdf(
+        &DisplayList::new(vec![page(300, 220, single_items)]),
+        &fonts,
+    )
+    .unwrap();
+    assert_eq!(render_rgba(&pdf), render_rgba(&single_pdf));
+}
+
+#[test]
+fn cff_font_multi_glyph_clusters_never_corrupt_glyphs_or_poison_standalone_tounicode() {
+    let (fonts, font) = synthetic_cff_font();
+    let g = |ch: char| fonts.glyph_id(font, ch).unwrap();
+    let make_run =
+        |text: &str, glyphs: &[(u32, i64)], y: i64| cluster_run(font, 18, text, glyphs, y);
+    let cluster_first = vec![
+        make_run("ab", &[(g('b'), 20), (g('a'), 35)], 40),
+        make_run("", &[(g('c'), 55)], 40),
+        make_run("fi", &[(g('d'), 75)], 40),
+        make_run("e\u{0301}", &[(g('e'), 95), (g('c'), 95)], 40),
+        make_run("a", &[(g('a'), 20)], 80),
+        make_run("b", &[(g('b'), 40)], 80),
+        make_run("c", &[(g('c'), 60)], 80),
+        make_run("e", &[(g('e'), 80)], 80),
+    ];
+    let pdf = write_pdf(
+        &DisplayList::new(vec![page(160, 120, cluster_first)]),
+        &fonts,
+    )
+    .unwrap();
+    assert!(
+        pdf.windows(b"/CIDFontType0".len())
+            .any(|w| w == b"/CIDFontType0")
+    );
+    assert!(
+        pdf.windows(b"/CIDFontType0C".len())
+            .any(|w| w == b"/CIDFontType0C")
+    );
+    assert_eq!(glyph_maps(&pdf), [] as [Vec<u16>; 0]);
+    let texts: Vec<String> = read(&pdf)[0].shown.iter().map(|g| g.text.clone()).collect();
+    assert_eq!(texts[3], "fi");
+    assert_eq!(&texts[6..10], ["a", "b", "c", "e"]);
+    let plain = vec![
+        make_run("b", &[(g('b'), 20)], 40),
+        make_run("a", &[(g('a'), 35)], 40),
+        make_run("c", &[(g('c'), 55)], 40),
+        make_run("d", &[(g('d'), 75)], 40),
+        make_run("e", &[(g('e'), 95)], 40),
+        make_run("c", &[(g('c'), 95)], 40),
+        make_run("a", &[(g('a'), 20)], 80),
+        make_run("b", &[(g('b'), 40)], 80),
+        make_run("c", &[(g('c'), 60)], 80),
+        make_run("e", &[(g('e'), 80)], 80),
+    ];
+    let plain_pdf = write_pdf(&DisplayList::new(vec![page(160, 120, plain)]), &fonts).unwrap();
+    let cluster_px = render_rgba(&pdf);
+    assert!(
+        cluster_px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[0] < 200 && px[3] > 0)
+    );
+    assert_eq!(cluster_px, render_rgba(&plain_pdf));
+}
+
+#[test]
+fn cff_font_standalone_before_reordered_cluster_keeps_standalone_tounicode() {
+    let (fonts, font) = synthetic_cff_font();
+    let (ga, gb) = (
+        fonts.glyph_id(font, 'a').unwrap(),
+        fonts.glyph_id(font, 'b').unwrap(),
+    );
+    let items = vec![
+        cluster_run(font, 18, "a", &[(ga, 20)], 80),
+        cluster_run(font, 18, "b", &[(gb, 40)], 80),
+        cluster_run(font, 18, "ab", &[(gb, 20), (ga, 35)], 40),
+    ];
+    let pdf = write_pdf(&DisplayList::new(vec![page(160, 120, items)]), &fonts).unwrap();
+    let texts: Vec<String> = read(&pdf)[0].shown.iter().map(|g| g.text.clone()).collect();
+    assert_eq!(&texts[0..2], ["a", "b"]);
+    assert_eq!(actual_text_spans(&pdf), 1);
+}
+
 mod structure;
