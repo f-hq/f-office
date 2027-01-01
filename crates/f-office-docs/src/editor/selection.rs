@@ -1,7 +1,7 @@
 //! The selection of an editor session: two places of the text of the document's source, the
 //! anchor where the selection started and the focus where it ends, in either order.
 
-use f_office::transaction::{EditPosition, EditRange, SourceDocument, TablePart};
+use f_office::transaction::{Commit, EditPosition, EditRange, SourceDocument, TablePart};
 
 /// The caret or the selection of an editor session (**Selection**): the place where it started
 /// (its anchor) and the place that moves when it grows (its focus), in either order. The caret
@@ -60,6 +60,14 @@ impl Selection {
             focus: range.end,
             cells: None,
         }
+    }
+
+    /// The selection at its text after `commit`; a selection of cells becomes one of text.
+    pub(super) fn after(self, commit: &Commit) -> Self {
+        Self::new(
+            commit.positions.map(self.anchor),
+            commit.positions.map(self.focus),
+        )
     }
 
     /// Whether the selection selects no text: its anchor and focus are one place of the text,

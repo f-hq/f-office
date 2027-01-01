@@ -807,10 +807,7 @@ impl<H: SourceHost> EditorSession<H> {
         if let Some(pasted) = &mut self.pasted {
             pasted.follow((commit.before, commit.after), |at| commit.positions.map(at));
         }
-        self.document.selection = Selection::new(
-            commit.positions.map(self.document.selection.anchor),
-            commit.positions.map(self.document.selection.focus),
-        );
+        self.document.selection = self.document.selection.after(commit);
         self.keep_in_text();
     }
 
@@ -828,10 +825,7 @@ impl<H: SourceHost> EditorSession<H> {
         let before = self.selection_range();
         let commit = self.document.apply(edits, before, mode)?;
         self.follow_places(&commit);
-        self.document.selection = Selection::new(
-            commit.positions.map(self.document.selection.anchor),
-            commit.positions.map(self.document.selection.focus),
-        );
+        self.document.selection = self.document.selection.after(&commit);
         Ok(commit)
     }
 

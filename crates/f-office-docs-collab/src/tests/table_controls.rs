@@ -483,6 +483,40 @@ fn suggested_row_deletions_reach_every_copy_marked_and_a_review_keeps_or_takes_t
     }
 }
 
+/// The other copy takes the new place of the comment and the deletion of its old row at once.
+#[test]
+fn a_comment_that_left_a_row_stays_on_every_copy_when_the_row_goes() {
+    let mut room = Room::new(&document(&["one"], Some((2, 2))), &[1, 2]);
+    sign_in(room.client(0), "Ada", Some(ADA));
+    sign_in(room.client(1), "Bo", Some(BO));
+    let paragraph = first_table_cell(&room.clients[0], (0, 0));
+    let at = |paragraph| EditRange::caret(EditPosition::new(paragraph, 0, Affinity::After));
+    edit(
+        room.client(0),
+        Edit::AddComment {
+            range: at(paragraph),
+            text: "Here?".to_owned(),
+            date: None,
+        },
+    );
+    room.sync();
+    let source = room.clients[0].source();
+    let comment = source.comment_threads()[0].comment.id.clone();
+    let range = at(body_paragraphs(source)[0]);
+    let cell = source.cell_of(paragraph).unwrap();
+    edit(room.client(0), Edit::MoveComment { comment, range });
+    edit(
+        room.client(0),
+        Edit::DeleteRows {
+            first: cell,
+            last: cell,
+        },
+    );
+    room.sync();
+    room.check();
+    assert_eq!(room.clients[1].source().comment_threads().len(), 1);
+}
+
 #[test]
 fn a_deleted_table_goes_from_every_copy() {
     let mut room = Room::new(&document(&["one"], Some((1, 2))), &[1, 2]);

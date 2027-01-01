@@ -73,9 +73,11 @@ fn changes_by(part: &XmlPart, node: NodeKey, author: Option<&str>) -> BTreeSet<N
         .collect()
 }
 
-/// Whether `node` is gone from the part.
+/// Whether `node` is gone from the part, itself or with an element that held it, which a node
+/// of a removed table still names as its parent.
 fn is_gone(part: &XmlPart, node: NodeKey) -> bool {
-    part.parent(node).is_none()
+    let top = std::iter::successors(Some(node), |at| part.parent(*at)).last();
+    top != part.root_element().ok()
 }
 
 /// The bytes that the text `old` keeps at its start and at its end where it becomes `new`.
@@ -253,7 +255,7 @@ struct Before {
     /// The paragraphs within the rows that the review removes, outside the group, each with
     /// the bytes of its text.
     removed: Vec<(NodeKey, usize)>,
-    /// The first paragraph of the text after the group, which takes the places of the group
+    /// The first paragraph of the text after the group that stays, which takes the places of the group
     /// when none of its paragraphs stays.
     after: Option<(NodeKey, String)>,
 }
@@ -830,7 +832,7 @@ impl Work<'_> {
         let removed = self.removed_paragraphs(&rows, &paragraphs);
         let after = paragraphs
             .last()
-            .and_then(|last| self.next_text_paragraph(*last));
+            .and_then(|last| self.next_text_paragraph(*last, &rows));
         Before {
             group,
             touched,
@@ -952,11 +954,23 @@ impl Work<'_> {
             .collect()
     }
 
-    /// The first paragraph of the text after `paragraph` in its story, with its text.
-    fn next_text_paragraph(&self, paragraph: NodeKey) -> Option<(NodeKey, String)> {
+    /// The first paragraph of the text after `paragraph` in its story outside the rows `gone`,
+    /// with its text.
+    fn next_text_paragraph(
+        &self,
+        paragraph: NodeKey,
+        gone: &[NodeKey],
+    ) -> Option<(NodeKey, String)> {
+        let goes: BTreeSet<NodeKey> = gone
+            .iter()
+            .flat_map(|row| self.paragraphs_within(*row))
+            .collect();
         let mut at = paragraph;
         loop {
             at = self.next_paragraph(at)?;
+            if goes.contains(&at) {
+                continue;
+            }
             if let Ok(map) = self.text_map(at) {
                 return Some((at, map.text().to_owned()));
             }

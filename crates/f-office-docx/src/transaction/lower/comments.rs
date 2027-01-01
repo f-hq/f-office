@@ -19,7 +19,7 @@ use crate::kinds;
 use crate::ns::{self, MC, W, W14, W15};
 use crate::params::{HEX_RADIX, MAX_PARA_ID};
 use crate::text_source::{Affinity, SourcePosition};
-use crate::transaction::markup::{elements, index_in_parent};
+use crate::transaction::markup::{elements, index_in_parent, w_child};
 use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 
 /// The digits of a paragraph ID.
@@ -327,25 +327,95 @@ impl Work<'_> {
     /// Removes the marks of the comments `ids` from the main part.
     fn remove_marks(&mut self, ids: &BTreeSet<String>) -> Result<(), Refusal> {
         for mark in self.marks_of(ids) {
-            let gone = if self.part.is(mark, W, "commentReference") {
-                self.part
-                    .parent(mark)
-                    .filter(|run| {
-                        self.part.is(*run, W, "r")
-                            && self
-                                .part
-                                .children(*run)
-                                .filter(|child| self.part.name(*child).is_some())
-                                .all(|child| child == mark || self.part.is(child, W, "rPr"))
-                    })
-                    .unwrap_or(mark)
-            } else {
-                mark
-            };
-            if let Some(parent) = self.part.parent(gone) {
-                self.record_paragraph_of(parent);
+            self.remove_mark(mark)?;
+        }
+        Ok(())
+    }
+
+    /// Removes the mark `mark` of a comment, a reference with the run that holds it alone.
+    fn remove_mark(&mut self, mark: NodeKey) -> Result<(), Refusal> {
+        let gone = if self.part.is(mark, W, "commentReference") {
+            self.part
+                .parent(mark)
+                .filter(|run| {
+                    self.part.is(*run, W, "r")
+                        && self
+                            .part
+                            .children(*run)
+                            .filter(|child| self.part.name(*child).is_some())
+                            .all(|child| child == mark || self.part.is(child, W, "rPr"))
+                })
+                .unwrap_or(mark)
+        } else {
+            mark
+        };
+        if let Some(parent) = self.part.parent(gone) {
+            self.record_paragraph_of(parent);
+        }
+        self.remove(gone)
+    }
+
+    /// Removes `node`, a table or a part of one, and keeps the marks of the comments in pairs: a
+    /// comment whose reference goes with it goes too, with its replies, a range that started in it
+    /// starts at the next paragraph, and a comment whose range has one end left keeps its reference
+    /// alone.
+    pub(super) fn remove_with_comments(&mut self, node: NodeKey) -> Result<(), Refusal> {
+        let marks = marks_within(&self.part, node);
+        if marks.is_empty() {
+            return self.remove(node);
+        }
+        let leaving: BTreeSet<String> = marks
+            .iter()
+            .filter(|(_, mark)| self.part.is(*mark, W, "commentReference"))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let next = self
+            .paragraphs_within(node)
+            .last()
+            .and_then(|last| self.next_paragraph(*last));
+        if let Some(next) = next {
+            self.start_ranges_at(next, &marks, &leaving)?;
+        }
+        self.remove(node)?;
+        self.delete_comments_of_gone_text(&leaving)?;
+        let ids: BTreeSet<String> = marks.into_iter().map(|(id, _)| id).collect();
+        ids.into_iter().try_for_each(|id| self.pair_marks(id))
+    }
+
+    /// Moves the range starts among `marks` to the start of `paragraph`, those of the comments
+    /// that are not among `leaving`.
+    fn start_ranges_at(
+        &mut self,
+        paragraph: NodeKey,
+        marks: &[(String, NodeKey)],
+        leaving: &BTreeSet<String>,
+    ) -> Result<(), Refusal> {
+        for (id, mark) in marks {
+            if leaving.contains(id) || !self.part.is(*mark, W, "commentRangeStart") {
+                continue;
             }
-            self.remove(gone)?;
+            let index = w_child(&self.part, paragraph, "pPr")
+                .and_then(|properties| index_in_parent(&self.part, properties))
+                .map_or(0, |at| at + 1);
+            self.part.move_node(*mark, paragraph, index)?;
+            self.record_paragraph_of(paragraph);
+        }
+        Ok(())
+    }
+
+    /// Removes the marks of the comment `id` that lack their others: every mark without a
+    /// reference, and the one end of a range that lacks the other end.
+    fn pair_marks(&mut self, id: String) -> Result<(), Refusal> {
+        let left = self.marks_of(&BTreeSet::from([id]));
+        let [start, end, reference] =
+            MARKS.map(|local| left.iter().any(|mark| self.part.is(*mark, W, local)));
+        if reference && start == end {
+            return Ok(());
+        }
+        for mark in left {
+            if !self.part.is(mark, W, "commentReference") {
+                self.remove_mark(mark)?;
+            }
         }
         Ok(())
     }
@@ -618,4 +688,25 @@ fn remove_node(part: &mut f_office_xml::XmlPart, node: NodeKey) -> Result<(), Re
     let index = index_in_parent(part, node).ok_or(Refusal::NoSuchElement)?;
     part.replace_children(parent, index..index + 1, "")?;
     Ok(())
+}
+
+/// The marks of comments within `node`, each with its comment's ID. It looks at the name of each
+/// element once, and leaves out the properties and the text, which hold no mark.
+fn marks_within(part: &XmlPart, node: NodeKey) -> Vec<(String, NodeKey)> {
+    let mut found = Vec::new();
+    let mut stack = vec![node];
+    while let Some(at) = stack.pop() {
+        for child in part.children(at) {
+            let Some(name) = part.name(child) else {
+                continue;
+            };
+            if name.namespace == Some(W) && MARKS.contains(&name.local) {
+                let id = part.attribute(child, Some(W), "id");
+                found.extend(id.map(|id| (id.to_owned(), child)));
+            } else if !name.local.ends_with("Pr") && name.local != "t" {
+                stack.push(child);
+            }
+        }
+    }
+    found
 }

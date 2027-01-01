@@ -545,6 +545,12 @@ impl Bridge {
                     .is_none_or(|parent| !gone.contains(parent))
         });
         self.remove_comments(&shared, host, commits)?;
+        // The engine takes a comment away with the cells that held it, also one that left them in
+        // the same update. What the shared document still holds of these is new to it again.
+        let held = engine_ids(&host.source().comment_threads());
+        self.comments
+            .known
+            .retain(|_, engine| held.contains(engine));
         let mut new: Vec<(&String, &SharedComment)> = shared
             .iter()
             .filter(|(id, _)| !self.comments.known.contains_key(*id))

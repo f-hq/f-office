@@ -258,10 +258,7 @@ impl<H: SourceHost> DocumentEditor<H> {
         self.follow(commit);
         self.selection = match commit.selection {
             Some(selection) => Selection::of(selection),
-            None => Selection::new(
-                commit.positions.map(self.selection.anchor),
-                commit.positions.map(self.selection.focus),
-            ),
+            None => self.selection.after(commit),
         };
     }
 
@@ -343,10 +340,7 @@ impl<H: SourceHost> DocumentEditor<H> {
     pub(super) fn set_markup_mode(&mut self, mode: MarkupMode) -> Result<Commit, EditRefusal> {
         let commit = self.host.set_markup_mode(mode).map_err(Into::into)?;
         self.ranges.follow(&commit, self.host.source());
-        self.selection = Selection::new(
-            commit.positions.map(self.selection.anchor),
-            commit.positions.map(self.selection.focus),
-        );
+        self.selection = self.selection.after(&commit);
         Ok(commit)
     }
 

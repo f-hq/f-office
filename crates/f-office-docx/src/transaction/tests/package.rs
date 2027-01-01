@@ -24,7 +24,7 @@ const CONTENT_TYPES: &str = concat!(
 );
 
 /// The parts of WordprocessingML that a test package may hold, each with its content type.
-const PART_TYPES: [(&str, &str); 5] = [
+const PART_TYPES: [(&str, &str); 6] = [
     ("word/media/old.png", "image/png"),
     (
         "word/document.xml",
@@ -41,6 +41,10 @@ const PART_TYPES: [(&str, &str); 5] = [
     (
         "word/settings.xml",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
+    ),
+    (
+        "word/comments.xml",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
     ),
 ];
 

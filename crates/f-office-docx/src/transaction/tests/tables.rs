@@ -14,6 +14,7 @@ use super::super::{
 };
 use super::package::{all_paragraphs, apply_checked, body, open, read_texts, word_package};
 use crate::params::MIN_EDIT_TABLE_COLUMN_WIDTH;
+use crate::testing::WordParts;
 use crate::text_source::Affinity;
 use crate::{BorderLine, BorderStyle, LineStyle};
 
@@ -218,6 +219,46 @@ fn removing_a_column_narrows_the_cell_that_spans_it() {
     ];
     assert_eq!(body(&applied.source), table(2, &kept) + AFTER);
     assert_eq!(read_texts(&applied.bytes), ["AB", "C", "D", "F", "after"]);
+}
+
+/// The marks of the comment `id`: the start of its range, or its end with the reference.
+fn comment_mark(start: bool, id: u32) -> String {
+    if start {
+        format!(r#"<w:commentRangeStart w:id="{id}"/>"#)
+    } else {
+        format!(r#"<w:commentRangeEnd w:id="{id}"/><w:r><w:commentReference w:id="{id}"/></w:r>"#)
+    }
+}
+
+/// A comment whose reference goes with a column goes with the start of its range outside the
+/// column, and one that started in the column starts in the next paragraph.
+#[test]
+fn removing_a_column_keeps_the_marks_of_comments_in_pairs() {
+    let marked = |text: &str, before: &str, after: &str| {
+        cell(text, "")
+            .replace("<w:p>", &format!("<w:p>{before}"))
+            .replace("</w:p>", &format!("{after}</w:p>"))
+    };
+    let (start, end) = (|id| comment_mark(true, id), |id| comment_mark(false, id));
+    let first = marked("A", &start(1), "");
+    let rows = [first.clone() + &marked("B", &start(2), &end(1)) + &marked("C", "", &end(2))];
+    let comment = |id: u32| format!(r#"<w:comment w:id="{id}" w:author="Ada"><w:p/></w:comment>"#);
+    let original = word_package(&(table(3, &rows) + AFTER), |builder| {
+        let comments = comment(1) + &comment(2);
+        builder.word_part(
+            "rIdComments",
+            "comments",
+            "comments.xml",
+            "comments",
+            &comments,
+        )
+    });
+    let applied = apply_checked(&original, |source| {
+        let b = all_paragraphs(source)[1];
+        vec![Edit::DeleteColumns { first: b, last: b }]
+    });
+    let kept = [cell("A", "") + &marked("C", &start(2), &end(2))];
+    assert_eq!(body(&applied.source), table(2, &kept) + AFTER);
 }
 
 #[test]

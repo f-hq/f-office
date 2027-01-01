@@ -133,7 +133,7 @@ impl Work<'_> {
         for row in &empty {
             check_removable(&self.part, row.node)?;
             self.forget_paragraphs(row.node, caret);
-            self.remove(row.node)?;
+            self.remove_with_comments(row.node)?;
         }
         self.regrid(block.table, &mut kept)?;
         self.changes

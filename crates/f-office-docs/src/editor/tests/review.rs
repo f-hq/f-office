@@ -512,6 +512,58 @@ fn accept_all_and_reject_all_take_the_changes_of_one_author_or_of_everyone() {
     assert_eq!(text(&session), "Hello world");
 }
 
+/// Reject all leaves the caret alone and records none, so its redo finds the caret of the undo
+/// before, past the end of the text that it shortens.
+#[test]
+fn the_redo_of_reject_all_keeps_the_caret_in_the_text() {
+    let mut session = suggesting();
+    let end = text(&session).len();
+    select(&mut session, 0, end, end);
+    type_text(&mut session, " and all");
+    select(&mut session, 0, 0, 0);
+    run(&mut session, EditorCommand::RejectAllChanges(None));
+    for command in [
+        EditorCommand::Undo,
+        EditorCommand::Undo,
+        EditorCommand::Redo,
+        EditorCommand::Redo,
+    ] {
+        run(&mut session, command);
+        let caret = session.selection().focus;
+        assert!(caret.offset <= text(&session).len(), "{caret:?}");
+    }
+    assert_eq!(session.selection().focus.offset, end);
+}
+
+/// Reject all of a suggested table moves a selection that reaches into it to the text after it.
+#[test]
+fn the_rejection_of_a_suggested_table_takes_the_selection_out_of_it() {
+    let mut session = named_session_of(
+        "<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>",
+    );
+    run(
+        &mut session,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    select(&mut session, 1, 0, 0);
+    run(
+        &mut session,
+        EditorCommand::InsertTable { rows: 2, cols: 2 },
+    );
+    let paragraphs = session.source().paragraphs();
+    let at = |index: usize| EditPosition::new(paragraphs[index], 0, Affinity::After);
+    let (before, cell) = (at(0), at(3));
+    run(
+        &mut session,
+        EditorCommand::SetSelection(Selection::new(before, cell)),
+    );
+    run(&mut session, EditorCommand::RejectAllChanges(None));
+    let range = session.selection_range();
+    let last = session.source().paragraphs().last().copied();
+    assert_eq!(Some(range.end.paragraph), last);
+    assert!(session.source().formatted_paragraphs_of(range).is_ok());
+}
+
 #[test]
 fn a_commenter_rejects_all_of_their_own_changes_alone() {
     let mut session = two_authors();

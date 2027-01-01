@@ -245,12 +245,16 @@ impl FlatText {
             if change.text.is_empty() && !change.blocks.is_empty() {
                 return None;
             }
-            if !change
-                .blocks
-                .iter()
-                .all(|block| matches!(block, BlockChange::Changed { .. }))
-            {
-                return None;
+            for block in &change.blocks {
+                let BlockChange::Changed { node } = *block else {
+                    return None;
+                };
+                // A paragraph joins or leaves the text when its tracked mark hides or shows.
+                match self.index.get(&node) {
+                    Some(&at) => touched.push((at, node)),
+                    None if source.text(node).is_ok() => return None,
+                    None => {}
+                }
             }
             for text in &change.text {
                 let &at = self.index.get(&text.paragraph)?;
@@ -738,6 +742,38 @@ mod tests {
         step(&mut source, Some(edit));
         step(&mut source, Some(Edit::DeleteTable { table: cell }));
         step(&mut source, None);
+    }
+
+    /// Without markup a paragraph whose mark is deleted joins the next one, also when text comes
+    /// with it, and an undo gives it back.
+    #[test]
+    fn a_hidden_paragraph_mark_joins_its_paragraph_to_the_next() {
+        let mut source = source(&["one", "two", "three"]);
+        source.set_revision_author(Some("Ada".to_owned()));
+        source.set_own_tracking(true);
+        source.set_markup_mode(f_office::MarkupMode::NoMarkup);
+        let flat = FlatText::of(&source);
+        let [_, one, two, ..] = source.paragraphs()[..] else {
+            panic!("the sample has a heading and its paragraphs");
+        };
+        let length = source.text(one).unwrap().text().len();
+        let edit = Edit::ReplaceText {
+            range: EditRange::new(
+                EditPosition::new(one, length, Affinity::After),
+                EditPosition::new(two, 2, Affinity::Before),
+            ),
+            text: "x".to_owned(),
+        };
+        let before = source.version();
+        let commit = source.apply(&[edit], None, HistoryMode::New).unwrap();
+        let joined = flat.followed(before, &source, &[commit.changes]).unwrap();
+        assert_eq!(joined, FlatText::of(&source));
+        assert!(joined.index.len() < flat.index.len());
+        let before = source.version();
+        let commit = source.undo().unwrap();
+        let back = joined.followed(before, &source, &[commit.changes]).unwrap();
+        assert_eq!(back, FlatText::of(&source));
+        assert_eq!(back.to_string(), flat.to_string());
     }
 
     #[test]

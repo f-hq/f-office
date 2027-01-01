@@ -721,7 +721,7 @@ impl Work<'_> {
             .ok_or(Refusal::NoSuchElement)?;
         for cell in gone {
             self.forget_paragraphs(cell, caret);
-            self.remove(cell)?;
+            self.remove_with_comments(cell)?;
         }
         for (cell, slot) in placed.iter().zip(slots) {
             self.set_slot(*cell, slot)?;
@@ -1307,7 +1307,7 @@ impl Work<'_> {
         self.hand_merges_on(&take_rows(&mut grid, (from, to)))?;
         for row in gone {
             self.forget_paragraphs(row, caret);
-            self.remove(row)?;
+            self.remove_with_comments(row)?;
         }
         self.changes.record(BlockChange::Changed { node: table });
         Ok(caret)
@@ -1434,7 +1434,7 @@ impl Work<'_> {
                 check_removable(&self.part, cell.slot)?;
                 remaining -= 1;
                 self.forget_paragraphs(cell.slot, caret);
-                self.remove(cell.slot)?;
+                self.remove_with_comments(cell.slot)?;
             } else {
                 let lost = width_sum(widths, (cell.start.max(gone.0), cell.end().min(gone.1)));
                 self.set_span(cell.node, cell.span - shared, -lost)?;
@@ -1476,7 +1476,7 @@ impl Work<'_> {
         };
         let caret = after.or_else(before).ok_or(Refusal::NoSuchElement)?;
         self.forget_paragraphs(table, caret);
-        self.remove(table)?;
+        self.remove_with_comments(table)?;
         self.changes.record(BlockChange::Removed { node: table });
         Ok(caret)
     }
