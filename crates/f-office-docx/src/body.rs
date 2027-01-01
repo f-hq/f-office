@@ -969,6 +969,7 @@ impl InlineDrawing {
             drops: false,
             rule: None,
             anchor_locked: false,
+            hidden: false,
             extent: None,
         }
     }
