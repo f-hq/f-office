@@ -9,7 +9,7 @@
 //! inside the EMF+ clip in force; every other GDI record of the file is the dual copy of the EMF+
 //! records and plays nothing. If any unsupported EMF+ record or object appears (`DrawImage`, a WMF
 //! image, an EMF image without EMF+ records, text other than a string at a point in a plain
-//! format, or non-solid brushes), or if the file contains no EMF+ drawing
+//! format, or brush types other than solid color and linear gradient), or if the file contains no EMF+ drawing
 //! record and no `EmfPlusGetDC` record (such as state-only dual files), [`try_play`] returns
 //! `None` so `emf::play_with_span` falls back cleanly to GDI.
 
@@ -33,8 +33,8 @@ use crate::read::records;
 use crate::{Clipped, Drawing, Frame, Warned};
 
 use draw::{
-    EpFigure, UNIT_PIXEL, closed_commands, ellipse_figure, fill_figures, hairline_units,
-    path_to_figures, rect_figure, stroke_figures, unit_to_device,
+    EpFigure, UNIT_PIXEL, closed_commands, ellipse_figure, fill_figures, fill_figures_with_brush,
+    hairline_units, path_to_figures, rect_figure, stroke_figures, unit_to_device,
 };
 use objects::{EpBrush, EpObject, EpRegion, EpStringFormat, parse_object};
 use read::{Argb, ContinuationBuf, Cursor, EpRecord, EpRect, parse_comment_records};
@@ -685,15 +685,22 @@ impl<'a> EpPlayer<'a> {
         }
     }
 
-    fn resolve_brush(&self, flags: u16, brush_word: u32) -> Option<Argb> {
+    fn resolve_brush(&self, flags: u16, brush_word: u32) -> Option<EpBrush> {
         if flags & 0x8000 != 0 {
-            return Some(Argb::from_u32(brush_word));
+            return Some(EpBrush::Solid(Argb::from_u32(brush_word)));
         }
         let id = u8::try_from(brush_word & 0xFF).ok()?;
-        let EpObject::Brush(EpBrush::Solid(color)) = self.objects.get(&id)? else {
+        let EpObject::Brush(brush) = self.objects.get(&id)? else {
             return None;
         };
-        Some(*color)
+        Some(brush.clone())
+    }
+
+    fn resolve_solid_brush(&self, flags: u16, brush_word: u32) -> Option<Argb> {
+        match self.resolve_brush(flags, brush_word)? {
+            EpBrush::Solid(color) => Some(color),
+            EpBrush::LinearGradient(_) => None,
+        }
     }
 
     fn resolve_pen(&self, pen_word: u32) -> Option<objects::EpPen> {
@@ -721,7 +728,7 @@ impl<'a> EpPlayer<'a> {
 
     fn rec_fill_rects(&mut self, flags: u16, data: &[u8]) -> Option<()> {
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let brush = self.resolve_brush(flags, cursor.u32()?)?;
         let count = usize::try_from(cursor.u32()?).ok()?;
         if count > MAX_DRAW_COUNT {
             return None;
@@ -733,7 +740,7 @@ impl<'a> EpPlayer<'a> {
             let rect = read_rect(&mut cursor, flags)?;
             figs.push(rect_figure(rect, transform));
         }
-        let drawings = fill_figures(&figs, color, FillRule::NonZero)?;
+        let drawings = fill_figures_with_brush(&figs, &brush, transform, FillRule::NonZero)?;
         self.push_clipped_uncounted(drawings);
         Some(())
     }
@@ -759,7 +766,7 @@ impl<'a> EpPlayer<'a> {
 
     fn rec_fill_polygon(&mut self, flags: u16, data: &[u8]) -> Option<()> {
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let brush = self.resolve_brush(flags, cursor.u32()?)?;
         let count = usize::try_from(cursor.u32()?).ok()?;
         if count > MAX_DRAW_COUNT {
             return None;
@@ -775,7 +782,7 @@ impl<'a> EpPlayer<'a> {
             points,
             closed: true,
         };
-        let drawings = fill_figures(&[fig], color, FillRule::EvenOdd)?;
+        let drawings = fill_figures_with_brush(&[fig], &brush, transform, FillRule::EvenOdd)?;
         self.push_clipped(drawings)
     }
 
@@ -803,10 +810,11 @@ impl<'a> EpPlayer<'a> {
 
     fn rec_fill_ellipse(&mut self, flags: u16, data: &[u8]) -> Option<()> {
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let brush = self.resolve_brush(flags, cursor.u32()?)?;
         let rect = read_rect(&mut cursor, flags)?;
-        let fig = ellipse_figure(rect, self.world_to_page()?)?;
-        let drawings = fill_figures(&[fig], color, FillRule::NonZero)?;
+        let transform = self.world_to_page()?;
+        let fig = ellipse_figure(rect, transform)?;
+        let drawings = fill_figures_with_brush(&[fig], &brush, transform, FillRule::NonZero)?;
         self.push_clipped(drawings)
     }
 
@@ -823,13 +831,15 @@ impl<'a> EpPlayer<'a> {
     fn rec_fill_path(&mut self, flags: u16, data: &[u8]) -> Option<()> {
         let path_id = u8::try_from(flags & 0x00FF).ok()?;
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let brush = self.resolve_brush(flags, cursor.u32()?)?;
         let EpObject::Path(path) = self.objects.get(&path_id)?.clone() else {
             return None;
         };
         self.budget.take_points(path.points.len())?;
-        let figs = path_to_figures(&path, self.world_to_page()?)?;
-        let drawings = fill_figures(&figs, color, path_fill_rule(path.winding))?;
+        let transform = self.world_to_page()?;
+        let figs = path_to_figures(&path, transform)?;
+        let drawings =
+            fill_figures_with_brush(&figs, &brush, transform, path_fill_rule(path.winding))?;
         self.push_clipped(drawings)
     }
 
@@ -900,7 +910,7 @@ impl<'a> EpPlayer<'a> {
             return None;
         };
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let color = self.resolve_solid_brush(flags, cursor.u32()?)?;
         let format_id = u8::try_from(cursor.u32()?).ok()?;
         let Some(EpObject::StringFormat(EpStringFormat::Plain)) = self.objects.get(&format_id)
         else {
@@ -934,7 +944,7 @@ impl<'a> EpPlayer<'a> {
             return None;
         };
         let mut cursor = Cursor::new(data);
-        let color = self.resolve_brush(flags, cursor.u32()?)?;
+        let color = self.resolve_solid_brush(flags, cursor.u32()?)?;
         if cursor.u32()? != DRIVER_CMAP_LOOKUP || !(color.is_opaque() || color.is_clear()) {
             return None;
         }

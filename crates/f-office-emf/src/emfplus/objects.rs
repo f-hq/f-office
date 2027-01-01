@@ -3,9 +3,9 @@
 
 use f_office_paint::stroke::StrokeCap;
 
-use crate::stroke::Join;
-
 use crate::geometry::Point;
+use crate::map::Affine;
+use crate::stroke::Join;
 
 use super::image::{EpBitmap, EpMetafile, parse_image, parse_metafile};
 use super::read::{Argb, Cursor, EpRect};
@@ -47,6 +47,15 @@ const PLAIN_DIGITS: [u32; 2] = [0, 1];
 
 /// EMF+ brush types (MS-EMFPLUS 2.1.1.3 `BrushType`).
 const BRUSH_SOLID: u32 = 0;
+const BRUSH_LINEAR_GRADIENT: u32 = 4;
+
+/// EMF+ linear gradient brush optional-field flags.
+const BRUSH_DATA_TRANSFORM: u32 = 0x0002;
+const BRUSH_DATA_PRESET_COLORS: u32 = 0x0004;
+const BRUSH_DATA_SUPPORTED: u32 = BRUSH_DATA_TRANSFORM | BRUSH_DATA_PRESET_COLORS;
+
+/// Maximum number of preset color stops accepted in a linear gradient brush.
+const MAX_GRADIENT_STOPS: usize = 1024;
 
 /// EMF+ line styles (MS-EMFPLUS 2.1.1.19 `LineStyle`).
 const LINE_STYLE_SOLID: u32 = 0;
@@ -124,10 +133,19 @@ pub(super) enum EpStringFormat {
     Other,
 }
 
-/// An EMF+ brush (solid color; non-solid brushes fail closed).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A parsed EMF+ linear gradient brush (`BrushTypeLinearGradient`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct EpLinearGradient {
+    pub(super) rect: EpRect,
+    pub(super) transform: Affine,
+    pub(super) stops: Vec<(f64, Argb)>,
+}
+
+/// An EMF+ brush (solid color or linear gradient; other brush types fail closed).
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum EpBrush {
     Solid(Argb),
+    LinearGradient(EpLinearGradient),
 }
 
 /// Dash pattern style of an EMF+ pen.
@@ -283,14 +301,66 @@ fn parse_string_format(cursor: &mut Cursor<'_>) -> Option<EpStringFormat> {
     })
 }
 
-/// Parses an `EmfPlusBrush` (MS-EMFPLUS 2.2.1.1). Only `BrushTypeSolidColor (0)` is accepted.
+/// Parses an `EmfPlusBrush`: solid color (`0`) or linear gradient (`4`).
 fn parse_brush(cursor: &mut Cursor<'_>) -> Option<EpBrush> {
     let _version = cursor.u32()?;
-    let brush_type = cursor.u32()?;
-    if brush_type != BRUSH_SOLID {
+    match cursor.u32()? {
+        BRUSH_SOLID => Some(EpBrush::Solid(cursor.argb()?)),
+        BRUSH_LINEAR_GRADIENT => parse_linear_gradient(cursor).map(EpBrush::LinearGradient),
+        _ => None,
+    }
+}
+
+fn valid_gradient_rect(rect: EpRect) -> bool {
+    rect.w.is_finite() && rect.h.is_finite() && (rect.w != 0.0 || rect.h != 0.0)
+}
+
+/// Parses a `LinearGradient` brush payload with optional transform and preset color stops.
+/// Unsupported flags (`Path`, blend factors, gamma correction) fail closed.
+fn parse_linear_gradient(cursor: &mut Cursor<'_>) -> Option<EpLinearGradient> {
+    let (flags, wrap_mode) = (cursor.u32()?, cursor.u32()?);
+    let rect = cursor.rect_f()?;
+    if flags & !BRUSH_DATA_SUPPORTED != 0 || wrap_mode > 3 || !valid_gradient_rect(rect) {
         return None;
     }
-    Some(EpBrush::Solid(cursor.argb()?))
+    let (start_color, end_color) = (cursor.argb()?, cursor.argb()?);
+    let (_reserved1, _reserved2) = (cursor.u32()?, cursor.u32()?);
+    let transform = if flags & BRUSH_DATA_TRANSFORM != 0 {
+        cursor.matrix()?
+    } else {
+        Affine::IDENTITY
+    };
+    let stops = if flags & BRUSH_DATA_PRESET_COLORS != 0 {
+        parse_preset_stops(cursor)?
+    } else {
+        vec![(0.0, start_color), (1.0, end_color)]
+    };
+    Some(EpLinearGradient {
+        rect,
+        transform,
+        stops,
+    })
+}
+
+fn parse_preset_stops(cursor: &mut Cursor<'_>) -> Option<Vec<(f64, Argb)>> {
+    let count = usize::try_from(cursor.u32()?).ok()?;
+    if !(2..=MAX_GRADIENT_STOPS).contains(&count) {
+        return None;
+    }
+    let mut positions = Vec::with_capacity(count);
+    let mut prev = 0.0;
+    for _ in 0..count {
+        let pos = cursor.f32()?;
+        if !pos.is_finite() || pos < prev || pos > 1.0 {
+            return None;
+        }
+        prev = pos;
+        positions.push(pos);
+    }
+    positions
+        .into_iter()
+        .map(|pos| Some((pos, cursor.argb()?)))
+        .collect()
 }
 
 /// Parses an `EmfPlusPen` (MS-EMFPLUS 2.2.1.7) with all 13 optional `EmfPlusPenData` fields.
@@ -307,7 +377,9 @@ fn parse_pen(cursor: &mut Cursor<'_>) -> Option<EpPen> {
         return None;
     }
     let ((cap, join, line_caps), (dash, dash_cap)) = parse_pen_optional(cursor, flags)?;
-    let EpBrush::Solid(color) = parse_brush(cursor)?;
+    let EpBrush::Solid(color) = parse_brush(cursor)? else {
+        return None;
+    };
     Some(EpPen {
         color,
         width,

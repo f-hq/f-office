@@ -1989,3 +1989,137 @@ fn get_dc_section_takes_an_advance_between_the_grid_points_of_the_logical_origin
         (near(212.0 * step_x), near(911.0 * step_y))
     );
 }
+
+fn push_words(data: &mut Vec<u8>, words: &[u32]) {
+    data.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+}
+
+fn push_floats(data: &mut Vec<u8>, values: &[f32]) {
+    data.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+}
+
+fn linear_gradient_brush_data(
+    flags: u32,
+    wrap: u32,
+    rect: [f32; 4],
+    start: u32,
+    end: u32,
+    transform: Option<[f32; 6]>,
+    preset: Option<&[(f32, u32)]>,
+) -> Vec<u8> {
+    let mut data = Vec::new();
+    push_words(&mut data, &[0xDBC0_1002, 4, flags, wrap]);
+    push_floats(&mut data, &rect);
+    push_words(&mut data, &[start, end, start, end]);
+    if let Some(matrix) = transform {
+        push_floats(&mut data, &matrix);
+    }
+    if let Some(stops) = preset {
+        push_words(&mut data, &[u32::try_from(stops.len()).expect("few stops")]);
+        data.extend(stops.iter().flat_map(|(pos, _)| pos.to_le_bytes()));
+        data.extend(stops.iter().flat_map(|(_, color)| color.to_le_bytes()));
+    }
+    data
+}
+
+fn play_linear_gradient(
+    flags: u32,
+    wrap: u32,
+    rect: [f32; 4],
+    colors: (u32, u32),
+    transform: Option<[f32; 6]>,
+    preset: Option<&[(f32, u32)]>,
+) -> Option<Vec<Drawing>> {
+    let mut ep = EpBuf::default();
+    ep.header();
+    let brush =
+        linear_gradient_brush_data(flags, wrap, rect, colors.0, colors.1, transform, preset);
+    ep.rec(0x4008, (1 << 8) | 1, &brush);
+    let mut rect_data = Vec::new();
+    push_words(&mut rect_data, &[1, 1]);
+    push_floats(&mut rect_data, &[0.0, 0.0, 200.0, 100.0]);
+    ep.rec(0x400A, 0, &rect_data);
+    ep.eof();
+    let mut file = EmfBuf::new();
+    file.frame([0, 0, 5300, 2650]);
+    file.emf_plus(&ep.0);
+    super::try_play(&file.finish(), test_frame()).map(|played| played.value)
+}
+
+#[test]
+fn linear_gradient_maps_rect_midpoints_through_transform_and_reads_preset_stops() {
+    let preset = [
+        (0.0_f32, 0xFFFF_0000),
+        (0.5, 0xFF00_FF00),
+        (1.0, 0xFF00_00FF),
+    ];
+    let shear = [0.8_f32, -0.4, 0.6, 1.2, 10.0, 20.0];
+    let played = play_linear_gradient(
+        0x06,
+        3,
+        [10.0, 10.0, 150.0, 80.0],
+        (0xFFFF_0000, 0xFF00_00FF),
+        Some(shear),
+        Some(&preset),
+    )
+    .expect("linear gradient plays");
+    assert_eq!(played.len(), 1);
+    let Drawing::Item(f_office_paint::Item::Gradient(grad)) = &played[0] else {
+        panic!("expected Item::Gradient");
+    };
+    assert_eq!(
+        (grad.stops.len(), grad.stops[1].place, grad.stops[1].color),
+        (3, 500_000, f_office_paint::Rgb { r: 0, g: 255, b: 0 })
+    );
+    // Transformed left/right vertical midpoints: (10, 50) -> (48, 76), (160, 50) -> (168, 16)
+    // in a 200x100 canvas mapped into test_frame() (100x80 pt, 25_400 units/pt).
+    let (sx, sy) = (100.0 * 25_400.0 / 201.0, 80.0 * 25_400.0 / 101.0);
+    let near = |actual: Length, expected: f64| {
+        let want = crate::map::units(expected).expect("page coordinate");
+        assert!(
+            (actual.units() - want).abs() <= 2,
+            "got {}, want {want}",
+            actual.units()
+        );
+    };
+    near(grad.start.x, 48.0 * sx);
+    near(grad.start.y, 76.0 * sy);
+    near(grad.end.x, 168.0 * sx);
+    near(grad.end.y, 16.0 * sy);
+}
+
+#[test]
+fn linear_gradient_skips_clear_and_fails_closed_on_alpha_or_unsupported_flags() {
+    let clear = play_linear_gradient(
+        0,
+        0,
+        [0.0, 0.0, 200.0, 100.0],
+        (0x00F0_F0F0, 0x00FF_FFFF),
+        None,
+        None,
+    )
+    .expect("clear linear gradient plays");
+    assert_eq!(clear, []);
+    assert!(
+        play_linear_gradient(
+            0,
+            0,
+            [0.0, 0.0, 200.0, 100.0],
+            (0x80FF_0000, 0xFF00_00FF),
+            None,
+            None,
+        )
+        .is_none()
+    );
+    assert!(
+        play_linear_gradient(
+            0x08,
+            0,
+            [0.0, 0.0, 200.0, 100.0],
+            (0xFFFF_0000, 0xFF00_00FF),
+            None,
+            None,
+        )
+        .is_none()
+    );
+}

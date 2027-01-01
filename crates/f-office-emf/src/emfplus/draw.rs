@@ -2,7 +2,7 @@
 
 use f_office_paint::stroke as paint_stroke;
 use f_office_paint::stroke::StrokeCap;
-use f_office_paint::{FillRule, Item, PathCommand, PathItem};
+use f_office_paint::{FillRule, GradientItem, GradientStop, Item, PathCommand, PathItem};
 use f_office_units::Length;
 use f_office_units::scale::DRAWING_WHOLE;
 
@@ -11,7 +11,7 @@ use crate::map::{Affine, units, units_f64};
 use crate::stroke::DashEnds;
 use crate::{Drawing, Frame, stroke};
 
-use super::objects::{EpDashStyle, EpPath, EpPen};
+use super::objects::{EpBrush, EpDashStyle, EpLinearGradient, EpPath, EpPen};
 use super::read::{Argb, EpRect};
 
 /// EMF+ point-type codes (MS-EMFPLUS 2.1.1.24 `PathPointType`).
@@ -178,6 +178,75 @@ pub(super) fn closed_commands(figures: &[EpFigure]) -> Option<Vec<PathCommand>> 
         }
     }
     Some(commands)
+}
+
+/// Builds display-list drawings for filling `figures` with `brush` under `fill_rule`.
+///
+/// Solid brushes delegate to [`fill_figures`]. Linear gradient brushes map the brush rectangle's
+/// left and right vertical midpoints directly through `brush.transform.then(world_to_page)` to
+/// form a clamped axial gradient matching Word's export for wrap modes `0..=3`.
+pub(super) fn fill_figures_with_brush(
+    figures: &[EpFigure],
+    brush: &EpBrush,
+    world_to_page: Affine,
+    fill_rule: FillRule,
+) -> Option<Vec<Drawing>> {
+    match brush {
+        EpBrush::Solid(argb) => fill_figures(figures, *argb, fill_rule),
+        EpBrush::LinearGradient(grad) => {
+            fill_figures_linear_gradient(figures, grad, world_to_page, fill_rule)
+        }
+    }
+}
+
+fn fill_figures_linear_gradient(
+    figures: &[EpFigure],
+    grad: &EpLinearGradient,
+    world_to_page: Affine,
+    fill_rule: FillRule,
+) -> Option<Vec<Drawing>> {
+    if grad.stops.iter().all(|(_, color)| color.is_clear()) {
+        return Some(Vec::new());
+    }
+    if grad.stops.iter().any(|(_, color)| !color.is_opaque()) {
+        return None;
+    }
+    let commands = closed_commands(figures)?;
+    if commands.is_empty() {
+        return Some(Vec::new());
+    }
+    let brush_to_page = grad.transform.then(world_to_page);
+    let mid_y = grad.rect.y + grad.rect.h / 2.0;
+    let p0 = brush_to_page.apply(Point::new(grad.rect.x, mid_y));
+    let p1 = brush_to_page.apply(Point::new(grad.rect.x + grad.rect.w, mid_y));
+    if !p0.x.is_finite() || !p0.y.is_finite() || !p1.x.is_finite() || !p1.y.is_finite() {
+        return None;
+    }
+    let start = stroke::point(p0)?;
+    let end = stroke::point(p1)?;
+    if start == end {
+        return None;
+    }
+    let stops = grad
+        .stops
+        .iter()
+        .map(|&(pos, color)| {
+            let scaled = (pos * f64::from(GradientStop::END)).round();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "pos is validated finite in 0.0..=1.0"
+            )]
+            let place = scaled.clamp(0.0, f64::from(GradientStop::END)) as u32;
+            GradientStop::new(place, color.rgb())
+        })
+        .collect();
+    Some(vec![Drawing::Item(Item::Gradient(GradientItem::new(
+        commands,
+        fill_rule,
+        (start, end),
+        stops,
+    )))])
 }
 
 /// Builds display-list drawings for filling `figures` with `argb` under `fill_rule`.
