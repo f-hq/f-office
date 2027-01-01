@@ -68,6 +68,26 @@ impl CustomKinsoku {
     }
 }
 
+/// Per-glyph East Asian line-breaking context: its run's `w:lang/@w:eastAsia` and whether its
+/// resolved `w:eastAsia` font is not Word's default `Times New Roman`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunBreak {
+    /// The glyph's run `w:lang/@w:eastAsia`, when explicitly set.
+    pub language: Option<EastAsianLanguage>,
+    /// Whether the glyph's run resolves a `w:eastAsia` font other than `Times New Roman`.
+    pub non_default_font: bool,
+}
+
+impl RunBreak {
+    /// Whether this glyph's run names a specific Korean locale (`ko-KR`, `ko-Hang-KR`).
+    const fn is_korean(self) -> bool {
+        matches!(
+            self.language,
+            Some(EastAsianLanguage::Script(EastAsianScript::Korean))
+        )
+    }
+}
+
 /// The characters of one language that cannot start a line and those that cannot end one,
 /// and the marks that Word lets stand past the end of a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +108,10 @@ pub struct Kinsoku<'a> {
     /// Whether `no_start` also forbids breaking immediately after a hyphen or dash (compatibility
     /// modes from 15 onward).
     hyphen_respects_no_start: bool,
+    /// Whether East Asian breaking and per-run kinsoku activate per glyph only when the glyph's
+    /// run has a non-default `w:eastAsia` font (compatibility modes 14+ when paragraph and
+    /// document defaults name no East Asian language or font).
+    by_run_font: bool,
 }
 
 impl<'a> Kinsoku<'a> {
@@ -102,6 +126,7 @@ impl<'a> Kinsoku<'a> {
         char_break: CharBreak::CjkNonHangul,
         restricted: false,
         hyphen_respects_no_start: false,
+        by_run_font: false,
     };
 
     /// The default sets of a script's language.
@@ -116,6 +141,7 @@ impl<'a> Kinsoku<'a> {
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
                 hyphen_respects_no_start: false,
+                by_run_font: false,
             },
             EastAsianScript::Traditional => Self {
                 no_start: "!),.:;?]}¢·–—’”•‥…‧′╴、。〉》」』】〕〞︰︱︳︴︶︸︺︼︾﹀﹂﹄﹏﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞！），．：；？］｜｝､",
@@ -125,6 +151,7 @@ impl<'a> Kinsoku<'a> {
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
                 hyphen_respects_no_start: false,
+                by_run_font: false,
             },
             EastAsianScript::Japanese => Self {
                 no_start: "!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠",
@@ -134,6 +161,7 @@ impl<'a> Kinsoku<'a> {
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
                 hyphen_respects_no_start: false,
+                by_run_font: false,
             },
             EastAsianScript::Korean => Self {
                 no_start: "!%),.:;?]}¢°’”′″℃〉》」』】〕！％），．：；？］｝￠",
@@ -143,6 +171,7 @@ impl<'a> Kinsoku<'a> {
                 char_break: CharBreak::CjkNonHangul,
                 restricted: true,
                 hyphen_respects_no_start: false,
+                by_run_font: false,
             },
         }
     }
@@ -249,15 +278,21 @@ impl<'a> Kinsoku<'a> {
         }
     }
 
+    /// Gates East Asian breaking and per-run kinsoku per glyph on each run having a non-default
+    /// `w:eastAsia` font (compatibility modes 14+ when paragraph and document defaults name no
+    /// East Asian language or font).
+    #[must_use]
+    pub const fn with_by_run_font(self, by_run_font: bool) -> Self {
+        Self {
+            by_run_font,
+            ..self
+        }
+    }
+
     /// Whether breaking immediately after a hyphen or dash before `ch` is forbidden by `no_start`.
     #[must_use]
-    pub fn blocks_hyphen_before(
-        self,
-        before: Option<EastAsianLanguage>,
-        after: Option<EastAsianLanguage>,
-        ch: char,
-    ) -> bool {
-        self.hyphen_respects_no_start && self.for_pair(before, after).no_start.contains(ch)
+    pub fn blocks_hyphen_before(self, before: RunBreak, after: RunBreak, ch: char) -> bool {
+        self.hyphen_respects_no_start && self.for_glyph_pair(before, after).no_start.contains(ch)
     }
 
     /// The same sets with the document's own sets `custom`, which take the place of these where
@@ -291,28 +326,67 @@ impl<'a> Kinsoku<'a> {
 
     /// Resolves `no_end` for the preceding glyph and `no_start` for the following glyph using each
     /// glyph's own run `w:lang w:eastAsia` setting when `w:kinsoku` is enabled.
+    #[cfg(test)]
     #[must_use]
     pub fn for_pair(
         self,
         before: Option<EastAsianLanguage>,
         after: Option<EastAsianLanguage>,
     ) -> Self {
-        if !self.restricted {
-            return self;
+        self.for_glyph_pair(
+            RunBreak {
+                language: before,
+                non_default_font: true,
+            },
+            RunBreak {
+                language: after,
+                non_default_font: true,
+            },
+        )
+    }
+
+    /// Whether `side` participates in East Asian breaking and per-run kinsoku under this rule.
+    const fn side_active(self, side: RunBreak) -> bool {
+        !self.by_run_font || side.non_default_font
+    }
+
+    /// Resolves either `no_start` (`pick = |s| s.0`) or `no_end` (`pick = |s| s.1`) for one side
+    /// of a glyph pair.
+    fn resolve_side(
+        self,
+        side: RunBreak,
+        fallback: &'a str,
+        pick: fn((&'a str, &'a str)) -> &'a str,
+    ) -> &'a str {
+        if !self.restricted || !self.side_active(side) {
+            return "";
         }
-        let no_end = match before.and_then(EastAsianLanguage::kinsoku_script) {
-            Some(script) => self.sets_of(script).1,
-            None if before.is_some() => "",
-            None => self.no_end,
-        };
-        let no_start = match after.and_then(EastAsianLanguage::kinsoku_script) {
-            Some(script) => self.sets_of(script).0,
-            None if after.is_some() => "",
-            None => self.no_start,
+        match side.language.and_then(EastAsianLanguage::kinsoku_script) {
+            Some(script) => pick(self.sets_of(script)),
+            None if side.language.is_some() => "",
+            None => fallback,
+        }
+    }
+
+    /// Resolves `no_end`, `no_start`, and per-run Korean `char_break` for adjacent glyphs using
+    /// each glyph's [`RunBreak`] context.
+    #[must_use]
+    pub fn for_glyph_pair(self, before: RunBreak, after: RunBreak) -> Self {
+        let no_end = self.resolve_side(before, self.no_end, |sets| sets.1);
+        let no_start = self.resolve_side(after, self.no_start, |sets| sets.0);
+        let both_active_korean = self.side_active(before)
+            && before.is_korean()
+            && self.side_active(after)
+            && after.is_korean();
+        let char_break = if self.char_break == CharBreak::Any && both_active_korean {
+            CharBreak::FullWidth
+        } else {
+            self.char_break
         };
         Self {
             no_start,
             no_end,
+            char_break,
             ..self
         }
     }
@@ -337,17 +411,49 @@ impl<'a> Kinsoku<'a> {
 
     /// Whether East Asian kinsoku forbids breaking across a space run separating `before` and
     /// `after`: either `before` cannot end a line (`no_end`) or `after` cannot start one
-    /// (`no_start`), resolved using each glyph's run `w:lang w:eastAsia` when `w:kinsoku` is on.
+    /// (`no_start`), resolved using each glyph's [`RunBreak`] when `w:kinsoku` is on.
     #[must_use]
     pub(crate) fn forbids_break_across_spaces(
         self,
-        before_lang: Option<EastAsianLanguage>,
+        before_side: RunBreak,
         before: char,
-        after_lang: Option<EastAsianLanguage>,
+        after_side: RunBreak,
         after: char,
     ) -> bool {
-        let pair = self.for_pair(before_lang, after_lang);
+        let pair = self.for_glyph_pair(before_side, after_side);
         pair.no_end.contains(before) || pair.no_start.contains(after)
+    }
+
+    /// Whether a line may break between two glyphs under this rule, applying `by_run_font` and
+    /// per-run Korean whole-ideograph wrapping to each glyph's East Asian cell eligibility.
+    #[must_use]
+    pub(crate) fn breaks_glyphs(
+        self,
+        (before_ch, before_ea, before_side): (char, bool, RunBreak),
+        (after_ch, after_ea, after_side): (char, bool, RunBreak),
+    ) -> bool {
+        let pair = self.for_glyph_pair(before_side, after_side);
+        pair.breaks_resolved_glyphs(
+            (before_ch, before_ea, before_side),
+            (after_ch, after_ea, after_side),
+        )
+    }
+
+    /// Same as [`Self::breaks_glyphs`] when `self` is already resolved by [`Self::for_glyph_pair`]
+    /// (such as after [`Self::without_rules`]).
+    #[must_use]
+    pub(crate) fn breaks_resolved_glyphs(
+        self,
+        (before_ch, before_ea, before_side): (char, bool, RunBreak),
+        (after_ch, after_ea, after_side): (char, bool, RunBreak),
+    ) -> bool {
+        let allow_side = |side: RunBreak| {
+            (!self.by_run_font || side.non_default_font)
+                && !(self.char_break == CharBreak::CjkNonHangul && side.is_korean())
+        };
+        let before_ea = (before_ea || is_halfwidth_japanese(before_ch)) && allow_side(before_side);
+        let after_ea = (after_ea || is_halfwidth_japanese(after_ch)) && allow_side(after_side);
+        breaks_between_cells_resolved(before_ch, before_ea, after_ch, after_ea, self)
     }
 }
 
@@ -379,13 +485,21 @@ pub(crate) fn breaks_between_cells(
     let Some(kinsoku) = kinsoku else {
         return false;
     };
+    let before_ea = before_ea || is_halfwidth_japanese(before);
+    let after_ea = after_ea || is_halfwidth_japanese(after);
+    breaks_between_cells_resolved(before, before_ea, after, after_ea, kinsoku)
+}
+
+fn breaks_between_cells_resolved(
+    before: char,
+    before_ea: bool,
+    after: char,
+    after_ea: bool,
+    kinsoku: Kinsoku,
+) -> bool {
     if before == '\u{00A0}' || after == '\u{00A0}' {
         return false;
     }
-    // A half-width form of Japanese fills half a cell, but a line breaks beside it as beside a
-    // full-width one.
-    let before_ea = before_ea || is_halfwidth_japanese(before);
-    let after_ea = after_ea || is_halfwidth_japanese(after);
     // U+2010 HYPHEN and en dash (U+2013) never permit an East Asian line break immediately before
     // them, and em dash (U+2014) does not permit one in compatibility modes from 15 onward.
     let after_allows_before = after_ea
@@ -596,19 +710,27 @@ mod tests {
 
     #[test]
     fn hyphen_no_start_blocks_only_when_enabled_and_in_no_start() {
+        use super::RunBreak;
         use crate::props::EastAsianLanguage;
         let cn_m15 = Kinsoku::of(EastAsianScript::Simplified).with_hyphen_no_start(true);
         let cn_m14 = Kinsoku::of(EastAsianScript::Simplified).with_hyphen_no_start(false);
         let free_m15 = Kinsoku::FREE.with_hyphen_no_start(true);
-        let non_ea = Some(EastAsianLanguage::NonEastAsian);
+        let unset = RunBreak {
+            language: None,
+            non_default_font: true,
+        };
+        let non_ea = RunBreak {
+            language: Some(EastAsianLanguage::NonEastAsian),
+            non_default_font: true,
+        };
         for ch in ['，', '）', '。', ')'] {
-            assert!(cn_m15.blocks_hyphen_before(None, None, ch));
-            assert!(!cn_m14.blocks_hyphen_before(None, None, ch));
-            assert!(!free_m15.blocks_hyphen_before(None, None, ch));
-            assert!(!cn_m15.blocks_hyphen_before(None, non_ea, ch));
+            assert!(cn_m15.blocks_hyphen_before(unset, unset, ch));
+            assert!(!cn_m14.blocks_hyphen_before(unset, unset, ch));
+            assert!(!free_m15.blocks_hyphen_before(unset, unset, ch));
+            assert!(!cn_m15.blocks_hyphen_before(unset, non_ea, ch));
         }
-        assert!(!cn_m15.blocks_hyphen_before(None, None, '9'));
-        assert!(!cn_m15.blocks_hyphen_before(None, None, 'a'));
+        assert!(!cn_m15.blocks_hyphen_before(unset, unset, '9'));
+        assert!(!cn_m15.blocks_hyphen_before(unset, unset, 'a'));
     }
 
     #[test]
@@ -662,14 +784,123 @@ mod tests {
 
     #[test]
     fn forbids_break_across_spaces_for_no_end_and_no_start_only() {
+        use super::RunBreak;
         let cn = Kinsoku::of(EastAsianScript::Simplified);
-        assert!(cn.forbids_break_across_spaces(None, '：', None, '。'));
-        assert!(cn.forbids_break_across_spaces(None, '：', None, ')'));
-        assert!(cn.forbids_break_across_spaces(None, '（', None, 'h'));
-        assert!(cn.forbids_break_across_spaces(None, '(', None, 'h'));
-        assert!(!cn.forbids_break_across_spaces(None, '：', None, '戊'));
-        assert!(!Kinsoku::FREE.forbids_break_across_spaces(None, '：', None, '。'));
-        assert!(!Kinsoku::FREE.forbids_break_across_spaces(None, '（', None, 'h'));
+        let unset = RunBreak {
+            language: None,
+            non_default_font: true,
+        };
+        assert!(cn.forbids_break_across_spaces(unset, '：', unset, '。'));
+        assert!(cn.forbids_break_across_spaces(unset, '：', unset, ')'));
+        assert!(cn.forbids_break_across_spaces(unset, '（', unset, 'h'));
+        assert!(cn.forbids_break_across_spaces(unset, '(', unset, 'h'));
+        assert!(!cn.forbids_break_across_spaces(unset, '：', unset, '戊'));
+        assert!(!Kinsoku::FREE.forbids_break_across_spaces(unset, '：', unset, '。'));
+        assert!(!Kinsoku::FREE.forbids_break_across_spaces(unset, '（', unset, 'h'));
+    }
+
+    #[test]
+    fn by_run_font_gates_cjk_breaks_kinsoku_and_korean_wrap_per_run() {
+        use super::RunBreak;
+        use crate::props::EastAsianLanguage;
+        let side = |tag: &str, non_default_font| RunBreak {
+            language: Some(EastAsianLanguage::of(tag)),
+            non_default_font,
+        };
+        let mode15 = Kinsoku::FREE
+            .with_restricted(true)
+            .with_char_break(CharBreak::CjkNonHangul)
+            .with_by_run_font(true);
+        let kinsoku_off = mode15.with_restricted(false);
+        let word_wrap_off = mode15.with_char_break(CharBreak::Any);
+        let (default_zh, default_ko) = (side("zh-CN", false), side("ko-KR", false));
+        let (calibri_zh, calibri_ja, calibri_ko, calibri_en) = (
+            side("zh-CN", true),
+            side("ja", true),
+            side("ko-KR", true),
+            side("en-CA", true),
+        );
+        let cases = [
+            // Default w:eastAsia keeps ideographs whole even with zh-CN.
+            (
+                mode15,
+                ('漢', true, default_zh),
+                ('漢', true, default_zh),
+                false,
+            ),
+            // Non-default w:eastAsia breaks ideographs and applies zh-CN kinsoku.
+            (
+                mode15,
+                ('漢', true, calibri_zh),
+                ('漢', true, calibri_zh),
+                true,
+            ),
+            (
+                mode15,
+                ('漢', true, calibri_zh),
+                ('、', true, calibri_zh),
+                false,
+            ),
+            // Neutral `ja` and `en-CA` break ideographs without kinsoku.
+            (
+                mode15,
+                ('漢', true, calibri_ja),
+                ('、', true, calibri_ja),
+                true,
+            ),
+            (
+                mode15,
+                ('漢', true, calibri_en),
+                ('、', true, calibri_en),
+                true,
+            ),
+            // Per-run `ko-KR` keeps Han ideographs whole when w:wordWrap is on.
+            (
+                mode15,
+                ('漢', true, calibri_ko),
+                ('漢', true, calibri_ko),
+                false,
+            ),
+            // w:kinsoku="0" disables kinsoku while preserving CJK ideograph breaks.
+            (
+                kinsoku_off,
+                ('漢', true, calibri_zh),
+                ('、', true, calibri_zh),
+                true,
+            ),
+            // w:wordWrap="0" breaks Latin in zh-CN/default-ko, keeps Latin whole and breaks Han in active ko-KR.
+            (
+                word_wrap_off,
+                ('a', false, calibri_zh),
+                ('b', false, calibri_zh),
+                true,
+            ),
+            (
+                word_wrap_off,
+                ('a', false, calibri_ko),
+                ('b', false, calibri_ko),
+                false,
+            ),
+            (
+                word_wrap_off,
+                ('漢', true, calibri_ko),
+                ('漢', true, calibri_ko),
+                true,
+            ),
+            (
+                word_wrap_off,
+                ('漢', true, default_ko),
+                ('漢', true, default_ko),
+                true,
+            ),
+        ];
+        for (rule, left, right, want) in cases {
+            assert_eq!(
+                rule.breaks_glyphs(left, right),
+                want,
+                "{left:?} -> {right:?}"
+            );
+        }
     }
 
     #[test]

@@ -3514,8 +3514,9 @@ impl<'a> Layout<'a> {
         let flags = props.flags();
         // Before `WORD_WRAP_MODE`, `w:wordWrap` off breaks words only beside an East Asian default
         // font.
+        let from_word_wrap_mode = self.settings.mode_rules.breaks_words_when_word_wrap_off();
         let break_words = self.east_asian_word_wrap_off(props, run_script)
-            || (!flags.word_wrap && self.settings.mode_rules.breaks_words_when_word_wrap_off());
+            || (!flags.word_wrap && from_word_wrap_mode);
         let sets = |script: EastAsianScript| {
             let full = if overflow_punct == crate::lines::OverflowPunct::HangAlt {
                 Kinsoku::of(script).with_alt_hanging(script)
@@ -3550,10 +3551,11 @@ impl<'a> Layout<'a> {
                     .with_restricted(flags.kinsoku)
                     .with_char_break(non_korean_mode),
             ),
-            (None, false) => break_words.then(|| {
+            (None, false) => (break_words || from_word_wrap_mode).then(|| {
                 Kinsoku::FREE
                     .with_restricted(flags.kinsoku)
-                    .with_char_break(CharBreak::Any)
+                    .with_char_break(non_korean_mode)
+                    .with_by_run_font(from_word_wrap_mode)
             }),
         }
         .map(|kinsoku| {

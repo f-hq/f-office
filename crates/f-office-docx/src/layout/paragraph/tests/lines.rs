@@ -4510,3 +4510,86 @@ fn hanging_punctuation_clamps_second_tab_and_skips_list_and_non_hung() {
         (1, 3600)
     );
 }
+
+#[test]
+fn en_ca_paragraph_breaks_cjk_by_run_ea_font_and_language_from_mode_14() {
+    // Fake font uses 5 pt per glyph at 10 pt; content width 468 pt, right_ind = 8160 twips (408 pt)
+    // leaves 60 pt = 12 glyphs (or 10 glyphs with right_ind = 8360 -> 50 pt).
+    let line_texts = |body: &str, defaults: &str, mode| {
+        let list = lay_out(body, &run_defaults(defaults), mode);
+        let mut by_y: std::collections::BTreeMap<i64, String> = std::collections::BTreeMap::new();
+        for item in list.pages()[0].items() {
+            if let Item::Glyphs(run) = item {
+                for g in &run.glyphs {
+                    by_y.entry(g.y.units())
+                        .or_default()
+                        .push_str(&run.text[g.text_start as usize..g.text_end as usize]);
+                }
+            }
+        }
+        by_y.into_values().collect::<Vec<_>>()
+    };
+
+    let calibri_enca = r#"<w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/><w:lang w:val="en-CA" w:eastAsia="en-CA"/>"#;
+    let no_ea_enca = r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:lang w:val="en-CA" w:eastAsia="en-CA"/>"#;
+    let para = |ppr: &str, rpr: &str, text: &str| {
+        format!(
+            r#"<w:p><w:pPr>{ppr}<w:ind w:right="8360"/><w:overflowPunct w:val="0"/><w:rPr><w:lang w:val="en-CA" w:eastAsia="en-CA"/></w:rPr></w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+        )
+    };
+
+    // Mode 15 with non-default w:eastAsia="Calibri": zh-CN run breaks and applies kinsoku on `、`.
+    let zh_body = para(
+        "",
+        r#"<w:lang w:eastAsia="zh-CN"/>"#,
+        "漢漢漢漢漢漢漢漢漢漢、漢字",
+    );
+    assert_eq!(
+        line_texts(&zh_body, calibri_enca, Some(15)),
+        vec!["漢漢漢漢漢漢漢漢漢", "漢、漢字"]
+    );
+    // w:kinsoku="0" disables kinsoku while keeping CJK ideograph breaks.
+    let zh_no_kinsoku = para(
+        r#"<w:kinsoku w:val="0"/>"#,
+        r#"<w:lang w:eastAsia="zh-CN"/>"#,
+        "漢漢漢漢漢漢漢漢漢漢、漢字",
+    );
+    assert_eq!(
+        line_texts(&zh_no_kinsoku, calibri_enca, Some(15)),
+        vec!["漢漢漢漢漢漢漢漢漢漢", "、漢字"]
+    );
+    // Neutral `ja` breaks without kinsoku; `ko-KR` keeps Han ideographs whole.
+    let ja_neutral = para(
+        "",
+        r#"<w:lang w:eastAsia="ja"/>"#,
+        "漢漢漢漢漢漢漢漢漢漢、漢字",
+    );
+    assert_eq!(
+        line_texts(&ja_neutral, calibri_enca, Some(15)),
+        vec!["漢漢漢漢漢漢漢漢漢漢", "、漢字"]
+    );
+    let ko_kr = para(
+        "",
+        r#"<w:lang w:eastAsia="ko-KR"/>"#,
+        "A 漢漢漢漢漢漢漢漢漢漢",
+    );
+    assert_eq!(
+        line_texts(&ko_kr, calibri_enca, Some(15)),
+        vec!["A ", "漢漢漢漢漢漢漢漢漢漢"]
+    );
+    // Default (omitted / Times New Roman) w:eastAsia in Mode 15 keeps ideographs whole, and Mode 12
+    // without an East Asian default font keeps ideographs whole even with w:eastAsia="Calibri".
+    let zh_break = para(
+        "",
+        r#"<w:lang w:eastAsia="zh-CN"/>"#,
+        "A 漢漢漢漢漢漢漢漢漢漢",
+    );
+    assert_eq!(
+        line_texts(&zh_break, no_ea_enca, Some(15)),
+        vec!["A ", "漢漢漢漢漢漢漢漢漢漢"]
+    );
+    assert_eq!(
+        line_texts(&zh_break, calibri_enca, Some(12)),
+        vec!["A ", "漢漢漢漢漢漢漢漢漢漢"]
+    );
+}

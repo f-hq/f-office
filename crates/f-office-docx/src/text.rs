@@ -4529,11 +4529,10 @@ impl<'a> Shaper<'a> {
         right_to_left: bool,
         chars: &[char],
     ) -> (face::UnitEastAsia, bool) {
-        let non_default = !right_to_left && self.has_non_default_east_asia(props);
-        let ea = if non_default {
-            face::UnitEastAsia::NonDefault
-        } else {
-            face::UnitEastAsia::Default
+        let ea = match (self.has_non_default_east_asia(props), right_to_left) {
+            (true, false) => face::UnitEastAsia::NonDefault,
+            (true, true) => face::UnitEastAsia::NonDefaultRtl,
+            (false, _) => face::UnitEastAsia::Default,
         };
         let brackets = !right_to_left && self.mirrors_unit_brackets(props, chars);
         (ea, brackets)

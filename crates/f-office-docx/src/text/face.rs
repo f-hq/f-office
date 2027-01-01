@@ -1034,15 +1034,26 @@ impl Face {
     }
 }
 
-/// Whether a glyph without `w:rtl` uses a non-default `w:eastAsia` font (other than Word's
-/// default `Times New Roman`), used for Word's RTL-unit punctuation/space reordering.
+/// Whether a glyph uses a non-default `w:eastAsia` font (other than Word's default
+/// `Times New Roman`), tracking `w:rtl` separately because Word's RTL-unit punctuation/space
+/// reordering applies only to runs without `w:rtl`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum UnitEastAsia {
-    /// Default (`Times New Roman`, unnamed, or inside a `w:rtl` run).
+    /// Default (`Times New Roman` or unnamed `w:eastAsia`).
     #[default]
     Default,
     /// Non-default `w:eastAsia` font on a run without `w:rtl`.
     NonDefault,
+    /// Non-default `w:eastAsia` font on a run with `w:rtl`.
+    NonDefaultRtl,
+}
+
+impl UnitEastAsia {
+    /// Whether the run's resolved `w:eastAsia` font is not Word's default (`Times New Roman`).
+    #[must_use]
+    pub(crate) const fn is_non_default(self) -> bool {
+        matches!(self, Self::NonDefault | Self::NonDefaultRtl)
+    }
 }
 
 /// The inherited direction of a run, separate from complex script formatting.
@@ -1184,6 +1195,16 @@ impl Glyph {
     #[must_use]
     pub(crate) fn horizontal_part(&self) -> Option<HorizontalPart> {
         self.horizontal.map(|horizontal| horizontal.part)
+    }
+
+    /// Per-glyph East Asian line-breaking context (run `w:lang/@w:eastAsia` and whether the run's
+    /// resolved `w:eastAsia` font is not Word's default `Times New Roman`).
+    #[must_use]
+    pub(crate) const fn run_break(&self) -> crate::kinsoku::RunBreak {
+        crate::kinsoku::RunBreak {
+            language: self.east_asian_language,
+            non_default_font: self.unit_east_asia.is_non_default(),
+        }
     }
 }
 

@@ -4,7 +4,7 @@ use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Length, count_factor};
 
 use crate::character_class::CharacterClass;
-use crate::kinsoku::{Kinsoku, breaks_between_cells};
+use crate::kinsoku::Kinsoku;
 use crate::props::{DisplayLineAlign, EastAsianLanguage, EastAsianScript};
 
 use crate::props::{TabKind, TabStop};
@@ -6163,12 +6163,7 @@ fn kinsoku_joins_spaces(
     let Some(Piece::Glyph(after)) = pieces.get(after_idx) else {
         return false;
     };
-    kinsoku.forbids_break_across_spaces(
-        before.east_asian_language,
-        before.ch,
-        after.east_asian_language,
-        after.ch,
-    )
+    kinsoku.forbids_break_across_spaces(before.run_break(), before.ch, after.run_break(), after.ch)
 }
 
 /// Whether the glyphs `before` and `next` lie in one span that a line never breaks inside: one
@@ -6212,11 +6207,7 @@ fn ends_word_after(
             return false;
         }
         if let (Some(kinsoku), Some(Piece::Glyph(next))) = (kinsoku, next)
-            && kinsoku.blocks_hyphen_before(
-                before.east_asian_language,
-                next.east_asian_language,
-                next.ch,
-            )
+            && kinsoku.blocks_hyphen_before(before.run_break(), next.run_break(), next.ch)
         {
             return false;
         }
@@ -6231,14 +6222,12 @@ fn ends_word_after(
     if next.shaped_break == crate::text::ShapedBreak::Before {
         return true;
     }
-    let kinsoku = kinsoku.map(|k| k.for_pair(before.east_asian_language, next.east_asian_language));
-    breaks_between_cells(
-        before.ch,
-        before.is_east_asian_cell(),
-        next.ch,
-        next.is_east_asian_cell(),
-        kinsoku,
-    )
+    kinsoku.is_some_and(|k| {
+        k.breaks_glyphs(
+            (before.ch, before.is_east_asian_cell(), before.run_break()),
+            (next.ch, next.is_east_asian_cell(), next.run_break()),
+        )
+    })
 }
 
 /// Exclusive end index of the atomic shaped cluster starting at `start` inside `word`.
@@ -6293,20 +6282,13 @@ fn is_single_unit_start(pieces: &[Piece], kinsoku: Option<Kinsoku>) -> bool {
     if one_unsplit_span(first, second) {
         return false;
     }
-    let pair = kinsoku.for_pair(first.east_asian_language, second.east_asian_language);
-    !breaks_between_cells(
-        first.ch,
-        first.is_east_asian_cell(),
-        second.ch,
-        second.is_east_asian_cell(),
-        Some(pair),
-    ) && breaks_between_cells(
-        first.ch,
-        first.is_east_asian_cell(),
-        second.ch,
-        second.is_east_asian_cell(),
-        Some(pair.without_rules()),
-    )
+    let first_side = (first.ch, first.is_east_asian_cell(), first.run_break());
+    let second_side = (second.ch, second.is_east_asian_cell(), second.run_break());
+    let pair = kinsoku.for_glyph_pair(first.run_break(), second.run_break());
+    !pair.breaks_resolved_glyphs(first_side, second_side)
+        && pair
+            .without_rules()
+            .breaks_resolved_glyphs(first_side, second_side)
 }
 
 /// Whether a character is a place where a word may break with a hyphen that shows only at the
