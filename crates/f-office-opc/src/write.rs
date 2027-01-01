@@ -19,7 +19,7 @@ use std::ops::Range;
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 
-use crate::{Limits, key, normalize};
+use crate::{Limits, breaks_ratio, key, normalize};
 use layout::{CENTRAL_SIGNATURE, Entry, LOCAL_HEADER, LOCAL_SIGNATURE, Layout, u16_at};
 
 /// The flag of an entry whose name is in UTF-8 (APPNOTE.TXT, 4.4.4, bit 11).
@@ -179,9 +179,11 @@ struct Plan {
 /// A replaced part keeps its entry's place, name bytes, time, external attributes, the flag
 /// that its name is in UTF-8, its extra fields and its comment, and is stored again as it was,
 /// or deflated; it gets no data descriptor. An added part comes after the last entry, deflated,
-/// with the date 1980-01-01. A removed part loses its local entry and its central record; the
-/// bytes before and after them stay. Names compare as part names do ([`crate::Package::part`]); an
-/// entry whose name is neither ASCII nor flagged as UTF-8 matches no change.
+/// with the date 1980-01-01. In both cases a part that deflates beyond [`Limits::max_ratio`] is
+/// stored without compression, so that every reader with such a limit takes it. A removed part
+/// loses its local entry and its central record; the bytes before and after them stay. Names
+/// compare as part names do ([`crate::Package::part`]); an entry whose name is neither ASCII nor
+/// flagged as UTF-8 matches no change.
 ///
 /// # Errors
 ///
@@ -195,7 +197,7 @@ pub fn write_package(
     limits: &Limits,
 ) -> Result<Vec<u8>, WriteError> {
     let layout = layout::read(original)?;
-    let plan = plan(original, &layout, changes)?;
+    let plan = plan(original, &layout, changes, limits)?;
     let limit = usize::try_from(limits.max_written_size).unwrap_or(usize::MAX);
     let mut out = Output {
         bytes: Vec::with_capacity(original.len()),
@@ -240,8 +242,9 @@ const EMPTY_ZIP: [u8; 22] = [
 ];
 
 /// Writes a new package of `parts`, each a part's name and its bytes, in their order: each part
-/// deflated, with the date 1980-01-01, so that the same parts always give the same bytes. The
-/// content types part and the relationships parts are parts of `parts` like the others.
+/// deflated, or stored where [`write_package`] stores it, with the date 1980-01-01, so that the
+/// same parts always give the same bytes. The content types part and the relationships parts are
+/// parts of `parts` like the others.
 ///
 /// # Errors
 ///
@@ -287,7 +290,12 @@ fn slice<'b>(bytes: &'b [u8], range: &Range<usize>) -> Result<&'b [u8], WriteErr
 }
 
 /// What the changes do to the entries of `layout`.
-fn plan(original: &[u8], layout: &Layout, changes: &[PartChange<'_>]) -> Result<Plan, WriteError> {
+fn plan(
+    original: &[u8],
+    layout: &Layout,
+    changes: &[PartChange<'_>],
+    limits: &Limits,
+) -> Result<Plan, WriteError> {
     let keys: Vec<Option<String>> = layout
         .entries
         .iter()
@@ -317,7 +325,7 @@ fn plan(original: &[u8], layout: &Layout, changes: &[PartChange<'_>]) -> Result<
                     DEFLATED
                 };
                 if let Some(slot) = replaced.get_mut(index) {
-                    *slot = Some(encode(data, method)?);
+                    *slot = Some(encode(data, method, limits)?);
                 }
             }
             (PartChange::Remove { .. }, Some(index)) => {
@@ -332,7 +340,10 @@ fn plan(original: &[u8], layout: &Layout, changes: &[PartChange<'_>]) -> Result<
                 return Err(WriteError::PartExists((*name).to_owned()));
             }
             (PartChange::Add { name, data }, None) => {
-                added.push((normalize(name).into_bytes(), encode(data, DEFLATED)?));
+                added.push((
+                    normalize(name).into_bytes(),
+                    encode(data, DEFLATED, limits)?,
+                ));
             }
         }
     }
@@ -358,19 +369,26 @@ fn entry_key(original: &[u8], entry: &Entry) -> Option<String> {
     (!name.ends_with('/')).then(|| key(name))
 }
 
-/// A part's bytes stored as they are, or deflated, with their CRC-32 and size.
-fn encode(data: &[u8], method: u16) -> Result<Encoded, WriteError> {
+/// A part's bytes stored as they are, or deflated, with their CRC-32 and size. A part that
+/// deflates so far that the reader would refuse it, such as a large picture of one color, is
+/// stored as it is ([`Limits::max_ratio`]).
+fn encode(data: &[u8], method: u16, limits: &Limits) -> Result<Encoded, WriteError> {
     let size = u32::try_from(data.len()).map_err(|_| WriteError::TooLarge)?;
     let mut crc = flate2::Crc::new();
     crc.update(data);
-    let stored = if method == STORED {
-        data.to_vec()
+    let deflated = if method == STORED {
+        None
     } else {
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder
+        let deflated = encoder
             .write_all(data)
             .and_then(|()| encoder.finish())
-            .map_err(|_| WriteError::Deflate)?
+            .map_err(|_| WriteError::Deflate)?;
+        (!breaks_ratio(size.into(), deflated.len() as u64, limits)).then_some(deflated)
+    };
+    let (method, stored) = match deflated {
+        Some(deflated) => (DEFLATED, deflated),
+        None => (STORED, data.to_vec()),
     };
     u32::try_from(stored.len()).map_err(|_| WriteError::TooLarge)?;
     Ok(Encoded {

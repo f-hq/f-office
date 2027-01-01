@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use f_office::transaction::{
-    HeaderPages, ImageFile, Inline, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap,
+    HeaderPages, ImageFile, Inline, ObjectFile, ObjectOrder, ObjectPlace, ObjectProperties,
+    ObjectWrap,
 };
 use f_office::{Edges, ImageFormat, Length};
 
@@ -274,6 +275,71 @@ fn with_a_large_picture() -> (Vec<u8>, Room) {
     (large, room)
 }
 
+/// A bitmap of 2,000 by 1,500 white pixels of 24 bits, which deflates more than 1,000 times.
+fn white_bitmap() -> Vec<u8> {
+    let (width, height) = (2_000_u32, 1_500_u32);
+    let pixels = width * height * 3;
+    let mut bytes = b"BM".to_vec();
+    for number in [54 + pixels, 0, 54, 40, width, height] {
+        bytes.extend(number.to_le_bytes());
+    }
+    bytes.extend([1_u16, 24].map(u16::to_le_bytes).concat());
+    for number in [0, pixels, 2_835, 2_835, 0, 0] {
+        bytes.extend(number.to_le_bytes());
+    }
+    bytes.resize(bytes.len() + usize::try_from(pixels).unwrap(), 0xff);
+    bytes
+}
+
+/// The markup of a picture of 2 by 1.5 inches in the line whose file the ID `white` names.
+const BITMAP: &str = concat!(
+    r#"<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#,
+    r#" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
+    r#" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#,
+    r#" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#,
+    r#" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+    r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="1371600"/>"#,
+    r#"<wp:docPr id="7" name="White"/><a:graphic>"#,
+    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>"#,
+    r#"<pic:nvPicPr><pic:cNvPr id="7" name="White"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+    r#"<pic:blipFill><a:blip r:embed="white"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+    r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="1371600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData>"#,
+    r#"</a:graphic></wp:inline></w:drawing>"#,
+);
+
+/// The bytes of each picture of the drawings of `docx`.
+fn pictures_of(docx: &[u8]) -> Vec<Vec<u8>> {
+    let source = open_source(docx).unwrap();
+    let drawings = source.drawings().into_iter();
+    drawings
+        .flat_map(|drawing| source.picture_files(drawing))
+        .map(|file| source.picture_bytes(&file.part).unwrap().to_vec())
+        .collect()
+}
+
+#[test]
+fn a_large_picture_of_one_color_comes_back_from_the_written_file() {
+    let bitmap = white_bitmap();
+    assert_eq!(bitmap.len(), 9_000_054);
+    let mut room = Room::new(&document(&["one"], None), &[1, 2]);
+    let source = room.clients[0].source();
+    let at = typing(source, body_paragraphs(source)[0], 3);
+    let bytes = Arc::from(bitmap.as_slice());
+    let files = vec![ObjectFile::new("white".to_owned(), "bmp".to_owned(), bytes)];
+    let xml = BITMAP.to_owned();
+    edit(room.client(0), Edit::InsertObject { at, xml, files });
+    room.sync();
+    room.check();
+    for client in &room.clients {
+        let written = client.doc().export_docx().unwrap();
+        super::random::keep_checkpoint("bitmap", 0, 0, &written);
+        assert_eq!(pictures_of(&written), [bitmap.clone()]);
+        let again = CollabDoc::from_docx(&written).unwrap();
+        assert_eq!(pictures_of(&again.export_docx().unwrap()), [bitmap.clone()]);
+    }
+}
+
 #[test]
 fn a_picture_goes_into_no_update_and_to_the_host_once() {
     let (large, mut room) = with_a_large_picture();
@@ -333,15 +399,8 @@ fn a_file_without_a_picture_s_bytes_shows_a_gray_one_that_reads_as_the_picture()
     assert_eq!(missing.len(), 1);
     server.add_media(&png(5));
     assert_eq!(server.missing_media(), []);
-    let whole = open_source(&server.export_docx().unwrap()).unwrap();
-    let files = whole
-        .drawings()
-        .into_iter()
-        .flat_map(|one| whole.picture_files(one));
-    let bytes: Vec<_> = files
-        .map(|file| whole.picture_bytes(&file.part).unwrap())
-        .collect();
-    assert!(bytes.iter().any(|bytes| **bytes == *png(5)));
+    let bytes = pictures_of(&server.export_docx().unwrap());
+    assert!(bytes.contains(&png(5)));
     assert!(bytes.iter().all(|bytes| stand_in_name(bytes).is_none()));
 }
 

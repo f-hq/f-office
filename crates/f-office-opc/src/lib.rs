@@ -65,7 +65,8 @@ pub struct Limits {
     pub max_total_size: u64,
     /// The most entries in the ZIP file.
     pub max_entries: usize,
-    /// The highest ratio of uncompressed to compressed size for parts above 1 MiB.
+    /// The highest ratio of uncompressed to compressed size for parts above 1 MiB other than
+    /// pictures of pixels, such as PNG and BMP files, which the limits on bytes alone hold.
     pub max_ratio: u64,
     /// The limits of each XML part: the package's relationships parts and every part that a
     /// reader of the package parses.
@@ -287,14 +288,14 @@ impl Package {
             if file.is_dir() {
                 continue;
             }
+            let name = normalize(&file.name().map_err(|_| Error::Zip(ZipFault::Name))?);
             let uncompressed_size = file.size();
             let compressed_size = file.compressed_size();
-            check_entry(uncompressed_size, compressed_size, limits)?;
+            check_entry(&name, (uncompressed_size, compressed_size), limits)?;
             declared_total = declared_total.saturating_add(uncompressed_size);
             if declared_total > limits.max_total_size {
                 return Err(Error::Limit(Limit::TotalSize));
             }
-            let name = normalize(&file.name().map_err(|_| Error::Zip(ZipFault::Name))?);
             match parts.entry(key(&name)) {
                 Entry::Occupied(_) => equivalent.push(name),
                 Entry::Vacant(slot) => {
@@ -445,7 +446,11 @@ impl Package {
         if actual_size > self.limits.max_part_size {
             return Err(Error::Limit(Limit::PartSize));
         }
-        check_entry(actual_size, part.compressed_size, &self.limits)?;
+        check_entry(
+            &part.name,
+            (actual_size, part.compressed_size),
+            &self.limits,
+        )?;
         if !part.counted.swap(true, Ordering::Relaxed) {
             let previous = self
                 .inflated_total
@@ -621,14 +626,36 @@ fn read_relationships(
     })
 }
 
-fn check_entry(size: u64, compressed: u64, limits: &Limits) -> Result<(), Error> {
+/// Checks the entry of the part `name`, whose bytes and whose compressed bytes are as many as
+/// the two sizes say, against the limits of one part.
+fn check_entry(name: &str, (size, compressed): (u64, u64), limits: &Limits) -> Result<(), Error> {
     if size > limits.max_part_size {
         return Err(Error::Limit(Limit::PartSize));
     }
-    if size > 1 << 20 && size / compressed.max(1) > limits.max_ratio {
+    if breaks_ratio(size, compressed, limits) && !is_raster(name) {
         return Err(Error::Limit(Limit::Ratio));
     }
     Ok(())
+}
+
+/// The extensions of the parts that hold a picture of pixels.
+const RASTER_EXTENSIONS: [&str; 8] = ["bmp", "dib", "gif", "jpeg", "jpg", "png", "tif", "tiff"];
+
+/// Whether the part `name` is a picture of pixels by its extension. One of a single color
+/// deflates as far as the method goes, about 1,032 times, in a file that is no attack.
+fn is_raster(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        RASTER_EXTENSIONS
+            .iter()
+            .any(|raster| raster.eq_ignore_ascii_case(extension))
+    })
+}
+
+/// Whether an entry of `size` bytes that holds them in `compressed` bytes breaks
+/// [`Limits::max_ratio`]: the reader refuses such an entry unless it is a picture of pixels, and
+/// the writer stores the part without compression.
+fn breaks_ratio(size: u64, compressed: u64, limits: &Limits) -> bool {
+    size > 1 << 20 && size / compressed.max(1) > limits.max_ratio
 }
 
 fn normalize(name: &str) -> String {
@@ -971,10 +998,13 @@ mod tests {
             Error::Limit(Limit::Entries)
         );
         assert_eq!(
-            check_entry(2 << 20, 1, &Limits::default()),
+            check_entry("word/document.xml", (2 << 20, 1), &Limits::default()),
             Err(Error::Limit(Limit::Ratio))
         );
-        assert_eq!(check_entry(2 << 20, 1 << 20, &Limits::default()), Ok(()));
+        assert_eq!(
+            check_entry("word/document.xml", (2 << 20, 1 << 20), &Limits::default()),
+            Ok(())
+        );
     }
 
     #[test]

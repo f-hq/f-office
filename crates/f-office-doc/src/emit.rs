@@ -1,12 +1,9 @@
 //! Emits a valid in-memory OOXML `.docx` ZIP package from parsed `[MS-DOC]` structures.
 
 use std::fmt::Write as _;
-use std::io::{Cursor, Write as _};
 
+use f_office_opc::{Limits, write_new_package};
 use f_office_xml::escaped;
-use zip::CompressionMethod;
-use zip::ZipWriter;
-use zip::write::SimpleFileOptions;
 
 use crate::Error;
 use crate::dop::DocProps;
@@ -322,31 +319,22 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
     let content_types_xml = build_content_types_xml(&state);
     let doc_rels_xml = build_rels_xml(&state.doc_rels);
 
-    let mut buf = Cursor::new(Vec::new());
-    let mut zip = ZipWriter::new(&mut buf);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    write_part(&mut zip, opts, "[Content_Types].xml", &content_types_xml)?;
-    write_part(&mut zip, opts, "_rels/.rels", ROOT_RELS_XML)?;
-    write_part(
-        &mut zip,
-        opts,
-        "word/_rels/document.xml.rels",
-        &doc_rels_xml,
-    )?;
-    write_part(&mut zip, opts, "word/document.xml", &document_xml)?;
-    write_part(&mut zip, opts, "word/styles.xml", &styles_xml)?;
-    write_part(&mut zip, opts, "word/fontTable.xml", &font_table_xml)?;
-    write_part(&mut zip, opts, "word/settings.xml", &settings_xml)?;
+    let mut parts: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", content_types_xml.as_bytes()),
+        ("_rels/.rels", ROOT_RELS_XML.as_bytes()),
+        ("word/_rels/document.xml.rels", doc_rels_xml.as_bytes()),
+        ("word/document.xml", document_xml.as_bytes()),
+        ("word/styles.xml", styles_xml.as_bytes()),
+        ("word/fontTable.xml", font_table_xml.as_bytes()),
+        ("word/settings.xml", settings_xml.as_bytes()),
+    ];
     for (name, xml) in &extra_parts {
-        write_part(&mut zip, opts, name, xml)?;
+        parts.push((name, xml.as_bytes()));
     }
     for (name, bytes) in &state.media_files {
-        write_binary_part(&mut zip, opts, name, bytes)?;
+        parts.push((name, bytes));
     }
-
-    zip.finish().map_err(|e| Error::Zip(e.to_string()))?;
-    Ok(buf.into_inner())
+    write_new_package(&parts, &Limits::default()).map_err(|error| Error::Zip(error.to_string()))
 }
 
 fn emit_header_footer_parts(
@@ -450,28 +438,6 @@ fn emit_comment_part(
     state.begin_part();
     let xml = build_comments_xml(doc, &doc.comments, state)?;
     extra_parts.push(("word/comments.xml".to_owned(), xml));
-    Ok(())
-}
-
-fn write_part(
-    zip: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
-    opts: SimpleFileOptions,
-    name: &str,
-    xml: &str,
-) -> Result<(), Error> {
-    write_binary_part(zip, opts, name, xml.as_bytes())
-}
-
-fn write_binary_part(
-    zip: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
-    opts: SimpleFileOptions,
-    name: &str,
-    bytes: &[u8],
-) -> Result<(), Error> {
-    zip.start_file(name, opts)
-        .map_err(|e| Error::Zip(e.to_string()))?;
-    zip.write_all(bytes)
-        .map_err(|e| Error::Zip(e.to_string()))?;
     Ok(())
 }
 

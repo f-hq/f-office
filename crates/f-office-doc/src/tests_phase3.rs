@@ -111,6 +111,41 @@ fn build_inline_media_doc(png_raw: &[u8], emf_raw: &[u8], wmf_raw: &[u8]) -> Vec
 }
 
 #[test]
+fn a_large_bitmap_of_one_color_gives_a_package_that_opens() -> Result<(), String> {
+    let (width, height) = (1_500_u32, 1_000_u32);
+    let pixels = usize::try_from(width * height * 3).map_err(|e| e.to_string())?;
+    let mut dib = vec![0_u8; 40];
+    dib[0..4].copy_from_slice(&40_u32.to_le_bytes());
+    dib[4..8].copy_from_slice(&width.to_le_bytes());
+    dib[8..12].copy_from_slice(&height.to_le_bytes());
+    dib[12..14].copy_from_slice(&1_u16.to_le_bytes());
+    dib[14..16].copy_from_slice(&24_u16.to_le_bytes());
+    dib.resize(40 + pixels, 0xff);
+    let mut doc = DocBuilder::default();
+    doc.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x01\r".to_vec()),
+        prc_grpprl: None,
+    });
+    doc.chpx_runs = vec![ChpxSpec {
+        rel_start: 0,
+        rel_end: 1,
+        grpprl: chpx_inline_pic(0),
+    }];
+    doc.sections = vec![SectionSpec {
+        cp_end: 2,
+        grpprl: Vec::new(),
+    }];
+    doc.extra = ExtraStories {
+        data_stream: build_picf(1_440, 960, &build_bitmap_blip(0xF01F, 0x07A8, &dib)),
+        ..Default::default()
+    };
+    let docx = to_docx(&doc.build()).map_err(|e| e.to_string())?;
+    let bitmap = read_part_bytes(&docx, "word/media/image1.bmp")?;
+    assert!(bitmap.starts_with(b"BM") && bitmap.ends_with(&dib));
+    Ok(())
+}
+
+#[test]
 fn converts_inline_png_jpeg_emf_wmf_and_dib_pictures() -> Result<(), String> {
     let png_raw = build_tiny_png([0xC0, 0x20, 0x40]);
     let emf_raw = b"\x01\x00\x00\x00EMF_PAYLOAD_SAMPLE";

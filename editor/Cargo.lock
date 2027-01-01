@@ -2175,9 +2175,9 @@ dependencies = [
 name = "f-office-doc"
 version = "0.17.0"
 dependencies = [
+ "f-office-opc",
  "f-office-xml",
  "flate2",
- "zip",
 ]
 
 [[package]]

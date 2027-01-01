@@ -6,7 +6,7 @@
 use std::io::Cursor;
 
 use super::{LayoutFault, PartChange, WriteError, write_new_package, write_package};
-use crate::{Limits, Package, testing};
+use crate::{Error, Limit, Limits, Package, testing};
 
 #[test]
 fn writes_a_new_package_of_its_parts_in_order_with_the_same_bytes_each_time() {
@@ -353,6 +353,73 @@ fn deflates_a_replaced_part_that_was_deflated() {
     let entry = archive.by_index_raw(0).unwrap();
     assert_eq!(entry.compression(), zip::CompressionMethod::Deflated);
     assert!(entry.compressed_size() < 200, "{}", entry.compressed_size());
+}
+
+#[test]
+fn reads_a_dense_picture_within_the_byte_limits_and_refuses_other_dense_parts() {
+    let limits = Limits::default();
+    let dense = |name: &str| testing::zip([(name.to_owned(), vec![0xff_u8; 9_000_054])]).unwrap();
+    for name in ["word/media/image1.bmp", "word/media/IMAGE1.TIFF"] {
+        let package = Package::open(&dense(name), &limits).unwrap();
+        assert_eq!(package.part(name).unwrap().len(), 9_000_054);
+    }
+    for name in [
+        "word/document.xml",
+        "word/media/image1.svg",
+        "word/media/image1.emf",
+        "bmp",
+    ] {
+        let refused = Package::open(&dense(name), &limits).unwrap_err();
+        assert_eq!(refused, Error::Limit(Limit::Ratio), "{name}");
+    }
+    let tight = Limits {
+        max_part_size: 1 << 20,
+        ..limits
+    };
+    let refused = Package::open(&dense("word/media/image1.bmp"), &tight).unwrap_err();
+    assert_eq!(refused, Error::Limit(Limit::PartSize));
+}
+
+/// The method and the two sizes of the entry `name` of `package`.
+fn entry(package: &[u8], name: &str) -> (zip::CompressionMethod, u64, u64) {
+    let mut archive = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let entry = archive.by_name(name).unwrap();
+    (entry.compression(), entry.compressed_size(), entry.size())
+}
+
+#[test]
+fn stores_a_part_that_its_own_reader_would_refuse_deflated() {
+    let limits = Limits::default();
+    let (name, size) = ("word/media/image1.bmp", 9_000_054);
+    let white = vec![0xff_u8; size];
+    let stored = (zip::CompressionMethod::Stored, 9_000_054, 9_000_054);
+    let added = write_new_package(&[(name, &white)], &limits).unwrap();
+    assert_eq!(entry(&added, name), stored);
+    assert_eq!(parts(&added), [(name.to_owned(), white.clone())]);
+    // A replaced part that was deflated before.
+    let small = write_new_package(&[(name, b"small")], &limits).unwrap();
+    let data = white.as_slice();
+    let changes = [PartChange::Replace { name, data }];
+    let replaced = write_package(&small, &changes, &limits).unwrap();
+    assert_eq!(entry(&replaced, name), stored);
+    assert_eq!(parts(&replaced), [(name.to_owned(), white.clone())]);
+    // The stored part takes its full size of the written package's limit.
+    let tight = Limits {
+        max_written_size: 1 << 20,
+        ..limits
+    };
+    let refused = write_new_package(&[(name, &white)], &tight);
+    assert_eq!(refused, Err(WriteError::TooLarge));
+    // A large part that the reader takes, and a small one of any ratio, stay deflated.
+    let text = b"<w:p>text</w:p>".repeat(200_000);
+    let varied: Vec<u8> = (0..text.len())
+        .map(|at| text[at] ^ u8::from(at % 997 == 0))
+        .collect();
+    for data in [varied, vec![0xff; 1 << 20]] {
+        let written = write_new_package(&[(name, &data)], &limits).unwrap();
+        assert_eq!(entry(&written, name).0, zip::CompressionMethod::Deflated);
+        assert_eq!(parts(&written), [(name.to_owned(), data)]);
+    }
 }
 
 #[test]
