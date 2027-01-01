@@ -13762,7 +13762,7 @@ mod tests {
     }
 
     #[test]
-    fn ideographic_space_shrink_budget_and_proportional_rooms() {
+    fn ideographic_space_shrink_and_proportional_rooms() {
         let u = Length::from_units;
         let mk = |ch: char, adv: i64, shrink: i64| {
             let mut g = Glyph::plain(FaceIndex::nth(0), ch);
@@ -13806,7 +13806,11 @@ mod tests {
         );
         assert_eq!(rooms.spaces, vec![(1, 900_000), (2, 150_000)]);
         assert_eq!(rooms.total, 1_050_000);
+    }
 
+    #[test]
+    fn ideographic_space_mode15_elasticity() {
+        let u = Length::from_units;
         // Mode-15 elasticity combines `idsp_cap` into `shrink_cap` with zero punctuation halves:
         // 2 * 900 = 1800, 15 gaps * 1200 / 64 = 281.25 -> room 200 allows 1280, room 150 allows 960.
         let comp = super::Compression {
