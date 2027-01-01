@@ -1,6 +1,6 @@
 //! The contact sheet of the app's pictures: each saved picture at half its size with its name,
-//! what it shows and what the test checked, two to a row, so that a person reads the whole app at
-//! a glance.
+//! what it shows and what the test checked, two to a row, or more when the sheet of two to a row
+//! would be taller than the driver draws, so that a person reads the whole app at a glance.
 
 use std::path::PathBuf;
 
@@ -10,8 +10,11 @@ use gpui::{
 };
 use image::RgbaImage;
 
-/// The pictures on one row of the sheet.
+/// The fewest pictures on one row of the sheet.
 const COLUMNS: usize = 2;
+/// The longest side of a picture that the software Vulkan driver draws, in device pixels: its
+/// largest texture. The sheet draws one device pixel to a logical pixel.
+const LARGEST_SIDE: f32 = 16_384.0;
 /// The space between tiles and around them, in logical pixels.
 const GAP: f32 = 16.0;
 /// The height of a tile's lines of words, in logical pixels.
@@ -77,12 +80,21 @@ impl ContactSheet {
         }
     }
 
-    /// The size of the sheet's window.
+    /// The size of the sheet's window: two pictures to a row, or more when the rows of two would
+    /// make the sheet taller than the driver draws.
     pub fn size(&self) -> Size<Pixels> {
-        let rows = self.tiles.len().div_ceil(COLUMNS).max(1);
-        let width = GAP + COLUMNS as f32 * (f32::from(self.cell.width) + GAP);
-        let height = GAP + rows as f32 * (f32::from(self.cell.height) + GAP);
-        size(px(width), px(height))
+        let mut columns = COLUMNS;
+        while columns < self.tiles.len() && self.height(columns) > LARGEST_SIDE {
+            columns += 1;
+        }
+        let width = GAP + columns as f32 * (f32::from(self.cell.width) + GAP);
+        size(px(width), px(self.height(columns)))
+    }
+
+    /// The height of the sheet with `columns` pictures to a row, in logical pixels.
+    fn height(&self, columns: usize) -> f32 {
+        let rows = self.tiles.len().div_ceil(columns).max(1);
+        GAP + rows as f32 * (f32::from(self.cell.height) + GAP)
     }
 }
 
