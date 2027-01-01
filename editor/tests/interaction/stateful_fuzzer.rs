@@ -1181,14 +1181,27 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
                 (v.canvas_bounds().center(), dialog)
             });
             rig.shell_notifies.set(0);
-            cx.simulate_event(ScrollEvent {
-                position: center,
-                delta: ScrollDelta::Pixels(point(px(0.0), px(*delta_y))),
-                modifiers: Modifiers::control(),
-                touch_phase: TouchPhase::Moved,
-                ..ScrollEvent::default()
-            });
-            cx.run_until_parked();
+            let wheel = |cx: &mut VisualTestContext| {
+                cx.simulate_event(ScrollEvent {
+                    position: center,
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(*delta_y))),
+                    modifiers: Modifiers::control(),
+                    touch_phase: TouchPhase::Moved,
+                    ..ScrollEvent::default()
+                });
+                cx.run_until_parked();
+            };
+            wheel(cx);
+            let on_page =
+                cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window));
+            if dialog.is_none() && !on_page && rig.shell_notifies.get() == 0 {
+                // A list that the mini toolbar opened has the focus and lies over the middle of
+                // the window: it takes the wheel there until Escape closes it.
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+                rig.shell_notifies.set(0);
+                wheel(cx);
+            }
             // An open dialog lies over the middle of the window and takes the wheel there.
             assert!(
                 dialog.is_some() || rig.shell_notifies.get() > 0,
@@ -1368,6 +1381,8 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
 
         for step_idx in 0..steps_per_seed {
             let step = generate_step(&mut rng, &rig, cx);
+            // The output of a failed run names the seed and the steps before the failure.
+            eprintln!("seed {seed} {doc_kind:?} step {step_idx}: {step:?}");
             trace.push(step.clone());
             execute_step(&rig, cx, &step, &mut stats);
             assert_shell_invariants(&rig, cx, seed, *doc_kind, step_idx + 1, &trace);

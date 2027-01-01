@@ -97,14 +97,15 @@ pub(super) struct OnPageState {
 }
 
 /// `part` in the window with its corner `anchor` at `at`, moved into the window where it does
-/// not fit.
+/// not fit. It takes the clicks on it, and leaves the wheel to the page under it, which scrolls
+/// and zooms as if `part` were not there.
 fn placed(at: gpui::Point<Pixels>, anchor: Anchor, part: impl IntoElement) -> AnyElement {
     deferred(
         anchored()
             .position(at)
             .anchor(anchor)
             .snap_to_window_with_margin(px(8.0))
-            .child(div().occlude().child(part)),
+            .child(div().block_mouse_except_scroll().child(part)),
     )
     .into_any_element()
 }

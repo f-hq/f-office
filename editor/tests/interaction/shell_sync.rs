@@ -12,8 +12,8 @@ use f_office_editor::contract::{EditorCommand, Fragment, TriState, UiDialog};
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::GESTURE_PAUSE_MS;
 use gpui::{
-    Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    TouchPhase, VisualTestContext, point, px,
+    Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 
 use crate::support::{
@@ -219,6 +219,36 @@ fn clicking_between_bold_and_plain_text_syncs_shell_format_immediately(cx: &mut 
     let plain_state = rig.shell.read_with(cx, |shell, cx| shell.state(cx));
     assert_eq!(plain_state.format.bold, TriState::Off);
     assert_eq!(plain_state.format.font_size_half_pt, Some(22));
+}
+
+/// The wheel over the mini toolbar reaches the page under it.
+#[gpui::test]
+fn the_wheel_over_the_mini_toolbar_zooms_the_page(cx: &mut TestAppContext) {
+    let (rig, cx) = open_shell(cx, &plain(&["hello world"]));
+    let at = character_point(&rig.view, cx, 2);
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            click_count,
+            ..MouseDownEvent::default()
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    }
+    cx.run_until_parked();
+    let toolbar = cx
+        .debug_bounds("mini-toolbar")
+        .expect("a double click on a word shows the mini toolbar");
+    let before = rig.view.read_with(cx, |view, _| view.zoom());
+    cx.simulate_event(ScrollEvent {
+        position: toolbar.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(40.0))),
+        modifiers: Modifiers::control(),
+        touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
+    });
+    let after = rig.view.read_with(cx, |view, _| view.zoom());
+    assert!((after - before).abs() > 1e-3, "the zoom stays {after}");
 }
 
 #[gpui::test]
