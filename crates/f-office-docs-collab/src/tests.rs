@@ -524,13 +524,13 @@ pub(super) fn paragraph_in(source: &SourceDocument, node: NodeKey) -> Paragraph 
         .iter()
         .flat_map(|span| [&span.inserted, &span.deleted]);
     let marks = elements.mark.iter().map(|element| &element.revision);
-    let boxed = elements
+    let drawn = elements
         .floating
         .iter()
         .flat_map(|one| [&one.inserted, &one.deleted]);
     let moves = revisions
         .chain(marks)
-        .chain(boxed)
+        .chain(drawn)
         .filter_map(|mark| Some((mark.as_ref()?.moved.clone()?, "move".to_owned())))
         .collect();
     let read_with = |floating: &HashMap<NodeKey, String>| {

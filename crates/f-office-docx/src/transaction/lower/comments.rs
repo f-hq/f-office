@@ -23,7 +23,7 @@ use crate::transaction::markup::{elements, index_in_parent};
 use crate::transaction::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 
 /// The digits of a paragraph ID.
-const PARA_ID_LENGTH: usize = 8;
+const PARA_ID_LENGTH: usize = 2 * size_of::<u32>();
 
 /// The marks of a comment in the main part.
 const MARKS: [&str; 3] = ["commentRangeStart", "commentRangeEnd", "commentReference"];

@@ -114,14 +114,9 @@ impl Bridge {
     /// every copy gives a move of the first version.
     pub(crate) fn know_moves(&mut self, unknown: Vec<String>, pen: &mut Pen<'_>) {
         for name in unknown {
-            if !self.moves.contains_key(&name) {
-                let id = if pen.writes_first() {
-                    format!("{FIRST}{name}")
-                } else {
-                    pen.id()
-                };
-                self.moves.insert(name, id);
-            }
+            let own = format!("{FIRST}{name}");
+            let id = || if pen.writes_first() { own } else { pen.id() };
+            self.moves.entry(name).or_insert_with(id);
         }
     }
 

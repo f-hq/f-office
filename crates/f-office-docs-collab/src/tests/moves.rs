@@ -157,7 +157,7 @@ fn a_review_of_one_half_takes_the_move_in_every_copy() {
                 ["one two three", "four"]
             };
             assert_eq!(texts(source)[..2], wanted);
-            assert!(kinds(source).is_empty());
+            assert_eq!(kinds(source), []);
             check_ranges(source, 0);
             SourceHost::undo(room.client(1)).unwrap().unwrap();
             room.sync();
@@ -177,7 +177,7 @@ fn a_move_goes_and_comes_back_with_the_steps_of_its_copy() {
     SourceHost::undo(room.client(0)).unwrap().unwrap();
     room.sync();
     room.check();
-    assert!(kinds(room.clients[1].source()).is_empty());
+    assert_eq!(kinds(room.clients[1].source()), []);
     SourceHost::redo(room.client(0)).unwrap().unwrap();
     room.sync();
     room.check();
@@ -392,4 +392,60 @@ fn an_agents_move_stays_a_move() {
         own.filter(|(_, stamp)| stamp.moved.is_some()).count()
     };
     assert_eq!((of(&agent), of(&Attribution::user(BO))), (2, 2));
+}
+
+/// The file of one person who suggests a moved word, moved paragraphs and a picture, lets another
+/// picture float, and comments with an answer.
+fn one_persons_file() -> Vec<u8> {
+    let docx = super::objects::file();
+    let mut source = open_source(&docx).unwrap();
+    source.set_revision_author(Some("Ada".to_owned()));
+    source.set_revision_date(Some(DATE.to_owned()));
+    source.set_own_tracking(true);
+    let place = |source: &SourceDocument, (index, at): At, affinity| {
+        position_on(source, body_paragraphs(source)[index], at, affinity)
+    };
+    for (from, to, at) in [((2, 1), (2, 3), (1, 0)), ((0, 0), (1, 0), (2, 5))] {
+        let taken = EditRange::new(
+            place(&source, from, Affinity::After),
+            place(&source, to, Affinity::Before),
+        );
+        let at = place(&source, at, Affinity::After);
+        let edits = moving(&source, taken, at);
+        source.apply(&edits, None, HistoryMode::New).unwrap();
+    }
+    let at = typing(&source, body_paragraphs(&source)[1], 2);
+    let on = EditRange::new(
+        place(&source, (1, 0), Affinity::After),
+        place(&source, (1, 2), Affinity::Before),
+    );
+    let date = Some(DATE.to_owned());
+    let comment = Edit::AddComment {
+        range: on,
+        text: "a comment".to_owned(),
+        date: date.clone(),
+    };
+    for edit in [super::objects::picture(at, 5), comment] {
+        source.apply(&[edit], None, HistoryMode::New).unwrap();
+    }
+    let reply = Edit::ReplyToComment {
+        comment: source.comment_threads()[0].comment.id.clone(),
+        text: "an answer".to_owned(),
+        date,
+    };
+    source.apply(&[reply], None, HistoryMode::New).unwrap();
+    source.write_package(&docx, &Limits::default()).unwrap()
+}
+
+#[test]
+fn one_persons_file_opens_again_and_comes_into_a_room_as_it_is() {
+    let docx = one_persons_file();
+    let source = open_source(&docx).unwrap();
+    check_ranges(&source, 2);
+    super::random::keep_checkpoint("single", 0, 0, &docx);
+    let room = Room::new(&docx, &[1, 2]);
+    room.check();
+    assert_eq!(dump(room.clients[1].source()), dump(&source));
+    let out = room.clients[1].doc().export_docx().unwrap();
+    super::random::keep_checkpoint("single", 0, 1, &out);
 }

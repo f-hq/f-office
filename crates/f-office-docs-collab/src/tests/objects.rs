@@ -624,72 +624,74 @@ fn floating_counts(source: &SourceDocument) -> Vec<usize> {
         .collect()
 }
 
+/// A room of `copies` copies in which the first two moved the floating picture at the same time to
+/// the paragraphs `places`, before the room told them.
+fn moved_at_once(places: [usize; 2], copies: u64) -> Room {
+    let actors: Vec<u64> = (1..=copies).collect();
+    let mut room = Room::new(&file(), &actors);
+    for (copy, to) in places.into_iter().enumerate() {
+        let object = drawing(&room.clients[copy], 1);
+        let change = beside(&room.clients[copy], object, to);
+        edit(room.client(copy), change);
+    }
+    room
+}
+
+/// Gives every copy of `room` what the others made, checks them, and gives how many floating
+/// pictures each paragraph of the body holds.
+fn settled(room: &mut Room) -> Vec<usize> {
+    room.sync();
+    room.check();
+    let counts = floating_counts(room.clients[0].source());
+    let docx = room.clients[1].doc().export_docx().unwrap();
+    assert_eq!(floating_counts(&open_source(&docx).unwrap()), counts);
+    counts
+}
+
+/// The floating picture of the body of `client`.
+fn floating_picture(client: &Client) -> NodeKey {
+    let source = client.source();
+    let paragraphs = body_paragraphs(source).into_iter();
+    let mut held = paragraphs.flat_map(|one| source.paragraph_elements(one).unwrap().floating);
+    held.next().unwrap().drawing
+}
+
+/// The two paragraphs to which two people move a picture, each before the other one once.
+const AT_ONCE: [[usize; 2]; 2] = [[0, 2], [2, 0]];
+
 #[test]
 fn a_floating_picture_that_two_people_move_at_once_has_one_place() {
-    // Each of the two moves it before the other one once.
-    for (first, second) in [(0, 2), (2, 0)] {
-        let mut room = Room::new(&file(), &[1, 2, 3]);
-        for (copy, to) in [(0, first), (1, second)] {
-            let object = drawing(&room.clients[copy], 1);
-            let change = beside(&room.clients[copy], object, to);
-            edit(room.client(copy), change);
-        }
-        room.sync();
-        room.check();
-        let counts = floating_counts(room.clients[2].source());
+    for places in AT_ONCE {
+        let mut room = moved_at_once(places, 3);
+        let counts = settled(&mut room);
         assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
-        let docx = room.clients[2].doc().export_docx().unwrap();
-        assert_eq!(floating_counts(&open_source(&docx).unwrap()), counts);
         // Edits beside each place leave it, and the next move takes it alone.
         for paragraph in [0, 1, 2] {
             type_at(room.client(2), paragraph, 0, "t");
         }
-        room.sync();
-        room.check();
-        assert_eq!(floating_counts(room.clients[0].source()), counts);
-        let holder = counts.iter().position(|count| *count == 1).unwrap();
-        let source = room.clients[2].source();
-        let held = source.paragraph_elements(body_paragraphs(source)[holder]);
-        let object = held.unwrap().floating[0].drawing;
-        let change = beside(&room.clients[2], object, 1);
+        assert_eq!(settled(&mut room), counts);
+        let change = beside(&room.clients[2], floating_picture(&room.clients[2]), 1);
         edit(room.client(2), change);
-        room.sync();
-        room.check();
-        assert_eq!(floating_counts(room.clients[0].source()), [0, 1, 0]);
+        assert_eq!(settled(&mut room), [0, 1, 0]);
         SourceHost::undo(room.client(2)).unwrap().unwrap();
-        room.sync();
-        room.check();
-        assert_eq!(floating_counts(room.clients[1].source()), counts);
+        assert_eq!(settled(&mut room), counts);
         // A deletion takes it from every place.
-        let source = room.clients[1].source();
-        let held = source.paragraph_elements(body_paragraphs(source)[holder]);
-        let object = held.unwrap().floating[0].drawing;
+        let object = floating_picture(&room.clients[1]);
         edit(room.client(1), Edit::DeleteObject { object });
-        room.sync();
-        room.check();
-        assert_eq!(floating_counts(room.clients[0].source()), [0, 0, 0]);
+        assert_eq!(settled(&mut room), [0, 0, 0]);
     }
 }
 
 #[test]
 fn a_picture_stays_when_a_paragraph_that_it_moved_to_goes() {
-    for (first, second) in [(0, 2), (2, 0)] {
-        let mut room = Room::new(&file(), &[1, 2, 3]);
-        for (copy, to) in [(0, first), (1, second)] {
-            let object = drawing(&room.clients[copy], 1);
-            let change = beside(&room.clients[copy], object, to);
-            edit(room.client(copy), change);
-        }
+    for places in AT_ONCE {
+        let mut room = moved_at_once(places, 3);
         // The third copy takes the last paragraph away at the same time.
         delete(room.client(2), (1, 3), (2, 5));
-        room.sync();
-        room.check();
-        let counts = floating_counts(room.clients[0].source());
+        let counts = settled(&mut room);
         assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
         SourceHost::undo(room.client(2)).unwrap().unwrap();
-        room.sync();
-        room.check();
-        let counts = floating_counts(room.clients[0].source());
+        let counts = settled(&mut room);
         assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
     }
 }
@@ -697,23 +699,15 @@ fn a_picture_stays_when_a_paragraph_that_it_moved_to_goes() {
 #[test]
 fn an_undo_of_one_of_two_moves_leaves_the_picture_once() {
     for undone in [0, 1] {
-        let mut room = Room::new(&file(), &[1, 2]);
-        for (copy, to) in [(0, 0), (1, 2)] {
-            let object = drawing(&room.clients[copy], 1);
-            let change = beside(&room.clients[copy], object, to);
-            edit(room.client(copy), change);
-        }
-        room.sync();
-        room.check();
+        let mut room = moved_at_once(AT_ONCE[0], 2);
+        settled(&mut room);
         for copy in [undone, 1 - undone] {
             // The second undo shows nothing new where the picture is back in its place already.
             SourceHost::undo(room.client(copy)).unwrap();
-            room.sync();
-            room.check();
-            let counts = floating_counts(room.clients[copy].source());
+            let counts = settled(&mut room);
             assert_eq!(counts.iter().sum::<usize>(), 1, "{counts:?}");
         }
-        assert_eq!(floating_counts(room.clients[0].source()), [0, 1, 0]);
+        assert_eq!(settled(&mut room), [0, 1, 0]);
     }
 }
 
@@ -739,20 +733,26 @@ fn a_picture_inserted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
             .any(|bytes| **bytes == *png(5))
     );
     for (accept, count) in [(false, 3), (true, 4)] {
-        let all = Edit::ReviewAll {
-            author: None,
-            accept,
-        };
-        edit(room.client(1), all);
-        room.sync();
-        room.check();
-        let source = room.clients[0].source();
-        assert_eq!(source.drawings().len(), count);
-        assert!(source.tracked_changes().is_empty());
-        SourceHost::undo(room.client(1)).unwrap().unwrap();
-        room.sync();
-        room.check();
+        check_review(&mut room, accept, count);
     }
+}
+
+/// Checks that the review of every change by the second copy of `room`, which then takes it back,
+/// leaves `count` pictures in every copy.
+fn check_review(room: &mut Room, accept: bool, count: usize) {
+    let all = Edit::ReviewAll {
+        author: None,
+        accept,
+    };
+    edit(room.client(1), all);
+    room.sync();
+    room.check();
+    let source = room.clients[0].source();
+    assert_eq!(source.drawings().len(), count);
+    assert_eq!(source.tracked_changes(), []);
+    SourceHost::undo(room.client(1)).unwrap().unwrap();
+    room.sync();
+    room.check();
 }
 
 #[test]
@@ -761,9 +761,7 @@ fn a_moved_picture_that_someone_deletes_stays_deleted() {
     let object = drawing(&room.clients[0], 1);
     let change = beside(&room.clients[0], object, 0);
     edit(room.client(0), change);
-    let source = room.clients[0].source();
-    let held = source.paragraph_elements(body_paragraphs(source)[0]);
-    let object = held.unwrap().floating[0].drawing;
+    let object = floating_picture(&room.clients[0]);
     edit(room.client(0), Edit::DeleteObject { object });
     let count = |room: &Room| {
         let counts = floating_counts(room.clients[1].source());

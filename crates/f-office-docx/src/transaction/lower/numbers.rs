@@ -42,11 +42,10 @@ pub(crate) struct NextNumbers {
 /// A paragraph ID that the text `name` gives, always the same one.
 #[must_use]
 pub fn named_number(name: &str) -> u32 {
-    // The hash FNV-1a, whose two constants spread short names over all 32 bits.
-    const BASIS: u32 = 0x811C_9DC5;
-    const PRIME: u32 = 0x0100_0193;
-    let hash = name.bytes().fold(BASIS, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(PRIME)
+    // One more than the count of the values of a byte, so that each byte of the name counts.
+    const SPREAD: u32 = (1 << u8::BITS) + 1;
+    let hash = name.bytes().fold(0, |hash: u32, byte| {
+        hash.wrapping_mul(SPREAD).wrapping_add(u32::from(byte))
     });
     (hash & MAX_PARA_ID).max(1)
 }

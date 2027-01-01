@@ -115,7 +115,8 @@ impl Work<'_> {
             return self.wrap(nodes, alone, mark);
         };
         let change = self.wrap(nodes, half, mark)?;
-        self.moved
+        self.half_moves
+            .changes
             .extend(change.map(|change| (change, name.to_owned())));
         Ok(change)
     }
@@ -239,8 +240,8 @@ impl Work<'_> {
     /// Takes away each tracked change that holds `run`, whose content goes where it stood.
     pub(super) fn free_run(&mut self, run: NodeKey) -> Result<(), Refusal> {
         while let Some(holder) = self.holder(run) {
-            self.frees_moves |= is_half(&self.part, holder);
-            self.moved.remove(&holder);
+            self.half_moves.frees |= is_half(&self.part, holder);
+            self.half_moves.changes.remove(&holder);
             let parent = self.part.parent(holder).ok_or(Refusal::NotEditable)?;
             let at = index_in_parent(&self.part, holder).ok_or(Refusal::NotEditable)?;
             let content: Vec<NodeKey> = self.part.children(holder).collect();

@@ -67,6 +67,16 @@ impl Move {
     }
 }
 
+/// What the edits did to the halves of moves of the part at work since the marks of the ranges
+/// were put around them last ([`Work::settle_moves`]).
+#[derive(Debug, Default)]
+pub(super) struct Unmarked {
+    /// The tracked changes that became halves of moves, each with the name of its move.
+    pub(super) changes: BTreeMap<NodeKey, String>,
+    /// Whether an edit took a half of a move away from its content.
+    pub(super) frees: bool,
+}
+
 /// The elements in `node` in the order of the text: the mark of a paragraph, which its
 /// properties hold, stands at the paragraph's end.
 fn in_text_order(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
@@ -95,21 +105,21 @@ fn moves(
                 let id = part.attribute(node, Some(W), "id");
                 id.unwrap_or_default().to_owned()
             };
-            let mut marker = |name: String| {
+            let mut limit = |name: String| {
                 let one = found.entry(name).or_default();
                 one.half(half).markers.push(node);
             };
             if part.is(node, W, start) {
                 let name = part.attribute(node, Some(W), "name").unwrap_or_default();
                 open.push((half, id(), name.to_owned()));
-                marker(name.to_owned());
+                limit(name.to_owned());
             } else if part.is(node, W, end) {
                 let id = id();
                 if let Some(at) = open
                     .iter()
                     .rposition(|(of, own, _)| *of == half && *own == id)
                 {
-                    marker(open.remove(at).2);
+                    limit(open.remove(at).2);
                 }
             } else if part.is(node, W, change) {
                 let around = open.iter().rev().find(|(of, _, _)| *of == half);
@@ -259,7 +269,7 @@ impl Work<'_> {
                 for stretch in self.stretches_of(&runs) {
                     let change = self.wrap(&stretch, local, mark)?;
                     let change = change.map(|change| (change, name.to_owned()));
-                    self.moved.extend(change);
+                    self.half_moves.changes.extend(change);
                 }
             }
             if at < last {
@@ -268,7 +278,7 @@ impl Work<'_> {
                     .and_then(|properties| w_child(&self.part, properties, "rPr"))
                     .and_then(|properties| w_child(&self.part, properties, local));
                 let change = change.map(|change| (change, name.to_owned()));
-                self.moved.extend(change);
+                self.half_moves.changes.extend(change);
             }
             // A view without the deleted text loses what moved away.
             let hidden = length.saturating_sub(self.text_map(paragraph)?.text().len());
@@ -284,12 +294,14 @@ impl Work<'_> {
     }
 
     /// Puts the marks of the ranges of the moves around the tracked changes that the edits made
-    /// halves of them ([`Work::moved`]), in the part at work, and takes away the marks around
+    /// halves of them ([`Unmarked`]), in the part at work, and takes away the marks around
     /// those that an edit freed of their last one.
     pub(super) fn settle_moves(&mut self) -> Result<(), Refusal> {
-        let marked = std::mem::take(&mut self.moved);
-        let freed = std::mem::take(&mut self.frees_moves);
-        if marked.is_empty() && !freed {
+        let Unmarked {
+            changes: marked,
+            frees,
+        } = std::mem::take(&mut self.half_moves);
+        if marked.is_empty() && !frees {
             return Ok(());
         }
         let named: BTreeSet<&String> = marked.values().collect();

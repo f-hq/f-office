@@ -231,7 +231,7 @@ impl Work<'_> {
             .children(parent)
             .position(|child| self.part.is(child, &namespace, local));
         let held = own.and_then(|index| self.part.child(parent, index));
-        self.frees_moves |= held.is_some_and(|held| is_half(&self.part, held));
+        self.half_moves.frees |= held.is_some_and(|held| is_half(&self.part, held));
         let Some(markup) = markup else {
             if let Some(index) = own {
                 self.part.replace_children(parent, index..index + 1, "")?;
@@ -279,7 +279,7 @@ impl Work<'_> {
             return Err(Refusal::InvalidValue);
         }
         if let Some(name) = mark.move_name().filter(|_| is_half(&self.part, element)) {
-            self.moved.insert(element, name.to_owned());
+            self.half_moves.changes.insert(element, name.to_owned());
         }
         self.part
             .set_attribute(element, Some(W), "author", &mark.author)?;

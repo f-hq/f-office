@@ -173,9 +173,8 @@ fn shared_comments(doc: &LoroDoc) -> BTreeMap<String, SharedComment> {
 pub(crate) fn is_paragraph_id(id: &str) -> bool {
     /// The digits of a paragraph ID.
     const DIGITS: usize = 8;
-    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f');
     id.len() == DIGITS
-        && id.bytes().all(is_digit)
+        && id.bytes().all(|digit| digit.is_ascii_hexdigit())
         && u32::from_str_radix(id, 16)
             .is_ok_and(|number| (1..=i32::MAX.unsigned_abs()).contains(&number))
 }

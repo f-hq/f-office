@@ -166,7 +166,7 @@ impl<'m> MarkupText<'m> {
     /// and by the ID of the relationship (`r:id`) of each, and those children.
     #[must_use]
     pub fn split_children(&self, takes: impl Fn(&str, Option<&str>) -> bool) -> (String, String) {
-        let (mut cuts, mut taken) = (Vec::new(), String::new());
+        let (mut cuts, mut gone) = (Vec::new(), String::new());
         for child in self
             .root()
             .map_or_else(Vec::new, |root| self.children(root))
@@ -175,11 +175,11 @@ impl<'m> MarkupText<'m> {
             let id = attributes.iter().find(|own| own.name.ends_with(":id"));
             if takes(self.local(child), id.map(|own| own.value)) {
                 let whole = self.whole(child);
-                taken.push_str(self.text(whole.clone()));
+                gone.push_str(self.text(whole.clone()));
                 cuts.push((whole, String::new()));
             }
         }
-        (self.with_cuts(cuts), taken)
+        (self.with_cuts(cuts), gone)
     }
 
     /// The markup with the markup `new` before the content of its first element.

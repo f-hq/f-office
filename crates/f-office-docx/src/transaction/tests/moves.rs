@@ -306,15 +306,22 @@ fn half(
     }
 }
 
+/// The name of a move of another copy.
+const NAME: &str = "move1a.3";
+
+/// The three paragraphs with a word of the first and the whole second as the halves of [`NAME`].
+fn with_two_halves() -> Applied {
+    apply_checked(&word_package(TEXT, |builder| builder), |source| {
+        vec![
+            half(source, (0, 4..8), (NAME, false)),
+            half(source, (1, 0..4), (NAME, true)),
+        ]
+    })
+}
+
 #[test]
 fn the_halves_of_another_copys_move_stand_within_ranges_of_its_name() {
-    let name = "move1a.3";
-    let first = apply_checked(&word_package(TEXT, |builder| builder), |source| {
-        vec![
-            half(source, (0, 4..8), (name, false)),
-            half(source, (1, 0..4), (name, true)),
-        ]
-    });
+    let first = with_two_halves();
     let xml = body(&first.source);
     for part in ["moveFrom", "moveTo"] {
         for mark in [" ", "RangeStart ", "RangeEnd "] {
@@ -331,12 +338,17 @@ fn the_halves_of_another_copys_move_stand_within_ranges_of_its_name() {
     };
     assert_eq!(
         (named(&first.source, 0), named(&first.source, 1)),
-        (vec![name.to_owned()], vec![name.to_owned()])
+        (vec![NAME.to_owned()], vec![NAME.to_owned()])
     );
+}
+
+#[test]
+fn a_range_of_a_move_follows_the_text_of_its_half() {
+    let first = with_two_halves();
     // More text of the same half widens its range, and a part that goes leaves the rest.
     let wider = apply_checked(&first.bytes, |source| {
         vec![
-            half(source, (2, 0..4), (name, true)),
+            half(source, (2, 0..4), (NAME, true)),
             Edit::SetRevisions {
                 range: EditRange::new(
                     place(source, (0, 4), Affinity::After),

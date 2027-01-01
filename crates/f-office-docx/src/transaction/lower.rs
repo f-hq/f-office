@@ -37,7 +37,6 @@ mod tracked;
 
 use records::Recorded;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart, escaped};
@@ -56,6 +55,7 @@ use crate::ns::{W, W14, XML};
 use crate::revisions::MarkupMode;
 use crate::text_source::{Affinity, Changes, Piece, SourcePosition, Stop, TextSourceMap};
 use crate::transaction::Formats;
+use moves::Unmarked;
 use numbers::NextNumbers;
 
 /// A transaction at work on its copy of the version. Each edit works on the part whose story its
@@ -95,11 +95,8 @@ pub(super) struct Work<'d> {
     formats: Option<&'d Formats>,
     /// Whether the transaction comes from outside the editing, whose edits are never tracked.
     outside: bool,
-    /// The tracked changes of the part at work that the edits made halves of moves, each with the
-    /// name of its move, whose ranges have no marks around them yet ([`Work::settle_moves`]).
-    moved: BTreeMap<NodeKey, String>,
-    /// Whether an edit took a half of a move away from its content.
-    frees_moves: bool,
+    /// What the edits did to the halves of moves of the part at work.
+    half_moves: Unmarked,
     /// How the source shows its text, for a transaction from outside the editing whose places
     /// are those of the shown text while the source shows another.
     display: Option<Display>,
@@ -498,8 +495,7 @@ impl<'d> Work<'d> {
             first_list_id: None,
             formats: None,
             outside: false,
-            moved: BTreeMap::new(),
-            frees_moves: false,
+            half_moves: Unmarked::default(),
             display: None,
         }
     }

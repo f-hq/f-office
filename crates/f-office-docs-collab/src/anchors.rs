@@ -249,19 +249,18 @@ impl Bridge {
             }
         }
         for ((id, paragraph), nodes) in &self.hidden.places {
-            let holders = found.entry(id.clone()).or_default();
-            for node in nodes {
-                let key = format!("{FLOATING_KEY}{id}");
-                if crate::bridge::attached(source, *node)
+            let key = format!("{FLOATING_KEY}{id}");
+            let holds = |node: &NodeKey| {
+                crate::bridge::attached(source, *node)
                     && self.stored_property(doc, source, *node, &key).is_some()
-                {
-                    holders.push(Holder {
-                        paragraph: paragraph.clone(),
-                        node: *node,
-                        drawing: None,
-                    });
-                }
-            }
+            };
+            let nodes = nodes.iter().copied().filter(holds);
+            let holders = nodes.map(|node| Holder {
+                paragraph: paragraph.clone(),
+                node,
+                drawing: None,
+            });
+            found.entry(id.clone()).or_default().extend(holders);
         }
         Ok(found)
     }
