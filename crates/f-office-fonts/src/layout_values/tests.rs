@@ -491,7 +491,7 @@ fn keeps_the_characters_of_a_range() {
 
 /// The public methods of the database that give no layout value of a face, each with the
 /// reason.
-const NOT_LAYOUT_VALUES: [(&str, &str); 30] = [
+const NOT_LAYOUT_VALUES: [(&str, &str); 32] = [
     (
         "variation_glyph",
         "reads the glyph of a character with a variation selector; the layout values hold single characters",
@@ -554,6 +554,14 @@ const NOT_LAYOUT_VALUES: [(&str, &str); 30] = [
     (
         "unicode_ranges",
         "reads OS/2 ulUnicodeRange1..4 bits to prefer script-matched glyph stand-ins",
+    ),
+    (
+        "fs_type",
+        "reads OS/2 fsType embedding permissions to reject restricted embedded document fonts",
+    ),
+    (
+        "code_page_ranges",
+        "reads OS/2 ulCodePageRange1..2 bits to match embedded document font charset declarations",
     ),
     (
         "has_color_glyphs",

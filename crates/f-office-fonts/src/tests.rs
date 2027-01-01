@@ -1408,6 +1408,33 @@ fn gives_the_device_width_of_the_faces_instructions() {
     assert_eq!(fonts.device_width(FontId::from_index(5), 1, 44), None);
 }
 
+#[test]
+fn reads_os2_fs_type_and_code_page_ranges() {
+    let mut patched = CARLITO.to_vec();
+    let num_tables = usize::from(read_u16(&patched, 4));
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        if &patched[rec..rec + 4] == b"OS/2" {
+            let off = read_u32(&patched, rec + 8) as usize;
+            patched[off + 8..off + 10].copy_from_slice(&0x0002_u16.to_be_bytes());
+            patched[off + 78..off + 82].copy_from_slice(&0x0004_0001_u32.to_be_bytes());
+            patched[off + 82..off + 86].copy_from_slice(&0x8000_0003_u32.to_be_bytes());
+            break;
+        }
+    }
+    let mut db = FontDb::new();
+    let raw_id = db.add_font(CARLITO).unwrap()[0];
+    let patched_id = db.add_font(patched).unwrap()[0];
+    assert_eq!(db.fs_type(raw_id), Some(0));
+    assert_eq!(db.fs_type(patched_id), Some(0x0002));
+    assert_eq!(
+        db.code_page_ranges(patched_id),
+        Some(u64::from(0x0004_0001_u32) | (u64::from(0x8000_0003_u32) << 32))
+    );
+    assert_eq!(db.fs_type(FontId::from_index(999)), None);
+    assert_eq!(db.code_page_ranges(FontId::from_index(999)), None);
+}
+
 #[cfg(feature = "woff2")]
 mod woff2_tests {
     use super::{CARLITO, FontDb, FontError, read_u16, read_u32};
@@ -1547,6 +1574,30 @@ mod woff2_tests {
                 "advance mismatch for {ch}"
             );
         }
+    }
+
+    #[test]
+    fn reads_restricted_fs_type_and_code_pages_from_woff2() {
+        let mut restricted = CARLITO.to_vec();
+        let num_tables = usize::from(read_u16(&restricted, 4));
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            if &restricted[rec..rec + 4] == b"OS/2" {
+                let off = read_u32(&restricted, rec + 8) as usize;
+                restricted[off + 8..off + 10].copy_from_slice(&0x0002_u16.to_be_bytes());
+                restricted[off + 78..off + 82].copy_from_slice(&0x0002_0000_u32.to_be_bytes());
+                restricted[off + 82..off + 86].copy_from_slice(&0x0000_0005_u32.to_be_bytes());
+                break;
+            }
+        }
+        let woff2 = wrap_sfnt_as_woff2(&restricted);
+        let mut db = FontDb::new();
+        let id = db.add_embedded_font(woff2).unwrap()[0];
+        assert_eq!(db.fs_type(id), Some(0x0002));
+        assert_eq!(
+            db.code_page_ranges(id),
+            Some(u64::from(0x0002_0000_u32) | (u64::from(0x0000_0005_u32) << 32))
+        );
     }
 
     #[test]

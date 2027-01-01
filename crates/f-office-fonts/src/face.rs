@@ -187,6 +187,8 @@ pub(crate) struct FaceDescription {
     style_group_names: Vec<String>,
     has_color: bool,
     is_fixed_pitch: bool,
+    fs_type: Option<u16>,
+    code_page_ranges: Option<u64>,
 }
 
 impl FaceDescription {
@@ -198,6 +200,13 @@ impl FaceDescription {
         tables.hmtx().map_err(|_| FontError::BadTable("hmtx"))?;
         let has_color = tables.colr().is_ok() || tables.cbdt().is_ok() || tables.sbix().is_ok();
         let is_fixed_pitch = tables.post().is_ok_and(|post| post.is_fixed_pitch() != 0);
+        let os2 = tables.os2().ok();
+        let fs_type = os2.as_ref().map(skrifa::raw::tables::os2::Os2::fs_type);
+        let code_page_ranges = os2.as_ref().and_then(|os2| {
+            let r1 = os2.ul_code_page_range_1()?;
+            let r2 = os2.ul_code_page_range_2().unwrap_or(0);
+            Some(u64::from(r1) | (u64::from(r2) << 32))
+        });
         let info = FaceInfo::read(font);
         let names = font.names();
         let style_group = preferred_name(&names, &[NameId::FAMILY_NAME]);
@@ -208,6 +217,8 @@ impl FaceDescription {
             style_group_names: all_names(&names, &[NameId::FAMILY_NAME]),
             has_color,
             is_fixed_pitch,
+            fs_type,
+            code_page_ranges,
         })
     }
 
@@ -242,6 +253,11 @@ pub(crate) struct Face {
     pub(crate) has_color: bool,
     /// Whether the face's `post` table marks it fixed-pitch (`isFixedPitch != 0`).
     pub(crate) is_fixed_pitch: bool,
+    /// The `OS/2` `fsType` embedding and licensing flags, or `None` when the face has no `OS/2`.
+    pub(crate) fs_type: Option<u16>,
+    /// The 64 bits of `OS/2` `ulCodePageRange1` (bits 0..32) and `ulCodePageRange2` (bits 32..64),
+    /// or `None` when the face has no `OS/2` version 1+ table.
+    pub(crate) code_page_ranges: Option<u64>,
     /// The scaler of the face, made from its file's font at the first read, or `None` when the
     /// file did not load. A read of a glyph then reaches the font in one step, not through the
     /// file.
@@ -293,6 +309,8 @@ impl Face {
             style_group_names,
             has_color,
             is_fixed_pitch,
+            fs_type,
+            code_page_ranges,
         } = description;
         Self {
             info,
@@ -304,6 +322,8 @@ impl Face {
             origin,
             has_color,
             is_fixed_pitch,
+            fs_type,
+            code_page_ranges,
             scaler: OnceLock::new(),
             ligatures: OnceLock::new(),
             kern_lookups: OnceLock::new(),

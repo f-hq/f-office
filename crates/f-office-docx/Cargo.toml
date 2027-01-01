@@ -76,7 +76,7 @@ f-office-opc = { path = "../f-office-opc", features = ["testing"] }
 # The tests of the symbol stand-in face draw with the open font of the symbols, and the tests of
 # the font choice choose the open fonts for the families whose layout they carry, with the MATH
 # table of the open font of Cambria Math.
-f-office-fonts = { path = "../f-office-fonts", features = ["caladea-cf", "intos-cf", "intos-display-cf", "curunir-cf", "gelasio-cf", "arimo-narrow-cf", "arimo-black-cf", "caladea-math-cf", "sindar-cf", "comic-relief-cf", "noto-symbols-cf", "tulkas-cf", "varda-cf", "plumeria-cf"] }
+f-office-fonts = { path = "../f-office-fonts", features = ["woff2", "caladea-cf", "intos-cf", "intos-display-cf", "curunir-cf", "gelasio-cf", "arimo-narrow-cf", "arimo-black-cf", "caladea-math-cf", "sindar-cf", "comic-relief-cf", "noto-symbols-cf", "tulkas-cf", "varda-cf", "plumeria-cf"] }
 # The tests write their descriptions in TOML.
 compatifont = { version = "0.3.0", default-features = false, features = ["known", "toml"] }
 # The tests of the font choice write the SHA-256 of a face's file into its description, from

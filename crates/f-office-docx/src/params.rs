@@ -6293,26 +6293,6 @@ pub const ODTTF_XOR_BYTES: usize = 32;
 /// - status: limit
 pub const MAX_EMBEDDED_FONT_PARTS: usize = 64;
 
-/// Byte size of an OpenType SFNT offset table header (`sfntVersion`, `numTables`, and the three
-/// search range fields) and of the fixed prefix before the table offset array in a TrueType
-/// Collection (`ttcf`) header.
-///
-/// - unit: bytes
-/// - status: specified
-pub const SFNT_HEADER_BYTES: usize = 12;
-
-/// Byte size of one OpenType SFNT table directory record (`tag`, `checksum`, `offset`, `length`).
-///
-/// - unit: bytes
-/// - status: specified
-pub const SFNT_TABLE_RECORD_BYTES: usize = 16;
-
-/// Byte offset of `ulCodePageRange1` inside an OpenType `OS/2` version 1+ table.
-///
-/// - unit: bytes
-/// - status: specified
-pub const OS2_CODE_PAGE_RANGE_1_OFFSET: usize = 78;
-
 /// Mask for the four usage-permission bits (bits 0..=3) of OpenType `OS/2` `fsType`.
 ///
 /// - unit: bitmask

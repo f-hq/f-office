@@ -17,9 +17,8 @@ use f_office_opc::Package;
 use f_office_warnings::Name;
 
 use crate::params::{
-    MAX_EMBEDDED_FONT_PARTS, ODTTF_KEY_BYTES, ODTTF_XOR_BYTES, OS2_CODE_PAGE_RANGE_1_OFFSET,
-    OS2_FS_TYPE_PERMISSION_MASK, OS2_FS_TYPE_RESTRICTED, SFNT_HEADER_BYTES,
-    SFNT_TABLE_RECORD_BYTES,
+    MAX_EMBEDDED_FONT_PARTS, ODTTF_KEY_BYTES, ODTTF_XOR_BYTES, OS2_FS_TYPE_PERMISSION_MASK,
+    OS2_FS_TYPE_RESTRICTED,
 };
 use crate::styles::EmbeddedFontRef;
 use crate::warnings::{Reason, Warning, Warnings};
@@ -84,17 +83,10 @@ impl EmbeddedFonts {
     }
 }
 
-/// Decoded `OS/2` metadata relevant to Windows GDI embedded-font acceptance.
-#[derive(Clone, Copy)]
-struct Os2EmbedInfo {
-    restricted: bool,
-    code_page_range_1: Option<u32>,
-}
-
 /// Decoded embedded font part cached across multiple `<w:font>` entries that reference the same
 /// `(target, font_key)` pair.
 struct LoadedPart {
-    faces: Vec<(u32, Os2EmbedInfo)>,
+    faces: Vec<FontId>,
 }
 
 /// Extracts and decodes all valid embedded fonts referenced by `word/fontTable.xml` into an
@@ -160,8 +152,8 @@ pub(crate) fn load(
         let matching: Vec<u32> = part
             .faces
             .iter()
-            .filter_map(|&(local_id, os2)| {
-                accepts_embedded_face(os2, entry.charset_code_page_bit).then_some(local_id)
+            .filter_map(|&id| {
+                accepts_embedded_face(&db, id, entry.charset_code_page_bit).then_some(id.index())
             })
             .collect();
         if !matching.is_empty() {
@@ -217,132 +209,31 @@ fn decode_part(
     } else {
         bytes
     };
-    let os2_infos = os2_embed_infos(&decoded);
-    let Ok(ids) = db.add_embedded_font(decoded) else {
+    let Ok(faces) = db.add_embedded_font(decoded) else {
         warnings.push(Warning::PartSkipped {
             part: Name::new(target),
             reason: Reason::Unsupported,
         });
         return None;
     };
-    let default_os2 = Os2EmbedInfo {
-        restricted: false,
-        code_page_range_1: None,
-    };
-    let faces = ids
-        .into_iter()
-        .enumerate()
-        .map(|(index, id)| {
-            (
-                id.index(),
-                os2_infos.get(index).copied().unwrap_or(default_os2),
-            )
-        })
-        .collect();
     Some(LoadedPart { faces })
 }
 
-/// Whether Windows GDI accepts an embedded face with `os2` metadata for a `<w:font>` entry
-/// requiring `required_code_page_bit`: Restricted License Embedding (`fsType & 0x000F == 0x0002`)
-/// is always rejected, and any declared specific `w:charset` requires its `OS/2` `ulCodePageRange1`
-/// bit when `OS/2` version 1+ is present.
-const fn accepts_embedded_face(os2: Os2EmbedInfo, required_code_page_bit: Option<u32>) -> bool {
-    if os2.restricted {
+/// Whether Windows GDI accepts an embedded face `id` in `db` for a `<w:font>` entry requiring
+/// `required_code_page_bit`: Restricted License Embedding (`fsType & 0x000F == 0x0002`) is always
+/// rejected, and any declared specific `w:charset` requires its `OS/2` `ulCodePageRange1` bit when
+/// `OS/2` version 1+ is present.
+fn accepts_embedded_face(db: &FontDb, id: FontId, required_code_page_bit: Option<u32>) -> bool {
+    if db
+        .fs_type(id)
+        .is_some_and(|fs_type| (fs_type & OS2_FS_TYPE_PERMISSION_MASK) == OS2_FS_TYPE_RESTRICTED)
+    {
         return false;
     }
-    let (Some(bits), Some(bit)) = (os2.code_page_range_1, required_code_page_bit) else {
+    let (Some(bits), Some(bit)) = (db.code_page_ranges(id), required_code_page_bit) else {
         return true;
     };
-    (bits & (1_u32 << bit)) != 0
-}
-
-const TTC_TAG: [u8; 4] = *b"ttcf";
-const OS2_TAG: [u8; 4] = *b"OS/2";
-const U32_BYTES: usize = size_of::<u32>();
-const U16_BYTES: usize = size_of::<u16>();
-
-/// Reads `OS/2` embedding permission and `ulCodePageRange1` for each face in an OpenType SFNT file
-/// or TrueType Collection.
-fn os2_embed_infos(data: &[u8]) -> Vec<Os2EmbedInfo> {
-    if data.get(..U32_BYTES) == Some(TTC_TAG.as_slice()) {
-        let Some(count) =
-            read_be_u32(data, U32_BYTES * 2).and_then(|value| usize::try_from(value).ok())
-        else {
-            return Vec::new();
-        };
-        let max_entries = data.len().saturating_sub(SFNT_HEADER_BYTES) / U32_BYTES;
-        let face_count = count.min(max_entries);
-        let mut infos = Vec::with_capacity(face_count);
-        for idx in 0..face_count {
-            let offset_pos = SFNT_HEADER_BYTES + idx * U32_BYTES;
-            let face_offset = read_be_u32(data, offset_pos)
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(usize::MAX);
-            infos.push(sfnt_os2_embed_info(data, face_offset));
-        }
-        return infos;
-    }
-    vec![sfnt_os2_embed_info(data, 0)]
-}
-
-fn sfnt_os2_embed_info(data: &[u8], face_offset: usize) -> Os2EmbedInfo {
-    let default = Os2EmbedInfo {
-        restricted: false,
-        code_page_range_1: None,
-    };
-    let Some((table_offset, table_len)) = find_sfnt_table(data, face_offset, OS2_TAG) else {
-        return default;
-    };
-    let fs_type_offset = U32_BYTES * 2;
-    let restricted = (table_len >= fs_type_offset + U16_BYTES)
-        .then(|| read_be_u16(data, table_offset.checked_add(fs_type_offset)?))
-        .flatten()
-        .is_some_and(|fs_type| (fs_type & OS2_FS_TYPE_PERMISSION_MASK) == OS2_FS_TYPE_RESTRICTED);
-    let end = OS2_CODE_PAGE_RANGE_1_OFFSET + U32_BYTES;
-    let version = (table_len >= end)
-        .then(|| read_be_u16(data, table_offset))
-        .flatten();
-    let code_page_range_1 = version.filter(|&ver| ver >= 1).and_then(|_| {
-        read_be_u32(
-            data,
-            table_offset.checked_add(OS2_CODE_PAGE_RANGE_1_OFFSET)?,
-        )
-    });
-    Os2EmbedInfo {
-        restricted,
-        code_page_range_1,
-    }
-}
-
-fn find_sfnt_table(data: &[u8], face_offset: usize, tag: [u8; 4]) -> Option<(usize, usize)> {
-    let num_tables = usize::from(read_be_u16(data, face_offset.checked_add(U32_BYTES)?)?);
-    let start = face_offset.checked_add(SFNT_HEADER_BYTES)?;
-    let dir_len = num_tables.checked_mul(SFNT_TABLE_RECORD_BYTES)?;
-    let directory = data.get(start..start.checked_add(dir_len)?)?;
-    let record = directory
-        .as_chunks::<SFNT_TABLE_RECORD_BYTES>()
-        .0
-        .iter()
-        .find(|rec| rec.get(..U32_BYTES) == Some(tag.as_slice()))?;
-    let offset = usize::try_from(read_be_u32(record, U32_BYTES * 2)?).ok()?;
-    let length = usize::try_from(read_be_u32(record, SFNT_TABLE_RECORD_BYTES - U32_BYTES)?).ok()?;
-    Some((offset, length))
-}
-
-fn read_be_u16(data: &[u8], offset: usize) -> Option<u16> {
-    let bytes: [u8; 2] = data
-        .get(offset..offset.checked_add(U16_BYTES)?)?
-        .try_into()
-        .ok()?;
-    Some(u16::from_be_bytes(bytes))
-}
-
-fn read_be_u32(data: &[u8], offset: usize) -> Option<u32> {
-    let bytes: [u8; 4] = data
-        .get(offset..offset.checked_add(U32_BYTES)?)?
-        .try_into()
-        .ok()?;
-    Some(u32::from_be_bytes(bytes))
+    bit < u64::BITS && (bits & (1_u64 << bit)) != 0
 }
 
 /// Parses an OOXML `w:fontKey` GUID (such as `{1A889E35-5035-426C-8991-AC4C48147CC6}`) into its
@@ -577,5 +468,148 @@ mod tests {
             embedded.is_none(),
             "Restricted License Embedding (fsType=0x0002) must be rejected"
         );
+    }
+
+    /// Encodes a single-face SFNT font into a minimal WOFF2 container (untransformed tables,
+    /// uncompressed RFC 7932 Brotli metablocks).
+    fn wrap_woff2(sfnt: &[u8]) -> Vec<u8> {
+        let count = u16::from_be_bytes([sfnt[4], sfnt[5]]);
+        let (mut dir, mut raw) = (Vec::new(), Vec::new());
+        let mut sfnt_len = 12_u32 + 16_u32 * u32::from(count);
+        for idx in 0..usize::from(count) {
+            let rec = 12 + idx * 16;
+            let tag = &sfnt[rec..rec + 4];
+            let off = u32::from_be_bytes(sfnt[rec + 8..rec + 12].try_into().unwrap()) as usize;
+            let len = u32::from_be_bytes(sfnt[rec + 12..rec + 16].try_into().unwrap());
+            dir.push(if matches!(tag, b"glyf" | b"loca") {
+                0xFF
+            } else {
+                0x3F
+            });
+            dir.extend_from_slice(tag);
+            push_woff2_u128_len(&mut dir, len);
+            raw.extend_from_slice(&sfnt[off..off + len as usize]);
+            sfnt_len += (len + 3) & !3;
+        }
+        let brotli = encode_uncompressed_brotli(&raw);
+        let total = (48 + dir.len() + brotli.len() + 3) & !3;
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"wOF2");
+        out.extend_from_slice(&sfnt[..4]);
+        out.extend_from_slice(&u32::try_from(total).unwrap().to_be_bytes());
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&0_u16.to_be_bytes());
+        out.extend_from_slice(&sfnt_len.to_be_bytes());
+        out.extend_from_slice(&u32::try_from(brotli.len()).unwrap().to_be_bytes());
+        out.extend_from_slice(&[0_u8; 24]);
+        out.extend_from_slice(&dir);
+        out.extend_from_slice(&brotli);
+        out.resize(total, 0);
+        out
+    }
+
+    fn push_woff2_u128_len(out: &mut Vec<u8>, mut value: u32) {
+        let mut digits = [0_u8; 5];
+        let mut n = 0;
+        loop {
+            digits[n] = (value & 0x7F) as u8;
+            value >>= 7;
+            n += 1;
+            if value == 0 {
+                break;
+            }
+        }
+        for i in (0..n).rev() {
+            out.push(digits[i] | if i > 0 { 0x80 } else { 0 });
+        }
+    }
+
+    fn encode_uncompressed_brotli(data: &[u8]) -> Vec<u8> {
+        let mut state = (Vec::new(), 0_u64, 0_u32);
+        let push = |(bytes, acc, bits): &mut (Vec<u8>, u64, u32), val: u64, count: u32| {
+            *acc |= (val & ((1_u64 << count) - 1)) << *bits;
+            *bits += count;
+            while *bits >= 8 {
+                bytes.push((*acc & 0xFF) as u8);
+                *acc >>= 8;
+                *bits -= 8;
+            }
+        };
+        push(&mut state, 0, 1);
+        for chunk in data.chunks(65_536) {
+            push(&mut state, 0, 1);
+            push(&mut state, 0, 2);
+            push(&mut state, u64::try_from(chunk.len() - 1).unwrap(), 16);
+            push(&mut state, 1, 1);
+            if state.2 > 0 {
+                state.0.push((state.1 & 0xFF) as u8);
+                state.1 = 0;
+                state.2 = 0;
+            }
+            state.0.extend_from_slice(chunk);
+        }
+        push(&mut state, 1, 1);
+        push(&mut state, 1, 1);
+        if state.2 > 0 {
+            state.0.push((state.1 & 0xFF) as u8);
+        }
+        state.0
+    }
+
+    #[test]
+    fn enforces_fs_type_and_code_page_checks_on_woff2_embedded_fonts() {
+        let ok_woff2 = wrap_woff2(CARLITO);
+        let restricted_woff2 = wrap_woff2(&with_fs_type(CARLITO, OS2_FS_TYPE_RESTRICTED));
+        let zip = Builder::default()
+            .relationship("", "rMain", "officeDocument", "word/document.xml")
+            .part("word/document.xml", b"<w:document/>")
+            .relationship("word/fontTable.xml", "rOk", "font", "fonts/ok.woff2")
+            .part("word/fonts/ok.woff2", ok_woff2)
+            .relationship(
+                "word/fontTable.xml",
+                "rRes",
+                "font",
+                "fonts/restricted.woff2",
+            )
+            .part("word/fonts/restricted.woff2", restricted_woff2)
+            .zip()
+            .unwrap();
+        let package = Package::open(&zip, &Limits::default()).unwrap();
+        let refs = vec![
+            EmbeddedFontRef {
+                family: FamilyName::from_static("Woff2Latin"),
+                charset_code_page_bit: Some(LATIN_CODE_PAGE_BIT),
+                east_asian_charset: false,
+                rel_id: "rOk".to_owned(),
+                font_key: None,
+            },
+            EmbeddedFontRef {
+                family: FamilyName::from_static("Woff2WrongCharset"),
+                charset_code_page_bit: Some(GB2312_CODE_PAGE_BIT),
+                east_asian_charset: true,
+                rel_id: "rOk".to_owned(),
+                font_key: None,
+            },
+            EmbeddedFontRef {
+                family: FamilyName::from_static("Woff2Restricted"),
+                charset_code_page_bit: Some(LATIN_CODE_PAGE_BIT),
+                east_asian_charset: false,
+                rel_id: "rRes".to_owned(),
+                font_key: None,
+            },
+        ];
+        let mut warnings = Warnings::new();
+        let embedded = load(
+            &package,
+            (Some("word/fontTable.xml".to_owned()), &refs),
+            &mut warnings,
+        )
+        .unwrap()
+        .expect("unrestricted Latin WOFF2 font should load");
+        let effective = embedded.merge_into(&FontDb::new());
+        let bindings = embedded.bindings_in(&effective);
+        assert!(bindings.contains_key(&FamilyName::from_static("woff2latin")));
+        assert!(!bindings.contains_key(&FamilyName::from_static("woff2wrongcharset")));
+        assert!(!bindings.contains_key(&FamilyName::from_static("woff2restricted")));
     }
 }

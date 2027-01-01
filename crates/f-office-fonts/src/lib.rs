@@ -326,6 +326,21 @@ impl FontDb {
         self.face(id).is_some_and(|face| face.is_fixed_pitch)
     }
 
+    /// Returns the `OS/2` `fsType` embedding and licensing flags of a face, or `None` when the
+    /// face is unknown or has no `OS/2` table.
+    #[must_use]
+    pub fn fs_type(&self, id: FontId) -> Option<u16> {
+        self.face(id).and_then(|face| face.fs_type)
+    }
+
+    /// Returns the 64 bits of `OS/2` `ulCodePageRange1` and `ulCodePageRange2` (bits 0 to 31 from
+    /// `ulCodePageRange1`, bits 32 to 63 from `ulCodePageRange2`), or `None` when the face is
+    /// unknown or has no `OS/2` version 1+ table.
+    #[must_use]
+    pub fn code_page_ranges(&self, id: FontId) -> Option<u64> {
+        self.face(id).and_then(|face| face.code_page_ranges)
+    }
+
     /// Returns the 128 bits of `OS/2` `ulUnicodeRange1..4` (bits 0 to 127 in order), or `None`
     /// when the face is unknown, unloaded, or has no `OS/2` table.
     #[must_use]
