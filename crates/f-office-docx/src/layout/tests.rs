@@ -5627,6 +5627,198 @@ fn cuts_no_inline_vml_picture_at_its_line_its_frame_or_its_cell() {
     }
 }
 
+fn layout_inline_diagram(
+    body: &str,
+    sect: &str,
+    x_pt: i64,
+    w_pt: i64,
+    variant: &str,
+) -> f_office_paint::DisplayList {
+    let pt = 12_700_i64;
+    let data_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dgm:ptLst/><dgm:cxnLst/><dgm:extLst><a:ext uri="http://schemas.microsoft.com/office/drawing/2008/diagram"><dsp:dataModelExt xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" relId="rIdDgmDraw" minVer="http://schemas.openxmlformats.org/drawingml/2006/diagram"/></a:ext></dgm:extLst></dgm:dataModel>"#;
+    let drawing_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/><dsp:sp modelId="{{1}}"><dsp:nvSpPr><dsp:cNvPr id="1" name="Band"/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="{}" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:ln><a:noFill/></a:ln></dsp:spPr></dsp:sp></dsp:spTree></dsp:drawing>"#,
+        x_pt * pt,
+        w_pt * pt,
+        100 * pt
+    );
+    let xml = format!("{body}{sect}");
+    let bytes = crate::testing::docx(&xml)
+        .relationship(
+            crate::testing::DOCUMENT,
+            "rIdDgmData",
+            "diagramData",
+            "diagrams/data1.xml",
+        )
+        .relationship(
+            crate::testing::DOCUMENT,
+            "rIdDgmDraw",
+            "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing",
+            "diagrams/drawing1.xml",
+        )
+        .part("word/diagrams/data1.xml", data_xml.as_bytes().to_vec())
+        .part("word/diagrams/drawing1.xml", drawing_xml.into_bytes())
+        .zip()
+        .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        overrides: crate::profile::Overrides::default().with_quirk("InlinePictureClip", variant),
+        ..crate::Options::default()
+    };
+    crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &options,
+    )
+    .unwrap()
+    .value
+}
+
+fn first_group_clip_hundredths(list: &f_office_paint::DisplayList) -> Option<[i64; 4]> {
+    use f_office_paint::Item;
+    list.pages()[0].items().iter().find_map(|item| match item {
+        Item::Group(group) => {
+            let cmds = &group.clip.as_ref()?.commands;
+            let mut min_x = i64::MAX;
+            let mut max_x = i64::MIN;
+            let mut min_y = i64::MAX;
+            let mut max_y = i64::MIN;
+            for point in cmds.iter().flat_map(f_office_paint::PathCommand::points) {
+                let x = point.x.units() / 254;
+                let y = point.y.units() / 254;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+            Some([min_x, min_y, max_x, max_y])
+        }
+        _ => None,
+    })
+}
+
+fn inline_diagram_run(w_pt: i64, h_pt: i64) -> String {
+    let pt = 12_700_i64;
+    format!(
+        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{}" cy="{}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="1" name="Diagram 1"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:dm="rIdDgmData" r:lo="rIdDgmLo" r:qs="rIdDgmQs" r:cs="rIdDgmCs"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        w_pt * pt,
+        h_pt * pt
+    )
+}
+
+#[test]
+fn clips_inline_smartart_to_paragraph_band_not_inline_shapes() {
+    let pt = 12_700_i64;
+    let shape_run = format!(
+        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{}" cy="{}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="2" name="Shape 2"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{}" cy="{}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        200 * pt,
+        100 * pt,
+        200 * pt,
+        100 * pt
+    );
+    let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let exact_20 =
+        r#"<w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr>"#;
+    let spacer = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="2400" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>S</w:t></w:r></w:p>"#;
+
+    // 1. Body exact-20pt SmartArt with -20..220pt horizontal overhang: clipped vertically to the
+    //    exact line's ascent above the baseline (16pt) while preserving 52..292pt overhang width.
+    let overhang_body = format!(
+        "{spacer}<w:p>{exact_20}{}</w:p>",
+        inline_diagram_run(200, 100)
+    );
+    let clip = first_group_clip_hundredths(&layout_inline_diagram(
+        &overhang_body,
+        sect,
+        -20,
+        240,
+        "LineBox",
+    ))
+    .expect("inline SmartArt in exact line should be clipped under LineBox");
+    assert!((clip[0] - 5200).abs() < 20, "left overhang kept: {clip:?}");
+    assert!(
+        (clip[2] - 29200).abs() < 20,
+        "right overhang kept: {clip:?}"
+    );
+    assert!(
+        ((clip[3] - clip[1]) - 1600).abs() < 20,
+        "height clipped to exact 20 pt line ascent: {clip:?}"
+    );
+    assert_eq!(
+        first_group_clip_hundredths(&layout_inline_diagram(
+            &overhang_body,
+            sect,
+            -20,
+            240,
+            "Unknown"
+        )),
+        None
+    );
+
+    // 2. Multi-line exact-20pt paragraph (2 lines): vertical clip spans 36pt.
+    let multi_body = format!(
+        "{spacer}<w:p>{exact_20}<w:r><w:t>Line 1</w:t><w:br/></w:r>{}</w:p>",
+        inline_diagram_run(200, 100)
+    );
+    let multi_clip =
+        first_group_clip_hundredths(&layout_inline_diagram(&multi_body, sect, 0, 200, "LineBox"))
+            .expect("multi-line exact SmartArt should clip to paragraph band");
+    assert!(
+        ((multi_clip[3] - multi_clip[1]) - 3600).abs() < 20,
+        "multi-line height clipped to 2-line paragraph band: {multi_clip:?}"
+    );
+
+    // 3. Inline DrawingML shape (wps:wsp) in exact-20pt line stays unclipped.
+    let shape_body = format!("{spacer}<w:p>{exact_20}{shape_run}</w:p>");
+    assert_eq!(
+        first_group_clip_hundredths(&layout_inline_diagram(&shape_body, sect, 0, 200, "LineBox")),
+        None,
+        "inline wps:wsp shape must remain unclipped"
+    );
+}
+
+#[test]
+fn clips_inline_smartart_at_column_gutter_and_frame_box() {
+    let sect_1col = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let sect_2col = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:cols w:num="2" w:space="720"/></w:sectPr>"#;
+
+    // 1. Two-column section: 300pt wide SmartArt in col 1 clips at the 306pt column midpoint.
+    let two_col_body = format!(
+        "<w:p>{}</w:p><w:p><w:r><w:br w:type=\"column\"/><w:t>Col2</w:t></w:r></w:p>",
+        inline_diagram_run(300, 60)
+    );
+    let col_clip = first_group_clip_hundredths(&layout_inline_diagram(
+        &two_col_body,
+        sect_2col,
+        0,
+        300,
+        "LineBox",
+    ))
+    .expect("wide inline SmartArt in 2-col section should clip at column gutter");
+    assert!(
+        (col_clip[2] - 30600).abs() < 20,
+        "right clipped at 306 pt gutter midpoint: {col_clip:?}"
+    );
+
+    // 2. Frame with 100pt spacer before exact-20pt SmartArt: clipped to frame box, not 20pt line.
+    let frame_ppr = r#"<w:framePr w:w="5400" w:h="3600" w:hRule="exact" w:wrap="around" w:hAnchor="margin" w:vAnchor="margin" w:x="400" w:y="1200"/>"#;
+    let frame_body = format!(
+        "<w:p><w:pPr>{frame_ppr}<w:spacing w:before=\"0\" w:after=\"2000\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:t>F</w:t></w:r></w:p><w:p><w:pPr>{frame_ppr}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"400\" w:lineRule=\"exact\"/></w:pPr>{}</w:p>",
+        inline_diagram_run(180, 100)
+    );
+    let frame_clip = first_group_clip_hundredths(&layout_inline_diagram(
+        &frame_body,
+        sect_1col,
+        0,
+        180,
+        "LineBox",
+    ));
+    assert!(
+        frame_clip.is_none_or(|fc| fc[3] - fc[1] > 8000),
+        "frame clips to frame box, not exact 20 pt line: {frame_clip:?}"
+    );
+}
+
 #[test]
 fn truncates_wp_extent_to_whole_twips_for_inline_and_anchor_placement() {
     use f_office_paint::Item;

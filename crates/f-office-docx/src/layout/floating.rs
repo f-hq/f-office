@@ -1783,6 +1783,30 @@ impl Layout<'_> {
         })
     }
 
+    /// The box that the painted `items` of an inline SmartArt diagram (`drawing.diagram.is_some()`),
+    /// of `size` with its top left corner at `x` and `y`, lie in: its frame grown by `wp:effectExtent`
+    /// and expanded to encompass every painted child item so vertical paragraph-band clipping never
+    /// crops overhanging child shapes horizontally while still catching shapes extending past the
+    /// nominal frame vertically. `None` for another drawing or an empty item list.
+    pub(super) fn diagram_drawn_bounds(
+        (drawing, size): (&Floating, Size),
+        x: Length,
+        y: Length,
+        items: &[Item],
+    ) -> Option<Edges<Length>> {
+        drawing.diagram.as_ref().filter(|_| !items.is_empty())?;
+        let frame = Edges::placed(x, y, size.width, size.height)?;
+        let effect = drawing.effect;
+        let mut bounds = Edges {
+            left: frame.left - effect.left,
+            top: frame.top - effect.top,
+            right: frame.right + effect.right,
+            bottom: frame.bottom + effect.bottom,
+        };
+        extend_item_bounds(items, &mut bounds);
+        Some(bounds)
+    }
+
     /// [`Self::draw_sized`] for a drawing that is a part of a drawing group when `in_group`. The
     /// shapes over a chart lie over the whole chart, at their offsets from the frame's corner,
     /// in their order, and the box of a text over a chart that does not wrap is as wide as its
@@ -4442,6 +4466,79 @@ pub(super) const fn compound_parts(compound: CompoundLine) -> &'static [i64] {
         CompoundLine::ThickThin => &[COMPOUND_LINE_THICK_PARTS, 1, 1],
         CompoundLine::ThinThick => &[1, 1, COMPOUND_LINE_THICK_PARTS],
         CompoundLine::Triple => &[1, 1, 2, 1, 1],
+    }
+}
+
+/// Expands `bounds` to include the painted geometry of every item in `items`.
+fn extend_item_bounds(items: &[Item], bounds: &mut Edges<Length>) {
+    fn include(
+        bounds: &mut Edges<Length>,
+        left: Length,
+        top: Length,
+        right: Length,
+        bottom: Length,
+    ) {
+        bounds.left = bounds.left.min(left);
+        bounds.top = bounds.top.min(top);
+        bounds.right = bounds.right.max(right);
+        bounds.bottom = bounds.bottom.max(bottom);
+    }
+    for item in items {
+        match item {
+            Item::Rect(rect) => {
+                include(
+                    bounds,
+                    rect.x,
+                    rect.y,
+                    rect.x + rect.width,
+                    rect.y + rect.height,
+                );
+            }
+            Item::Path(path) => {
+                if let Some(b) = super::chart::commands_bounds(&path.commands) {
+                    include(bounds, b.left, b.top, b.right, b.bottom);
+                }
+            }
+            Item::Gradient(grad) => {
+                if let Some(b) = super::chart::commands_bounds(&grad.commands) {
+                    include(bounds, b.left, b.top, b.right, b.bottom);
+                }
+            }
+            Item::Tiling(tiling) => {
+                if let Some(b) = super::chart::commands_bounds(&tiling.commands) {
+                    include(bounds, b.left, b.top, b.right, b.bottom);
+                }
+            }
+            Item::Image(image) => {
+                if image.turn.is_some() {
+                    let span = image.width.max(image.height);
+                    let cx = image.x + image.width.div_toward_zero(2);
+                    let cy = image.y + image.height.div_toward_zero(2);
+                    include(bounds, cx - span, cy - span, cx + span, cy + span);
+                } else {
+                    include(
+                        bounds,
+                        image.x,
+                        image.y,
+                        image.x + image.width,
+                        image.y + image.height,
+                    );
+                }
+            }
+            Item::Glyphs(run) => {
+                let pad = run.size;
+                for glyph in &run.glyphs {
+                    include(
+                        bounds,
+                        glyph.x - pad,
+                        glyph.y - pad,
+                        glyph.x + pad + pad,
+                        glyph.y + pad,
+                    );
+                }
+            }
+            Item::Group(group) => extend_item_bounds(&group.items, bounds),
+        }
     }
 }
 

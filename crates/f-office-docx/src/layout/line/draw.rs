@@ -2774,9 +2774,17 @@ impl Layout<'_> {
         );
         let items = self.draw_sized((&drawing.shape, size), left, top);
         let shown = self.show_figure(drawing.shape.figure());
-        match self.chart_drawn_bounds((&drawing.shape, size), left, top) {
-            Some(bounds) if self.cuts_inline_chart() => self.inline_chart(items, bounds),
-            _ => self.items.extend(items),
+        if let Some(bounds) = self.chart_drawn_bounds((&drawing.shape, size), left, top)
+            && self.cuts_inline_chart()
+        {
+            self.inline_chart(items, bounds);
+        } else if let Some(bounds) =
+            Self::diagram_drawn_bounds((&drawing.shape, size), left, top, &items)
+            && decisions::inline_picture_cut(&self.context.quirks, || Some(())).is_some()
+        {
+            self.inline_diagram(items, bounds);
+        } else {
+            self.items.extend(items);
         }
         if let Some(shown) = shown {
             self.items.set_source(shown);
@@ -2819,6 +2827,55 @@ impl Layout<'_> {
     /// items that waits, as an inline picture does, for the band of its paragraph on this page
     /// and column, which cuts the whole chart above and below.
     fn inline_chart(&mut self, items: Vec<Item>, bounds: f_office_units::Edges<Length>) {
+        self.inline_clipped_drawing(items, bounds, None);
+    }
+
+    /// Paints the `items` of an inline SmartArt diagram, which lie in `bounds`, under the same
+    /// clip as a DrawingML inline picture (`InlinePictureClip::LineBox`): immediately to the box
+    /// of a text box or frame, left for `CellClips` inside a table cell, and elsewhere deferred
+    /// to the paragraph's full vertical band on this page and column plus multi-column gutter
+    /// clipping.
+    fn inline_diagram(&mut self, items: Vec<Item>, bounds: f_office_units::Edges<Length>) {
+        if self.column.cell.is_some() {
+            self.items.extend(items);
+            return;
+        }
+        let story = self.story.as_ref().map(|story| &story.kind);
+        if let Some(
+            crate::layout::StoryKind::TextBox { inside, .. }
+            | crate::layout::StoryKind::Frame { inside, .. },
+        ) = story
+        {
+            if let Some(edges) = *inside {
+                let cut = PictureCut::Box(edges).snapped(&self.device);
+                let mut group = Item::Group(Group {
+                    items,
+                    clip: None,
+                    places: GroupPlaces::Page,
+                    opacity: f_office_paint::Opacity::FULL,
+                    mask: None,
+                });
+                super::super::metafile::clip_item_to(&mut group, bounds, cut);
+                self.items.push(group);
+            } else {
+                self.items.extend(items);
+            }
+            return;
+        }
+        let column = (self.story.is_none() && self.columns.len() >= 2).then_some(self.column_index);
+        self.inline_clipped_drawing(items, bounds, column);
+    }
+
+    /// Paints the `items` of an inline chart or SmartArt diagram, which lie in `bounds`, in one
+    /// group of the page's items that waits, as an inline picture does, for the band of its
+    /// paragraph on this page and column (and optional multi-column gutter clipping when `column`
+    /// is `Some`), which cuts the whole drawing above and below.
+    fn inline_clipped_drawing(
+        &mut self,
+        items: Vec<Item>,
+        bounds: f_office_units::Edges<Length>,
+        column: Option<usize>,
+    ) {
         let at = self.items.len();
         self.items.push(Item::Group(Group {
             items,
@@ -2832,7 +2889,7 @@ impl Layout<'_> {
                 entries: at..at + 1,
                 bounds,
                 dot_shift: None,
-                column: None,
+                column,
             });
     }
 
