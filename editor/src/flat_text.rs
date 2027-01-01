@@ -249,12 +249,10 @@ impl FlatText {
                 let BlockChange::Changed { node } = *block else {
                     return None;
                 };
-                // A paragraph joins or leaves the text when its tracked mark hides or shows.
-                match self.index.get(&node) {
-                    Some(&at) => touched.push((at, node)),
-                    None if source.text(node).is_ok() => return None,
-                    None => {}
-                }
+                // A paragraph joins or leaves the text when its tracked mark hides or shows, and
+                // a changed table can have other rows.
+                let &at = self.index.get(&node)?;
+                touched.push((at, node));
             }
             for text in &change.text {
                 let &at = self.index.get(&text.paragraph)?;
@@ -774,6 +772,54 @@ mod tests {
         let back = joined.followed(before, &source, &[commit.changes]).unwrap();
         assert_eq!(back, FlatText::of(&source));
         assert_eq!(back.to_string(), flat.to_string());
+    }
+
+    /// The acceptance of a deleted row and of typed text in one step takes the row's text away.
+    #[test]
+    fn a_review_that_removes_a_row_and_changes_text_removes_the_row() {
+        let mut source = source(&["one", "two"]);
+        source.set_revision_author(Some("Ada".to_owned()));
+        source.set_markup_mode(f_office::MarkupMode::InlineMarkup);
+        let at = |key| EditPosition::new(key, 0, Affinity::After);
+        let apply = |source: &mut SourceDocument, edit: Edit| {
+            source.apply(&[edit], None, HistoryMode::New).unwrap()
+        };
+        let one = source.paragraphs()[1];
+        let table = NewTable::new(2, 2, 4000);
+        apply(&mut source, Edit::InsertTable { at: at(one), table });
+        source.set_own_tracking(true);
+        let cell = source
+            .paragraphs()
+            .into_iter()
+            .find(|key| source.cell_of(*key).is_some())
+            .unwrap();
+        let text = EditRange::new(at(one), EditPosition::new(one, 1, Affinity::Before));
+        apply(
+            &mut source,
+            Edit::ReplaceText {
+                range: text,
+                text: String::new(),
+            },
+        );
+        apply(
+            &mut source,
+            Edit::DeleteRows {
+                first: cell,
+                last: cell,
+            },
+        );
+        let flat = FlatText::of(&source);
+        let before = source.version();
+        let commit = apply(
+            &mut source,
+            Edit::ReviewAll {
+                author: None,
+                accept: true,
+            },
+        );
+        let reviewed = flat.followed(before, &source, &[commit.changes]).unwrap();
+        assert!(reviewed.index.len() < flat.index.len());
+        assert_eq!(reviewed, FlatText::of(&source));
     }
 
     #[test]
