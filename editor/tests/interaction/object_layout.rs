@@ -27,7 +27,7 @@ use gpui::{
 };
 
 use crate::support::{
-    ShellRig, open_shell, open_shell_of, place_caret, plain, secondary_modifiers, text,
+    NamedHost, ShellRig, open_shell, open_shell_of, place_caret, plain, secondary_modifiers, text,
 };
 
 fn run(rig: &ShellRig<impl AppHost>, cx: &mut VisualTestContext, command: EditorCommand) {
@@ -316,6 +316,34 @@ fn wrap_points_move_appear_and_go_each_in_one_step_and_escape_brings_the_caret(
     cx.run_until_parked();
     assert_eq!(text(&rig.view, cx).len(), length + 1, "the caret is back");
     is_sound(&rig, cx);
+}
+
+/// The card of a suggested shape closes when the edit of its outline starts, so that the first
+/// Escape ends the edit.
+#[gpui::test]
+fn one_escape_ends_the_edit_of_the_outline_of_a_suggested_shape(cx: &mut TestAppContext) {
+    let docx = plain(&["One paragraph of some length", "Another"]);
+    let (rig, cx) = open_shell_of(cx, &docx, NamedHost::default());
+    run(
+        &rig,
+        cx,
+        EditorCommand::SetEditingMode(EditingMode::Suggesting),
+    );
+    place_caret(&rig.view, cx, 3);
+    run(&rig, cx, EditorCommand::InsertShape(ShapeKind::Rectangle));
+    act(&rig, cx, ObjectAction::Wrap(ObjectWrap::Tight));
+    let at = on_object(&rig, cx, (0.5, 0.5));
+    press(cx, at, Modifiers::none());
+    assert!(
+        cx.debug_bounds("change-card").is_some(),
+        "the click shows it"
+    );
+    act(&rig, cx, ObjectAction::EditWrapPoints);
+    assert!(chosen(&rig, cx).outlining);
+    assert!(cx.debug_bounds("change-card").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(object(&rig, cx), None);
 }
 
 #[gpui::test]

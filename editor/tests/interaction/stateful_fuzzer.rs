@@ -60,9 +60,9 @@ use f_office_editor::view::{EditorView, HANDLE_SIDE, PageMenuItem};
 use f_office_fonts::FontDb;
 use f_office_units::Length;
 use gpui::{
-    ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, OperatingSystem, Pixels, Point,
-    ScrollDelta, ScrollEvent, SharedString, TestAppContext, TouchPhase, VisualTestContext, point,
-    px, size,
+    Bounds, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, OperatingSystem, Pixels,
+    Point, ScrollDelta, ScrollEvent, SharedString, TestAppContext, TouchPhase, VisualTestContext,
+    point, px, size,
 };
 
 use crate::desktop_rig::{DesktopRig, open_desktop_rig};
@@ -621,6 +621,42 @@ fn object_points(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<P
             }
         }
         points
+    })
+}
+
+/// The window boxes of the pictures and shapes of the pages near the viewport, each with the
+/// room of its handles around it.
+fn object_frames(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    /// A handle, and the turn handle over a selected object.
+    const AROUND: f32 = 16.0;
+    const ABOVE: f32 = 60.0;
+    view.read_with(cx, |v, _| {
+        let origin = v.canvas_bounds().origin;
+        let mut frames = Vec::new();
+        for page in shown_pages(v) {
+            for object in v.doc().placed_objects(page) {
+                let edges = object.bounds.map(Length::points_f64);
+                let frame = Rect {
+                    left: edges.left,
+                    top: edges.top,
+                    width: edges.right - edges.left,
+                    height: edges.bottom - edges.top,
+                };
+                let Some(frame) = v.viewport().page_rect_in_viewport(page, frame) else {
+                    continue;
+                };
+                let corner = point(
+                    origin.x + px(frame.left as f32 - AROUND),
+                    origin.y + px(frame.top as f32 - ABOVE),
+                );
+                let side = size(
+                    px(frame.width as f32 + 2.0 * AROUND),
+                    px(frame.height as f32 + ABOVE + AROUND),
+                );
+                frames.push(Bounds::new(corner, side));
+            }
+        }
+        frames
     })
 }
 
@@ -1372,7 +1408,7 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 offset: random_char_offset(rng, &flat),
             },
             2 => Step::OpenMenuAndEscape(*rng.pick(&TopMenu::ALL)),
-            3 => Step::PageMenuSearch {
+            3..=4 => Step::PageMenuSearch {
                 offset: random_char_offset(rng, &flat),
                 words: rng.pick(&["copy", "font", "para", "link", "clear", "insert row", "zzz"]),
                 run: rng.usize(2) == 0,
@@ -2120,7 +2156,12 @@ fn execute_in_cell_gesture(
     }
     let x_at = |pct: u8| min_x + (max_x - min_x) * (f32::from(pct) / 100.0);
     let y = target.text_y.clamp(target.top + 4.0, target.bottom - 4.0);
-    let occluded = |pt: Point<Pixels>| link_chip.is_some_and(|chip| chip.contains(&pt));
+    // The link chip and a picture or a shape over the cell take the presses there.
+    let objects = object_frames(&rig.view, cx);
+    let occluded = |pt: Point<Pixels>| {
+        link_chip.is_some_and(|chip| chip.contains(&pt))
+            || objects.iter().any(|frame| frame.contains(&pt))
+    };
     match kind {
         ContainerGestureKind::Click { clicks, ctrl } => {
             let at = point(px(x_at(30)), px(y));
@@ -2327,7 +2368,8 @@ fn pages_are_covered(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
             .read_with(cx, |shell, _| shell.toolbar_popover_open())
 }
 
-/// Runs `command` as a menu or the toolbar does where its item is on; whether it was on.
+/// Runs `command` as a menu does where its item is on, with the keyboard back in the document;
+/// whether it was on.
 fn run_if_on(rig: &FuzzRig, cx: &mut VisualTestContext, command: EditorCommand) -> bool {
     let command = Command::Editor(command);
     let on = rig
@@ -2335,6 +2377,8 @@ fn run_if_on(rig: &FuzzRig, cx: &mut VisualTestContext, command: EditorCommand) 
         .read_with(cx, |shell, cx| command_enabled(&command, &shell.state(cx)));
     if on {
         cx.update(|window, cx| {
+            let focus = rig.view.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
             rig.shell
                 .update(cx, |shell, cx| shell.run(command, window, cx));
         });
@@ -2421,12 +2465,7 @@ fn run_outline(
     };
     if !object.outlining {
         let action = ObjectAction::EditWrapPoints;
-        let command = Command::Editor(EditorCommand::ChangeSelectedObject(action));
-        cx.update(|window, cx| {
-            rig.shell
-                .update(cx, |shell, cx| shell.run(command, window, cx));
-        });
-        cx.run_until_parked();
+        run_if_on(rig, cx, EditorCommand::ChangeSelectedObject(action));
     }
     let (corners, canvas) = rig.view.read_with(cx, |v, _| {
         (

@@ -152,6 +152,8 @@ impl EditorView {
             && has_outline(object)
             && !object.properties.deleted
         {
+            // A card or a toolbar over the pages would take the Escape that ends the edit.
+            self.hide_page_controls();
             self.objects.crop = None;
             self.objects.outline = Some(OutlineMode::default());
         }

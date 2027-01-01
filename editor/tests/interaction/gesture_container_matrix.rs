@@ -29,8 +29,8 @@ use f_office_editor::contract::{
 use f_office_editor::host::AppHost;
 use f_office_editor::view::{EditorView, HANDLE_SIDE};
 use gpui::{
-    App, ClipboardItem, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, TestAppContext, VisualTestContext, point, px,
+    App, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 
 use crate::support::{
@@ -116,6 +116,11 @@ pub(crate) fn dismiss_overlays(view: &Entity<EditorView>, cx: &mut VisualTestCon
         controls.mini.is_some() || controls.paste.is_some() || controls.change.is_some()
     });
     if has_overlay {
+        // Escape goes to the element with the keyboard, which a click on the toolbar moved there.
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
@@ -377,8 +382,8 @@ pub(crate) fn drag_points(cx: &mut VisualTestContext, from: Point<Pixels>, to: P
     cx.run_until_parked();
 }
 
-/// Asserts that the selection's anchor and focus stay strictly inside `cell` and
-/// `selected_cell_block().cells.len() <= 1`.
+/// Asserts that the selection's anchor and focus stay strictly inside `cell`, and that its block
+/// of cells is `cell` alone, or with the cells that a vertical merge joins to it.
 pub(crate) fn assert_contained_in_cell(
     view: &Entity<EditorView>,
     cx: &mut VisualTestContext,
@@ -403,9 +408,11 @@ pub(crate) fn assert_contained_in_cell(
         let block = session
             .selected_cell_block()
             .expect("selection in cell has a cell block");
+        let own = source
+            .cell_block(cell, cell, TablePart::Cells)
+            .expect("the cell has a block");
         assert_eq!(
-            block.cells,
-            vec![cell],
+            block.cells, own.cells,
             "{label}: selected_cell_block leaked to extra cells"
         );
     });
