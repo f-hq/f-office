@@ -212,6 +212,7 @@ impl Ghost {
             PageImage::Preview(image) => PageImage::Preview(image.clone()),
         };
         let page = PagePaint {
+            part: self.page,
             place: moved(self.page),
             image: Some(image),
         };

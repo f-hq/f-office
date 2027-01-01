@@ -1175,6 +1175,7 @@ fn runs_from_a_field(command: &Command) -> bool {
             EditorCommand::SaveNow
                 | EditorCommand::ToggleRuler
                 | EditorCommand::ToggleFormattingMarks
+                | EditorCommand::ToggleWhiteSpace
                 | EditorCommand::ToggleCompactChrome
                 | EditorCommand::ToggleReviewPanel
                 | EditorCommand::SetMarkupDisplay(_)

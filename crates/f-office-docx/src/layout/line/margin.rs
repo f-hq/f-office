@@ -179,13 +179,15 @@ impl Layout<'_> {
             let margin = self.device.snap(self.section.left);
             margin.div_toward_zero(2).max(margin - inset)
         };
-        self.items.push(Item::Rect(Rect {
+        let bar = Item::Rect(Rect {
             x: self.device.floor(x),
             y: top,
             width: Length::from_units(params::CHANGE_BAR_WIDTH * grid::DOT),
             height,
             color: Rgb::BLACK,
-        }));
+        });
+        // The bar of a line in a table cell stands in the page's margin, outside the cell's clip.
+        self.items.push_drawing(vec![bar], false);
         self.items.len() - 1
     }
 

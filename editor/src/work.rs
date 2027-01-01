@@ -32,6 +32,12 @@ pub struct ViewWork {
     /// The images that the view handed the window to draw: the strips and previews of the
     /// pages' drawings and the page ink, each an upload of a texture.
     pub canvases_uploaded: u64,
+    /// The pages whose formatting marks the view read from the viewer core: each page near the
+    /// viewport once for a layout while the marks show.
+    pub formatting_mark_pages: u64,
+    /// The pages whose content the view measured to hide the white space between the pages:
+    /// every page once, and then each page that a layout changed.
+    pub page_parts_read: u64,
     /// The picture files that the view sent to the raster worker with its requests, which the
     /// worker keeps, so that each file goes once.
     pub picture_files_sent: u64,
@@ -49,6 +55,8 @@ thread_local! {
             object_pages_read: 0,
             render_passes: 0,
             canvases_uploaded: 0,
+            formatting_mark_pages: 0,
+            page_parts_read: 0,
             picture_files_sent: 0,
             save_bytes_written: 0,
         })
@@ -72,6 +80,8 @@ pub(crate) enum Counter {
     ObjectPagesRead,
     RenderPasses,
     CanvasesUploaded,
+    FormattingMarkPages,
+    PagePartsRead,
     PictureFilesSent,
     SaveBytesWritten,
 }
@@ -89,6 +99,8 @@ pub(crate) fn count(counter: Counter, amount: usize) {
             Counter::ObjectPagesRead => &mut work.object_pages_read,
             Counter::RenderPasses => &mut work.render_passes,
             Counter::CanvasesUploaded => &mut work.canvases_uploaded,
+            Counter::FormattingMarkPages => &mut work.formatting_mark_pages,
+            Counter::PagePartsRead => &mut work.page_parts_read,
             Counter::PictureFilesSent => &mut work.picture_files_sent,
             Counter::SaveBytesWritten => &mut work.save_bytes_written,
         };

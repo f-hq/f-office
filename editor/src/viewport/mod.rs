@@ -45,8 +45,8 @@ use std::sync::Arc;
 use f_office::{LinkTarget, Page, StoryParagraph, TextLine, TextStory};
 use f_office_docs::editor::TableEdit;
 use f_office_docs::{
-    CaretMove, DrawRequest, Frame, Handled, HitKind, PIXELS_PER_POINT, PagePoint, PointerEvent,
-    Rect, ScrollBlock, TableHandles, TableLine, TextPlace, TextRange, Viewer, Zoom,
+    CaretMove, DrawRequest, FormattingMark, Frame, Handled, HitKind, PIXELS_PER_POINT, PagePoint,
+    PointerEvent, Rect, ScrollBlock, TableHandles, TableLine, TextPlace, TextRange, Viewer, Zoom,
 };
 use f_office_fonts::FontDb;
 use f_office_raster::{RasterRequest, RasterResponse, RasterWorkerEngine};
@@ -105,6 +105,10 @@ const FIRST_LINE_PROBES: usize = 256;
 /// The share of the gap under a page that still counts as the page, for a point in the gap: the
 /// upper half goes to the page above and the lower half to the page below.
 const PAGE_GAP_SHARE: f64 = 0.5;
+
+/// How far above and below the line between two pages a double click still shows the white space
+/// again, in CSS pixels.
+const GAP_LINE_REACH: f64 = 4.0;
 
 /// The viewer core that places the edit session's laid out pages, and their drawings.
 pub struct Viewport {
@@ -180,6 +184,9 @@ pub struct Viewport {
     /// Frameless paper-only mode: locks zoom to fit page 0 edge-to-edge into the container with no
     /// desk gap, border line, or internal scroll.
     paper_only: bool,
+    /// The part of each page that shows while the white space between the pages is hidden, from
+    /// its top to its bottom in points; none while the whole pages show.
+    page_parts: Option<Vec<(f64, f64)>>,
 }
 
 /// The version of a page's layout: its layout revision, with the edit session's revision and
@@ -261,6 +268,7 @@ impl Viewport {
             raster_events: Vec::new(),
             in_frame_drawing: true,
             paper_only: false,
+            page_parts: None,
         };
         viewport.give_running_stories(doc);
         let mut initial = viewport.viewer.near();
@@ -333,6 +341,7 @@ impl Viewport {
         let pages_t0 = web_time::Instant::now();
         let synced_pages = self.give_immediate_page_text(doc, &changed);
         let page_text_ms = pages_t0.elapsed().as_secs_f64() * 1000.0;
+        self.sync_page_parts(doc, &changed);
         self.last_changed = changed;
         self.update();
         self.last_sync = SyncTiming {
@@ -344,6 +353,49 @@ impl Viewport {
             story_paragraphs,
         };
         true
+    }
+
+    /// Hides the white space between the pages, so that each page shows its content alone and
+    /// the next page follows a line below it, or shows it again. The text at the viewport's
+    /// middle stays there.
+    pub fn hide_white_space(&mut self, doc: &DocSession, hidden: bool) {
+        if hidden == self.page_parts.is_some() {
+            return;
+        }
+        self.page_parts = hidden.then(Vec::new);
+        self.sync_page_parts(doc, &[]);
+        if !hidden {
+            self.viewer.set_page_parts(Vec::new());
+        }
+        self.update();
+    }
+
+    /// Whether the white space between the pages is hidden.
+    #[must_use]
+    pub const fn hides_white_space(&self) -> bool {
+        self.page_parts.is_some()
+    }
+
+    /// Reads the parts of the pages that show again for the pages `changed` and for new pages.
+    fn sync_page_parts(&mut self, doc: &DocSession, changed: &[usize]) {
+        let Some(parts) = &mut self.page_parts else {
+            return;
+        };
+        let count = self.page_versions.len();
+        let known = parts.len().min(count);
+        parts.resize(count, (0.0, 0.0));
+        let fresh = changed
+            .iter()
+            .copied()
+            .filter(|&page| page < known)
+            .chain(known..count);
+        for page in fresh {
+            work::count(Counter::PagePartsRead, 1);
+            if let Some(part) = parts.get_mut(page) {
+                *part = doc.page_part(page);
+            }
+        }
+        self.viewer.set_page_parts(parts.clone());
     }
 
     /// Phase timing breakdown of the most recent [`Viewport::sync`] call.
@@ -747,7 +799,7 @@ impl Viewport {
     pub fn hit_kind(&self, at: (f64, f64)) -> HitKind {
         let on_page = self.frame.as_ref().is_some_and(|frame| {
             frame.pages.iter().any(|shown| {
-                let place = self.in_viewport(frame, shown.place);
+                let place = self.in_viewport(frame, shown.part);
                 (place.left..=place.right()).contains(&at.0)
                     && (place.top..=place.bottom()).contains(&at.1)
             })
@@ -759,6 +811,39 @@ impl Viewport {
         } else {
             HitKind::Page
         }
+    }
+
+    /// Whether the viewport point `at` lies in the gap between two pages, or near the line
+    /// between them while the white space is hidden, where a double click hides the white space
+    /// or shows it again.
+    #[must_use]
+    pub fn in_page_gap(&self, at: (f64, f64)) -> bool {
+        let reach = if self.hides_white_space() {
+            GAP_LINE_REACH
+        } else {
+            0.0
+        };
+        !self.paper_only
+            && self.frame.as_ref().is_some_and(|frame| {
+                frame.pages.windows(2).any(|pair| {
+                    let [above, below] = pair else {
+                        return false;
+                    };
+                    let above = self.in_viewport(frame, above.part);
+                    let below = self.in_viewport(frame, below.part);
+                    let left = above.left.min(below.left);
+                    let right = above.right().max(below.right());
+                    (left..=right).contains(&at.0)
+                        && (above.bottom() - reach..=below.top + reach).contains(&at.1)
+                })
+            })
+    }
+
+    /// The formatting marks of page `page` ([`f_office_docs::FormattingMark`]), in points of
+    /// the page; empty for a page whose text the core lacks.
+    #[must_use]
+    pub fn formatting_marks(&self, page: usize) -> Vec<FormattingMark> {
+        self.viewer.formatting_marks(page)
     }
 
     /// The place in the text under the viewport point `at`, on the page under it.
@@ -1580,7 +1665,7 @@ impl Viewport {
         frame
             .pages
             .iter()
-            .filter(|shown| shown.place.top < bottom)
+            .filter(|shown| shown.part.top < bottom)
             .map(|shown| shown.index)
             .max()
     }
@@ -1592,6 +1677,15 @@ impl Viewport {
         let frame = self.frame.as_ref()?;
         let shown = frame.pages.iter().find(|shown| shown.index == page)?;
         Some(self.in_viewport(frame, shown.place))
+    }
+
+    /// The box of the part of page `page` that shows, relative to the viewport's top left
+    /// corner: the whole page, or its content alone while the white space is hidden.
+    #[must_use]
+    pub fn page_part_box(&self, page: usize) -> Option<Rect> {
+        let frame = self.frame.as_ref()?;
+        let shown = frame.pages.iter().find(|shown| shown.index == page)?;
+        Some(self.in_viewport(frame, shown.part))
     }
 
     /// The box in the viewport that the drawing of page `page` takes, when the last frame
@@ -1629,7 +1723,7 @@ impl Viewport {
             .pages
             .iter()
             .find(|shown| {
-                let place = self.in_viewport(frame, shown.place);
+                let place = self.in_viewport(frame, shown.part);
                 place.bottom() + f_office_docs::GAP * PAGE_GAP_SHARE >= at.1
             })
             .or_else(|| frame.pages.last())?;
@@ -1915,7 +2009,7 @@ impl DrawOrder {
             frame
                 .pages
                 .iter()
-                .find(|shown| (shown.place.top..=shown.place.bottom()).contains(&middle))
+                .find(|shown| (shown.part.top..=shown.part.bottom()).contains(&middle))
                 .map(|shown| shown.index)
         });
         Self {
@@ -1932,8 +2026,8 @@ impl DrawOrder {
         };
         let (top, bottom) = self.shown;
         let middle = f64::midpoint(top, bottom);
-        let distance = (shown.place.top + shown.place.height / 2.0 - middle).abs();
-        let group = if shown.place.bottom() > top && shown.place.top < bottom {
+        let distance = (shown.part.top + shown.part.height / 2.0 - middle).abs();
+        let group = if shown.part.bottom() > top && shown.part.top < bottom {
             0
         } else if self.caret.is_some_and(|caret| caret.abs_diff(page) <= 1) {
             1

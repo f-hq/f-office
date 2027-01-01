@@ -655,6 +655,7 @@ impl<H: SourceHost> EditorSession<H> {
             EditorCommand::ToggleFormattingMarks => {
                 view.show_formatting_marks = !view.show_formatting_marks;
             }
+            EditorCommand::ToggleWhiteSpace => view.hide_white_space = !view.hide_white_space,
             EditorCommand::ToggleCompactChrome => view.compact_chrome = !view.compact_chrome,
             EditorCommand::ToggleWordCountPill => {
                 view.show_word_count_pill = !view.show_word_count_pill;

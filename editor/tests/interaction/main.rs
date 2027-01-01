@@ -18,6 +18,7 @@ mod links;
 mod new_tables;
 mod on_page;
 mod page_menu;
+mod page_view;
 mod pictures;
 mod pointer_and_caret;
 mod pointer_shapes;

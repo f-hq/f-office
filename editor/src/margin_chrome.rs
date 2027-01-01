@@ -122,6 +122,10 @@ impl EditorView {
         let Some(frame) = self.viewport.frame() else {
             return chrome;
         };
+        if self.viewport.hides_white_space() {
+            // The headers and the footers are hidden with the white space.
+            return chrome;
+        }
         let session = self.doc.session();
         let active = session.active_story();
         let open = matches!(active, StoryKey::Header(_) | StoryKey::Footer(_));

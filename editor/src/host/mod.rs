@@ -1276,6 +1276,10 @@ fn view_setting_commands(
             EditorCommand::ToggleFormattingMarks,
         ),
         (
+            settings.hide_white_space != fresh.hide_white_space,
+            EditorCommand::ToggleWhiteSpace,
+        ),
+        (
             settings.compact_chrome != fresh.compact_chrome,
             EditorCommand::ToggleCompactChrome,
         ),
@@ -1338,7 +1342,7 @@ fn ruler_page(viewport: &Viewport) -> Option<usize> {
         .and_then(|middle| {
             frame.pages.iter().map(|shown| shown.index).find(|&page| {
                 viewport
-                    .page_box(page)
+                    .page_part_box(page)
                     .is_some_and(|rect| rect.top <= middle && middle <= rect.top + rect.height)
             })
         })

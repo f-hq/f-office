@@ -46,10 +46,11 @@ use crate::collab::SessionHost;
 use crate::contract::{
     Affinity, CommandOutcome, CommentThread, EditPosition, EditRange, EditRefusal, EditingAccess,
     EditingMode, EditorCommand, EditorSession, HitKind, HostAction, MarkupDisplay, NodeKey, Rect,
-    Selection, SelectionFormat, TablePart, TextPlace, TextRange, ZoomLevel,
+    Selection, SelectionFormat, StoryKey, TablePart, TextPlace, TextRange, ZoomLevel,
 };
 use crate::doc::{DocSession, TAIL_SLICE_BUDGET};
 use crate::flat_text::{FlatText, FlatTextChange};
+use crate::formatting_marks::ReadMarks;
 use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerReport, OPEN_SOURCE};
 use crate::objects::Objects;
 use crate::on_page::OnPage;
@@ -150,6 +151,8 @@ pub struct EditorView {
     pub(crate) objects: Objects,
     /// The controls on the pages and the drag of the selected text.
     pub(crate) on_page: OnPage,
+    /// The formatting marks of the pages near the viewport.
+    pub(crate) marks: ReadMarks,
     pub(crate) caret_visible: bool,
     /// When the view began, on the clock of GPUI's executor, which the pointer's times count
     /// from.
@@ -270,6 +273,7 @@ impl EditorView {
             table_controls: TableControls::default(),
             objects: Objects::default(),
             on_page: OnPage::default(),
+            marks: ReadMarks::default(),
             caret_visible: true,
             clock_start,
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -978,6 +982,27 @@ impl EditorView {
         self.run_command(cmd, cx)
     }
 
+    /// Keeps the caret in text that shows: the headers and the footers hide with the white space
+    /// between the pages. A command that `hides` them goes back into the body, and one that goes
+    /// into a header or a footer shows the white space again.
+    fn match_white_space_to_story(&mut self, hides: bool) {
+        let session = self.doc.session();
+        let in_margin = matches!(
+            session.active_story(),
+            StoryKey::Header(_) | StoryKey::Footer(_)
+        );
+        if !in_margin || !session.view_state().hide_white_space {
+            return;
+        }
+        let command = if hides {
+            EditorCommand::LeaveStory
+        } else {
+            EditorCommand::ToggleWhiteSpace
+        };
+        // No mode and no story refuses either command.
+        let _ = self.doc.dispatch(command);
+    }
+
     /// Runs `cmd` as [`EditorView::dispatch`] does, as a command of the input that the handler
     /// that runs now opened in the input ledger.
     ///
@@ -1007,6 +1032,7 @@ impl EditorView {
             other => other,
         };
         let object_edit = matches!(cmd, EditorCommand::EditObject { .. }).then(|| cmd.clone());
+        let hides = matches!(cmd, EditorCommand::ToggleWhiteSpace);
         let outcome = self.doc.dispatch(cmd).inspect_err(|refusal| {
             self.refusal = Some(refusal.clone());
         })?;
@@ -1014,6 +1040,7 @@ impl EditorView {
         if self.doc.source().version() != before {
             self.own_edits += 1;
         }
+        self.match_white_space_to_story(hides);
         if let CommandOutcome::Clipboard { payload, .. } = &outcome {
             clipboard::write(payload, cx);
         }
@@ -1609,6 +1636,8 @@ impl Render for EditorView {
             // read before this frame, so it reads them again after it.
             cx.defer_in(window, |_, _, cx| cx.notify());
         }
+        let hidden = self.doc.session().view_state().hide_white_space;
+        self.viewport.hide_white_space(&self.doc, hidden);
         self.viewport.ensure_near_text(&self.doc);
         self.viewport.update();
         self.follow_viewport(cx);
@@ -1632,6 +1661,7 @@ impl Render for EditorView {
                     .filter_map(|shown| {
                         Some(PagePaint {
                             place: self.viewport.page_box(shown.index)?,
+                            part: self.viewport.page_part_box(shown.index)?,
                             image: self.viewport.page_image(shown.index),
                         })
                     })
@@ -1675,6 +1705,7 @@ impl Render for EditorView {
         if let Some(drop) = self.text_drop() {
             overlays.caret = Some(Rect { width: 2.0, ..drop });
         }
+        let marks = self.formatting_marks_drawing();
         let margin_chrome = self.margin_chrome(cx);
         let margin_elements = self.margin_elements(&margin_chrome, cx);
         let headings = self.heading_toggles(cx);
@@ -1779,6 +1810,7 @@ impl Render for EditorView {
                                     paint_pages(window, bounds, &pages, page_colors, paper_only);
                                     margin_chrome.paint(window, bounds.origin);
                                     overlays.paint(window, bounds.origin, overlay_colors);
+                                    marks.paint(window, bounds.origin, cx);
                                     if let Some(controls) = &table_controls {
                                         controls.paint(window, bounds.origin, palette);
                                     }

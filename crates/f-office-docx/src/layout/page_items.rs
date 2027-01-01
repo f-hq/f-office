@@ -785,7 +785,7 @@ impl PageItems {
     }
 
     /// Adds the items of a drawing that no cell clip cuts, a floating drawing anchored in a table
-    /// cell or a horizontal rule, and which lies in front of the text when `front` is true.
+    /// cell, a horizontal rule or a change bar, and which lies in front of the text when `front` is true.
     pub(in crate::layout) fn push_drawing(&mut self, items: Vec<Item>, front: bool) {
         let at = self.entries.len();
         self.extend(items);

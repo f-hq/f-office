@@ -6,6 +6,7 @@
 mod boxes;
 mod hit;
 mod links;
+mod marks;
 pub(crate) mod navigate;
 mod reading;
 mod search;
@@ -25,6 +26,7 @@ use f_office::{
 use f_office_paint::Turn;
 
 pub use crate::text::links::PageLink;
+pub use crate::text::marks::{FormattingMark, FormattingMarkKind};
 pub use crate::text::navigate::CaretMove;
 pub use crate::text::reading::ReadingParagraph;
 pub(crate) use crate::text::search::Found;
@@ -244,6 +246,8 @@ struct Line {
     end: u32,
     top: f64,
     bottom: f64,
+    /// The height of its baseline.
+    baseline: f64,
     /// The left edge of its text, where a line without a cluster stands.
     left: f64,
     /// The left and right edges of its column: of the page's text column, or of the text area
@@ -293,6 +297,7 @@ impl Line {
             end: line.end,
             top,
             bottom,
+            baseline: top + line.baseline.points_f64(),
             left: line.left.points_f64(),
             column: (line.column.0.points_f64(), line.column.1.points_f64()),
             band: (top, bottom),

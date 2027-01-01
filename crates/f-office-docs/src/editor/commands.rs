@@ -363,6 +363,9 @@ pub struct EditorViewState {
     pub show_ruler: bool,
     /// Whether non-printing formatting marks (`¶`, spaces, tabs) are visible.
     pub show_formatting_marks: bool,
+    /// Whether the white space between the pages is hidden: each page shows its content alone,
+    /// with a line between two pages.
+    pub hide_white_space: bool,
     /// Whether menu bar and header are collapsed (`Ctrl+F1`).
     pub compact_chrome: bool,
     /// Whether the word count status pill is shown while typing.
@@ -392,6 +395,7 @@ impl Default for EditorViewState {
         Self {
             show_ruler: true,
             show_formatting_marks: false,
+            hide_white_space: false,
             compact_chrome: false,
             show_word_count_pill: true,
             paint_format: PaintFormat::Off,
@@ -922,8 +926,11 @@ pub enum EditorCommand {
     // --- View & Dialog Chrome Commands ---
     /// Toggle horizontal and vertical rulers.
     ToggleRuler,
-    /// Toggle non-printing formatting marks (`Ctrl+Shift+8`).
+    /// Toggle non-printing formatting marks (`Ctrl+Shift+P`).
     ToggleFormattingMarks,
+    /// Hide the white space between the pages, or show it again, as a double click on the gap
+    /// between two pages does.
+    ToggleWhiteSpace,
     /// Toggle compact chrome / hidden menus (`Ctrl+F1`).
     ToggleCompactChrome,
     /// Toggle the live word count status pill.
@@ -1044,7 +1051,7 @@ command_kinds! {
     ReplaceAll, CloseFind, SetEditingMode, SetMarkupDisplay,
     SetHeadingCollapsed, SetAllHeadingsCollapsed, AcceptChange, RejectChange,
     AcceptAllChanges, RejectAllChanges, ReplyToChange, AddComment,
-    ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleCompactChrome,
+    ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleWhiteSpace, ToggleCompactChrome,
     ToggleWordCountPill, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,

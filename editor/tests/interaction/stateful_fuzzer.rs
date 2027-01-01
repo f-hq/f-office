@@ -765,6 +765,12 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 "123 ",
                 "—",
                 "€42",
+                // What AutoFormat As You Type changes.
+                "one--two ",
+                "\"quoted\" ",
+                "1. ",
+                "- ",
+                "www.example.com ",
                 "a",
             ];
             Step::TypeText(rng.pick(WORDS))
@@ -931,6 +937,8 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 Command::Editor(E::CopyFormatting),
                 Command::Editor(E::PasteFormatting),
                 Command::Editor(E::ToggleRuler),
+                Command::Editor(E::ToggleFormattingMarks),
+                Command::Editor(E::ToggleWhiteSpace),
                 Command::Editor(E::ToggleCompactChrome),
                 Command::Editor(E::ToggleReviewPanel),
                 Command::Editor(E::SetTheme(ThemeMode::Light)),

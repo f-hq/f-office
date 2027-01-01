@@ -270,7 +270,22 @@ fn simple_markup_marks_what_stays_after_a_deletion() {
     assert_eq!(line.len(), 1);
     // The paragraph after the deleted one, or the one before it at the end.
     assert_eq!(tops(&[whole("a"), plain("b"), plain("c")].concat()), line);
+    // The row after the deleted one.
     let table = table_of_a_tracked_row(&format!("<w:del {RECORD}/>"));
     assert_eq!(tops(&table).len(), 1);
     assert!(tops(&[plain("a"), plain("b")].concat()).is_empty());
+}
+
+#[test]
+fn the_bar_of_a_line_in_a_table_cell_stands_outside_the_clip_of_the_cell() {
+    let inserted = format!("<w:ins {RECORD}><w:r><w:t>c</w:t></w:r></w:ins>");
+    let body = table_of_a_tracked_row("").replace("<w:r><w:t>c</w:t></w:r>", &inserted);
+    for mode in [
+        MarkupMode::AllMarkup,
+        MarkupMode::InlineMarkup,
+        MarkupMode::SimpleMarkup,
+    ] {
+        assert_eq!(bars_of(&body, mode).len(), 1, "{mode:?}");
+    }
+    assert_eq!(bars_of(&body, MarkupMode::NoMarkup), []);
 }

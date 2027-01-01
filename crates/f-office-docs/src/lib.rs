@@ -32,9 +32,9 @@ pub use crate::input::{
 };
 pub use crate::places::{GAP, PIXELS_PER_POINT, Rect};
 pub use crate::text::{
-    CaretMove, DictionaryError, HandleBox, PageBox, PageLink, ReadingParagraph, StoryOffset,
-    TableCellBox, TableHandles, TableInserter, TableLine, TableLineKind, TextPlace, TextRange,
-    Unit, Words,
+    CaretMove, DictionaryError, FormattingMark, FormattingMarkKind, HandleBox, PageBox, PageLink,
+    ReadingParagraph, StoryOffset, TableCellBox, TableHandles, TableInserter, TableLine,
+    TableLineKind, TextPlace, TextRange, Unit, Words,
 };
 pub use crate::zoom::{SMALLEST, STEPS, Zoom};
 
@@ -59,6 +59,9 @@ pub struct ShownPage {
     pub index: usize,
     /// The page's box.
     pub place: Rect,
+    /// The part of its box that shows: all of it, or the part that the shell gave
+    /// ([`Viewer::set_page_parts`]).
+    pub part: Rect,
     /// The resolution of the drawing that the shell holds, none before the first.
     pub drawn: Option<u32>,
 }
@@ -151,6 +154,9 @@ pub struct Frame {
 #[derive(Clone, Debug)]
 pub struct Viewer {
     sizes: Vec<(f64, f64)>,
+    /// The part of each page that shows, from its top to its bottom in points; empty while the
+    /// whole pages show.
+    parts: Vec<(f64, f64)>,
     outline: Vec<OutlineEntry>,
     viewport: (f64, f64),
     device_pixel_ratio: f64,
@@ -244,6 +250,7 @@ impl Viewer {
             drawings: Drawings::new(&sizes, PIXEL_BUDGET),
             texts: Texts::new(sizes.len()),
             sizes,
+            parts: Vec::new(),
             outline,
             viewport: (0.0, 0.0),
             device_pixel_ratio: 1.0,
@@ -334,10 +341,30 @@ impl Viewer {
         self.clamp_scroll();
     }
 
+    /// Shows a part alone of each page, from its top to its bottom in points, with a line
+    /// between the parts, as a shell that hides the white space between the pages does, or the
+    /// whole pages for an empty list. The page point at the viewport's middle stays there.
+    pub fn set_page_parts(&mut self, parts: Vec<(f64, f64)>) {
+        if parts == self.parts {
+            return;
+        }
+        let middle = (self.viewport.0 / 2.0, self.viewport.1 / 2.0);
+        let point = self.page_point(middle);
+        self.parts = parts;
+        self.put_at(point, middle);
+    }
+
+    /// The formatting marks of page `page` ([`FormattingMark`]), in points of the page, in the
+    /// order of its lines. Empty for a page whose text map the shell has not given.
+    #[must_use]
+    pub fn formatting_marks(&self, page: usize) -> Vec<FormattingMark> {
+        self.texts.formatting_marks(page)
+    }
+
     /// Scrolls so that the top of page `page` stands a gap below the viewport's top.
     pub fn go_to_page(&mut self, page: usize) {
         let places = self.places();
-        if let Some(place) = places.pages.get(page) {
+        if let Some(place) = places.parts.get(page) {
             self.scroll_to(self.scroll.0, place.top - GAP);
         }
         self.chosen_heading = None;
@@ -350,7 +377,8 @@ impl Viewer {
             return;
         };
         let Some(rect) = rect else {
-            self.scroll_to(self.scroll.0, (page_box.top - GAP).max(0.0));
+            let top = places.parts.get(page).map_or(page_box.top, |part| part.top);
+            self.scroll_to(self.scroll.0, (top - GAP).max(0.0));
             return;
         };
         let scale = self.zoom_factor() * PIXELS_PER_POINT;
@@ -1166,6 +1194,7 @@ impl Viewer {
                 Some(ShownPage {
                     index,
                     place: *places.pages.get(index)?,
+                    part: *places.parts.get(index)?,
                     drawn: self.drawings.drawn(index),
                 })
             })
@@ -1228,7 +1257,12 @@ impl Viewer {
     }
 
     fn places(&self) -> Places {
-        places(&self.sizes, self.zoom_factor(), self.viewport.0)
+        places(
+            &self.sizes,
+            &self.parts,
+            self.zoom_factor(),
+            self.viewport.0,
+        )
     }
 
     /// The pages that meet the viewport or lie within one viewport's height above or below it,
@@ -1237,7 +1271,7 @@ impl Viewer {
         let (top, height) = (self.scroll.1, self.viewport.1);
         let (from, to) = (top - height, top + 2.0 * height);
         let mut near: Vec<usize> = places
-            .pages
+            .parts
             .iter()
             .enumerate()
             .filter(|(_, place)| place.bottom() > from && place.top < to)
@@ -1444,7 +1478,7 @@ fn area_rect(places: &Places, zoom: f64, found: PageBox) -> Option<Rect> {
 /// How far the page `page` lies from the height `middle` of the scroll area: 0 for the page that
 /// holds it.
 fn distance(places: &Places, page: usize, middle: f64) -> f64 {
-    places.pages.get(page).map_or(f64::INFINITY, |place| {
+    places.parts.get(page).map_or(f64::INFINITY, |place| {
         (place.top - middle).max(middle - place.bottom()).max(0.0)
     })
 }

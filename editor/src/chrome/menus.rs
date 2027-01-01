@@ -153,6 +153,7 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
         EditorCommand::ToggleBulletedList => Some(format.list_kind == Some(ListKind::Bulleted)),
         EditorCommand::ToggleRuler => Some(view.show_ruler),
         EditorCommand::ToggleFormattingMarks => Some(view.show_formatting_marks),
+        EditorCommand::ToggleWhiteSpace => Some(view.hide_white_space),
         EditorCommand::SetZoom(level) => Some(same_zoom(view.zoom, *level)),
         EditorCommand::SetTheme(mode) => Some(view.theme == *mode),
         EditorCommand::SetMeasurementUnit(unit) => Some(view.unit == *unit),

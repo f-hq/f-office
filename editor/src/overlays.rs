@@ -365,7 +365,7 @@ fn page_under(viewport: &Viewport, near: &[usize], place: Rect) -> Option<usize>
         place.top + place.height / 2.0,
     );
     near.iter().copied().find(|&page| {
-        viewport.page_box(page).is_some_and(|page_box| {
+        viewport.page_part_box(page).is_some_and(|page_box| {
             (page_box.left..=page_box.right()).contains(&middle.0)
                 && (page_box.top..=page_box.bottom()).contains(&middle.1)
         })

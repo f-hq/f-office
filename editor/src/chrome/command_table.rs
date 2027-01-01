@@ -302,6 +302,8 @@ pub fn localized_command_label(
             E::OpenFind => t(cx, MessageKey::CommonFind),
             E::OpenReplace => t(cx, MessageKey::EditorCmdFindAndReplace),
             E::ToggleRuler => t(cx, MessageKey::EditorCmdShowRuler),
+            E::ToggleFormattingMarks => t(cx, MessageKey::EditorCmdShowFormattingMarks),
+            E::ToggleWhiteSpace => t(cx, MessageKey::EditorCmdHideWhiteSpace),
             E::ZoomIn => t(cx, MessageKey::CommonZoomIn),
             E::ZoomOut => t(cx, MessageKey::CommonZoomOut),
             E::SetZoom(level) => zoom_label_for(*level, cx),
@@ -770,6 +772,19 @@ fn build_rows() -> Vec<CommandRow> {
     }
     r.at(View, &[], 0, 0);
     r.editor("showRuler", E::ToggleRuler, "Show ruler", &[]);
+    // Google Docs' key: Word's own, Ctrl+Shift+8, makes a bulleted list here, as there.
+    r.editor(
+        "showFormattingMarks",
+        E::ToggleFormattingMarks,
+        "Show formatting marks",
+        &["secondary-shift-p"],
+    );
+    r.editor(
+        "hideWhiteSpace",
+        E::ToggleWhiteSpace,
+        "Hide white space between pages",
+        &[],
+    );
     // Google Docs' key for its panel of all the comments.
     r.editor(
         "reviewPanel",

@@ -727,6 +727,11 @@ impl EditorView {
         self.presses += 1;
         self.press = Some((self.presses, at));
         self.send_moves_while_pressed(self.presses, cx);
+        if event.click_count == 2 && self.viewport.in_page_gap(at) {
+            self.press = None;
+            let _ = self.dispatch(EditorCommand::ToggleWhiteSpace, cx);
+            return;
+        }
         if event.click_count == 2 && !event.modifiers.shift && self.open_story_at(at, cx) {
             window.notify_text_selection_changed(&self.focus_handle);
             return;

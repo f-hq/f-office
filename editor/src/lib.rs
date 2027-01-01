@@ -43,6 +43,7 @@ pub mod doc;
 pub mod export;
 mod flat_json;
 pub mod flat_text;
+mod formatting_marks;
 mod headings;
 pub mod host;
 pub mod i18n;

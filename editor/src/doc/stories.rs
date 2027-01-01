@@ -15,6 +15,13 @@ use super::{DocSession, body_place};
 /// Points in one twip.
 const POINTS_PER_TWIP: f64 = 1.0 / 20.0;
 
+/// The room around the content of a page while the white space between the pages is hidden, in
+/// points.
+const PART_ROOM: f64 = 4.0;
+
+/// The height that a page without content shows while the white space is hidden, in points.
+const EMPTY_PART: f64 = 14.0;
+
 /// What one page shows of its header and its footer (**Page margins**), which the chrome of the
 /// header and the footer draws and a double click in a margin opens.
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +188,54 @@ impl DocSession {
     pub fn body_start_on(&self, page: usize) -> Option<EditPosition> {
         let (_, on) = self.story_paragraphs_on(TextStory::Body, &[page]);
         self.edit_position_of(body_place(on?.start, 0))
+    }
+
+    /// The part of the page `page` that shows while the white space between the pages is hidden,
+    /// from its top to its bottom in points: from the head of its text and its drawings to their
+    /// foot, without the header and the footer, with [`PART_ROOM`] around them. A page without
+    /// content shows the height of a line under its top margin.
+    #[must_use]
+    pub fn page_part(&self, page: usize) -> (f64, f64) {
+        let engine = self.session.host().engine();
+        let Some(height) = engine
+            .pages()
+            .get(page)
+            .map(|page| page.height().points_f64())
+        else {
+            return (0.0, 0.0);
+        };
+        let lines = self.text_maps(&[page]).pop().unwrap_or_default();
+        let running = |line: &&TextLine| {
+            !matches!(
+                line.story,
+                TextStory::Header { .. } | TextStory::Footer { .. }
+            )
+        };
+        let text = lines.iter().filter(running).map(|line| {
+            let (top, size) = (line.top, line.height);
+            line.turn.as_ref().map_or((top, top + size), |turn| {
+                let width = line.column.1 - line.column.0;
+                let (at, size) = turn.box_on_page((line.column.0, top), (width, size));
+                (at.1, at.1 + size.1)
+            })
+        });
+        let drawings = engine
+            .placed_objects(page)
+            .into_iter()
+            .map(|object| (object.bounds.top, object.bounds.bottom));
+        let content = text
+            .chain(drawings)
+            .map(|(top, bottom)| (top.points_f64(), bottom.points_f64()))
+            .reduce(|all, one| (all.0.min(one.0), all.1.max(one.1)));
+        let (top, bottom) = content.unwrap_or_else(|| {
+            let setup = self.source().page_setup(self.session.selection().focus);
+            let top = f64::from(setup.margin_top_twips.unsigned_abs()) * POINTS_PER_TWIP;
+            (top, top + EMPTY_PART)
+        });
+        (
+            (top - PART_ROOM).clamp(0.0, height),
+            (bottom + PART_ROOM).clamp(0.0, height),
+        )
     }
 
     /// The place of the body at the end of the last paragraph of the body that has a line on

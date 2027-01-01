@@ -392,7 +392,7 @@ fn click_layout_options(cx: &mut HeadlessAppContext, app: &OpenApp) {
 }
 
 /// Inserts a picture after the second paragraph's text, and selects it with a click.
-fn choose_picture(cx: &mut HeadlessAppContext, app: &OpenApp) {
+pub(super) fn choose_picture(cx: &mut HeadlessAppContext, app: &OpenApp) {
     let at = offset(1, "This plan");
     select(cx, app, at, at);
     let filename = Some("chart.png".to_owned());

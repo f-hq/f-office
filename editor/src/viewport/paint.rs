@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use f_office_docs::Rect;
 use gpui::{
-    Bounds, Corners, Hsla, PathBuilder, Pixels, Point, RenderImage, Window, fill, point, px, rgb,
-    size,
+    Bounds, ContentMask, Corners, Hsla, PathBuilder, Pixels, Point, RenderImage, Window, fill,
+    point, px, rgb, size,
 };
 
 use super::strips::{Strip, Strips};
@@ -50,6 +50,9 @@ impl PageColors {
 pub struct PagePaint {
     /// The page's box relative to the viewport's top left corner, in CSS pixels.
     pub place: Rect,
+    /// The part of that box that shows: all of it, or the page's content alone while the white
+    /// space between the pages is hidden.
+    pub part: Rect,
     /// The page's drawing or page preview.
     pub image: Option<PageImage>,
 }
@@ -84,16 +87,18 @@ pub fn paint_pages(
     for page in pages {
         if !paper_only {
             let line = Rect {
-                left: page.place.left - PAGE_LINE_WIDTH,
-                top: page.place.top - PAGE_LINE_WIDTH,
-                width: page.place.width + 2.0 * PAGE_LINE_WIDTH,
-                height: page.place.height + 2.0 * PAGE_LINE_WIDTH,
+                left: page.part.left - PAGE_LINE_WIDTH,
+                top: page.part.top - PAGE_LINE_WIDTH,
+                width: page.part.width + 2.0 * PAGE_LINE_WIDTH,
+                height: page.part.height + 2.0 * PAGE_LINE_WIDTH,
             };
             window.paint_quad(fill(window_bounds(bounds.origin, line), colors.page_line));
         }
-        let paper = window_bounds(bounds.origin, page.place);
+        let paper = window_bounds(bounds.origin, page.part);
         window.paint_quad(fill(paper, colors.paper));
-        paint_page_image(window, bounds.origin, page);
+        window.with_content_mask(Some(ContentMask { bounds: paper }), |window| {
+            paint_page_image(window, bounds.origin, page);
+        });
     }
 }
 
