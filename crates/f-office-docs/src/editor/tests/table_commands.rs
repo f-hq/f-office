@@ -90,6 +90,21 @@ fn text_direction_turns_each_cell_of_the_selection() {
     assert_eq!(turned(&session), 0);
 }
 
+/// Merge Cells is off for one cell, as in Word, and on for a row of three.
+#[test]
+fn merge_cells_needs_a_block_of_two_cells_or_more() {
+    let mut session = three_by_three();
+    assert!(!session.can_edit_table(TableEdit::MergeCells));
+    assert!(
+        session
+            .dispatch(EditorCommand::EditTable(TableEdit::MergeCells))
+            .is_err()
+    );
+    let row = session.table_part_selection(TablePart::Rows).unwrap();
+    run(&mut session, EditorCommand::SetSelection(row));
+    assert!(session.can_edit_table(TableEdit::MergeCells));
+}
+
 #[test]
 fn the_table_edits_run_in_editing_and_only_the_tracked_ones_in_suggesting() {
     let mut session = three_by_three();
@@ -152,6 +167,9 @@ fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
         "a commenter changes no table"
     );
     assert!(!session.can_delete_cells());
+    for dialog in TABLE_DIALOGS {
+        assert!(!session.can_open_table_dialog(dialog), "{dialog:?}");
+    }
     assert_eq!(
         session.dispatch(EditorCommand::OpenDeleteCells),
         Err(EditRefusal::NotAllowed)
@@ -172,6 +190,7 @@ fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
     );
     select(&mut session, 9, 0, 0);
     assert!(!session.can_edit_table(TableEdit::SplitTable));
+    assert!(!session.can_open_table_dialog(UiDialog::SplitCells));
     assert_eq!(
         session.dispatch(EditorCommand::OpenSplitCells),
         Err(EditRefusal::InvalidPosition)
@@ -179,14 +198,26 @@ fn no_table_edit_runs_in_viewing_for_a_commenter_or_away_from_the_tables() {
     assert_eq!(session.cell_text_direction(), None);
 }
 
+/// The dialogs of the table cells.
+const TABLE_DIALOGS: [UiDialog; 3] = [
+    UiDialog::SplitCells,
+    UiDialog::DeleteCells,
+    UiDialog::TextDirection,
+];
+
 #[test]
 fn the_dialogs_open_in_a_table_and_text_direction_reads_the_cell() {
     let mut session = three_by_three();
+    assert!(
+        !session.can_open_table_dialog(UiDialog::PageSetup),
+        "no other dialog is a table's"
+    );
     for (command, dialog) in [
         (EditorCommand::OpenSplitCells, UiDialog::SplitCells),
         (EditorCommand::OpenDeleteCells, UiDialog::DeleteCells),
         (EditorCommand::OpenTextDirection, UiDialog::TextDirection),
     ] {
+        assert!(session.can_open_table_dialog(dialog), "{dialog:?}");
         run(&mut session, command);
         assert_eq!(session.view_state().active_dialog, Some(dialog));
     }

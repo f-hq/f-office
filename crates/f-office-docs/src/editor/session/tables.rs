@@ -87,12 +87,18 @@ impl<H: SourceHost> EditorSession<H> {
         source.cell_text_direction(cell)
     }
 
-    /// Opens the dialog `dialog` of the table cells at the selection, where its edit can run.
-    pub(super) fn open_table_dialog(
-        &mut self,
-        dialog: UiDialog,
-    ) -> Result<CommandOutcome, EditRefusal> {
-        let why = match dialog {
+    /// Whether the table dialog `dialog` (Split Cells, Delete Cells or Text Direction) can open
+    /// at the selection now, as the editor's menus enable the items that open it: its edit can
+    /// run, and for Delete Cells one of its choices can.
+    #[must_use]
+    pub fn can_open_table_dialog(&self, dialog: UiDialog) -> bool {
+        self.why_no_table_dialog(dialog).is_none()
+    }
+
+    /// Why the table dialog `dialog` cannot open at the selection now, or none where it can
+    /// ([`Self::can_open_table_dialog`]).
+    fn why_no_table_dialog(&self, dialog: UiDialog) -> Option<EditRefusal> {
+        match dialog {
             UiDialog::SplitCells => self.why_no_table_edit(SPLIT_IN_TWO),
             UiDialog::DeleteCells => {
                 let first = TableEdit::DeleteCells {
@@ -101,9 +107,17 @@ impl<H: SourceHost> EditorSession<H> {
                 self.why_no_table_edit(first)
                     .filter(|_| !self.can_delete_cells())
             }
-            _ => self.why_no_table_edit(TURN),
-        };
-        if let Some(refusal) = why {
+            UiDialog::TextDirection => self.why_no_table_edit(TURN),
+            _ => Some(EditRefusal::InvalidPosition),
+        }
+    }
+
+    /// Opens the dialog `dialog` of the table cells at the selection, where its edit can run.
+    pub(super) fn open_table_dialog(
+        &mut self,
+        dialog: UiDialog,
+    ) -> Result<CommandOutcome, EditRefusal> {
+        if let Some(refusal) = self.why_no_table_dialog(dialog) {
             return Err(refusal);
         }
         self.view_state.active_dialog = Some(dialog);

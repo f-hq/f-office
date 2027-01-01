@@ -215,7 +215,7 @@ fn delete_clears_selected_rows_and_backspace_deletes_them() {
 }
 
 #[test]
-fn backspace_deletes_selected_columns_and_tables_and_clears_selected_cells() {
+fn backspace_deletes_selected_columns_and_tables_and_opens_delete_cells_on_selected_cells() {
     let mut session = filled_three_by_three();
     select_part(&mut session, TablePart::Columns);
     run(&mut session, EditorCommand::DeleteBackward);
@@ -234,9 +234,13 @@ fn backspace_deletes_selected_columns_and_tables_and_clears_selected_cells() {
     run(&mut session, EditorCommand::SetSelection(block));
     run(&mut session, EditorCommand::DeleteBackward);
     assert_eq!(
-        (filled(&session), cells(&session)),
-        (7, 9),
-        "Backspace on other cells deletes their text"
+        (
+            filled(&session),
+            cells(&session),
+            session.view_state().active_dialog
+        ),
+        (9, 9, Some(UiDialog::DeleteCells)),
+        "Backspace on other cells opens Delete Cells, as in Word, and changes nothing"
     );
 }
 

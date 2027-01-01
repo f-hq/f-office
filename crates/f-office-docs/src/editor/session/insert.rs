@@ -5,8 +5,8 @@
 use f_office::edit::{EditLimits, Inline, image_file};
 use f_office::transaction::{
     Affinity, BuiltInStyle, CellBlock, CellBorderSides, CellProperty, Edit, EditPosition,
-    EditRange, HistoryMode, NewTable, NodeKey, PageSetup, ParagraphProperty, SectionProperty,
-    TableFit, TablePart, VerticalMerge,
+    EditRange, HistoryMode, NewTable, NodeKey, PageSetup, ParagraphProperty, Refusal,
+    SectionProperty, TableFit, TablePart, VerticalMerge,
 };
 use f_office::{BorderLine, BorderSide, BorderStyle, Length, LineStyle, LinkTarget};
 
@@ -333,6 +333,11 @@ impl<H: SourceHost> EditorSession<H> {
             TableEdit::DeleteRow => Edit::DeleteRows { first, last },
             TableEdit::DeleteColumn => Edit::DeleteColumns { first, last },
             TableEdit::DeleteTable => Edit::DeleteTable { table: first },
+            // A block of one cell has nothing to merge: the source refuses it, and Word's
+            // Merge Cells is off for it.
+            TableEdit::MergeCells if self.selected_block(None)?.cells.len() < 2 => {
+                return Err(EditRefusal::Refused(Refusal::InvalidValue));
+            }
             TableEdit::MergeCells => Edit::MergeCells { first, last },
             TableEdit::SplitCells {
                 columns,
