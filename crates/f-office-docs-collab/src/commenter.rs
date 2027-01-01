@@ -921,7 +921,8 @@ impl Check<'_> {
 
     /// Whether a paragraph may go from the properties `old` to `new`, each with whether the
     /// story's text has its mark: another person's gets or loses the commenter's suggestion to
-    /// delete its mark alone, and one that comes or goes is the commenter's suggestion.
+    /// delete its mark alone, and one that comes or goes is the commenter's suggestion. One that
+    /// came and went within the update leaves its properties behind.
     fn paragraph(
         &mut self,
         (old, held): (Option<Marks>, bool),
@@ -930,14 +931,16 @@ impl Check<'_> {
         let (Some(old), Some(new)) = (old, new) else {
             return false;
         };
+        // A paragraph that is gone may come back with its drawings.
+        if !held && !left {
+            return old.is_empty() || old == new;
+        }
         let (old, new) = (without_floating(old), without_floating(new));
         let value = |marks: &Marks, key: &str| marks.get(key).map(|value| value.as_str().into());
         let [old_ins, new_ins] = [&old, &new].map(|marks| value(marks, MARK_INSERTED));
         let [old_del, new_del] = [&old, &new].map(|marks| value(marks, MARK_DELETED));
         let own = held && self.owns(MARK_INSERTED, old_ins.as_ref());
         match (held, left) {
-            // A paragraph that came and went within the update leaves its properties behind.
-            (false, false) => old.is_empty() || old == new,
             (true, false) => {
                 own && (old_del.is_none() || self.owns(MARK_DELETED, old_del.as_ref()))
             }
@@ -958,9 +961,29 @@ impl Check<'_> {
                     && new
                         .iter()
                         .filter(|(key, value)| old.get(*key) != Some(value))
-                        .all(|(key, value)| self.is_property(key, value))
+                        .all(|(key, value)| {
+                            self.records_own(key, value) || self.is_property(key, value)
+                        })
             }
         }
+    }
+
+    /// Whether the value `value` of the property `key` of a paragraph that the commenter suggests is
+    /// a record of its formatting that they sign: the edit engine records the formatting of what
+    /// the same account inserted under another name, as a guest does on the paragraph of another
+    /// guest.
+    fn records_own(&mut self, key: &str, value: &str) -> bool {
+        let (scope, prefix) = match key {
+            MARK_REVISION => (ChangeScope::Characters, MARK_KEY),
+            PARAGRAPH_REVISION => (ChangeScope::Paragraphs, PARAGRAPH_KEY),
+            _ => return false,
+        };
+        let held = revision_of(value).and_then(|(_, xml)| recorded_formatting(scope, xml?));
+        self.signs(Some(&value.into()), true)
+            && held.is_some_and(|held| {
+                let mut held = held.into_iter();
+                held.all(|one| self.is_property(&format!("{prefix}{}", one.name), &one.xml))
+            })
     }
 
     /// Whether the formatting of a paragraph that stays, and that of its mark, may go from that of

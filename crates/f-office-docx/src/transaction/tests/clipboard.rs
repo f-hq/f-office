@@ -7,7 +7,9 @@ use f_office_opc::{Limits, Package};
 use f_office_paint::ImageFormat;
 use f_office_units::Length;
 
-use super::super::{Edit, EditRange, Fragment, HistoryMode, ListDefinition, PasteFormat, Refusal};
+use super::super::{
+    Edit, EditPosition, EditRange, Fragment, HistoryMode, ListDefinition, PasteFormat, Refusal,
+};
 use super::package::{
     all_paragraphs, apply_checked, body, open, part_text, read_texts, word_package,
     word_package_styled, word_package_unstyled,
@@ -698,4 +700,41 @@ fn a_tracked_paste_marks_the_new_text_inserted_and_the_replaced_text_deleted() {
             .unwrap();
         assert_eq!(texts(&source), ["HEADgoneTAIL"], "{format:?}: {markup}");
     }
+}
+
+#[test]
+fn a_suggested_paste_into_an_empty_paragraph_leaves_it_as_it_was_when_rejected() {
+    let first = r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>"#;
+    let second = r#"<w:p><w:pPr><w:jc w:val="right"/><w:rPr><w:i/></w:rPr></w:pPr><w:r><w:t>two</w:t></w:r></w:p>"#;
+    for (copied, text) in [
+        (format!("{first}{second}"), "one\ntwo"),
+        (second.to_owned(), "two"),
+    ] {
+        check_rejected_paste(&copied, text);
+    }
+}
+
+/// Checks that the paste of the paragraphs `copied`, whose text is `text`, as a suggestion into an
+/// empty paragraph leaves the paragraph as it was once it is rejected.
+fn check_rejected_paste(copied: &str, text: &str) {
+    let source = open(&word_package(copied, |builder| builder));
+    let fragment = source.copy(source.whole().unwrap()).unwrap();
+    let plain = "<w:p/>";
+    let mut other = open(&word_package(plain, |builder| builder));
+    other.set_revision_author(Some("Alice".to_owned()));
+    other.set_own_tracking(true);
+    let at = EditPosition::new(all_paragraphs(&other)[0], 0, Affinity::After);
+    let paste = Edit::Paste {
+        range: EditRange::caret(at),
+        fragment,
+        format: PasteFormat::KeepSource,
+    };
+    other.apply(&[paste], None, HistoryMode::New).unwrap();
+    assert_eq!(other.plain_text(None), text);
+    let reject = Edit::ReviewAll {
+        author: None,
+        accept: false,
+    };
+    other.apply(&[reject], None, HistoryMode::New).unwrap();
+    assert_eq!(body(&other), plain);
 }

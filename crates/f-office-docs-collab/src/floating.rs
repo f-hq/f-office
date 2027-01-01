@@ -149,7 +149,7 @@ impl Bridge {
         }
         let mut stories = Vec::new();
         for (key, value) in wanted.iter().filter(|(key, _)| is_floating(key)) {
-            if kept.contains(key) || self.hidden.holds(key, id) {
+            if kept.contains(key) || self.hidden.holds(key, (id, node)) {
                 continue;
             }
             let (keys, markup) = object_parts(value);

@@ -28,12 +28,13 @@ pub(crate) struct Hidden {
 }
 
 impl Hidden {
-    /// Whether the drawing of the key `key` in the paragraph `paragraph` is one that another
-    /// paragraph shows.
-    pub(crate) fn holds(&self, key: &str, paragraph: &str) -> bool {
+    /// Whether the drawing of the key `key` in the paragraph of the ID `paragraph`, the engine's
+    /// `node`, is one that another paragraph shows. A join may give the ID to another paragraph.
+    pub(crate) fn holds(&self, key: &str, (paragraph, node): (&str, NodeKey)) -> bool {
         let id = key.strip_prefix(FLOATING_KEY).unwrap_or(key);
         let place = (id.to_owned(), paragraph.to_owned());
-        !self.places.is_empty() && self.places.contains_key(&place)
+        let nodes = self.places.get(&place);
+        nodes.is_some_and(|nodes| nodes.contains(&node))
     }
 
     /// The keys of the drawings with the IDs of the paragraphs that do not show them, for the
@@ -265,6 +266,12 @@ impl Bridge {
         Ok(found)
     }
 
+    /// Whether more than one paragraph may hold a floating drawing ([`Self::settle_drawings`]).
+    pub(crate) fn is_contested(&self) -> bool {
+        let ids: BTreeSet<&String> = self.floating.values().collect();
+        ids.len() < self.floating.len() || !self.hidden.places.is_empty()
+    }
+
     /// Makes one paragraph alone show each floating drawing that several paragraphs of the shared
     /// document `doc` hold.
     pub(crate) fn settle_drawings(
@@ -273,11 +280,7 @@ impl Bridge {
         host: &mut dyn EngineHost,
         commits: &mut Vec<Commit>,
     ) -> Result<(), CollabError> {
-        let is_contested = {
-            let ids: BTreeSet<&String> = self.floating.values().collect();
-            ids.len() < self.floating.len() || !self.hidden.places.is_empty()
-        };
-        if !is_contested {
+        if !self.is_contested() {
             return Ok(());
         }
         let contested = self.contested(doc, host.source())?;

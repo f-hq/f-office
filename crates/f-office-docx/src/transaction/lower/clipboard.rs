@@ -616,7 +616,8 @@ impl Work<'_> {
         let before_map = self.text_map(at.paragraph)?;
         let before_empty = is_empty(&before_map);
         let before_len = before_map.text().len();
-        if before_empty {
+        // A rejection of suggested text leaves the paragraph, which so keeps its own look.
+        if before_empty && !self.tracks() {
             self.keeping_mark(at.paragraph, |work| {
                 work.adopt_ppr_preserving_sect(at.paragraph, source_p)
             })?;
@@ -680,7 +681,9 @@ impl Work<'_> {
         let tail_before_map = self.text_map(tail_para)?;
         let tail_empty = is_empty(&tail_before_map);
         let tail_before_len = tail_before_map.text().len();
-        if tail_empty {
+        // The mark of this paragraph is the one that the text had: a rejection of suggested text
+        // leaves it, so that it keeps its own look.
+        if tail_empty && !self.tracks() {
             self.keeping_mark(tail_para, |work| {
                 work.adopt_ppr_preserving_sect(tail_para, *last)
             })?;

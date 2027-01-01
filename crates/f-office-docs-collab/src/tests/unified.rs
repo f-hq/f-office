@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, VecDeque};
 use f_office::transaction::{Edit, HistoryMode, SourceDocument};
 use f_office::{Limits, MarkupMode};
 use f_office_docs::editor::{EditRefusal, SourceHost};
-use loro::{ExportMode, ID, LoroDoc, LoroValue};
+use loro::{ExportMode, ID, LoroDoc, LoroValue, TextDelta};
 
 use super::objects::with_pictures;
 use super::random::{Seeded, claims_of, is_no_suggestion};
@@ -29,8 +29,8 @@ use super::stories::with_stories;
 use super::{Client, Room, changes_a_table, document, join};
 use crate::attributions::Claims;
 use crate::doc::open_source;
-use crate::stamp::{INSERTED, Stamp, revision_value};
-use crate::store::{BODY, META, configure};
+use crate::stamp::{DELETED, INSERTED, Stamp, revision_of, revision_value};
+use crate::store::{BODY, META, configure, stories, string_of};
 use crate::{AgentBatch, Attribution, BatchId, CollabDoc, CollabError};
 use plan::{Kind, Plan};
 use rejection::{Imported, without};
@@ -458,7 +458,11 @@ impl Session {
                 .any(|element| fragment.ooxml.contains(element)))
         };
         let named = plan.kind == Kind::Object || refused.iter().any(brings);
-        if !named {
+        // Copied text holds the numbers that each copy gives its tracked changes.
+        let pastes = refused
+            .iter()
+            .any(|edit| matches!(edit, Edit::Paste { .. }));
+        if !named && !pastes {
             assert_eq!(unnamed(&edits), unnamed(refused), "the copies are the same");
         }
         let done = run(&mut other, &edits, true);
@@ -478,6 +482,12 @@ impl Session {
             // The rejection of a suggested picture leaves the text as it was, but no picture is a
             // commenter's to change, or to move with the text around it.
             self.count("picture refused");
+            return;
+        }
+        if holds_deleted_by_others(self.server.loro(), &who) {
+            // Text of theirs that another person suggested to delete is not theirs to take back,
+            // while its rejection leaves nothing of it.
+            self.count("not theirs to take back");
             return;
         }
         let old = self.without(&who);
@@ -794,6 +804,23 @@ impl Session {
         assert!(left == docx, "{}", difference(docx, &left));
         self.count("withdrawn");
     }
+}
+
+/// Whether `doc` holds text that `who` suggested to insert and another person to delete.
+fn holds_deleted_by_others(doc: &LoroDoc, who: &Attribution) -> bool {
+    stories(doc).iter().any(|story| {
+        story.text.to_delta().into_iter().any(|item| {
+            let TextDelta::Insert { attributes, .. } = item else {
+                return false;
+            };
+            let marks = attributes.unwrap_or_default();
+            let by = |key: &str| {
+                let value = string_of(marks.get(key))?;
+                Some(revision_of(&value)?.0.attribution())
+            };
+            by(INSERTED).as_ref() == Some(who) && by(DELETED).is_some_and(|other| other != *who)
+        })
+    })
 }
 
 /// The lines in which `old` and `new` differ.

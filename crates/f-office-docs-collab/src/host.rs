@@ -582,6 +582,7 @@ impl<H: SourceHost> CollabHost<H> {
         if self.bridge.stale.is_empty()
             && self.bridge.stale_tables.is_empty()
             && !self.bridge.revived
+            && !self.bridge.is_contested()
         {
             return Ok(commit);
         }
