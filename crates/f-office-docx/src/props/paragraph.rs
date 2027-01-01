@@ -1098,30 +1098,26 @@ impl ParaProps {
 
     /// Overlays the tab settings `tabs` on the tab settings: each stop replaces any stop at its
     /// position without disturbing a bar tab there, each bar tab keeps any inherited stop at its
-    /// position, and a clear removes every mark at its position. The marks keep their order: an
-    /// overlaid stop or bar tab goes after the marks that stay, also when one at its position
-    /// goes, so a tab looks for its stop among the inherited stops first, in their order, and
-    /// then among the paragraph's own, in the order that the markup writes them.
+    /// position, and a clear removes every mark at its position. The overlaid stops and bar tabs
+    /// come first, in the order that `tabs` writes them, and the inherited marks that stay
+    /// follow in their order, so a tab looks for its stop among the nearest level's own stops
+    /// before those of the levels under it.
     fn apply_tabs(&mut self, tabs: &[TabMark]) {
+        let mut own: Vec<TabMark> = Vec::new();
         for mark in tabs {
-            match mark {
-                TabMark::Stop(_) => {
-                    self.tabs.retain(|t| {
-                        t.position() != mark.position() || matches!(t, TabMark::Bar(_))
-                    });
-                    self.tabs.push(*mark);
-                }
-                TabMark::Bar(_) => {
-                    self.tabs.retain(|t| {
-                        t.position() != mark.position() || !matches!(t, TabMark::Bar(_))
-                    });
-                    self.tabs.push(*mark);
-                }
-                TabMark::Clear(_) => {
-                    self.tabs.retain(|t| t.position() != mark.position());
-                }
+            let stays = |t: &TabMark| match mark {
+                TabMark::Stop(_) => t.position() != mark.position() || matches!(t, TabMark::Bar(_)),
+                TabMark::Bar(_) => t.position() != mark.position() || !matches!(t, TabMark::Bar(_)),
+                TabMark::Clear(_) => t.position() != mark.position(),
+            };
+            self.tabs.retain(stays);
+            own.retain(stays);
+            if !matches!(mark, TabMark::Clear(_)) {
+                own.push(*mark);
             }
         }
+        own.append(&mut self.tabs);
+        self.tabs = own;
     }
 
     /// The custom tab stops in the order of the settings, without their bar tabs or tab clears.

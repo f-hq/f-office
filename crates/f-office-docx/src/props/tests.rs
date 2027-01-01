@@ -2108,12 +2108,13 @@ fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
         .iter()
         .map(|t| t.position.units() / Length::UNITS_PER_TWIP)
         .collect();
-    // The inherited stops that stay keep their order, and the level's own stops follow in
-    // theirs, also the one that replaces an inherited stop at its place.
-    assert_eq!(positions, vec![4306, 2000, 3000, 1000]);
+    // The level's own stops come first in their order, also the one that replaces an inherited
+    // stop at its place, and the inherited stops that stay follow in theirs.
+    assert_eq!(positions, vec![3000, 1000, 4306, 2000]);
     assert_eq!(base.tabs.len(), 4);
-    assert_eq!(stops[2].leader, Some('\u{b7}'));
-    assert_eq!(stops[3].kind, TabKind::Left);
+    assert_eq!(stops[0].leader, Some('\u{b7}'));
+    assert_eq!(stops[1].kind, TabKind::Left);
+    assert_eq!(stops[2].leader, Some('.'));
 }
 
 #[test]
