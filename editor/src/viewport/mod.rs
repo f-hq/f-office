@@ -1685,7 +1685,17 @@ impl Viewport {
     pub fn page_part_box(&self, page: usize) -> Option<Rect> {
         let frame = self.frame.as_ref()?;
         let shown = frame.pages.iter().find(|shown| shown.index == page)?;
-        Some(self.in_viewport(frame, shown.part))
+        let part = self.in_viewport(frame, shown.part);
+        if !self.hides_white_space() {
+            return Some(part);
+        }
+        // A cut inside the page lies on whole pixels, so that the line at it shows whole.
+        let top = part.top.round();
+        Some(Rect {
+            top,
+            height: part.bottom().round() - top,
+            ..part
+        })
     }
 
     /// The box in the viewport that the drawing of page `page` takes, when the last frame

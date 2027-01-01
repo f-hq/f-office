@@ -356,13 +356,9 @@ fn snapshot(rig: &RecordedShell, cx: &mut VisualTestContext) -> ShellSnapshot {
 
 /// Exhaustive "No Dead Controls" test: iterates EVERY row in `command_table::rows()` on the real
 /// `EditorShell -> HostedView -> EditorView` stack and verifies that every command produces a real
-/// observable effect. Also asserts dead `showFormattingMarks` is absent.
+/// observable effect.
 #[gpui::test]
 fn every_command_table_row_has_real_observable_effect_in_shell(cx: &mut TestAppContext) {
-    assert!(
-        row_with_id("showFormattingMarks").is_none(),
-        "dead View > Show non-printing characters must not be in command_table"
-    );
     let prose_docx = plain(&["alpha beta gamma"]);
     let table_docx = built(&[
         EditorCommand::InsertTable { rows: 2, cols: 2 },

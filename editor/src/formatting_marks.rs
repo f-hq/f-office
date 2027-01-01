@@ -48,11 +48,14 @@ const BREAK_STEP: f64 = 0.3;
 /// The size of the name of a break, as a share of the mark's size.
 const NAME: f64 = 0.7;
 
+/// The layout revision that the marks of a page were read from, and the marks.
+type ReadPage = (u64, Rc<Vec<FormattingMark>>);
+
 /// The marks of the pages near the viewport, each page's with the layout revision that it was
 /// read from.
 #[derive(Default)]
 pub(crate) struct ReadMarks {
-    pages: RefCell<HashMap<usize, (u64, Rc<Vec<FormattingMark>>)>>,
+    pages: RefCell<HashMap<usize, ReadPage>>,
 }
 
 /// The formatting marks of one frame, each with its page's box and the scale of its points.
