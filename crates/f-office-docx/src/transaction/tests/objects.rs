@@ -40,7 +40,7 @@ fn graphic(crop: &str, turn: &str) -> String {
 }
 
 /// The drawing `id` in line with the text.
-fn inline(id: u32) -> String {
+pub(super) fn inline(id: u32) -> String {
     format!(
         r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="914400"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="Picture {id}" descr="old"/>{}</wp:inline></w:drawing>"#,
         graphic("", "")
@@ -49,7 +49,7 @@ fn inline(id: u32) -> String {
 
 /// The drawing `id` that floats at an inch from the margins with the wrap `wrap` at the place
 /// `order` of the order of the drawings.
-fn anchor(id: u32, order: u32, wrap: &str) -> String {
+pub(super) fn anchor(id: u32, order: u32, wrap: &str) -> String {
     format!(
         concat!(
             r#"<w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{order}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
@@ -65,7 +65,7 @@ fn anchor(id: u32, order: u32, wrap: &str) -> String {
 }
 
 /// A package whose body holds `paragraphs`, with the file of their pictures.
-fn package(paragraphs: &str) -> Vec<u8> {
+pub(super) fn package(paragraphs: &str) -> Vec<u8> {
     word_package(paragraphs, |builder| {
         builder
             .relationship("word/document.xml", "rIdPicture", "image", "media/old.png")
@@ -74,7 +74,7 @@ fn package(paragraphs: &str) -> Vec<u8> {
 }
 
 /// The bytes of a PNG file of one pixel's header.
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     bytes.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
     bytes.extend_from_slice(&[0x1F, 0x15, 0xC4, 0x89]);
@@ -82,7 +82,7 @@ fn png() -> Vec<u8> {
 }
 
 /// The drawings of the main part, in the order of the document.
-fn drawings(source: &SourceDocument) -> Vec<NodeKey> {
+pub(super) fn drawings(source: &SourceDocument) -> Vec<NodeKey> {
     let part = source.main();
     let mut found = Vec::new();
     for paragraph in all_paragraphs(source) {
@@ -101,12 +101,12 @@ fn drawings(source: &SourceDocument) -> Vec<NodeKey> {
 }
 
 /// What the source says of its drawing `index`.
-fn seen(source: &SourceDocument, index: usize) -> ObjectProperties {
+pub(super) fn seen(source: &SourceDocument, index: usize) -> ObjectProperties {
     properties(source.main(), drawings(source)[index]).unwrap()
 }
 
 /// `inches` hundredths of an inch.
-fn inches(inches: i64) -> Length {
+pub(super) fn inches(inches: i64) -> Length {
     Length::from_emus(inches * INCH / 100).unwrap()
 }
 

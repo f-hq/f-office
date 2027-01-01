@@ -290,9 +290,12 @@ pub(super) fn wrap(part: &XmlPart, parts: ObjectParts) -> ObjectWrap {
 
 /// Whether the anchor `anchor` lies behind the text (`behindDoc`).
 pub(super) fn is_behind(part: &XmlPart, anchor: NodeKey) -> bool {
-    part.attribute(anchor, None, "behindDoc")
-        .and_then(on_off::read)
-        == Some(true)
+    is_on(part, anchor, "behindDoc")
+}
+
+/// Whether the attribute `local` of `node` says yes.
+pub(super) fn is_on(part: &XmlPart, node: NodeKey, local: &str) -> bool {
+    part.attribute(node, None, local).and_then(on_off::read) == Some(true)
 }
 
 /// The place of the anchor `anchor` in the order of the drawings (`relativeHeight`).

@@ -34,6 +34,8 @@ const PARTS: [(ObjectPart, &str); ObjectPart::ALL.len()] = [
     (ObjectPart::Place, "place"),
     (ObjectPart::Wrap, "wrap"),
     (ObjectPart::Picture, "picture"),
+    (ObjectPart::Ratio, "ratio"),
+    (ObjectPart::Look, "look"),
 ];
 
 /// The key of the part `part` of the drawing of the key `drawing`.

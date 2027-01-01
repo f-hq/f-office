@@ -33,11 +33,16 @@ pub enum ObjectPart {
     Wrap,
     /// Its picture (`a:blip`).
     Picture,
+    /// Whether its width and its height keep their ratio (`wp:cNvGraphicFramePr`).
+    Ratio,
+    /// The form, the fill, the border and the effects of its content, as a style of a picture sets
+    /// them together.
+    Look,
 }
 
 impl ObjectPart {
     /// Every part.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Size,
         Self::Reach,
         Self::Turn,
@@ -47,6 +52,8 @@ impl ObjectPart {
         Self::Place,
         Self::Wrap,
         Self::Picture,
+        Self::Ratio,
+        Self::Look,
     ];
 }
 
@@ -62,7 +69,7 @@ const PLACE: char = '\u{1e}';
 type Slot = (ObjectPart, usize, Option<&'static str>);
 
 /// The places of a shell, each by the letter after [`PLACE`].
-const SLOTS: [(char, Slot); 13] = [
+const SLOTS: [(char, Slot); 15] = [
     ('a', (ObjectPart::Wrap, 0, None)),
     ('b', (ObjectPart::Place, 0, Some("simplePos"))),
     ('c', (ObjectPart::Order, 0, Some("relativeHeight"))),
@@ -76,6 +83,8 @@ const SLOTS: [(char, Slot); 13] = [
     ('k', (ObjectPart::Turn, 0, Some("rot"))),
     ('l', (ObjectPart::Size, 1, None)),
     ('m', (ObjectPart::Size, 2, None)),
+    ('o', (ObjectPart::Ratio, 0, None)),
+    ('p', (ObjectPart::Look, 0, None)),
 ];
 
 /// The letter of the place of the drawing's number in a shell.
@@ -299,6 +308,7 @@ impl<'r, 'm> Reading<'r, 'm> {
         let own = *children.get(own)?;
         self.read_place(holder, (extent, reach), own);
         self.read_names(own);
+        self.read_ratio(holder, own);
         self.read_graphic(graphic);
         // A size relative to an area of the page stands last.
         let mut relative = String::new();
@@ -369,6 +379,20 @@ impl<'r, 'm> Reading<'r, 'm> {
         self.cut_tag(own, &held, &places);
     }
 
+    /// Reads the locks of the frame of `holder`, which stand after the properties `own` of the
+    /// drawing.
+    fn read_ratio(&mut self, holder: NodeId, own: NodeId) {
+        let range = if let Some(frame) = self.child(holder, &["cNvGraphicFramePr"]) {
+            let whole = self.reader.whole(frame);
+            self.keep(ObjectPart::Ratio, 0, self.reader.text(whole.clone()));
+            whole
+        } else {
+            let end = self.reader.whole(own).end;
+            end..end
+        };
+        self.cut(range, place('o'));
+    }
+
     /// Reads the picture, the shape or the group within the graphic `graphic`.
     fn read_graphic(&mut self, graphic: NodeId) {
         let data = self.child(graphic, &["graphicData"]);
@@ -416,6 +440,9 @@ impl<'r, 'm> Reading<'r, 'm> {
             self.keep(ObjectPart::Size, 1, self.reader.text(whole.clone()));
             self.cut(whole, place('l'));
         }
+        let look = self.reader.whole(transform).end..self.reader.content(shape).end;
+        self.keep(ObjectPart::Look, 0, self.reader.text(look.clone()));
+        self.cut(look, place('p'));
     }
 }
 

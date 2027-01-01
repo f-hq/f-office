@@ -12,6 +12,7 @@ mod format;
 mod lists;
 mod moves;
 mod navigation;
+mod object_layouts;
 mod objects;
 mod package;
 mod people;

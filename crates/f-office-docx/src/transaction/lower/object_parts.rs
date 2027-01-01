@@ -230,6 +230,14 @@ impl Work<'_> {
                 let own = self.child_at(holder, (WP, "docPr"))?.0;
                 self.put_attribute(own, "descr", value)?;
             }
+            ObjectPart::Ratio => {
+                self.put_after(holder, ((WP, "cNvGraphicFramePr"), (WP, "docPr")), value)?;
+            }
+            ObjectPart::Look => {
+                let shape = parts.shape.ok_or(Refusal::NoSuchElement)?;
+                child(&self.part, shape, (A, "xfrm")).ok_or(Refusal::NoSuchElement)?;
+                self.put_look(shape, value)?;
+            }
             ObjectPart::Order => self.put_attribute(holder, "relativeHeight", value)?,
             ObjectPart::Place => {
                 self.put_attribute(holder, "simplePos", piece_of(value, 0))?;

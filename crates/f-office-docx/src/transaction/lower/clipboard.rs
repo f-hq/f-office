@@ -1308,7 +1308,10 @@ fn is_webp(bytes: &[u8]) -> bool {
 }
 
 /// Determines the file extension and MIME content type of an embedded media part.
-pub(super) fn media_extension_and_type(part_name: &str, bytes: &[u8]) -> (String, &'static str) {
+pub(in crate::transaction) fn media_extension_and_type(
+    part_name: &str,
+    bytes: &[u8],
+) -> (String, &'static str) {
     let ext = part_name
         .rsplit('.')
         .next()

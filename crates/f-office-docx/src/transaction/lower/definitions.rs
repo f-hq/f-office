@@ -9,11 +9,11 @@ use super::super::{Refusal, SourceDocument};
 use super::Work;
 use super::lists::{LevelDefinition, ListDefinition};
 use crate::blank::{
-    LIST_HANGING, LIST_LEVELS, default_paragraph_font_content, format_style_element,
-    heading_style_content, hyperlink_style_content, list_bullet_style_content,
-    margin_style_content, note_reference_style_content, note_text_style_content,
-    subtitle_style_content, table_grid_style_content, table_normal_style_content,
-    title_style_content,
+    LIST_HANGING, LIST_LEVELS, caption_style_content, default_paragraph_font_content,
+    format_style_element, heading_style_content, hyperlink_style_content,
+    list_bullet_style_content, margin_style_content, note_reference_style_content,
+    note_text_style_content, subtitle_style_content, table_grid_style_content,
+    table_normal_style_content, title_style_content,
 };
 use crate::kinds;
 use crate::ns::{REL_NUMBERING, REL_STYLES, W};
@@ -50,6 +50,8 @@ pub enum BuiltInStyle {
     EndnoteText,
     /// `EndnoteReference`, the character style of the marks of endnotes.
     EndnoteReference,
+    /// `Caption`, the style of the caption of a figure or a table.
+    Caption,
 }
 
 /// The outline level and the font size in half points of each heading style, from `Heading1`.
@@ -108,6 +110,7 @@ impl BuiltInStyle {
             Self::FootnoteReference => "FootnoteReference".to_owned(),
             Self::EndnoteText => "EndnoteText".to_owned(),
             Self::EndnoteReference => "EndnoteReference".to_owned(),
+            Self::Caption => "Caption".to_owned(),
         })
     }
 
@@ -162,6 +165,11 @@ impl BuiltInStyle {
                 "footer".to_owned(),
                 margin_style_content().to_owned(),
             ),
+            Self::Caption => (
+                "paragraph",
+                "caption".to_owned(),
+                caption_style_content().to_owned(),
+            ),
             Self::FootnoteText | Self::EndnoteText => (
                 "paragraph",
                 if matches!(self, Self::FootnoteText) {
@@ -202,7 +210,8 @@ impl BuiltInStyle {
             | Self::Header
             | Self::Footer
             | Self::FootnoteText
-            | Self::EndnoteText => Self::Normal.definition(),
+            | Self::EndnoteText
+            | Self::Caption => Self::Normal.definition(),
             Self::Hyperlink | Self::FootnoteReference | Self::EndnoteReference => {
                 Some(Definition {
                     kind: "character",

@@ -5,6 +5,7 @@
 
 use f_office_xml::{NodeKey, XmlPart};
 
+use super::super::{CaptionPlace, ObjectPlace};
 use super::Work;
 use crate::sources::StoryKey;
 use crate::transaction::elements::PropertyOwner;
@@ -121,11 +122,29 @@ fn places(edit: &Edit) -> Option<Places> {
         | Edit::ReorderObject { object, .. }
         | Edit::SetAltText { object, .. }
         | Edit::ReplacePicture { object, .. }
+        | Edit::SetWrapPoints { object, .. }
+        | Edit::SetObjectPosition { object, .. }
+        | Edit::SetTextWrapping { object, .. }
+        | Edit::KeepAspect { object, .. }
+        | Edit::SetPictureStyle { object, .. }
+        | Edit::SetPictureBorder { object, .. }
+        | Edit::UngroupObject { object, .. }
         | Edit::DeleteObject { object }
         | Edit::RemoveFloating { object }
         | Edit::SetPictureFiles { object, .. }
         | Edit::SetObjectPart { object, .. } => one(*object),
 
+        Edit::GroupObjects { members, .. } => one(members.first()?.object),
+        Edit::InsertShape { at, .. } => match at {
+            ObjectPlace::InText(at) => (At::Text(*at), None),
+            ObjectPlace::WithText { paragraph, .. } | ObjectPlace::OnPage { paragraph, .. } => {
+                one(*paragraph)
+            }
+        },
+        Edit::InsertCaption { caption } => match caption.place {
+            CaptionPlace::Above(block) | CaptionPlace::Below(block) => one(block),
+            CaptionPlace::Beside { object, .. } => one(object),
+        },
         Edit::SetCellProperties { cells, .. } => two(*cells.first()?, *cells.last()?),
         Edit::SetPropertyElement { owner: of, .. }
         | Edit::SetPropertyRevision { owner: of, .. } => return owner(of),

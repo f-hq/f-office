@@ -4,6 +4,7 @@
 //! holds removed or kept at its place. Each edit records what it changed and how it moved the
 //! places of the text; a refused edit leaves the transaction to be dropped whole.
 
+mod captions;
 pub(super) mod clipboard;
 mod comments;
 pub(super) mod definitions;
@@ -11,15 +12,18 @@ mod elements;
 pub(crate) mod fields;
 mod focus;
 pub(super) mod format;
+mod groups;
 pub(super) mod lists;
 mod merge_look;
 pub(super) mod moves;
 pub(crate) mod numbers;
+mod object_layouts;
 mod object_parts;
 mod objects;
 pub(crate) mod order;
 pub(crate) mod people;
 pub(crate) mod picture;
+mod picture_look;
 mod records;
 pub(crate) mod review;
 mod reviewing;
@@ -28,6 +32,7 @@ pub(crate) mod revisions;
 pub(crate) mod rewrite;
 pub(super) mod rich;
 pub(crate) mod settings;
+mod shapes;
 pub(super) mod shared_definitions;
 pub(super) mod stories;
 pub(super) mod table;
@@ -147,6 +152,14 @@ const fn is_tracked(edit: &Edit) -> bool {
             | Edit::ReorderObject { .. }
             | Edit::SetAltText { .. }
             | Edit::ReplacePicture { .. }
+            | Edit::SetWrapPoints { .. }
+            | Edit::SetObjectPosition { .. }
+            | Edit::SetTextWrapping { .. }
+            | Edit::KeepAspect { .. }
+            | Edit::SetPictureStyle { .. }
+            | Edit::SetPictureBorder { .. }
+            | Edit::GroupObjects { .. }
+            | Edit::UngroupObject { .. }
             | Edit::InsertFloating { .. }
             | Edit::RemoveFloating { .. }
             | Edit::SetPictureFiles { .. }
@@ -175,6 +188,8 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::InsertFootnote { .. }
             | Edit::InsertEndnote { .. }
             | Edit::InsertPicture { .. }
+            | Edit::InsertShape { .. }
+            | Edit::InsertCaption { .. }
             | Edit::MoveObject { .. }
             | Edit::DeleteObject { .. }
             | Edit::Paste { .. }
@@ -690,7 +705,17 @@ impl<'d> Work<'d> {
             | Edit::ReorderObject { .. }
             | Edit::SetAltText { .. }
             | Edit::ReplacePicture { .. }
+            | Edit::SetWrapPoints { .. }
+            | Edit::SetObjectPosition { .. }
+            | Edit::SetTextWrapping { .. }
+            | Edit::KeepAspect { .. }
+            | Edit::SetPictureStyle { .. }
+            | Edit::SetPictureBorder { .. }
+            | Edit::GroupObjects { .. }
+            | Edit::UngroupObject { .. }
             | Edit::DeleteObject { .. } => self.object(edit).map(|()| None),
+            Edit::InsertShape { at, shape } => self.insert_shape(*at, shape),
+            Edit::InsertCaption { caption } => self.insert_caption(caption).map(Some),
             // Clipboard
             Edit::Paste {
                 range,

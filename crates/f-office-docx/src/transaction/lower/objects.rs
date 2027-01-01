@@ -12,6 +12,7 @@ use f_office_units::{Edges, Length};
 use f_office_xml::{NodeKey, XmlPart, escaped};
 
 use super::super::markup::{check_unlocked, elements, elements_within, index_in_parent};
+use super::super::object_layout::{ObjectPosition, WrapPoint};
 use super::super::objects::{
     ObjectOrder, ObjectParts, ObjectPlace, ObjectWrap, around, child, extent, holds_more,
     is_behind, number, order, paragraph_of, rotation, run_of, wrap,
@@ -20,6 +21,7 @@ use super::super::stories::{box_contents, story_of};
 use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal, SourceDocument, StoryKey};
 use super::picture::{ImageFile, emus, in_file, scaled};
 use super::revisions::{RevisionStamp, prefix, track_attrs};
+use super::shapes::{axes, position_of};
 use super::tracked::refusal;
 use super::{Work, check_range, first_key, text_map};
 use crate::ns::{A, ASVG, MC, R, SVG_BLIP_URI, W, WP, WP14};
@@ -50,7 +52,7 @@ const SHARED: [(&str, &str); 5] = [
 /// How far the bounds of a frame of `width` by `height` turned by `rotation` reach past the box
 /// that a drawing keeps in the text, at each side across and down: the box is the frame, with
 /// its width and height swapped where the nearest whole quarter turn is odd.
-fn reach((width, height): (i64, i64), rotation: i64) -> (i64, i64) {
+pub(super) fn reach((width, height): (i64, i64), rotation: i64) -> (i64, i64) {
     let turned = |point| turned_clockwise(point, [0, 0], rotation).unwrap_or(point);
     let ([ax, ay], [bx, by]) = (turned([width, 0]), turned([0, height]));
     let nearest = (rotation.rem_euclid(FULL_TURN) + QUARTER_TURN / 2) / QUARTER_TURN;
@@ -90,12 +92,30 @@ impl Work<'_> {
             Edit::SetAltText { object, text } => self.set_alt_text(*object, text),
             Edit::ReplacePicture { object, file } => self.replace_picture(*object, file),
             Edit::DeleteObject { object } => self.delete_object(*object),
+            Edit::SetWrapPoints { object, points } => {
+                self.set_wrap_points(*object, points.as_deref())
+            }
+            Edit::SetObjectPosition { object, position } => {
+                self.set_object_position(*object, position)
+            }
+            Edit::SetTextWrapping {
+                object,
+                sides,
+                distances,
+            } => self.set_text_wrapping(*object, *sides, *distances),
+            Edit::KeepAspect { object, on } => self.keep_aspect(*object, *on),
+            Edit::SetPictureStyle { object, style } => self.set_picture_style(*object, *style),
+            Edit::SetPictureBorder { object, border } => {
+                self.set_picture_border(*object, border.as_ref())
+            }
+            Edit::GroupObjects { members, at } => self.group_objects(members, *at),
+            Edit::UngroupObject { object, at } => self.ungroup_object(*object, *at),
             _ => Err(Refusal::NoSuchElement),
         }
     }
 
     /// The elements of the drawing `object`, which the document shows and no lock holds.
-    fn object_parts(&self, object: NodeKey) -> Result<ObjectParts, Refusal> {
+    pub(super) fn object_parts(&self, object: NodeKey) -> Result<ObjectParts, Refusal> {
         let parts = ObjectParts::of(&self.part, object).ok_or(Refusal::NoSuchElement)?;
         check_unlocked(&self.part, object)?;
         if around(&self.part, object, &["del", "moveFrom"]).is_some() {
@@ -113,7 +133,7 @@ impl Work<'_> {
 
     /// The markup of an element `local` of `namespace` among the children of `at`, with the
     /// prefix that the namespace has there, or else with `prefix`, which it declares.
-    fn drawn_element(
+    pub(super) fn drawn_element(
         &self,
         at: NodeKey,
         (namespace, prefix, local): (&'static str, &str, &str),
@@ -136,7 +156,12 @@ impl Work<'_> {
     }
 
     /// Sets the attribute `local` of `node` to `value`, or removes it for zero.
-    fn set_number(&mut self, node: NodeKey, local: &str, value: i64) -> Result<(), Refusal> {
+    pub(super) fn set_number(
+        &mut self,
+        node: NodeKey,
+        local: &str,
+        value: i64,
+    ) -> Result<(), Refusal> {
         if value == 0 {
             self.part.remove_attribute(node, None, local)?;
         } else {
@@ -148,7 +173,7 @@ impl Work<'_> {
 
     /// The transform of the content of `parts`, added when the content has none, with the size
     /// `size`; none for a drawing whose content has no transform of its own, such as a chart.
-    fn ensured_transform(
+    pub(super) fn ensured_transform(
         &mut self,
         parts: ObjectParts,
         (width, height): (i64, i64),
@@ -170,7 +195,7 @@ impl Work<'_> {
     /// Gives the effect extent of `parts` room for the bounds of the drawing turned by
     /// `rotation` at the size `size`, in place of the room for `before`, the size and the turn
     /// that it had: what the drawing's effects take stays.
-    fn set_reach(
+    pub(super) fn set_reach(
         &mut self,
         parts: ObjectParts,
         before: ((i64, i64), i64),
@@ -243,7 +268,11 @@ impl Work<'_> {
     }
 
     /// Sets the width and the height that `node` holds (`cx` and `cy`).
-    fn set_size(&mut self, node: NodeKey, (width, height): (i64, i64)) -> Result<(), Refusal> {
+    pub(super) fn set_size(
+        &mut self,
+        node: NodeKey,
+        (width, height): (i64, i64),
+    ) -> Result<(), Refusal> {
         self.part
             .set_attribute(node, None, "cx", &width.to_string())?;
         self.part
@@ -280,7 +309,7 @@ impl Work<'_> {
             }
             ObjectPlace::WithText { .. } | ObjectPlace::OnPage { .. } => {
                 if parts.anchored {
-                    self.set_positions(parts.holder, to)?;
+                    self.set_positions(parts.holder, &position_of(to)?)?;
                 } else {
                     self.set_anchored(object, parts, (ObjectWrap::Square, to))?;
                 }
@@ -333,7 +362,7 @@ impl Work<'_> {
             (true, true) => {
                 self.set_wrap(parts.holder, to)?;
                 if let Some(place) = at {
-                    self.set_positions(parts.holder, place)?;
+                    self.set_positions(parts.holder, &position_of(place)?)?;
                     self.hold_by_paragraph(object, place)?;
                 }
             }
@@ -352,7 +381,7 @@ impl Work<'_> {
     }
 
     /// The markup of the wrap `wrap` among the children of the anchor `anchor`.
-    fn wrap_markup(&self, anchor: NodeKey, wrap: ObjectWrap) -> String {
+    pub(super) fn wrap_markup(&self, anchor: NodeKey, wrap: ObjectWrap) -> String {
         let sides = r#"wrapText="bothSides""#;
         let local = match wrap {
             ObjectWrap::InLine | ObjectWrap::Behind | ObjectWrap::InFront => {
@@ -367,26 +396,39 @@ impl Work<'_> {
             ObjectWrap::Tight => "wrapTight",
             ObjectWrap::Through => "wrapThrough",
         };
+        let outline = self.whole_outline(anchor);
+        self.drawn_element(anchor, (WP, "wp", local), sides, &outline)
+    }
+
+    /// The markup of the outline of the whole frame of a drawing among the children of the wrap of
+    /// the anchor `anchor`.
+    pub(super) fn whole_outline(&self, anchor: NodeKey) -> String {
         let whole = WRAP_POLYGON_WHOLE;
+        let corners = [(0, 0), (0, whole), (whole, whole), (whole, 0), (0, 0)];
+        self.outline_markup(anchor, &corners.map(|(x, y)| WrapPoint { x, y }), false)
+    }
+
+    /// The markup of the outline of the corners `corners`, the first again at the end, which a
+    /// person edited or not.
+    pub(super) fn outline_markup(
+        &self,
+        anchor: NodeKey,
+        corners: &[WrapPoint],
+        edited: bool,
+    ) -> String {
         let mut points = String::new();
-        for (name, x, y) in [
-            ("start", 0, 0),
-            ("lineTo", 0, whole),
-            ("lineTo", whole, whole),
-            ("lineTo", whole, 0),
-            ("lineTo", 0, 0),
-        ] {
+        for (index, WrapPoint { x, y }) in corners.iter().enumerate() {
+            let name = if index == 0 { "start" } else { "lineTo" };
             let at = format!(r#"x="{x}" y="{y}""#);
             points.push_str(&self.drawn_element(anchor, (WP, "wp", name), &at, ""));
         }
-        let polygon =
-            self.drawn_element(anchor, (WP, "wp", "wrapPolygon"), r#"edited="0""#, &points);
-        self.drawn_element(anchor, (WP, "wp", local), sides, &polygon)
+        let edited = format!(r#"edited="{}""#, u8::from(edited));
+        self.drawn_element(anchor, (WP, "wp", "wrapPolygon"), &edited, &points)
     }
 
     /// Sets the wrap of the anchor `anchor` to `to`, which floats. An outline that the anchor
     /// has stays between the two wraps along an outline.
-    fn set_wrap(&mut self, anchor: NodeKey, to: ObjectWrap) -> Result<(), Refusal> {
+    pub(super) fn set_wrap(&mut self, anchor: NodeKey, to: ObjectWrap) -> Result<(), Refusal> {
         let behind = matches!(to, ObjectWrap::Behind);
         self.part
             .set_attribute(anchor, None, "behindDoc", if behind { "1" } else { "0" })?;
@@ -417,28 +459,29 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The markup of the two positions of the anchor `anchor` at `place`.
-    fn positions_markup(&self, anchor: NodeKey, place: ObjectPlace) -> Result<String, Refusal> {
-        let (across, down, left, top) = match place {
-            ObjectPlace::InText(_) => return Err(Refusal::InvalidValue),
-            ObjectPlace::WithText { left, top, .. } => ("column", "paragraph", left, top),
-            ObjectPlace::OnPage { left, top, .. } => ("page", "page", left, top),
-        };
+    /// The markup of the two places of the anchor `anchor` at `position`.
+    fn positions_markup(
+        &self,
+        anchor: NodeKey,
+        position: &ObjectPosition,
+    ) -> Result<String, Refusal> {
         let mut markup = String::new();
-        for (local, from, offset) in [("positionH", across, left), ("positionV", down, top)] {
-            // The schema's type of an offset is a whole number of 32 bits.
-            let offset = i32::try_from(emus(offset)).map_err(|_| Refusal::InvalidValue)?;
-            let own = self.drawn_element(anchor, (WP, "wp", "posOffset"), "", &offset.to_string());
+        for (local, (from, kind, value)) in axes(position)? {
+            let own = self.drawn_element(anchor, (WP, "wp", kind), "", &value);
             let from = format!(r#"relativeFrom="{from}""#);
             markup.push_str(&self.drawn_element(anchor, (WP, "wp", local), &from, &own));
         }
         Ok(markup)
     }
 
-    /// Puts the anchor `anchor` at `place`: its two positions, and the choices between two
-    /// forms of one, give way to offsets from the text or from the page.
-    fn set_positions(&mut self, anchor: NodeKey, place: ObjectPlace) -> Result<(), Refusal> {
-        let markup = self.positions_markup(anchor, place)?;
+    /// Puts the anchor `anchor` at `position`: its two places, and the choices between two
+    /// forms of one, give way to it.
+    pub(super) fn set_positions(
+        &mut self,
+        anchor: NodeKey,
+        position: &ObjectPosition,
+    ) -> Result<(), Refusal> {
+        let markup = self.positions_markup(anchor, position)?;
         let start = child(&self.part, anchor, (WP, "simplePos"))
             .and_then(|simple| index_in_parent(&self.part, simple))
             .map_or(0, |index| index + 1);
@@ -472,7 +515,7 @@ impl Work<'_> {
         );
         let anchor = self.new_holder(object, "anchor", &attributes)?;
         let mut head = self.drawn_element(anchor, (WP, "wp", "simplePos"), r#"x="0" y="0""#, "");
-        head.push_str(&self.positions_markup(anchor, place)?);
+        head.push_str(&self.positions_markup(anchor, &position_of(place)?)?);
         let mut index = self.part.replace_children(anchor, 0..0, &head)?.len();
         for name in SHARED {
             if name.1 == "docPr" {
@@ -740,7 +783,7 @@ impl Work<'_> {
 
     /// The floating drawings of the part at work from the back to the front, with the place of
     /// each in their order.
-    fn floating_order(&self) -> Vec<(u32, NodeKey)> {
+    pub(super) fn floating_order(&self) -> Vec<(u32, NodeKey)> {
         let mut found: Vec<(u32, NodeKey)> = Vec::new();
         for node in elements(&self.part).filter(|node| self.part.is(*node, WP, "anchor")) {
             found.push((order(&self.part, node), node));
@@ -750,7 +793,7 @@ impl Work<'_> {
     }
 
     /// A place in the order of the drawings before every floating one.
-    fn order_above(&self) -> Result<u32, Refusal> {
+    pub(super) fn order_above(&self) -> Result<u32, Refusal> {
         self.floating_order()
             .last()
             .map_or(Some(FIRST_OBJECT_ORDER), |(top, _)| {

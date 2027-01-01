@@ -19,6 +19,7 @@ mod markup;
 mod markup_text;
 mod navigation;
 mod object_files;
+mod object_layout;
 mod object_markup;
 pub(crate) mod objects;
 mod parts;
@@ -66,6 +67,11 @@ pub use lower::table::{
 };
 pub use markup_text::MarkupText;
 pub use object_files::PictureFile;
+pub use object_layout::{
+    AcrossAlign, AcrossFrom, AxisPlace, CaptionPlace, DownAlign, DownFrom, GroupMember, NewCaption,
+    NewShape, ObjectPosition, PictureBorder, PictureStyle, SavedPicture, ShapeKind, WrapPoint,
+    WrapSides,
+};
 pub use object_markup::{ObjectMarkup, ObjectPart};
 pub use objects::{
     ObjectFile, ObjectKind, ObjectOrder, ObjectPlace, ObjectProperties, ObjectWrap, PlacedObject,
@@ -672,6 +678,82 @@ pub enum Edit {
         object: NodeKey,
         /// The new picture.
         file: ImageFile,
+    },
+    /// Draws a basic shape, a line, an arrow or a text box with Word's look of a new one, in front
+    /// of the text when it floats. The caret then stands in a new text box. The body, the headers
+    /// and the footers take one.
+    InsertShape {
+        /// Where it goes.
+        at: ObjectPlace,
+        /// The shape.
+        shape: NewShape,
+    },
+    /// Sets the outline along which the text wraps around a drawing whose wrap is tight or
+    /// through.
+    SetWrapPoints {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The corners of the outline, at least three, in order and the first not again at the
+        /// end; none for the whole frame of the drawing.
+        points: Option<Vec<WrapPoint>>,
+    },
+    /// Puts a floating drawing at a place of an area of the page, with the choices of the Position
+    /// tab.
+    SetObjectPosition {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The place and the choices.
+        position: ObjectPosition,
+    },
+    /// Sets the sides of a floating drawing on which text runs, and its distances from the text.
+    SetTextWrapping {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// The sides; both for a wrap without text beside the drawing.
+        sides: WrapSides,
+        /// The distance of the text from each edge.
+        distances: Edges<Length>,
+    },
+    /// Locks the ratio of the width and the height of a drawing, or frees it.
+    KeepAspect {
+        /// The drawing (`w:drawing`).
+        object: NodeKey,
+        /// Whether the ratio stays.
+        on: bool,
+    },
+    /// Gives a picture a style of Word's gallery.
+    SetPictureStyle {
+        /// The drawing (`w:drawing`) of the picture.
+        object: NodeKey,
+        /// The style; none for a plain picture.
+        style: Option<PictureStyle>,
+    },
+    /// Gives a picture a border.
+    SetPictureBorder {
+        /// The drawing (`w:drawing`) of the picture.
+        object: NodeKey,
+        /// The border; none takes it away.
+        border: Option<PictureBorder>,
+    },
+    /// Puts two or more floating drawings of one story into one group.
+    GroupObjects {
+        /// The drawings, each with the place of its frame on the page.
+        members: Vec<GroupMember>,
+        /// Where the top left corner of the group goes, which covers all of them.
+        at: ObjectPlace,
+    },
+    /// Takes a floating group apart: each drawing in it floats where it stood.
+    UngroupObject {
+        /// The drawing (`w:drawing`) of the group.
+        object: NodeKey,
+        /// Where the top left corner of the group's frame stands before its turn.
+        at: ObjectPlace,
+    },
+    /// Inserts the caption of a figure or a table, whose number comes from a field of its
+    /// sequence, and gives the later captions of the sequence their new numbers.
+    InsertCaption {
+        /// The caption.
+        caption: NewCaption,
     },
     /// Deletes a drawing.
     DeleteObject {
