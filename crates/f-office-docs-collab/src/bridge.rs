@@ -412,7 +412,7 @@ pub(crate) struct Bridge {
     pub(crate) pictures: Option<FirstPictures>,
     /// The pictures of the copy.
     pub(crate) media: Media,
-    /// The fields of an agent's file that the file before it lacks ([`Reading::new_fields`]).
+    /// The fields of an agent's file that the file before it lacks ([`crate::stories::Reading::new_fields`]).
     pub(crate) new_fields: Option<HashSet<NodeKey>>,
 }
 
