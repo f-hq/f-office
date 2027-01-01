@@ -2,7 +2,7 @@
 //! go round, on the page of their anchor or of the header.
 
 use f_office_paint::DisplayList;
-use f_office_units::Length;
+use f_office_units::{Edges, Length};
 use f_office_warnings::Name;
 
 use super::{Size, areas, place, sized};
@@ -3328,7 +3328,6 @@ fn draw_clipped_chart_box(
     use crate::body::{Block, Content, Paragraph, Run};
     use crate::floating::{BoxText, VerticalOverflow};
     use crate::props::{LineSpacing, ParaProps, RunProps};
-    use f_office_units::Edges;
 
     let pt = |tenths: i64| Length::from_units(tenths * Length::UNITS_PER_POINT / 10);
     let line_of = |text: &str| {
@@ -3421,7 +3420,6 @@ fn clipped_chart_shape_keeps_and_clips_overflowing_first_line() {
 fn paints_shape_picture_fill_between_solid_fill_and_stroke() {
     use f_office_drawingml::shape::{Geometry, ShapeLook};
     use f_office_paint::{Image, Item, Rgb};
-    use f_office_units::Edges;
 
     let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
     let mut pic = crate::picture::Picture::new(
@@ -5305,4 +5303,45 @@ fn stretches_the_parts_of_a_drawing_to_its_relative_size() {
         near(found.0, back);
         near(found.1, blue);
     }
+}
+
+/// A picture and a text box that fits its text, as parts of a group of 200 by 100 pt drawn twice
+/// as wide. Nothing else of them changes, and a group at its written size borrows them.
+#[test]
+fn stretches_the_picture_of_a_part_and_keeps_the_height_of_a_stretched_box() {
+    let pt = |points| Length::from_points(points).unwrap();
+    let group = Floating {
+        width: pt(200),
+        height: pt(100),
+        ..Floating::default()
+    };
+    let frame = Edges::placed(pt(5), pt(0), pt(20), pt(40)).unwrap();
+    let part = Floating {
+        width: pt(30),
+        height: pt(40),
+        fits_text: true,
+        picture: Some(crate::picture::Picture::new(
+            "document.xml",
+            "rId1",
+            frame,
+            Edges::default(),
+        )),
+        ..Floating::default()
+    };
+    let offset = (pt(10), pt(50));
+    let written = Size::of(&group);
+    let (place, same) = super::PartStretch::of(&group, written).part(offset, &part);
+    assert_eq!((place, same.as_ref()), (offset, &part));
+    let wider = Size::new(pt(400), written.height);
+    let (place, drawn) = super::PartStretch::of(&group, wider).part(offset, &part);
+    assert_eq!(place, (pt(20), pt(50)));
+    assert_eq!(
+        (drawn.width, drawn.height, drawn.fits_text),
+        (pt(60), pt(40), false)
+    );
+    let picture = drawn.picture.as_ref().unwrap();
+    assert_eq!(
+        (picture.left, picture.top, picture.width, picture.height),
+        (pt(10), pt(0), pt(40), pt(40))
+    );
 }

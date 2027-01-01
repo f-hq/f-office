@@ -1,5 +1,6 @@
 //! Floating drawings, laid out at their anchored place without moving the text flow.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use f_office_drawingml::custom::OutOfRange;
@@ -19,6 +20,7 @@ use crate::grid::Rounding;
 use crate::item_sources::{ItemSource, LanguageId, ShownParagraph};
 use crate::lines::Line;
 use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
+use crate::picture::Picture;
 use crate::props::Align;
 use crate::quirks::Quirks;
 
@@ -1850,8 +1852,9 @@ impl Layout<'_> {
         let mut items = Vec::new();
         let stretch = PartStretch::of(drawing, size);
         for &(left, top, ref part) in &drawing.parts {
-            let ((left, top), size) = stretch.place((left, top), Size::of(part));
-            items.extend(self.draw_placed((part, size), (x + left, y + top), true));
+            let ((left, top), part) = stretch.part((left, top), part);
+            let size = Size::of(&part);
+            items.extend(self.draw_placed((&part, size), (x + left, y + top), true));
         }
         if let Some(chart) = drawing.chart.as_ref().and_then(|c| c.columns.as_deref()) {
             items.extend(self.chart_items((drawing, size), chart, (x, y)));
@@ -3949,54 +3952,75 @@ impl Size {
 }
 
 /// How the parts of a drawing group or canvas stretch with its box: on each axis, by the length
-/// that the layout gives the box over the length that the file writes. The parts lie at their
-/// offsets from the box's corner, a turned part or a part of a turned group by the corner of its
-/// box before the turn. So the center of each part moves along the axes of the page, and its own
-/// width and height stretch before it turns. Lines, letters and insets keep their sizes.
-#[derive(Clone, Copy, Debug)]
+/// that the layout gives the box over the length of the extent as the file writes it. The parts
+/// lie at their offsets from the box's corner, a turned part or a part of a turned group by the
+/// corner of its box before the turn. So the center of each part moves along the axes of the page,
+/// and its own width and height stretch before it turns. Lines, letters and insets keep their
+/// sizes.
+#[derive(Clone, Copy, Debug, Default)]
 struct PartStretch {
-    /// The drawn and the written width.
-    across: (Length, Length),
-    /// The drawn and the written height.
-    down: (Length, Length),
+    /// The drawn and the written width, or `None` for a width that stays.
+    across: Option<(Length, Length)>,
+    /// The drawn and the written height, or `None` for a height that stays.
+    down: Option<(Length, Length)>,
 }
 
 impl PartStretch {
     /// The stretch of the parts of `drawing`, whose box has the size `size`. The parts of a
     /// SmartArt graphic come from its saved drawing and stay as they are.
     fn of(drawing: &Floating, size: Size) -> Self {
-        let written = Size::of(drawing);
-        let drawn = if drawing.diagram.is_some() {
-            written
-        } else {
-            size
+        if drawing.diagram.is_some() {
+            return Self::default();
+        }
+        let (width, height) = (drawing.exact_extent).unwrap_or((drawing.width, drawing.height));
+        let axis = |drawn: Length, placed: Length, written: Length| {
+            (drawn != placed && written > Length::ZERO).then_some((drawn, written))
         };
         Self {
-            across: (drawn.width, written.width),
-            down: (drawn.height, written.height),
+            across: axis(size.width, drawing.width, width),
+            down: axis(size.height, drawing.height, height),
         }
     }
 
-    /// The offset and the size of a part that the file puts at `offset` with the size `size`.
-    fn place(self, offset: (Length, Length), size: Size) -> ((Length, Length), Size) {
+    /// The offset and the drawing of a part that the file puts at `offset`. A stretched part
+    /// keeps the height that the stretch gives it, also where it fits its text otherwise, and its
+    /// picture stretches with it.
+    fn part(
+        self,
+        offset: (Length, Length),
+        part: &Floating,
+    ) -> ((Length, Length), Cow<'_, Floating>) {
+        if self.across.is_none() && self.down.is_none() {
+            return (offset, Cow::Borrowed(part));
+        }
         let across = |length| Self::stretched(length, self.across);
         let down = |length| Self::stretched(length, self.down);
-        (
-            (across(offset.0), down(offset.1)),
-            Size::new(across(size.width), down(size.height)),
-        )
+        let picture = part.picture.clone().map(|picture| Picture {
+            left: across(picture.left),
+            top: down(picture.top),
+            width: across(picture.width),
+            height: down(picture.height),
+            ..picture
+        });
+        let part = Floating {
+            width: across(part.width),
+            height: down(part.height),
+            fits_text: false,
+            picture,
+            ..part.clone()
+        };
+        ((across(offset.0), down(offset.1)), Cow::Owned(part))
     }
 
-    /// The length `length` of a box that is `drawn` long and written `written` long. It stays as
-    /// it is in a box of no length, and where the result is out of range.
-    fn stretched(length: Length, (drawn, written): (Length, Length)) -> Length {
-        if drawn == written || written <= Length::ZERO {
-            return length;
-        }
-        length
-            .checked_mul(drawn.units())
-            .and_then(|product| product.checked_div_round(written.units()))
-            .unwrap_or(length)
+    /// The length `length` of a box that is drawn and written as long as `axis` says. It stays as
+    /// it is where the result is out of range.
+    fn stretched(length: Length, axis: Option<(Length, Length)>) -> Length {
+        axis.and_then(|(drawn, written)| {
+            length
+                .checked_mul(drawn.units())?
+                .checked_div_round(written.units())
+        })
+        .unwrap_or(length)
     }
 }
 
