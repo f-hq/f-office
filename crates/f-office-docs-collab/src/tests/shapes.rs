@@ -4,7 +4,8 @@
 
 use f_office::transaction::{
     AcrossAlign, AcrossFrom, AxisPlace, CaptionPlace, DownFrom, GroupMember, NewCaption, NewShape,
-    ObjectKind, ObjectPlace, ObjectPosition, ObjectWrap, PictureStyle, ShapeKind, WrapPoint,
+    ObjectKind, ObjectPlace, ObjectPosition, ObjectWrap, PictureBorder, PictureStyle, ShapeKind,
+    WrapPoint,
 };
 
 use super::commenter::Shared;
@@ -344,6 +345,68 @@ fn captions_reach_every_copy_with_their_numbers() {
     room.sync();
     room.check();
     assert_eq!(room.clients[1].source().text_fields().len(), 3);
+}
+
+/// The edits of one person that give the document a floating picture of each style, one with a
+/// border, and a caption in a box beside the last, each picture at a place of another kind.
+fn styled_pictures(client: &mut Client) {
+    let places = [
+        (AcrossFrom::Margin, AcrossAlign::Left),
+        (AcrossFrom::Page, AcrossAlign::Right),
+        (AcrossFrom::Column, AcrossAlign::Center),
+        (AcrossFrom::Page, AcrossAlign::Inside),
+        (AcrossFrom::RightMargin, AcrossAlign::Left),
+        (AcrossFrom::Margin, AcrossAlign::Outside),
+    ];
+    for (index, (style, across)) in PictureStyle::ALL.into_iter().zip(places).enumerate() {
+        let known = client.source().drawings();
+        let paragraph = body_paragraphs(client.source())[0];
+        let at = typing(client.source(), paragraph, 0);
+        let seed = u8::try_from(index).unwrap();
+        edit(client, super::objects::picture(at, seed));
+        let drawings = client.source().drawings();
+        let object = drawings
+            .into_iter()
+            .find(|one| !known.contains(one))
+            .unwrap();
+        let at = Some(beside(client, 0, (0, 0)));
+        let wrap = ObjectWrap::Through;
+        edit(client, Edit::SetObjectWrap { object, wrap, at });
+        let down = (
+            DownFrom::Paragraph,
+            AxisPlace::Offset(inches(i64::from(seed) * 120)),
+        );
+        let mut position = ObjectPosition::new((across.0, AxisPlace::Align(across.1)), down);
+        position.lock_anchor = index % 2 == 0;
+        position.allow_overlap = index % 3 == 0;
+        edit(client, Edit::SetObjectPosition { object, position });
+        let style = Some(style);
+        edit(client, Edit::SetPictureStyle { object, style });
+        edit(client, Edit::KeepAspect { object, on: true });
+    }
+    let object = *floating(client).last().unwrap();
+    let border = Some(PictureBorder::new("C00000".to_owned(), inches(4)));
+    edit(client, Edit::SetPictureBorder { object, border });
+    let at = beside(client, 0, (0, 750));
+    let place = CaptionPlace::Beside { object, at };
+    edit(client, caption("Figure", ": styled", place));
+}
+
+#[test]
+fn a_file_of_one_person_with_every_style_place_and_shape_opens_again() {
+    let mut room = Room::new(&document(&["one", "two"], Some((2, 2))), &[1]);
+    let client = room.client(0);
+    styled_pictures(client);
+    for (index, kind) in SHAPES.into_iter().enumerate() {
+        let own = drawn(client, kind, index % 2);
+        edit(client, own);
+    }
+    let members = floating(client)[7..11].to_vec();
+    let own = grouped(client, &members, 1);
+    edit(client, own);
+    room.check();
+    keep(&room, "shapes", 6);
+    assert_eq!(room.clients[0].source().text_fields().len(), 1);
 }
 
 /// The number of a caption is a field as long as it stands whole in one paragraph: one copy that
