@@ -111,6 +111,110 @@ pub fn attach_drawings(blocks: &mut [Block], find: &mut dyn FnMut(&Diagram) -> P
     });
 }
 
+/// Explicit paragraph spacing values carried on a SmartArt data point (`dgm:pt/dgm:t`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParagraphSpacing {
+    before: Option<SpacingValue>,
+    after: Option<SpacingValue>,
+    line_pct: Option<i64>,
+}
+
+impl ParagraphSpacing {
+    fn has_any(self) -> bool {
+        self.before.is_some() || self.after.is_some() || self.line_pct.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpacingValue {
+    Points(i64),
+    Percent(i64),
+}
+
+/// Reads explicit paragraph spacing (`a:spcBef`, `a:spcAft`, `a:lnSpc`) from each point's
+/// `dgm:t` in a SmartArt data part, keyed by the presentation shape's `modelId` via
+/// `dgm:cxn type="presOf"` (or by the point's own `modelId` when no `presOf` edge names it).
+#[must_use]
+pub(crate) fn data_spacing(
+    (data, data_root): (&Document, NodeId),
+) -> HashMap<String, Vec<ParagraphSpacing>> {
+    let pres_of = pres_of_map(data, data_root);
+    let mut by_model = HashMap::new();
+    let Some(points) = data.child(data_root, DGM, "ptLst") else {
+        return by_model;
+    };
+    for point in doc_children(data, points, DGM, "pt") {
+        let (Some(model), Some(text)) = (
+            data.attribute(point, None, "modelId"),
+            data.child(point, DGM, "t"),
+        ) else {
+            continue;
+        };
+        let paras: Vec<ParagraphSpacing> = doc_children(data, text, A, "p")
+            .map(|p| read_data_paragraph_spacing(data, p))
+            .collect();
+        if !paras.iter().any(|s| s.has_any()) {
+            continue;
+        }
+        if let Some(dests) = pres_of.get(model) {
+            for dest in dests {
+                by_model.insert((*dest).to_owned(), paras.clone());
+            }
+        } else {
+            by_model.insert(model.to_owned(), paras);
+        }
+    }
+    by_model
+}
+
+fn pres_of_map(data: &Document, data_root: NodeId) -> HashMap<&str, Vec<&str>> {
+    let mut map: HashMap<&str, Vec<&str>> = HashMap::new();
+    if let Some(cxns) = data.child(data_root, DGM, "cxnLst") {
+        for cxn in doc_children(data, cxns, DGM, "cxn")
+            .filter(|c| data.attribute(*c, None, "type") == Some("presOf"))
+        {
+            if let (Some(src), Some(dest)) = (
+                data.attribute(cxn, None, "srcId"),
+                data.attribute(cxn, None, "destId"),
+            ) {
+                map.entry(src).or_default().push(dest);
+            }
+        }
+    }
+    map
+}
+
+fn read_data_paragraph_spacing(doc: &Document, p: NodeId) -> ParagraphSpacing {
+    let Some(ppr) = doc.child(p, A, "pPr") else {
+        return ParagraphSpacing::default();
+    };
+    let read_space = |name: &str| {
+        let node = doc.child(ppr, A, name)?;
+        if let Some(pts) = doc
+            .child(node, A, "spcPts")
+            .and_then(|s| doc.attribute(s, None, "val"))
+            .and_then(f_office_drawingml::integer)
+        {
+            return Some(SpacingValue::Points(pts));
+        }
+        let pct = doc
+            .child(node, A, "spcPct")
+            .and_then(|s| doc.attribute(s, None, "val"))
+            .and_then(percentage)?;
+        Some(SpacingValue::Percent(pct))
+    };
+    let line_pct = doc
+        .child(ppr, A, "lnSpc")
+        .and_then(|n| doc.child(n, A, "spcPct"))
+        .and_then(|s| doc.attribute(s, None, "val"))
+        .and_then(percentage);
+    ParagraphSpacing {
+        before: read_space("spcBef"),
+        after: read_space("spcAft"),
+        line_pct,
+    }
+}
+
 /// The shapes of a drawing part, each as a part of a drawing group with its offset: the shape
 /// with its look, and its text in a box of its own (`dsp:txXfrm`).
 pub(crate) fn read_drawing(
@@ -118,10 +222,15 @@ pub(crate) fn read_drawing(
     root: NodeId,
     theme: &ShapeTheme,
     text_colors: &HashMap<String, Color>,
+    data_spacing: &HashMap<String, Vec<ParagraphSpacing>>,
 ) -> Parts {
     let mut parts = Vec::new();
     if let Some(tree) = reader.doc.child(root, DSP, "spTree") {
-        let context = Context { theme, text_colors };
+        let context = Context {
+            theme,
+            text_colors,
+            data_spacing,
+        };
         shapes(reader, tree, &context, &mut parts);
     }
     parts
@@ -131,6 +240,7 @@ pub(crate) fn read_drawing(
 struct Context<'a> {
     theme: &'a ShapeTheme,
     text_colors: &'a HashMap<String, Color>,
+    data_spacing: &'a HashMap<String, Vec<ParagraphSpacing>>,
 }
 
 fn shapes(reader: &mut PartReader, tree: NodeId, context: &Context, parts: &mut Parts) {
@@ -194,15 +304,20 @@ fn shape(reader: &mut PartReader, sp: NodeId, context: &Context, parts: &mut Par
         .unwrap_or(shape_box);
     // The text takes the font that the style refers to, and the text color of the shape's
     // style label, or else the color that the style refers to.
-    let label_color = doc
-        .attribute(sp, None, "modelId")
-        .and_then(|id| context.text_colors.get(id))
-        .copied();
+    let model_id = doc.attribute(sp, None, "modelId");
+    let label_color = model_id.and_then(|id| context.text_colors.get(id)).copied();
     let base =
         Base::of_style(reader, (style, text), theme, DRAWING_FONT_SIZE).with_color(label_color);
     let body = doc.child(text, A, "bodyPr");
     let anchor = TextAnchor::of(body.and_then(|b| doc.attribute(b, None, "anchor")));
-    let blocks = text_blocks(reader, text, &base, theme);
+    let suppress_first_last = body
+        .and_then(|b| doc.attribute(b, None, "spcFirstLastPara"))
+        .is_some_and(|v| !f_office_drawingml::boolean(v));
+    let mut blocks = text_blocks(reader, text, &base, theme);
+    let overrides = model_id
+        .and_then(|id| context.data_spacing.get(id))
+        .map(Vec::as_slice);
+    apply_data_spacing(reader, &mut blocks, overrides, suppress_first_last);
     parts.push((
         text_box.left,
         text_box.top,
@@ -297,6 +412,71 @@ pub(crate) fn text_blocks(
         .filter(|p| doc.is(*p, A, "p"))
         .map(|p| Block::Paragraph(paragraph(reader, p, base, theme)))
         .collect()
+}
+
+/// Applies explicit `data*.xml` paragraph spacing over the matching `drawing*.xml` paragraphs
+/// (when paragraph counts agree) and clears `before` on the first paragraph when
+/// `spcFirstLastPara` is false.
+fn apply_data_spacing(
+    reader: &mut PartReader,
+    blocks: &mut [Block],
+    overrides: Option<&[ParagraphSpacing]>,
+    suppress_first_last: bool,
+) {
+    let matched = overrides.filter(|list| list.len() == blocks.len());
+    for (idx, block) in blocks.iter_mut().enumerate() {
+        let Block::Paragraph(para) = block else {
+            continue;
+        };
+        let size = para
+            .runs
+            .first()
+            .map_or(&para.props.mark, |r| &r.props)
+            .drawn_half_points();
+        if let Some(ov) = matched.and_then(|list| list.get(idx)) {
+            let props = std::rc::Rc::make_mut(&mut para.props);
+            if let Some(before) = ov.before
+                && !(suppress_first_last && idx == 0)
+            {
+                props.before = Some(spacing_value_length(before, size).unwrap_or(Length::ZERO));
+            }
+            if let Some(after) = ov.after {
+                props.after = Some(spacing_value_length(after, size).unwrap_or(Length::ZERO));
+            }
+            if let Some(share) = ov.line_pct {
+                let multiple = div_round(LINE.saturating_mul(share), DRAWING_WHOLE);
+                props.line = Some(LineSpacing::Auto(reader.bounded_line_multiple(multiple)));
+            }
+        }
+        if suppress_first_last && idx == 0 {
+            std::rc::Rc::make_mut(&mut para.props).before = Some(Length::ZERO);
+        }
+    }
+}
+
+/// Converts a DrawingML spacing value to a length at font size `size` (in half-points); returns
+/// `None` when a percentage spacing lies beyond [`Length::FILE_LIMIT`].
+fn spacing_value_length(value: SpacingValue, size: i64) -> Option<Length> {
+    match value {
+        SpacingValue::Points(points) => Some(Length::from_units(
+            points * Length::UNITS_PER_POINT / PERCENT,
+        )),
+        SpacingValue::Percent(share) => {
+            // A line is 1.2 times the font size. The product of a size and a share of the file is
+            // taken in `i128`.
+            let (part, whole) = DRAWING_LINE_SCALE;
+            let units =
+                i128::from(size) * i128::from(Length::UNITS_PER_HALF_POINT) * i128::from(part)
+                    / i128::from(whole)
+                    * i128::from(share)
+                    / i128::from(DRAWING_WHOLE);
+            let limit = Length::FILE_LIMIT;
+            i64::try_from(units)
+                .ok()
+                .filter(|units| (-limit..=limit).contains(units))
+                .map(Length::from_units)
+        }
+    }
 }
 
 /// The share of the font size that `a:normAutofit fontScale` leaves, in 100,000ths: all of it
@@ -403,22 +583,13 @@ fn paragraph(reader: &mut PartReader, p: NodeId, base: &Base, theme: &ShapeTheme
         let share = percent
             .and_then(|s| reader.or_missing_in(s, (None, "val"), percentage))
             .unwrap_or(0);
-        // A line is 1.2 times the font size. The product of a size and a share of the file is
-        // taken in `i128`, and a spacing beyond the range of a length counts as missing.
-        let (part, whole) = DRAWING_LINE_SCALE;
-        let units = i128::from(size) * i128::from(Length::UNITS_PER_HALF_POINT) * i128::from(part)
-            / i128::from(whole)
-            * i128::from(share)
-            / i128::from(DRAWING_WHOLE);
-        let limit = Length::FILE_LIMIT;
-        match i64::try_from(units) {
-            Ok(units) if (-limit..=limit).contains(&units) => Length::from_units(units),
-            _ => {
-                if let Some(percent) = percent {
-                    reader.invalid(percent, attribute("val"), ReadAs::Missing);
-                }
-                Length::ZERO
+        if let Some(length) = spacing_value_length(SpacingValue::Percent(share), size) {
+            length
+        } else {
+            if let Some(percent) = percent {
+                reader.invalid(percent, attribute("val"), ReadAs::Missing);
             }
+            Length::ZERO
         }
     };
     Paragraph {

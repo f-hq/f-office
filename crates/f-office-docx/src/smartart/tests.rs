@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{autofit_scale, diagram, drawing_id, read_drawing, text_colors};
+use super::{autofit_scale, data_spacing, diagram, drawing_id, read_drawing, text_colors};
 use crate::body::{Block, Content};
 use crate::floating::TextAnchor;
 use crate::ns::{A, DGM, DSP, R};
@@ -57,6 +57,7 @@ fn drawing(colors: &HashMap<String, Color>) -> Vec<(Length, Length, crate::float
         doc.root().unwrap(),
         &theme(),
         colors,
+        &HashMap::new(),
     )
 }
 
@@ -101,7 +102,13 @@ fn reads_a_spacing_beyond_the_range_of_a_length_as_missing_with_a_warning() {
             r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
         ));
         let mut reader = PartReader::new(&doc);
-        let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+        let parts = read_drawing(
+            &mut reader,
+            doc.root().unwrap(),
+            &theme(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
             panic!();
         };
@@ -144,7 +151,13 @@ fn draws_a_distributed_paragraph_justified_with_a_warning() {
             r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
         ));
         let mut reader = PartReader::new(&doc);
-        let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+        let parts = read_drawing(
+            &mut reader,
+            doc.root().unwrap(),
+            &theme(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
             panic!();
         };
@@ -181,7 +194,13 @@ fn reads_a_picture_fill_of_a_shape_and_warns_only_for_unlinked_or_invalid_blips(
             r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}" xmlns:r="{R}">{shapes}</dsp:drawing>"#
         ));
         let mut reader = PartReader::new(&doc);
-        let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+        let parts = read_drawing(
+            &mut reader,
+            doc.root().unwrap(),
+            &theme(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         let kinds: Vec<(&str, u32)> = reader
             .drawing_warnings()
             .iter()
@@ -234,7 +253,13 @@ fn reads_a_line_spacing_or_a_share_before_that_does_not_read_as_missing_with_a_w
             r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
         ));
         let mut reader = PartReader::new(&doc);
-        let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+        let parts = read_drawing(
+            &mut reader,
+            doc.root().unwrap(),
+            &theme(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
             panic!();
         };
@@ -292,7 +317,13 @@ fn sized_paragraph(
         r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
     ));
     let mut reader = PartReader::new(&doc);
-    let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+    let parts = read_drawing(
+        &mut reader,
+        doc.root().unwrap(),
+        &theme(),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
     let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
         panic!();
     };
@@ -469,7 +500,13 @@ fn bulleted_runs(bullet: &str, text: &str) -> Vec<crate::body::Run> {
         r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
     ));
     let mut reader = PartReader::new(&doc);
-    let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+    let parts = read_drawing(
+        &mut reader,
+        doc.root().unwrap(),
+        &theme(),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
     let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
         panic!();
     };
@@ -506,9 +543,127 @@ fn rounds_line_spacing_percentage_to_nearest_240th() {
         r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">{shapes}</dsp:drawing>"#
     ));
     let mut reader = PartReader::new(&doc);
-    let parts = read_drawing(&mut reader, doc.root().unwrap(), &theme(), &HashMap::new());
+    let parts = read_drawing(
+        &mut reader,
+        doc.root().unwrap(),
+        &theme(),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
     let Some(Block::Paragraph(paragraph)) = parts[1].2.blocks.first() else {
         panic!();
     };
     assert_eq!(paragraph.props.line, Some(LineSpacing::Auto(274)));
+}
+
+fn sample_data_spacing() -> HashMap<String, Vec<super::ParagraphSpacing>> {
+    let data = parse(&format!(
+        r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="{A}">
+            <dgm:ptLst>
+                <dgm:pt modelId="N1">
+                    <dgm:t><a:bodyPr/>
+                        <a:p><a:pPr><a:spcBef><a:spcPts val="600"/></a:spcBef></a:pPr><a:endParaRPr sz="1200"/></a:p>
+                        <a:p><a:pPr><a:spcBef><a:spcPts val="600"/></a:spcBef><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr><a:endParaRPr sz="1200"/></a:p>
+                        <a:p><a:pPr><a:spcBef><a:spcPts val="600"/></a:spcBef><a:spcAft><a:spcPts val="400"/></a:spcAft></a:pPr><a:r><a:rPr sz="1200"/><a:t>Body</a:t></a:r></a:p>
+                    </dgm:t>
+                </dgm:pt>
+            </dgm:ptLst>
+            <dgm:cxnLst>
+                <dgm:cxn type="presOf" srcId="N1" destId="P1"/>
+            </dgm:cxnLst>
+        </dgm:dataModel>"#
+    ));
+    data_spacing((&data, data.root().unwrap()))
+}
+
+fn read_spacing_props(
+    xml: &str,
+    spacing: &HashMap<String, Vec<super::ParagraphSpacing>>,
+) -> Vec<(Option<Length>, Option<Length>, Option<LineSpacing>)> {
+    let drw = parse(xml);
+    let mut reader = PartReader::new(&drw);
+    let parts = read_drawing(
+        &mut reader,
+        drw.root().unwrap(),
+        &theme(),
+        &HashMap::new(),
+        spacing,
+    );
+    parts[1]
+        .2
+        .blocks
+        .iter()
+        .map(|b| match b {
+            Block::Paragraph(p) => (p.props.before, p.props.after, p.props.line),
+            Block::Table(_) => panic!("expected paragraph"),
+        })
+        .collect()
+}
+
+#[test]
+fn applies_data_part_paragraph_spacing_via_pres_of_and_respects_first_last_flag() {
+    let spacing = sample_data_spacing();
+    assert!(spacing.contains_key("P1"));
+    assert!(!spacing.contains_key("N1"));
+
+    let xml = format!(
+        r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">
+            <dsp:spTree>
+                <dsp:sp modelId="P1">
+                    <dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/></dsp:spPr>
+                    <dsp:txBody>
+                        <a:bodyPr spcFirstLastPara="0" anchor="ctr"/>
+                        <a:p><a:pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr><a:endParaRPr sz="1200"/></a:p>
+                        <a:p><a:pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr><a:endParaRPr sz="1200"/></a:p>
+                        <a:p><a:pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr><a:r><a:rPr sz="1200"/><a:t>Body</a:t></a:r></a:p>
+                    </dsp:txBody>
+                </dsp:sp>
+            </dsp:spTree>
+        </dsp:drawing>"#
+    );
+    let got = read_spacing_props(&xml, &spacing);
+    assert_eq!(
+        got,
+        [
+            // spcFirstLastPara="0" suppresses spcBef on paragraph 0.
+            (
+                Some(Length::ZERO),
+                Some(Length::ZERO),
+                Some(LineSpacing::Auto(216))
+            ),
+            // Paragraphs 1 and 2 receive data-part overrides.
+            (
+                Some(points(6)),
+                Some(Length::ZERO),
+                Some(LineSpacing::Auto(360))
+            ),
+            (
+                Some(points(6)),
+                Some(points(4)),
+                Some(LineSpacing::Auto(216))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn leaves_drawing_spacing_when_data_paragraph_count_differs() {
+    let spacing = sample_data_spacing();
+    let xml = format!(
+        r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}">
+            <dsp:spTree>
+                <dsp:sp modelId="P1">
+                    <dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/></dsp:spPr>
+                    <dsp:txBody>
+                        <a:bodyPr spcFirstLastPara="0" anchor="ctr"/>
+                        <a:p><a:pPr><a:spcBef><a:spcPts val="500"/></a:spcBef></a:pPr><a:r><a:rPr sz="1200"/><a:t>Only</a:t></a:r></a:p>
+                        <a:p><a:pPr><a:spcBef><a:spcPts val="200"/></a:spcBef></a:pPr><a:r><a:rPr sz="1200"/><a:t>Two</a:t></a:r></a:p>
+                    </dsp:txBody>
+                </dsp:sp>
+            </dsp:spTree>
+        </dsp:drawing>"#
+    );
+    let got = read_spacing_props(&xml, &spacing);
+    assert_eq!(got[0].0, Some(Length::ZERO));
+    assert_eq!(got[1].0, Some(points(2)));
 }

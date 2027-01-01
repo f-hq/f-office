@@ -2232,10 +2232,11 @@ fn diagrams<'a>(
             ));
             return Vec::new();
         };
+        let data_spacing = smartart::data_spacing((&data, data_root));
         match related_xml(package, part, &drawing, reading.warnings) {
             Ok((name, doc, root)) => {
                 let mut parts = parts::read_with(&doc, (&name, root), reading, |reader, root| {
-                    smartart::read_drawing(reader, root, theme, &text_colors)
+                    smartart::read_drawing(reader, root, theme, &text_colors, &data_spacing)
                 });
                 attach_part_shape_images(package, image_loader, &name, &mut parts, reading);
                 parts
