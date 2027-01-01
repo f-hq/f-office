@@ -478,6 +478,33 @@ fn tracked_floating() -> Vec<u8> {
     ))
 }
 
+/// The list of changes names a suggested floating drawing after the text of its paragraph,
+/// wherever its run stands, and two of them from the back to the front.
+#[test]
+fn a_change_of_a_floating_drawing_comes_after_those_of_the_text_beside_it() {
+    let wrap = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
+    let change = |id: u32, run: &str| {
+        format!(r#"<w:ins w:id="{id}" w:author="Ada"><w:r>{run}</w:r></w:ins>"#)
+    };
+    let text = change(1, "<w:t>new</w:t>");
+    let back = change(2, &anchor(1, 10, wrap));
+    let front = change(3, &anchor(2, 20, wrap));
+    for runs in [
+        [&text, &back, &front],
+        [&front, &text, &back],
+        [&back, &front, &text],
+    ] {
+        let runs = runs.map(String::as_str).concat();
+        let source = open(&package(&format!("<w:p>{runs}</w:p>")));
+        let order = |change: &super::super::TrackedChange| match change.scope() {
+            ChangeScope::Drawing(drawing) => source.object_properties(drawing).unwrap().order,
+            _ => 0,
+        };
+        let orders: Vec<u32> = source.tracked_changes().iter().map(order).collect();
+        assert_eq!(orders, [0, 10, 20]);
+    }
+}
+
 #[test]
 fn each_tracked_floating_drawing_is_a_change_of_its_own_and_its_review_leaves_the_others() {
     let package = tracked_floating();

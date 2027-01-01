@@ -588,7 +588,8 @@ fn a_caption_goes_above_a_table_and_into_a_box_beside_a_floating_picture() {
     assert_eq!((held.width, held.wrap), (inches(200), ObjectWrap::Square));
 }
 
-/// The number of a caption that is pasted, split or deleted leaves no half of a field.
+/// A caption that is pasted with the paragraphs around it keeps its field, and the deletion of the
+/// number that the field shows takes the field away, but for one that the file had.
 #[test]
 fn an_edit_leaves_no_half_of_the_field_of_a_caption() {
     let applied = apply_checked(&texts(), |source| {
@@ -598,39 +599,26 @@ fn an_edit_leaves_no_half_of_the_field_of_a_caption() {
     // A new source of the file holds the field as its own; the paste brings a new one.
     let mut source = open(&applied.bytes);
     let paragraphs = all_paragraphs(&source);
-    let at = |paragraph, offset, side| EditPosition::new(paragraph, offset, side);
-    let whole = EditRange::new(
-        at(paragraphs[1], 0, Affinity::After),
-        at(paragraphs[1], 11, Affinity::Before),
-    );
-    let fragment = source.copy(whole).unwrap();
-    let range = EditRange::caret(at(paragraphs[3], 0, Affinity::After));
-    let format = PasteFormat::KeepSource;
+    let start = |paragraph, offset| EditPosition::new(paragraph, offset, Affinity::After);
+    let end = |paragraph, offset| EditPosition::new(paragraph, offset, Affinity::Before);
+    let around = EditRange::new(start(paragraphs[0], 1), end(paragraphs[2], 2));
     let paste = Edit::Paste {
-        range,
-        fragment,
-        format,
+        range: EditRange::caret(start(paragraphs[3], 0)),
+        fragment: source.copy(around).unwrap(),
+        format: PasteFormat::KeepSource,
     };
     apply(&mut source, paste).unwrap();
-    let new = |source: &SourceDocument| {
+    let new = |source: &SourceDocument| -> Vec<NodeKey> {
         let fields = source.text_fields().into_iter();
-        fields.filter(|(_, field)| field.added).count()
+        let new = fields.filter(|(_, field)| field.added);
+        new.map(|(paragraph, _)| paragraph).collect()
     };
-    assert_eq!((source.text_fields().len(), new(&source)), (2, 1));
-    let number = EditRange::new(
-        at(paragraphs[3], 7, Affinity::After),
-        at(paragraphs[3], 8, Affinity::Before),
-    );
+    let pasted = new(&source);
+    assert_eq!((source.text_fields().len(), pasted.len()), (2, 1));
+    let range = EditRange::new(start(pasted[0], 7), end(pasted[0], 8));
     let text = String::new();
-    apply(
-        &mut source,
-        Edit::ReplaceText {
-            range: number,
-            text,
-        },
-    )
-    .unwrap();
-    assert_eq!((source.text_fields().len(), new(&source)), (1, 0));
+    apply(&mut source, Edit::ReplaceText { range, text }).unwrap();
+    assert_eq!((source.text_fields().len(), new(&source)), (1, Vec::new()));
     assert_eq!(body(&source).matches(r#"fldCharType="begin""#).count(), 1);
 }
 

@@ -12,6 +12,7 @@ use f_office_xml::{NodeKey, XmlPart};
 use super::super::lower::text_map;
 use super::super::markup::{elements, elements_within, w_child};
 use super::super::navigation::path;
+use super::super::objects::properties as object_properties;
 use super::super::shown::showing_all;
 use super::super::{EditPosition, EditRange, PositionMap, SourceDocument};
 use super::formatted::{FormatChange, format_changes};
@@ -722,10 +723,21 @@ fn comment_marks(part: &XmlPart, map: &TextSourceMap, marks: &mut Marks) {
     }
 }
 
-/// The changes of the paragraph of `map` in the order of its text: each piece of text and each
-/// element in its text that a tracked change holds or whose run's properties changed, each
-/// tracked change that holds floating drawings and no text, then its mark's change, which reaches
-/// to the start of the paragraph `next` after it.
+/// The place of the change `atom` of `part` among those of its paragraph, where a change of text
+/// keeps the order of the text: one of floating drawings alone, which take no place in the text,
+/// comes after those, from the back of the page to its front. Two copies of a document may hold
+/// such a drawing at other places among the runs of the paragraph.
+fn rank(part: &XmlPart, atom: &Atom) -> (bool, Option<u32>) {
+    let is_of_drawings = atom.is_of_drawings();
+    let first = atom.drawings.first().filter(|_| is_of_drawings);
+    let order = first.and_then(|drawing| object_properties(part, *drawing));
+    (is_of_drawings, order.map(|held| held.order))
+}
+
+/// The changes of the paragraph of `map`: in the order of its text each piece of text and each
+/// element in its text that a tracked change holds or whose run's properties changed, then each
+/// tracked change that holds floating drawings and no text ([`rank`]), then its mark's change, which
+/// reaches to the start of the paragraph `next` after it.
 fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom> {
     let paragraph = map.paragraph();
     let walk = map.walk();
@@ -781,6 +793,7 @@ fn atoms(part: &XmlPart, map: &TextSourceMap, next: Option<NodeKey>) -> Vec<Atom
             _ => found.push(atom),
         }
     }
+    found.sort_by_cached_key(|atom| rank(part, atom));
     let mark = w_child(part, paragraph, "pPr")
         .and_then(|properties| w_child(part, properties, "rPr"))
         .and_then(|properties| {
