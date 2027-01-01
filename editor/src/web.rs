@@ -39,9 +39,10 @@ use crate::host::web::{
     hosted_in_room, hosted_jump, hosted_local_presence, hosted_room_state_vector,
     hosted_take_room_update, keep_hosted, page_messages, page_theme, page_ui_font_bytes,
     page_ui_font_fallbacks, parse_byte_buffers, parse_messages, parse_string_list,
-    replace_hosted_document, set_hosted_collaborators, set_hosted_presences, start_unit, ui_font,
-    update_host,
+    replace_hosted_document, set_hosted_collaborators, set_hosted_mentions, set_hosted_presences,
+    set_hosted_reactions, start_unit, ui_font, update_host,
 };
+use crate::host::web_marks::{mentions_of, reactions_of};
 use crate::host::web_presence::{local_presence_object, presences_of, reduced_motion};
 use crate::host::web_roster::collaborators_of;
 use crate::host::{Replacement, font_families, hosted_view, open_document};
@@ -1034,6 +1035,35 @@ pub async fn set_collaborators(people: JsValue) -> Result<(), JsValue> {
     after_current_event().await?;
     let people = collaborators_of(&people).map_err(|error| JsValue::from_str(&error))?;
     with_application(|cx| set_hosted_collaborators(people, cx))
+}
+
+/// Gives the editor the page's whole list `reactions` of the reactions to the document's comments,
+/// each `{ commentKey, emoji, userIds, count, reacted }`, in place of the one before. The review
+/// panel offers reactions from the first list on, for a page with `onReaction` and a reader with a
+/// `userId`. Until the next list the editor shows what the reader does, which `onReaction` hears.
+///
+/// # Errors
+///
+/// The editor has not started, or the list does not read; the editor then keeps the list before.
+#[wasm_bindgen]
+pub async fn set_comment_reactions(reactions: JsValue) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let list = reactions_of(&reactions).map_err(|error| JsValue::from_str(&error))?;
+    with_application(|cx| set_hosted_reactions(list, cx))
+}
+
+/// Gives the editor the page's whole list `mentions` of the comments that mention the reader, each
+/// `{ commentKey, unread }`, in place of the one before. The review panel offers mentions from the
+/// first list on, for a page with `onMention` and `onMentionsRead` and a reader with a `userId`.
+///
+/// # Errors
+///
+/// The editor has not started, or the list does not read; the editor then keeps the list before.
+#[wasm_bindgen]
+pub async fn set_mentions(mentions: JsValue) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let list = mentions_of(&mentions).map_err(|error| JsValue::from_str(&error))?;
+    with_application(|cx| set_hosted_mentions(list, cx))
 }
 
 /// What the reader's session shares with the live room now, as `onPresenceChange` gives it:

@@ -44,6 +44,11 @@ impl Roster {
         )
     }
 
+    /// The accounts, by their IDs.
+    pub fn people(&self) -> impl Iterator<Item = &Collaborator> {
+        self.0.values()
+    }
+
     /// The account `user_id`, once the editor can name it.
     #[must_use]
     pub fn person(&self, user_id: &str) -> Option<&Collaborator> {

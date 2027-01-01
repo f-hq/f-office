@@ -63,6 +63,7 @@ use super::message::{
     CUSTOM_TYPE, FormatValue, RENAME_TYPE, action_message, chrome_fields, format_fields,
     strip_docx_extension, sync_of_name_with_modified, unit_fields,
 };
+use super::web_marks::{self, mark_message};
 use super::web_presence::{following_object, local_presence_object};
 use super::web_roster::needed_object;
 use super::{AppHost, HostedView, Replacement, log_error};
@@ -71,6 +72,7 @@ use crate::chrome::command::theme_of_name;
 use crate::chrome::command_table::TopMenu;
 use crate::chrome::measure::unit_of_name;
 use crate::chrome::{ChromeConfig, CustomItem};
+use crate::comment_marks::{MarkAction, MarkSupport, Mention, Reaction};
 use crate::contract::{
     DocHost, EditingAccess, HostAction, HostCapabilities, MeasurementUnit, SelectionFormat,
     SyncStatus, ThemeMode,
@@ -113,6 +115,9 @@ struct PageCallbacks {
     follow_change: Option<Function>,
     collab_change: Option<Function>,
     collaborators_needed: Option<Function>,
+    reaction: Option<Function>,
+    mention: Option<Function>,
+    mentions_read: Option<Function>,
     upload_media: Option<Function>,
     fetch_media: Option<Function>,
 }
@@ -133,6 +138,9 @@ impl PageCallbacks {
             ("onFollowChange", &mut self.follow_change),
             ("onCollabChange", &mut self.collab_change),
             ("onCollaboratorsNeeded", &mut self.collaborators_needed),
+            ("onReaction", &mut self.reaction),
+            ("onMention", &mut self.mention),
+            ("onMentionsRead", &mut self.mentions_read),
             ("uploadMedia", &mut self.upload_media),
             ("fetchMedia", &mut self.fetch_media),
         ] {
@@ -890,6 +898,31 @@ impl AppHost for WebHost {
         }
     }
 
+    fn mark_support(&self) -> MarkSupport {
+        MarkSupport {
+            reactions: self.callbacks.reaction.is_some(),
+            mentions: self.callbacks.mention.is_some() && self.callbacks.mentions_read.is_some(),
+        }
+    }
+
+    fn mark_changed(&mut self, action: &MarkAction) {
+        let (name, message) = mark_message(action);
+        let callback = match action {
+            MarkAction::React { .. } => &self.callbacks.reaction,
+            MarkAction::Mention { .. } => &self.callbacks.mention,
+            MarkAction::Read(_) => &self.callbacks.mentions_read,
+        };
+        if let Some(callback) = callback
+            && let Err(error) = call(callback, name, &message)
+        {
+            log_error(&error);
+        }
+    }
+
+    fn emoji_picture(&self, emoji: &str) -> Option<Arc<RenderImage>> {
+        web_marks::emoji_picture(emoji)
+    }
+
     fn collaborators_needed(&mut self, user_ids: &[String], authors: &[String]) {
         if let Some(callback) = &self.callbacks.collaborators_needed
             && let Err(error) = call(
@@ -1124,6 +1157,27 @@ pub fn set_hosted_presences(list: Vec<Presence>, fades: bool, cx: &mut App) -> R
 /// The editor has not started.
 pub fn set_hosted_collaborators(people: Vec<Collaborator>, cx: &mut App) -> Result<(), String> {
     hosted()?.update(cx, |hosted, cx| hosted.set_collaborators(people, cx));
+    Ok(())
+}
+
+/// Gives the page's editor the reactions to the document's comments
+/// ([`HostedView::set_reactions`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn set_hosted_reactions(reactions: Vec<Reaction>, cx: &mut App) -> Result<(), String> {
+    hosted()?.update(cx, |hosted, cx| hosted.set_reactions(reactions, cx));
+    Ok(())
+}
+
+/// Gives the page's editor the comments that mention the reader ([`HostedView::set_mentions`]).
+///
+/// # Errors
+///
+/// The editor has not started.
+pub fn set_hosted_mentions(mentions: Vec<Mention>, cx: &mut App) -> Result<(), String> {
+    hosted()?.update(cx, |hosted, cx| hosted.set_mentions(mentions, cx));
     Ok(())
 }
 

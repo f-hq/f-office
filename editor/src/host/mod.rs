@@ -14,6 +14,8 @@ mod room_media;
 #[cfg(target_family = "wasm")]
 pub mod web;
 #[cfg(target_family = "wasm")]
+pub mod web_marks;
+#[cfg(target_family = "wasm")]
 mod web_media;
 #[cfg(target_family = "wasm")]
 mod web_photos;
@@ -46,11 +48,14 @@ use crate::chrome::step_list::{STEPS_MOST, StepsOf};
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
     ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, ObjectLayout, PageStatus,
-    PresenceAction, RecentDocument, TableCommands, UpdateMode, UpdatePillKind, WordCountStatus,
-    bind_keys,
+    PresenceAction, RecentDocument, ShownMarks, TableCommands, UpdateMode, UpdatePillKind,
+    WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
+use crate::comment_marks::{
+    CommentMarks, EmojiPictures, MarkAction, MarkSupport, Mention, REACTION_EMOJI, Reaction,
+};
 use crate::contract::{
     CommandOutcome, DocHost, EditRefusal, EditStep, EditingAccess, EditorCommand, EditorSession,
     EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, ObjectAction,
@@ -485,6 +490,26 @@ pub trait AppHost: DocHost + 'static {
         Task::ready(None)
     }
 
+    /// Which marks on the document's comments the host stores ([`AppHost::mark_changed`]): none by
+    /// default, and the editor then offers no reaction and no mention.
+    fn mark_support(&self) -> MarkSupport {
+        MarkSupport::default()
+    }
+
+    /// Hears what the person did with the marks of a comment, which the editor shows at once. The
+    /// host stores it and gives its lists again ([`HostedView::set_reactions`],
+    /// [`HostedView::set_mentions`]).
+    fn mark_changed(&mut self, action: &MarkAction) {
+        let _ = action;
+    }
+
+    /// The picture of `emoji` in the person's own emoji font, for a host whose fonts draw none:
+    /// none when the editor's text draws it.
+    fn emoji_picture(&self, emoji: &str) -> Option<Arc<RenderImage>> {
+        let _ = emoji;
+        None
+    }
+
     /// Hears that the person hid the menus (`compact`) or showed them again, once for each
     /// change, so that a header of the page's own can hide and show with them.
     fn chrome_changed(&mut self, compact: bool) {
@@ -663,6 +688,12 @@ pub struct HostedView<H: AppHost> {
     asked_authors: BTreeSet<String>,
     /// The photos of the accounts that the review's cards show.
     photos: PhotoBook,
+    /// The marks on the document's comments, as the host gave them and the person changed them.
+    marks: Rc<CommentMarks>,
+    /// The lists of marks that the host gave so far: the editor offers each kind from then on.
+    marks_given: MarkSupport,
+    /// The pictures of the emoji that the picker and the cards show.
+    emoji: Rc<EmojiPictures>,
     /// The pictures of the live room's document on their way between it and the host.
     media: RoomMedia,
     /// How many times another file took the place of the open one.
@@ -819,6 +850,9 @@ impl<H: AppHost> HostedView<H> {
             asked_people: BTreeSet::new(),
             asked_authors: BTreeSet::new(),
             photos: PhotoBook::default(),
+            marks: Rc::default(),
+            marks_given: MarkSupport::default(),
+            emoji: Rc::default(),
             media: RoomMedia::default(),
             file: 0,
             _subscriptions: [events, edits],
@@ -1002,6 +1036,57 @@ impl<H: AppHost> HostedView<H> {
     pub fn set_collaborators(&mut self, people: Vec<Collaborator>, cx: &mut Context<Self>) {
         self.view
             .update(cx, |view, cx| view.set_roster(Roster::of(people), cx));
+    }
+
+    /// Takes the host's whole list of the reactions to the document's comments. From the first
+    /// list on the editor offers reactions, when the host stores them
+    /// ([`AppHost::mark_support`]). The host gives an empty list with another document.
+    pub fn set_reactions(&mut self, reactions: Vec<Reaction>, cx: &mut Context<Self>) {
+        self.marks_given.reactions = true;
+        let emoji = Rc::make_mut(&mut self.emoji);
+        let shown = reactions.iter().map(|reaction| reaction.emoji.as_str());
+        for one in REACTION_EMOJI.iter().flatten().copied().chain(shown) {
+            if !emoji.contains_key(one)
+                && let Some(picture) = self.host.emoji_picture(one)
+            {
+                emoji.insert(one.to_owned(), picture);
+            }
+        }
+        Rc::make_mut(&mut self.marks).set_reactions(reactions);
+        cx.notify();
+    }
+
+    /// Takes the host's whole list of the comments that mention the reader. From the first list on
+    /// the editor offers mentions, when the host stores them ([`AppHost::mark_support`]).
+    pub fn set_mentions(&mut self, mentions: Vec<Mention>, cx: &mut Context<Self>) {
+        self.marks_given.mentions = true;
+        Rc::make_mut(&mut self.marks).set_mentions(mentions);
+        cx.notify();
+    }
+
+    /// The marks on the document's comments that the chrome shows, and those that it offers: a
+    /// reaction and a mention need the person's account.
+    fn shown_marks(&self, cx: &App) -> ShownMarks {
+        let reader = self.host.account_id(cx);
+        let (stored, given) = (self.host.mark_support(), self.marks_given);
+        let known = reader.is_some();
+        ShownMarks {
+            marks: Rc::clone(&self.marks),
+            support: MarkSupport {
+                reactions: known && stored.reactions && given.reactions,
+                mentions: known && stored.mentions && given.mentions,
+            },
+            reader,
+            emoji: Rc::clone(&self.emoji),
+        }
+    }
+
+    /// Shows what the person did with the marks of a comment and tells the host.
+    pub fn run_mark_action(&mut self, action: &MarkAction, cx: &mut Context<Self>) {
+        let reader = self.host.account_id(cx);
+        Rc::make_mut(&mut self.marks).apply(action, reader.as_deref());
+        self.host.mark_changed(action);
+        cx.notify();
     }
 
     /// Tells the host what the reader's session shares when it changed: at once when the last
@@ -1528,6 +1613,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             author_signed_in: self.host.author_signed_in(cx),
             roster: Rc::clone(view.roster()),
             photos: Rc::clone(self.photos.shown()),
+            marks: self.shown_marks(cx),
             replying: view.replying_people(),
             own_edits: view.own_edits(),
             file: self.file,
@@ -1722,6 +1808,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
     ) {
         self.run_presence_action(&action, cx);
         cx.notify();
+    }
+
+    fn mark_action(&mut self, action: MarkAction, _window: &mut Window, cx: &mut Context<Self>) {
+        self.run_mark_action(&action, cx);
     }
 }
 

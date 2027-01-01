@@ -78,6 +78,7 @@ use f_office::transaction::SourceDocument;
 use self::layout::{CommandLayout, TopRows};
 use self::step_list::{StepList, StepsOf};
 use crate::clipboard::PasteKind;
+use crate::comment_marks::{CommentMarks, EmojiPictures, MarkAction, MarkSupport};
 use crate::contract::{
     CommandOutcome, CommentThread, EditRange, EditRefusal, EditStep, EditingAccess, EditingMode,
     EditorCommand, EditorSession, EditorViewState, HostAction, HostCapabilities, PageSetup,
@@ -513,6 +514,8 @@ pub struct ChromeState {
     pub roster: Rc<Roster>,
     /// The photos of the accounts on the cards, by the account's ID, once they are loaded.
     pub photos: Rc<Photos>,
+    /// The marks on the comments that the app keeps beside the file.
+    pub marks: ShownMarks,
     /// The other people who write a reply to a comment now.
     pub replying: Vec<ReplyingPerson>,
     /// How many times the person's commands changed the document, which ends the offer to undo
@@ -526,6 +529,19 @@ impl ChromeState {
     pub(crate) fn lays_out(&self) -> bool {
         self.view.editing_mode != EditingMode::Viewing && self.access == EditingAccess::Edit
     }
+}
+
+/// The marks on the comments that the cards show, and what the person may do with them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShownMarks {
+    /// The reactions, and the comments that mention the reader.
+    pub marks: Rc<CommentMarks>,
+    /// The marks that the host stores for the reader, without which the panel offers none.
+    pub support: MarkSupport,
+    /// The reader's account.
+    pub reader: Option<String>,
+    /// The pictures of the emoji that the host draws; the text draws the others.
+    pub emoji: Rc<EmojiPictures>,
 }
 
 /// What the review panel shows of the current version: its comment threads and its tracked
@@ -706,23 +722,30 @@ impl ReviewItems {
     /// The ID of the first comment that answers the change of the text `shown`, in the text that
     /// shows every change.
     pub fn reply_on(&self, shown: EditRange) -> Option<String> {
-        self.entries.iter().find_map(|entry| {
-            let ReviewEntry::Change {
-                change,
-                with,
-                replies,
-            } = entry
-            else {
-                return None;
-            };
-            let change = self.changes.get(*change)?;
-            let with = with.and_then(|with| self.changes.get(with));
-            if review_panel::whole_change(change, with) != shown {
-                return None;
+        let thread = self.replies_on(shown)?.into_iter().next()?;
+        Some(thread.comment.id.clone())
+    }
+
+    /// The threads that answer the change of the text `shown`, in the text that shows every
+    /// change; none when no card has it.
+    pub fn replies_on(&self, shown: EditRange) -> Option<Vec<&CommentThread>> {
+        self.entries.iter().find_map(|entry| match entry {
+            ReviewEntry::Change { replies, .. } if self.shown_change(entry) == Some(shown) => {
+                let replies = replies.iter();
+                Some(replies.filter_map(|at| self.threads.get(*at)).collect())
             }
-            let thread = self.threads.get(*replies.first()?)?;
-            Some(thread.comment.id.clone())
+            _ => None,
         })
+    }
+
+    /// The text of the card `entry` of a change, in the text that shows every change; none for the
+    /// card of a thread.
+    pub fn shown_change(&self, entry: &ReviewEntry) -> Option<EditRange> {
+        let ReviewEntry::Change { change, with, .. } = entry else {
+            return None;
+        };
+        let with = with.and_then(|with| self.changes.get(with));
+        Some(review_panel::whole_change(self.changes.get(*change)?, with))
     }
 }
 
@@ -915,6 +938,10 @@ pub trait ChromeTarget: Render + Focusable {
     ) {
     }
 
+    /// Carries out what the person does with the marks of a comment: a reaction, a mention, or the
+    /// sight of a comment that mentions them.
+    fn mark_action(&mut self, _action: MarkAction, _window: &mut Window, _cx: &mut Context<Self>) {}
+
     /// Returns `true` once on the first window after a desktop upgrade so What's New opens
     /// automatically once per upgrade (never on a fresh install).
     fn take_pending_whats_new(&mut self, _cx: &mut Context<Self>) -> bool {
@@ -969,6 +996,8 @@ type PendingWhatsNewTaker = Rc<dyn Fn(&mut App) -> bool>;
 /// Carries out an action of the desktop account control.
 type AccountActionRunner = Rc<dyn Fn(AccountAction, &mut Window, &mut App)>;
 type PresenceActionRunner = Rc<dyn Fn(PresenceAction, &mut Window, &mut App)>;
+/// Carries out what the person does with the marks of a comment.
+type MarkActionRunner = Rc<dyn Fn(MarkAction, &mut Window, &mut App)>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -999,6 +1028,7 @@ struct Target {
     take_pending_whats_new: PendingWhatsNewTaker,
     account_action: AccountActionRunner,
     presence_action: PresenceActionRunner,
+    mark_action: MarkActionRunner,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -1172,6 +1202,14 @@ impl Target {
                 },
             )
         };
+        let mark_action = {
+            let entity = entity.clone();
+            Rc::new(
+                move |action: MarkAction, window: &mut Window, cx: &mut App| {
+                    entity.update(cx, |target, cx| target.mark_action(action, window, cx));
+                },
+            )
+        };
         Target {
             view: entity.into(),
             focus,
@@ -1199,6 +1237,7 @@ impl Target {
             take_pending_whats_new,
             account_action,
             presence_action,
+            mark_action,
             config,
         }
     }
@@ -1638,6 +1677,8 @@ impl EditorShell {
         self.dialog_changed(&state, window, cx);
         self.toast_changed(&state, window, cx);
         self.share_reply(&state, window, cx);
+        self.close_stale_picker(&state, window, cx);
+        self.see_mentions(&state, window, cx);
         self.account_changed(state.account.as_ref(), window, cx);
         self.cached_state = (!dialog_changed).then_some(state);
         cx.notify();
@@ -2112,6 +2153,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         author_signed_in: false,
         roster: Rc::default(),
         photos: Rc::default(),
+        marks: ShownMarks::default(),
         replying: Vec::new(),
         own_edits: 0,
     }

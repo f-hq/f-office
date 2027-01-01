@@ -131,6 +131,8 @@ pub enum Icon {
     Person,
     /// A speech bubble with a pencil: Suggesting.
     Suggest,
+    /// A smiling face with a plus: a reaction to a comment.
+    AddReaction,
     /// An eye: Viewing.
     Eye,
     /// A speech bubble with lines of text: the review panel.
@@ -223,7 +225,7 @@ const ASKED_SIDE: f32 = 16.0;
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 77] = [
+    pub const ALL: [Icon; 78] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -279,6 +281,7 @@ impl Icon {
         Icon::WindowRestore,
         Icon::Person,
         Icon::Suggest,
+        Icon::AddReaction,
         Icon::Eye,
         Icon::Comments,
         Icon::WrapInLine,

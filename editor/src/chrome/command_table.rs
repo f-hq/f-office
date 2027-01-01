@@ -24,6 +24,7 @@ use super::command::{
 };
 use super::measure::{UNITS, unit_label, unit_label_for, unit_name};
 use super::palette::STANDARD_COLORS;
+use super::review_panel::marks::PICKER_CONTEXT;
 use super::{dialogs, find_bar, step_list, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -1362,6 +1363,41 @@ pub fn context_key_specs() -> &'static [ContextKeySpec] {
         ContextKeySpec {
             key: "escape",
             context: step_list::CONTEXT,
+            action: || Cancel.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "up",
+            context: PICKER_CONTEXT,
+            action: || table_picker::GridUp.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "down",
+            context: PICKER_CONTEXT,
+            action: || table_picker::GridDown.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "left",
+            context: PICKER_CONTEXT,
+            action: || table_picker::GridLeft.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "right",
+            context: PICKER_CONTEXT,
+            action: || table_picker::GridRight.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "enter",
+            context: PICKER_CONTEXT,
+            action: || Confirm { secondary: false }.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "space",
+            context: PICKER_CONTEXT,
+            action: || Confirm { secondary: false }.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "escape",
+            context: PICKER_CONTEXT,
             action: || Cancel.boxed_clone(),
         },
         ContextKeySpec {

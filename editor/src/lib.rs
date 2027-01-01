@@ -36,6 +36,7 @@ pub mod channel;
 pub mod chrome;
 pub mod clipboard;
 pub mod collab;
+pub mod comment_marks;
 pub mod contract;
 pub mod cursors;
 pub mod dates;

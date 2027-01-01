@@ -11,7 +11,11 @@
 //! was deleted, and the resolved ones, wait in two groups at the end, which a click opens; a
 //! thread comes back to its place when its text does.
 //!
-//! The head holds the display of the changes on the pages (All Markup, Simple Markup and No
+//! The tabs of the head choose the cards: all of them, those that mention the reader, the open ones
+//! and the resolved ones. Under each comment stand the emoji of its readers, and an `@` in a field
+//! opens the list of the people to mention ([`marks`]).
+//!
+//! The head also holds the display of the changes on the pages (All Markup, Simple Markup and No
 //! Markup, as in Word), the author whose cards show, and Accept all and Reject all, which take the
 //! changes of that author, or those of everyone.
 //!
@@ -24,6 +28,8 @@
 //! **Verified** for an account that the live room checked and the editor can name, **via** the person
 //! for an agent, and **Imported from Word** for a name that only the opened file gives
 //! ([`Origin`]). The name in the document alone never verifies a person.
+
+pub mod marks;
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -44,6 +50,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+use self::marks::{Field, MarksUi, comment_text, comments_of, unread_mark};
 use super::avatar_stack::{AGENT_CORNER, avatar_colors, initial};
 use super::command_table::{MARKUP_DISPLAYS, RunCommand, markup_label_for};
 use super::format_words::format_words;
@@ -420,7 +427,9 @@ pub(super) struct ReviewPanelState {
     deleted_open: bool,
     /// Whether the group of resolved threads is open.
     resolved_open: bool,
-    _events: [Subscription; 2],
+    /// The tab, the reaction picker and the list of people.
+    marks: MarksUi,
+    _events: [Subscription; 4],
 }
 
 impl ReviewPanelState {
@@ -462,6 +471,14 @@ impl ReviewPanelState {
                 _ => {}
             },
         );
+        let draft_caret =
+            cx.observe_in(&draft, window, |shell: &mut EditorShell, _, window, cx| {
+                shell.follow_mention(Field::Draft, window, cx);
+            });
+        let reply_caret =
+            cx.observe_in(&reply, window, |shell: &mut EditorShell, _, window, cx| {
+                shell.follow_mention(Field::Reply, window, cx);
+            });
         ReviewPanelState {
             draft,
             reply,
@@ -470,7 +487,8 @@ impl ReviewPanelState {
             replying: None,
             deleted_open: false,
             resolved_open: false,
-            _events: [draft_events, reply_events],
+            marks: MarksUi::new(cx),
+            _events: [draft_events, reply_events, draft_caret, reply_caret],
         }
     }
 
@@ -496,6 +514,7 @@ impl ReviewPanelState {
         self.author = None;
         self.deleted_open = false;
         self.resolved_open = false;
+        self.marks.forget_file();
     }
 
     /// The author whose cards show among `review`'s: none once no card is theirs.
@@ -505,10 +524,11 @@ impl ReviewPanelState {
             .filter(|author| review.authors.iter().any(|known| known == author))
     }
 
-    /// Whether one of the panel's fields has the focus.
+    /// Whether one of the panel's fields or the reaction picker has the focus.
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.draft.focus_handle(cx).contains_focused(window, cx)
             || self.reply.focus_handle(cx).contains_focused(window, cx)
+            || self.marks.has_focus(window, cx)
     }
 }
 
@@ -540,8 +560,13 @@ impl EditorShell {
             return;
         }
         let date = utc_now_text();
-        let posted = self.run_editor(EditorCommand::AddComment { text, date }, window, cx);
-        if posted.is_some() {
+        let before = Self::comment_ids(&self.state(cx));
+        let add = EditorCommand::AddComment {
+            text: text.clone(),
+            date,
+        };
+        if self.run_editor(add, window, cx).is_some() {
+            self.tell_mentions(&text, &before, window, cx);
             self.review_panel
                 .draft
                 .update(cx, |field, cx| field.set_value("", window, cx));
@@ -568,6 +593,7 @@ impl EditorShell {
             return;
         }
         let date = utc_now_text();
+        let (written, before) = (text.clone(), Self::comment_ids(&self.state(cx)));
         let comment = match &open {
             OpenCard::Thread(comment) => Some(comment.clone()),
             OpenCard::Change(change, _) => self.state(cx).review.reply_on(*change),
@@ -585,6 +611,7 @@ impl EditorShell {
             }
         };
         if self.run_editor(reply, window, cx).is_some() {
+            self.tell_mentions(&written, &before, window, cx);
             self.review_panel
                 .reply
                 .update(cx, |field, cx| field.set_value("", window, cx));
@@ -643,8 +670,16 @@ impl EditorShell {
                 cx,
             );
         }
+        let state = self.state(cx);
+        let answers = Allowed::of(&state).comments()
+            && (state.review.threads.iter())
+                .any(|thread| thread.comment.id == comment && !thread.resolved);
         self.open_card(OpenCard::Thread(comment), window, cx);
-        self.review_panel.reply.focus_handle(cx).focus(window, cx);
+        if answers {
+            self.review_panel.reply.focus_handle(cx).focus(window, cx);
+        } else {
+            self.focus_document(window, cx);
+        }
         cx.notify();
     }
 
@@ -655,7 +690,10 @@ impl EditorShell {
                 .reply
                 .update(cx, |field, cx| field.set_value("", window, cx));
             self.review_panel.open = Some(card);
-            self.share_reply(&self.state(cx), window, cx);
+            self.review_panel.marks.card_opened();
+            let state = self.state(cx);
+            self.share_reply(&state, window, cx);
+            self.see_mentions(&state, window, cx);
         }
     }
 
@@ -706,12 +744,15 @@ impl EditorShell {
             .gap(px(GAP))
             .p(px(GAP));
         if state.view.active_dialog == Some(UiDialog::CommentDraft) {
-            panel = panel.child(self.render_draft(allowed, &colors, cx));
+            panel = panel.child(self.render_draft(allowed, &colors, window, cx));
         } else {
             panel = panel.child(self.render_panel_head(state, allowed, cx));
         }
         let entries = &review.entries;
         let author = self.review_panel.shown_author(review);
+        let filter = self.review_panel.shown_filter(&state.marks);
+        let marks = &state.marks.marks;
+        let mut empty = true;
         let (mut deleted, mut resolved) = (Vec::new(), Vec::new());
         for (index, entry) in entries.iter().enumerate() {
             if author.is_some_and(|author| !review.is_by(entry, author)) {
@@ -722,12 +763,17 @@ impl EditorShell {
                     let Some(found) = review.threads.get(*thread) else {
                         continue;
                     };
+                    if !filter.shows_thread(found, marks) {
+                        continue;
+                    }
+                    empty = false;
                     if found.resolved {
                         resolved.push(*thread);
                     } else if review.text_deleted(found) {
                         deleted.push((index, *thread));
                     } else {
-                        panel = panel.child(self.render_thread(index, found, allowed, &colors, cx));
+                        panel = panel
+                            .child(self.render_thread(index, found, allowed, &colors, window, cx));
                     }
                 }
                 ReviewEntry::Change {
@@ -746,28 +792,38 @@ impl EditorShell {
                         .iter()
                         .filter_map(|reply| review.threads.get(*reply))
                         .collect();
+                    if !filter.shows_change(&replies, marks) {
+                        continue;
+                    }
+                    empty = false;
                     panel = panel.child(self.render_change(
                         index,
                         (found, writer),
                         (with, &replies),
                         allowed,
                         &colors,
+                        window,
                         cx,
                     ));
                 }
             }
         }
+        if empty && state.view.active_dialog != Some(UiDialog::CommentDraft) {
+            panel = panel.child(empty_note(entries.is_empty(), cx));
+        }
+        let alone = !review.has_open() || filter.opens_groups();
         if !deleted.is_empty() {
-            panel = panel.child(self.render_deleted(&deleted, review, allowed, &colors, cx));
+            panel =
+                panel.child(self.render_deleted((&deleted, alone), allowed, &colors, window, cx));
         }
         if !resolved.is_empty() {
-            panel = panel.child(self.render_resolved(&resolved, review, allowed, &colors, cx));
+            panel = panel.child(self.render_resolved((&resolved, alone), allowed, &colors, cx));
         }
         Some(panel.into_any_element())
     }
 
-    /// The head of the panel: its name and the button that closes it, the lists of the markup
-    /// displays and of the authors, and Accept all and Reject all as the person may.
+    /// The head of the panel: its name and the button that closes it, the tabs of the cards, the
+    /// lists of the markup displays and of the authors, and Accept all and Reject all as the person may.
     fn render_panel_head(
         &self,
         state: &ChromeState,
@@ -808,6 +864,7 @@ impl EditorShell {
             .gap(px(4.0))
             .w(px(CARD_WIDTH))
             .child(title)
+            .child(self.render_filters(state, cx))
             .child(lists)
             .children(self.render_review_all(state, allowed, cx))
             .into_any_element()
@@ -865,10 +922,10 @@ impl EditorShell {
                     let shell = shell.clone();
                     let checked = author == current;
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                        move |_, _, cx| {
+                        move |_, window, cx| {
                             // The shell is gone only with its window.
                             let _ = shell.update(cx, |shell, cx| {
-                                shell.show_author(author.clone(), cx);
+                                shell.show_author(author.clone(), window, cx);
                             });
                         },
                     ));
@@ -879,9 +936,14 @@ impl EditorShell {
     }
 
     /// Shows the cards of `author` alone, or with none those of everyone.
-    pub fn show_author(&mut self, author: Option<String>, cx: &mut Context<Self>) {
+    pub fn show_author(
+        &mut self,
+        author: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.review_panel.author = author;
-        self.review_panel.open = None;
+        self.close_hidden_card(window, cx);
         cx.notify();
     }
 
@@ -893,6 +955,10 @@ impl EditorShell {
         allowed: Allowed<'_>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // They would take changes that the tab hides.
+        if !(self.review_panel.shown_filter(&state.marks)).shows_every_change() {
+            return None;
+        }
         let author = self.review_panel.shown_author(&state.review);
         let has_changes = (state.review.changes.iter())
             .any(|change| author.is_none_or(|author| change.author == author));
@@ -937,6 +1003,7 @@ impl EditorShell {
         &self,
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
@@ -967,7 +1034,8 @@ impl EditorShell {
                         shell.post_comment(window, cx);
                     })),
             ));
-        card(cx)
+        let people = self.render_people(Field::Draft, colors, window, cx);
+        Self::with_people_keys(card(cx), Field::Draft, cx)
             .id("review-draft")
             .debug_selector(|| "review-draft".to_owned())
             .border_color(palette.accent.hsla())
@@ -988,7 +1056,12 @@ impl EditorShell {
                 colors,
                 cx,
             ))
-            .child(field(&self.review_panel.draft, cx))
+            .child(
+                div()
+                    .relative()
+                    .child(field(&self.review_panel.draft, cx))
+                    .children(people),
+            )
             .child(buttons)
             .into_any_element()
     }
@@ -1001,6 +1074,7 @@ impl EditorShell {
         thread: &CommentThread,
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
@@ -1031,7 +1105,7 @@ impl EditorShell {
             } else {
                 palette.line.hsla()
             });
-        body = body.child(self.render_comments(thread, resolve, allowed, colors, cx));
+        body = body.child(self.render_comments((thread, open), resolve, allowed, colors, cx));
         if colors.state.review.text_deleted(thread) {
             body = body.child(
                 div()
@@ -1041,7 +1115,7 @@ impl EditorShell {
             );
         }
         if open && allowed.comments() {
-            body = body.child(self.render_reply(index, cx));
+            body = body.child(self.render_reply(index, colors, window, cx));
         }
         let range = thread.range;
         body.on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
@@ -1051,7 +1125,13 @@ impl EditorShell {
     }
 
     /// The reply field of the open card, the card `index`, and the button that posts its text.
-    fn render_reply(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_reply(
+        &self,
+        index: usize,
+        colors: &Colors<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let has_text = !self.review_panel.reply.read(cx).value().trim().is_empty();
         let post = Button::new(("review-reply", index))
             .primary()
@@ -1061,7 +1141,8 @@ impl EditorShell {
             .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
                 shell.post_reply(window, cx);
             }));
-        div()
+        let people = self.render_people(Field::Reply, colors, window, cx);
+        Self::with_people_keys(div(), Field::Reply, cx)
             .flex()
             .flex_col()
             .gap(px(GAP))
@@ -1071,7 +1152,9 @@ impl EditorShell {
             .child(
                 div()
                     .debug_selector(|| "review-reply-field".to_owned())
-                    .child(field(&self.review_panel.reply, cx)),
+                    .relative()
+                    .child(field(&self.review_panel.reply, cx))
+                    .children(people),
             )
             .child(
                 div()
@@ -1084,10 +1167,11 @@ impl EditorShell {
     }
 
     /// The comments of `thread`, the first with `action` beside its author, each with its date,
-    /// its text and its delete as the person may, and the people who write a reply to it now.
+    /// its text, its emoji and its delete as the person may, and the people who write a reply to it
+    /// now. `open` says that it is on the open card.
     fn render_comments(
         &self,
-        thread: &CommentThread,
+        (thread, open): (&CommentThread, bool),
         action: Option<gpui::Div>,
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
@@ -1096,7 +1180,8 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let mut list = div().flex().flex_col().gap(px(GAP));
         let mut action = action;
-        for comment in std::iter::once(&thread.comment).chain(&thread.replies) {
+        let marks = &colors.state.marks.marks;
+        for comment in comments_of(thread) {
             let writer = Writer::of_comment(&colors.state.review, comment);
             let mut row = author_row(
                 writer,
@@ -1105,6 +1190,7 @@ impl EditorShell {
                 colors,
                 cx,
             );
+            row = row.children(unread_mark(comment, marks, cx));
             if let Some(action) = action.take() {
                 row = row.child(action);
             }
@@ -1132,8 +1218,9 @@ impl EditorShell {
                 div()
                     .text_size(px(size::TEXT))
                     .text_color(palette.ink.hsla())
-                    .child(SharedString::from(comment.text.clone())),
+                    .child(comment_text(&comment.text, &colors.state.roster, cx)),
             );
+            list = list.children(self.render_reactions(comment, open, allowed, colors, cx));
         }
         let people = (colors.state.replying.iter())
             .filter(|person| person.comment == thread.comment.id)
@@ -1166,6 +1253,7 @@ impl EditorShell {
         (with, replies): (Option<&TrackedChange>, &[&CommentThread]),
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
@@ -1198,10 +1286,10 @@ impl EditorShell {
                     .child(change_words(change, with, cx)),
             );
         for reply in replies {
-            body = body.child(self.render_comments(reply, None, allowed, colors, cx));
+            body = body.child(self.render_comments((reply, open), None, allowed, colors, cx));
         }
         if open && allowed.comments() {
-            body = body.child(self.render_reply(index, cx));
+            body = body.child(self.render_reply(index, colors, window, cx));
         }
         body.on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
             shell.open_change(((shown, scope), range), window, cx);
@@ -1304,13 +1392,14 @@ impl EditorShell {
     }
 
     /// The start of the group `group` of `count` threads: a line with their number, which opens
-    /// and closes the group. Returns whether the group shows its cards: with no open item beside
-    /// it, the group is what the person opened the panel for, and it is always open.
+    /// and closes the group. Returns whether the group shows its cards: `alone`, with no open item
+    /// beside it or under a tab that asks for its threads, it is what the person opened the panel
+    /// for, and it is always open.
     fn render_thread_group(
         &self,
         group: Group,
         count: usize,
-        review: &ReviewItems,
+        alone: bool,
         cx: &mut Context<Self>,
     ) -> (gpui::Div, bool) {
         let palette = ChromeTheme::palette(cx);
@@ -1326,7 +1415,6 @@ impl EditorShell {
                 self.review_panel.resolved_open,
             ),
         };
-        let alone = !review.has_open();
         let words = t_fmt(cx, message, &[("count", Arg::Uint(count))]);
         let line = if alone {
             div()
@@ -1364,13 +1452,14 @@ impl EditorShell {
     /// person writes stays before them.
     fn render_deleted(
         &self,
-        deleted: &[(usize, usize)],
-        review: &ReviewItems,
+        (deleted, alone): (&[(usize, usize)], bool),
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (mut group, open) = self.render_thread_group(Group::Deleted, deleted.len(), review, cx);
+        let review = &colors.state.review;
+        let (mut group, open) = self.render_thread_group(Group::Deleted, deleted.len(), alone, cx);
         for (index, thread) in deleted {
             let Some(found) = review.threads.get(*thread) else {
                 continue;
@@ -1378,24 +1467,24 @@ impl EditorShell {
             let kept = matches!(&self.review_panel.open,
                 Some(OpenCard::Thread(id)) if *id == found.comment.id);
             if open || kept {
-                group = group.child(self.render_thread(*index, found, allowed, colors, cx));
+                group = group.child(self.render_thread(*index, found, allowed, colors, window, cx));
             }
         }
         group.into_any_element()
     }
 
-    /// The group of resolved threads, whose cards have Reopen.
+    /// The group of resolved threads, whose cards have Reopen. A click on one selects its text.
     fn render_resolved(
         &self,
-        resolved: &[usize],
-        review: &ReviewItems,
+        (resolved, alone): (&[usize], bool),
         allowed: Allowed<'_>,
         colors: &Colors<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
+        let review = &colors.state.review;
         let (mut group, open) =
-            self.render_thread_group(Group::Resolved, resolved.len(), review, cx);
+            self.render_thread_group(Group::Resolved, resolved.len(), alone, cx);
         if !open {
             return group.into_any_element();
         }
@@ -1419,13 +1508,24 @@ impl EditorShell {
                     }));
                 named(format!("review-reopen-{index}"), button)
             });
+            let id = found.comment.id.clone();
+            let range = found.range;
+            let chosen =
+                matches!(&self.review_panel.open, Some(OpenCard::Thread(open)) if *open == id);
             group = group.child(
                 card(cx)
                     .id(("review-resolved-thread", index))
                     .debug_selector(move || format!("review-resolved-{index}"))
-                    .border_color(palette.line.hsla())
+                    .border_color(if chosen {
+                        palette.accent.hsla()
+                    } else {
+                        palette.line.hsla()
+                    })
                     .opacity(0.8)
-                    .child(self.render_comments(found, reopen, allowed, colors, cx)),
+                    .child(self.render_comments((found, chosen), reopen, allowed, colors, cx))
+                    .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                        shell.open_thread(id.clone(), range, window, cx);
+                    })),
             );
         }
         group.into_any_element()
@@ -1589,7 +1689,6 @@ fn author_row(
     cx: &App,
 ) -> gpui::Div {
     let palette = ChromeTheme::palette(cx);
-    let (fill, ink) = colors.avatar(writer);
     let author = colors.shown_name(writer);
     let origin = colors.origin(writer);
     let corner = if origin == Origin::Agent {
@@ -1611,29 +1710,13 @@ fn author_row(
         (origin == Origin::Imported).then(|| t(cx, MessageKey::EditorReviewImportedFromWord));
     let details = [via, imported, date].into_iter().flatten();
     let photo = colors.photo(writer);
-    let face = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(AVATAR))
-        .rounded(px(corner))
-        .bg(rgb(fill))
-        .text_color(Hsla::from(rgb(ink)))
-        .text_size(px(AVATAR * 0.45))
-        .font_weight(FontWeight::MEDIUM)
-        .map(|face| match photo {
-            Some(photo) => {
-                let name = format!("review-photo-{key}");
-                face.debug_selector(move || name).child(
-                    img(photo.clone())
-                        .size(px(AVATAR))
-                        .rounded(px(corner))
-                        .object_fit(ObjectFit::Cover),
-                )
-            }
-            None => face.child(initial(author)),
-        });
+    let face = face(photo, author, colors.avatar(writer), (AVATAR, corner)).when(
+        photo.is_some(),
+        |face| {
+            let name = format!("review-photo-{key}");
+            face.debug_selector(move || name)
+        },
+    );
     let words = div()
         .flex()
         .flex_col()
@@ -1678,6 +1761,53 @@ fn author_row(
         .gap(px(GAP))
         .child(face)
         .child(words)
+}
+
+/// The avatar of the person `name` of the side and the corner `(side, corner)`: their photo, or
+/// else the initial of their name in `ink` on `fill`.
+fn face(
+    photo: Option<&Arc<RenderImage>>,
+    name: &str,
+    (fill, ink): (u32, u32),
+    (side, corner): (f32, f32),
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(side))
+        .rounded(px(corner))
+        .bg(rgb(fill))
+        .text_color(Hsla::from(rgb(ink)))
+        .text_size(px(side * 0.45))
+        .font_weight(FontWeight::MEDIUM)
+        .map(|face| match photo {
+            Some(photo) => face.child(
+                img(photo.clone())
+                    .size(px(side))
+                    .rounded(px(corner))
+                    .object_fit(ObjectFit::Cover),
+            ),
+            None => face.child(initial(name)),
+        })
+}
+
+/// What the panel says without a card: that the document has none, or that the tab and the author
+/// chose none.
+fn empty_note(bare: bool, cx: &App) -> AnyElement {
+    let message = if bare {
+        MessageKey::ViewerReviewEmpty
+    } else {
+        MessageKey::ViewerReviewEmptyFiltered
+    };
+    div()
+        .debug_selector(|| "review-empty".to_owned())
+        .p(px(12.0))
+        .text_size(px(size::TEXT))
+        .text_color(ChromeTheme::palette(cx).muted.hsla())
+        .child(t(cx, message))
+        .into_any_element()
 }
 
 /// The mark beside a verified name: a small check and the word.
