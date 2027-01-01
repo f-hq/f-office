@@ -235,6 +235,44 @@ fn leaves_out_a_shape_or_picture_without_a_size_with_a_warning() {
 }
 
 #[test]
+fn reads_an_inline_vml_rect_picture_and_skips_non_rect_shapes() {
+    // Inline v:rect with an image reads as a picture without its shape fill or stroke.
+    let rect = parse(
+        r##"<v:rect style="width:120pt;height:60pt" fillcolor="#ff00ff" strokecolor="#000000" strokeweight="4pt"><v:imagedata r:id="rId1" cropleft="32768f"/></v:rect>"##,
+    );
+    let mut reader = PartReader::new(&rect);
+    let content = read(&mut reader, rect.root().unwrap());
+    let mut warnings = crate::Warnings::new();
+    reader.finish(&mut warnings);
+    assert!(warnings.iter().next().is_none());
+    let Some(Content::Object {
+        width,
+        height,
+        picture: Some(pic),
+        ..
+    }) = content
+    else {
+        panic!("expected inline picture from v:rect, got {content:?}");
+    };
+    assert_eq!(width, css::length("120pt").unwrap());
+    assert_eq!(height, css::length("60pt").unwrap());
+    assert_eq!(pic.crop.left, 50_000);
+    // Non-rectangular inline image shapes still warn because their clip outline is not yet drawn.
+    assert_eq!(
+        warning_kinds(
+            r#"<v:roundrect style="width:120pt;height:60pt"><v:imagedata r:id="a"/></v:roundrect>"#
+        ),
+        [("picture-skipped", 1)]
+    );
+    assert_eq!(
+        warning_kinds(
+            r#"<v:oval style="width:120pt;height:60pt"><v:imagedata r:id="a"/></v:oval>"#
+        ),
+        [("picture-skipped", 1)]
+    );
+}
+
+#[test]
 fn reads_a_floating_picture_without_the_look_of_its_shape() {
     let doc = parse(
         r##"<v:shape type="#_x0000_t75" style="position:absolute;margin-left:378.9pt;margin-top:-10.8pt;width:95.1pt;height:32.25pt;z-index:-251659264"><v:imagedata r:id="rId1"/><w10:wrap type="square"/></v:shape>"##,
@@ -1245,8 +1283,9 @@ fn leaves_out_a_later_shape_and_a_picture_in_its_line_outside_v_shape_with_a_war
             r#"<v:{element} style="{style}width:10pt;height:10pt"><v:imagedata r:id="a"/></v:{element}>"#
         )
     };
+    assert_eq!(warning_kinds(&picture("rect", "")), []);
     assert_eq!(
-        warning_kinds(&picture("rect", "")),
+        warning_kinds(&picture("roundrect", "")),
         [("picture-skipped", 1)]
     );
     // A floating picture reads from any shape element.

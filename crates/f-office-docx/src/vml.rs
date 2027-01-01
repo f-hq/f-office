@@ -149,14 +149,15 @@ const POSITION: &Values<CssPosition> = &Values::new(&[
     another("relative", CssPosition::InLine),
 ]);
 
-/// Reads a picture in its text line: a `v:shape` `shape` with a `v:imagedata` that names an
-/// image ([`image_data`]), whose CSS `style` gives its size. Anything else gives `None`, a
-/// linked image with a warning ([`embedded_image`]), and such a picture without a CSS width or
-/// height, or in another element than `v:shape`, with a warning too, since no other reader takes
-/// a shape with an image in its line. The shape's text box is not read, with a warning
-/// ([`Feature::VmlPictureTextBox`]). The picture takes its CSS size; the target's quirk
-/// `VmlPictureRoom` says, through the reader's VML sizes, whether a picture that `holder` holds
-/// takes its size and its room from its image once the reader attaches the image.
+/// Reads a picture in its text line: a `v:shape` or `v:rect` `shape` with a `v:imagedata` that
+/// names an image ([`image_data`]), whose CSS `style` gives its size. Anything else gives `None`,
+/// a linked image with a warning ([`embedded_image`]), and such a picture without a CSS width or
+/// height, or in another element than `v:shape` or `v:rect` (such as `v:roundrect` or `v:oval`,
+/// which clip the image to their outline), with a warning too, since no other reader takes a
+/// shape with an image in its line. The shape's fill, border, and text box are not drawn (the
+/// text box with a warning, [`Feature::VmlPictureTextBox`]). The picture takes its CSS size; the
+/// target's quirk `VmlPictureRoom` says, through the reader's VML sizes, whether a picture that
+/// `holder` holds takes its size and its room from its image once the reader attaches the image.
 fn read_inline(
     reader: &mut PartReader,
     shape: NodeId,
@@ -165,7 +166,7 @@ fn read_inline(
 ) -> Option<Content> {
     let doc = reader.doc;
     let data = image_data(doc, shape)?;
-    if !doc.is(shape, V, "shape") {
+    if !doc.is(shape, V, "shape") && !doc.is(shape, V, "rect") {
         reader.drawing_skipped(Drawing::Picture, Reason::Unsupported);
         return None;
     }
