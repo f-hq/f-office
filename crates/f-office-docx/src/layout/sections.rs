@@ -414,34 +414,49 @@ impl Layout<'_> {
             .take()
             .or_else(|| self.section_previous.take());
         self.adopt(index);
-        let hand = self.page_hand(self.output.pages.len());
-        let blank = start.hand().map_or_else(
-            || self.restart_on_other_hand(index),
-            |wanted| hand != wanted,
-        );
-        if blank {
-            // Word leaves a blank page, without a header or a footer, to start the section on
-            // the right side. The section starts on the page after it.
+        if self.blank_before(index, start) {
+            // Word leaves a blank page, without a header or a footer, before the section, which
+            // starts on the page after it.
             self.output.blank_pages.push(self.output.pages.len());
             self.new_page();
             self.adopt(index);
         }
-        // A section that starts on an odd or an even page takes a first number of that parity.
+        // A section that starts on an odd or an even page takes a first number of that parity:
+        // a restart moves up to it, and after a blank page the number that follows has it.
         self.number_start = start.first_number(self.number_start);
         self.move_to_body_top(self.output.pages.len());
         self.column_top = self.y;
         self.section_top = super::columns::SectionTop::Placed;
     }
 
+    /// Whether section `index`, which the page being filled adopts with the start `start`, gets
+    /// a blank page before it. A section on an odd or an even page that goes on with the numbers
+    /// gets one when the number that it goes on with has the other parity, and the blank page
+    /// takes that number. A section that starts its numbers again gets one only on facing pages
+    /// ([`Self::restart_on_other_hand`]). The page's hand plays no part in the first case, so
+    /// without facing pages a page's number and its hand stay as they were.
+    fn blank_before(&self, index: usize, start: SectionStart) -> bool {
+        let restarts = self.sections.get(index).is_some_and(|s| s.restarts_numbers);
+        match start.hand() {
+            Some(wanted) if !restarts => PageHand::of_number(self.number_start) != wanted,
+            _ => self.restart_on_other_hand(index),
+        }
+    }
+
     /// Whether section `index`, which the page being filled adopts and which starts its numbers
     /// again there, gives that page a number whose parity is of the other hand than the page's
-    /// own on facing pages ([`crate::styles::Settings::facing_pages`]), so that Word leaves a blank page first.
+    /// own on facing pages ([`crate::styles::Settings::facing_pages`]), so that Word leaves a
+    /// blank page first. A section on an odd or an even page counts its first number as moved
+    /// up to the parity of its start ([`SectionStart::first_number`]).
     pub(super) fn restart_on_other_hand(&self, index: usize) -> bool {
-        let restarts = self.sections.get(index).is_some_and(|s| s.restarts_numbers);
+        let Some(layout) = self.sections.get(index) else {
+            return false;
+        };
         let here = self.output.pages.len();
-        restarts
+        let number = layout.start.first_number(self.page_number(here));
+        layout.restarts_numbers
             && self.settings.facing_pages()
-            && PageHand::of_number(self.page_number(here)) != self.page_hand(here)
+            && PageHand::of_number(number) != self.page_hand(here)
     }
 
     /// Updates line numbering when a continuous section begins mid-page: enables or disables line
@@ -801,12 +816,28 @@ mod tests {
             section_pages(&Settings::default(), &plain),
             (vec![(1, right), (1, left), (3, right), (2, left)], vec![])
         );
-        // An odd page start after a right-hand page leaves a blank page, and its restart at 2
-        // takes 3.
-        let blank = [("oddPage", None, 1), ("oddPage", Some(2), 1)];
+        // An odd page start that goes on with the number 2 gets a blank page, which takes 2,
+        // also where the restart before it leaves that number on a right-hand place. The first
+        // page then has 3 on a left-hand page, and an even page start goes on with 4.
+        let continued = [
+            ("nextPage", None, 1),
+            ("nextPage", Some(1), 1),
+            ("oddPage", None, 1),
+            ("evenPage", None, 1),
+        ];
         assert_eq!(
-            section_pages(&Settings::default(), &blank),
-            (vec![(1, right), (2, left), (3, right)], vec![1])
+            section_pages(&Settings::default(), &continued),
+            (
+                vec![(1, right), (1, left), (2, right), (3, left), (4, right)],
+                vec![2]
+            )
+        );
+        // An odd page start that restarts at 5 gets no blank page without facing pages, also on
+        // a left-hand page.
+        let restarted = [("nextPage", None, 1), ("oddPage", Some(5), 1)];
+        assert_eq!(
+            section_pages(&Settings::default(), &restarted),
+            (vec![(1, right), (5, left)], vec![])
         );
     }
 
@@ -821,6 +852,11 @@ mod tests {
         assert_eq!(
             section_pages(&mirrored, &restart),
             (vec![(1, right), (1, left), (1, right)], vec![1])
+        );
+        let odd = [("nextPage", None, 1), ("oddPage", Some(4), 1)];
+        assert_eq!(
+            section_pages(&mirrored, &odd),
+            (vec![(1, right), (4, left), (5, right)], vec![1])
         );
         assert_eq!(
             section_pages(&Settings::default(), &restart),
