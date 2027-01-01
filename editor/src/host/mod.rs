@@ -42,6 +42,7 @@ use crate::chrome::command_table;
 use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
+use crate::chrome::step_list::{STEPS_MOST, StepsOf};
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
     ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
@@ -50,7 +51,7 @@ use crate::chrome::{
 use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
 use crate::contract::{
-    CommandOutcome, DocHost, EditRefusal, EditingAccess, EditorCommand, EditorSession,
+    CommandOutcome, DocHost, EditRefusal, EditStep, EditingAccess, EditorCommand, EditorSession,
     EditorViewState, HostAction, HostCapabilities, MeasurementUnit, NullHost, ObjectAction,
     PageSetup, SelectionFormat, ThemeMode, UiDialog, ZoomLevel,
 };
@@ -1534,6 +1535,14 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn host_capabilities(&self) -> HostCapabilities {
         self.host.capabilities()
+    }
+
+    fn steps(&self, of: StepsOf, cx: &App) -> Vec<EditStep> {
+        let session = self.view.read(cx).session();
+        match of {
+            StepsOf::Undo => session.undo_list(STEPS_MOST),
+            StepsOf::Redo => session.redo_list(STEPS_MOST),
+        }
     }
 
     fn dispatch(

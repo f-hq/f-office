@@ -145,7 +145,10 @@ impl CommandEffect {
     #[must_use]
     pub const fn of(command: &EditorCommand) -> Self {
         match command {
-            EditorCommand::Undo | EditorCommand::Redo => Self::Retract,
+            EditorCommand::Undo
+            | EditorCommand::Redo
+            | EditorCommand::UndoSteps(_)
+            | EditorCommand::RedoSteps(_) => Self::Retract,
             EditorCommand::ImePreedit { .. } => Self::Compose,
             EditorCommand::ImeCancel => Self::CancelComposition,
             _ => Self::Plain,

@@ -244,6 +244,8 @@ pub mod size {
     pub const RULER: f32 = 24.0;
     /// The side of a button of the toolbar (`tool-target`).
     pub const BUTTON: f32 = 30.0;
+    /// The height of an item of a list that a button opens (`menu-height`).
+    pub const MENU_ITEM: f32 = 32.0;
     /// The side of an icon of the toolbar (`tool-icon`).
     pub const ICON: f32 = 18.0;
     /// The side of an icon in the header, a menu or a pane (`small-icon`).

@@ -73,6 +73,7 @@ impl EditorShell {
         let pill = div()
             .id("page-zoom-pill")
             .debug_selector(|| "page-zoom-pill".to_owned())
+            .occlude()
             .absolute()
             .bottom(px(16.0));
         let mut pill = if rtl {

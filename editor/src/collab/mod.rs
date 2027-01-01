@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use f_office::transaction::{
-    ChangeSet, Commit, Edit, EditRange, HistoryMode, NodeKey, SourceDocument, ThreadComment,
-    TrackedChange,
+    ChangeSet, Commit, Edit, EditRange, HistoryMode, HistoryPlace, NodeKey, SourceDocument,
+    ThreadComment, TrackedChange,
 };
 use f_office::{
     ArtPictures, EditableLayoutEngine, FontDatabase, HeadingSection, IncrementalEditUpdate,
@@ -238,6 +238,13 @@ impl SourceHost for SessionHost {
         match self {
             Self::Solo(host) => host.set_markup_mode(mode).map_err(Into::into),
             Self::Room(room) => room.set_markup_mode(mode).map_err(Into::into),
+        }
+    }
+
+    fn history_place(&self) -> HistoryPlace {
+        match self {
+            Self::Solo(host) => host.history_place(),
+            Self::Room(room) => room.history_place(),
         }
     }
 

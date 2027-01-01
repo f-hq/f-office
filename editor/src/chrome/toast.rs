@@ -203,7 +203,7 @@ impl EditorShell {
         cx.notify();
     }
 
-    /// The undo toast while it shows, above the word count pill when the canvas has one.
+    /// The undo toast while it shows, above the status pills when the canvas has one.
     pub(super) fn render_undo_toast(
         &self,
         state: &ChromeState,
@@ -212,7 +212,7 @@ impl EditorShell {
         let offer = self.toast.undo.as_ref()?;
         let palette = ChromeTheme::palette(cx);
         let message = t(cx, offer.message);
-        let bottom = if state.view.show_word_count_pill {
+        let bottom = if self.shows_status_pills(state, cx) {
             56.0
         } else {
             16.0

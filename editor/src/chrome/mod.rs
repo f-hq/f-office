@@ -38,6 +38,7 @@ mod page_zoom_pill;
 pub mod palette;
 pub mod review_panel;
 pub mod rulers;
+pub mod step_list;
 pub mod table_picker;
 mod toast;
 pub mod toolbar;
@@ -72,9 +73,10 @@ use gpui_component::{
 use f_office::transaction::SourceDocument;
 
 use self::layout::{CommandLayout, TopRows};
+use self::step_list::{StepList, StepsOf};
 use crate::clipboard::PasteKind;
 use crate::contract::{
-    CommandOutcome, CommentThread, EditRange, EditRefusal, EditingAccess, EditorCommand,
+    CommandOutcome, CommentThread, EditRange, EditRefusal, EditStep, EditingAccess, EditorCommand,
     EditorSession, EditorViewState, HostAction, HostCapabilities, PageSetup, ReviewPanelMode,
     Selection, SelectionFormat, SourceHost, SyncStatus, ThemeMode, TrackedChange, UiDialog,
     WordCount,
@@ -767,6 +769,12 @@ pub trait ChromeTarget: Render + Focusable {
     /// The host actions that the host carries out.
     fn host_capabilities(&self) -> HostCapabilities;
 
+    /// What the person did in the steps of `of`, the nearest first, for the toolbar's list.
+    fn steps(&self, of: StepsOf, cx: &App) -> Vec<EditStep> {
+        let _ = (of, cx);
+        Vec::new()
+    }
+
     /// Carries out a command of the editor and says what it did, or why the document refused it.
     ///
     /// # Errors
@@ -902,6 +910,8 @@ pub trait ChromeTarget: Render + Focusable {
 type StateReader = Rc<dyn Fn(&App) -> ChromeState>;
 /// Says whether the view or its host supports a command.
 type SupportTest = Rc<dyn Fn(&Command, &App) -> bool>;
+/// Names the steps that an undo or a redo takes.
+type StepReader = Rc<dyn Fn(StepsOf, &App) -> Vec<EditStep>>;
 /// Runs a command on the view or hands it to the host; gives what an editor command did.
 type CommandRunner = Rc<dyn Fn(Command, &mut Window, &mut App) -> Option<CommandOutcome>>;
 /// Forgets the view's last refusal.
@@ -949,6 +959,7 @@ struct Target {
     focus: FocusHandle,
     state: StateReader,
     supports: SupportTest,
+    steps: StepReader,
     run: CommandRunner,
     clear_refusal: RefusalClearer,
     start_rename: RenameStarter,
@@ -1043,6 +1054,10 @@ impl Target {
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 entity.update(cx, |target, cx| target.request_close(window, cx))
             })
+        };
+        let steps = {
+            let entity = entity.clone();
+            Rc::new(move |of: StepsOf, cx: &App| entity.read(cx).steps(of, cx))
         };
         let recent_documents = {
             let entity = entity.clone();
@@ -1144,6 +1159,7 @@ impl Target {
             start_rename,
             set_auto_save,
             request_close,
+            steps,
             recent_documents,
             open_recent,
             remove_recent,
@@ -1240,6 +1256,7 @@ pub struct EditorShell {
     /// The open file, by its number in the state.
     file: u64,
     table_picker: Entity<table_picker::TablePicker>,
+    step_list: Entity<StepList>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
     connect_agent_popover: connect_agent_popover::ConnectAgentPopoverState,
@@ -1288,6 +1305,7 @@ impl EditorShell {
         let review_panel = review_panel::ReviewPanelState::new(window, cx);
         let shell_weak = cx.entity().downgrade();
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
+        let step_list = cx.new(|cx| StepList::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
         let documents_panel = documents_panel::DocumentsPanelState::new(cx);
         let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
@@ -1308,6 +1326,7 @@ impl EditorShell {
             panel_fits: review_panel::fits(window),
             file: state.file,
             table_picker,
+            step_list,
             dialogs,
             documents_panel,
             connect_agent_popover,
@@ -1776,9 +1795,7 @@ impl Render for EditorShell {
             .child(self.target.view.clone())
             .children(self.render_ruler_guide(&state, cx));
         if !config.paper_only {
-            if state.view.show_word_count_pill {
-                canvas = canvas.child(self.render_word_count_pill(&state, cx));
-            }
+            canvas = canvas.children(self.render_status_pills(&state, cx));
             canvas = canvas.children(self.render_page_zoom_pill(&state, cx));
         }
         match dialog {

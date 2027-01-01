@@ -5,7 +5,8 @@
 //! single/double/triple clicks and drag selections, moves of the pointer over text and tables,
 //! clicks on pictures and their wrap, toolbar clicks, menu commands, right-click `PageMenuItem`
 //! actions, `Shift+F10`, dialogs/popovers + `Escape`, zoom, table-cell `Tab`, markup display,
-//! editing mode, Accept All and Reject All, undo/redo, copy/cut/paste) from 6 varied initial
+//! editing mode, Accept All and Reject All, undo/redo, the lists of Undo and Redo, typing in
+//! Overtype, copy/cut/paste) from 6 varied initial
 //! document archetypes.
 //!
 //! Asserts strict invariants on EVERY tick:
@@ -33,14 +34,15 @@ use f_office_docx::TextStory;
 use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
+use f_office_editor::chrome::step_list::{STEPS_MOST, StepsOf};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
 use f_office_editor::chrome::{ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _,
-    EditPosition, EditingMode, EditorCommand, EditorSession, FindQuery, HighlightColor, HostAction,
-    HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NullHost,
-    ObjectAction, ObjectWrap, Rect, Selection, TableEdit, ThemeMode, ZoomLevel,
+    EditPosition, EditStep, EditingMode, EditorCommand, EditorSession, FindQuery, HighlightColor,
+    HostAction, HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit,
+    NullHost, ObjectAction, ObjectWrap, Rect, Selection, TableEdit, ThemeMode, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -211,6 +213,14 @@ impl InitialDoc {
 #[derive(Clone, Debug)]
 enum Step {
     TypeText(&'static str),
+    /// Opens the list of Undo or Redo with its arrow, marks up to `marks` steps, and ends it.
+    UndoOrRedoList {
+        of: StepsOf,
+        marks: usize,
+        end: ListEnd,
+    },
+    /// Switches to Overtype with the status bar's pill, types, and switches back.
+    Overtype(&'static str),
     Key(&'static str),
     ClickOffset {
         offset: usize,
@@ -259,8 +269,22 @@ enum Step {
     Escape,
 }
 
+/// How a [`Step::UndoOrRedoList`] ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListEnd {
+    Click,
+    Enter,
+    Escape,
+    /// A press on the desk beside the pages.
+    Outside,
+}
+
 #[derive(Default, Debug)]
 struct SweepStats {
+    undone_at_once: usize,
+    redone_at_once: usize,
+    lists_dismissed: usize,
+    overtyped: usize,
     clicks_hit: usize,
     drags_hit: usize,
     hovers_hit: usize,
@@ -475,7 +499,8 @@ fn assert_shell_invariants(
         let in_table = s.source().cell_of(sel.focus.paragraph).is_some();
         (
             v.selection_format(),
-            !sel.is_collapsed(),
+            // A chosen picture counts as selected: Cut and Copy take it.
+            !sel.is_collapsed() || v.page_controls().object.is_some(),
             in_table,
             s.can_undo(),
             s.can_redo(),
@@ -725,6 +750,15 @@ fn assert_docx_roundtrip(
     );
 }
 
+fn list_end(rng: &mut Rng) -> ListEnd {
+    *rng.pick(&[
+        ListEnd::Click,
+        ListEnd::Enter,
+        ListEnd::Escape,
+        ListEnd::Outside,
+    ])
+}
+
 fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> Step {
     // If a dialog, popover, or context menu is open, dismiss it 70% of the time so we keep
     // exercising document edits cleanly.
@@ -748,14 +782,31 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 v.object_on_page().is_some(),
             )
         });
+    let can_redo = rig.view.read_with(cx, |v, _| v.session().can_redo());
     let popover_open = popover_open || rig.shell.read_with(cx, |s, _| s.toolbar_popover_open());
     if (active_dialog.is_some() || popover_open || menu_open) && rng.usize(10) < 8 {
         return Step::Escape;
     }
 
+    // The next edit ends the undone steps, so their list comes soon or not at all.
+    if can_redo && rng.usize(4) == 0 {
+        return Step::UndoOrRedoList {
+            of: StepsOf::Redo,
+            marks: 1 + rng.usize(5),
+            end: list_end(rng),
+        };
+    }
+
     match rng.usize(100) {
-        // Typing (20%)
-        0..=19 => {
+        // The list of Undo (3%) and Overtype (2%)
+        0..=2 => Step::UndoOrRedoList {
+            of: StepsOf::Undo,
+            marks: 1 + rng.usize(5),
+            end: list_end(rng),
+        },
+        3..=4 => Step::Overtype(rng.pick(&["x", "é", "over ", "日本"])),
+        // Typing (15%)
+        5..=19 => {
             const WORDS: &[&str] = &[
                 "hello ",
                 "world",
@@ -1040,6 +1091,10 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
             cx.simulate_input(s);
             cx.run_until_parked();
         }
+        Step::UndoOrRedoList { of, marks, end } => {
+            run_step_list(rig, cx, (*of, *marks, *end), stats);
+        }
+        Step::Overtype(typed) => run_overtype(rig, cx, typed, stats),
         Step::Key(k) => {
             let resolved = word_key(&secondary_key(k));
             cx.simulate_keystrokes(&resolved);
@@ -1306,6 +1361,149 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
     }
 }
 
+/// Whether the keyboard is the document's.
+fn document_has_focus(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window))
+}
+
+/// The names of the steps that an undo takes back and that a redo makes again, nearest first.
+fn step_names(rig: &FuzzRig, cx: &mut VisualTestContext) -> (Vec<EditStep>, Vec<EditStep>) {
+    rig.view.read_with(cx, |v, _| {
+        let session = v.session();
+        (session.undo_list(usize::MAX), session.redo_list(usize::MAX))
+    })
+}
+
+/// Opens the list of Undo or Redo, marks steps with the arrow keys, and ends the list: a click or
+/// Enter takes exactly the marked steps, which go to the other list in their order, and any other
+/// end changes nothing. The keyboard is the document's after each.
+fn run_step_list(
+    rig: &FuzzRig,
+    cx: &mut VisualTestContext,
+    (of, marks, end): (StepsOf, usize, ListEnd),
+    stats: &mut SweepStats,
+) {
+    let arrow = match of {
+        StepsOf::Undo => "undo-list",
+        StepsOf::Redo => "redo-list",
+    };
+    // A dialog over the window takes the click.
+    let dialog = rig
+        .view
+        .read_with(cx, |v, _| v.session().view_state().active_dialog.is_some());
+    let Some(at) = cx.debug_bounds(arrow).filter(|_| !dialog) else {
+        return;
+    };
+    cx.simulate_click(at.center(), Modifiers::none());
+    cx.run_until_parked();
+    // A press on the page with Format Painter on paints there, which is a step.
+    let paints = rig
+        .view
+        .read_with(cx, |v, _| v.session().is_paint_format_active());
+    let end = if paints && end == ListEnd::Outside {
+        ListEnd::Escape
+    } else {
+        end
+    };
+    let before = step_names(rig, cx);
+    let (near, far) = match of {
+        StepsOf::Undo => (&before.0, &before.1),
+        StepsOf::Redo => (&before.1, &before.0),
+    };
+    let marked =
+        |cx: &mut VisualTestContext| rig.shell.read_with(cx, |shell, cx| shell.marked_steps(cx));
+    if near.is_empty() {
+        assert_eq!(marked(cx), None, "a list without a step opened");
+        return;
+    }
+    assert_eq!(marked(cx), Some((1, near.len().min(STEPS_MOST))));
+    for _ in 1..marks {
+        cx.simulate_keystrokes("down");
+    }
+    cx.run_until_parked();
+    let count = marks.min(near.len());
+    assert_eq!(marked(cx).map(|(count, _)| count), Some(count));
+    match end {
+        ListEnd::Click => {
+            let row = (cx.debug_bounds(ROWS[count - 1])).expect("the last marked step shows");
+            cx.simulate_click(row.center(), Modifiers::none());
+        }
+        ListEnd::Enter => cx.simulate_keystrokes("enter"),
+        ListEnd::Escape => cx.simulate_keystrokes("escape"),
+        ListEnd::Outside => {
+            let canvas = rig.view.read_with(cx, |v, _| v.canvas_bounds());
+            let desk = point(canvas.right() - px(30.0), canvas.bottom() - px(80.0));
+            cx.simulate_click(desk, Modifiers::none());
+        }
+    }
+    cx.run_until_parked();
+    assert_eq!(marked(cx), None, "the list stayed open after {end:?}");
+    assert!(
+        document_has_focus(rig, cx),
+        "the keyboard did not go back to the document after {end:?}"
+    );
+    let after = step_names(rig, cx);
+    if matches!(end, ListEnd::Escape | ListEnd::Outside) {
+        assert_eq!(after, before, "{end:?} took a step");
+        stats.lists_dismissed += 1;
+        return;
+    }
+    let (taken, left) = near.split_at(count);
+    let left = left.to_vec();
+    let other: Vec<EditStep> = taken.iter().rev().chain(far).cloned().collect();
+    match of {
+        StepsOf::Undo => {
+            assert_eq!(after, (left, other), "an undo of {count} steps");
+            stats.undone_at_once += count;
+        }
+        StepsOf::Redo => {
+            assert_eq!(after, (other, left), "a redo of {count} steps");
+            stats.redone_at_once += count;
+        }
+    }
+}
+
+/// The names of the elements of the steps that a [`Step::UndoOrRedoList`] clicks.
+const ROWS: [&str; 5] = ["step-0", "step-1", "step-2", "step-3", "step-4"];
+
+/// Clicks the pill to Overtype, types `typed`, and clicks it back: both clicks leave the keyboard
+/// to the document, and at a caret the text grows by no more than the typing in Insert.
+fn run_overtype(rig: &FuzzRig, cx: &mut VisualTestContext, typed: &str, stats: &mut SweepStats) {
+    let dialog = rig
+        .view
+        .read_with(cx, |v, _| v.session().view_state().active_dialog.is_some());
+    if dialog {
+        return;
+    }
+    for on in [true, false] {
+        let pill = cx.debug_bounds("overtype-pill").expect("the pill shows");
+        cx.simulate_click(pill.center(), Modifiers::none());
+        cx.run_until_parked();
+        let shown = rig
+            .view
+            .read_with(cx, |v, _| v.session().view_state().overtype);
+        assert_eq!(shown, on, "the pill switches the mode");
+        assert!(document_has_focus(rig, cx), "the pill took the keyboard");
+        if on {
+            let before = text(&rig.view, cx).chars().count();
+            cx.simulate_input(typed);
+            cx.run_until_parked();
+            let after = text(&rig.view, cx).chars().count();
+            // A tracked change keeps the text that gave way.
+            let tracked = rig.view.read_with(cx, |v, _| {
+                let session = v.session();
+                session.editing_mode() == EditingMode::Suggesting
+                    || session.source().tracks_revisions()
+            });
+            assert!(
+                tracked || after <= before + typed.chars().count(),
+                "typing over grew the text from {before} to {after}"
+            );
+            stats.overtyped += 1;
+        }
+    }
+}
+
 /// Runs undo until `can_undo == false`, then redoes the exact same number of steps back to
 /// `end_text` (preserving any pre-existing redo entries from earlier `Ctrl+Z` steps), asserting
 /// invariants at every step and exact text parity on return.
@@ -1437,6 +1635,11 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
     assert!(stats.table_flyouts > 0, "expected table flyouts: {stats:?}");
     assert!(stats.ime_runs > 0, "expected IME runs: {stats:?}");
     assert!(stats.table_edits > 0, "expected table edits: {stats:?}");
+    assert!(
+        stats.undone_at_once > 1 && stats.redone_at_once > 0 && stats.lists_dismissed > 0,
+        "expected undos and redos from the lists: {stats:?}"
+    );
+    assert!(stats.overtyped > 0, "expected typing over: {stats:?}");
 }
 
 /// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 30 steps + full

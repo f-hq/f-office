@@ -36,7 +36,7 @@ use f_office_xml::{Document, Limits, NodeKey, XmlPart};
 
 use super::{
     BlockChange, Commit, Edit, EditDefinitions, EditPosition, EditRange, HistoryLimits,
-    HistoryMode, Refusal, SourceDocument, TextChange,
+    HistoryMode, HistoryPlace, Refusal, SourceDocument, TextChange,
 };
 use crate::ns::{R, W, W14};
 use crate::testing::{self, WordParts};
@@ -774,6 +774,27 @@ fn two_commits_join_into_one_that_moves_places_through_both() {
 }
 
 #[test]
+fn each_step_keeps_its_number_through_undo_join_and_the_limits() {
+    let mut source = source("<w:p><w:r><w:t>abc</w:t></w:r></w:p>");
+    source.set_history_limits(HistoryLimits::new(3, usize::MAX));
+    let place = HistoryPlace::new;
+    assert_eq!(source.history_place(), place(0, 0, 0));
+    type_at_end(&mut source, "x", HistoryMode::New);
+    type_at_end(&mut source, "y", HistoryMode::Join);
+    assert_eq!(source.history_place(), place(0, 1, 0), "one step");
+    type_at_end(&mut source, "z", HistoryMode::New);
+    source.undo().unwrap();
+    assert_eq!(source.history_place(), place(0, 1, 1));
+    source.redo().unwrap();
+    for letter in ["1", "2", "3"] {
+        type_at_end(&mut source, letter, HistoryMode::New);
+    }
+    assert_eq!(source.history_place(), place(2, 3, 0), "two steps dropped");
+    type_at_end(&mut source, "!", HistoryMode::Outside);
+    assert_eq!(source.history_place(), place(5, 0, 0));
+}
+
+#[test]
 fn a_transaction_outside_the_history_ends_its_entries() {
     let mut source = source("<w:p><w:r><w:t>abc</w:t></w:r></w:p>");
     type_at_end(&mut source, "x", HistoryMode::New);
@@ -800,6 +821,7 @@ fn the_history_drops_its_oldest_entries_beyond_its_limits() {
     assert!(source.undo().is_some());
     assert!(source.undo().is_none());
     assert_eq!(texts(&source), ["abcx"]);
+    assert_eq!(source.history_place(), HistoryPlace::new(1, 0, 2));
     source.set_history_limits(HistoryLimits::new(10, 1));
     assert!(!source.can_redo());
 }

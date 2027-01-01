@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use f_office::transaction::{
-    Commit, Edit, EditPosition, EditRange, HistoryMode, NodeKey, SourceDocument, ThreadComment,
-    TrackedChange,
+    Commit, Edit, EditPosition, EditRange, HistoryMode, HistoryPlace, NodeKey, SourceDocument,
+    ThreadComment, TrackedChange,
 };
 use f_office::{HeadingSection, MarkupMode};
 use f_office_docs::editor::{EditRefusal, SourceHost};
@@ -793,6 +793,11 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
         self.host
             .set_markup_mode(mode)
             .map_err(|failure| CollabError::Engine(failure.into()))
+    }
+
+    /// The place among this copy's own steps, which the undo manager keeps all.
+    fn history_place(&self) -> HistoryPlace {
+        HistoryPlace::new(0, self.undo.undo_count(), self.undo.redo_count())
     }
 
     fn can_undo(&self) -> bool {

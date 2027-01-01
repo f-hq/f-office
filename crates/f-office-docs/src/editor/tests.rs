@@ -19,6 +19,7 @@ mod objects;
 mod ranges;
 mod review;
 mod selection_boundaries;
+mod steps;
 mod stories;
 mod table_controls;
 mod text;

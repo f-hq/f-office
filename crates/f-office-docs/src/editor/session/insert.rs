@@ -12,6 +12,7 @@ use f_office::{BorderLine, BorderSide, BorderStyle, Length, LineStyle, LinkTarge
 
 use super::{EditorSession, inserted, is_empty};
 use crate::editor::commands::{BORDER_PEN_WIDTHS, CommandOutcome, EditorCommand, TableEdit};
+use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, Selection, SourceHost, words};
 
 /// The most rows and the most columns of a table that [`EditorCommand::InsertTable`] makes.
@@ -255,6 +256,7 @@ impl<H: SourceHost> EditorSession<H> {
     /// where an edit of the content leaves it; a change of the sizes or the place leaves the
     /// selection where it was.
     pub(super) fn edit_table(&mut self, edit: TableEdit) -> Result<CommandOutcome, EditRefusal> {
+        self.document.doing = EditStep::Table(edit);
         let selection = self.selection();
         let whole = selection.cells.is_none()
             && selection.is_collapsed()

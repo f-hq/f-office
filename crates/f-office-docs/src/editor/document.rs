@@ -16,6 +16,7 @@ use f_office::{
 
 use super::ranges::{Ends, TrackedRanges};
 use super::session::OpenError;
+use super::steps::{EditStep, StepNames};
 use super::{EditRefusal, Selection, SourceHost};
 
 /// Why a document editor saved nothing.
@@ -58,6 +59,9 @@ pub struct DocumentEditor<H = SourceDocument> {
     pub(super) selection: Selection,
     pub(super) ranges: TrackedRanges,
     pub(super) revision: u64,
+    /// What the next transaction does, which names its step of the history.
+    pub(super) doing: EditStep,
+    pub(super) steps: StepNames,
     /// The step of the history that [`Self::transaction`] holds open.
     step: Option<Group>,
     read_only: bool,
@@ -104,6 +108,8 @@ impl<H: SourceHost> DocumentEditor<H> {
             selection: Selection::caret(start),
             ranges: TrackedRanges::default(),
             revision: 0,
+            doing: EditStep::Program,
+            steps: StepNames::default(),
             step: None,
             read_only: false,
         })
@@ -246,11 +252,17 @@ impl<H: SourceHost> DocumentEditor<H> {
         Ok(())
     }
 
+    /// Takes the selection that the step `commit` of the history holds. A step without one, such
+    /// as a change of a picture, left the selection at its text, which moves it here too.
     fn after_history(&mut self, commit: &Commit) {
         self.follow(commit);
-        if let Some(selection) = commit.selection {
-            self.selection = Selection::of(selection);
-        }
+        self.selection = match commit.selection {
+            Some(selection) => Selection::of(selection),
+            None => Selection::new(
+                commit.positions.map(self.selection.anchor),
+                commit.positions.map(self.selection.focus),
+            ),
+        };
     }
 
     /// Runs `edits` as one transaction with `before` the selection before it, recorded in the
@@ -305,10 +317,16 @@ impl<H: SourceHost> DocumentEditor<H> {
             Some(Group { commit: None }) => HistoryMode::New,
             None => mode,
         };
+        let place = self.host.history_place();
         let commit = self
             .host
             .apply(edits, Some(before), mode)
             .map_err(Into::into)?;
+        self.steps.note(
+            (place, self.host.history_place()),
+            mode == HistoryMode::Join,
+            self.doing.clone(),
+        );
         self.ranges.take(ends);
         self.follow(&commit);
         if let Some(group) = &mut self.step {

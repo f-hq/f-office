@@ -17,6 +17,7 @@ mod headless;
 mod on_page;
 mod page_view;
 mod sheet;
+mod steps;
 mod tables;
 mod word_gestures;
 
@@ -274,7 +275,7 @@ fn states() -> Vec<AppState> {
             embedded: false,
             act: |cx, app| {
                 // The overflow button, in the toolbar's pill below the 64-pixel header.
-                click(cx, app.handle, 617.0, 85.0);
+                click(cx, app.handle, 653.0, 85.0);
                 settle(cx, app.handle);
                 let open = cx.read_entity(&app.shell, |shell, _| shell.overflow_open());
                 assert!(open, "the click on the overflow button opens it");
@@ -1711,6 +1712,7 @@ fn the_whole_app_draws_its_states_and_their_contact_sheet() {
         .chain(on_page::states())
         .chain(page_view::states())
         .chain(word_gestures::states())
+        .chain(steps::states())
         .chain(tables::states())
     {
         let open = open_app(&mut cx, &fonts, &docx, &app_state);

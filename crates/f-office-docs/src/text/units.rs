@@ -176,7 +176,7 @@ impl Unit {
 }
 
 /// The byte offsets of the grapheme cluster boundaries of `text`, from 0 to its length.
-pub(super) fn graphemes(text: &str) -> Vec<usize> {
+pub(crate) fn graphemes(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).collect()
 }
 

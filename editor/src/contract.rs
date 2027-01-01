@@ -15,12 +15,12 @@ pub use f_office::{
     Alignment, BorderStyle, DashStyle, HighlightColor, LineSpacing, LineStyle, VerticalAlign,
 };
 pub use f_office_docs::editor::{
-    BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, DocHost, EditRefusal,
-    EditingAccess, EditingMode, EditorCommand, EditorSession, EditorViewState, HostAction,
-    HostActionKind, HostCapabilities, ImeComposition, LayoutHost, LineSpacingPreset, MarkupDisplay,
-    MeasurementUnit, NullHost, NumberingChoice, ObjectAction, ObjectChange, PaginationFlag,
-    PaintFormat, ReviewPanelMode, Selection, SourceHost, SyncStatus, TableEdit, ThemeMode,
-    UiDialog, ZoomLevel,
+    BORDER_PEN_WIDTHS, BorderPen, BulletChoice, CommandOutcome, DocHost, EditRefusal, EditStep,
+    EditingAccess, EditingMode, EditorCommand, EditorCommandKind, EditorSession, EditorViewState,
+    HostAction, HostActionKind, HostCapabilities, ImeComposition, LayoutHost, LineSpacingPreset,
+    MarkupDisplay, MeasurementUnit, NullHost, NumberingChoice, ObjectAction, ObjectChange,
+    ObjectStep, PaginationFlag, PaintFormat, ReviewPanelMode, Selection, SourceHost, SyncStatus,
+    TableEdit, ThemeMode, UiDialog, ZoomLevel,
 };
 pub use f_office_docs::{
     CaretMove, Down, DrawRequest, Frame, Handled, Highlight, HitKind, PageBox, PageLink, PagePoint,

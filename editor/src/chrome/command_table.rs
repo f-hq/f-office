@@ -24,7 +24,7 @@ use super::command::{
 };
 use super::measure::{UNITS, unit_label, unit_label_for, unit_name};
 use super::palette::STANDARD_COLORS;
-use super::{dialogs, find_bar, table_picker};
+use super::{dialogs, find_bar, step_list, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Alignment, BuiltInStyle, EditingMode, EditorCommand, HeaderPages, HostAction, MarkupDisplay,
@@ -372,6 +372,7 @@ pub fn localized_command_label(
             E::SetMarkupDisplay(markup) => markup_label_for(*markup, cx),
             E::OpenCommentDraft => t(cx, MessageKey::EditorCmdComment),
             E::ToggleReviewPanel => t(cx, MessageKey::EditorCmdReviewPanel),
+            E::ToggleOvertype => t(cx, MessageKey::EditorPillOvertype),
             _ => canonical.clone(),
         },
     }
@@ -1157,6 +1158,7 @@ fn build_rows() -> Vec<CommandRow> {
         "Line break",
         &["shift-enter"],
     );
+    r.editor("overtype", E::ToggleOvertype, "Overtype", &[]);
     r.desktop_only("quit", Command::Quit, "Quit F-Office", &["secondary-q"]);
 
     r.rows
@@ -1234,6 +1236,26 @@ pub fn context_key_specs() -> &'static [ContextKeySpec] {
         ContextKeySpec {
             key: "escape",
             context: table_picker::CONTEXT,
+            action: || Cancel.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "up",
+            context: step_list::CONTEXT,
+            action: || step_list::NearerStep.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "down",
+            context: step_list::CONTEXT,
+            action: || step_list::FartherStep.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "enter",
+            context: step_list::CONTEXT,
+            action: || Confirm { secondary: false }.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "escape",
+            context: step_list::CONTEXT,
             action: || Cancel.boxed_clone(),
         },
         ContextKeySpec {

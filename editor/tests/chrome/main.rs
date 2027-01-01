@@ -2145,13 +2145,13 @@ mod pictures {
         }
     }
 
-    /// At 768 pixels the overflow button is at x = 603 to 631 and y = 71 to 99, in the
+    /// At 768 pixels the overflow button is at x = 638 to 668 and y = 63 to 93, in the
     /// toolbar's pill, which starts one pixel below the 64-pixel header.
     #[test]
     fn layer3_overflow_open_at_768() {
         let mut cx = app();
         let (handle, shell) = open_chrome(&mut cx, 768.0, ThemeMode::Light);
-        click(&mut cx, handle, 617.0, 78.0);
+        click(&mut cx, handle, 653.0, 78.0);
         let open = cx.read_entity(&shell, |shell, _| shell.overflow_open());
         assert!(open, "the click on the overflow button opens it");
         let image = capture(&mut cx, handle);

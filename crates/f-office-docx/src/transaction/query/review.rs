@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use f_office_xml::{NodeKey, XmlPart};
 
@@ -446,6 +447,30 @@ impl SourceDocument {
             }
         }
         changes
+    }
+
+    /// The bytes of the text of `paragraph` ([`Self::text`]) that a tracked change deleted or
+    /// moved away, in the order of the text; none in a markup mode whose text leaves them out.
+    #[must_use]
+    pub fn removed_text(&self, paragraph: NodeKey) -> Vec<Range<usize>> {
+        let part = self.part_of(paragraph);
+        if !holds_element(part, &[paragraph], is_change) {
+            return Vec::new();
+        }
+        let Ok(map) = self.text(paragraph) else {
+            return Vec::new();
+        };
+        atoms(part, &map, None)
+            .into_iter()
+            .filter(|atom| {
+                matches!(
+                    atom.kind,
+                    TrackedChangeKind::Deletion | TrackedChangeKind::MoveFrom
+                )
+            })
+            .map(|atom| atom.start.offset..atom.end.offset)
+            .filter(|range| !range.is_empty())
+            .collect()
     }
 
     /// The entries of the extended comments part, each by its paragraph ID: the paragraph ID

@@ -50,7 +50,7 @@ pub use elements::{
 };
 pub use f_office_xml::{NodeKey, XmlPart};
 pub use formatting::{is_formatting, recorded_formatting};
-pub use history::HistoryLimits;
+pub use history::{HistoryLimits, HistoryPlace};
 pub use lower::clipboard::{Fragment, PasteFormat};
 pub use lower::definitions::BuiltInStyle;
 pub use lower::format::{FirstLine, FontSlot, ParagraphProperty, RunProperty, TabStopKind};
@@ -1684,6 +1684,12 @@ impl SourceDocument {
     #[must_use]
     pub const fn retained_history_bytes(&self) -> usize {
         self.history.bytes()
+    }
+
+    /// Where the current version stands among the steps of the undo history.
+    #[must_use]
+    pub fn history_place(&self) -> HistoryPlace {
+        self.history.place()
     }
 
     /// Whether an undo can make an earlier version current.

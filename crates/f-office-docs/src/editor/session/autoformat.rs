@@ -11,6 +11,7 @@ use f_office::transaction::{
 use super::EditorSession;
 use super::insert::{LINK_STYLE, normalize_external_url};
 use crate::editor::commands::EditorCommand;
+use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, Selection, SourceHost};
 
 /// The characters after which a quote opens, besides white space.
@@ -143,7 +144,7 @@ fn is_mail(word: &str) -> bool {
 }
 
 /// The bytes `range` of the text of `paragraph`.
-fn within(paragraph: NodeKey, range: &std::ops::Range<usize>) -> EditRange {
+pub(super) fn within(paragraph: NodeKey, range: &std::ops::Range<usize>) -> EditRange {
     EditRange::new(
         EditPosition::new(paragraph, range.start, Affinity::After),
         EditPosition::new(paragraph, range.end, Affinity::Before),
@@ -229,6 +230,7 @@ impl<H: SourceHost> EditorSession<H> {
             }
         };
         let caret = self.document.selection.focus;
+        self.document.doing = EditStep::AutoFormat;
         let commit = self.commit(&edits, HistoryMode::New)?;
         if let Fix::Text(range, _) = fix
             && caret.paragraph == paragraph
@@ -259,6 +261,7 @@ impl<H: SourceHost> EditorSession<H> {
             },
             Edit::NewList { range, list },
         ];
+        self.document.doing = EditStep::AutoFormat;
         self.commit(&edits, HistoryMode::New)?;
         self.document.selection = Selection::caret(EditPosition::typing(at.paragraph, 0));
         Ok(true)

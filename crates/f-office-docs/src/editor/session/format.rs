@@ -10,9 +10,10 @@ use f_office::{Underline, VerticalAlign};
 
 use super::{EditorSession, Painter, is_empty};
 use crate::editor::commands::{
-    BulletChoice, CommandOutcome, EditorCommand, LineSpacingPreset, NumberingChoice,
-    PaginationFlag, PaintFormat,
+    BulletChoice, CommandOutcome, EditorCommand, EditorCommandKind, LineSpacingPreset,
+    NumberingChoice, PaginationFlag, PaintFormat,
 };
+use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, SourceHost, words};
 
 /// Word's ladder of font sizes in half points, which `Ctrl+Shift+>` and `Ctrl+Shift+<` step
@@ -492,6 +493,7 @@ impl<H: SourceHost> EditorSession<H> {
             } else {
                 HistoryMode::New
             };
+            self.document.doing = EditStep::Command(EditorCommandKind::SetFontFamily);
             self.commit(
                 &[Edit::SetRunProperties {
                     range: waiting.range,

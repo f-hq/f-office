@@ -103,8 +103,13 @@ fn can_decrease_indent(format: &SelectionFormat) -> bool {
 pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
     match command {
         Command::Editor(command) if state.turned_off.contains(command) => false,
-        Command::Editor(EditorCommand::Undo) => state.can_undo,
-        Command::Editor(EditorCommand::Redo) => state.can_redo,
+        // Viewing takes no edit back either.
+        Command::Editor(EditorCommand::Undo | EditorCommand::UndoSteps(_)) => {
+            state.can_undo && state.view.editing_mode != EditingMode::Viewing
+        }
+        Command::Editor(EditorCommand::Redo | EditorCommand::RedoSteps(_)) => {
+            state.can_redo && state.view.editing_mode != EditingMode::Viewing
+        }
         Command::Editor(
             EditorCommand::Cut | EditorCommand::Copy | EditorCommand::DeleteSelection,
         ) => state.has_selection,
@@ -124,7 +129,7 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(EditorCommand::DecreaseIndent) => can_decrease_indent(&state.format),
         Command::Editor(EditorCommand::PasteFormatting) => state.has_copied_formatting,
         Command::Editor(EditorCommand::SetEditingMode(mode)) => state.access.allows(*mode),
-        Command::Editor(EditorCommand::OpenCommentDraft) => {
+        Command::Editor(EditorCommand::OpenCommentDraft | EditorCommand::ToggleOvertype) => {
             state.view.editing_mode != EditingMode::Viewing
         }
         Command::Editor(EditorCommand::ToggleReviewPanel) => !state.review.is_empty(),

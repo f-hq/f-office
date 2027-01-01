@@ -47,6 +47,35 @@ impl HistoryLimits {
     }
 }
 
+/// Where the current version stands among the steps of a history (**History place**). Each step
+/// has a number, which counts from 0 and stays the step's own while the history holds it, also
+/// when the history drops its oldest steps: an undo takes back the step `current - 1`, and a
+/// redo makes the step `current` again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HistoryPlace {
+    /// The number of the oldest step that an undo can take back.
+    pub first: u64,
+    /// The number of the step after the last one that is done.
+    pub current: u64,
+    /// The number after the last undone step that a redo can make again.
+    pub end: u64,
+}
+
+impl HistoryPlace {
+    /// The place of a history of which `done` steps can be undone and `undone` steps can be
+    /// done again, after it dropped its `first` oldest steps.
+    #[must_use]
+    pub const fn new(first: u64, done: usize, undone: usize) -> Self {
+        let current = first.saturating_add(done as u64);
+        Self {
+            first,
+            current,
+            end: current.saturating_add(undone as u64),
+        }
+    }
+}
+
 /// One transaction of the history.
 #[derive(Clone, Debug)]
 pub(super) struct Entry {
@@ -128,6 +157,8 @@ pub(super) struct History {
     /// The estimated cost of the entries, done and undone.
     bytes: usize,
     limits: HistoryLimits,
+    /// How many of the oldest done entries the history dropped.
+    dropped: u64,
 }
 
 impl History {
@@ -137,7 +168,13 @@ impl History {
             undone: Vec::new(),
             bytes: 0,
             limits,
+            dropped: 0,
         }
+    }
+
+    /// Where the current version stands among the entries.
+    pub(super) fn place(&self) -> HistoryPlace {
+        HistoryPlace::new(self.dropped, self.done.len(), self.undone.len())
     }
 
     pub(super) fn set_limits(&mut self, limits: HistoryLimits) {
@@ -169,6 +206,7 @@ impl History {
     /// [`HistoryMode::Outside`] adds no entry and ends every entry.
     pub(super) fn push(&mut self, entry: Entry, mode: HistoryMode) -> HistoryStep {
         if mode == HistoryMode::Outside {
+            self.dropped += self.done.len() as u64;
             return HistoryStep::Cleared {
                 done: std::mem::take(&mut self.done),
                 undone: std::mem::take(&mut self.undone),
@@ -216,6 +254,7 @@ impl History {
                 if let Some((_, cost)) = self.done.pop_back() {
                     self.bytes -= cost;
                 }
+                self.dropped -= dropped.len() as u64;
                 for (entry, cost) in dropped.into_iter().rev() {
                     self.bytes += cost;
                     self.done.push_front((entry, cost));
@@ -239,6 +278,7 @@ impl History {
                 undone,
                 bytes,
             } => {
+                self.dropped -= done.len() as u64;
                 self.done = done;
                 self.undone = undone;
                 self.bytes = bytes;
@@ -268,6 +308,7 @@ impl History {
         while self.over_limits() {
             if let Some(entry) = self.done.pop_front() {
                 self.bytes -= entry.1;
+                self.dropped += 1;
                 dropped_done.push(entry);
             } else if self.undone.is_empty() {
                 break;

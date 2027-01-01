@@ -6,8 +6,10 @@ use f_office::transaction::{
     ParagraphProperty, StoryKey, TablePart, VersionId,
 };
 
+use super::overtype::Overtyped;
 use super::{Composing, EditorSession, inserted, is_empty};
 use crate::editor::commands::{CommandOutcome, EditorCommand, ImeComposition, TableEdit};
+use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, Selection, SourceHost, words};
 
 /// How far `Tab` moves the first line of a paragraph, and how far a list paragraph's text
@@ -90,7 +92,8 @@ impl<H: SourceHost> EditorSession<H> {
     /// Puts `text` in place of the selection, with the formatting that the caret holds for it
     /// on top of the formatting there. Typed text at the caret that the last typed text left
     /// joins that text's step of the history, while `typing` is that caret in the current
-    /// version.
+    /// version. In Overtype, text typed at a caret takes the place of the characters after it;
+    /// a tab and a new line go in between them.
     pub(super) fn type_text(
         &mut self,
         text: &str,
@@ -101,14 +104,20 @@ impl<H: SourceHost> EditorSession<H> {
         if text.is_empty() && collapsed {
             return Ok(CommandOutcome::NoOp);
         }
-        let (at, edits) = self.typed(range, text);
+        self.document.doing = EditStep::typing(text);
+        let overtyped = if collapsed && !text.contains(['\t', '\n']) {
+            self.overtyped(range.start)
+        } else {
+            Overtyped::default()
+        };
+        let edits = self.typed_over(range, text, &overtyped);
         let version = self.source().version();
         let joins = collapsed
             && !text.contains('\n')
             && typing.is_some_and(|(end, made)| {
                 made == version
-                    && end.paragraph == at.start.paragraph
-                    && end.offset == at.start.offset
+                    && end.paragraph == range.start.paragraph
+                    && end.offset == range.start.offset
             });
         let mode = if joins {
             HistoryMode::Join
@@ -131,6 +140,17 @@ impl<H: SourceHost> EditorSession<H> {
             && is_empty(caret)
             && (range.start.paragraph, range.start.offset)
                 == (caret.start.paragraph, caret.start.offset)
+    }
+
+    /// The edits that type `text` in place of `range` and of what it replaces of `overtyped`.
+    fn typed_over(&self, range: EditRange, text: &str, overtyped: &Overtyped) -> Vec<Edit> {
+        match overtyped.by(range.start.paragraph, text) {
+            Some((mut edits, place)) => {
+                edits.extend(self.typed(place, text).1);
+                edits
+            }
+            None => self.typed(range, text).1,
+        }
     }
 
     /// The edits that type `text` in place of `range`, with the formatting that text typed at
@@ -434,6 +454,7 @@ impl<H: SourceHost> EditorSession<H> {
         if shift {
             return Ok(CommandOutcome::NoOp);
         }
+        self.document.doing = EditStep::Table(TableEdit::InsertRowBelow);
         self.commit(
             &[Edit::InsertRows {
                 cell,
@@ -539,18 +560,28 @@ impl<H: SourceHost> EditorSession<H> {
         text: String,
         cursor_utf8: Option<usize>,
     ) -> Result<CommandOutcome, EditRefusal> {
-        let (replaced, selection_before, ranges_before) = match &self.composing {
-            Some(composing) => (
-                composing.replaced,
-                composing.selection_before,
-                composing.ranges_before.clone(),
-            ),
-            None => (
-                self.selection_range(),
-                self.document.selection,
-                self.document.ranges.clone(),
-            ),
-        };
+        let (replaced, selection_before, ranges_before, overtyped) =
+            if let Some(composing) = &self.composing {
+                (
+                    composing.replaced,
+                    composing.selection_before,
+                    composing.ranges_before.clone(),
+                    composing.overtyped.clone(),
+                )
+            } else {
+                let replaced = self.selection_range();
+                let overtyped = if is_empty(replaced) {
+                    self.overtyped(replaced.start)
+                } else {
+                    Overtyped::default()
+                };
+                (
+                    replaced,
+                    self.document.selection,
+                    self.document.ranges.clone(),
+                    overtyped,
+                )
+            };
         if self.composing.is_none() && text.is_empty() && is_empty(replaced) {
             return Ok(CommandOutcome::NoOp);
         }
@@ -569,6 +600,7 @@ impl<H: SourceHost> EditorSession<H> {
             replaced,
             selection_before,
             ranges_before,
+            overtyped,
         });
         Ok(self.changed())
     }
@@ -576,8 +608,8 @@ impl<H: SourceHost> EditorSession<H> {
     /// Ends the composition with `text`: the source takes the composition back and puts `text`
     /// in place of the committed text that it replaced, with the formatting that text typed at
     /// the caret takes, as one step of the history whose selection before it is the selection
-    /// when the composition started. Without a composition, types `text` as one step of its
-    /// own. Ending it with no text cancels it.
+    /// when the composition started. In Overtype, `text` also takes the place of the characters
+    /// after it. Without a composition, types `text` as one step of its own. Ending it with no text cancels it.
     pub(super) fn end_composition(&mut self, text: &str) -> Result<CommandOutcome, EditRefusal> {
         let Some(composing) = &self.composing else {
             return self.type_text(text, None);
@@ -586,7 +618,8 @@ impl<H: SourceHost> EditorSession<H> {
             return self.cancel_composition();
         }
         let before = composing.selection_before.range(self.source());
-        let (_, edits) = self.typed(composing.replaced, text);
+        let edits = self.typed_over(composing.replaced, text, &composing.overtyped);
+        self.document.doing = EditStep::typing(text);
         let commit = self.document.commit_composition(&edits, before)?;
         self.follow_places(&commit);
         self.caret_after(&commit);

@@ -35,6 +35,7 @@ mod table_controls;
 mod table_lines;
 mod tail_reflow;
 mod typing;
+mod undo_list;
 #[path = "../common/window.rs"]
 mod window;
 mod word_gestures;

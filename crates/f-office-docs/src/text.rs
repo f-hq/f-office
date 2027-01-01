@@ -12,7 +12,7 @@ mod reading;
 mod search;
 mod table_handles;
 mod table_lines;
-mod units;
+pub(crate) mod units;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

@@ -34,6 +34,7 @@ use super::palette::{
     STANDARD_COLORS, ThemeColors, highlight_hsla, hsla, shade_label, shaded_rgb, shades,
     text_color_hsla,
 };
+use super::step_list::StepsOf;
 use super::{ChromeState, EditorShell};
 use crate::contract::{
     Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditingMode, EditorCommand,
@@ -323,6 +324,8 @@ impl Control {
             | Control::BulletedList
             | Control::Borders
             | Control::PenColor
+            | Control::Undo
+            | Control::Redo
             | Control::Mode => size::BUTTON + ARROW,
             _ => size::BUTTON,
         }
@@ -472,6 +475,8 @@ enum Popup {
     MiniTextColor,
     /// The highlight colors of the mini toolbar.
     MiniHighlight,
+    /// The list of the steps that Undo or Redo takes.
+    Steps(StepsOf),
 }
 
 /// What a list's split button shows and runs.
@@ -896,12 +901,16 @@ impl EditorShell {
         let format = &state.format;
         let document = self.target.focus.clone();
         match control {
-            Control::Undo => self
-                .icon_button("undo", Icon::Undo, Command::Editor(E::Undo), state, cx)
-                .into_any_element(),
-            Control::Redo => self
-                .icon_button("redo", Icon::Redo, Command::Editor(E::Redo), state, cx)
-                .into_any_element(),
+            Control::Undo => {
+                let main =
+                    self.icon_button("undo", Icon::Undo, Command::Editor(E::Undo), state, cx);
+                split(main, self.render_steps_arrow(StepsOf::Undo, state, cx))
+            }
+            Control::Redo => {
+                let main =
+                    self.icon_button("redo", Icon::Redo, Command::Editor(E::Redo), state, cx);
+                split(main, self.render_steps_arrow(StepsOf::Redo, state, cx))
+            }
             Control::Print => {
                 let print = Command::Host(HostAction::Print);
                 self.icon_button("print", Icon::Print, print, state, cx)
@@ -1244,6 +1253,68 @@ impl EditorShell {
             }
             _ => self.render_control(control, state, cx),
         }
+    }
+
+    /// The arrow of the Undo or the Redo button, which opens the list of its steps. It is off
+    /// while there is none, and in Viewing.
+    fn render_steps_arrow(
+        &self,
+        of: StepsOf,
+        state: &ChromeState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (id, tooltip) = match of {
+            StepsOf::Undo => ("undo-list", MessageKey::EditorStepsUndoList),
+            StepsOf::Redo => ("redo-list", MessageKey::EditorStepsRedoList),
+        };
+        let on = enabled(&Command::Editor(of.command(1)), state);
+        let palette = ChromeTheme::palette(cx);
+        let ink = palette.ink.hsla();
+        let trigger = Button::new(id)
+            .ghost()
+            .p_0()
+            .h(px(size::BUTTON))
+            .w(px(ARROW))
+            .disabled(!on)
+            .tooltip(t(cx, tooltip))
+            .child(Icon::ChevronDown.element(
+                size::ARROW_ICON,
+                if on { ink } else { ink.opacity(size::OFF) },
+            ));
+        let list = self.step_list().clone();
+        let focus = list.read(cx).focus.clone();
+        let shell = cx.entity().downgrade();
+        let popover = Popover::new(SharedString::from(format!("{id}-popover")))
+            .open(on && self.toolbar.popup == Some(Popup::Steps(of)))
+            .on_open_change(move |open, window, cx| {
+                let open = *open;
+                shell
+                    .update(cx, |shell, cx| {
+                        if open {
+                            shell.fill_step_list(of, cx);
+                        } else {
+                            shell.focus_document(window, cx);
+                        }
+                        shell.set_popup(open.then_some(Popup::Steps(of)), cx);
+                    })
+                    .ok();
+            })
+            .track_focus(&focus)
+            .trigger(trigger)
+            .p_1()
+            .content(move |_, _, _| list.clone());
+        super::tagged(id, popover).into_any_element()
+    }
+
+    /// Opens the popover of the list, which [`Self::fill_step_list`] filled.
+    pub(super) fn show_step_list(&mut self, of: StepsOf, cx: &mut Context<Self>) {
+        self.set_popup(Some(Popup::Steps(of)), cx);
+    }
+
+    /// Whether the list of the steps of Undo or Redo is open.
+    #[must_use]
+    pub fn step_list_open(&self) -> bool {
+        matches!(self.toolbar.popup, Some(Popup::Steps(_)))
     }
 
     fn render_text_color(

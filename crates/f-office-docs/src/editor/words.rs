@@ -51,6 +51,12 @@ pub(super) fn word_sides(text: &str, offset: usize) -> (bool, bool) {
     (left, right)
 }
 
+/// The byte offsets of the boundaries of the characters of `text` as a reader sees them, its
+/// grapheme clusters, from 0 to its length.
+pub(super) fn graphemes(text: &str) -> Vec<usize> {
+    crate::text::units::graphemes(text)
+}
+
 /// The place of the character boundary of `text` before `offset`, or `None` at its start.
 pub(super) fn previous_boundary(text: &str, offset: usize) -> Option<usize> {
     let ch = text.get(..offset)?.chars().next_back()?;

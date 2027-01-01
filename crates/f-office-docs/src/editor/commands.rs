@@ -370,6 +370,8 @@ pub struct EditorViewState {
     pub compact_chrome: bool,
     /// Whether the word count status pill is shown while typing.
     pub show_word_count_pill: bool,
+    /// Whether typed text takes the place of the characters after the caret (**Overtype**).
+    pub overtype: bool,
     /// Whether Format Painter paints the text that the person selects next.
     pub paint_format: PaintFormat,
     /// Active canvas zoom setting.
@@ -398,6 +400,7 @@ impl Default for EditorViewState {
             hide_white_space: false,
             compact_chrome: false,
             show_word_count_pill: true,
+            overtype: false,
             paint_format: PaintFormat::Off,
             zoom: ZoomLevel::Actual,
             theme: ThemeMode::System,
@@ -490,6 +493,10 @@ pub enum EditorCommand {
     Undo,
     /// Redo the last undone step (`Ctrl+Y`).
     Redo,
+    /// Undo this many of the last editing steps, as the list of Word's Undo button does.
+    UndoSteps(usize),
+    /// Redo this many of the last undone steps.
+    RedoSteps(usize),
     /// Request an immediate save through the host (`Ctrl+S`).
     SaveNow,
 
@@ -935,6 +942,10 @@ pub enum EditorCommand {
     ToggleCompactChrome,
     /// Toggle the live word count status pill.
     ToggleWordCountPill,
+    /// Switch between Insert and Overtype, where typed text takes the place of the characters
+    /// after the caret, as a click on the status bar's Insert or Overtype does in Word. Viewing
+    /// refuses it.
+    ToggleOvertype,
     /// Open the review panel, or close it (`Ctrl+Alt+Shift+A`). The chrome, which lists the
     /// panel's items, carries it out; the session keeps the mode that results.
     ToggleReviewPanel,
@@ -1028,7 +1039,7 @@ macro_rules! command_kinds {
 }
 
 command_kinds! {
-    Undo, Redo, SaveNow, InsertText, ReplaceRange, DeleteBackward, DeleteForward,
+    Undo, Redo, UndoSteps, RedoSteps, SaveNow, InsertText, ReplaceRange, DeleteBackward, DeleteForward,
     DeleteWordBackward, DeleteWordForward, DeleteSelection, SplitParagraph, InsertLineBreak,
     InsertPageBreak, InsertColumnBreak, InsertHorizontalLine, InsertTable, InsertImage, EditTable,
     ResizeTableColumn, ResizeTableRow, SetCellSize, SetCellBorders, ApplyBorderPen, InsertTab,
@@ -1052,7 +1063,7 @@ command_kinds! {
     SetHeadingCollapsed, SetAllHeadingsCollapsed, AcceptChange, RejectChange,
     AcceptAllChanges, RejectAllChanges, ReplyToChange, AddComment,
     ReplyToComment, ResolveComment, DeleteComment, OpenCommentDraft, ToggleRuler, ToggleFormattingMarks, ToggleWhiteSpace, ToggleCompactChrome,
-    ToggleWordCountPill, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
+    ToggleWordCountPill, ToggleOvertype, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,
     OpenTableProperties, OpenInsertImage, OpenIndentation, OpenSpacing, OpenWordCount, OpenMenuSearch, OpenShortcuts,

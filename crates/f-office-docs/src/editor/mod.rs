@@ -15,6 +15,7 @@ mod refusal;
 mod selection;
 pub mod session;
 pub mod source;
+mod steps;
 #[cfg(test)]
 mod tests;
 mod words;
@@ -35,3 +36,4 @@ pub use refusal::EditRefusal;
 pub use selection::Selection;
 pub use session::{EditorSession, OpenError};
 pub use source::SourceHost;
+pub use steps::{EditStep, ObjectStep};

@@ -2,7 +2,7 @@
 //! just pasted, and the edits of a picture, each one step of the history.
 
 use f_office::Length;
-use f_office::transaction::{Fragment, ObjectWrap, PasteFormat};
+use f_office::transaction::{Fragment, ObjectPlace, ObjectWrap, PasteFormat};
 
 use super::insert::png;
 use super::*;
@@ -229,6 +229,41 @@ fn a_picture_takes_several_changes_in_one_step_and_the_selection_stays() {
         },
     );
     assert!(!main_xml(&session).contains("w:drawing"));
+}
+
+/// Makes `change` of a picture before "ab" with the caret at the end of that text, undoes it and
+/// makes it again: where the caret is after each, and the text after one more letter.
+fn caret_through_history(change: impl Fn(&EditorSession) -> ObjectChange) -> ([usize; 3], String) {
+    let mut session = words("ab");
+    session.insert_image(png(4, 4), None).unwrap();
+    let (object, changes) = (drawing(&session), vec![change(&session)]);
+    select(&mut session, 0, 5, 5);
+    let steps = [
+        EditorCommand::EditObject { object, changes },
+        EditorCommand::Undo,
+        EditorCommand::Redo,
+    ];
+    let carets = steps.map(|step| {
+        run(&mut session, step);
+        session.selection().focus.offset
+    });
+    type_text(&mut session, "c");
+    (carets, text(&session))
+}
+
+#[test]
+fn a_redo_moves_the_caret_with_the_text_as_the_edit_did() {
+    let expected = ([2, 5, 2], "abc\nend".to_owned());
+    let floats = |session: &EditorSession| ObjectChange::Wrap {
+        wrap: ObjectWrap::Square,
+        at: Some(ObjectPlace::OnPage {
+            paragraph: paragraph(session, 0),
+            left: Length::from_points(72).unwrap(),
+            top: Length::from_points(72).unwrap(),
+        }),
+    };
+    assert_eq!(caret_through_history(floats), expected);
+    assert_eq!(caret_through_history(|_| ObjectChange::Delete), expected);
 }
 
 #[test]

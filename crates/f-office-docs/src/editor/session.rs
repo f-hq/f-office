@@ -13,6 +13,7 @@ mod format;
 mod headings;
 mod insert;
 mod objects;
+mod overtype;
 mod review;
 mod story;
 mod text;
@@ -34,6 +35,7 @@ use super::commands::{
 };
 use super::document::DocumentEditor;
 use super::ranges::{TrackedRanges, is_empty};
+use super::steps::EditStep;
 use super::{EditRefusal, Selection, SourceHost};
 
 /// Whether `changes` changed the content of its story: its text, or the elements that it added
@@ -102,6 +104,8 @@ struct Composing {
     selection_before: Selection,
     /// The tracked ranges when the composition started, which its cancel gives back.
     ranges_before: TrackedRanges,
+    /// What of the committed version the text that commits it replaces in Overtype.
+    overtyped: overtype::Overtyped,
 }
 
 /// An editor session on the document whose source `H` owns.
@@ -222,6 +226,7 @@ impl<H: SourceHost> EditorSession<H> {
             self.end_composition(&text)?;
         }
         let before = self.document.selection;
+        self.document.doing = EditStep::Program;
         let (result, commit) = self.document.grouped(edits);
         self.typing = None;
         if let Some(commit) = &commit {
@@ -379,6 +384,22 @@ impl<H: SourceHost> EditorSession<H> {
     #[must_use]
     pub fn can_redo(&self) -> bool {
         self.document.host.can_redo()
+    }
+
+    /// What the person did in each of the last `most` steps that an undo can take back, the last
+    /// first, for the list of the Undo button.
+    #[must_use]
+    pub fn undo_list(&self, most: usize) -> Vec<EditStep> {
+        let place = self.document.host.history_place();
+        self.document.steps.done(place, most)
+    }
+
+    /// What the person did in each of the next `most` steps that a redo can make again, the
+    /// next first, for the list of the Redo button.
+    #[must_use]
+    pub fn redo_list(&self, most: usize) -> Vec<EditStep> {
+        let place = self.document.host.history_place();
+        self.document.steps.undone(place, most)
     }
 
     /// Whether Format Painter holds formatting for [`EditorCommand::PasteFormatting`].
@@ -580,18 +601,24 @@ impl<H: SourceHost> EditorSession<H> {
     /// the composition's own, first commits an open composition, as an input method does when
     /// the user clicks or types elsewhere; a command of the view keeps it.
     fn dispatch_inner(&mut self, cmd: EditorCommand) -> Result<CommandOutcome, EditRefusal> {
+        if matches!(cmd, EditorCommand::ToggleOvertype) {
+            return self.toggle_overtype();
+        }
         if leaves_to_view(&cmd) {
             return Ok(self.dispatch_view(&cmd));
         }
         self.check_allowed(&cmd)?;
         let typing = self.typing.take();
         self.leave_composition(&cmd)?;
+        self.document.doing = EditStep::of(&cmd);
         if !(format::handles(&cmd) || takes_every_range(&cmd)) {
             self.others.clear();
         }
         match cmd {
             EditorCommand::Undo => self.undo(),
             EditorCommand::Redo => self.redo(),
+            EditorCommand::UndoSteps(count) => self.undo_steps(count),
+            EditorCommand::RedoSteps(count) => self.redo_steps(count),
             EditorCommand::SaveNow => self.request_save(),
             EditorCommand::InsertText(text) => {
                 let outcome = self.type_text(&text, typing)?;
@@ -703,6 +730,63 @@ impl<H: SourceHost> EditorSession<H> {
         Ok(self.changed())
     }
 
+    /// Undoes the last `count` steps, or as many as are left, each as [`Self::undo`] does. A live
+    /// room can take several steps in one undo, those that changed nothing any more, so the
+    /// steps count by their numbers. A step that the host refuses ends the undo there.
+    fn undo_steps(&mut self, count: usize) -> Result<CommandOutcome, EditRefusal> {
+        let place = self.document.host.history_place();
+        let last = (place.current.saturating_sub(count as u64)).max(place.first);
+        self.step_while(Self::undo, |now| now > last)
+            .ok_or(EditRefusal::NothingToUndo)?
+    }
+
+    /// Redoes the last `count` undone steps, or as many as are left, as [`Self::undo_steps`]
+    /// undoes steps.
+    fn redo_steps(&mut self, count: usize) -> Result<CommandOutcome, EditRefusal> {
+        let place = self.document.host.history_place();
+        let last = (place.current.saturating_add(count as u64)).min(place.end);
+        self.step_while(Self::redo, |now| now < last)
+            .ok_or(EditRefusal::NothingToRedo)?
+    }
+
+    /// Makes `step` again while `goes_on` says so of the number of the history's current step:
+    /// the outcome of the last one that changed the document, or else the refusal of the first;
+    /// none when it made no step.
+    fn step_while(
+        &mut self,
+        step: fn(&mut Self) -> Result<CommandOutcome, EditRefusal>,
+        goes_on: impl Fn(u64) -> bool,
+    ) -> Option<Result<CommandOutcome, EditRefusal>> {
+        let mut outcome = None;
+        loop {
+            let now = self.document.host.history_place().current;
+            if !goes_on(now) {
+                return outcome;
+            }
+            match (step(self), &outcome) {
+                (Ok(made), _) => outcome = Some(Ok(made)),
+                (Err(refusal), None) => return Some(Err(refusal)),
+                (Err(refusal), Some(_)) => {
+                    self.last_refusal = Some(refusal);
+                    return outcome;
+                }
+            }
+            if self.document.host.history_place().current == now {
+                return outcome;
+            }
+        }
+    }
+
+    /// Switches between Insert and Overtype. Text typed after it is a step of its own.
+    fn toggle_overtype(&mut self) -> Result<CommandOutcome, EditRefusal> {
+        if self.view_state.editing_mode == EditingMode::Viewing {
+            return Err(EditRefusal::NotAllowed);
+        }
+        self.typing = None;
+        self.view_state.overtype = !self.view_state.overtype;
+        Ok(CommandOutcome::ViewUpdated)
+    }
+
     /// Moves the session's places and its selection through `commit`, which the host made
     /// outside the session's commands, such as another person's edit in a live room: each place
     /// stays at its text, and the session counts a revision.
@@ -810,6 +894,8 @@ const fn leaves_to_view(cmd: &EditorCommand) -> bool {
         cmd,
         EditorCommand::Undo
             | EditorCommand::Redo
+            | EditorCommand::UndoSteps(_)
+            | EditorCommand::RedoSteps(_)
             | EditorCommand::SaveNow
             | EditorCommand::InsertText(_)
     ) || clipboard::handles(cmd)

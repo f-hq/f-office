@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use f_office::transaction::{
-    Commit, Edit, EditRange, HistoryMode, NodeKey, Refusal, SourceDocument, ThreadComment,
-    TrackedChange,
+    Commit, Edit, EditRange, HistoryMode, HistoryPlace, NodeKey, Refusal, SourceDocument,
+    ThreadComment, TrackedChange,
 };
 use f_office::{HeadingSection, MarkupMode};
 
@@ -147,6 +147,12 @@ pub trait SourceHost {
     /// name, unless the host knows who wrote a comment.
     fn wrote_comment(&self, comment: &ThreadComment) -> bool {
         self.source().revision_author() == Some(comment.author.as_str())
+    }
+
+    /// Where the current version stands among the steps of the history: the source's, unless the
+    /// host keeps the history of its own.
+    fn history_place(&self) -> HistoryPlace {
+        self.source().history_place()
     }
 
     /// Whether a transaction is left to undo: in the source's history, unless the host keeps
