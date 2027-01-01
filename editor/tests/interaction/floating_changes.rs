@@ -106,10 +106,11 @@ const DELETED: TrackedChangeKind = TrackedChangeKind::Deletion;
 fn the_panel_s_card_of_a_deleted_floating_picture_reviews_the_picture_alone(
     cx: &mut TestAppContext,
 ) {
-    for (button, pictures) in [("review-accept-0", 0), ("review-reject-0", 1)] {
+    // The card of the text comes first: a floating picture has no place in the text.
+    for (button, pictures) in [("review-accept-1", 0), ("review-reject-1", 1)] {
         let (rig, cx) = with_deleted_picture(cx);
         let view = &rig.view;
-        assert_eq!(changes(view, cx), [(DELETED, true), (DELETED, false)]);
+        assert_eq!(changes(view, cx), [(DELETED, false), (DELETED, true)]);
         click_on(cx, button);
         assert_eq!(changes(view, cx), [(DELETED, false)], "{button}");
         let left = view.read_with(cx, |view, _| view.doc().placed_objects(0));
