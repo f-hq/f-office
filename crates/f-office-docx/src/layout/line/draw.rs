@@ -6024,8 +6024,8 @@ struct EdgeGlyphs {
     guide: Option<GuideSteps>,
     /// Where the device puts the items of the overstrike that the steps stand in.
     items: ItemSteps,
-    /// What the device counts beside the advances of the line's glyphs so far, such as a font
-    /// unit of each glyph of a bold that the target makes itself.
+    /// What the device counts beside the advances of the glyphs since the line's start or its
+    /// last tab, such as a font unit of each glyph of a bold that the target makes itself.
     counted: Length,
     /// The steps at the end of the upper row while the line draws the lower row.
     upper_end: crate::grid::EdgeSteps,
@@ -6327,9 +6327,10 @@ struct GuideSteps {
 /// Where the device puts the items of an overstrike (`EQ \o`) of more than one item, which the
 /// layout puts on the box's dot plus a lead from both widths of each item in their own nearest
 /// whole dots ([`crate::lines::OverstrikeItem`]). The device counts the box from its exact start
-/// as it counts it, the layout's start plus what it counts beside the advances of the line's
-/// glyphs before the box, such as a font unit of each glyph of a bold that the target makes
-/// itself, and each item's width with what it counts beside its glyphs' advances. It counts each
+/// as it counts it, the layout's start plus what it counts beside the advances of the glyphs
+/// before the box since the line's start or its last tab, such as a font unit of each glyph of a
+/// bold that the target makes itself, and each item's width with what it counts beside its
+/// glyphs' advances. It counts each
 /// width in whole dots as the dot nearest to that start plus the width, less the dot nearest to
 /// the start, whichever dot the steps put the box on. The first item goes to the box's dot plus
 /// its lead from those widths. A later item goes to the box's dot plus the whole dots nearest to
@@ -6351,8 +6352,8 @@ struct ItemSteps {
     went: Length,
     /// The sum of the whole dots of the items placed so far.
     backs: Length,
-    /// What the device counts beside the advances of the line's glyphs before the box, which
-    /// the box's exact start counts.
+    /// What the device counts beside the advances of the glyphs before the box since the line's
+    /// start or its last tab, which the box's exact start counts.
     counted: Length,
 }
 
@@ -6698,6 +6699,7 @@ impl EdgeGlyphs {
             .end(device, origin.x + placed.x)
             .unwrap_or_else(|| device.snap(origin.x + placed.x));
         if self.after_tab {
+            self.counted = Length::ZERO;
             self.edge.tab();
             self.edge.with_stop_nudge(
                 stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
