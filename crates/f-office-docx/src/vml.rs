@@ -65,7 +65,9 @@ pub(crate) fn read(reader: &mut PartReader, node: NodeId) -> Option<Content> {
         };
         reader.drawing_skipped(drawing, Reason::Unsupported);
     }
-    let style = Style::new(doc.attribute(shape, None, "style").unwrap_or(""));
+    let style_text = doc.attribute(shape, None, "style").unwrap_or("");
+    let style = Style::new(style_text);
+    let hidden = is_hidden(style_text);
     let holder = if doc.is(node, W, "object") && doc.child(node, O, "OLEObject").is_some() {
         VmlHolder::EmbeddedObject {
             original: original_size(reader, node),
@@ -75,17 +77,37 @@ pub(crate) fn read(reader: &mut PartReader, node: NodeId) -> Option<Content> {
     };
     if doc.is(shape, V, "group") {
         return match reader.style_keyword(shape, &style, "position", POSITION) {
-            Some(CssPosition::Floating) => group::read_floating(reader, shape, &style)
+            Some(CssPosition::Floating) => (!hidden)
+                .then(|| group::read_floating(reader, shape, &style))
+                .flatten()
                 .map(|floating| Content::Floating(Box::new(floating))),
-            Some(CssPosition::InLine) | None => group::read_inline(reader, shape, &style),
+            Some(CssPosition::InLine) | None => group::read_inline(reader, shape, &style, hidden),
         };
     }
     match reader.style_keyword(shape, &style, "position", POSITION) {
-        Some(CssPosition::Floating) => read_floating(reader, shape, &style)
+        Some(CssPosition::Floating) => (!hidden)
+            .then(|| read_floating(reader, shape, &style))
+            .flatten()
             .map(|floating| Content::Floating(Box::new(floating))),
         Some(CssPosition::InLine) | None => read_inline(reader, shape, &style, holder)
-            .or_else(|| read_inline_shape(reader, shape, &style)),
+            .or_else(|| read_inline_shape(reader, shape, &style, hidden)),
     }
+}
+
+/// Whether the CSS `visibility` declaration of a VML `style` attribute hides the shape
+/// (`visibility:hidden`, case-insensitive; leading whitespace before the property name and
+/// whitespace around the value are ignored, while whitespace before `:` is not).
+pub(super) fn is_hidden(style: &str) -> bool {
+    style
+        .split(';')
+        .filter_map(|part| {
+            let (key, value) = part.split_once(':')?;
+            key.trim_start()
+                .eq_ignore_ascii_case("visibility")
+                .then(|| value.trim().eq_ignore_ascii_case("hidden"))
+        })
+        .next_back()
+        .unwrap_or(false)
 }
 
 /// Whether `node` is a shape that a `w:pict` or a `w:object` holds: one of [`SHAPES`], or a
@@ -272,7 +294,12 @@ fn is_line(doc: &Document, shape: NodeId) -> bool {
 /// its line and its text box. A horizontal rule (`o:hr`) takes its room and its width from its
 /// paragraph instead ([`horizontal_rule`]), and needs no CSS width. A shape without a CSS
 /// width or height is left out with a warning, and anything else gives `None`.
-fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<Content> {
+fn read_inline_shape(
+    reader: &mut PartReader,
+    shape: NodeId,
+    style: &Style,
+    hidden: bool,
+) -> Option<Content> {
     let doc = reader.doc;
     if image_data(doc, shape).is_some() {
         return None;
@@ -354,6 +381,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         drops: !rule,
         rule: rule.then(|| horizontal_rule(reader, shape, (width, height))),
         anchor_locked,
+        hidden,
         extent: None,
     })))
 }

@@ -1816,6 +1816,7 @@ fn read_inline(reader: &mut PartReader, drawing: NodeId) -> Option<Content> {
             drops: false,
             rule: None,
             anchor_locked: false,
+            hidden: false,
             extent: Some(cy),
         });
     Some(match shape {

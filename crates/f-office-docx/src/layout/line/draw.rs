@@ -2720,6 +2720,9 @@ impl Layout<'_> {
         let Some(drawing) = self.output.drawing(index).cloned() else {
             return;
         };
+        if drawing.hidden {
+            return;
+        }
         if let Some(rule) = drawing.rule {
             let bottom = origin.rule_bottom.unwrap_or(origin.baseline);
             self.horizontal_rule(&drawing, rule, x, bottom);

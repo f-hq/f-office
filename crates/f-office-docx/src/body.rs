@@ -911,6 +911,9 @@ pub struct InlineDrawing {
     pub rule: Option<HorizontalRule>,
     /// Whether the inline VML shape has `w10:anchorlock`.
     pub anchor_locked: bool,
+    /// Whether the inline VML shape or group has CSS `visibility:hidden`, keeping its inline room
+    /// while omitting its paint.
+    pub hidden: bool,
     /// The height of the DrawingML extent (`wp:extent cy`) when the size comes from one, a part
     /// of `height` that a target may take in whole twips; a VML shape has none.
     pub extent: Option<Length>,

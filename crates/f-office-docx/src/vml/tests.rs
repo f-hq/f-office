@@ -2634,3 +2634,80 @@ fn maps_inline_vml_group_and_shape_with_partial_coord_pairs() {
     assert!(shape_warnings.is_empty(), "{shape_warnings:?}");
     assert!(shape.look.is_some());
 }
+
+#[test]
+fn parses_vml_css_visibility_hidden_case_and_whitespace() {
+    for style in [
+        "position:absolute;visibility:hidden",
+        "position:absolute;visibility:HIDDEN",
+        "position:absolute;visibility: hidden",
+        "position:absolute;visibility:hidden ",
+        "position:absolute; visibility:hidden",
+        "visibility:visible;visibility:hidden",
+    ] {
+        assert!(super::is_hidden(style), "{style}");
+    }
+    for style in [
+        "position:absolute",
+        "position:absolute;visibility:visible",
+        "position:absolute;visibility:inherit",
+        "position:absolute;visibility :hidden",
+        "position:absolute;visibility : hidden",
+        "visibility:hidden;visibility:visible",
+    ] {
+        assert!(!super::is_hidden(style), "{style}");
+    }
+}
+
+#[test]
+fn floating_hidden_vml_shapes_and_groups_are_omitted() {
+    for xml in [
+        r##"<v:rect style="position:absolute;width:80pt;height:40pt;visibility:hidden" fillcolor="#20b020"/>"##,
+        r#"<v:group style="position:absolute;width:80pt;height:40pt;visibility:hidden" coordorigin="0,0" coordsize="80,40"><v:rect style="left:0;top:0;width:40;height:40;visibility:visible"/></v:group>"#,
+    ] {
+        let doc = parse(xml);
+        let mut reader = PartReader::new(&doc);
+        assert!(super::read(&mut reader, doc.root().unwrap()).is_none());
+    }
+
+    let group_xml = r#"<v:group style="position:absolute;width:100pt;height:50pt;visibility:visible" coordorigin="0,0" coordsize="100,50"><v:rect style="left:0;top:0;width:40;height:40;visibility:visible"/><v:rect style="left:50;top:0;width:40;height:40;visibility:hidden"/><v:group style="left:0;top:0;width:50;height:50;visibility:hidden" coordorigin="0,0" coordsize="50,50"><v:rect style="left:0;top:0;width:20;height:20;visibility:visible"/></v:group></v:group>"#;
+    let (group, _) = read_floating_with_warnings(group_xml);
+    assert_eq!(group.parts.len(), 1);
+}
+
+#[test]
+fn inline_hidden_vml_shape_and_group_reserve_box_without_painting() {
+    let vis_doc = parse(
+        r##"<v:rect style="width:72pt;height:48pt;visibility:visible" fillcolor="#e02020" strokecolor="#000000" strokeweight="1pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>TB</w:t></w:r></w:p></w:txbxContent></v:textbox></v:rect>"##,
+    );
+    let hid_doc = parse(
+        r##"<v:rect style="width:72pt;height:48pt;visibility:hidden" fillcolor="#20b020" strokecolor="#009300" strokeweight="1pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>TB</w:t></w:r></w:p></w:txbxContent></v:textbox></v:rect>"##,
+    );
+    let Some(Content::Drawing(vis)) =
+        super::read(&mut PartReader::new(&vis_doc), vis_doc.root().unwrap())
+    else {
+        panic!("expected visible inline drawing");
+    };
+    let Some(Content::Drawing(hid)) =
+        super::read(&mut PartReader::new(&hid_doc), hid_doc.root().unwrap())
+    else {
+        panic!("expected hidden inline drawing");
+    };
+    assert_eq!(
+        (hid.width, hid.height, hid.left, hid.top),
+        (vis.width, vis.height, vis.left, vis.top)
+    );
+    assert!(!vis.hidden && hid.hidden);
+    assert!(hid.shape.look.is_some());
+
+    let grp_doc = parse(
+        r##"<v:group style="width:72pt;height:48pt;visibility:hidden" coordorigin="0,0" coordsize="72,48"><v:rect style="left:0;top:0;width:30;height:40;visibility:visible" fillcolor="#2020e0" strokeweight="1pt"/></v:group>"##,
+    );
+    let Some(Content::Drawing(grp)) =
+        super::read(&mut PartReader::new(&grp_doc), grp_doc.root().unwrap())
+    else {
+        panic!("expected hidden inline group");
+    };
+    assert!(grp.width >= Length::from_units(72 * Length::UNITS_PER_POINT));
+    assert!(grp.hidden);
+}

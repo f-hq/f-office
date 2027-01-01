@@ -15,7 +15,7 @@ use f_office_xml::{Document, NodeId};
 
 use super::{
     DOWN, FLIP, SHAPES, UNREAD, across, apply_floating_rotation, apply_frame_fill_rotation,
-    attach_frame_fill, curve_geometry, drawn, floating_rotation, image_data, look,
+    attach_frame_fill, curve_geometry, drawn, floating_rotation, image_data, is_hidden, look,
     look_with_geometry, pair_or, picture, polyline_geometry, position, rotation_of, size, text_box,
     wrap, wrap_distances,
 };
@@ -75,6 +75,7 @@ pub(super) fn read_inline(
     reader: &mut PartReader,
     group: NodeId,
     style: &Style,
+    hidden: bool,
 ) -> Option<Content> {
     let (Some(width), Some(height)) = (size(style, "width"), size(style, "height")) else {
         reader.drawing_skipped(Drawing::Shape, Reason::Unsupported);
@@ -104,6 +105,7 @@ pub(super) fn read_inline(
         drops: true,
         rule: None,
         anchor_locked,
+        hidden,
         extent: None,
     })))
 }
@@ -481,7 +483,11 @@ fn collect_nested_group(
     parts: &mut Vec<(Length, Length, Floating)>,
 ) {
     let doc = reader.doc;
-    let style = Style::new(doc.attribute(child, None, "style").unwrap_or(""));
+    let style_text = doc.attribute(child, None, "style").unwrap_or("");
+    if is_hidden(style_text) {
+        return;
+    }
+    let style = Style::new(style_text);
     let rotation = rotation_of(reader, child, &style);
     let flip = reader
         .style_keyword(child, &style, "flip", FLIP)
@@ -514,7 +520,11 @@ fn read_child(
     map: GroupMap,
 ) -> Option<(Length, Length, Floating)> {
     let doc = reader.doc;
-    let style = Style::new(doc.attribute(child, None, "style").unwrap_or(""));
+    let style_text = doc.attribute(child, None, "style").unwrap_or("");
+    if is_hidden(style_text) {
+        return None;
+    }
+    let style = Style::new(style_text);
     if doc.is(child, V, "line") {
         read_line_child(reader, child, &style, map)
     } else if doc.is(child, V, "polyline") {
