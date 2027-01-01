@@ -9,7 +9,8 @@
 
 use f_office_docs::{TableHandles, TableLineKind};
 use f_office_editor::contract::{EditingMode, EditorCommand, MarkupDisplay, TablePart};
-use f_office_editor::view::{EditorView, PageMenuItem, TableControlBounds};
+use f_office_editor::cursors::{SELECT_CELL, SELECT_COLUMN, SELECT_ROW};
+use f_office_editor::view::{EditorView, PageMenuItem, PointerShape, TableControlBounds};
 use gpui::{
     Bounds, CursorStyle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
@@ -182,7 +183,7 @@ fn the_pointer_over_a_table_shows_its_handles_and_the_resize_shape_over_the_resi
     hover(cx, middle(resize_handle));
     assert_eq!(shape(&view, cx).style, CursorStyle::ResizeUpLeftDownRight);
     hover(cx, middle(move_handle));
-    assert_eq!(shape(&view, cx).style, CursorStyle::Arrow);
+    assert_eq!(shape(&view, cx).style, CursorStyle::Move);
     assert!(
         controls(&view, cx).is_some(),
         "the handles stay while the pointer is on one"
@@ -203,6 +204,79 @@ fn the_pointer_over_a_table_shows_its_handles_and_the_resize_shape_over_the_resi
         controls(&view, cx),
         None,
         "no handles while the session only shows the document"
+    );
+}
+
+#[gpui::test]
+fn each_control_of_a_table_keeps_its_pointer_shape_while_a_press_on_it_lasts(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = table_view(cx);
+    hover_table(&view, cx);
+    let TableControlBounds {
+        move_handle,
+        resize_handle,
+        ..
+    } = shown_controls(&view, cx);
+    let gap = 5.0 / scale(&view, cx);
+    let (left, top, right, bottom) = cell(&view, cx, 1);
+    let above_column = window_point(&view, cx, (f64::midpoint(left, right), top - gap));
+    let near_left_side = window_point(&view, cx, (left + gap, f64::midpoint(top, bottom)));
+    let beside = beside_row(&view, cx, 0);
+    for (name, at, style) in [
+        ("the move handle", middle(move_handle), CursorStyle::Move),
+        (
+            "the resize handle",
+            middle(resize_handle),
+            CursorStyle::ResizeUpLeftDownRight,
+        ),
+        ("beside a row", beside, CursorStyle::Custom(&SELECT_ROW)),
+        (
+            "above a column",
+            above_column,
+            CursorStyle::Custom(&SELECT_COLUMN),
+        ),
+        (
+            "near a cell's left side",
+            near_left_side,
+            CursorStyle::Custom(&SELECT_CELL),
+        ),
+    ] {
+        let over = |whole_window| PointerShape {
+            style,
+            whole_window,
+        };
+        hover(cx, at);
+        assert_eq!(shape(&view, cx), over(false), "{name}");
+        let away = point(at.x + px(DRAG), at.y + px(DRAG));
+        press_and_move(cx, at, away);
+        assert_eq!(shape(&view, cx), over(true), "a press on {name} lasts");
+        // Back to where it began, so that the release changes nothing.
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        release(cx, at);
+        assert_eq!(shape(&view, cx), over(false), "after the press on {name}");
+    }
+
+    let circle = handles(&view, cx).rows[1].circle;
+    let on_inserter = (
+        f64::midpoint(circle.0, circle.2),
+        f64::midpoint(circle.1, circle.3),
+    );
+    let on_inserter = window_point(&view, cx, on_inserter);
+    hover(cx, on_inserter);
+    assert!(shown_controls(&view, cx).inserter.is_some());
+    assert_eq!(shape(&view, cx).style, CursorStyle::Arrow, "an inserter");
+
+    dispatch(
+        &view,
+        cx,
+        EditorCommand::SetEditingMode(EditingMode::Viewing),
+    );
+    hover(cx, beside);
+    assert_eq!(
+        shape(&view, cx).style,
+        CursorStyle::Custom(&SELECT_ROW),
+        "the rows select in every mode"
     );
 }
 
@@ -350,8 +424,6 @@ fn a_press_beside_a_row_selects_it_and_delete_and_backspace_clear_and_delete_it(
     let typed = text(&view, cx);
     let first = beside_row(&view, cx, 0);
     let second = beside_row(&view, cx, 1);
-    hover(cx, first);
-    assert_eq!(shape(&view, cx).style, CursorStyle::Arrow);
     press_and_move(cx, first, second);
     release(cx, second);
     assert_eq!(

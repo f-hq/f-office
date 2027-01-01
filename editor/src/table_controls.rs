@@ -30,6 +30,7 @@ use gpui::{Bounds, Context, CursorStyle, Pixels, Point, Window};
 use crate::contract::{
     EditorCommand, MarkupDisplay, NodeKey, Selection, SourceDocument, TableEdit, TablePart,
 };
+use crate::cursors::select_shape;
 use crate::objects::DRAG_START;
 use crate::overlays::MarkKind;
 use crate::table_drag::{LEAST_SIZE, twips};
@@ -327,21 +328,27 @@ impl EditorView {
     }
 
     /// The shape of the pointer over a control of a table at the viewport point `at`: the
-    /// diagonal resize shape over the resize handle, and the arrow over the other controls.
+    /// move shape over the move handle, the diagonal resize shape over the resize handle, the
+    /// arrow of its part over a **Table select zone**, and the plain arrow over an inserter.
     pub(crate) fn table_control_shape(&self, at: (f64, f64)) -> Option<CursorStyle> {
         let (_, control) = self.table_at(at)?;
         Some(match control? {
+            Control::Move => CursorStyle::Move,
             Control::Resize => CursorStyle::ResizeUpLeftDownRight,
-            _ => CursorStyle::Arrow,
+            Control::Insert(_) => CursorStyle::Arrow,
+            Control::Select(part, _) => select_shape(part),
         })
     }
 
     /// The shape of the pointer over the whole window while a press on a control of a table
-    /// lasts.
+    /// lasts: the shape that the control had under the press.
     pub(crate) fn table_press_shape(&self) -> Option<CursorStyle> {
         Some(match self.table_controls.press.as_ref()? {
-            Press::Drag(drag) if drag.grip == Grip::Resize => CursorStyle::ResizeUpLeftDownRight,
-            _ => CursorStyle::Arrow,
+            Press::Drag(drag) => match drag.grip {
+                Grip::Move => CursorStyle::Move,
+                Grip::Resize => CursorStyle::ResizeUpLeftDownRight,
+            },
+            Press::Select { part, .. } => select_shape(*part),
         })
     }
 

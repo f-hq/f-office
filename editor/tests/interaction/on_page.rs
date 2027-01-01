@@ -7,9 +7,10 @@ use std::io::Cursor;
 
 use f_office_editor::chrome::ObjectOnPage;
 use f_office_editor::contract::{EditorCommand, ObjectAction, ObjectWrap, PasteFormat, UiDialog};
-use f_office_editor::view::{EditorView, PageMenuItem};
+use f_office_editor::view::{EditorView, PageMenuItem, PointerShape};
 use gpui::{
-    Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    CursorStyle, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
 };
 
 use crate::support::{
@@ -218,6 +219,61 @@ fn a_drag_moves_a_floating_picture_and_escape_ends_the_drag(cx: &mut TestAppCont
     cx.run_until_parked();
     let ended = object(&view, cx).expect("the picture stays selected");
     assert!((ended.place.left - after.place.left).abs() < 0.5);
+}
+
+#[gpui::test]
+fn a_floating_picture_shows_the_move_shape_and_one_in_the_line_a_hand(cx: &mut TestAppContext) {
+    let (view, cx) = with_picture(cx);
+    choose_picture(&view, cx);
+    let shape = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.pointer_shape())
+    };
+    let hover = |cx: &mut VisualTestContext, at| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+    };
+    for (wrap, over, dragged) in [
+        (
+            ObjectWrap::InLine,
+            CursorStyle::OpenHand,
+            CursorStyle::ClosedHand,
+        ),
+        (ObjectWrap::Square, CursorStyle::Move, CursorStyle::Move),
+        (ObjectWrap::InFront, CursorStyle::Move, CursorStyle::Move),
+    ] {
+        let change = EditorCommand::ChangeSelectedObject(ObjectAction::Wrap(wrap));
+        dispatch(&view, cx, change);
+        let chosen = object(&view, cx).expect("the picture stays selected");
+        assert_eq!(chosen.properties.wrap, wrap);
+        let at = on_picture(&view, cx, (0.5, 0.5));
+        hover(cx, at);
+        let over_view = PointerShape {
+            style: over,
+            whole_window: false,
+        };
+        assert_eq!(shape(cx), over_view, "over the picture, {wrap:?}");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        let to = point(at.x + px(30.0), at.y + px(10.0));
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        let over_window = PointerShape {
+            style: dragged,
+            whole_window: true,
+        };
+        assert_eq!(shape(cx), over_window, "during its drag, {wrap:?}");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+
+        for (place, style) in [
+            ((0.0, 0.0), CursorStyle::ResizeUpLeftDownRight),
+            ((1.0, 0.0), CursorStyle::ResizeUpRightDownLeft),
+            ((1.0, 0.5), CursorStyle::ResizeLeftRight),
+            ((0.5, 1.0), CursorStyle::ResizeUpDown),
+        ] {
+            let handle = on_picture(&view, cx, place);
+            hover(cx, handle);
+            assert_eq!(shape(cx).style, style, "the handle at {place:?}, {wrap:?}");
+        }
+    }
 }
 
 #[gpui::test]

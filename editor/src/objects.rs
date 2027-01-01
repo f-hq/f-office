@@ -211,6 +211,16 @@ const fn size_shape(direction: u8) -> CursorStyle {
     }
 }
 
+/// The pointer's shape on the body of an object that a drag moves, `dragged` while the drag
+/// lasts: the move shape for an object that `floats`, and a hand for one in the line.
+const fn body_shape(floats: bool, dragged: bool) -> CursorStyle {
+    match (floats, dragged) {
+        (true, _) => CursorStyle::Move,
+        (false, true) => CursorStyle::ClosedHand,
+        (false, false) => CursorStyle::OpenHand,
+    }
+}
+
 /// The image of the picture in `items` whose shown part lies on `bounds`, in groups too.
 fn image_on(items: &[Item], bounds: Edges<Length>) -> Option<&ImageItem> {
     let near = |one: Length, other: Length| (points(one) - points(other)).abs() < 1.0;
@@ -860,25 +870,26 @@ impl EditorView {
     /// The pointer's shape over the selected object's handles and over an object at the viewport
     /// point `at`; and over the whole window while a drag lasts.
     pub(crate) fn object_shape(&self, at: (f64, f64)) -> Option<(CursorStyle, bool)> {
-        let shape = |grip: Grip, turn: f64| match grip {
+        let floats = || {
+            self.selected_object()
+                .is_some_and(|(_, object)| object.properties.wrap.floats())
+        };
+        let shape = |grip: Grip, turn: f64, dragged: bool| match grip {
             Grip::Size(handle) | Grip::Crop(handle) => size_shape(handle.direction(turn)),
             Grip::Turn => CursorStyle::ClosedHand,
-            Grip::Body | Grip::Slide => CursorStyle::OpenHand,
+            Grip::Body => body_shape(floats(), dragged),
+            Grip::Slide => body_shape(false, dragged),
         };
         if let Some(drag) = &self.objects.drag {
-            let style = match drag.grip {
-                Grip::Body | Grip::Slide if drag.moves => CursorStyle::ClosedHand,
-                grip => shape(grip, drag.now.turn),
-            };
-            return Some((style, true));
+            return Some((shape(drag.grip, drag.now.turn, drag.moves), true));
         }
         if let Some((grip, _, frame)) = self.grip_at(at) {
-            return Some((shape(grip, frame.turn), false));
+            return Some((shape(grip, frame.turn, false), false));
         }
         let (_, object) = self.object_at(at)?;
         let movable = self.edits() && !object.properties.deleted;
         let style = if movable {
-            CursorStyle::OpenHand
+            body_shape(object.properties.wrap.floats(), false)
         } else {
             CursorStyle::Arrow
         };
