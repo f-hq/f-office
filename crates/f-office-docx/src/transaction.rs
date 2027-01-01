@@ -334,7 +334,11 @@ pub enum Edit {
     },
     /// Removes the rows from the row of the cell `first` to the row of the cell `last`, and
     /// the table when they are all its rows. A vertically merged cell whose first row goes
-    /// starts in the first row that stays.
+    /// starts in the first row that stays. While the document tracks its changes, as Word with
+    /// Track Changes on, the rows stay, marked deleted by the revision author (`w:trPr/w:del`)
+    /// with the content of the paragraphs of their cells marked deleted, so that an acceptance
+    /// takes them away; a row that the revision author inserted goes at once, and one that is
+    /// marked deleted already stays as it is.
     DeleteRows {
         /// A cell of the first row, or an element within it.
         first: NodeKey,
@@ -350,7 +354,8 @@ pub enum Edit {
         /// A cell of the last column, or an element within it.
         last: NodeKey,
     },
-    /// Removes the table that holds `table`, with all that it holds.
+    /// Removes the table that holds `table`, with all that it holds. While the document tracks
+    /// its changes, its rows are deleted as [`Edit::DeleteRows`] deletes them.
     DeleteTable {
         /// The table, or an element within it.
         table: NodeKey,

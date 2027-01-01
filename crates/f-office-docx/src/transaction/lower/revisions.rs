@@ -465,7 +465,7 @@ const DELETED_CONTAINERS: [&str; 6] = [
 /// A run or a container of runs of a deleted paragraph or cell, marked deleted: a run in a
 /// deletion, a break that stands without a run in a deletion of a run of its own, an insertion
 /// of the same author gone and one of another author kept with its content marked deleted.
-fn mark_deleted_content<T: MarkupTree, E: From<TrackFault>>(
+pub(crate) fn mark_deleted_content<T: MarkupTree, E: From<TrackFault>>(
     tree: &T,
     node: T::Node,
     w: &str,

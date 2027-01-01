@@ -180,6 +180,8 @@ const fn has_tracked_form(edit: &Edit) -> bool {
             | Edit::Paste { .. }
             | Edit::InsertTable { .. }
             | Edit::InsertRows { .. }
+            | Edit::DeleteRows { .. }
+            | Edit::DeleteTable { .. }
             | Edit::FinishMove { .. }
     )
 }

@@ -17,7 +17,7 @@ use crate::text_source::Affinity;
 
 /// A cell `width` twips wide that holds the paragraph of `text`, or an empty paragraph for no
 /// text, with the properties `more` after its width.
-fn cell(text: &str, width: u32, more: &str) -> String {
+pub(super) fn cell(text: &str, width: u32, more: &str) -> String {
     let paragraph = if text.is_empty() {
         "<w:p/>".to_owned()
     } else {
@@ -28,7 +28,7 @@ fn cell(text: &str, width: u32, more: &str) -> String {
 
 /// A table whose grid has columns of the widths `widths` and whose rows hold `rows`, with the
 /// table properties `properties` after its style.
-fn table(widths: &[u32], properties: &str, rows: &[String]) -> String {
+pub(super) fn table(widths: &[u32], properties: &str, rows: &[String]) -> String {
     let grid = widths.iter().fold(String::new(), |mut all, width| {
         let _ = write!(all, r#"<w:gridCol w:w="{width}"/>"#);
         all
@@ -43,20 +43,20 @@ fn table(widths: &[u32], properties: &str, rows: &[String]) -> String {
 }
 
 /// A row of cells 3,000 twips wide that hold `texts`.
-fn row(texts: &[&str]) -> String {
+pub(super) fn row(texts: &[&str]) -> String {
     texts.iter().map(|text| cell(text, 3000, "")).collect()
 }
 
 /// The paragraph after a table, which a body must end with.
-const AFTER: &str = "<w:p><w:r><w:t>after</w:t></w:r></w:p>";
+pub(super) const AFTER: &str = "<w:p><w:r><w:t>after</w:t></w:r></w:p>";
 
 /// The package of a body that holds `table` and the paragraph after it.
-fn package(table: &str) -> Vec<u8> {
+pub(super) fn package(table: &str) -> Vec<u8> {
     word_package(&format!("{table}{AFTER}"), |builder| builder)
 }
 
 /// The first paragraph of the cell whose text is `text`, among the paragraphs of `source`.
-fn paragraph_of(source: &SourceDocument, text: &str) -> f_office_xml::NodeKey {
+pub(super) fn paragraph_of(source: &SourceDocument, text: &str) -> f_office_xml::NodeKey {
     let found = all_paragraphs(source)
         .into_iter()
         .find(|paragraph| source.text(*paragraph).is_ok_and(|map| map.text() == text));
@@ -495,10 +495,10 @@ fn a_moved_table_on_its_line_becomes_a_floating_table_and_a_floating_one_moves()
 }
 
 /// The revision author of the tests' tracked edits.
-const AUTHOR: &str = "Alice";
+pub(super) const AUTHOR: &str = "Alice";
 
 /// A package that tracks its changes, whose body is `body`.
-fn tracking(body: &str) -> Vec<u8> {
+pub(super) fn tracking(body: &str) -> Vec<u8> {
     word_package(body, |builder| {
         builder.word_part(
             "rIdSettings",

@@ -12,6 +12,7 @@
 
 mod block;
 mod borders;
+mod deleted;
 mod fit;
 mod merge;
 mod place;
@@ -355,7 +356,12 @@ impl Work<'_> {
             Edit::DeleteColumns { first, last } => self.delete_columns(*first, *last)?,
             Edit::DeleteTable { table } => {
                 let table = self.ancestor(*table, "tbl").ok_or(Refusal::NoSuchElement)?;
-                self.delete_table(table)?
+                if self.tracks() {
+                    let last = self.grid(table).len().saturating_sub(1);
+                    self.delete_rows_tracked(table, (0, last))?
+                } else {
+                    self.delete_table(table)?
+                }
             }
             Edit::SetCellProperties { cells, properties } => {
                 return self.set_cell_properties(cells, properties);
@@ -798,19 +804,8 @@ impl Work<'_> {
     /// marks of the paragraphs of its cells, as Word marks a table or rows that it inserts while
     /// it tracks changes: Word shows such cells shaded and the lines marked changed.
     fn mark_inserted_rows(&mut self, rows: &[NodeKey]) -> Result<(), Refusal> {
-        let author = self.revision_author()?;
         for row in rows {
-            let id = self
-                .numbers
-                .take_annotation()
-                .ok_or(Refusal::NoFreeNumber)?
-                .to_string();
-            let mut attributes = vec![("id", id.as_str()), ("author", author)];
-            if let Some(date) = self.date {
-                attributes.push(("date", date));
-            }
-            let properties = self.row_properties(*row)?;
-            self.set_child(properties, ROW_PROPERTIES, "ins", &attributes)?;
+            self.mark_row(*row, "ins")?;
             for paragraph in self.paragraphs_within(*row) {
                 self.mark_inserted(paragraph)?;
             }
@@ -1174,15 +1169,31 @@ impl Work<'_> {
         }
     }
 
-    /// Removes the rows from the row of the cell of `first` to that of `last`, or the table
-    /// when they are all its rows, and gives the paragraph of the row after them, or before.
+    /// Deletes the rows from the row of the cell of `first` to that of `last`, and gives the
+    /// paragraph where the caret goes: while the document tracks its changes as a tracked change
+    /// ([`Self::delete_rows_tracked`]), else at once ([`Self::remove_rows`]).
     fn delete_rows(&mut self, first: NodeKey, last: NodeKey) -> Result<NodeKey, Refusal> {
         let (_, one, table) = self.cell_place(first)?;
         let (_, other, other_table) = self.cell_place(last)?;
         if table != other_table {
             return Err(Refusal::AcrossContainers);
         }
-        let (from, to) = (one.min(other), one.max(other));
+        let rows = (one.min(other), one.max(other));
+        if self.tracks() {
+            self.delete_rows_tracked(table, rows)
+        } else {
+            self.remove_rows(table, rows)
+        }
+    }
+
+    /// Removes the rows `from` to `to` of `table`, and the table when they are all its rows,
+    /// and gives the paragraph where the caret goes: the first of the row after them, else of
+    /// the row before them.
+    fn remove_rows(
+        &mut self,
+        table: NodeKey,
+        (from, to): (usize, usize),
+    ) -> Result<NodeKey, Refusal> {
         let mut grid = self.grid(table);
         if from == 0 && to + 1 >= grid.len() {
             return self.delete_table(table);
