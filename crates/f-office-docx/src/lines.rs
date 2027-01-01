@@ -881,7 +881,7 @@ impl Line {
         shrinking: bool,
     ) -> bool {
         let adjusts = if shrinking {
-            shrinks_space(piece)
+            shrinks_space(piece) || ideographic_space_shrink(piece) > Length::ZERO
         } else {
             stretches(piece)
         };
@@ -913,7 +913,7 @@ impl Line {
         mut is_stretched: impl FnMut(&Piece, usize) -> bool,
         mut legacy_kerning: impl FnMut(Piece) -> Length,
     ) -> SpaceStretchRooms {
-        let raw: Vec<(usize, i128, i128)> = self
+        let raw: Vec<(usize, i128, i128, i128)> = self
             .placed
             .iter()
             .enumerate()
@@ -923,11 +923,13 @@ impl Line {
                     index,
                     i128::from(placed.advance.units()),
                     i128::from(legacy_kerning(placed.piece).units()),
+                    i128::from(ideographic_space_shrink(&placed.piece).units()),
                 )
             })
             .collect();
-        let has_legacy_kern = raw.iter().any(|&(_, _, kern)| kern != 0);
-        let (part, whole) = if !stretch && has_legacy_kern {
+        let has_legacy_kern = raw.iter().any(|&(_, _, kern, _)| kern != 0);
+        let has_idsp = !stretch && raw.iter().any(|&(_, _, _, idsp)| idsp > 0);
+        let (part, whole) = if !stretch && (has_legacy_kern || has_idsp) {
             (
                 i128::from(crate::params::JUSTIFIED_SPACE_SHRINK),
                 i128::from(f_office_units::scale::THOUSANDTHS),
@@ -938,8 +940,10 @@ impl Line {
         };
         let spaces: Vec<(usize, i128)> = raw
             .into_iter()
-            .map(|(index, advance, kern)| {
-                let room = if has_legacy_kern {
+            .map(|(index, advance, kern, idsp)| {
+                let room = if !stretch && idsp > 0 {
+                    idsp * whole
+                } else if has_legacy_kern {
                     let nominal = advance - kern;
                     if stretch {
                         (part * nominal - whole * kern).max(0)
@@ -2061,7 +2065,7 @@ impl Compression {
     pub fn over(self, halves: Halves, (room, gaps): (Length, i64)) -> Length {
         self.over_with_auto(
             halves,
-            (Length::ZERO, 0, Length::ZERO, 0, halves.em),
+            (Length::ZERO, 0, Length::ZERO, 0, halves.em, Length::ZERO),
             LineStretch {
                 room,
                 gaps,
@@ -2112,18 +2116,19 @@ impl Compression {
     fn over_with_auto(
         self,
         halves: Halves,
-        (auto_long, auto_long_count, auto_short, auto_short_count, line_em): (
+        (auto_long, auto_long_count, auto_short, auto_short_count, line_em, idsp_cap): (
             Length,
             usize,
             Length,
             usize,
+            Length,
             Length,
         ),
         stretch: LineStretch,
     ) -> Length {
         let punct_cap = halves.total_em.div_toward_zero(2);
         let auto_cap = auto_long.div_toward_zero(2);
-        let shrink_cap = punct_cap + auto_cap;
+        let shrink_cap = punct_cap + auto_cap + idsp_cap;
         if shrink_cap <= Length::ZERO {
             return Length::ZERO;
         }
@@ -2142,7 +2147,8 @@ impl Compression {
             ShrinkCap::EachHalf
                 if !stretch.has_spaces
                     && auto_short <= Length::ZERO
-                    && auto_cap <= Length::ZERO =>
+                    && auto_cap <= Length::ZERO
+                    && idsp_cap <= Length::ZERO =>
             {
                 (stretch.room * (self.ratio * halves.quarters()))
                     .div_toward_zero(2 * stretch.gaps)
@@ -2153,7 +2159,7 @@ impl Compression {
             {
                 self.over_with_spaces(
                     halves,
-                    (punct_cap, auto_cap, auto_long_count, auto_short),
+                    (punct_cap, auto_cap + idsp_cap, auto_long_count, auto_short),
                     (stretch.room, stretch.gaps),
                 )
             }
@@ -2197,6 +2203,20 @@ impl Compression {
         };
         punct_part + auto_part
     }
+}
+
+/// Summed `compressPunctuation` ideographic-space (`U+3000`) shrink room inside `word` before
+/// its trailing spaces (such as under `w:wordWrap w:val="0"`, where `U+3000` is fixed inside a
+/// word).
+fn word_idsp_shrink(word: &[Piece]) -> Length {
+    let Some(end) = word.iter().rposition(|piece| !is_trailing_space(piece)) else {
+        return Length::ZERO;
+    };
+    word.get(..=end)
+        .unwrap_or(&[])
+        .iter()
+        .map(ideographic_space_shrink)
+        .sum()
 }
 
 /// Summed pre-mode-15 space-shrink room of the spaces inside `word` before its trailing spaces
@@ -2564,6 +2584,7 @@ fn break_pieces_once(
         auto_space: Length::ZERO,
         auto_space_count: 0,
         ea_space_shrink: Length::ZERO,
+        idsp_shrink: Length::ZERO,
         line_em: Length::ZERO,
         hyphen_lines: 0,
         ends_at_point: false,
@@ -2710,6 +2731,9 @@ struct Breaker<'a> {
     /// Summed pre-mode-15 `compressPunctuation` space-shrink room placed after the last tab and
     /// first non-space piece.
     ea_space_shrink: Length,
+    /// Summed `compressPunctuation` ideographic-space (`U+3000`) shrink room placed after the
+    /// last tab (including leading `U+3000` at line start).
+    idsp_shrink: Length,
     /// Widest full-width character em placed on the line after the last tab, used as a fallback
     /// for [`ShrinkCap::reach`] when the line has compressible automatic spaces but no punctuation
     /// marks.
@@ -3271,6 +3295,7 @@ impl Breaker<'_> {
         self.auto_space = Length::ZERO;
         self.auto_space_count = 0;
         self.ea_space_shrink = Length::ZERO;
+        self.idsp_shrink = Length::ZERO;
         self.line_em = Length::ZERO;
         self.hyphen_lines = if std::mem::take(&mut self.ends_at_point) {
             self.hyphen_lines + 1
@@ -4795,14 +4820,15 @@ impl Breaker<'_> {
         let auto_long = self.auto_space + word_auto;
         let auto_long_count = self.auto_space_count + word_auto_count;
         let line_em = self.compression_line_em(word);
+        let idsp_cap = self.idsp_shrink + word_idsp_shrink(word);
         let reach_em = if halves.em > Length::ZERO {
             halves.em
-        } else if auto_long > Length::ZERO {
+        } else if auto_long > Length::ZERO || idsp_cap > Length::ZERO {
             line_em
         } else {
             Length::ZERO
         };
-        let cap = halves.total_em.div_toward_zero(2) + auto_long.div_toward_zero(2);
+        let cap = halves.total_em.div_toward_zero(2) + auto_long.div_toward_zero(2) + idsp_cap;
         let compressed = if cap <= Length::ZERO {
             Length::ZERO
         } else {
@@ -4818,6 +4844,7 @@ impl Breaker<'_> {
                         auto_short,
                         auto_short_count,
                         line_em,
+                        idsp_cap,
                     ),
                     stretch,
                 )
@@ -5584,10 +5611,12 @@ impl Breaker<'_> {
             self.auto_space = Length::ZERO;
             self.auto_space_count = 0;
             self.ea_space_shrink = Length::ZERO;
+            self.idsp_shrink = Length::ZERO;
         } else {
             self.placed_rounding_after_tab += fit_rounding(piece);
             if !is_space(piece) {
                 self.record_ea_space_shrink(piece);
+                self.idsp_shrink += ideographic_space_shrink(piece);
                 self.stretching = true;
                 if let Piece::Glyph(g) = piece {
                     self.record_glyph_spacing(g);
@@ -7167,6 +7196,18 @@ pub fn stretches(piece: &Piece) -> bool {
 #[must_use]
 pub fn shrinks_space(piece: &Piece) -> bool {
     stretches_plain(piece) || matches!(piece, Piece::Glyph(g) if shrinks_inside_word(g.space))
+}
+
+/// Shrink room (`advance - scaled_size / 4`) of a compressible non-Korean ideographic space
+/// (`U+3000`) under `compressPunctuation`, or zero for every other piece.
+#[must_use]
+pub(crate) fn ideographic_space_shrink(piece: &Piece) -> Length {
+    match piece {
+        Piece::Glyph(g) if g.ch == '\u{3000}' && !g.label && g.ea_space_shrink > Length::ZERO => {
+            g.ea_space_shrink
+        }
+        _ => Length::ZERO,
+    }
 }
 
 /// Whether a piece is the space of an operator where an equation may break
@@ -9505,6 +9546,7 @@ mod tests {
                         u(auto_short),
                         auto_short_n,
                         u(1_200),
+                        Length::ZERO,
                     ),
                     super::LineStretch {
                         room: u(room),
@@ -9522,7 +9564,7 @@ mod tests {
         assert_eq!(
             each_half(32).over_with_auto(
                 whole_halves(2, u(1_200), u(2_400)),
-                (u(600), 2, u(600), 2, u(1_200)),
+                (u(600), 2, u(600), 2, u(1_200), Length::ZERO),
                 super::LineStretch {
                     room: u(250),
                     gaps: 2,

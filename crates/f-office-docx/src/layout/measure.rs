@@ -4288,15 +4288,29 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Populates [`crate::text::Glyph::ea_space_shrink`] on shrinkable spaces when pre-mode-15
-    /// `compressPunctuation` space shrinking is active.
+    /// Populates [`crate::text::Glyph::ea_space_shrink`] on shrinkable spaces under
+    /// `compressPunctuation`: plain/NBSP spaces in pre-mode-15 (`compresses_spaces_every_line`),
+    /// and non-Korean ideographic spaces (`U+3000`) in all modes (`compresses_punctuation`).
     fn mark_pre_mode15_space_shrink(&self, pieces: &mut [Piece]) {
-        if !self.compresses_spaces_every_line() {
+        let spaces_every_line = self.compresses_spaces_every_line();
+        let compresses_idsp = self.compresses_punctuation();
+        if !spaces_every_line && !compresses_idsp {
             return;
         }
+        let doc_korean = self.is_korean_document();
         for piece in pieces {
-            if crate::lines::shrinks_space(piece)
-                && let Piece::Glyph(glyph) = piece
+            let is_pre15_space = spaces_every_line && crate::lines::shrinks_space(piece);
+            let Piece::Glyph(glyph) = piece else {
+                continue;
+            };
+            let is_idsp = compresses_idsp
+                && glyph.ch == '\u{3000}'
+                && !glyph.label
+                && !match glyph.east_asian_language {
+                    Some(lang) => lang.script() == Some(crate::props::EastAsianScript::Korean),
+                    None => doc_korean,
+                };
+            if (is_pre15_space || is_idsp)
                 && let Some(face) = self.shaper.faces().get(glyph.face)
             {
                 glyph.ea_space_shrink = face.pre_mode15_space_shrink(glyph.advance);

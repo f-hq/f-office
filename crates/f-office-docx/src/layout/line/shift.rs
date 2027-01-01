@@ -246,6 +246,7 @@ pub(super) fn adjusted_spaces(line: &Line, spread: Length) -> Option<i64> {
         .filter(|p| {
             if shrinking {
                 shrinks_space(&p.piece)
+                    || crate::lines::ideographic_space_shrink(&p.piece) > Length::ZERO
             } else {
                 stretches(&p.piece)
             }

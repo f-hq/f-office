@@ -949,7 +949,14 @@ impl Layout<'_> {
             .iter()
             .enumerate()
             .filter(|&(index, p)| is_shrinkable(&p.piece, index))
-            .map(|(_, p)| super::measure::JUSTIFIED_SHRINK.of(p.advance))
+            .map(|(_, p)| {
+                let idsp = crate::lines::ideographic_space_shrink(&p.piece);
+                if idsp > Length::ZERO {
+                    idsp
+                } else {
+                    super::measure::JUSTIFIED_SHRINK.of(p.advance)
+                }
+            })
             .sum()
     }
 
