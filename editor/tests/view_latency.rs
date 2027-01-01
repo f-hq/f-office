@@ -24,10 +24,15 @@ mod window;
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::io::Cursor;
 use std::time::Duration;
 
-use f_office_editor::contract::{EditorCommand, FindQuery, ZoomLevel};
-use f_office_editor::doc::{load_test_fonts, pixmap_to_render_image};
+use f_office_docs_collab::CollabDoc;
+use f_office_editor::contract::{
+    EditorCommand, EditorSession, FindQuery, MarkupDisplay, ObjectAction, ObjectChange, ObjectWrap,
+    Rect, ZoomLevel,
+};
+use f_office_editor::doc::{DocSession, load_test_fonts, pixmap_to_render_image};
 use f_office_editor::export::DocxExportJob;
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::SCROLL_SETTLE_MS;
@@ -35,7 +40,8 @@ use f_office_editor::work::view_work;
 use f_office_fonts::FontDb;
 use f_office_kitchen_sink::stress::Stress;
 use f_office_kitchen_sink::{Anchor, kitchen_sink};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use f_office_units::Length;
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 /// Carlito, the font of the synthetic documents, which stands for the Calibri that their
 /// document defaults name, as the tests of the engine's work load it.
@@ -499,3 +505,160 @@ fn a_frame_of_a_search_maps_the_same_matches_on_20_and_on_200_pages(cx: &mut Tes
          the whole document"
     );
 }
+
+#[gpui::test]
+fn a_frame_of_a_table_without_tracked_rows_maps_no_paragraph(cx: &mut TestAppContext) {
+    let mut session = EditorSession::blank().expect("a blank document");
+    session
+        .dispatch(EditorCommand::InsertTable { rows: 12, cols: 4 })
+        .expect("the session inserts a table");
+    let docx = session.to_docx_bytes().expect("a DOCX file");
+    let (view, cx) = window::open(cx, &docx, fonts());
+    let display = view.read_with(cx, |view, _| view.session().view_state().markup_display);
+    assert_eq!(
+        display,
+        MarkupDisplay::All,
+        "All Markup marks the cells of tracked rows"
+    );
+    let before = view_work();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let after = view_work();
+    assert!(
+        after.render_passes > before.render_passes,
+        "the view renders a frame"
+    );
+    assert_eq!(
+        after.paragraph_maps_built - before.paragraph_maps_built,
+        0,
+        "a frame of a table whose rows no tracked change inserted or deleted maps none of its \
+         cells"
+    );
+}
+
+/// A copy of the live room's document `state` with the fonts of the tests.
+fn join(state: &[u8]) -> DocSession {
+    let (fonts, faces) = fonts();
+    DocSession::open_room(fonts, faces, state, None).expect("the copy joins the room")
+}
+
+/// Selects the picture or the shape on the first page of the editor `view` with a click on its
+/// middle.
+fn click_object(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
+    let at = view.read_with(cx, |view, _| {
+        let object = (view.doc().placed_objects(0).pop()).expect("the first page shows the object");
+        let bounds = object.bounds.map(Length::points_f64);
+        let frame = Rect {
+            left: bounds.left,
+            top: bounds.top,
+            width: bounds.right - bounds.left,
+            height: bounds.bottom - bounds.top,
+        };
+        let frame = (view.viewport().page_rect_in_viewport(0, frame))
+            .expect("the object lies near the viewport");
+        let origin = view.canvas_bounds().origin;
+        point(
+            origin.x + px((frame.left + frame.width / 2.0) as f32),
+            origin.y + px((frame.top + frame.height / 2.0) as f32),
+        )
+    });
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_selected_object_that_another_copy_deleted_is_searched_for_once(cx: &mut TestAppContext) {
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(64, 48, image::Rgba([0x22, 0x66, 0xCC, 0xFF]))
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("the test encodes its picture");
+    let mut session = EditorSession::blank().expect("a blank document");
+    let commands = [
+        EditorCommand::InsertText("Before".to_owned()),
+        EditorCommand::InsertImage {
+            bytes,
+            filename: None,
+        },
+        EditorCommand::InsertPageBreak,
+        EditorCommand::InsertText("Middle".to_owned()),
+        EditorCommand::InsertPageBreak,
+        EditorCommand::InsertText("After".to_owned()),
+    ];
+    for command in commands {
+        session
+            .dispatch(command)
+            .expect("the session runs the command");
+    }
+    let docx = session.to_docx_bytes().expect("a DOCX file");
+    let state = CollabDoc::from_docx(&docx)
+        .and_then(|shared| shared.export_snapshot())
+        .expect("the room writes its document");
+    let (view, cx) = window::open_session(cx, join(&state));
+    let mut other = join(&state);
+    click_object(&view, cx);
+    let wrap = ObjectAction::Wrap(ObjectWrap::Square);
+    (view.update(cx, |view, cx| {
+        view.dispatch(EditorCommand::ChangeSelectedObject(wrap), cx)
+    }))
+    .expect("the picture floats");
+    cx.run_until_parked();
+    // A choice of a floating object puts the caret at the start of its paragraph, which the
+    // deletion of the object by another copy leaves where it is.
+    cx.simulate_keystrokes("escape");
+    click_object(&view, cx);
+    let chosen = view.read_with(cx, |view, _| view.object_on_page());
+    assert!(chosen.is_some_and(|chosen| chosen.properties.wrap == ObjectWrap::Square));
+    let update = (view.update(cx, |view, _| view.take_room_update()))
+        .expect("the update is written")
+        .expect("an update of the floating picture");
+    other.apply_room_update(&update).expect("the copy takes it");
+    let object = (other.placed_objects(0).pop()).expect("the copy shows the picture");
+    let changes = vec![ObjectChange::Delete];
+    (other.dispatch(EditorCommand::EditObject {
+        object: object.node,
+        changes,
+    }))
+    .expect("the copy deletes the picture");
+    let update = (other.take_room_update())
+        .expect("the update is written")
+        .expect("an update of the deletion");
+
+    let pages = view.read_with(cx, |view, _| view.doc().layout_pages_count());
+    assert_eq!(pages, 3);
+    let idle = view_work();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let before = view_work();
+    assert!(
+        before.object_pages_read > POINTER_PAGE + idle.object_pages_read,
+        "a frame of the chosen picture finds it on its page"
+    );
+    (view.update(cx, |view, cx| view.apply_room_update(&update, cx)))
+        .expect("the editor takes the update");
+    cx.run_until_parked();
+    let taken = view_work();
+    let shown = view.read_with(cx, |view, _| view.object_on_page());
+    assert!(shown.is_none(), "the picture is gone");
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let after = view_work();
+    assert!(
+        after.render_passes > taken.render_passes,
+        "the view renders a frame"
+    );
+    assert!(
+        taken.object_pages_read - before.object_pages_read <= 4,
+        "the update finds the picture on its page before the deletion, and one search of the 3 \
+         pages after it finds the picture nowhere: {} pages read",
+        taken.object_pages_read - before.object_pages_read
+    );
+    assert_eq!(
+        after.object_pages_read - taken.object_pages_read,
+        POINTER_PAGE,
+        "the search ended the choice: the next frame reads only the page under the pointer"
+    );
+}
+
+/// The pages whose objects each frame reads for the pointer's shape: the page nearest to the
+/// pointer, for the object under it.
+const POINTER_PAGE: u64 = 1;

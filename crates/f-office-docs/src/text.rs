@@ -13,6 +13,8 @@ mod table_handles;
 mod table_lines;
 mod units;
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -425,6 +427,9 @@ pub(crate) struct Texts {
     dictionary_paragraphs: usize,
     /// Whether a story text holds a script whose words only a dictionary finds.
     dictionary_text: bool,
+    /// The handles of the tables of each page that were asked for, with the bits of the side of
+    /// their handles in points, until the page's lines change.
+    page_handles: RefCell<BTreeMap<usize, (u64, Vec<TableHandles>)>>,
 }
 
 impl Texts {
@@ -453,6 +458,7 @@ impl Texts {
             let mut built: Vec<Line> = lines.iter().map(Line::new).collect();
             hit::cell_bands(lines, &mut built);
             *slot = Some(built);
+            self.page_handles.get_mut().remove(&page);
         }
     }
 
@@ -466,6 +472,8 @@ impl Texts {
                 *slot = None;
             }
         }
+        (self.page_handles.get_mut())
+            .retain(|page, _| *page < count && !invalidated.contains(page));
         if self.pages.iter().all(Option::is_none) {
             let mut dropped = 0;
             self.stories.retain(|(story, paragraphs)| {
@@ -563,6 +571,8 @@ impl Texts {
             for line in lines.filter(|line| line.story == story && line.paragraph >= moved_from) {
                 line.paragraph = line.paragraph.saturating_add_signed(delta);
             }
+            // The handles hold places in the cells, whose paragraphs moved.
+            self.page_handles.get_mut().clear();
         }
         self.dictionary_paragraphs =
             self.dictionary_paragraphs.saturating_sub(removed_dict) + added_dict;

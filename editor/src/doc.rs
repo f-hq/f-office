@@ -562,6 +562,7 @@ impl DocSession {
     /// The pictures and shapes on the page `page` that the edits of a drawing take.
     #[must_use]
     pub fn placed_objects(&self, page: usize) -> Vec<PlacedObject> {
+        work::count(Counter::ObjectPagesRead, 1);
         self.session.host().engine().placed_objects(page)
     }
 
@@ -866,6 +867,19 @@ impl DocSession {
     #[must_use]
     pub fn body_paragraph_of(&self, paragraph: NodeKey) -> Option<usize> {
         self.body_text.places.get(&paragraph).copied()
+    }
+
+    /// The source's paragraph that the paragraph `index` of the body's story text of the last
+    /// layout shows, from the paragraph's head alone, without a map of its text; none for a
+    /// paragraph that F-Office made itself.
+    #[must_use]
+    pub fn body_source_paragraph(&self, index: usize) -> Option<NodeKey> {
+        let engine = self.session.host().engine();
+        let text = engine.text_map();
+        let head = text
+            .story_heads_in(TextStory::Body, index..index + 1)
+            .pop()?;
+        engine.source().source_paragraph(&head)
     }
 
     /// The map between the text of the source's paragraph that the paragraph `index` of the

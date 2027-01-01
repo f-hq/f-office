@@ -596,3 +596,35 @@ fn the_pages_mark_the_inserted_and_the_deleted_rows_of_a_file(cx: &mut TestAppCo
         "each mark covers its own row"
     );
 }
+
+#[gpui::test]
+fn the_tracked_rows_of_a_table_in_a_cell_show_until_the_changes_are_accepted(
+    cx: &mut TestAppContext,
+) {
+    let inner = TRACKED_ROWS
+        .strip_suffix("<w:p/>")
+        .expect("the table ends with a paragraph");
+    let body = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>\
+         <w:tblGrid><w:gridCol w:w=\"7000\"/></w:tblGrid>\
+         <w:tr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl><w:p/>"
+    );
+    let (view, cx) = open(cx, &with_body(&body));
+    let marks = |view: &Entity<EditorView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.tracked_row_bounds())
+            .into_iter()
+            .map(|(_, inserted)| inserted)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        marks(&view, cx),
+        [true, true, false, false],
+        "the cells of the tracked rows of the table in the cell"
+    );
+    dispatch(&view, cx, EditorCommand::AcceptAllChanges(None));
+    assert_eq!(
+        marks(&view, cx),
+        Vec::<bool>::new(),
+        "an accepted row is a row of the table"
+    );
+}

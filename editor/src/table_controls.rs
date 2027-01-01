@@ -18,7 +18,13 @@
 //! handles and the inserters show only while the session edits; the selections work in every
 //! mode.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use f_office_docs::{HandleBox, Rect, TableHandles, TableInserter, TableLineKind, TextPlace};
+use f_office_docx::TextStory;
+use f_office_docx::transaction::VersionId;
 use gpui::{Bounds, Context, CursorStyle, Pixels, Point, Window};
 
 use crate::contract::{
@@ -124,6 +130,44 @@ pub(crate) struct TableControls {
     press: Option<Press>,
     /// What the last frame drew of the controls.
     pub(crate) shown: Option<TableControlsDrawing>,
+    /// The cells of the tracked rows of the tables that the pages showed.
+    tracked_rows: RefCell<TrackedRows>,
+}
+
+/// The marks of cells, by the cells' elements (`w:tc`).
+type CellMarks = HashMap<NodeKey, MarkKind>;
+
+/// The cells of the rows that a tracked change inserted or deleted (`w:trPr/w:ins`,
+/// `w:trPr/w:del`) of each table that the pages showed, read once for each document and version
+/// of the source.
+#[derive(Default)]
+struct TrackedRows {
+    /// The document epoch and the version of the source that they are of.
+    of: Option<(u64, VersionId)>,
+    /// The marks of the cells of each table's tracked rows, by the table's element; none for a
+    /// table without a tracked row.
+    tables: HashMap<NodeKey, Option<Rc<CellMarks>>>,
+}
+
+impl TrackedRows {
+    /// The marks of the cells of the tracked rows of `table` in `source`, of the document epoch
+    /// `epoch`; none for a table without a tracked row.
+    fn of_table(
+        &mut self,
+        (epoch, source): (u64, &SourceDocument),
+        table: NodeKey,
+    ) -> Option<Rc<CellMarks>> {
+        let of = Some((epoch, source.version()));
+        if self.of != of {
+            self.of = of;
+            self.tables.clear();
+        }
+        let marks = self.tables.entry(table).or_insert_with(|| {
+            let cells = tracked_cells(source, table);
+            (!cells.is_empty()).then(|| Rc::new(cells))
+        });
+        marks.clone()
+    }
 }
 
 /// Whether the point `(x, y)` of a page, in points, lies on the table of `handles` or on the
@@ -589,11 +633,23 @@ impl EditorView {
         })
     }
 
+    /// The element of the table cell (`w:tc`) that holds `place` of the body's text, from the
+    /// head of its paragraph.
+    fn cell_element_at(&self, place: TextPlace) -> Option<NodeKey> {
+        if place.story != TextStory::Body {
+            return None;
+        }
+        let paragraph = self.doc.body_source_paragraph(place.at.paragraph)?;
+        self.doc.source().cell_of(paragraph)
+    }
+
     /// The boxes in the viewport of the cells of the body's tables on the pages near the
-    /// viewport for which `choose` gives a mark, each with that mark.
+    /// viewport that have a mark, each with that mark: `marks` gives the marks of the cells of a
+    /// table by the table's element, none for a table without a marked cell, whose cells are
+    /// then left alone.
     fn cell_boxes(
         &self,
-        mut choose: impl FnMut(NodeKey) -> Option<MarkKind>,
+        mut marks: impl FnMut(NodeKey) -> Option<Rc<CellMarks>>,
     ) -> Vec<(Rect, MarkKind)> {
         let source = self.doc.source();
         let pages: Vec<usize> = self
@@ -604,12 +660,15 @@ impl EditorView {
         let mut boxes = Vec::new();
         for page in pages {
             for handles in self.viewport.table_handles(page, HANDLE_SIDE) {
+                let first_cell = self.cell_element_at(handles.cell);
+                let table = first_cell.and_then(|cell| source.table_of(cell));
+                let Some(marked) = table.and_then(&mut marks) else {
+                    continue;
+                };
                 for cell in &handles.cells {
                     let kind = self
-                        .doc
-                        .edit_position_of(cell.cell)
-                        .and_then(|at| source.cell_of(at.paragraph))
-                        .and_then(&mut choose);
+                        .cell_element_at(cell.cell)
+                        .and_then(|found| marked.get(&found).copied());
                     let (left, top, right, bottom) = cell.frame;
                     let place = Rect {
                         left,
@@ -634,8 +693,12 @@ impl EditorView {
         let session = self.doc.session();
         session.selection().cells?;
         let block = session.selected_cell_block()?;
-        let boxes =
-            self.cell_boxes(|cell| block.cells.contains(&cell).then_some(MarkKind::Selection));
+        let selected: Rc<CellMarks> = Rc::new(
+            (block.cells.iter())
+                .map(|cell| (*cell, MarkKind::Selection))
+                .collect(),
+        );
+        let boxes = self.cell_boxes(|table| (table == block.table).then(|| Rc::clone(&selected)));
         Some(boxes.into_iter().map(|(place, _)| place).collect())
     }
 
@@ -675,34 +738,25 @@ impl EditorView {
     /// The boxes in the viewport of the cells of the table rows that a tracked change inserted
     /// or deleted (`w:trPr/w:ins`, `w:trPr/w:del`) on the pages near the viewport, each with
     /// its mark, so that the pages show the rows of a review in All Markup; none in Simple
-    /// Markup and No Markup, which show the document with every change accepted.
+    /// Markup and No Markup, which show the document with every change accepted. The cells of a
+    /// table without a tracked row are left alone.
     pub(crate) fn tracked_row_fills(&self) -> Vec<(Rect, MarkKind)> {
         if self.doc.session().view_state().markup_display != MarkupDisplay::All {
             return Vec::new();
         }
-        let source = self.doc.source();
-        let mut tables: Vec<(NodeKey, Vec<(NodeKey, MarkKind)>)> = Vec::new();
-        self.cell_boxes(|cell| {
-            let table = source.table_of(cell)?;
-            if !tables.iter().any(|(known, _)| *known == table) {
-                tables.push((table, tracked_cells(source, table)));
-            }
-            let (_, cells) = tables.iter().find(|(known, _)| *known == table)?;
-            cells
-                .iter()
-                .find(|(tracked, _)| *tracked == cell)
-                .map(|(_, kind)| *kind)
-        })
+        let of = (self.viewport.document_epoch(), self.doc.source());
+        let mut tracked = self.table_controls.tracked_rows.borrow_mut();
+        self.cell_boxes(|table| tracked.of_table(of, table))
     }
 }
 
 /// The cells of the rows of `table` that a tracked change inserted or deleted, each with its
 /// mark.
-fn tracked_cells(source: &SourceDocument, table: NodeKey) -> Vec<(NodeKey, MarkKind)> {
+fn tracked_cells(source: &SourceDocument, table: NodeKey) -> CellMarks {
     let Ok(elements) = source.table_elements(table) else {
-        return Vec::new();
+        return CellMarks::new();
     };
-    let mut cells = Vec::new();
+    let mut cells = CellMarks::new();
     for row in &elements.rows {
         let mark = row
             .properties

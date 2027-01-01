@@ -180,3 +180,37 @@ fn distribute_rows_takes_the_mean_of_the_heights_of_the_rows() {
     assert_eq!(texts.distributed_row_height(place, None), Some(25.0));
     assert_eq!(texts.distributed_row_height(place, Some((1, 3))), None);
 }
+
+/// The paragraphs of the places of the cells of the tables on page 0 of `texts`, in the order
+/// of the handles.
+fn cell_paragraphs(texts: &Texts) -> Vec<usize> {
+    (texts.table_handles(0, 10.0).iter())
+        .flat_map(|found| found.cells.iter().map(|cell| cell.cell.at.paragraph))
+        .collect()
+}
+
+#[test]
+fn the_handles_of_a_page_follow_its_lines_and_the_side_of_the_handles() {
+    let mut texts = tables();
+    let first = texts.table_handles(0, 10.0);
+    assert_eq!(texts.table_handles(0, 10.0), first);
+    assert_eq!(
+        texts.table_handles(0, 20.0)[0].move_handle,
+        (52.0, 80.0, 72.0, 100.0),
+        "handles of another side, as at another zoom"
+    );
+    texts.set_page(0, &[framed((2, 4), (1, 1), (72, 200), (200, 220))]);
+    assert_eq!(cell_paragraphs(&texts), [4], "the page's new lines");
+    assert!(texts.splice_story(TextStory::Body, 0..0, vec![paragraph("")], &[]));
+    assert_eq!(
+        cell_paragraphs(&texts),
+        [5],
+        "a paragraph before the table moves the paragraphs of its cells"
+    );
+    texts.sync_pages(1, &[0]);
+    assert_eq!(
+        texts.table_handles(0, 10.0),
+        [],
+        "a page whose text map the sync dropped"
+    );
+}

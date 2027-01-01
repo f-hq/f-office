@@ -80,7 +80,20 @@ pub struct TableHandles {
 impl Texts {
     /// The handles of the tables of the body on page `page`, each handle `side` points across,
     /// in the order of the tables' starts. Empty for a page whose text map the viewer lacks.
+    /// The handles of a page are built once for each side, until its lines change.
     pub(crate) fn table_handles(&self, page: usize, side: f64) -> Vec<TableHandles> {
+        if let Some((built_for, handles)) = self.page_handles.borrow().get(&page)
+            && *built_for == side.to_bits()
+        {
+            return handles.clone();
+        }
+        let handles = self.build_table_handles(page, side);
+        (self.page_handles.borrow_mut()).insert(page, (side.to_bits(), handles.clone()));
+        handles
+    }
+
+    /// The handles of the tables of the body on page `page`, built from its lines.
+    fn build_table_handles(&self, page: usize, side: f64) -> Vec<TableHandles> {
         let mut tables: BTreeMap<usize, Vec<FramedCell<'_>>> = BTreeMap::new();
         for cell in self.framed_cells(page) {
             tables.entry(cell.place.table).or_default().push(cell);

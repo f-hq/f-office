@@ -1,9 +1,9 @@
 //! The work counters of the editor's view and of its saves (**Work counter**), on the current
 //! thread: the bytes of text that the view built again from the source, the maps of paragraphs
 //! that it built between the source's text and the pages' text, the body texts that it built
-//! from the layout's text, its renders, the images that it
-//! handed the window to draw, the picture files that it sent to the raster worker, and the bytes
-//! of the files that saves wrote. They count only
+//! from the layout's text, the pages whose pictures and shapes it read, its renders, the images
+//! that it handed the window to draw, the picture files that it sent to the raster worker, and
+//! the bytes of the files that saves wrote. They count only
 //! in a build with the feature `work-counters`, which also turns on the counters of the layout,
 //! of packages and of XML, and which the tests that bound the work of an edit in the view turn
 //! on; in every other build each count is a no-op.
@@ -24,6 +24,9 @@ pub struct ViewWork {
     /// built, each from the heads of every paragraph of the layout's body: one at the open, one
     /// after each layout of an edit, and one after each idle slice, for all its pages.
     pub body_texts_built: u64,
+    /// The pages whose pictures and shapes the view read from the layout, one for each read of
+    /// one page: to find the object under the pointer or the selected object.
+    pub object_pages_read: u64,
     /// The renders of the editor's view.
     pub render_passes: u64,
     /// The images that the view handed the window to draw: the strips and previews of the
@@ -43,6 +46,7 @@ thread_local! {
             text_bytes_rebuilt: 0,
             paragraph_maps_built: 0,
             body_texts_built: 0,
+            object_pages_read: 0,
             render_passes: 0,
             canvases_uploaded: 0,
             picture_files_sent: 0,
@@ -65,6 +69,7 @@ pub(crate) enum Counter {
     TextBytesRebuilt,
     ParagraphMapsBuilt,
     BodyTextsBuilt,
+    ObjectPagesRead,
     RenderPasses,
     CanvasesUploaded,
     PictureFilesSent,
@@ -81,6 +86,7 @@ pub(crate) fn count(counter: Counter, amount: usize) {
             Counter::TextBytesRebuilt => &mut work.text_bytes_rebuilt,
             Counter::ParagraphMapsBuilt => &mut work.paragraph_maps_built,
             Counter::BodyTextsBuilt => &mut work.body_texts_built,
+            Counter::ObjectPagesRead => &mut work.object_pages_read,
             Counter::RenderPasses => &mut work.render_passes,
             Counter::CanvasesUploaded => &mut work.canvases_uploaded,
             Counter::PictureFilesSent => &mut work.picture_files_sent,

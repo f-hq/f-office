@@ -9,6 +9,7 @@
 //! The view keeps the drawing's element and the session's selection of when it was selected: a
 //! selection that anything else moves ends the choice of the object.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use f_office_docs::{PagePoint, Rect, TextPlace};
@@ -56,7 +57,7 @@ const CROP_MOST_POINTS: f64 = 1440.0;
 const CROP_WHOLE: f64 = 100_000.0;
 
 /// The picture or the shape that the reader selected.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct Selected {
     /// The element of the drawing.
     node: NodeKey,
@@ -114,7 +115,9 @@ struct CropMode {
 /// What the view keeps of the selected object.
 #[derive(Default)]
 pub(crate) struct Objects {
-    selected: Option<Selected>,
+    /// The choice of an object, which a search that finds it on another page moves there and
+    /// one that finds it nowhere ends.
+    selected: Cell<Option<Selected>>,
     drag: Option<ObjectDrag>,
     crop: Option<CropMode>,
     /// The drawing whose picture the next image file replaces.
@@ -173,6 +176,21 @@ const fn turns(kind: ObjectKind) -> bool {
     )
 }
 
+/// The pages `0..count` nearest to the page `page` first: that page, then the pages after it and
+/// before it in turn.
+fn nearest_pages(page: usize, count: usize) -> impl Iterator<Item = usize> {
+    let page = page.min(count.saturating_sub(1));
+    (0..count)
+        .flat_map(move |step| {
+            [
+                page.checked_add(step),
+                page.checked_sub(step).filter(|_| step > 0),
+            ]
+        })
+        .flatten()
+        .filter(move |found| *found < count)
+}
+
 /// The layer of an object of `wrap` among the drawings that lie over each other: behind the
 /// text, in it, and over it.
 const fn layer(wrap: ObjectWrap) -> u8 {
@@ -220,20 +238,26 @@ fn image_on(items: &[Item], bounds: Edges<Length>) -> Option<&ImageItem> {
 
 impl EditorView {
     /// The selected picture or shape and its page; none when the selection moved elsewhere or
-    /// the document no longer shows it.
+    /// the document no longer shows it. The search starts at the page that showed it last, and
+    /// one that finds it on no page, as after another person deleted it, ends the choice.
     pub(crate) fn selected_object(&self) -> Option<(usize, PlacedObject)> {
-        let selected = self.objects.selected.as_ref()?;
+        let selected = self.objects.selected.get()?;
         if self.doc.session().selection() != selected.selection {
             return None;
         }
-        let on = |page: usize| {
-            self.doc
-                .placed_objects(page)
-                .into_iter()
-                .find(|object| object.node == selected.node)
-                .map(|object| (page, object))
-        };
-        on(selected.page).or_else(|| (0..self.doc.layout_pages_count()).find_map(on))
+        let found = self.find_object(selected.node, selected.page);
+        let page = found.as_ref().map(|(page, _)| *page);
+        (self.objects.selected).set(page.map(|page| Selected { page, ..selected }));
+        found
+    }
+
+    /// The drawing `node` as the pages show it, with its page: searched from the page `page`
+    /// out, nearest first.
+    fn find_object(&self, node: NodeKey, page: usize) -> Option<(usize, PlacedObject)> {
+        nearest_pages(page, self.doc.layout_pages_count()).find_map(|at| {
+            let mut objects = self.doc.placed_objects(at).into_iter();
+            Some((at, objects.find(|object| object.node == node)?))
+        })
     }
 
     /// The objects near the viewport point `at`, the one on top first, with their pages. Inside
@@ -286,11 +310,11 @@ impl EditorView {
             window.notify_text_selection_changed(&self.focus_handle);
         }
         self.objects.crop = None;
-        self.objects.selected = Some(Selected {
+        self.objects.selected.set(Some(Selected {
             node: object.node,
             page,
             selection: self.doc.session().selection(),
-        });
+        }));
         cx.notify();
     }
 
@@ -590,24 +614,25 @@ impl EditorView {
     }
 
     /// Keeps `object` selected after an edit of it, which can have moved the character of one
-    /// in line with the text.
+    /// in line with the text: searched from the page that showed the selected object last. An
+    /// edit after which no page shows it ends the choice.
     fn follow_object(&mut self, object: NodeKey) {
-        let shown = (0..self.doc.layout_pages_count()).find_map(|page| {
-            let mut objects = self.doc.placed_objects(page).into_iter();
-            Some((page, objects.find(|found| found.node == object)?))
-        });
-        let Some((page, shown)) = shown else {
+        let last = (self.objects.selected.get())
+            .filter(|selected| selected.node == object)
+            .map_or(0, |selected| selected.page);
+        let Some((page, shown)) = self.find_object(object, last) else {
+            self.objects.selected.set(None);
             return;
         };
         if let Some((start, end)) = self.doc.object_range(&shown) {
             self.viewport.set_selection(Some((start, end)));
             self.selection_from_core();
         }
-        self.objects.selected = Some(Selected {
+        self.objects.selected.set(Some(Selected {
             node: object,
             page,
             selection: self.doc.session().selection(),
-        });
+        }));
     }
 
     /// The command that `command` is while an object is selected: a copy, a cut or a deletion
@@ -805,7 +830,7 @@ impl EditorView {
             true
         } else {
             let chosen = self.selected_object().is_some();
-            self.objects.selected = None;
+            self.objects.selected.set(None);
             chosen
         };
         if ended {
