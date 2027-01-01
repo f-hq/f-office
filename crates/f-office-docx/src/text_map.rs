@@ -1202,7 +1202,9 @@ impl TextMap {
         let mut tracker = ParagraphTracker::new();
         let mut matched: Vec<Option<MatchedParagraph>> = vec![None; addresses.len()];
         let mut para_to_slot: HashMap<usize, usize> = HashMap::new();
-        for line in counted_lines(&self.lines).filter(|line| TextStory::of_compact(line) == story) {
+        for line in
+            counted_lines(self.lines_of(story)).filter(|line| TextStory::of_compact(line) == story)
+        {
             let (paragraph, is_new) = tracker.visit(line.paragraph);
             if is_new
                 && !addresses.is_empty()
@@ -1273,7 +1275,9 @@ impl TextMap {
         let wanted: HashSet<usize> = pages.iter().copied().collect();
         let mut tracker = ParagraphTracker::new();
         let mut found: Option<Range<usize>> = None;
-        for line in counted_lines(&self.lines).filter(|line| TextStory::of_compact(line) == story) {
+        for line in
+            counted_lines(self.lines_of(story)).filter(|line| TextStory::of_compact(line) == story)
+        {
             let (paragraph, _) = tracker.visit(line.paragraph);
             if !line.waits && wanted.contains(&line.page) {
                 found = Some(found.map_or(paragraph..paragraph + 1, |known| {
@@ -1299,7 +1303,7 @@ impl TextMap {
         let (from_line, from_paragraph, ordered) = self.read_start(story, range.start);
         let mut tracker = ParagraphTracker::new();
         let mut found: Vec<Option<MatchedParagraph>> = vec![None; range.len()];
-        for line in counted_lines(self.lines.get(from_line..).unwrap_or_default())
+        for line in counted_lines(self.lines_of(story).get(from_line..).unwrap_or_default())
             .filter(|line| TextStory::of_compact(line) == story)
         {
             let (own, _) = tracker.visit(line.paragraph);
@@ -1330,7 +1334,7 @@ impl TextMap {
     }
 
     /// Where a read of the paragraph `paragraph` of `story` and the paragraphs after it starts:
-    /// the index of a line of the map, the index of that line's paragraph, and whether each
+    /// the index of a line of [`Self::lines_of`], the index of that line's paragraph, and whether each
     /// paragraph of the story is one run of lines there, in the order of the paragraphs, so that
     /// the read can stop at the first paragraph past the ones it wants. The body's page spans
     /// give the latest first line of a page before the paragraph's first line; any other read
@@ -1365,9 +1369,14 @@ impl TextMap {
             wanted.entry(para_idx).or_default().push(slot);
         }
         let mut out = vec![None; paragraphs.len()];
+        let first = paragraphs.iter().copied().min().unwrap_or_default();
+        let (from_line, from_paragraph, _) = self.read_start(story, first);
         let mut tracker = ParagraphTracker::new();
-        for line in counted_lines(&self.lines).filter(|line| TextStory::of_compact(line) == story) {
-            let (paragraph, _) = tracker.visit(line.paragraph);
+        for line in counted_lines(self.lines_of(story).get(from_line..).unwrap_or_default())
+            .filter(|line| TextStory::of_compact(line) == story)
+        {
+            let (own, _) = tracker.visit(line.paragraph);
+            let paragraph = from_paragraph + own;
             if let Some(slots) = wanted.remove(&paragraph) {
                 let info = (!line.waits)
                     .then(|| (line.page, self.addresses.get(&line.paragraph).cloned()));
@@ -1439,7 +1448,7 @@ impl TextMap {
         let (from_line, from_paragraph, ordered) = self.read_start(story, range.start);
         let mut tracker = ParagraphTracker::new();
         let mut found: Vec<Option<(ParagraphHead, u32)>> = Vec::new();
-        for line in counted_lines(self.lines.get(from_line..).unwrap_or_default())
+        for line in counted_lines(self.lines_of(story).get(from_line..).unwrap_or_default())
             .filter(|line| TextStory::of_compact(line) == story)
         {
             let (own, _) = tracker.visit(line.paragraph);

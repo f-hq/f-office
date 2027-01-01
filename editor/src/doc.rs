@@ -185,6 +185,19 @@ impl BodyText {
         text
     }
 
+    /// Whether `change` changes only the text or the formatting of paragraphs that the text
+    /// shows, so that they keep their places: a change without text, such as one of formatting,
+    /// names the paragraphs themselves, and no table or row.
+    fn holds_paragraphs_of(&self, change: &ChangeSet) -> bool {
+        let shows = |node| self.places.contains_key(&node);
+        let kept = (change.blocks.iter()).all(|block| matches!(block, BlockChange::Changed { .. }));
+        kept && if change.text.is_empty() {
+            !change.blocks.is_empty() && change.blocks.iter().all(|block| shows(block.node()))
+        } else {
+            change.text.iter().all(|text| shows(text.paragraph))
+        }
+    }
+
     /// Incrementally refreshes `range` of body paragraphs (and updates total counts) after a tail
     /// reflow slice, avoiding scanning the whole document's text map on every idle slice.
     fn update_range(
@@ -1470,20 +1483,10 @@ impl DocSession {
                 let elsewhere = own.text.is_empty()
                     && own.blocks.is_empty()
                     && !(change.text.is_empty() && change.blocks.is_empty());
-                let change = &*own;
-                elsewhere
-                    || (!change.text.is_empty()
-                        && change
-                            .blocks
-                            .iter()
-                            .all(|block| matches!(block, BlockChange::Changed { .. }))
-                        && change
-                            .text
-                            .iter()
-                            .all(|text| self.body_text.places.contains_key(&text.paragraph)))
+                elsewhere || self.body_text.holds_paragraphs_of(&own)
             });
         if fast_keeps_body_text {
-            // Fast-path text edits never add, remove, or reorder paragraphs.
+            // Fast-path edits of text and of formatting never add, remove, or reorder paragraphs.
         } else if let Some(dirty_pages) = tail_pages
             && after_paragraphs >= before.0
             && after_top == before.1
@@ -1509,8 +1512,11 @@ impl DocSession {
         let edited = if fast_keeps_body_text {
             changes
                 .iter()
-                .flat_map(|change| &change.text)
-                .filter_map(|text| self.body_text.places.get(&text.paragraph).copied())
+                .flat_map(|change| {
+                    let blocks = change.blocks.iter().map(|block| block.node());
+                    change.text.iter().map(|text| text.paragraph).chain(blocks)
+                })
+                .filter_map(|node| self.body_text.places.get(&node).copied())
                 .collect()
         } else {
             self.edited_paragraphs(changes)

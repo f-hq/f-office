@@ -1425,6 +1425,54 @@ mod tests {
         assert_eq!(work[0], work[1], "the reads' work on 10 and on 100 pages");
     }
 
+    /// The paragraph of the header of a page, its head and its first page are read from the lines
+    /// of that page only, on a map of 10 pages and of 100 pages.
+    #[test]
+    fn the_paragraphs_of_a_header_are_read_from_its_page_only() {
+        let page = 5;
+        let header = TextStory::Header { page };
+        let work = [10, 100].map(|pages| {
+            let map = TextMap {
+                lines: paged(pages),
+                ..TextMap::default()
+            };
+            assert!(map.page_spans().page_tail().is_some());
+            let before = text_work();
+            let given = map.story_paragraphs_in(header, 0..1);
+            let heads = map.story_heads_in(header, 0..1);
+            let first_pages = map.story_first_pages(header, &[0]);
+            let work = text_work() - before;
+            assert_eq!(given, map.story(header));
+            assert_eq!((given.len(), heads.len()), (1, 1));
+            assert_eq!(first_pages, [Some((page, None))]);
+            work
+        });
+        assert_eq!(work[0], work[1], "the work on 10 and on 100 pages");
+    }
+
+    /// The first pages of body paragraphs on one page read the lines of that page only, on a map
+    /// of 10 pages and of 100 pages.
+    #[test]
+    fn the_first_page_of_a_paragraph_is_read_from_its_page_only() {
+        let page = 5;
+        let work = [10, 100].map(|pages| {
+            let map = TextMap {
+                lines: paged(pages),
+                ..TextMap::default()
+            };
+            assert!(map.page_spans().usable());
+            let before = text_work();
+            // Three paragraphs lie on each page.
+            let found = map.story_first_pages(TextStory::Body, &[3 * page + 2, 3 * page]);
+            let on: Vec<_> = (found.into_iter())
+                .map(|place| place.map(|(page, _)| page))
+                .collect();
+            assert_eq!(on, [Some(page), Some(page)]);
+            text_work() - before
+        });
+        assert_eq!(work[0], work[1], "the work on 10 and on 100 pages");
+    }
+
     /// The text work of the reads of the pages `page` and the page after it, of the header and
     /// the footer of `page` and of whether the map has footnotes on a map of `pages` pages; it
     /// checks that they give what a read of the whole map gives.
