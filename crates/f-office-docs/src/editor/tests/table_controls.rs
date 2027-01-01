@@ -258,4 +258,11 @@ fn selected_cells_count_the_words_of_their_own_cells_only() {
         (4, 8, 4),
         "the block of two rows and two columns leaves out the third cell of the first row"
     );
+    run(&mut session, EditorCommand::DeleteForward);
+    let counts = session.word_count();
+    assert_eq!(
+        (counts.words, counts.chars_with_spaces, counts.pages),
+        (0, 0, 1),
+        "empty selected cells count nothing, and not the whole body"
+    );
 }
