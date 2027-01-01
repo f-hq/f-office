@@ -348,6 +348,45 @@ fn a_text_direction_turns_the_cells_in_the_order_of_their_properties_and_none_ta
 }
 
 #[test]
+fn a_cell_reads_its_text_direction_as_it_draws_it() {
+    let names = [
+        ("tbRl", Some(CellTextDirection::TopToBottom)),
+        ("rl", Some(CellTextDirection::TopToBottom)),
+        ("btLr", Some(CellTextDirection::BottomToTop)),
+        ("tbRlV", Some(CellTextDirection::EastAsianTopToBottom)),
+        ("rlV", Some(CellTextDirection::EastAsianTopToBottom)),
+        ("lrTbV", Some(CellTextDirection::EastAsianHorizontal)),
+        ("tbV", Some(CellTextDirection::EastAsianHorizontal)),
+        ("lrTb", None),
+        ("tb", None),
+        ("lr", None),
+        ("tbLrV", None),
+        ("lrV", None),
+        ("sideways", None),
+    ];
+    let cells = names
+        .iter()
+        .enumerate()
+        .fold(String::new(), |mut all, (at, (name, _))| {
+            let more = format!(r#"<w:textDirection w:val="{name}"/>"#);
+            all.push_str(&cell(&format!("C{at}"), 600, &more));
+            all
+        });
+    let widths = vec![600; names.len() + 1];
+    let plain = cell("plain", 600, "");
+    let source = open(&package(&table(&widths, "", &[format!("{cells}{plain}")])));
+    for (at, (name, direction)) in names.iter().enumerate() {
+        let paragraph = paragraph_of(&source, &format!("C{at}"));
+        let cell = source.cell_of(paragraph).unwrap();
+        assert_eq!(source.cell_text_direction(cell), Some(*direction), "{name}");
+    }
+    let paragraph = paragraph_of(&source, "plain");
+    let cell = source.cell_of(paragraph).unwrap();
+    assert_eq!(source.cell_text_direction(cell), Some(None));
+    assert_eq!(source.cell_text_direction(paragraph), None, "no cell");
+}
+
+#[test]
 fn header_rows_start_at_the_top_of_the_table_and_stop_with_the_header_rows_below_them() {
     let rows = [row(&["A", "B"]), row(&["C", "D"]), row(&["E", "F"])];
     let original = package(&table(&[3000, 3000], "", &rows));

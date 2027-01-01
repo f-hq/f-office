@@ -27,6 +27,16 @@ pub enum CellDeletion {
     EntireColumns,
 }
 
+impl CellDeletion {
+    /// Every choice, in the order of Word's Delete Cells dialog.
+    pub const ALL: [Self; 4] = [
+        Self::ShiftLeft,
+        Self::ShiftUp,
+        Self::EntireRows,
+        Self::EntireColumns,
+    ];
+}
+
 /// Whether the cell `cell` lies between the sides `cut` across.
 const fn within(cell: &PlacedCell, cut: (i64, i64)) -> bool {
     cell.left >= cut.0 && cell.right <= cut.1

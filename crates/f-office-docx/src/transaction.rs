@@ -1103,6 +1103,16 @@ pub enum Edit {
     },
 }
 
+impl Edit {
+    /// Whether the edit can change a version that tracks its changes: it is one that Word
+    /// records no change of, or it takes a tracked form there; the others are refused
+    /// ([`Refusal::UntrackedEdit`]).
+    #[must_use]
+    pub const fn runs_while_tracking(&self) -> bool {
+        lower::runs_while_tracking(self)
+    }
+}
+
 /// A version of a document's source (**Source version**): each transaction makes a new one,
 /// and an undo or a redo makes an earlier one current again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

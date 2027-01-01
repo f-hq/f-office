@@ -16,6 +16,7 @@ mod objects;
 mod overtype;
 mod review;
 mod story;
+mod tables;
 mod text;
 
 pub(super) use format::{font_family, font_size};
@@ -604,6 +605,7 @@ impl<H: SourceHost> EditorSession<H> {
         if matches!(cmd, EditorCommand::ToggleOvertype) {
             return self.toggle_overtype();
         }
+        let cmd = self.key_in_table(cmd);
         if leaves_to_view(&cmd) {
             return Ok(self.dispatch_view(&cmd));
         }

@@ -9,8 +9,8 @@ use f_office_xml::{ChildKeys, NodeKey, XmlPart};
 use super::lower::joins_next_in;
 use super::markup::{body_of, mark_deleted, w_child};
 use super::{
-    Block, CellBlock, EditPosition, EditRange, FirstLine, ListPlace, Refusal, SourceDocument,
-    TablePart, VerticalMerge,
+    Block, CellBlock, CellTextDirection, EditPosition, EditRange, FirstLine, ListPlace, Refusal,
+    SourceDocument, TablePart, VerticalMerge,
 };
 use crate::ns::W;
 use crate::revisions::MarkupMode;
@@ -342,6 +342,15 @@ impl SourceDocument {
     #[must_use]
     pub fn vertical_merge(&self, cell: NodeKey) -> Option<VerticalMerge> {
         (self.part_of(cell).is(cell, W, "tc")).then(|| self.reading_work(cell).vertical_merge(cell))
+    }
+
+    /// The turned direction of the text of the table cell `cell` (`w:textDirection` of its
+    /// properties), as the cell draws it, for the choice that Word's Text Direction shows:
+    /// none for upright text. None of the outer option when `cell` is no table cell.
+    #[must_use]
+    pub fn cell_text_direction(&self, cell: NodeKey) -> Option<Option<CellTextDirection>> {
+        (self.part_of(cell).is(cell, W, "tc"))
+            .then(|| self.reading_work(cell).cell_text_direction(cell))
     }
 
     /// The block of the cells of one table from the cell that holds `first` to the cell that

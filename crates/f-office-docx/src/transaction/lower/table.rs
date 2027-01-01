@@ -41,6 +41,7 @@ use super::order::{CELL, ROW, ROW_PROPERTIES, TABLE_CHILDREN, is_color, w_prefix
 use super::{Work, first_key};
 use crate::ns::{W, W14};
 use crate::params::{MAX_EDIT_TABLE_COLUMNS, MAX_EDIT_TABLE_ROWS};
+use crate::table::{TEXT_DIRECTION, TextDirection};
 use crate::text_source::Affinity;
 
 /// A new table: its rows and columns, the width of its text column, which its columns share
@@ -137,6 +138,27 @@ pub enum CellTextDirection {
 }
 
 impl CellTextDirection {
+    /// Every turned direction, in the order of the choices of Word's Text Direction dialog
+    /// after upright text: turned to the right, turned to the left, and the East Asian forms.
+    pub const ALL: [Self; 4] = [
+        Self::TopToBottom,
+        Self::BottomToTop,
+        Self::EastAsianTopToBottom,
+        Self::EastAsianHorizontal,
+    ];
+
+    /// The turned direction in which a cell draws the text of the direction `direction`; none
+    /// for upright text.
+    const fn of_drawn(direction: TextDirection) -> Option<Self> {
+        match direction {
+            TextDirection::Upright => None,
+            TextDirection::TopToBottom => Some(Self::TopToBottom),
+            TextDirection::BottomToTop => Some(Self::BottomToTop),
+            TextDirection::EastAsianTopToBottom => Some(Self::EastAsianTopToBottom),
+            TextDirection::EastAsianHorizontal => Some(Self::EastAsianHorizontal),
+        }
+    }
+
     /// The direction's name in `ST_TextDirection`.
     const fn name(self) -> &'static str {
         match self {
@@ -561,6 +583,20 @@ impl Work<'_> {
     /// How the table cell `cell` (`w:tc`) takes part in a vertical merge.
     pub(in crate::transaction) fn vertical_merge(&self, cell: NodeKey) -> VerticalMerge {
         self.merge_of(w_child(&self.part, cell, "tcPr")).public()
+    }
+
+    /// The turned direction of the text of the table cell `cell` (`w:tc`), as the cell draws
+    /// the name of its `w:textDirection`: none for upright text, and for a name that the type
+    /// does not hold.
+    pub(in crate::transaction) fn cell_text_direction(
+        &self,
+        cell: NodeKey,
+    ) -> Option<CellTextDirection> {
+        let properties = w_child(&self.part, cell, "tcPr")?;
+        let direction = w_child(&self.part, properties, "textDirection")?;
+        let name = self.part.attribute(direction, Some(W), "val")?;
+        let (drawn, _, _) = TEXT_DIRECTION.find(name)?;
+        CellTextDirection::of_drawn(*drawn)
     }
 
     /// The widths in twips of the columns of the grid of `table` (`w:gridCol`), with the

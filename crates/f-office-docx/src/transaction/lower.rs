@@ -216,6 +216,12 @@ const fn has_tracked_form(edit: &Edit) -> bool {
     )
 }
 
+/// Whether the edit `edit` can change a version that tracks its changes: it is not tracked, or
+/// it has a tracked form.
+pub(super) const fn runs_while_tracking(edit: &Edit) -> bool {
+    !is_tracked(edit) || has_tracked_form(edit)
+}
+
 /// Whether the edit `edit` writes a comment of the revision author.
 const fn writes_comment(edit: &Edit) -> bool {
     matches!(

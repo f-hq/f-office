@@ -11,7 +11,9 @@ use f_office::transaction::{
 use f_office::{BorderLine, BorderSide, BorderStyle, Length, LineStyle, LinkTarget};
 
 use super::{EditorSession, inserted, is_empty};
-use crate::editor::commands::{BORDER_PEN_WIDTHS, CommandOutcome, EditorCommand, TableEdit};
+use crate::editor::commands::{
+    BORDER_PEN_WIDTHS, CommandOutcome, EditorCommand, TableEdit, UiDialog,
+};
 use crate::editor::steps::EditStep;
 use crate::editor::{EditRefusal, Selection, SourceHost, words};
 
@@ -57,6 +59,9 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
             | EditorCommand::InsertTable { .. }
             | EditorCommand::InsertImage { .. }
             | EditorCommand::EditTable(_)
+            | EditorCommand::OpenSplitCells
+            | EditorCommand::OpenDeleteCells
+            | EditorCommand::OpenTextDirection
             | EditorCommand::ResizeTableColumn { .. }
             | EditorCommand::ResizeTableRow { .. }
             | EditorCommand::SetCellSize { .. }
@@ -74,6 +79,23 @@ pub(super) const fn handles(cmd: &EditorCommand) -> bool {
     )
 }
 
+/// The edits of the source that a table edit makes, and whether the caret goes where they
+/// leave it, else the selection stays where it was.
+pub(super) struct TableChange {
+    pub(super) edits: Vec<Edit>,
+    pub(super) to_caret: bool,
+}
+
+impl TableChange {
+    /// A change of `edits` that leaves the selection where it was.
+    const fn here(edits: Vec<Edit>) -> Self {
+        Self {
+            edits,
+            to_caret: false,
+        }
+    }
+}
+
 impl<H: SourceHost> EditorSession<H> {
     pub(super) fn dispatch_insert(
         &mut self,
@@ -86,6 +108,9 @@ impl<H: SourceHost> EditorSession<H> {
                 self.insert_picture(bytes, filename.as_deref())
             }
             EditorCommand::EditTable(edit) => self.edit_table(edit),
+            EditorCommand::OpenSplitCells => self.open_table_dialog(UiDialog::SplitCells),
+            EditorCommand::OpenDeleteCells => self.open_table_dialog(UiDialog::DeleteCells),
+            EditorCommand::OpenTextDirection => self.open_table_dialog(UiDialog::TextDirection),
             EditorCommand::ResizeTableColumn { at, change_twips } => {
                 self.edit_cell_at(at, |cell| Edit::ResizeTableColumn {
                     cell,
@@ -257,6 +282,18 @@ impl<H: SourceHost> EditorSession<H> {
     /// selection where it was.
     pub(super) fn edit_table(&mut self, edit: TableEdit) -> Result<CommandOutcome, EditRefusal> {
         self.document.doing = EditStep::Table(edit);
+        self.check_table_access()?;
+        let change = self.table_change(edit)?;
+        if change.to_caret {
+            self.commit_to_caret(&change.edits)
+        } else {
+            self.commit_here(&change.edits)
+        }
+    }
+
+    /// The edits of the source that the table edit `edit` makes at the selection, and whether
+    /// the caret goes where they leave it ([`Self::edit_table`]).
+    pub(super) fn table_change(&self, edit: TableEdit) -> Result<TableChange, EditRefusal> {
         let selection = self.selection();
         let whole = selection.cells.is_none()
             && selection.is_collapsed()
@@ -316,39 +353,50 @@ impl<H: SourceHost> EditorSession<H> {
             TableEdit::TextDirection { direction } => {
                 let cells = self.selected_block(None)?.cells;
                 let properties = vec![CellProperty::TextDirection(direction)];
-                return self.commit_here(&[Edit::SetCellProperties { cells, properties }]);
+                return Ok(TableChange::here(vec![Edit::SetCellProperties {
+                    cells,
+                    properties,
+                }]));
             }
             TableEdit::DistributeColumns => {
-                return self.commit_here(&[Edit::DistributeColumns { first, last }]);
+                return Ok(TableChange::here(vec![Edit::DistributeColumns {
+                    first,
+                    last,
+                }]));
             }
             TableEdit::DistributeRows { height_twips } => {
-                return self.commit_here(&[Edit::SetCellSize {
+                return Ok(TableChange::here(vec![Edit::SetCellSize {
                     first,
                     last,
                     height: Some(height_twips),
                     width: None,
-                }]);
+                }]));
             }
-            TableEdit::AutoFitContents => return self.commit_here(&[fit(TableFit::Contents)]),
-            TableEdit::AutoFitWindow => return self.commit_here(&[fit(TableFit::Window)]),
+            TableEdit::AutoFitContents => {
+                return Ok(TableChange::here(vec![fit(TableFit::Contents)]));
+            }
+            TableEdit::AutoFitWindow => return Ok(TableChange::here(vec![fit(TableFit::Window)])),
             TableEdit::FixedColumnWidth => {
-                return self.commit_here(&[fit(TableFit::FixedWidths)]);
+                return Ok(TableChange::here(vec![fit(TableFit::FixedWidths)]));
             }
             TableEdit::ResizeTable { width_twips } => {
-                return self.commit_here(&[Edit::ResizeTable {
+                return Ok(TableChange::here(vec![Edit::ResizeTable {
                     table: first,
                     width: width_twips,
-                }]);
+                }]));
             }
             TableEdit::MoveTable { x_twips, y_twips } => {
-                return self.commit_here(&[Edit::MoveTable {
+                return Ok(TableChange::here(vec![Edit::MoveTable {
                     table: first,
                     x: x_twips,
                     y: y_twips,
-                }]);
+                }]));
             }
         };
-        self.commit_to_caret(&[edit])
+        Ok(TableChange {
+            edits: vec![edit],
+            to_caret: true,
+        })
     }
 
     /// Whether Word's Repeat Header Rows is on at the selection, or none where it cannot run:

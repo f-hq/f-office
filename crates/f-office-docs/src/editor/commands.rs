@@ -340,6 +340,14 @@ pub enum UiDialog {
     CommentDraft,
     /// The dialog of the text that describes a picture or a shape.
     AltText,
+    /// Word's Split Cells dialog: how many columns and rows each selected table cell becomes,
+    /// and Merge cells before split.
+    SplitCells,
+    /// Word's Delete Cells dialog: whether the cells after the selected ones shift left or up,
+    /// or their whole rows or columns go.
+    DeleteCells,
+    /// Word's Text Direction dialog of table cells: the turned direction of their text.
+    TextDirection,
 }
 
 /// The text that an input method composes (**IME composition**): it stands in the document as
@@ -996,6 +1004,15 @@ pub enum EditorCommand {
     OpenInsertTable,
     /// Open the Table Properties dialog of the table cell at the selection.
     OpenTableProperties,
+    /// Open the Split Cells dialog of the table cells at the selection, where Split Cells can
+    /// run ([`super::EditorSession::can_edit_table`]).
+    OpenSplitCells,
+    /// Open the Delete Cells dialog of the table cells at the selection, where one of its
+    /// choices can run. Backspace on selected cells opens it, as in Word.
+    OpenDeleteCells,
+    /// Open the Text Direction dialog of the table cells at the selection, where a change of
+    /// their text direction can run.
+    OpenTextDirection,
     /// Open the platform file picker to insert an image (`Insert > Image`). The host carries it
     /// out and inserts the chosen file with [`EditorCommand::InsertImage`]; the edit session
     /// itself has no picker, and changes nothing for it.
@@ -1081,8 +1098,9 @@ command_kinds! {
     ToggleWordCountPill, ToggleOvertype, ToggleReviewPanel, SetReviewPanel, SetZoom, ZoomIn, ZoomOut, GoToPage, SetTheme, SetMeasurementUnit,
     SetBorderPenStyle, SetBorderPenWidth, SetBorderPenColor,
     FocusTitle, OpenPageSetup, OpenFind, OpenReplace, OpenLinkPopover, OpenInsertTable,
-    OpenTableProperties, OpenInsertImage, OpenIndentation, OpenSpacing, OpenFont, OpenParagraph,
-    OpenWordCount, OpenMenuSearch, OpenShortcuts,
+    OpenTableProperties, OpenSplitCells, OpenDeleteCells, OpenTextDirection, OpenInsertImage,
+    OpenIndentation, OpenSpacing, OpenFont, OpenParagraph, OpenWordCount, OpenMenuSearch,
+    OpenShortcuts,
     CloseDialog,
 }
 
