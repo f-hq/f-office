@@ -183,6 +183,6 @@ mod tests {
 
     #[test]
     fn a_page_without_its_text_has_no_marks() {
-        assert!(Texts::new(1).formatting_marks(0).is_empty());
+        assert_eq!(Texts::new(1).formatting_marks(0), []);
     }
 }

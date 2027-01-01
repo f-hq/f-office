@@ -4,8 +4,8 @@ use std::num::NonZeroUsize;
 
 use f_office_units::scale::{FIFTIETHS_PER_PERCENT, PERCENT};
 use f_office_units::{Edges, Length};
-use f_office_xml::NodeId;
 use f_office_xml::enumeration::{Drawn, Values, another, own};
+use f_office_xml::{Document, NodeId};
 
 use crate::body::{Block, holds_nothing, read_blocks, shown_branch};
 use crate::ns::{MC, W};
@@ -841,11 +841,32 @@ pub struct Row {
     pub exceptions: TableProps,
     /// The cells in order.
     pub cells: Vec<Cell>,
-    /// Whether a change bar stands beside the whole row: in the markup modes of a screen,
-    /// a row that a tracked change inserted, deleted or moved (`revisions::note_tracked_rows`).
-    pub(crate) tracked: bool,
+    /// What marks the whole row as changed in the page's margin.
+    pub(crate) mark: RowMark,
     /// Where the reader found its element, which layout never reads.
     pub source: SourceSpan,
+}
+
+/// What marks a whole table row as changed in the page's margin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RowMark {
+    /// Nothing but the bars of its lines.
+    #[default]
+    None,
+    /// A change bar as high as the row: in the markup modes of a screen, for a row that a
+    /// tracked change inserted, deleted or moved (`revisions::note_tracked_rows`).
+    ChangeBar,
+}
+
+impl RowMark {
+    /// The mark of the row element `node`.
+    fn of(doc: &Document, node: NodeId) -> Self {
+        if revisions::has_change_bar(doc, node) {
+            Self::ChangeBar
+        } else {
+            Self::None
+        }
+    }
 }
 
 impl Row {
@@ -863,7 +884,7 @@ impl Row {
         let doc = reader.doc;
         let mut row = Self {
             source: SourceSpan::of(doc, node),
-            tracked: revisions::has_change_bar(doc, node),
+            mark: RowMark::of(doc, node),
             ..Self::default()
         };
         if let Some(trpr) = doc.child(node, W, "trPr") {

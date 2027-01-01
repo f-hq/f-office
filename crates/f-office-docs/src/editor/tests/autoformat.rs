@@ -1,4 +1,4 @@
-//! AutoFormat As You Type in the session: what Word makes of the typed text, and that one Undo
+//! `AutoFormat As You Type` in the session: what Word makes of the typed text, and that one Undo
 //! gives back what the person typed.
 
 use f_office::transaction::ListKind;

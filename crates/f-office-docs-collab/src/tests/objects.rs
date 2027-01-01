@@ -405,6 +405,22 @@ fn a_file_without_a_picture_s_bytes_shows_a_gray_one_that_reads_as_the_picture()
     assert!(bytes.iter().all(|bytes| stand_in_name(bytes).is_none()));
 }
 
+/// `client` shows the picture `index` as deleted by the one suggestion of the document, Ada's.
+fn assert_one_deletion_by_ada(client: &Client, index: usize) {
+    assert!(seen(client, index).deleted);
+    let mut named = Vec::new();
+    each_revision(client.doc().loro(), &mut |_, value, _| {
+        named.push(revision_of(value).unwrap().0.attribution());
+    });
+    assert_eq!(named, [Attribution::user(ADA)]);
+    let changes = client.source().tracked_changes();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        client.change_attributions(&changes),
+        [Some(Attribution::user(ADA))]
+    );
+}
+
 #[test]
 fn a_picture_deleted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
     for index in [0, 1] {
@@ -415,18 +431,7 @@ fn a_picture_deleted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
         room.sync();
         room.check();
         for client in &room.clients {
-            assert!(seen(client, index).deleted);
-            let mut named = Vec::new();
-            each_revision(client.doc().loro(), &mut |_, value, _| {
-                named.push(revision_of(value).unwrap().0.attribution());
-            });
-            assert_eq!(named, [Attribution::user(ADA)]);
-            let changes = client.source().tracked_changes();
-            assert_eq!(changes.len(), 1);
-            assert_eq!(
-                client.change_attributions(&changes),
-                [Some(Attribution::user(ADA))]
-            );
+            assert_one_deletion_by_ada(client, index);
         }
         let change = room.clients[1].source().tracked_changes().remove(0);
         edit(

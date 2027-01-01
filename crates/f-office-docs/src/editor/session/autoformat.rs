@@ -1,4 +1,4 @@
-//! What Word formats while a person types (**AutoFormat As You Type**), with Word's defaults:
+//! What Word formats while a person types (**`AutoFormat As You Type`**), with Word's defaults:
 //! straight quotes become curly ones, two hyphens between words a dash, a typed list marker a
 //! list, and an address a hyperlink. Each is a step of the history of its own after the typed
 //! character's, so that one Undo gives back what the person typed.

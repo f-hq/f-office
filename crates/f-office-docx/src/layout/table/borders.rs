@@ -20,6 +20,7 @@ use crate::layout::paragraph::box_corners::{
 use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{Layout, decisions, piece_borders};
 use crate::props::{Border, Color, DashStyle, PieceStyle, ShadingFill};
+use crate::table::RowMark;
 
 mod diagonals;
 mod joints;
@@ -2798,7 +2799,7 @@ impl Layout<'_> {
     /// Draws the change bar beside the row, or the part of one, whose cells are `slots` from
     /// `top` to `bottom`, when a tracked change inserted, deleted or moved the whole row.
     pub(super) fn row_change_bar(&mut self, slots: &[Slot], (top, bottom): (Length, Length)) {
-        if slots.iter().any(|slot| slot.tracked) {
+        if slots.iter().any(|slot| slot.row_mark == RowMark::ChangeBar) {
             let outside = self.items.set_source(ItemSource::Decoration);
             self.push_change_bar((top, bottom - top));
             self.items.set_source(outside);

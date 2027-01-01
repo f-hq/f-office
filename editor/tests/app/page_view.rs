@@ -5,7 +5,7 @@
 use f_office_editor::contract::{
     EditingMode, EditorCommand, HeaderPages, MarkupDisplay, ReviewPanelMode, TableEdit,
 };
-use gpui::HeadlessAppContext;
+use gpui::{AppContext as _, HeadlessAppContext};
 
 use super::on_page::scene;
 use super::{AppState, OpenApp, ThemeMode, offset, run, select, state, suggest, type_text};

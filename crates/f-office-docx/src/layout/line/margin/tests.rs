@@ -254,7 +254,7 @@ fn a_screen_shows_a_change_bar_beside_the_whole_of_a_tracked_row() {
 fn simple_markup_marks_what_stays_after_a_deletion() {
     let whole = |text: &str| {
         format!(
-            r#"<w:p><w:pPr><w:rPr><w:del {RECORD}/></w:rPr></w:pPr><w:del {RECORD}><w:r><w:delText>{text}</w:delText></w:r></w:del></w:p>"#
+            "<w:p><w:pPr><w:rPr><w:del {RECORD}/></w:rPr></w:pPr><w:del {RECORD}><w:r><w:delText>{text}</w:delText></w:r></w:del></w:p>"
         )
     };
     let plain = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
@@ -265,7 +265,7 @@ fn simple_markup_marks_what_stays_after_a_deletion() {
             .collect()
     };
     let line = tops(&format!(
-        r#"<w:p><w:ins {RECORD}><w:r><w:t>a</w:t></w:r></w:ins></w:p>"#
+        "<w:p><w:ins {RECORD}><w:r><w:t>a</w:t></w:r></w:ins></w:p>"
     ));
     assert_eq!(line.len(), 1);
     // The paragraph after the deleted one, or the one before it at the end.
@@ -273,7 +273,7 @@ fn simple_markup_marks_what_stays_after_a_deletion() {
     // The row after the deleted one.
     let table = table_of_a_tracked_row(&format!("<w:del {RECORD}/>"));
     assert_eq!(tops(&table).len(), 1);
-    assert!(tops(&[plain("a"), plain("b")].concat()).is_empty());
+    assert_eq!(tops(&[plain("a"), plain("b")].concat()), Vec::<f64>::new());
 }
 
 #[test]

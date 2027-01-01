@@ -140,12 +140,12 @@ pub(crate) fn is_in_text<T: SourceTree>(tree: &T, node: T::Node) -> bool {
     if is_other_story(tree, node) {
         return stands_in_line(tree, node);
     }
-    let named = |local: &&str| tree.is(node, W, local);
+    let named = |local: &str| tree.is(node, W, local);
     ["t", "delText", "delInstrText"]
         .iter()
-        .any(|local| named(&local))
-        || ONE_CHARACTER.iter().any(|(local, _)| named(&local))
-        || NOTE_MARKS.iter().chain(&NO_TEXT).any(|local| named(&local))
+        .any(|local| named(local))
+        || ONE_CHARACTER.iter().any(|(local, _)| named(local))
+        || NOTE_MARKS.iter().chain(&NO_TEXT).any(|local| named(local))
 }
 
 /// Enclosing insertion wrapper (`w:ins` or `w:moveTo`) for a live text piece.

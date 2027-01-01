@@ -291,6 +291,9 @@ impl ChromeTarget for TestDoc {
             EditorCommand::ToggleFormattingMarks => {
                 state.view.show_formatting_marks = !state.view.show_formatting_marks;
             }
+            EditorCommand::ToggleWhiteSpace => {
+                state.view.hide_white_space = !state.view.hide_white_space;
+            }
             EditorCommand::SetMargins {
                 top_twips,
                 bottom_twips,
@@ -1415,6 +1418,31 @@ fn the_ruler_shows_by_default_and_hides(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("ruler-vertical").is_none());
 }
 
+/// Every menu of the menu bar opens whole inside a small window and a common one.
+#[gpui::test]
+fn every_menu_fits_the_small_windows(cx: &mut TestAppContext) {
+    let (shell, _, cx) = open(cx, 768.0, ALL_HOST);
+    for (width, height) in [(768.0, 600.0), (1280.0, 720.0)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        for menu in TopMenu::ALL {
+            shell.update_in(cx, |shell, window, cx| shell.open_menu(menu, window, cx));
+            cx.run_until_parked();
+            let popup = cx.debug_bounds("menu-popup");
+            let popup = popup.unwrap_or_else(|| panic!("{menu:?} opens"));
+            assert!(
+                popup.left() >= px(0.0)
+                    && popup.top() >= px(0.0)
+                    && popup.right() <= px(width)
+                    && popup.bottom() <= px(height),
+                "{menu:?} at {width} by {height}: {popup:?}"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+}
+
 /// Enter in the title field renames the document; Escape puts the last title back.
 #[gpui::test]
 fn the_title_renames_on_enter_and_cancels_on_escape(cx: &mut TestAppContext) {
@@ -1481,6 +1509,14 @@ fn menu_items_check_the_toggles_that_are_on() {
     assert_eq!(check(E::ToggleBulletedList), Some(true));
     assert_eq!(check(E::ToggleNumberedList), Some(false));
     assert_eq!(check(E::ToggleRuler), Some(state.view.show_ruler));
+    assert_eq!(
+        check(E::ToggleFormattingMarks),
+        Some(state.view.show_formatting_marks)
+    );
+    assert_eq!(
+        check(E::ToggleWhiteSpace),
+        Some(state.view.hide_white_space)
+    );
     assert_eq!(check(E::SetZoom(ZoomLevel::Percent(100))), Some(true));
     assert_eq!(
         check(E::SetMeasurementUnit(MeasurementUnit::Inches)),

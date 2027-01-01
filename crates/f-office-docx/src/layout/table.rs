@@ -39,7 +39,7 @@ use crate::props::{Anchor, Border, Color, ShadingFill, ShadingPattern};
 use crate::quirks::Quirks;
 use crate::styles::TableStyle;
 use crate::table::{
-    Cell, HeightRule, Look, Row, Table, TableAlignment, TablePlacement, VerticalAlign,
+    Cell, HeightRule, Look, Row, RowMark, Table, TableAlignment, TablePlacement, VerticalAlign,
 };
 pub(crate) use cell_slots::{CellAlone, CellItems, CellSlot};
 pub(super) use clips::CellClips;
@@ -143,8 +143,8 @@ struct Slot<'t> {
     /// The shading with its pattern that the cell takes from the cell that holds its table,
     /// where its own shading and its table style give it none (see `TableGrid::held_shading`).
     held_shading: Option<(Color, Option<ShadingPattern>)>,
-    /// Whether a change bar stands beside the cell's whole row ([`Row::tracked`]).
-    tracked: bool,
+    /// The mark of the cell's whole row in the page's margin ([`Row::mark`]).
+    row_mark: RowMark,
     /// The first grid column that the cell covers.
     first: usize,
     /// The index of its row in the table.

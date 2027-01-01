@@ -18,7 +18,7 @@ use crate::mode::ModeRules;
 use crate::props::{Border, Color, ShadingFill, ShadingPattern};
 use crate::styles::TableStyle;
 use crate::table::{
-    HeightRule, Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps,
+    HeightRule, Merge, Region, Row, RowMark, Side, Table, TableAlignment, TableBorders, TableProps,
     TableShading,
 };
 
@@ -1572,7 +1572,7 @@ impl<'t> TableGrid<'t> {
                     shading,
                     held_shading: self.held_shading,
                     first: span.first,
-                    tracked: self.table.rows.get(row).is_some_and(|row| row.tracked),
+                    row_mark: (self.table.rows.get(row)).map_or(RowMark::None, |row| row.mark),
                     row,
                     merge_above: MergeAbove::of(merged_above, joined_above),
                     floating: self.table.props.placement.is_some(),
