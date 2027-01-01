@@ -53,6 +53,7 @@ mod margin_chrome;
 mod objects;
 mod on_page;
 pub mod overlays;
+pub mod page_menu;
 pub mod perf;
 pub mod photos;
 pub mod pictures;

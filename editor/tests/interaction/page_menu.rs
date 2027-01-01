@@ -359,3 +359,115 @@ fn the_page_menu_in_a_table_cell_opens_table_properties(cx: &mut TestAppContext)
     let dialog = view.read_with(cx, |view, _| view.session().view_state().active_dialog);
     assert_eq!(dialog, Some(UiDialog::TableProperties));
 }
+
+/// The names of the items that the words of the open menu's field Search the menus find.
+fn found(view: &Entity<EditorView>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let words = view.page_menu_search_words(cx).expect("the menu is open");
+        view.page_menu_found(&words, cx)
+            .into_iter()
+            .map(|row| row.label.to_string())
+            .collect()
+    })
+}
+
+/// Typed words go into the field Search the menus at the top of the menu, which shows the
+/// items that have every word, the items of the menus of their own under those menus' names,
+/// with the first one chosen: Down chooses the next one, and Enter runs it, closes the menu and
+/// gives the page the keys again.
+#[gpui::test]
+fn the_page_menu_s_search_finds_items_and_enter_runs_the_chosen_one(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &plain(&["After"]));
+    place_caret(&view, cx, 0);
+    dispatch(&view, cx, EditorCommand::InsertTable { rows: 2, cols: 2 });
+    cx.simulate_input("A1");
+    let on_a1 = character_point(&view, cx, 0);
+    right_click(cx, on_a1);
+    cx.simulate_input("insert row");
+    cx.run_until_parked();
+    assert_eq!(
+        found(&view, cx),
+        ["Insert > Insert row above", "Insert > Insert row below"]
+    );
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        text(&view, cx),
+        "A1\n\n\n\n\n\nAfter",
+        "Down chose the second item found, a row below A1's row"
+    );
+    assert!(!view.read_with(cx, |view, _| view.page_menu_open()));
+    cx.simulate_input("x");
+    assert_eq!(
+        text(&view, cx),
+        "A1\n\nx\n\n\n\nAfter",
+        "the caret has the keys"
+    );
+
+    let on_a1 = character_point(&view, cx, 0);
+    right_click(cx, on_a1);
+    cx.simulate_input("column left");
+    cx.run_until_parked();
+    assert_eq!(found(&view, cx), ["Insert > Insert column left"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        text(&view, cx),
+        "\nA1\n\n\nx\n\n\n\n\nAfter",
+        "Enter ran the first item found"
+    );
+}
+
+/// Escape closes the menu also while its field holds words, which run nothing, and gives the
+/// page the keys again; words that no item has leave the menu open with nothing to run.
+#[gpui::test]
+fn escape_closes_the_page_menu_s_search_and_words_without_items_run_nothing(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open(cx, &plain(&["one two three"]));
+    let on_two = character_point(&view, cx, 5);
+    select(&view, cx, 4, 7);
+    right_click(cx, on_two);
+    cx.simulate_input("no such item");
+    cx.run_until_parked();
+    assert!(found(&view, cx).is_empty());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.page_menu_open()),
+        "it stays"
+    );
+    assert_eq!(text(&view, cx), "one two three");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.page_menu_open()));
+    assert!(
+        cx.update(|_, cx| view.read(cx).page_menu_search_words(cx))
+            .is_none()
+    );
+    cx.simulate_input("x");
+    assert_eq!(
+        text(&view, cx),
+        "one x three",
+        "the selection took the keys"
+    );
+}
+
+/// Shift+F10's menu has the same field: its words find the items, in English also when the
+/// window shows another language.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_keyboards_page_menu_searches_its_items(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, &plain(&["one two three"]));
+    select(&view, cx, 4, 7);
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    cx.simulate_input("cut");
+    cx.run_until_parked();
+    assert_eq!(found(&view, cx), ["Cut"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "one  three");
+    assert_eq!(clipboard_text(cx).as_deref(), Some("two"));
+}

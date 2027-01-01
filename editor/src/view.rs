@@ -30,15 +30,11 @@ use gpui::{
     ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     InteractiveElement, IntoElement, ModifiersChangedEvent, MouseButton, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Styled, Subscription, Task,
-    WeakEntity, Window, anchored, canvas, deferred, div, point, px,
+    Window, anchored, canvas, deferred, div, point, px,
 };
-use gpui_component::{
-    kbd::Kbd,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
-};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu};
 
 use crate::chrome::ReviewItems;
-use crate::chrome::browser_keys::KeyHost;
 use crate::clipboard;
 #[cfg(target_family = "wasm")]
 use crate::clipboard::PasteKind;
@@ -55,6 +51,7 @@ use crate::latency::{self, CommandEffect, HANDLER_SOURCE, InputLedger, LedgerRep
 use crate::objects::Objects;
 use crate::on_page::OnPage;
 use crate::overlays::{MarkKind, MarksOf, OverlayColors, Overlays};
+use crate::page_menu::{PAGE_MENU_MARGIN, PageMenuSearch, populate_page_menu};
 use crate::perf::{PerfStats, RasterStart};
 use crate::presence::Presences;
 use crate::raster_worker::RasterWorker;
@@ -73,9 +70,6 @@ pub use crate::table_controls::{HANDLE_SIDE, TableControlBounds};
 
 /// How long the caret shows and then hides while it blinks.
 const CARET_BLINK: Duration = Duration::from_millis(530);
-
-/// The least space between the editor page menu and the window's sides, in logical pixels.
-const PAGE_MENU_MARGIN: f32 = 8.0;
 
 /// Snapshot of editor state for tests and web smoke-test diagnostics.
 #[derive(Clone, Debug)]
@@ -170,6 +164,8 @@ pub struct EditorView {
     page_menu: Option<Subscription>,
     /// The editor page menu opened from the keyboard (`Shift+F10`), anchored near the caret.
     keyboard_page_menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
+    /// The field Search the menus of the open editor page menu, none while it is closed.
+    pub(crate) page_menu_search: Option<PageMenuSearch>,
     /// The pointer's shape that the last frame set.
     pointer_shape: PointerShape,
     /// Whether the last frame's pointer points into the text from the selection bar.
@@ -283,6 +279,7 @@ impl EditorView {
             window_activation: None,
             page_menu: None,
             keyboard_page_menu: None,
+            page_menu_search: None,
             pointer_shape: PointerShape::over_view(CursorStyle::Arrow),
             points_from_bar: false,
             hovered_heading: None,
@@ -1344,16 +1341,13 @@ impl EditorView {
                 point(win.origin.x, win.bottom())
             },
         );
-        let groups = self.page_menu_rows();
-        let weak = cx.entity().downgrade();
-        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-            populate_page_menu_groups(menu, weak.clone(), groups.clone(), window, cx)
-        });
+        let menu = self.build_keyboard_page_menu(window, cx);
         let dismiss = cx.subscribe_in(
             &menu,
             window,
             |view: &mut Self, _, _: &DismissEvent, window, cx| {
                 view.keyboard_page_menu = None;
+                view.page_menu_search = None;
                 window.focus(&view.focus_handle, cx);
                 cx.notify();
             },
@@ -1364,10 +1358,11 @@ impl EditorView {
     }
 
     /// Watches the editor page menu `menu`, which just opened, until it closes.
-    fn watch_page_menu(&mut self, menu: &Entity<PopupMenu>, cx: &mut Context<Self>) {
+    pub(crate) fn watch_page_menu(&mut self, menu: &Entity<PopupMenu>, cx: &mut Context<Self>) {
         self.keyboard_page_menu = None;
         self.page_menu = Some(cx.subscribe(menu, |view, _, _: &DismissEvent, cx| {
             view.page_menu = None;
+            view.page_menu_search = None;
             cx.notify();
         }));
         cx.notify();
@@ -1831,7 +1826,7 @@ impl Render for EditorView {
                     // The secondary press above places the caret first; the menu then opens at
                     // the pointer with the items of the selection that it left.
                     .context_menu(move |menu, window, cx| {
-                        populate_page_menu(menu, menu_view.clone(), true, window, cx)
+                        populate_page_menu(menu, menu_view.clone(), window, cx)
                     }),
             )
             .children(self.keyboard_page_menu.as_ref().map(|(at, menu, _)| {
@@ -1848,179 +1843,6 @@ impl Render for EditorView {
                 )
             }))
     }
-}
-
-/// Fills a context menu with the view's current [`PageMenuItem`] groups and platform shortcut
-/// badges.
-fn populate_page_menu(
-    menu: PopupMenu,
-    view: WeakEntity<EditorView>,
-    watch: bool,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let Some(entity) = view.upgrade() else {
-        return menu;
-    };
-    if watch {
-        let opened = cx.entity();
-        entity.update(cx, |view, cx| view.watch_page_menu(&opened, cx));
-    }
-    let groups = entity.read(cx).page_menu_rows();
-    populate_page_menu_groups(menu, view, groups, window, cx)
-}
-
-/// An item of a menu that an item of the editor page menu opens, as that menu shows it.
-#[derive(Clone, Debug)]
-struct SubmenuRow {
-    item: PageMenuItem,
-    /// Whether it can run now.
-    enabled: bool,
-    /// Whether it shows a check mark.
-    checked: bool,
-}
-
-/// An item of the editor page menu as the menu shows it, with whether it can run now and, for
-/// an item that opens a menu of its own, the rows of that menu. The menu library builds the
-/// menus of the items while it builds the page menu, also while the view is in an update, as
-/// for the menu of the keyboard; so the view gives every state when the menu opens.
-#[derive(Clone, Debug)]
-struct PageMenuRow {
-    item: PageMenuItem,
-    enabled: bool,
-    submenu: Option<Vec<Vec<SubmenuRow>>>,
-}
-
-impl EditorView {
-    /// The rows of the editor page menu now, in the groups of [`Self::page_menu`].
-    fn page_menu_rows(&self) -> Vec<Vec<PageMenuRow>> {
-        let mut rows = Vec::new();
-        for group in self.page_menu() {
-            let mut group_rows = Vec::new();
-            for (item, enabled) in group {
-                let submenu = item.submenu().map(|groups| {
-                    groups
-                        .into_iter()
-                        .map(|group| {
-                            group
-                                .into_iter()
-                                .map(|item| self.submenu_row(item))
-                                .collect()
-                        })
-                        .collect()
-                });
-                group_rows.push(PageMenuRow {
-                    item,
-                    enabled,
-                    submenu,
-                });
-            }
-            rows.push(group_rows);
-        }
-        rows
-    }
-
-    /// The row of `item` of a menu of its own.
-    fn submenu_row(&self, item: PageMenuItem) -> SubmenuRow {
-        let (enabled, checked) = self.page_submenu_item(&item);
-        SubmenuRow {
-            item,
-            enabled,
-            checked,
-        }
-    }
-}
-
-fn populate_page_menu_groups(
-    mut menu: PopupMenu,
-    view: WeakEntity<EditorView>,
-    groups: Vec<Vec<PageMenuRow>>,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let host = KeyHost::current(cx);
-    for (group, rows) in groups.into_iter().enumerate() {
-        if group > 0 {
-            menu = menu.separator();
-        }
-        for PageMenuRow {
-            item,
-            enabled,
-            submenu,
-        } in rows
-        {
-            let view = view.clone();
-            let label = item.localized_label(cx);
-            if let Some(rows) = submenu {
-                menu = if enabled {
-                    menu.submenu(label, window, cx, move |menu, _, cx| {
-                        populate_page_submenu(menu, &view, &rows, cx)
-                    })
-                } else {
-                    menu.item(PopupMenuItem::new(label).disabled(true))
-                };
-                continue;
-            }
-            let label_render = label.clone();
-            let kbd = item
-                .shortcut()
-                .and_then(|key| host.keystrokes(key))
-                .and_then(|strokes| strokes.into_iter().next());
-            let menu_item = if let Some(stroke) = kbd {
-                PopupMenuItem::element(move |_, _| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_6()
-                        .w_full()
-                        .child(label_render.clone())
-                        .child(Kbd::new(stroke.clone()))
-                })
-                .accessibility_label(label)
-            } else {
-                PopupMenuItem::new(label)
-            };
-            menu = menu.item(menu_item.disabled(!enabled).on_click(move |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.run_page_menu_item(item.clone(), window, cx);
-                })
-                .ok();
-            }));
-        }
-    }
-    // Word shows the whole menu of a selected row or table, which is longer than the menu
-    // library's height for a long menu: a long page menu may take the window's height, and its
-    // place moves up until it fits.
-    menu.max_h(window.viewport_size().height - px(2.0 * PAGE_MENU_MARGIN))
-}
-
-/// Fills a menu of the editor page menu with the rows `groups`, each with its check mark.
-fn populate_page_submenu(
-    mut menu: PopupMenu,
-    view: &WeakEntity<EditorView>,
-    groups: &[Vec<SubmenuRow>],
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    for (group, rows) in groups.iter().enumerate() {
-        if group > 0 {
-            menu = menu.separator();
-        }
-        for row in rows {
-            let (view, chosen) = (view.clone(), row.item.clone());
-            let entry = PopupMenuItem::new(row.item.localized_label(cx))
-                .checked(row.checked)
-                .disabled(!row.enabled);
-            menu = menu.item(entry.on_click(move |_, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.run_page_menu_item(chosen.clone(), window, cx);
-                })
-                .ok();
-            }));
-        }
-    }
-    menu
 }
 
 /// The viewer core's zoom of a zoom level of the editor's contract.

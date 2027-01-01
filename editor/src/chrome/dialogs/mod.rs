@@ -19,7 +19,7 @@ mod word_count;
 
 pub use menu_search::{menu_matches, menu_matches_for, menu_path_for};
 pub use page_setup::{PAPER_SIZES, PaperSize, paper_size_of};
-pub use shortcuts::{ShortcutLine, shortcut_sections, shortcut_sections_for};
+pub use shortcuts::{ShortcutLine, matches_words, shortcut_sections, shortcut_sections_for};
 pub use spacing::{SpacingChoice, spacing_choice};
 
 use gpui::{
