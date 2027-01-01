@@ -2078,13 +2078,26 @@ fn reads_the_lines_of_large_gap_borders_on_a_target_that_draws_them() {
     );
 }
 
+/// The paragraph properties of the paragraph properties markup `xml`.
+fn paragraph_level(xml: &str) -> ParaProps {
+    let doc = parse(xml);
+    ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+}
+
+/// Tab settings with stops out of the order of their positions, with leaders.
+const TABS_OUT_OF_ORDER: &str = r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4306"/><w:tab w:val="left" w:pos="720"/><w:tab w:val="center" w:leader="hyphen" w:pos="1000"/><w:tab w:val="decimal" w:leader="underscore" w:pos="2000"/></w:tabs>"#;
+
+/// The positions of `stops` in twips.
+fn stop_twips(stops: &[TabStop]) -> Vec<i64> {
+    stops
+        .iter()
+        .map(|t| t.position.units() / Length::UNITS_PER_TWIP)
+        .collect()
+}
+
 #[test]
-fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
-    let doc = parse(
-        r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="4306"/><w:tab w:val="left" w:pos="720"/><w:tab w:val="center" w:leader="hyphen" w:pos="1000"/><w:tab w:val="decimal" w:leader="underscore" w:pos="2000"/></w:tabs>"#,
-    );
-    let mut base = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
-    let stops: Vec<TabStop> = base.tab_stops().collect();
+fn reads_tab_stops_in_the_order_that_the_markup_writes_them() {
+    let stops: Vec<TabStop> = paragraph_level(TABS_OUT_OF_ORDER).tab_stops().collect();
     let kinds: Vec<TabKind> = stops.iter().map(|t| t.kind).collect();
     assert_eq!(
         kinds,
@@ -2095,40 +2108,40 @@ fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
             TabKind::Decimal
         ]
     );
+    assert_eq!(stop_twips(&stops), vec![4306, 720, 1000, 2000]);
     assert_eq!(stops[0].leader, Some('.'));
     assert_eq!(stops[2].leader, Some('-'));
-    let doc = parse(
+}
+
+#[test]
+fn merges_a_level_s_tab_stops_with_the_inherited_ones_by_position() {
+    let mut base = paragraph_level(TABS_OUT_OF_ORDER);
+    let level = paragraph_level(
         r#"<w:tabs><w:tab w:val="clear" w:pos="720"/><w:tab w:val="left" w:leader="middleDot" w:pos="3000"/><w:tab w:val="left" w:pos="4306"/></w:tabs>"#,
     );
-    let level = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
     // A tab clear is no stop of its own level.
     assert_eq!(level.tab_stops().count(), 2);
     base.apply(&level);
     let stops: Vec<TabStop> = base.tab_stops().collect();
-    let positions: Vec<i64> = stops
-        .iter()
-        .map(|t| t.position.units() / Length::UNITS_PER_TWIP)
-        .collect();
     // The level's stops merge with the inherited ones that stay as if both were in the order of
     // their positions: 3000 comes before the inherited 4306, the level's left stop at 4306
     // replaces the inherited right stop there, and the rest of the inherited stops follow.
-    assert_eq!(positions, vec![3000, 4306, 1000, 2000]);
+    assert_eq!(stop_twips(&stops), vec![3000, 4306, 1000, 2000]);
     assert_eq!(base.tabs.len(), 4);
     assert_eq!(stops[0].leader, Some('\u{b7}'));
     assert_eq!(stops[1].kind, TabKind::Left);
-    let sorted = |xml: &str| {
-        let doc = parse(xml);
-        ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
-    };
-    let mut base = sorted(
+}
+
+#[test]
+fn merges_tab_lists_in_the_order_of_their_positions_into_one_such_list() {
+    let mut base = paragraph_level(
         r#"<w:tabs><w:tab w:val="left" w:pos="1000"/><w:tab w:val="bar" w:pos="6000"/><w:tab w:val="left" w:pos="6000"/></w:tabs>"#,
     );
-    base.apply(&sorted(
+    base.apply(&paragraph_level(
         r#"<w:tabs><w:tab w:val="left" w:pos="2000"/><w:tab w:val="center" w:pos="6000"/><w:tab w:val="left" w:pos="7000"/></w:tabs>"#,
     ));
-    // Lists in the order of their positions merge into one such list, and a bar tab stays
-    // beside the stop that replaces the one at its position.
-    let marks: Vec<(i64, bool)> = base
+    // A bar tab stays beside the stop that replaces the one at its position.
+    let bars: Vec<(i64, bool)> = base
         .tabs
         .iter()
         .map(|t| {
@@ -2139,7 +2152,7 @@ fn reads_and_merges_tab_stops_in_the_order_that_the_markup_writes_them() {
         })
         .collect();
     assert_eq!(
-        marks,
+        bars,
         vec![
             (1000, false),
             (2000, false),
