@@ -46,12 +46,13 @@ pub struct ThreadComment {
 }
 
 impl ThreadComment {
-    /// What names the comment in every save of its file (**Comment key**): its paragraph ID, or
-    /// `wid:` and its ID for a comment without one, as another program may write it.
+    /// What names the comment in every save of its file (**Comment key**): its paragraph ID with
+    /// capital letters, or `wid:` and its ID for a comment without one, as another program may
+    /// write it.
     #[must_use]
     pub fn key(&self) -> String {
         match &self.paragraph_id {
-            Some(id) => id.clone(),
+            Some(id) => id.to_ascii_uppercase(),
             None => format!("wid:{}", self.id),
         }
     }

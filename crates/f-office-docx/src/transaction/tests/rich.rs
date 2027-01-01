@@ -419,6 +419,7 @@ fn a_picture_that_someone_suggests_is_a_tracked_insertion() {
         let change = xml
             .split("<w:ins ")
             .find(|part| part.contains("<w:drawing>"))
+            .and_then(|part| part.split("</w:ins>").next())
             .unwrap();
         assert!(
             change.contains(r#"w:author="Alice""#) && !change.contains("<w:t>"),

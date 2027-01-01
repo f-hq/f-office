@@ -14,9 +14,9 @@ use loro::LoroDoc;
 
 use crate::CollabError;
 use crate::bridge::{Bridge, EngineHost};
-use crate::content::Paragraph;
-use crate::drawing::{FLOATING_KEY, is_drawing_of};
-use crate::store::shown_values;
+use crate::content::{Marks, Paragraph};
+use crate::drawing::{FLOATING_KEY, is_drawing_of, is_floating};
+use crate::store::{Story, map_at, paragraph_ids, shown_values, stories};
 
 /// The paragraphs that hold floating drawings which another paragraph shows, by the ID of the
 /// drawing and that of the paragraph.
@@ -62,6 +62,39 @@ fn floats(source: &SourceDocument, drawing: NodeKey) -> bool {
             .is_some_and(|held| held.wrap != ObjectWrap::InLine)
 }
 
+/// Where a floating drawing stood before this copy moved it: the ID of the paragraph, and what the
+/// paragraph said of the drawing.
+type Left = (String, Marks);
+
+/// The floating drawings among the properties `held` of a paragraph by their IDs, each with all
+/// that the paragraph says of it.
+fn drawings_of(held: &Marks) -> BTreeMap<String, Marks> {
+    let mut found: BTreeMap<String, Marks> = BTreeMap::new();
+    for key in held.keys().filter(|key| is_floating(key)) {
+        let own = held.iter().filter(|(name, _)| is_drawing_of(name, key));
+        let own = own.map(|(name, value)| (name.clone(), value.clone()));
+        let id = key.strip_prefix(FLOATING_KEY).unwrap_or(key);
+        found.insert(id.to_owned(), own.collect());
+    }
+    found
+}
+
+/// The story of `doc` whose text holds the mark of the paragraph `id`.
+fn story_with(doc: &LoroDoc, id: &str) -> Option<Story> {
+    let mut all = stories(doc).into_iter();
+    all.find(|story| paragraph_ids(&story.text).contains(id))
+}
+
+/// Whether a paragraph of `doc` holds the floating drawing `id`.
+fn is_held(doc: &LoroDoc, id: &str) -> bool {
+    let key = format!("{FLOATING_KEY}{id}");
+    stories(doc).iter().any(|story| {
+        let own = paragraph_ids(&story.text).into_iter();
+        own.filter_map(|paragraph| map_at(&story.paragraphs, &paragraph))
+            .any(|held| held.get(&key).is_some())
+    })
+}
+
 /// A paragraph of the engine that holds a floating drawing in the shared document: its ID, its
 /// element, and the drawing when it shows it.
 struct Holder {
@@ -71,6 +104,86 @@ struct Holder {
 }
 
 impl Bridge {
+    /// What each of the paragraphs `nodes` of `source` says of its floating drawings in `doc`, by
+    /// its ID there.
+    pub(crate) fn drawings_in(
+        &self,
+        doc: &LoroDoc,
+        source: &SourceDocument,
+        nodes: &[NodeKey],
+    ) -> BTreeMap<String, BTreeMap<String, Marks>> {
+        if self.floating.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut found = BTreeMap::new();
+        for node in nodes {
+            let Ok((story, entries)) = self.story_with_entries(doc, source, *node) else {
+                continue;
+            };
+            let entry = entries.iter().find(|entry| entry.node == *node);
+            if let Some(id) = entry.and_then(|entry| entry.id.clone()) {
+                let held = drawings_of(&story.stored_properties(&id));
+                found.insert(id, held);
+            }
+        }
+        found
+    }
+
+    /// Keeps where each drawing stood that a commit of this copy moved from one paragraph to
+    /// another: `before` and `after` say what the paragraphs held.
+    pub(crate) fn note_moves(
+        &mut self,
+        before: BTreeMap<String, BTreeMap<String, Marks>>,
+        after: &BTreeMap<String, BTreeMap<String, Marks>>,
+    ) {
+        for (paragraph, drawings) in before {
+            for (id, said) in drawings {
+                let holds = |one: &String| after.get(one).is_some_and(|all| all.contains_key(&id));
+                if !holds(&paragraph) && after.keys().any(holds) {
+                    self.moved.insert(id, (paragraph.clone(), said));
+                }
+            }
+        }
+    }
+
+    /// The moved drawings that `doc` holds, which an undo may take away ([`Self::bring_back`]).
+    pub(crate) fn movable(&self, doc: &LoroDoc) -> BTreeMap<String, Left> {
+        let held = self.moved.iter().filter(|(id, _)| is_held(doc, id));
+        held.map(|(id, left)| (id.clone(), left.clone())).collect()
+    }
+
+    /// Writes each of the drawings `held` that an undo or a redo took away from every paragraph of
+    /// `doc` back to where it stood before this copy moved it, and says whether there was one.
+    /// Two people who move one drawing at once both take it from its place, so that the undo of
+    /// neither brings it back there.
+    pub(crate) fn bring_back(
+        &mut self,
+        doc: &LoroDoc,
+        held: BTreeMap<String, Left>,
+    ) -> Result<bool, CollabError> {
+        let mut wrote = false;
+        for (id, (paragraph, said)) in held {
+            let story = story_with(doc, &paragraph);
+            if !is_held(doc, &id) {
+                if let Some(story) = story {
+                    let map = story.paragraphs.ensure_mergeable_map(&paragraph)?;
+                    for (key, value) in said {
+                        map.insert(&key, value)?;
+                    }
+                    wrote = true;
+                }
+                self.moved.remove(&id);
+            } else if story.is_some_and(|story| {
+                let key = format!("{FLOATING_KEY}{id}");
+                story.stored_properties(&paragraph).contains_key(&key)
+            }) {
+                // It is back: a later undo may take away the drawing itself.
+                self.moved.remove(&id);
+            }
+        }
+        Ok(wrote)
+    }
+
     /// The paragraphs that hold a drawing which a local commit to `source` moved or removed and
     /// that do not show it: the commit takes it from them too.
     pub(crate) fn left_behind(&mut self, source: &SourceDocument) -> Vec<NodeKey> {
@@ -225,10 +338,10 @@ impl Bridge {
 /// drawings that another paragraph shows, which the shared document holds as `held`: `kept` names
 /// them ([`Hidden::kept`]).
 pub(crate) fn with_hidden<'w>(
-    wanted: &'w crate::content::Marks,
-    (id, held): (&str, &crate::content::Marks),
+    wanted: &'w Marks,
+    (id, held): (&str, &Marks),
     kept: &BTreeSet<(String, String)>,
-) -> std::borrow::Cow<'w, crate::content::Marks> {
+) -> std::borrow::Cow<'w, Marks> {
     let mut all = std::borrow::Cow::Borrowed(wanted);
     for (drawing, _) in kept.iter().filter(|(_, paragraph)| paragraph == id) {
         if wanted.contains_key(drawing) {

@@ -65,7 +65,9 @@ fn check_ranges(source: &SourceDocument, count: usize) {
     let mut names = [Vec::new(), Vec::new()];
     for (half, names) in ["moveFrom", "moveTo"].iter().zip(&mut names) {
         let opening = format!("<w:{half}RangeStart ");
-        for start in xml.split(&opening).skip(1) {
+        // Another range may start before this one ends.
+        for (at, _) in xml.match_indices(&opening) {
+            let start = &xml[at..];
             let value = |name: &str| {
                 let (_, rest) = start.split_once(&format!("{name}=\"")).unwrap();
                 rest.split_once('"').unwrap().0.to_owned()

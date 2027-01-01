@@ -163,8 +163,9 @@ impl Work<'_> {
         if found.paragraph_id.as_deref() == Some(id) {
             return Ok(());
         }
-        let is_id = u32::from_str_radix(id, HEX_RADIX)
-            .is_ok_and(|number| (1..=MAX_PARA_ID).contains(&number));
+        let is_id = id.bytes().all(|digit| digit.is_ascii_hexdigit())
+            && u32::from_str_radix(id, HEX_RADIX)
+                .is_ok_and(|number| (1..=MAX_PARA_ID).contains(&number));
         if id.len() != PARA_ID_LENGTH || !is_id || self.holds_paragraph_id(id) {
             return Err(Refusal::InvalidValue);
         }

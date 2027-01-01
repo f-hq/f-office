@@ -754,3 +754,40 @@ fn a_picture_inserted_in_suggesting_mode_is_a_suggestion_in_every_copy() {
         room.check();
     }
 }
+
+#[test]
+fn a_moved_picture_that_someone_deletes_stays_deleted() {
+    let mut room = Room::new(&file(), &[1, 2]);
+    let object = drawing(&room.clients[0], 1);
+    let change = beside(&room.clients[0], object, 0);
+    edit(room.client(0), change);
+    let source = room.clients[0].source();
+    let held = source.paragraph_elements(body_paragraphs(source)[0]);
+    let object = held.unwrap().floating[0].drawing;
+    edit(room.client(0), Edit::DeleteObject { object });
+    let count = |room: &Room| {
+        let counts = floating_counts(room.clients[1].source());
+        counts.iter().sum::<usize>()
+    };
+    // The deletion, its undo and its redo, and then every step back and forth.
+    let steps = [
+        (true, 1),
+        (false, 0),
+        (true, 1),
+        (true, 1),
+        (false, 1),
+        (false, 0),
+    ];
+    for (back, wanted) in steps {
+        let client = room.client(0);
+        let done = if back {
+            SourceHost::undo(client)
+        } else {
+            SourceHost::redo(client)
+        };
+        done.unwrap().unwrap();
+        room.sync();
+        room.check();
+        assert_eq!(count(&room), wanted);
+    }
+}

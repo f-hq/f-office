@@ -4,7 +4,7 @@
 //! copy's own edits through the shared document, so that an undo never takes back what another
 //! person wrote.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use f_office::transaction::{
     Commit, Edit, EditPosition, EditRange, HistoryMode, NodeKey, SourceDocument, ThreadComment,
@@ -615,11 +615,13 @@ impl<H: SourceHost> CollabHost<H> {
 
     /// Undoes or redoes this copy's last step through `step`, skipping steps that changed
     /// nothing, and makes the source hold the change. The step changes the shared document
-    /// first, so that each of its errors leaves the source behind it.
+    /// first, so that each of its errors leaves the source behind it. With `brings_back`, for an
+    /// undo, it takes no picture away that this copy only moved ([`Bridge::bring_back`]).
     fn step(
         &mut self,
         step: fn(&mut UndoManager) -> loro::LoroResult<bool>,
         left: fn(&UndoManager) -> bool,
+        brings_back: bool,
     ) -> Result<Option<Commit>, CollabError> {
         self.undo.group_end();
         self.ready_gate()?;
@@ -629,10 +631,21 @@ impl<H: SourceHost> CollabHost<H> {
             }
             let before = self.doc.loro().oplog_vv();
             let place = self.place();
+            let movable = if brings_back {
+                self.bridge.movable(self.doc.loro())
+            } else {
+                BTreeMap::new()
+            };
             let stepped = step(&mut self.undo)
                 .map_err(CollabError::from)
                 .and_then(|stepped| self.doc.settle_undo(&before).map(|()| stepped))
-                .and_then(|stepped| self.settle_marked(place).map(|()| stepped));
+                .and_then(|stepped| self.settle_marked(place).map(|()| stepped))
+                .and_then(|stepped| {
+                    if self.bridge.bring_back(self.doc.loro(), movable)? {
+                        self.doc.commit_settled();
+                    }
+                    Ok(stepped)
+                });
             if self.followed(stepped)? {
                 let passed = self.passes_gate();
                 if !self.followed(passed)? {
@@ -690,11 +703,11 @@ impl<H: SourceHost> SourceHost for CollabHost<H> {
     }
 
     fn undo(&mut self) -> Result<Option<Commit>, CollabError> {
-        self.step(UndoManager::undo, UndoManager::can_undo)
+        self.step(UndoManager::undo, UndoManager::can_undo, true)
     }
 
     fn redo(&mut self) -> Result<Option<Commit>, CollabError> {
-        self.step(UndoManager::redo, UndoManager::can_redo)
+        self.step(UndoManager::redo, UndoManager::can_redo, false)
     }
 
     fn compose(&mut self, edits: &[Edit]) -> Result<Commit, CollabError> {

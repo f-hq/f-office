@@ -2034,6 +2034,38 @@ fn a_forged_second_picture_in_a_suggested_paragraph_does_not_pass() {
     }
 }
 
+#[test]
+fn a_picture_taken_to_a_suggested_paragraph_without_an_editors_change_does_not_pass() {
+    for changed in [false, true] {
+        let mut shared = with_pictures();
+        if changed {
+            let (object, _) = drawing_of(&shared.room.clients[0], 1);
+            let text = "an editor's words".to_owned();
+            edit(shared.room.client(0), Edit::SetAltText { object, text });
+            shared.send(0);
+        }
+        let verdict = shared.forged(|doc| {
+            let (id, held, _) = held_drawing(doc, true);
+            let (key, value) = held.split_once('\n').unwrap();
+            let maps = doc.get_map(BODY_PARAGRAPHS);
+            let own = maps.ensure_mergeable_map(&id).unwrap();
+            let new = maps.ensure_mergeable_map("77.0").unwrap();
+            let body = doc.get_text(BODY);
+            let text = body.to_string();
+            let first = text.chars().position(|ch| ch == PARAGRAPH_MARK).unwrap();
+            body.insert(first + 1, &PARAGRAPH_MARK.to_string()).unwrap();
+            body.mark(first + 1..first + 2, PARAGRAPH_ID, "77.0")
+                .unwrap();
+            new.insert(MARK_INSERTED, stamp("Bo", &bo(), Some("<w:ins/>")))
+                .unwrap();
+            new.insert(key, value).unwrap();
+            // What the editor changed stays behind in the old paragraph.
+            own.delete(key).unwrap();
+        });
+        assert_eq!(verdict, Some(!changed), "changed: {changed}");
+    }
+}
+
 /// The value of the mark or the property `key` that `doc` holds of a drawing, with its place: the
 /// character of the body, or the paragraph's ID.
 fn held_drawing(doc: &LoroDoc, floating: bool) -> (String, String, usize) {

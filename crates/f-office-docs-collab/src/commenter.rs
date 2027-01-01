@@ -33,7 +33,7 @@ use crate::content::{
 };
 use crate::delta::{keys_of, path_keys};
 use crate::doc::{is_first_actor, is_raise};
-use crate::drawing::{is_drawing_key, is_floating_key};
+use crate::drawing::{is_drawing_key, is_drawing_of, is_floating, is_floating_key};
 use crate::moves::is_copy_id;
 use crate::stamp::{
     Attribution, DELETED, INSERTED, MARK_DELETED, MARK_INSERTED, MARK_REVISION, PARAGRAPH_REVISION,
@@ -158,6 +158,17 @@ fn floating_of(held: &Marks) -> Vec<(String, String)> {
     let own = held.iter().filter(|(key, _)| is_floating_key(key));
     own.map(|(key, value)| (key.clone(), value.clone()))
         .collect()
+}
+
+/// What [`floating_of`] gives for the drawings that the paragraph shows: a part of a drawing that
+/// stands without the drawing, which went to another paragraph, says nothing.
+fn shown_floating(held: &Marks) -> Vec<(String, String)> {
+    let mut found = floating_of(held);
+    found.retain(|(key, _)| {
+        let mut drawings = held.keys().filter(|drawing| is_floating(drawing));
+        drawings.any(|drawing| is_drawing_of(key, drawing))
+    });
+    found
 }
 
 /// The properties `held` of a paragraph without its floating drawings, which
@@ -760,7 +771,7 @@ impl Check<'_> {
             }
             let id = string_of(marks.get(PARAGRAPH_ID)).unwrap_or_default();
             let held = properties(Some(story), &id).unwrap_or_default();
-            floating.extend(floating_of(&held));
+            floating.extend(shown_floating(&held));
             if self.suggests(story, &(PARAGRAPH_MARK, marks)) {
                 unended = false;
             } else {

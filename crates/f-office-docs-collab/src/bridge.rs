@@ -400,6 +400,8 @@ pub(crate) struct Bridge {
     pub(crate) moves: BTreeMap<String, String>,
     /// The IDs of the floating drawings in the shared document by their elements.
     pub(crate) floating: HashMap<NodeKey, String>,
+    /// Where the floating drawings stood that this copy moved, by their IDs.
+    pub(crate) moved: BTreeMap<String, (String, Marks)>,
     /// The paragraphs that hold a floating drawing which another paragraph shows.
     pub(crate) hidden: Hidden,
     /// The pictures of the first version, which keep the IDs of the file: none while the bridge
@@ -589,7 +591,10 @@ impl Bridge {
             .chain(changes.blocks.iter().copied().map(BlockChange::node))
             .chain(left)
             .collect();
+        let held = self.drawings_in(doc, source, &touched);
         self.write_touched(doc, source, &touched, pen)?;
+        let holds = self.drawings_in(doc, source, &touched);
+        self.note_moves(held, &holds);
         // A change of the settings may turn the even pages' own headers and footers on or off.
         if defined
             || touched
