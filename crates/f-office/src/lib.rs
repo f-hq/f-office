@@ -88,8 +88,8 @@ pub use f_office_warnings::Name;
 pub mod docx {
     pub use f_office_docx::{
         ChartReason, Drawing, DrawingMlFeature, DrawingMlWarning, Feature, FontOutcome, FontRecord,
-        GroupTransform, Limit, MetafileRecordType, MetafileWarning, NoteKind, ReadAs, Reason,
-        SubstituteLayout, SvgWarning, UnicodeBlock, ValuePlace, Warning,
+        Limit, MetafileRecordType, MetafileWarning, NoteKind, ReadAs, Reason, SubstituteLayout,
+        SvgWarning, UnicodeBlock, ValuePlace, Warning,
     };
     pub use f_office_fonts::ShapeFailure;
 }

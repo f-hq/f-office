@@ -404,11 +404,6 @@ pub enum Feature {
     /// (`w:divBdr` of `w:div` in the web settings part): the border is left out while div margins
     /// are applied. One warning for each such paragraph.
     HtmlDiv,
-    /// A drawing group's own turn or flip (its **group transform**: `rot`, `flipH` and `flipV` of
-    /// the `a:xfrm` of `wpg:grpSpPr`), which says what is not drawn: the group's parts and their
-    /// text are drawn upright and unflipped, at their places before the turn. One warning for
-    /// each such group, an inner group too.
-    GroupTransform(GroupTransform),
     /// A character of Word's symbol extension (`w16se:symEx`), a character in a font of its
     /// own, such as an emoji, in a choice of alternate content that F-Office takes: nothing is
     /// drawn in its place. One warning for each such character.
@@ -477,27 +472,9 @@ pub enum Feature {
     TextWarp,
 }
 
-/// What F-Office does not draw of a drawing group's own **group transform**.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum GroupTransform {
-    /// A turn other than none, at any angle (`rot`).
-    Turn,
-    /// A flip across, down or both (`flipH`, `flipV`).
-    Flip,
-    /// A turn and a flip.
-    TurnAndFlip,
-}
-
-impl GroupTransform {
-    /// Every value, in the order of their declaration.
-    pub const ALL: [Self; 3] = [Self::Turn, Self::Flip, Self::TurnAndFlip];
-}
-
 impl Feature {
-    /// Every feature, in the order of their declaration, each kind once: a feature that says
-    /// what is not drawn takes its first value, such as [`GroupTransform::Turn`].
-    pub const ALL: [Self; 40] = [
+    /// Every feature, in the order of their declaration.
+    pub const ALL: [Self; 39] = [
         Self::VmlGeometry,
         Self::VmlRotation,
         Self::VmlPictureColors,
@@ -520,7 +497,6 @@ impl Feature {
         Self::RowAlignment,
         Self::RowCellSpacing,
         Self::HtmlDiv,
-        Self::GroupTransform(GroupTransform::Turn),
         Self::SymbolExtension,
         Self::AlternateChoice,
         Self::BidirectionalEmbedding,
@@ -566,7 +542,6 @@ impl Feature {
             Self::RowAlignment => "row-alignment-not-supported",
             Self::RowCellSpacing => "row-cell-spacing-not-supported",
             Self::HtmlDiv => "html-div-not-supported",
-            Self::GroupTransform(_) => "group-transform-not-supported",
             Self::SymbolExtension => "symbol-extension-not-supported",
             Self::AlternateChoice => "alternate-choice-not-supported",
             Self::BidirectionalEmbedding => "bidirectional-embedding-not-supported",
@@ -675,16 +650,6 @@ impl fmt::Display for Feature {
                 "a row's own cell spacing is not supported, and it takes its table's"
             }
             Self::HtmlDiv => "an HTML div with borders is not supported, and they are left out",
-            Self::GroupTransform(GroupTransform::Turn) => {
-                "a turn of a drawing group is not supported, and its parts are drawn upright"
-            }
-            Self::GroupTransform(GroupTransform::Flip) => {
-                "a flip of a drawing group is not supported, and its parts are drawn unflipped"
-            }
-            Self::GroupTransform(GroupTransform::TurnAndFlip) => {
-                "a turn and flip of a drawing group is not supported, and its parts are drawn \
-                 upright and unflipped"
-            }
             Self::SymbolExtension => {
                 "a character of the symbol extension is not supported, and nothing is drawn in \
                  its place"

@@ -796,8 +796,8 @@ pub use text_map::{
 pub use text_source::{Affinity, SourcePosition, TextSourceMap};
 pub use warnings::{
     ChartReason, Drawing, DrawingMlFeature, DrawingMlWarning, Feature, FontOutcome, FontRecord,
-    GroupTransform, Limit, MetafileRecordType, MetafileWarning, NoteKind, ReadAs, Reason,
-    SubstituteLayout, SvgWarning, UnicodeBlock, ValuePlace, Warned, Warning, Warnings,
+    Limit, MetafileRecordType, MetafileWarning, NoteKind, ReadAs, Reason, SubstituteLayout,
+    SvgWarning, UnicodeBlock, ValuePlace, Warned, Warning, Warnings,
 };
 
 /// The layout's own choices: the choices of `f_office::Options` that the layout reads, which

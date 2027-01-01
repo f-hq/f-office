@@ -472,7 +472,6 @@ fn docx_feature_label(feature: DocxFeature) -> &'static str {
         DocxFeature::RowAlignment => "Row-specific table alignment",
         DocxFeature::RowCellSpacing => "Row-specific cell spacing",
         DocxFeature::HtmlDiv => "HTML div borders",
-        DocxFeature::GroupTransform(_) => "Rotated or flipped drawing group",
         DocxFeature::SymbolExtension => "Extended symbol character",
         DocxFeature::AlternateChoice => "Alternate markup fallback",
         DocxFeature::BidirectionalEmbedding => "Bidirectional text override",

@@ -3257,24 +3257,23 @@ const fn feature_place_in_all(feature: crate::warnings::Feature) -> usize {
         Feature::RowAlignment => 19,
         Feature::RowCellSpacing => 20,
         Feature::HtmlDiv => 21,
-        Feature::GroupTransform(_) => 22,
-        Feature::SymbolExtension => 23,
-        Feature::AlternateChoice => 24,
-        Feature::BidirectionalEmbedding => 25,
-        Feature::PageNumberElement => 26,
-        Feature::DateBlock => 27,
-        Feature::BetweenBorder => 28,
-        Feature::BarBorder => 29,
-        Feature::MathElement => 30,
-        Feature::ChartLabels => 31,
-        Feature::PictureBullet => 32,
-        Feature::NoteMarkInBox => 33,
-        Feature::DataLabels => 34,
-        Feature::SliceOutline => 35,
-        Feature::DisplayUnits => 36,
-        Feature::DisplayUnitLabel => 37,
-        Feature::ContinuationNotice => 38,
-        Feature::TextWarp => 39,
+        Feature::SymbolExtension => 22,
+        Feature::AlternateChoice => 23,
+        Feature::BidirectionalEmbedding => 24,
+        Feature::PageNumberElement => 25,
+        Feature::DateBlock => 26,
+        Feature::BetweenBorder => 27,
+        Feature::BarBorder => 28,
+        Feature::MathElement => 29,
+        Feature::ChartLabels => 30,
+        Feature::PictureBullet => 31,
+        Feature::NoteMarkInBox => 32,
+        Feature::DataLabels => 33,
+        Feature::SliceOutline => 34,
+        Feature::DisplayUnits => 35,
+        Feature::DisplayUnitLabel => 36,
+        Feature::ContinuationNotice => 37,
+        Feature::TextWarp => 38,
     }
 }
 
@@ -3307,23 +3306,6 @@ fn gives_each_feature_a_kind_of_its_own_and_says_what_is_drawn_in_its_place() {
     }
 }
 
-#[test]
-fn says_what_a_group_transform_does_not_draw_under_one_kind() {
-    use crate::warnings::{Feature, GroupTransform};
-    for transform in GroupTransform::ALL {
-        let feature = Feature::GroupTransform(transform);
-        assert_eq!(feature.kind(), "group-transform-not-supported");
-        let text = feature.to_string();
-        let (start, end) = match transform {
-            GroupTransform::Turn => ("a turn ", " drawn upright"),
-            GroupTransform::Flip => ("a flip ", " drawn unflipped"),
-            GroupTransform::TurnAndFlip => ("a turn and flip ", " upright and unflipped"),
-        };
-        assert!(text.starts_with(start) && text.ends_with(end), "{text}");
-        assert!(text.contains(" is not supported"), "{text}");
-    }
-}
-
 /// A rectangle of 100 by 100 in its group's coordinates, as a part of a drawing group.
 fn group_shape() -> String {
     format!(
@@ -3347,21 +3329,8 @@ fn floating_group(xfrm: &str, parts: &str) -> String {
     ))
 }
 
-/// The warning of the group transform `transform` in the main document, `count` times.
-fn group_transform_warned(
-    transform: crate::warnings::GroupTransform,
-    count: u32,
-) -> (Warning, u32) {
-    let (warning, _) = warned_once(
-        DOCUMENT,
-        crate::warnings::Feature::GroupTransform(transform),
-    );
-    (warning, count)
-}
-
 #[test]
-fn draws_rotated_and_flipped_groups_without_warning_and_warns_on_sheared_inner_turn() {
-    use crate::warnings::GroupTransform;
+fn draws_rotated_and_flipped_groups_without_warning() {
     let shape = group_shape();
     let warnings = |xfrm: &str| feature_and_value_warnings(&floating_group(xfrm, &shape), "");
     // Top-level group flips, quarter turns, and arbitrary rotations all draw without warning.
@@ -3381,16 +3350,12 @@ fn draws_rotated_and_flipped_groups_without_warning_and_warns_on_sheared_inner_t
     ] {
         assert_eq!(warnings(xfrm), vec![], "{xfrm}");
     }
-    // An inner group with a non-quarter rotation inside a non-uniformly scaled outer group would
-    // introduce shear, so it warns once and keeps its flips upright.
-    let sheared = in_run(&format!(
+    // An inner group turns at any angle in a group that scales its axes differently too.
+    let scaled = in_run(&format!(
         r#"<w:drawing><wp:anchor xmlns:wp="{WP}" xmlns:a="{A}"><wp:extent cx="914400" cy="457200"/><wp:wrapNone/><a:graphic><a:graphicData><wpg:wgp xmlns:wpg="{WPG}"><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/><a:chOff x="0" y="0"/><a:chExt cx="100" cy="100"/></a:xfrm></wpg:grpSpPr>{}</wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
         inner_group(r#"rot="2700000""#),
     ));
-    assert_eq!(
-        feature_and_value_warnings(&sheared, ""),
-        vec![group_transform_warned(GroupTransform::Turn, 1)]
-    );
+    assert_eq!(feature_and_value_warnings(&scaled, ""), vec![]);
 }
 
 #[test]
