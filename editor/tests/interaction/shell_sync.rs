@@ -63,7 +63,7 @@ fn right_click_table_properties_opens_dialog_in_real_shell_on_same_tick(cx: &mut
     rig.take_shell_notifies();
 
     right_click(cx, in_cell);
-    choose_page_menu_item(&rig.view, cx, "Table properties");
+    choose_page_menu_item(&rig.view, cx, "Table properties…");
 
     assert!(
         rig.take_shell_notifies() > 0,

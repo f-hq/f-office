@@ -328,9 +328,9 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
             "Font…, Paragraph…",
             "Insert link, New comment",
             "Insert",
-            "Delete cells, Split cells",
+            "Delete cells…, Split cells…",
             "Borders",
-            "Text direction, Table properties",
+            "Text direction…, Table properties…",
             "Clear formatting"
         ]
     );
@@ -350,7 +350,7 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     );
     let on_a1 = character_point(&view, cx, 0);
     right_click(cx, on_a1);
-    choose(&view, cx, "Delete cells");
+    choose(&view, cx, "Delete cells…");
     assert_eq!(
         view.read_with(cx, |view, _| view.session().view_state().active_dialog),
         Some(UiDialog::DeleteCells),
@@ -442,7 +442,7 @@ fn the_page_menu_in_a_table_cell_opens_table_properties(cx: &mut TestAppContext)
     dispatch(&view, cx, EditorCommand::InsertTable { rows: 2, cols: 2 });
     let in_first_cell = caret_point(&view, cx, 0);
     right_click(cx, in_first_cell);
-    choose(&view, cx, "Table properties");
+    choose(&view, cx, "Table properties…");
     let dialog = view.read_with(cx, |view, _| view.session().view_state().active_dialog);
     assert_eq!(dialog, Some(UiDialog::TableProperties));
 }

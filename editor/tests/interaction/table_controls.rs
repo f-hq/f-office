@@ -620,9 +620,9 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
         table_menu(&view, cx),
         [
             "Insert",
-            "Delete cells, Split cells",
+            "Delete cells…, Split cells…",
             "Borders",
-            "Text direction, Table properties"
+            "Text direction…, Table properties…"
         ],
         "the menu of a cell, as Word's"
     );
@@ -636,7 +636,7 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
             "Merge cells",
             "Distribute rows evenly, Distribute columns evenly",
             "Borders",
-            "Text direction, Table properties"
+            "Text direction…, Table properties…"
         ],
         "the menu of a row"
     );
@@ -658,7 +658,7 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
             "Delete table",
             "Distribute rows evenly, Distribute columns evenly",
             "Borders, AutoFit",
-            "Text direction, Table properties"
+            "Text direction…, Table properties…"
         ],
         "the menu of the whole table"
     );

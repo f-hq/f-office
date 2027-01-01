@@ -308,7 +308,7 @@ fn cell_menu(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
             .map(|(item, _)| item.label())
             .collect()
     });
-    for item in ["Delete cells", "Split cells", "Text direction"] {
+    for item in ["Delete cells…", "Split cells…", "Text direction…"] {
         assert!(items.contains(&item), "{item} in {items:?}");
     }
     "the menu of a cell, in Word's order".to_owned()
