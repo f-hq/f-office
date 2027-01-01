@@ -86,11 +86,12 @@ gpui_platform = { version = "=0.3.0", default-features = false }
 # Temporary fork pin for runtime-OS Kbd formatting on wasm32 (switch back to
 # longbridge/gpui-kit once https://github.com/longbridge/gpui-kit/pull/4781 merges).
 # The pin also joins the parts of a Mac shortcut with a space (⌘ O, ⇧ ⌘ Z), which
-# that pull request does not carry, and makes the rich text view (`text-view`)
-# and the input regexes (`regex`) optional features. The editor shows plain
-# strings only and uses no code editor, so it leaves both off.
-gpui-base = { git = "https://github.com/osolmaz/gpui-kit", rev = "5031ca9540dac088924fffb06f59d4290834b51e", default-features = false, features = ["gpui-pre"] }
-gpui-component = { git = "https://github.com/osolmaz/gpui-kit", rev = "5031ca9540dac088924fffb06f59d4290834b51e", default-features = false, features = ["gpui-pre"] }
+# that pull request does not carry, and makes the rich text view (`text-view`),
+# the input regexes (`regex`) and the code editor (`code-editor`) optional
+# features. The editor shows plain strings, inputs and text areas only, so it
+# leaves all three off.
+gpui-base = { git = "https://github.com/osolmaz/gpui-kit", rev = "8b57bd7dc5765a0282d98f8799c399c30eb575da", default-features = false, features = ["gpui-pre"] }
+gpui-component = { git = "https://github.com/osolmaz/gpui-kit", rev = "8b57bd7dc5765a0282d98f8799c399c30eb575da", default-features = false, features = ["gpui-pre"] }
 
 # PNG and GIF files, which the tests of the pictures that the editor inserts encode; the
 # picture decode of `f-office-paint` already turns on both.
@@ -243,23 +244,26 @@ fearless_simd = { git = "https://github.com/osolmaz/fearless_simd", rev = "42133
 # and gpui-base / gpui-component (eb183b773d). Uses the osolmaz/gpui fork of
 # fec8316f3b with the macOS Option/Alt KeyboardEvent.code fix (upstream issue
 # https://github.com/zed-industries/gpui/issues/1282). On top of that fix, the
-# web build of the fork decodes only the image formats that gpui names and
-# bundles no time zone database.
-gpui = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui-macros = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_http_client = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_apple = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_ios = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_linux = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_macos = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_web = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_platform_windows = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_refineable = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_derive_refineable = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_renderer_d3d11 = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_renderer_wgpu = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_scheduler = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_shared_string = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_sum_tree = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
-gpui_util = { git = "https://github.com/osolmaz/gpui", rev = "fd1cd1dfb5c5cba220dfd6cfeab8676897fe8200" }
+# web build of the fork decodes only the image formats that gpui names,
+# decodes no raster pictures inside SVG files (the editor's SVG drawings are its
+# own icons; documents' SVG pictures go through f-office-svg) and bundles no time
+# zone database. The fork takes resvg and usvg 0.50 as f-office-svg does, so that
+# the module links one copy: raise both together.
+gpui = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui-macros = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_http_client = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_apple = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_ios = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_linux = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_macos = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_web = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_platform_windows = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_refineable = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_derive_refineable = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_renderer_d3d11 = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_renderer_wgpu = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_scheduler = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_shared_string = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_sum_tree = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }
+gpui_util = { git = "https://github.com/osolmaz/gpui", rev = "617857bb56e8436fbeddca24c5395422689a3b4b" }

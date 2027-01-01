@@ -39,9 +39,12 @@ const WASM_BINDGEN_VERSION = "0.2.130";
 const BINARYEN_VERSION = "version_133";
 const PROFILE = "wasm-release";
 const RUSTFLAGS = "-C target-feature=+simd128";
-/** `--converge` repeats the passes until the module stops shrinking, which keeps it further under
- * the 25 MiB that the smoke test allows. */
+/** Both flags keep the module further under the 25 MiB that the smoke test allows.
+ * `--merge-similar-functions` runs before the other passes and makes one function of those that
+ * differ only in constants, such as the copies of a generic function; `--converge` repeats the
+ * passes until the module stops shrinking. */
 const WASM_OPT_FLAGS = [
+  "--merge-similar-functions",
   "-Oz",
   "--converge",
   "--enable-simd",
