@@ -159,6 +159,46 @@ fn offset_of(value: &JsValue, name: &str) -> Result<Option<usize>, String> {
     Ok(Some(offset as usize))
 }
 
+/// Each object of the page's list `value` as `read` reads it; `what` names one in an error.
+pub(super) fn items_of<T>(
+    value: &JsValue,
+    what: &str,
+    read: impl Fn(&JsValue) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let list = value
+        .dyn_ref::<Array>()
+        .ok_or_else(|| format!("the {what}s are not a list"))?;
+    list.iter()
+        .enumerate()
+        .map(|(index, item)| {
+            if item.is_object() {
+                read(&item)
+            } else {
+                Err("it is not an object".to_owned())
+            }
+            .map_err(|error| format!("{what} {index}: {error}"))
+        })
+        .collect()
+}
+
+/// The field `name` of `item`, true or false.
+pub(super) fn truth(item: &JsValue, name: &str) -> Result<bool, String> {
+    field(item, name)
+        .as_bool()
+        .ok_or_else(|| format!("{name} is not true or false"))
+}
+
+/// The texts of the list `value`; none for a value that is no list of texts.
+pub(super) fn texts(value: &JsValue) -> Option<Vec<String>> {
+    let list = value.dyn_ref::<Array>()?;
+    list.iter().map(|item| item.as_string()).collect()
+}
+
+/// The page's list of `texts`.
+pub(super) fn text_list(texts: &[String]) -> Array {
+    texts.iter().map(|text| JsValue::from_str(text)).collect()
+}
+
 /// The text field `name` of `object`.
 pub(super) fn text(object: &JsValue, name: &str) -> Result<String, String> {
     field(object, name)

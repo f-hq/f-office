@@ -7,12 +7,12 @@
 use std::sync::Arc;
 
 use gpui::RenderImage;
-use js_sys::{Array, Object};
+use js_sys::Object;
 use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 use super::web::{field, set};
-use super::web_presence::text;
+use super::web_presence::{items_of, text, text_list, texts, truth};
 use crate::comment_marks::{MarkAction, Mention, Reaction};
 use crate::photos::photo_of;
 
@@ -58,46 +58,11 @@ pub fn mentions_of(value: &JsValue) -> Result<Vec<Mention>, String> {
     })
 }
 
-/// Each object of the page's list `value` as `read` reads it; `what` names one in an error.
-fn items_of<T>(
-    value: &JsValue,
-    what: &str,
-    read: impl Fn(&JsValue) -> Result<T, String>,
-) -> Result<Vec<T>, String> {
-    let list = value
-        .dyn_ref::<Array>()
-        .ok_or_else(|| format!("the {what}s are not a list"))?;
-    list.iter()
-        .enumerate()
-        .map(|(index, item)| {
-            if item.is_object() {
-                read(&item)
-            } else {
-                Err("it is not an object".to_owned())
-            }
-            .map_err(|error| format!("{what} {index}: {error}"))
-        })
-        .collect()
-}
-
-fn truth(item: &JsValue, name: &str) -> Result<bool, String> {
-    field(item, name)
-        .as_bool()
-        .ok_or_else(|| format!("{name} is not true or false"))
-}
-
-fn texts(value: &JsValue) -> Option<Vec<String>> {
-    let list = value.dyn_ref::<Array>()?;
-    list.iter().map(|item| item.as_string()).collect()
-}
-
 /// The name of the page's callback that hears `action`, and its object: `{ commentKey, emoji, on }`,
 /// `{ commentKey, userIds }` or `{ commentKeys }`.
 #[must_use]
 pub fn mark_message(action: &MarkAction) -> (&'static str, Object) {
     let object = Object::new();
-    let list =
-        |texts: &[String]| -> Array { texts.iter().map(|text| JsValue::from_str(text)).collect() };
     let name = match action {
         MarkAction::React {
             comment_key,
@@ -114,11 +79,11 @@ pub fn mark_message(action: &MarkAction) -> (&'static str, Object) {
             user_ids,
         } => {
             set(&object, "commentKey", &JsValue::from_str(comment_key));
-            set(&object, "userIds", &list(user_ids));
+            set(&object, "userIds", &text_list(user_ids));
             "onMention"
         }
         MarkAction::Read(keys) => {
-            set(&object, "commentKeys", &list(keys));
+            set(&object, "commentKeys", &text_list(keys));
             "onMentionsRead"
         }
     };
