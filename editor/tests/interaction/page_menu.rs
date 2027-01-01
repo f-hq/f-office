@@ -5,7 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use f_office_editor::contract::{EditingMode, EditorCommand, HostAction, UiDialog};
+use f_office_editor::contract::{
+    CellDeletion, EditingMode, EditorCommand, HostAction, TableEdit, TablePart, UiDialog,
+};
 use f_office_editor::view::{EditorView, PageMenuItem};
 use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 
@@ -305,8 +307,10 @@ fn the_page_menu_over_a_link_opens_copies_and_removes_it(cx: &mut TestAppContext
     assert_eq!(text(&view, cx), "see example here", "the text stays");
 }
 
-/// In a table cell the menu adds the table's inserts and deletes, which change the rows, the
-/// columns and the table at the caret's cell, each in one undo step, and its borders.
+/// In a table cell the menu adds the table's items of Word's menu of a cell: the inserts, which
+/// change the rows and the columns at the caret's cell, each in one undo step, Delete cells and
+/// Split cells, which open their dialogs, the borders, Text direction and Table properties. The
+/// menu of the selected table deletes the table.
 #[gpui::test]
 fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     cx: &mut TestAppContext,
@@ -324,9 +328,9 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
             "Font…, Paragraph…",
             "Insert link, New comment",
             "Insert",
-            "Delete row, Delete column, Delete table",
+            "Delete cells, Split cells",
             "Borders",
-            "Table properties",
+            "Text direction, Table properties",
             "Clear formatting"
         ]
     );
@@ -346,14 +350,35 @@ fn the_page_menu_in_a_table_cell_inserts_and_deletes_rows_columns_and_the_table(
     );
     let on_a1 = character_point(&view, cx, 0);
     right_click(cx, on_a1);
-    choose(&view, cx, "Delete column");
+    choose(&view, cx, "Delete cells");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.session().view_state().active_dialog),
+        Some(UiDialog::DeleteCells),
+        "Delete cells opens its dialog, as in Word"
+    );
+    // The dialog's Delete entire column, which the shell's dialog sends on OK.
+    let column = CellDeletion::EntireColumns;
+    dispatch(
+        &view,
+        cx,
+        EditorCommand::EditTable(TableEdit::DeleteCells { deletion: column }),
+    );
     assert_eq!(
         (text(&view, cx), selection(&view, cx)),
         ("\n\n\n\n\n\nAfter".to_owned(), 0..0),
         "A1's column goes"
     );
-    let in_first_cell = caret_point(&view, cx, 0);
-    right_click(cx, in_first_cell);
+    let whole = view.read_with(cx, |view, _| {
+        view.session().table_part_selection(TablePart::Table)
+    });
+    dispatch(
+        &view,
+        cx,
+        EditorCommand::SetSelection(whole.expect("the caret is in the table")),
+    );
+    // Shift+F10 opens the menu of the selected table and keeps the selection.
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
     choose(&view, cx, "Delete table");
     assert_eq!(
         (text(&view, cx), selection(&view, cx)),

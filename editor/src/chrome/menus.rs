@@ -37,9 +37,9 @@ use super::command_table::{
     ClearRecentFiles, OpenRecentFile, RunCommand, TopMenu, row, rows, same_zoom, submenu_label,
 };
 use super::table_picker::TablePicker;
-use super::{ChromeConfig, ChromeState, EditorShell, RecentDocument};
+use super::{ChromeConfig, ChromeState, EditorShell, RecentDocument, TableCommands};
 use crate::contract::{
-    EditingMode, EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus,
+    EditingMode, EditorCommand, HostAction, ListKind, SelectionFormat, SyncStatus, UiDialog,
 };
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
@@ -100,7 +100,7 @@ fn can_decrease_indent(format: &SelectionFormat) -> bool {
 /// Whether the state allows a command: Cut without a selection, a table command or a setting of
 /// the border pen outside a table, and a command that Word turns off in the story of the caret,
 /// such as Footnote in a header, show as off, as in Word.
-pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
+pub fn enabled(command: &Command, state: &ChromeState) -> bool {
     match command {
         Command::Editor(command) if state.turned_off.contains(command) => false,
         // Viewing takes no edit back either.
@@ -116,16 +116,25 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(EditorCommand::ChangeSelectedObject(_) | EditorCommand::OpenAltText) => {
             state.controls.object.is_some()
         }
+        Command::Editor(EditorCommand::EditTable(edit)) => {
+            state.table.as_ref().is_some_and(|table| table.can(*edit))
+        }
+        Command::Editor(EditorCommand::ToggleHeaderRows) => state
+            .table
+            .as_ref()
+            .is_some_and(TableCommands::turns_header_rows),
+        Command::Editor(EditorCommand::OpenSplitCells) => opens(state, UiDialog::SplitCells),
+        Command::Editor(EditorCommand::OpenDeleteCells) => opens(state, UiDialog::DeleteCells),
+        Command::Editor(EditorCommand::OpenTextDirection) => opens(state, UiDialog::TextDirection),
         Command::Editor(
-            EditorCommand::EditTable(_)
-            | EditorCommand::OpenTableProperties
+            EditorCommand::OpenTableProperties
             | EditorCommand::SetCellSize { .. }
             | EditorCommand::ApplyBorderPen(_)
             | EditorCommand::SetCellBorders { .. }
             | EditorCommand::SetBorderPenStyle(_)
             | EditorCommand::SetBorderPenWidth(_)
             | EditorCommand::SetBorderPenColor(_),
-        ) => state.in_table,
+        ) => state.table.is_some(),
         Command::Editor(EditorCommand::DecreaseIndent) => can_decrease_indent(&state.format),
         Command::Editor(EditorCommand::PasteFormatting) => state.has_copied_formatting,
         Command::Editor(EditorCommand::SetEditingMode(mode)) => state.access.allows(*mode),
@@ -135,6 +144,14 @@ pub(super) fn enabled(command: &Command, state: &ChromeState) -> bool {
         Command::Editor(EditorCommand::ToggleReviewPanel) => !state.review.is_empty(),
         _ => true,
     }
+}
+
+/// Whether the dialog `dialog` of the table cells can open at the selection.
+fn opens(state: &ChromeState, dialog: UiDialog) -> bool {
+    state
+        .table
+        .as_ref()
+        .is_some_and(|table| table.opens(dialog))
 }
 
 /// Whether a menu item shows a check mark, for the items that can show one: a toggle shows it
@@ -176,6 +193,13 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
             Some(view.border_pen.width_eighth_points == *width)
         }
         EditorCommand::SetBorderPenColor(color) => Some(view.border_pen.color == *color),
+        EditorCommand::ToggleHeaderRows => Some(
+            state
+                .table
+                .as_ref()
+                .and_then(|table| table.header_rows)
+                .unwrap_or(false),
+        ),
         _ => None,
     }
 }

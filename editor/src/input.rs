@@ -28,6 +28,7 @@ use gpui::{
     TouchPhase, UTF16Selection, Window,
 };
 
+use crate::chrome::TableCommands;
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::command::{BORDER_ITEMS, Command, border_command, border_item_message};
 use crate::chrome::command_table::RunCommand;
@@ -35,7 +36,7 @@ use crate::clipboard::{self, PasteKind};
 use crate::contract::{
     CellBorderSides, ChangeScope, EditRange, EditingMode, EditorCommand, Fragment, HitKind,
     HostAction, ObjectAction, ObjectKind, ObjectOrder, ObjectProperties, ObjectWrap, StoryKey,
-    TableEdit, TablePart, TrackedChange, TrackedChangeKind,
+    TableEdit, TablePart, TrackedChange, TrackedChangeKind, UiDialog,
 };
 use crate::flat_text::{FlatText, utf8_of_utf16};
 use crate::i18n::{MessageKey, t};
@@ -53,6 +54,36 @@ const PRESS_FRAME: Duration = Duration::from_millis(16);
 /// The input ledger's name of the platform's replacement of a range of the text, which is no
 /// editor command.
 const REPLACE_TEXT: &str = "ReplaceText";
+
+/// The inserts of the Insert menu of a table.
+const TABLE_INSERTS: [TableEdit; 4] = [
+    TableEdit::InsertRowAbove,
+    TableEdit::InsertRowBelow,
+    TableEdit::InsertColumnLeft,
+    TableEdit::InsertColumnRight,
+];
+
+/// The choices of the AutoFit menu of a table.
+const TABLE_FITS: [TableEdit; 3] = [
+    TableEdit::AutoFitContents,
+    TableEdit::AutoFitWindow,
+    TableEdit::FixedColumnWidth,
+];
+
+/// The table edit that an item of the Insert menu or the AutoFit menu of a table runs; none for
+/// another item.
+const fn submenu_table_edit(item: &PageMenuItem) -> Option<TableEdit> {
+    Some(match item {
+        PageMenuItem::InsertRowAbove => TableEdit::InsertRowAbove,
+        PageMenuItem::InsertRowBelow => TableEdit::InsertRowBelow,
+        PageMenuItem::InsertColumnLeft => TableEdit::InsertColumnLeft,
+        PageMenuItem::InsertColumnRight => TableEdit::InsertColumnRight,
+        PageMenuItem::AutoFitContents => TableEdit::AutoFitContents,
+        PageMenuItem::AutoFitWindow => TableEdit::AutoFitWindow,
+        PageMenuItem::FixedColumnWidth => TableEdit::FixedColumnWidth,
+        _ => return None,
+    })
+}
 
 /// An item of the editor page menu, the context menu of the pages that a right click opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +128,12 @@ pub enum PageMenuItem {
     DeleteColumn,
     /// Deletes the table.
     DeleteTable,
+    /// Opens the Delete cells dialog of the selected cells, as Word's Delete Cells.
+    DeleteCells,
+    /// Opens the Split cells dialog of the selected cells, as Word's Split Cells.
+    SplitCells,
+    /// Opens the Text direction dialog of the selected cells, as Word's Text Direction.
+    TextDirection,
     /// Merges the selected cells of the table into one.
     MergeCells,
     /// Gives the selected rows of the table, or all its rows, one height between them.
@@ -184,6 +221,9 @@ impl PageMenuItem {
             Self::DeleteRow => MessageKey::EditorCmdDeleteRow,
             Self::DeleteColumn => MessageKey::EditorCmdDeleteColumn,
             Self::DeleteTable => MessageKey::EditorCmdDeleteTable,
+            Self::DeleteCells => MessageKey::EditorCmdDeleteCells,
+            Self::SplitCells => MessageKey::EditorCmdSplitCells,
+            Self::TextDirection => MessageKey::EditorCmdTextDirection,
             Self::MergeCells => MessageKey::EditorCmdMergeCells,
             Self::DistributeRows => MessageKey::EditorCmdDistributeRows,
             Self::DistributeColumns => MessageKey::EditorCmdDistributeColumns,
@@ -869,17 +909,10 @@ impl EditorView {
             PageMenuItem::CollapseAllHeadings(_) => return (true, false),
             _ => {}
         }
-        if matches!(
-            item,
-            PageMenuItem::InsertColumnLeft
-                | PageMenuItem::InsertColumnRight
-                | PageMenuItem::InsertRowAbove
-                | PageMenuItem::InsertRowBelow
-                | PageMenuItem::AutoFitContents
-                | PageMenuItem::AutoFitWindow
-                | PageMenuItem::FixedColumnWidth
-                | PageMenuItem::Border(_)
-        ) {
+        if let Some(edit) = submenu_table_edit(item) {
+            return (self.doc.session().can_edit_table(edit), false);
+        }
+        if matches!(item, PageMenuItem::Border(_)) {
             return (self.edits(), false);
         }
         let Some((_, object)) = self.selected_object() else {
@@ -977,45 +1010,60 @@ impl EditorView {
 
     /// The table's groups of the editor page menu at the selection in a table, by the part of
     /// the table that it selects, as Word's menus of a cell, of rows, of columns and of the
-    /// whole table give them: the Insert menu of rows and columns; the deletes of the caret's
-    /// cell, or of the selected rows, columns or table; Merge cells for more than one selected
-    /// cell; the Distribute items for selected cells, rows, columns or the table; the Borders
-    /// menu, and for the whole table the AutoFit menu; and Table properties. `edits` enables
-    /// the items that change the document.
+    /// whole table give them: the Insert menu of rows and columns; Delete cells and Split cells
+    /// at the caret's cell, Delete cells for more selected cells, or the delete of the selected
+    /// rows, columns or table; Merge cells for more than one selected cell; the Distribute
+    /// items for selected cells, rows, columns or the table; the Borders menu, and for the
+    /// whole table the AutoFit menu; and Text direction and Table properties. Each item that
+    /// changes the document is enabled where the session can run it ([`TableCommands`]);
+    /// `edits` enables the Borders menu.
     fn table_menu(&self, edits: bool) -> Vec<Vec<(PageMenuItem, bool)>> {
         let session = self.doc.session();
+        let table = TableCommands::of(session).unwrap_or_default();
         let part = session.selection().cells;
-        let many = session
-            .selected_cell_block()
-            .is_some_and(|block| block.cells.len() > 1);
-        let mut groups = vec![vec![(PageMenuItem::InsertMenu, edits)]];
-        let deletes = match part {
-            Some(TablePart::Rows) => vec![PageMenuItem::DeleteRow],
-            Some(TablePart::Columns) => vec![PageMenuItem::DeleteColumn],
-            Some(TablePart::Table) => vec![PageMenuItem::DeleteTable],
+        let many = table.many_cells;
+        let any = |items: &[TableEdit]| items.iter().any(|edit| table.can(*edit));
+        let mut groups = vec![vec![(PageMenuItem::InsertMenu, any(&TABLE_INSERTS))]];
+        let can = |item: PageMenuItem, edit: TableEdit| (item, table.can(edit));
+        let opens = |item: PageMenuItem, dialog: UiDialog| (item, table.opens(dialog));
+        groups.push(match part {
+            Some(TablePart::Rows) => vec![can(PageMenuItem::DeleteRow, TableEdit::DeleteRow)],
+            Some(TablePart::Columns) => {
+                vec![can(PageMenuItem::DeleteColumn, TableEdit::DeleteColumn)]
+            }
+            Some(TablePart::Table) => {
+                vec![can(PageMenuItem::DeleteTable, TableEdit::DeleteTable)]
+            }
+            _ if many => vec![opens(PageMenuItem::DeleteCells, UiDialog::DeleteCells)],
             _ => vec![
-                PageMenuItem::DeleteRow,
-                PageMenuItem::DeleteColumn,
-                PageMenuItem::DeleteTable,
+                opens(PageMenuItem::DeleteCells, UiDialog::DeleteCells),
+                opens(PageMenuItem::SplitCells, UiDialog::SplitCells),
             ],
-        };
-        groups.push(deletes.into_iter().map(|item| (item, edits)).collect());
+        });
         if many && part != Some(TablePart::Table) {
-            groups.push(vec![(PageMenuItem::MergeCells, edits)]);
+            groups.push(vec![can(PageMenuItem::MergeCells, TableEdit::MergeCells)]);
         }
         if part.is_some() && (many || part == Some(TablePart::Table)) {
-            let rows = self.distribute_rows_edit().is_some();
+            let rows = self
+                .distribute_rows_edit()
+                .is_some_and(|edit| session.can_edit_table(edit));
             groups.push(vec![
-                (PageMenuItem::DistributeRows, edits && rows),
-                (PageMenuItem::DistributeColumns, edits),
+                (PageMenuItem::DistributeRows, rows),
+                can(
+                    PageMenuItem::DistributeColumns,
+                    TableEdit::DistributeColumns,
+                ),
             ]);
         }
         let mut borders = vec![(PageMenuItem::BordersMenu, edits)];
         if part == Some(TablePart::Table) {
-            borders.push((PageMenuItem::AutoFitMenu, edits));
+            borders.push((PageMenuItem::AutoFitMenu, any(&TABLE_FITS)));
         }
         groups.push(borders);
-        groups.push(vec![(PageMenuItem::TableProperties, true)]);
+        groups.push(vec![
+            opens(PageMenuItem::TextDirection, UiDialog::TextDirection),
+            (PageMenuItem::TableProperties, true),
+        ]);
         groups
     }
 
@@ -1117,6 +1165,9 @@ impl EditorView {
             PageMenuItem::DeleteRow => EditorCommand::EditTable(TableEdit::DeleteRow),
             PageMenuItem::DeleteColumn => EditorCommand::EditTable(TableEdit::DeleteColumn),
             PageMenuItem::DeleteTable => EditorCommand::EditTable(TableEdit::DeleteTable),
+            PageMenuItem::DeleteCells => EditorCommand::OpenDeleteCells,
+            PageMenuItem::SplitCells => EditorCommand::OpenSplitCells,
+            PageMenuItem::TextDirection => EditorCommand::OpenTextDirection,
             PageMenuItem::MergeCells => EditorCommand::EditTable(TableEdit::MergeCells),
             PageMenuItem::DistributeRows => {
                 let Some(edit) = self.distribute_rows_edit() else {

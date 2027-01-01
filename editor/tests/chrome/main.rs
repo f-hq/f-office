@@ -20,7 +20,7 @@ use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
     AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, ConnectedAgentInfo, CustomItem,
     EditorShell, FindStatus, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, FontChoices,
-    PageControls, PageStatus, RecentDocument, WordCountStatus, bind_keys,
+    PageControls, PageStatus, RecentDocument, TableCommands, WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -118,7 +118,7 @@ fn sample_state() -> ChromeState {
         has_selection: true,
         selection: None,
         find_seed: None,
-        in_table: false,
+        table: None,
         turned_off: Vec::new(),
         file: 0,
         cell_size: None,
@@ -940,7 +940,10 @@ fn closing(dialog: UiDialog) -> (Closing, Option<UiDialog>) {
             Closing::OutsideOrEscape("review-draft"),
             Some(UiDialog::AltText),
         ),
-        UiDialog::AltText => (DIALOG, None),
+        UiDialog::AltText => (DIALOG, Some(UiDialog::SplitCells)),
+        UiDialog::SplitCells => (DIALOG, Some(UiDialog::DeleteCells)),
+        UiDialog::DeleteCells => (DIALOG, Some(UiDialog::TextDirection)),
+        UiDialog::TextDirection => (DIALOG, None),
     }
 }
 
@@ -1234,7 +1237,7 @@ fn the_table_group_shows_in_a_table_and_runs_the_last_border_item(cx: &mut TestA
         "no table group outside a table"
     );
     doc.update(cx, |doc, cx| {
-        doc.state.in_table = true;
+        doc.state.table = Some(TableCommands::default());
         cx.notify();
     });
     cx.run_until_parked();

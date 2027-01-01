@@ -250,6 +250,11 @@ const fn table_key(edit: TableEdit) -> MessageKey {
         TableEdit::DeleteColumn => M::EditorCmdDeleteColumn,
         TableEdit::DeleteTable => M::EditorCmdDeleteTable,
         TableEdit::MergeCells => M::EditorCmdMergeCells,
+        TableEdit::SplitCells { .. } => M::EditorCmdSplitCells,
+        TableEdit::DeleteCells { .. } => M::EditorCmdDeleteCells,
+        TableEdit::SplitTable => M::EditorCmdSplitTable,
+        TableEdit::RepeatHeaderRows { .. } => M::EditorStepsHeadings,
+        TableEdit::TextDirection { .. } => M::EditorStepsChangeTextDirection,
         TableEdit::DistributeColumns => M::EditorCmdDistributeColumns,
         TableEdit::DistributeRows { .. } => M::EditorCmdDistributeRows,
         TableEdit::AutoFitContents => M::EditorCmdAutoFitContents,
@@ -303,6 +308,7 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         K::InsertTable => M::EditorStepsInsertTable,
         K::InsertImage => M::EditorStepsInsertPicture,
         K::EditTable => M::EditorCmdTable,
+        K::ToggleHeaderRows => M::EditorStepsHeadings,
         K::ResizeTableColumn => M::EditorDialogTablePropertiesColumnWidth,
         K::ResizeTableRow => M::EditorDialogTablePropertiesRowHeight,
         K::SetCellSize => M::EditorCmdTableProperties,
@@ -421,6 +427,9 @@ const fn command_key(kind: EditorCommandKind) -> MessageKey {
         | K::OpenLinkPopover
         | K::OpenInsertTable
         | K::OpenTableProperties
+        | K::OpenSplitCells
+        | K::OpenDeleteCells
+        | K::OpenTextDirection
         | K::OpenInsertImage
         | K::OpenIndentation
         | K::OpenSpacing

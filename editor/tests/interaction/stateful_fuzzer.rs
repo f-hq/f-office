@@ -38,14 +38,15 @@ use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, T
 use f_office_editor::chrome::dialogs::{Effect, pagination_box_id};
 use f_office_editor::chrome::step_list::{STEPS_MOST, StepsOf};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
-use f_office_editor::chrome::{ChromeTarget as _, EditorShell, bind_keys};
+use f_office_editor::chrome::{ChromeTarget as _, EditorShell, TableCommands, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _,
-    EditPosition, EditStep, EditingMode, EditorCommand, EditorSession, FindQuery, FontChanges,
-    HighlightColor, HostAction, HostActionKind, LineSpacingPreset, LineStyle, MarkupDisplay,
-    MeasurementUnit, NullHost, ObjectAction, ObjectWrap, PaginationFlag, ParagraphChanges, Rect,
-    Selection, TableEdit, ThemeMode, ZoomLevel,
+    Affinity, Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CellDeletion,
+    CellTextDirection, DashStyle, DocHost as _, EditPosition, EditStep, EditingMode, EditorCommand,
+    EditorSession, FindQuery, FontChanges, HighlightColor, HostAction, HostActionKind,
+    LineSpacingPreset, LineStyle, MarkupDisplay, MeasurementUnit, NullHost, ObjectAction,
+    ObjectWrap, PaginationFlag, ParagraphChanges, Rect, Selection, TableEdit, TablePart, ThemeMode,
+    UiDialog, ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
@@ -288,8 +289,39 @@ enum Step {
         text: &'static str,
         commit: bool,
     },
+    /// Selects the caret's cell as a whole cell and presses `key`: Backspace opens Delete cells
+    /// and changes nothing, and Delete opens no dialog, as in Word.
+    CellKey(&'static str),
+    /// Selects the caret's cell as a whole cell, presses in it and drags it to the character at
+    /// `to`, with Ctrl held when `copy`: at most one undo step.
+    CellDrag {
+        to: usize,
+        copy: bool,
+    },
+    /// Opens a table dialog with `open` and ends it with `end`: it closes, and the keyboard is
+    /// the document's again.
+    TableDialog {
+        open: EditorCommand,
+        end: DialogEnd,
+    },
     Escape,
 }
+
+/// How a [`Step::TableDialog`] ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DialogEnd {
+    Ok,
+    Cancel,
+    Enter,
+    Escape,
+}
+
+/// The commands that open the table dialogs.
+const TABLE_DIALOGS: [EditorCommand; 3] = [
+    EditorCommand::OpenSplitCells,
+    EditorCommand::OpenDeleteCells,
+    EditorCommand::OpenTextDirection,
+];
 
 /// How a [`Step::UndoOrRedoList`] ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,6 +355,9 @@ struct SweepStats {
     table_edits: usize,
     menu_searches: usize,
     dialog_cycles: usize,
+    cell_keys: usize,
+    cell_drags: usize,
+    table_dialogs: usize,
 }
 
 /// The boxes of the Font dialog's effects.
@@ -528,7 +563,7 @@ fn assert_shell_invariants(
     let (
         view_format,
         view_has_sel,
-        view_in_table,
+        view_table,
         view_can_undo,
         view_can_redo,
         view_state,
@@ -539,12 +574,12 @@ fn assert_shell_invariants(
     ) = rig.view.read_with(cx, |v, _| {
         let s = v.session();
         let sel = s.selection();
-        let in_table = s.source().cell_of(sel.focus.paragraph).is_some();
+        let table = TableCommands::of(s);
         (
             v.selection_format(),
             // A chosen picture counts as selected: Cut and Copy take it.
             !sel.is_collapsed() || v.page_controls().object.is_some(),
-            in_table,
+            table,
             s.can_undo(),
             s.can_redo(),
             s.view_state().clone(),
@@ -563,9 +598,9 @@ fn assert_shell_invariants(
         ctx()
     );
     assert_eq!(
-        shell_state.in_table,
-        view_in_table,
-        "in_table desync\n{}",
+        shell_state.table,
+        view_table,
+        "table commands desync\n{}",
         ctx()
     );
     assert_eq!(
@@ -593,7 +628,7 @@ fn assert_shell_invariants(
         ctx()
     );
 
-    // Table toolbar group presence must stay synced with in_table on the same tick.
+    // Table toolbar group presence must stay synced with the table commands on the same tick.
     let has_table_group = rig.shell.read_with(cx, |s, cx| {
         s.toolbar_groups(cx)
             .iter()
@@ -601,8 +636,8 @@ fn assert_shell_invariants(
     });
     assert_eq!(
         has_table_group,
-        view_in_table,
-        "ToolbarGroup::Table visibility desync with in_table\n{}",
+        view_table.is_some(),
+        "ToolbarGroup::Table visibility desync with the table commands\n{}",
         ctx()
     );
 
@@ -953,6 +988,29 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
         62..=84 => {
             use EditorCommand as E;
             if in_table && rng.usize(2) == 0 {
+                if active_dialog.is_none() && !menu_open && !popover_open {
+                    match rng.usize(8) {
+                        0 => return Step::CellKey(rng.pick(&["backspace", "delete"])),
+                        1 => {
+                            return Step::CellDrag {
+                                to: random_char_offset(rng, &flat),
+                                copy: rng.usize(3) == 0,
+                            };
+                        }
+                        2 => {
+                            return Step::TableDialog {
+                                open: rng.pick(&TABLE_DIALOGS).clone(),
+                                end: *rng.pick(&[
+                                    DialogEnd::Ok,
+                                    DialogEnd::Cancel,
+                                    DialogEnd::Enter,
+                                    DialogEnd::Escape,
+                                ]),
+                            };
+                        }
+                        _ => {}
+                    }
+                }
                 let table_cmds = [
                     Command::Editor(E::SetBorderPenColor(Some([0xC0, 0x00, 0x00]))),
                     Command::Editor(E::SetBorderPenWidth(12)),
@@ -971,6 +1029,28 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                     Command::Editor(E::EditTable(TableEdit::DeleteColumn)),
                     Command::Editor(E::EditTable(TableEdit::DeleteTable)),
                     Command::Editor(E::OpenTableProperties),
+                    Command::Editor(E::OpenSplitCells),
+                    Command::Editor(E::OpenDeleteCells),
+                    Command::Editor(E::OpenTextDirection),
+                    Command::Editor(E::ToggleHeaderRows),
+                    Command::Editor(E::EditTable(TableEdit::MergeCells)),
+                    Command::Editor(E::EditTable(TableEdit::SplitTable)),
+                    Command::Editor(E::EditTable(TableEdit::SplitCells {
+                        columns: 2,
+                        rows: 2,
+                        merge: false,
+                    })),
+                    Command::Editor(E::EditTable(TableEdit::DeleteCells {
+                        deletion: CellDeletion::ShiftLeft,
+                    })),
+                    Command::Editor(E::EditTable(TableEdit::DeleteCells {
+                        deletion: CellDeletion::ShiftUp,
+                    })),
+                    Command::Editor(E::EditTable(TableEdit::TextDirection {
+                        direction: Some(CellTextDirection::BottomToTop),
+                    })),
+                    Command::Editor(E::EditTable(TableEdit::TextDirection { direction: None })),
+                    Command::Editor(E::EditTable(TableEdit::RepeatHeaderRows { repeat: true })),
                 ];
                 return Step::ShellCommand(rng.pick(&table_cmds).clone());
             }
@@ -1470,6 +1550,97 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
         }
+        Step::CellKey(key) => {
+            if select_caret_cell(rig, cx) {
+                let (before, opens) = rig.view.read_with(cx, |v, _| {
+                    let session = v.session();
+                    (v.snapshot().text.to_string(), session.can_delete_cells())
+                });
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+                let (after, dialog) = rig.view.read_with(cx, |v, _| {
+                    let dialog = v.session().view_state().active_dialog;
+                    (v.snapshot().text.to_string(), dialog)
+                });
+                if *key == "backspace" && opens {
+                    assert_eq!(
+                        (dialog, after == before),
+                        (Some(UiDialog::DeleteCells), true),
+                        "Backspace on a selected cell opens Delete cells and changes nothing"
+                    );
+                } else if *key == "delete" {
+                    assert_eq!(dialog, None, "Delete on a selected cell opens no dialog");
+                }
+                stats.cell_keys += 1;
+            }
+        }
+        Step::CellDrag { to, copy } => {
+            let from = rig.view.read_with(cx, |v, _| v.selection_range().start);
+            if select_caret_cell(rig, cx) {
+                let start = point_for_offset(&rig.view, cx, from);
+                let end = point_for_offset(&rig.view, cx, *to);
+                if let (Some(start), Some(end)) = (start, end) {
+                    let steps = |cx: &mut VisualTestContext| {
+                        rig.view
+                            .read_with(cx, |v, _| v.session().undo_list(usize::MAX).len())
+                    };
+                    let before = steps(cx);
+                    let held = if *copy {
+                        cx.update(|_, cx| Modifiers::secondary_key(cx))
+                    } else {
+                        Modifiers::none()
+                    };
+                    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+                    cx.simulate_mouse_move(end, MouseButton::Left, held);
+                    cx.simulate_mouse_up(end, MouseButton::Left, held);
+                    cx.run_until_parked();
+                    assert!(
+                        steps(cx) <= before + 1,
+                        "a drag of selected cells is one undo step at most"
+                    );
+                    stats.cell_drags += 1;
+                }
+            }
+        }
+        Step::TableDialog { open, end } => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(Command::Editor(open.clone()), window, cx);
+                });
+            });
+            cx.run_until_parked();
+            let dialog = |cx: &mut VisualTestContext| {
+                rig.shell
+                    .read_with(cx, |s, cx| s.state(cx).view.active_dialog)
+            };
+            if let Some(shown) = dialog(cx) {
+                match end {
+                    DialogEnd::Ok | DialogEnd::Cancel => {
+                        let button = if *end == DialogEnd::Ok {
+                            "dialog-ok"
+                        } else {
+                            "dialog-cancel"
+                        };
+                        let bounds = cx.debug_bounds(button).expect("the dialog's buttons");
+                        cx.simulate_click(bounds.center(), Modifiers::none());
+                    }
+                    DialogEnd::Enter => cx.simulate_keystrokes("enter"),
+                    DialogEnd::Escape => cx.simulate_keystrokes("escape"),
+                }
+                cx.run_until_parked();
+                if dialog(cx).is_some() {
+                    // A refusal keeps the dialog open with its message.
+                    cx.simulate_keystrokes("escape");
+                    cx.run_until_parked();
+                }
+                assert_eq!(dialog(cx), None, "{end:?} closes {shown:?}");
+                assert!(
+                    document_has_focus(rig, cx),
+                    "the keyboard is the document's after {end:?} on {shown:?}"
+                );
+                stats.table_dialogs += 1;
+            }
+        }
         Step::Escape => {
             cx.simulate_keystrokes("escape");
             cx.run_until_parked();
@@ -1490,6 +1661,27 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
 /// Whether the keyboard is the document's.
 fn document_has_focus(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window))
+}
+
+/// Gives the document the keyboard and selects the cell of the caret as a whole cell; whether
+/// the caret lies in a cell.
+fn select_caret_cell(rig: &FuzzRig, cx: &mut VisualTestContext) -> bool {
+    let whole = rig.view.read_with(cx, |v, _| {
+        v.session().table_part_selection(TablePart::Cells)
+    });
+    let Some(whole) = whole else {
+        return false;
+    };
+    cx.update(|window, cx| {
+        let focus = rig.view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        rig.shell.update(cx, |shell, cx| {
+            let select = Command::Editor(EditorCommand::SetSelection(whole));
+            shell.run(select, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    true
 }
 
 /// The names of the steps that an undo takes back and that a redo makes again, nearest first.
@@ -1751,7 +1943,14 @@ fn assert_undo_redo_roundtrip(
     let _ = selection(&rig.view, cx);
 }
 
-fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpoint_every: usize) {
+/// Runs `seeds` seeds of `steps_per_seed` steps each, checks the invariants after every step and
+/// the file every `checkpoint_every` steps, and gives the counts of each kind of step.
+fn run_sweep(
+    cx: &mut TestAppContext,
+    seeds: u64,
+    steps_per_seed: usize,
+    checkpoint_every: usize,
+) -> SweepStats {
     let docs: Vec<(InitialDoc, Vec<u8>)> = InitialDoc::ALL
         .into_iter()
         .map(|kind| (kind, kind.build()))
@@ -1838,6 +2037,9 @@ fn run_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize, checkpo
         stats.dialog_cycles > 0,
         "expected Font and Paragraph dialogs: {stats:?}"
     );
+    // The counts of each kind of step, for a person who runs a sweep.
+    eprintln!("sweep counts: {stats:?}");
+    stats
 }
 
 /// Fast deterministic sweep (12 seeds, 2 of each of the 6 document archetypes, x 30 steps + full
@@ -1860,7 +2062,16 @@ fn real_shell_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(150);
-    run_sweep(cx, seeds, steps, 30);
+    let stats = run_sweep(cx, seeds, steps, 30);
+    assert!(
+        stats.cell_keys > 0,
+        "expected keys on selected cells: {stats:?}"
+    );
+    assert!(
+        stats.cell_drags > 0,
+        "expected drags of selected cells: {stats:?}"
+    );
+    assert!(stats.table_dialogs > 0, "expected table dialogs: {stats:?}");
 }
 
 /// Actions exercised by the desktop stateful fuzzer on the real
@@ -1919,7 +2130,7 @@ fn assert_desktop_invariants(
 ) {
     let ctx = || format!("desktop seed={seed} step={step_idx}\ntrace={trace:#?}");
     let shell_state = rig.shell.read_with(cx, |s, cx| s.state(cx));
-    let (view_format, view_has_sel, view_in_table, view_can_undo, view_can_redo, flat, sel_range) =
+    let (view_format, view_has_sel, view_table, view_can_undo, view_can_redo, flat, sel_range) =
         rig.view.read_with(cx, |v, _| {
             let s = v.session();
             let sel = s.selection();
@@ -1927,7 +2138,7 @@ fn assert_desktop_invariants(
                 v.selection_format(),
                 // A selected picture counts as a selection, as in the shell's check.
                 !sel.is_collapsed() || v.page_controls().object.is_some(),
-                s.source().cell_of(sel.focus.paragraph).is_some(),
+                TableCommands::of(s),
                 s.can_undo(),
                 s.can_redo(),
                 v.snapshot().text.to_string(),
@@ -1945,9 +2156,9 @@ fn assert_desktop_invariants(
         ctx()
     );
     assert_eq!(
-        shell_state.in_table,
-        view_in_table,
-        "in_table desync\n{}",
+        shell_state.table,
+        view_table,
+        "table commands desync\n{}",
         ctx()
     );
     assert_eq!(

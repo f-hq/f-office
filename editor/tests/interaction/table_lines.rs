@@ -288,6 +288,7 @@ fn the_caret_s_cell_size_is_its_frame_s_width_and_its_row_s_height_by_the_rule(
         EditorCommand::SetCellSize {
             height_twips: Some(720),
             width_twips: Some(2_160),
+            header_rows: None,
         },
     );
     assert_eq!(size(&view, cx), Some((108.0, Some(36.0))));

@@ -357,6 +357,12 @@ pub fn localized_command_label(
             E::EditTable(TableEdit::DeleteRow) => t(cx, MessageKey::EditorCmdDeleteRow),
             E::EditTable(TableEdit::DeleteColumn) => t(cx, MessageKey::EditorCmdDeleteColumn),
             E::EditTable(TableEdit::DeleteTable) => t(cx, MessageKey::EditorCmdDeleteTable),
+            E::EditTable(TableEdit::MergeCells) => t(cx, MessageKey::EditorCmdMergeCells),
+            E::EditTable(TableEdit::SplitTable) => t(cx, MessageKey::EditorCmdSplitTable),
+            E::OpenDeleteCells => t(cx, MessageKey::EditorCmdDeleteCells),
+            E::OpenSplitCells => t(cx, MessageKey::EditorCmdSplitCells),
+            E::OpenTextDirection => t(cx, MessageKey::EditorCmdTextDirection),
+            E::ToggleHeaderRows => t(cx, MessageKey::EditorCmdRepeatHeaderRows),
             E::ApplyBorderPen(sides) => border_item_label_for(Some(*sides), cx),
             E::SetCellBorders { line: None, .. } => border_item_label_for(None, cx),
             E::SetBorderPenStyle(style) => border_style_label_for(*style, cx),
@@ -633,7 +639,7 @@ impl Rows {
 fn table_border_rows(r: &mut Rows) {
     use EditorCommand as E;
     use TopMenu::Format;
-    for (group, items) in (2..).zip(BORDER_ITEMS) {
+    for (group, items) in (3..).zip(BORDER_ITEMS) {
         r.at(Format, &["Table", "Borders"], 2, group);
         for item in items.iter().copied() {
             r.editor(
@@ -644,7 +650,7 @@ fn table_border_rows(r: &mut Rows) {
             );
         }
     }
-    r.at(Format, &["Table", "Line style"], 2, 2);
+    r.at(Format, &["Table", "Line style"], 2, 3);
     for style in BORDER_STYLES {
         r.editor(
             format!("borderStyle:{}", border_style_name(style)),
@@ -653,7 +659,7 @@ fn table_border_rows(r: &mut Rows) {
             &[],
         );
     }
-    r.at(Format, &["Table", "Line weight"], 2, 2);
+    r.at(Format, &["Table", "Line weight"], 2, 3);
     for width in BORDER_WIDTHS {
         r.editor(
             format!("borderWidth:{width}"),
@@ -662,14 +668,14 @@ fn table_border_rows(r: &mut Rows) {
             &[],
         );
     }
-    r.at(Format, &["Table", "Border color"], 2, 2);
+    r.at(Format, &["Table", "Border color"], 2, 3);
     r.editor(
         "borderColor:automatic",
         E::SetBorderPenColor(None),
         "Automatic",
         &[],
     );
-    r.at(Format, &["Table", "Border color"], 2, 3);
+    r.at(Format, &["Table", "Border color"], 2, 4);
     for (color, name) in STANDARD_COLORS {
         r.editor(
             format!("borderColor:{}", color.hex()),
@@ -1092,6 +1098,7 @@ fn build_rows() -> Vec<CommandRow> {
         &[],
     );
     r.at(Format, &["Table"], 2, 1);
+    r.editor("deleteCells", E::OpenDeleteCells, "Delete cells", &[]);
     r.editor(
         "deleteRow",
         E::EditTable(TableEdit::DeleteRow),
@@ -1110,8 +1117,33 @@ fn build_rows() -> Vec<CommandRow> {
         "Delete table",
         &[],
     );
+    // Word's Merge Cells, Split Cells and Split Table of the table's Layout tab. Ctrl+Shift+Enter
+    // splits the table, but the key belongs to the column break, which the session takes in a
+    // table for Split Table.
+    r.at(Format, &["Table"], 2, 2);
+    r.editor(
+        "mergeCells",
+        E::EditTable(TableEdit::MergeCells),
+        "Merge cells",
+        &[],
+    );
+    r.editor("splitCells", E::OpenSplitCells, "Split cells", &[]);
+    r.editor(
+        "splitTable",
+        E::EditTable(TableEdit::SplitTable),
+        "Split table",
+        &[],
+    );
     table_border_rows(&mut r);
-    r.at(Format, &["Table"], 2, 3);
+    r.at(Format, &["Table"], 2, 4);
+    r.editor("textDirection", E::OpenTextDirection, "Text direction", &[]);
+    r.editor(
+        "repeatHeaderRows",
+        E::ToggleHeaderRows,
+        "Repeat header rows",
+        &[],
+    );
+    r.at(Format, &["Table"], 2, 5);
     r.editor(
         "tableProperties",
         E::OpenTableProperties,

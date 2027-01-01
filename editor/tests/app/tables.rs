@@ -1,9 +1,13 @@
 //! The scenes of the controls of a table on the pages: the handles while the pointer is over
 //! the table, in the light and the dark theme; the inserter at a row's line; selected cells with
-//! the mini toolbar; the menu of a selected row; and the cells of a row that a suggestion
-//! inserted.
+//! the mini toolbar; the menu of a selected row; the menu of a cell and the Split cells, Delete
+//! cells and Text direction dialogs, in the light and the dark theme; the table after Split
+//! cells, Text direction, a drag of a selected cell and Ctrl+Shift+Enter; and the cells of a row
+//! that a suggestion inserted.
 
-use f_office_editor::contract::{EditingMode, EditorCommand, TableEdit, TablePart};
+use f_office_editor::contract::{
+    CellTextDirection, EditingMode, EditorCommand, TableEdit, TablePart, UiDialog,
+};
 use gpui::{
     AppContext as _, HeadlessAppContext, Modifiers, MouseButton, MouseMoveEvent, PlatformInput,
     Point, point, px,
@@ -115,6 +119,159 @@ pub(super) fn states() -> Vec<AppState> {
             },
         ),
         scene(
+            "table-cell-menu-light",
+            "A right click in a cell: Word's menu of a cell, with Delete cells, Split cells and \
+             Text direction",
+            ThemeMode::Light,
+            cell_menu,
+        ),
+        scene(
+            "table-cell-menu-dark",
+            "The menu of a cell in the dark theme",
+            ThemeMode::Dark,
+            cell_menu,
+        ),
+        scene(
+            "table-split-cells-light",
+            "Split cells: Word's two columns and one row, with Merge cells before split off for \
+             one cell",
+            ThemeMode::Light,
+            |cx, app| table_dialog(cx, app, EditorCommand::OpenSplitCells, UiDialog::SplitCells),
+        ),
+        scene(
+            "table-split-cells-dark",
+            "Split cells in the dark theme",
+            ThemeMode::Dark,
+            |cx, app| table_dialog(cx, app, EditorCommand::OpenSplitCells, UiDialog::SplitCells),
+        ),
+        scene(
+            "table-delete-cells-light",
+            "Delete cells: Word's four choices, Shift cells left chosen",
+            ThemeMode::Light,
+            |cx, app| {
+                table_dialog(
+                    cx,
+                    app,
+                    EditorCommand::OpenDeleteCells,
+                    UiDialog::DeleteCells,
+                )
+            },
+        ),
+        scene(
+            "table-delete-cells-dark",
+            "Delete cells in the dark theme",
+            ThemeMode::Dark,
+            |cx, app| {
+                table_dialog(
+                    cx,
+                    app,
+                    EditorCommand::OpenDeleteCells,
+                    UiDialog::DeleteCells,
+                )
+            },
+        ),
+        scene(
+            "table-text-direction-light",
+            "Text direction: horizontal, the two turns and the two East Asian ways",
+            ThemeMode::Light,
+            |cx, app| {
+                let open = EditorCommand::OpenTextDirection;
+                table_dialog(cx, app, open, UiDialog::TextDirection)
+            },
+        ),
+        scene(
+            "table-text-direction-dark",
+            "Text direction in the dark theme",
+            ThemeMode::Dark,
+            |cx, app| {
+                let open = EditorCommand::OpenTextDirection;
+                table_dialog(cx, app, open, UiDialog::TextDirection)
+            },
+        ),
+        scene(
+            "table-cell-split",
+            "After Split cells: the middle cell is two cells",
+            ThemeMode::Light,
+            |cx, app| {
+                insert_table(cx, app);
+                let middle = cell_point(cx, app, (1, 1), (0.5, 0.5));
+                press(cx, app, middle, MouseButton::Left);
+                let split = TableEdit::SplitCells {
+                    columns: 2,
+                    rows: 1,
+                    merge: false,
+                };
+                run(cx, app, EditorCommand::EditTable(split));
+                let cells = cx.read_entity(&app.view, |view, _| {
+                    view.viewport()
+                        .table_handles(0, 15.0)
+                        .first()
+                        .map(|table| table.cells.len())
+                });
+                assert_eq!(cells, Some(10), "the middle row has four cells");
+                "the middle row holds four cells".to_owned()
+            },
+        ),
+        scene(
+            "table-text-turned",
+            "After Text direction: the middle cell's text runs from the bottom up",
+            ThemeMode::Light,
+            |cx, app| {
+                insert_table(cx, app);
+                let middle = cell_point(cx, app, (1, 1), (0.5, 0.5));
+                press(cx, app, middle, MouseButton::Left);
+                let turn = TableEdit::TextDirection {
+                    direction: Some(CellTextDirection::BottomToTop),
+                };
+                run(cx, app, EditorCommand::EditTable(turn));
+                let direction =
+                    cx.read_entity(&app.view, |view, _| view.session().cell_text_direction());
+                assert_eq!(direction, Some(Some(CellTextDirection::BottomToTop)));
+                "\"Ada\" reads from the bottom up".to_owned()
+            },
+        ),
+        scene(
+            "table-cells-moved",
+            "After a drag of a selected cell: its text stands in the cell of the release, and \
+             its own cell is empty",
+            ThemeMode::Light,
+            |cx, app| {
+                insert_table(cx, app);
+                let first = cell_point(cx, app, (0, 0), (0.5, 0.5));
+                press(cx, app, first, MouseButton::Left);
+                let whole = cx.read_entity(&app.view, |view, _| {
+                    view.session().table_part_selection(TablePart::Cells)
+                });
+                run(
+                    cx,
+                    app,
+                    EditorCommand::SetSelection(whole.expect("in a cell")),
+                );
+                let last = cell_point(cx, app, (2, 2), (0.5, 0.5));
+                drag(cx, app, first, last);
+                let body = cx.read_entity(&app.view, |view, _| view.doc().flat_text().to_string());
+                assert!(!body.contains("Goal\nOwner"), "Goal's cell is empty");
+                assert!(body.contains("Ben\nGoal\n"), "Goal takes April's place");
+                "\"Goal\" moved to the last cell in one undo step".to_owned()
+            },
+        ),
+        scene(
+            "table-split",
+            "After Ctrl+Shift+Enter in the second row: two tables with a paragraph between them",
+            ThemeMode::Light,
+            |cx, app| {
+                insert_table(cx, app);
+                let second = cell_point(cx, app, (1, 0), (0.5, 0.5));
+                press(cx, app, second, MouseButton::Left);
+                key(cx, app, "ctrl-shift-enter");
+                let tables = cx.read_entity(&app.view, |view, _| {
+                    view.viewport().table_handles(0, 15.0).len()
+                });
+                assert_eq!(tables, 2, "two tables on the page");
+                "the first row stands alone above the paragraph".to_owned()
+            },
+        ),
+        scene(
             "table-tracked-rows",
             "A row inserted while suggesting: its cells marked, and its card in the review",
             ThemeMode::Light,
@@ -139,6 +296,37 @@ pub(super) fn states() -> Vec<AppState> {
             },
         ),
     ]
+}
+
+/// The menu of the middle cell, which a right click in it opens.
+fn cell_menu(cx: &mut HeadlessAppContext, app: &OpenApp) -> String {
+    insert_table(cx, app);
+    let middle = cell_point(cx, app, (1, 1), (0.5, 0.5));
+    press(cx, app, middle, MouseButton::Right);
+    let items: Vec<&'static str> = cx.read_entity(&app.view, |view, _| {
+        (view.page_menu().into_iter().flatten())
+            .map(|(item, _)| item.label())
+            .collect()
+    });
+    for item in ["Delete cells", "Split cells", "Text direction"] {
+        assert!(items.contains(&item), "{item} in {items:?}");
+    }
+    "the menu of a cell, in Word's order".to_owned()
+}
+
+/// Opens a table dialog with `open` at the caret in the middle cell.
+fn table_dialog(
+    cx: &mut HeadlessAppContext,
+    app: &OpenApp,
+    open: EditorCommand,
+    shown: UiDialog,
+) -> String {
+    insert_table(cx, app);
+    let middle = cell_point(cx, app, (1, 1), (0.5, 0.5));
+    press(cx, app, middle, MouseButton::Left);
+    run(cx, app, open);
+    assert_eq!(state(cx, app).view.active_dialog, Some(shown));
+    "the dialog opens over the window, with OK and Cancel".to_owned()
 }
 
 /// Inserts a table of three rows and three columns at the end of the plan's first paragraph,

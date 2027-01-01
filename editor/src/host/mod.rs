@@ -46,7 +46,7 @@ use crate::chrome::step_list::{STEPS_MOST, StepsOf};
 use crate::chrome::{
     AboutUpdatesSnapshot, AccountAction, AccountState, AgentPopoverInfo, ChromeConfig, ChromeState,
     ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices, PageStatus, PresenceAction,
-    RecentDocument, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
+    RecentDocument, TableCommands, UpdateMode, UpdatePillKind, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::collab::SessionHost;
@@ -1329,6 +1329,9 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
         UiDialog::CommentDraft => Some(EditorCommand::OpenCommentDraft),
         // A new session has no selected object.
         UiDialog::AltText => None,
+        UiDialog::SplitCells => Some(EditorCommand::OpenSplitCells),
+        UiDialog::DeleteCells => Some(EditorCommand::OpenDeleteCells),
+        UiDialog::TextDirection => Some(EditorCommand::OpenTextDirection),
     }
 }
 
@@ -1449,9 +1452,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
         let find_seed = has_selection
             .then(|| source.plain_text(Some(session.selection_range())))
             .filter(|text| !text.is_empty() && !text.contains(['\n', '\u{fffc}']));
-        let in_table = source
-            .cell_of(session.selection().focus.paragraph)
-            .is_some();
+        let table = TableCommands::of(session);
         let page_setup = source.page_setup(session.selection().focus);
         let pages = page_status(view);
         let mut document_words = view.doc().flat_text().word_count();
@@ -1482,9 +1483,9 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             has_selection,
             selection: Some(session.selection()),
             find_seed,
-            in_table,
+            cell_size: table.is_some().then(|| view.focus_cell_size()).flatten(),
+            table,
             turned_off: turned_off(session),
-            cell_size: in_table.then(|| view.focus_cell_size()).flatten(),
             can_undo: session.can_undo(),
             can_redo: session.can_redo(),
             has_copied_formatting: session.has_copied_formatting(),

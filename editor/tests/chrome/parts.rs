@@ -11,7 +11,8 @@ use f_office_editor::chrome::link_popover::caret_link_range;
 use f_office_editor::chrome::menus::checked;
 use f_office_editor::chrome::review_panel::ReviewEntry;
 use f_office_editor::chrome::{
-    ChromeState, ChromeTarget, EditorShell, FindStatus, ReviewItems, WordCountStatus, bind_keys,
+    ChromeState, ChromeTarget, EditorShell, FindStatus, ReviewItems, TableCommands,
+    WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Affinity, Alignment, CommandOutcome, CommentThread, EditPosition, EditRefusal, EditingAccess,
@@ -120,10 +121,7 @@ impl ChromeTarget for SessionDoc {
             has_selection,
             selection: Some(session.selection()),
             find_seed,
-            in_table: session
-                .source()
-                .cell_of(session.selection().focus.paragraph)
-                .is_some(),
+            table: TableCommands::of(session),
             turned_off: Vec::new(),
             can_undo: session.can_undo(),
             can_redo: session.can_redo(),
@@ -1326,8 +1324,11 @@ fn insert_image_menu_toolbar_search_and_hide(cx: &mut TestAppContext) {
     assert!(cfg.hides(&Command::Editor(EditorCommand::OpenInsertImage)));
 }
 
+mod table_dialogs;
+
 pub(crate) mod pictures {
-    //! Layer 3: the find bar and the dialogs drawn on Mesa's software Vulkan driver.
+    //! Layer 3: the find bar and the dialogs drawn on Mesa's software Vulkan driver, the table
+    //! dialogs with the caret in a table.
 
     use f_office_editor::chrome::{EditorShell, bind_keys};
     use f_office_editor::contract::{EditorCommand, ThemeMode};
@@ -1340,18 +1341,32 @@ pub(crate) mod pictures {
     #[test]
     fn layer3_find_bar_and_dialogs_in_light_and_dark() {
         let mut cx = app();
+        let table = EditorCommand::InsertTable { rows: 2, cols: 3 };
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             for (name, open) in [
-                ("find-replace", EditorCommand::OpenReplace),
-                ("page-setup", EditorCommand::OpenPageSetup),
-                ("word-count", EditorCommand::OpenWordCount),
-                ("custom-spacing", EditorCommand::OpenSpacing),
+                ("find-replace", vec![EditorCommand::OpenReplace]),
+                ("page-setup", vec![EditorCommand::OpenPageSetup]),
+                ("word-count", vec![EditorCommand::OpenWordCount]),
+                ("custom-spacing", vec![EditorCommand::OpenSpacing]),
+                (
+                    "split-cells",
+                    vec![table.clone(), EditorCommand::OpenSplitCells],
+                ),
+                (
+                    "delete-cells",
+                    vec![table.clone(), EditorCommand::OpenDeleteCells],
+                ),
+                (
+                    "text-direction",
+                    vec![table.clone(), EditorCommand::OpenTextDirection],
+                ),
             ] {
                 let window = cx
                     .open_window(size(px(1280.0), px(720.0)), move |window, cx| {
                         let doc = cx.new(|cx| {
                             let mut doc = SessionDoc::new("A plan for the quarter", cx);
-                            for command in [EditorCommand::SetTheme(mode), open] {
+                            let commands = std::iter::once(EditorCommand::SetTheme(mode));
+                            for command in commands.chain(open) {
                                 doc.session.dispatch(command).expect("the view opens it");
                             }
                             doc

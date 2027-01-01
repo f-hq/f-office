@@ -1,5 +1,6 @@
 //! The dialogs: Page setup, Word count, Indentation options, Custom spacing, Word's Font and
-//! Paragraph dialogs, Table properties, Keyboard shortcuts and Search the menus.
+//! Paragraph dialogs, Table properties, Split cells, Delete cells, Text direction, Keyboard
+//! shortcuts and Search the menus.
 //!
 //! The view's state says which dialog is open ([`UiDialog`]); the chrome draws it over the
 //! window. Each dialog is modal: it takes the focus into its first field, closes with Escape,
@@ -9,6 +10,7 @@
 //! message and keeps the dialog open.
 
 mod alt_text;
+mod delete_cells;
 mod font;
 mod indentation;
 mod menu_search;
@@ -16,7 +18,9 @@ mod page_setup;
 mod paragraph;
 mod shortcuts;
 mod spacing;
+mod split_cells;
 mod table_properties;
+mod text_direction;
 mod word_count;
 
 pub use font::{Effect, FontStyle};
@@ -28,8 +32,8 @@ pub use spacing::{SpacingChoice, spacing_choice};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use gpui_base::actions::{Cancel, Confirm};
 use gpui_component::{
@@ -37,6 +41,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     input::{Escape, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    radio::{Radio, RadioGroup},
 };
 
 use super::icons::Icon;
@@ -66,6 +71,9 @@ pub(super) fn is_modal(dialog: Option<UiDialog>) -> bool {
                 | UiDialog::KeyboardShortcuts
                 | UiDialog::MenuSearch
                 | UiDialog::AltText
+                | UiDialog::SplitCells
+                | UiDialog::DeleteCells
+                | UiDialog::TextDirection
         )
     )
 }
@@ -83,6 +91,9 @@ pub(super) struct DialogsState {
     shortcuts: shortcuts::ShortcutsForm,
     menu_search: menu_search::MenuSearchForm,
     alt_text: alt_text::AltTextForm,
+    split_cells: split_cells::SplitCellsForm,
+    delete_cells: delete_cells::DeleteCellsForm,
+    text_direction: text_direction::TextDirectionForm,
     /// A message that keeps the dialog open, such as for margins that leave no room for text.
     message: Option<SharedString>,
     /// Whether the menu of one of the dialog's list buttons is open: a press outside the menu
@@ -103,6 +114,9 @@ impl DialogsState {
             shortcuts: shortcuts::ShortcutsForm::new(window, cx),
             menu_search: menu_search::MenuSearchForm::new(window, cx),
             alt_text: alt_text::AltTextForm::new(window, cx),
+            split_cells: split_cells::SplitCellsForm::new(window, cx),
+            delete_cells: delete_cells::DeleteCellsForm::new(cx),
+            text_direction: text_direction::TextDirectionForm::new(cx),
             message: None,
             list_open: false,
         }
@@ -226,8 +240,21 @@ fn text_of(input: &Entity<InputState>, cx: &App) -> SharedString {
     input.read(cx).value()
 }
 
+/// The width of the labels of a dialog's rows, which puts the controls of its rows in line.
+const LABEL_WIDTH: f32 = 108.0;
+
 /// A row of a dialog: a label and a control.
 fn labeled(label: impl Into<SharedString>, control: impl gpui::IntoElement, cx: &App) -> gpui::Div {
+    labeled_in(LABEL_WIDTH, label, control, cx)
+}
+
+/// A row of a dialog whose labels take `width` pixels, for a dialog with longer labels.
+fn labeled_in(
+    width: f32,
+    label: impl Into<SharedString>,
+    control: impl gpui::IntoElement,
+    cx: &App,
+) -> gpui::Div {
     let palette = ChromeTheme::palette(cx);
     div()
         .flex()
@@ -236,7 +263,7 @@ fn labeled(label: impl Into<SharedString>, control: impl gpui::IntoElement, cx: 
         .gap_3()
         .child(
             div()
-                .w(px(108.0))
+                .w(px(width))
                 .flex_none()
                 .text_color(palette.muted.hsla())
                 .child(label.into()),
@@ -298,6 +325,67 @@ fn choice_list<T: Copy + PartialEq + 'static>(
     tagged(id, button)
 }
 
+/// A list of choices of a dialog of which one is on, as Word's option buttons, one under the
+/// other: a press on an enabled choice takes it, and while the list has the focus, which it
+/// takes when its dialog opens, Up and Left take the enabled choice before the current one and
+/// Down and Right the one after. Each choice comes with its label and whether it is enabled. A
+/// pick runs `pick` on the shell.
+fn radio_list<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    focus: &FocusHandle,
+    choices: Vec<(T, SharedString, bool)>,
+    current: T,
+    pick: fn(&mut EditorShell, T),
+    cx: &mut Context<EditorShell>,
+) -> gpui::Stateful<gpui::Div> {
+    let enabled: Vec<T> = choices
+        .iter()
+        .filter(|(_, _, on)| *on)
+        .map(|(choice, _, _)| *choice)
+        .collect();
+    let all: Vec<(T, bool)> = choices
+        .iter()
+        .map(|(choice, _, on)| (*choice, *on))
+        .collect();
+    let group = RadioGroup::vertical(id)
+        .selected_index(choices.iter().position(|(choice, ..)| *choice == current))
+        .children(
+            choices
+                .into_iter()
+                .enumerate()
+                .map(|(index, (_, label, on))| {
+                    Radio::new(SharedString::from(format!("{id}-{index}")))
+                        .label(label)
+                        .disabled(!on)
+                }),
+        )
+        .on_click(cx.listener(move |shell, index: &usize, _, cx| {
+            if let Some((choice, true)) = all.get(*index).copied() {
+                pick(shell, choice);
+                cx.notify();
+            }
+        }));
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .track_focus(focus)
+        .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, _, cx| {
+            let at = enabled.iter().position(|choice| *choice == current);
+            let next = match (event.keystroke.key.as_str(), at) {
+                ("up" | "left", Some(at)) => at.checked_sub(1),
+                ("down" | "right", Some(at)) => Some(at + 1),
+                ("up" | "left" | "down" | "right", None) => Some(0),
+                _ => return,
+            };
+            if let Some(choice) = next.and_then(|next| enabled.get(next)) {
+                pick(shell, *choice);
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }))
+        .child(group)
+}
+
 impl EditorShell {
     /// Fills a dialog that the view opened from the document's state and puts the focus in its
     /// first field.
@@ -320,6 +408,9 @@ impl EditorShell {
             UiDialog::KeyboardShortcuts => self.open_shortcuts(window, cx),
             UiDialog::MenuSearch => self.open_menu_search(window, cx),
             UiDialog::AltText => self.open_alt_text(state, window, cx),
+            UiDialog::SplitCells => self.open_split_cells(state, window, cx),
+            UiDialog::DeleteCells => self.open_delete_cells(state, window, cx),
+            UiDialog::TextDirection => self.open_text_direction(state, window, cx),
             UiDialog::WordCount
             | UiDialog::FocusTitle
             | UiDialog::Find
@@ -341,6 +432,9 @@ impl EditorShell {
             Some(UiDialog::TableProperties) => self.apply_table_properties(window, cx),
             Some(UiDialog::MenuSearch) => self.run_menu_search_row(None, window, cx),
             Some(UiDialog::AltText) => self.apply_alt_text(window, cx),
+            Some(UiDialog::SplitCells) => self.apply_split_cells(window, cx),
+            Some(UiDialog::DeleteCells) => self.apply_delete_cells(window, cx),
+            Some(UiDialog::TextDirection) => self.apply_text_direction(window, cx),
             Some(UiDialog::WordCount | UiDialog::KeyboardShortcuts) => {
                 self.close_dialog(window, cx);
             }
@@ -417,6 +511,24 @@ impl EditorShell {
                 t(cx, MessageKey::EditorDialogTablePropertiesTitle),
                 360.0,
                 self.render_table_properties(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::SplitCells => (
+                t(cx, MessageKey::EditorDialogSplitCellsTitle),
+                360.0,
+                self.render_split_cells(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::DeleteCells => (
+                t(cx, MessageKey::EditorDialogDeleteCellsTitle),
+                320.0,
+                self.render_delete_cells(cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
+            ),
+            UiDialog::TextDirection => (
+                t(cx, MessageKey::EditorDialogTextDirectionTitle),
+                380.0,
+                self.render_text_direction(cx),
                 self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::KeyboardShortcuts => (

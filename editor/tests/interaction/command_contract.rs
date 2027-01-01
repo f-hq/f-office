@@ -26,7 +26,8 @@ use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditingMode, EditorCommand,
     HostAction, HostActionKind, HostCapabilities, LineSpacingPreset, MarkupDisplay,
-    MeasurementUnit, NumberingChoice, SyncStatus, ThemeMode, UiDialog, ZoomLevel,
+    MeasurementUnit, NumberingChoice, SyncStatus, TableEdit, TablePart, ThemeMode, UiDialog,
+    ZoomLevel,
 };
 use f_office_editor::doc::load_test_fonts;
 use f_office_editor::host::desktop::drive_window::SAVE_TO_DRIVE_ITEM_ID;
@@ -294,6 +295,14 @@ fn prepare_for_command_on_view(
             let (text, date) = ("A note".to_owned(), None);
             dispatch(E::AddComment { text, date }, cx);
         }
+        // Merge cells needs a block of two cells or more, as Word's is off for one cell: the
+        // caret's row, of two cells.
+        Command::Editor(E::EditTable(TableEdit::MergeCells)) => {
+            let row = view.read_with(cx, |view, _| {
+                view.session().table_part_selection(TablePart::Rows)
+            });
+            dispatch(E::SetSelection(row.expect("the caret is in a row")), cx);
+        }
         _ => {}
     }
 }
@@ -308,6 +317,10 @@ fn is_table_command(command: &Command) -> bool {
         Command::Editor(
             EditorCommand::EditTable(_)
                 | EditorCommand::OpenTableProperties
+                | EditorCommand::ToggleHeaderRows
+                | EditorCommand::OpenSplitCells
+                | EditorCommand::OpenDeleteCells
+                | EditorCommand::OpenTextDirection
                 | EditorCommand::ApplyBorderPen(_)
                 | EditorCommand::SetCellBorders { .. }
                 | EditorCommand::SetBorderPenStyle(_)

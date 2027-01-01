@@ -533,7 +533,7 @@ impl ToolbarState {
             popup: None,
             overflow: false,
             border_item: Some(CellBorderSides::All),
-            in_table: state.in_table,
+            in_table: state.table.is_some(),
             has_review: !state.review.is_empty(),
             menu_row,
             _events: size_events,
@@ -562,7 +562,7 @@ impl ToolbarState {
         window: &mut Window,
         cx: &mut Context<EditorShell>,
     ) {
-        self.in_table = state.in_table;
+        self.in_table = state.table.is_some();
         self.has_review = !state.review.is_empty();
         set_unless_focused(
             &self.size,
@@ -1388,7 +1388,7 @@ impl EditorShell {
         let document = self.target.focus.clone();
         let arrow = self
             .arrow("borders-list", t(cx, MessageKey::EditorMenuBorders), cx)
-            .disabled(!state.in_table)
+            .disabled(!state.table.is_some())
             .dropdown_menu(move |menu, window, cx| {
                 fill(
                     menu.action_context(document.clone()),
@@ -1415,7 +1415,7 @@ impl EditorShell {
         let document = self.target.focus.clone();
         self.list_button(id, text, width, cx)
             .tooltip(submenu_label(name, cx))
-            .disabled(!state.in_table)
+            .disabled(!state.table.is_some())
             .dropdown_menu(move |menu, window, cx| {
                 fill(
                     menu.action_context(document.clone()),
@@ -1443,7 +1443,7 @@ impl EditorShell {
             cx,
         )
         .tooltip(t(cx, MessageKey::EditorMenuBorderColor))
-        .disabled(!state.in_table);
+        .disabled(!state.table.is_some());
         let shell = cx.entity().downgrade();
         let theme = state.theme_colors;
         let current = color.map(Rgb::hex);

@@ -7,7 +7,9 @@
 //! ([`EditorSession::paste_offer`]); a press and release of Ctrl alone opens and closes them.
 //!
 //! A press in the selected text waits for what the pointer does: a move drags the text, with a
-//! caret where the release puts it, and a release without a move is the press's own click.
+//! caret where the release puts it, and a release without a move is the press's own click. A
+//! press in a selected block of whole cells drags their contents in the same way, to the cells
+//! of the same shape from the cell of the release.
 //!
 //! [`EditorSession::paste_offer`]: crate::contract::EditorSession::paste_offer
 
@@ -16,7 +18,7 @@ use gpui::{Bounds, Context, Modifiers, MouseDownEvent, Pixels, Point, Window, si
 
 use crate::contract::{
     CommandOutcome, Down, EditingMode, EditorCommand, MarkupDisplay, PasteFormat, PointerEvent,
-    PointerKind, Selection,
+    PointerKind, Selection, TablePart,
 };
 use crate::objects::{DRAG_START, ObjectOnPage};
 use crate::view::EditorView;
@@ -286,12 +288,8 @@ impl EditorView {
             && event.click_count <= 1
             && session.view_state().editing_mode != EditingMode::Viewing
             && !session.view_state().paint_format.is_active()
-            && !session.selection().is_collapsed()
-            && session.selection().cells.is_none();
-        let inside = |line: &Rect| {
-            (line.left..=line.right()).contains(&at.0) && (line.top..=line.bottom()).contains(&at.1)
-        };
-        if !free || !self.viewport.selection_boxes().iter().any(inside) {
+            && !session.selection().is_collapsed();
+        if !free || !self.over_selected_text(at) {
             return false;
         }
         self.on_page.drag = Some(TextDrag {
@@ -399,20 +397,35 @@ impl EditorView {
         self.on_page.drag = None;
     }
 
-    /// The caret where the release puts the dragged text, in the viewport's CSS pixels.
+    /// The caret where the release puts the dragged text, in the viewport's CSS pixels. A drag
+    /// of selected cells shows it only in a cell that the cells can go to
+    /// ([`EditorSession::cell_drop`]).
+    ///
+    /// [`EditorSession::cell_drop`]: crate::contract::EditorSession::cell_drop
     pub(crate) fn text_drop(&self) -> Option<Rect> {
         let drag = self.on_page.drag.filter(|drag| drag.moves)?;
-        self.viewport.caret_box_at(drag.drop?)
+        let place = drag.drop?;
+        let session = self.doc.session();
+        if session.selection().cells.is_some() {
+            let to = self.doc.edit_position_of(place)?;
+            session.cell_drop(to)?;
+        }
+        self.viewport.caret_box_at(place)
     }
 
-    /// Whether the viewport point `at` lies in the selected text, which a press there drags; a
-    /// selection of whole table cells is no text to drag.
+    /// Whether the viewport point `at` lies in what a press there drags: the selected text, or
+    /// a selected cell of a block of whole cells, whose contents a drag moves to other cells,
+    /// as in Word. A selection of whole rows, columns or a table is none.
     pub(crate) fn over_selected_text(&self, at: (f64, f64)) -> bool {
         let session = self.doc.session();
+        let boxes = match session.selection().cells {
+            None => self.viewport.selection_boxes(),
+            Some(TablePart::Cells) => self.selected_cell_boxes().unwrap_or_default(),
+            Some(_) => Vec::new(),
+        };
         session.view_state().editing_mode != EditingMode::Viewing
             && !session.view_state().paint_format.is_active()
-            && session.selection().cells.is_none()
-            && self.viewport.selection_boxes().iter().any(|line| {
+            && boxes.iter().any(|line| {
                 (line.left..=line.right()).contains(&at.0)
                     && (line.top..=line.bottom()).contains(&at.1)
             })

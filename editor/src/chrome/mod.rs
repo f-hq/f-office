@@ -39,6 +39,7 @@ pub mod palette;
 pub mod review_panel;
 pub mod rulers;
 pub mod step_list;
+mod table_commands;
 pub mod table_picker;
 mod toast;
 pub mod toolbar;
@@ -59,6 +60,7 @@ pub use crate::on_page::{MiniToolbarPlace, PageControls, PasteOptionsPlace};
 pub(crate) use on_page::wrap_face;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+pub use table_commands::{TABLE_DIALOGS, TableCommands};
 
 use gpui::{
     AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Global,
@@ -443,9 +445,9 @@ pub struct ChromeState {
     pub selection: Option<Selection>,
     /// Single-line selected text used to prefill the Find input when the find bar opens.
     pub find_seed: Option<String>,
-    /// Whether the selection's focus lies in a cell of a table that the editor can change, which
-    /// the table commands need.
-    pub in_table: bool,
+    /// What the table commands can do at the selection's focus in a table cell, which the
+    /// menus and the table dialogs show; none where the focus lies in no table cell.
+    pub table: Option<TableCommands>,
     /// The commands of the menus and the toolbar that Word turns off in the story of the caret,
     /// such as Footnote and Page break in a header, which their controls show off; none in the
     /// body.
@@ -2037,7 +2039,7 @@ pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState 
         has_selection: false,
         selection: None,
         find_seed: None,
-        in_table: false,
+        table: None,
         turned_off: Vec::new(),
         file: 0,
         cell_size: None,

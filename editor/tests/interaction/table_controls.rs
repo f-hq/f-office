@@ -8,7 +8,7 @@
 //! selected cell; the menus of the selected parts; and the marks of tracked rows.
 
 use f_office_docs::{TableHandles, TableLineKind};
-use f_office_editor::contract::{EditingMode, EditorCommand, MarkupDisplay, TablePart};
+use f_office_editor::contract::{EditingMode, EditorCommand, MarkupDisplay, TablePart, UiDialog};
 use f_office_editor::cursors::{SELECT_CELL, SELECT_COLUMN, SELECT_ROW};
 use f_office_editor::view::{EditorView, PageMenuItem, PointerShape, TableControlBounds};
 use gpui::{
@@ -16,7 +16,7 @@ use gpui::{
     VisualTestContext, point, px,
 };
 
-use crate::support::{dispatch, open, selection, text, with_body};
+use crate::support::{dispatch, open, secondary_key, selection, text, with_body};
 use crate::table_lines::{hover, press_and_move, release, scale, shape, table_view, window_point};
 
 /// How far a drag moves the pointer, in pixels of the window.
@@ -522,6 +522,92 @@ fn a_drag_from_one_cell_into_another_selects_whole_cells_which_delete_clears(
     assert_eq!(text(&view, cx), typed);
 }
 
+/// Selects the cell that holds the caret as a whole cell.
+fn select_caret_cell(view: &Entity<EditorView>, cx: &mut VisualTestContext) {
+    let whole = view.read_with(cx, |view, _| {
+        view.session().table_part_selection(TablePart::Cells)
+    });
+    let whole = whole.expect("the caret is in a cell");
+    dispatch(view, cx, EditorCommand::SetSelection(whole));
+}
+
+/// A press in a selected cell and a drag to another cell moves the cell's contents there in
+/// one undo step, with the arrow and the caret of a drop while it lasts, and Ctrl copies them; a
+/// press in the selected cell without a move places the caret.
+#[gpui::test]
+fn a_drag_of_selected_cells_moves_their_contents_to_the_cell_of_the_release(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = table_view(cx);
+    let typed = text(&view, cx);
+    let (in_a, in_d) = (in_cell(&view, cx, 0), in_cell(&view, cx, 3));
+    click(cx, in_a);
+    select_caret_cell(&view, cx);
+    press_and_move(cx, in_a, in_d);
+    assert_eq!(shape(&view, cx).style, CursorStyle::Arrow, "a drop shows");
+    release(cx, in_d);
+    assert_eq!(
+        text(&view, cx),
+        typed.replace("A\nB\nC\nD\n", "\nB\nC\nA\n"),
+        "A's contents take D's place, and A's cell is empty"
+    );
+    dispatch(&view, cx, EditorCommand::Undo);
+    assert_eq!(text(&view, cx), typed, "one undo step");
+
+    let (in_b, in_c) = (in_cell(&view, cx, 1), in_cell(&view, cx, 2));
+    click(cx, in_b);
+    select_caret_cell(&view, cx);
+    let ctrl = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    cx.simulate_mouse_down(in_b, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(in_c, MouseButton::Left, ctrl);
+    cx.simulate_mouse_up(in_c, MouseButton::Left, ctrl);
+    cx.run_until_parked();
+    assert_eq!(
+        text(&view, cx),
+        typed.replace("A\nB\nC\nD\n", "A\nB\nB\nD\n"),
+        "Ctrl copies B's contents into C"
+    );
+
+    click(cx, in_b);
+    select_caret_cell(&view, cx);
+    // A pause, so that the next press is no double click.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    click(cx, in_b);
+    assert_eq!(selected_part(&view, cx), None, "a click places the caret");
+}
+
+/// Backspace on selected cells opens Delete cells and changes nothing, and Ctrl+Shift+Enter in
+/// a table splits it above the caret's row, as in Word.
+#[gpui::test]
+fn backspace_on_selected_cells_opens_delete_cells_and_ctrl_shift_enter_splits_the_table(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = table_view(cx);
+    let typed = text(&view, cx);
+    let in_a = in_cell(&view, cx, 0);
+    click(cx, in_a);
+    select_caret_cell(&view, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    let dialog = view.read_with(cx, |view, _| view.session().view_state().active_dialog);
+    assert_eq!(dialog, Some(UiDialog::DeleteCells));
+    assert_eq!(text(&view, cx), typed);
+    dispatch(&view, cx, EditorCommand::CloseDialog);
+
+    let in_c = in_cell(&view, cx, 2);
+    click(cx, in_c);
+    cx.simulate_keystrokes(&secondary_key("secondary-shift-enter"));
+    cx.run_until_parked();
+    assert_eq!(
+        (text(&view, cx), handles(&view, cx).cells.len()),
+        (typed.replace("B\nC", "B\n\nC"), 2),
+        "a paragraph between a table of the first row and one of the second"
+    );
+    dispatch(&view, cx, EditorCommand::Undo);
+    assert_eq!(text(&view, cx), typed, "one undo step");
+}
+
 #[gpui::test]
 fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
     cx: &mut TestAppContext,
@@ -534,11 +620,11 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
         table_menu(&view, cx),
         [
             "Insert",
-            "Delete row, Delete column, Delete table",
+            "Delete cells, Split cells",
             "Borders",
-            "Table properties"
+            "Text direction, Table properties"
         ],
-        "the menu of a cell"
+        "the menu of a cell, as Word's"
     );
     let first_row = beside_row(&view, cx, 0);
     click(cx, first_row);
@@ -550,7 +636,7 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
             "Merge cells",
             "Distribute rows evenly, Distribute columns evenly",
             "Borders",
-            "Table properties"
+            "Text direction, Table properties"
         ],
         "the menu of a row"
     );
@@ -572,7 +658,7 @@ fn the_page_menu_gives_the_items_of_the_selected_cells_rows_columns_or_table(
             "Delete table",
             "Distribute rows evenly, Distribute columns evenly",
             "Borders, AutoFit",
-            "Table properties"
+            "Text direction, Table properties"
         ],
         "the menu of the whole table"
     );
