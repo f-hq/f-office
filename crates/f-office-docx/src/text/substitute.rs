@@ -517,13 +517,16 @@ mod tests {
     fn oriya_keeps_the_missing_glyph_of_a_monospaced_face() {
         assert_eq!(steps("Calibri", SANS, '\u{0B15}'), ["Nirmala UI"]);
         assert_eq!(steps("Cambria", ROMAN, '\u{0B15}'), ["Nirmala UI"]);
-        assert!(steps("Courier New", MONOSPACED, '\u{0B15}').is_empty());
+        assert_eq!(
+            steps("Courier New", MONOSPACED, '\u{0B15}'),
+            Vec::<String>::new()
+        );
         let complex = substitutes(
             ("Consolas", Some(classified(MONOSPACED, false))),
             '\u{0B15}',
             false,
         );
-        assert!(complex.is_empty());
+        assert_eq!(complex, Vec::<FamilyName>::new());
     }
 
     #[test]
